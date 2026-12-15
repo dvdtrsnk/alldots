@@ -48,13 +48,13 @@ extension SmokeFlowTests {
     // MARK: - Helpers
     /// Lifts `element` with a long press and drops it on `target`, holding over it so the drop lands there.
     @MainActor
-    private static func drag(_ element: XCUIElement, onto target: XCUIElement) {
+    static func drag(_ element: XCUIElement, onto target: XCUIElement) {
         element.press(forDuration: 1.2, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1)
     }
 
     /// The identifier of the section heading right above `row`; nil when no heading is above it.
     @MainActor
-    private static func section(of row: XCUIElement, among headings: XCUIElementQuery) -> String? {
+    static func section(of row: XCUIElement, among headings: XCUIElementQuery) -> String? {
         guard row.exists else { return nil }
         let top = row.frame.minY
         return headings.allElementsBoundByIndex
@@ -65,7 +65,7 @@ extension SmokeFlowTests {
 
     /// Whether `condition` holds within fifteen seconds, checked every half second.
     @MainActor
-    private static func waitUntil(_ condition: () -> Bool) -> Bool {
+    static func waitUntil(_ condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             if condition() { return true }

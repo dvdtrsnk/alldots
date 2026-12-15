@@ -56,6 +56,7 @@ extension SharedItemScreenModel {
             preview: state.preview.map(preview),
             picker: state.picker.map(picker),
             deletion: state.deletion.map(deletion),
+            project: state.project.map(project),
             saving: state.saving,
             writeFailure: state.writeFailure.map(writeFailure),
             choiceFailure: state.choiceFailure.map(writeFailure),
@@ -78,6 +79,7 @@ extension SharedItemScreenModel {
         case .page(let page): pageAction(page)
         case .preview(let preview): previewAction(preview)
         case .deletion(let deletion): deletionAction(deletion)
+        case .project(let project): projectAction(project)
         case .navigate(let navigate): navigateAction(navigate)
         }
     }
@@ -144,6 +146,14 @@ extension SharedItemScreenModel {
         case .request: SharedSDK.ItemActionDeletionRequest.shared
         case .cancel: SharedSDK.ItemActionDeletionCancel.shared
         case .confirm: SharedSDK.ItemActionDeletionConfirm.shared
+        }
+    }
+
+    static func projectAction(_ action: ItemAction.Project) -> any SharedSDK.ItemAction {
+        switch action {
+        case .setIncludeSubprojects(let include): SharedSDK.ItemActionProjectSetIncludeSubprojects(include: include)
+        case .closeSubprojects: SharedSDK.ItemActionProjectCloseSubprojects.shared
+        case .dismissCloseOffer: SharedSDK.ItemActionProjectDismissCloseOffer.shared
         }
     }
 
@@ -240,10 +250,36 @@ extension SharedItemScreenModel {
                     takenOverValues: Int(impact.takenOverValues),
                     seriesInstances: Int(impact.seriesInstances),
                     attachments: Int(impact.attachments),
-                    hostEvents: Int(impact.hostEvents)
+                    hostEvents: Int(impact.hostEvents),
+                    subprojects: Int(impact.subprojects)
                 )
             },
             deleting: deletion.deleting
         )
+    }
+}
+
+// MARK: - Mapping of a project
+extension SharedItemScreenModel {
+
+    /// The project of a detail; nil for an item that is no project.
+    static func project(_ project: SharedSDK.ProjectView) -> ProjectView {
+        ProjectView(
+            parent: project.parent.map(line),
+            subprojects: project.subprojects.map { SubprojectLine(project: line($0.project), depth: Int($0.depth)) },
+            includeSubprojects: project.includeSubprojects,
+            closeOffer: project.closeOffer.flatMap(closeOffer),
+            closing: project.closing
+        )
+    }
+
+    static func line(_ line: SharedSDK.ProjectLine) -> ProjectLine {
+        ProjectLine(id: line.id, title: line.title, color: line.color, closed: line.closed)
+    }
+
+    /// The offer to close the subprojects too; nil when its status is not one the screen can word (`done` or
+    /// `archived`), because it cannot be put to the person.
+    static func closeOffer(_ offer: SharedSDK.CloseOffer) -> CloseOffer? {
+        ProjectCloseStatus(rawValue: offer.status).map { CloseOffer(status: $0, count: Int(offer.count)) }
     }
 }

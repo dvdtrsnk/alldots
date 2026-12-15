@@ -78,6 +78,7 @@ extension SharedItemDetailsScreenModel {
             peopleLink: state.peopleLink.map(ValueLink.init),
             choices: choices(state.choices),
             projectChoices: state.projectChoices.map(ProjectRef.init),
+            projectSearch: state.projectSearch,
             personChoices: state.personChoices.map(EntityRef.init),
             notice: state.notice.map(FailureKind.init),
             attendance: state.attendance.map(ItemAttendance.init),
@@ -124,6 +125,7 @@ extension ItemDetailsAction {
         case .retry: SharedSDK.ItemDetailsActionRetry.shared
         case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
         case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
+        case .searchProjects(let text): SharedSDK.ItemDetailsActionSearchProjects(text: text)
         case .setTitle(let title): SharedSDK.ItemDetailsActionSetTitle(title: title)
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
         case .skip: SharedSDK.ItemDetailsActionSkip.shared

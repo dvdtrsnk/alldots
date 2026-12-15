@@ -46,6 +46,7 @@ struct ProjectSettingsSheet: View {
                 }
             }
         }
+        .closeOfferAlert(state.project, send: send)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(CollectionsIdentifiers.projectSettings + ".sheet")
     }

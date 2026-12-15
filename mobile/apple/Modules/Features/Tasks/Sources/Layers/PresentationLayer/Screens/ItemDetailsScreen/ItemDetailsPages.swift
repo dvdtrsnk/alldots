@@ -14,7 +14,9 @@ enum ItemDetailsPage: Hashable {
     case invited
 }
 
-/// The projects to put the item in, or none.
+/// The projects to put the item in, or none. Each project is shown with the names above it ("Parent > Child"). The
+/// shared layer narrows the list to what the search finds, by the project's own name and by any name above it, so the
+/// page only draws `state.projectChoices` and tells the shared layer what was typed.
 struct ProjectPickerPage: View {
 
     // MARK: - Dependencies
@@ -27,29 +29,39 @@ struct ProjectPickerPage: View {
         ChoicesContent(phase: state.choices, retry: { send(.loadChoices) }, content: {
             Form {
                 Section {
-                    Picker(selection: selection) {
-                        Text("details.noProject", bundle: .module).tag(String?.none)
-                        ForEach(state.projectChoices) { project in
-                            Label {
-                                Text(project.title)
-                            } icon: {
-                                Image(systemName: "square.fill")
-                                    .foregroundStyle(Color(hex: project.color) ?? Color.secondary.opacity(0.4))
-                            }
-                            .tag(String?.some(project.id))
+                    Button { choose(nil) } label: {
+                        row(selected: state.project == nil) {
+                            Text("details.noProject", bundle: .module).foregroundStyle(Color.primary)
                         }
-                    } label: {
-                        Text("details.project", bundle: .module)
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                    .accessibilityIdentifier(TasksIdentifiers.detailsProjectNone)
+                    ForEach(state.projectChoices) { project in
+                        Button { choose(project.id) } label: {
+                            row(selected: state.project?.id == project.id) {
+                                Label {
+                                    Text(ProjectPath.text(project.path)).foregroundStyle(Color.primary).lineLimit(2)
+                                } icon: {
+                                    Image(systemName: "square.fill")
+                                        .foregroundStyle(Color(hex: project.color) ?? Color.secondary.opacity(0.4))
+                                }
+                            }
+                        }
+                        .accessibilityLabel(Text(project.path.joined(separator: ", ")))
+                        .accessibilityIdentifier(TasksIdentifiers.detailsProjectRowPrefix + project.id)
+                    }
                 } footer: {
                     Text(footerKey, bundle: .module)
                 }
+                if noMatch {
+                    Section { Text("details.project.noMatch", bundle: .module).foregroundStyle(.secondary) }
+                }
             }
         })
+        .searchable(text: search, prompt: Text("details.project.search", bundle: .module))
         .navigationTitle(Text("details.project", bundle: .module))
         .inlineNavigationTitle()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(TasksIdentifiers.detailsProjectPicker)
         .task { send(.loadChoices) }
     }
 }
@@ -57,19 +69,34 @@ struct ProjectPickerPage: View {
 // MARK: - Private
 private extension ProjectPickerPage {
 
+    /// A search that leaves no project, said under the "no project" choice that is always there.
+    var noMatch: Bool {
+        !state.projectSearch.isEmpty && state.projectChoices.isEmpty
+    }
+
     var footerKey: LocalizedStringKey {
         state.projectLink?.state == .inherited ? "details.project.hintLinked" : "details.project.hint"
     }
 
+    /// What is typed in the search field is the shared layer's, so a page that opens again shows what it holds.
+    var search: Binding<String> {
+        Binding(get: { state.projectSearch }, set: { send(.searchProjects($0)) })
+    }
+
     /// Picking a project writes it and returns to the sheet.
-    var selection: Binding<String?> {
-        Binding(
-            get: { state.project?.id },
-            set: { id in
-                send(.selectProject(id))
-                pick()
-            }
-        )
+    func choose(_ id: String?) {
+        send(.selectProject(id))
+        pick()
+    }
+
+    func row<Content: View>(selected: Bool, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            content()
+            Spacer()
+            if selected { Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent) }
+        }
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -226,5 +253,26 @@ private struct ChoicesContent<Content: View>: View {
         case .ready:
             content()
         }
+    }
+}
+
+// MARK: - Preview
+#Preview("Project picker") {
+    NavigationStack {
+        ProjectPickerPage(
+            state: ItemDetailsState(
+                phase: .content,
+                project: ProjectRef(id: "b", title: "Painting", parentId: "a", ancestors: ["Renovation"]),
+                choices: .ready,
+                projectChoices: [
+                    ProjectRef(id: "a", title: "Renovation", color: "#AF52DE"),
+                    ProjectRef(id: "b", title: "Painting", parentId: "a", ancestors: ["Renovation"]),
+                    ProjectRef(id: "c", title: "Kitchen", parentId: "b", ancestors: ["Renovation", "Painting"]),
+                    ProjectRef(id: "d", title: "Painting")
+                ]
+            ),
+            send: { _ in },
+            pick: {}
+        )
     }
 }

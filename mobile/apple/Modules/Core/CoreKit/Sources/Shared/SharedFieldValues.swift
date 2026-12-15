@@ -12,7 +12,13 @@ extension FieldOption {
 extension FieldTarget {
 
     init(_ target: SharedSDK.TargetView) {
-        self.init(id: target.id, databaseKey: target.databaseKey, title: target.title, color: target.color)
+        self.init(
+            id: target.id,
+            databaseKey: target.databaseKey,
+            title: target.title,
+            color: target.color,
+            path: target.path
+        )
     }
 }
 

@@ -145,6 +145,7 @@ private extension MailThreadRow {
             if let person = personText {
                 MailTag(text: Text(verbatim: person), style: .person)
             }
+            subprojectChip
             if thread.hasSempDraft {
                 MailTag(text: Text("mail.row.sempDraft", bundle: .module), symbol: "bubble.left", style: .draft)
             }
@@ -154,8 +155,25 @@ private extension MailThreadRow {
 
     /// The sender's relationship and the project (or the company) of the thread, as one tag.
     var personText: String? {
-        let parts = [thread.senderRelationship, thread.projectName ?? thread.companyName].compactMap(\.self)
-        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+        MailFormatting.personTag(
+            relationship: thread.senderRelationship,
+            project: thread.projectName,
+            company: thread.companyName,
+            fromSubproject: thread.fromSubproject
+        )
+    }
+
+    /// The name of the subproject a thread of the project's list comes from.
+    @ViewBuilder var subprojectChip: some View {
+        if thread.fromSubproject, let project = thread.projectName {
+            SubprojectChip(name: project, tint: Theme.Colors.accent)
+                .accessibilityLabel(Text(subprojectLabel(project)))
+                .accessibilityIdentifier(MailIdentifiers.subprojectChipPrefix + thread.id)
+        }
+    }
+
+    func subprojectLabel(_ project: String) -> String {
+        String(format: String(localized: "mail.row.fromSubproject", bundle: .module), locale: .current, project)
     }
 
     var accessibilityLabel: Text {

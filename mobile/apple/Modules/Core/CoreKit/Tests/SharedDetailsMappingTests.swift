@@ -35,7 +35,7 @@ final class SharedDetailsMappingTests: XCTestCase {
                 timeTo: "15:30",
                 lengthMinutes: 90,
                 repeat: .weekdays,
-                project: SharedSDK.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93"),
+                project: ProjectKotlin.topLevel(id: "p1", title: "Účetnictví", color: "#8E8E93"),
                 people: [SharedSDK.EntityRef(id: "u1", title: "Karel", color: nil)],
                 files: [SharedSDK.EntityRef(id: "f1", title: "Faktura.pdf", color: nil)],
                 hostEvents: [SharedSDK.EntityRef(id: "e1", title: "Zubař", color: nil)],
@@ -140,12 +140,14 @@ final class SharedDetailsMappingTests: XCTestCase {
             detailsState(
                 .content,
                 choices: .ready,
-                projectChoices: [SharedSDK.ProjectRef(id: "p1", title: "iOS", color: nil)],
+                projectChoices: [ProjectKotlin.topLevel(id: "p1", title: "iOS")],
+                projectSearch: "io",
                 personChoices: [SharedSDK.EntityRef(id: "u1", title: "Karel", color: "#FF9500")],
                 notice: .unavailable
             )
         )
         XCTAssertEqual(state.projectChoices, [CoreKit.ProjectRef(id: "p1", title: "iOS")])
+        XCTAssertEqual(state.projectSearch, "io")
         XCTAssertEqual(state.personChoices, [CoreKit.EntityRef(id: "u1", title: "Karel", color: "#FF9500")])
         XCTAssertEqual(state.notice, .unavailable)
     }
@@ -224,13 +226,11 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertEqual(from.time, "09:00")
         let end = try XCTUnwrap(Details.action(.setTimeTo("10:00")) as? SharedSDK.ItemDetailsActionSetTimeTo)
         XCTAssertEqual(end.time, "10:00")
-        let project = try XCTUnwrap(
-            Details.action(.selectProject("p1")) as? SharedSDK.ItemDetailsActionSelectProject
-        )
+        let project = try XCTUnwrap(Details.action(.selectProject("p1")) as? SharedSDK.ItemDetailsActionSelectProject)
         XCTAssertEqual(project.projectId, "p1")
-        let noProject = try XCTUnwrap(
-            Details.action(.selectProject(nil)) as? SharedSDK.ItemDetailsActionSelectProject
-        )
+        let search = try XCTUnwrap(Details.action(.searchProjects("par")) as? SharedSDK.ItemDetailsActionSearchProjects)
+        XCTAssertEqual(search.text, "par")
+        let noProject = try XCTUnwrap(Details.action(.selectProject(nil)) as? SharedSDK.ItemDetailsActionSelectProject)
         XCTAssertNil(noProject.projectId)
         let person = try XCTUnwrap(
             Details.action(.togglePerson("u1")) as? SharedSDK.ItemDetailsActionTogglePerson
@@ -346,6 +346,7 @@ private extension SharedDetailsMappingTests {
         history: [SharedSDK.ItemHistoryEntry] = [],
         choices: SharedSDK.ChoicesPhase = .idle,
         projectChoices: [SharedSDK.ProjectRef] = [],
+        projectSearch: String = "",
         personChoices: [SharedSDK.EntityRef] = [],
         notice: SharedSDK.FailureKind? = nil,
         attendance: SharedSDK.ItemAttendance? = nil,
@@ -386,6 +387,7 @@ private extension SharedDetailsMappingTests {
             peopleLink: peopleLink,
             choices: choices,
             projectChoices: projectChoices,
+            projectSearch: projectSearch,
             personChoices: personChoices,
             notice: notice,
             attendance: attendance,

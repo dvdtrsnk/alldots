@@ -73,7 +73,14 @@ final class SharedItemMappingTests: XCTestCase {
         )
         XCTAssertEqual(mapped.picker?.failure, Failed(kind: nil))
         let work = FieldTarget(id: "a1", databaseKey: "companies", title: "Work", color: nil)
-        XCTAssertEqual(mapped.picker?.candidates, [work])
+        let child = FieldTarget(
+            id: "p2",
+            databaseKey: "projects",
+            title: "Child project",
+            color: "#007AFF",
+            path: ["Parent project", "Child project"]
+        )
+        XCTAssertEqual(mapped.picker?.candidates, [work, child])
         let impact = ImpactView(
             related: [ImpactEntry(databaseKey: "files", count: 3)],
             nestedItems: 2,
@@ -81,9 +88,98 @@ final class SharedItemMappingTests: XCTestCase {
             takenOverValues: 4,
             seriesInstances: 5,
             attachments: 6,
-            hostEvents: 7
+            hostEvents: 7,
+            subprojects: 2
         )
         XCTAssertEqual(mapped.deletion, DeletionView(loading: false, failure: nil, impact: impact, deleting: true))
+    }
+
+    @MainActor
+    func testItemMapsTheProjectItsParentItsSubprojectsAndItsCloseOffer() {
+        let parent = SharedSDK.ProjectLine(id: "a", title: "Parent project", color: "#34C759", closed: false)
+        let child = SharedSDK.ProjectLine(id: "b", title: "Child project", color: nil, closed: true)
+        let grandchild = SharedSDK.ProjectLine(id: "c", title: "Grandchild project", color: nil, closed: false)
+        let view = SharedSDK.ProjectView(
+            parent: parent,
+            subprojects: [
+                SharedSDK.SubprojectLine(project: child, depth: 1),
+                SharedSDK.SubprojectLine(project: grandchild, depth: 2)
+            ],
+            includeSubprojects: false,
+            closeOffer: SharedSDK.CloseOffer(status: "archived", count: 3),
+            closing: true
+        )
+
+        let mapped = SharedItemScreenModel.project(view)
+
+        XCTAssertEqual(mapped.parent, ProjectLine(id: "a", title: "Parent project", color: "#34C759", closed: false))
+        XCTAssertEqual(
+            mapped.subprojects,
+            [
+                SubprojectLine(
+                    project: ProjectLine(id: "b", title: "Child project", color: nil, closed: true),
+                    depth: 1
+                ),
+                SubprojectLine(
+                    project: ProjectLine(id: "c", title: "Grandchild project", color: nil, closed: false),
+                    depth: 2
+                )
+            ]
+        )
+        XCTAssertEqual(mapped.subprojects.map(\.id), ["b", "c"])
+        XCTAssertFalse(mapped.includeSubprojects)
+        XCTAssertEqual(mapped.closeOffer, CloseOffer(status: .archived, count: 3))
+        XCTAssertTrue(mapped.closing)
+    }
+
+    @MainActor
+    func testItemMapsTheCloseOfferOfDoneAndDropsOneItCannotWord() {
+        let offer = { (status: String) in
+            SharedItemScreenModel.project(
+                SharedSDK.ProjectView(
+                    parent: nil,
+                    subprojects: [],
+                    includeSubprojects: true,
+                    closeOffer: SharedSDK.CloseOffer(status: status, count: 1),
+                    closing: false
+                )
+            )
+        }
+        XCTAssertEqual(offer("done").closeOffer, CloseOffer(status: .done, count: 1))
+        XCTAssertNil(offer("inProgress").closeOffer)
+        XCTAssertNil(offer("done").parent)
+    }
+
+    @MainActor
+    func testItemMapsAProjectOnlyWhenTheItemIsOne() {
+        XCTAssertNil(SharedItemScreenModel.state(fullState()).project)
+        let state = SharedSDK.ItemState(
+            phase: .content,
+            failure: nil,
+            header: nil,
+            fields: [],
+            related: [],
+            page: SharedSDK.PageView(status: .ready, markdown: "", failure: nil),
+            preview: nil,
+            picker: nil,
+            deletion: nil,
+            project: SharedSDK.ProjectView(
+                parent: nil,
+                subprojects: [],
+                includeSubprojects: true,
+                closeOffer: nil,
+                closing: false
+            ),
+            saving: false,
+            writeFailure: nil,
+            choiceFailure: nil,
+            deleted: false,
+            swatches: []
+        )
+        XCTAssertEqual(
+            SharedItemScreenModel.state(state).project,
+            ProjectView(parent: nil, subprojects: [], includeSubprojects: true, closeOffer: nil, closing: false)
+        )
     }
 
     @MainActor
@@ -98,6 +194,7 @@ final class SharedItemMappingTests: XCTestCase {
             preview: nil,
             picker: nil,
             deletion: nil,
+            project: nil,
             saving: false,
             writeFailure: SharedSDK.ItemWriteFailure(propertyKey: nil, kind: nil),
             choiceFailure: nil,
@@ -178,15 +275,30 @@ private extension SharedItemMappingTests {
                 name: "Company",
                 loading: false,
                 failure: SharedSDK.Failed(kind: nil),
-                candidates: [SharedSDK.TargetView(id: "a1", databaseKey: "companies", title: "Work", color: nil)]
+                candidates: pickerCandidates()
             ),
             deletion: SharedSDK.DeletionView(loading: false, failure: nil, impact: impact(), deleting: true),
+            project: nil,
             saving: true,
             writeFailure: SharedSDK.ItemWriteFailure(propertyKey: "status", kind: .rejected),
             choiceFailure: SharedSDK.ItemWriteFailure(propertyKey: "tags", kind: .unavailable),
             deleted: true,
             swatches: [SharedSDK.CalendarSwatch(key: "green", hex: "#34C759")]
         )
+    }
+
+    /// A company, and a project that lies under another with the names above it.
+    func pickerCandidates() -> [SharedSDK.TargetView] {
+        [
+            SharedSDK.TargetView(id: "a1", databaseKey: "companies", title: "Work", color: nil, path: []),
+            SharedSDK.TargetView(
+                id: "p2",
+                databaseKey: "projects",
+                title: "Child project",
+                color: "#007AFF",
+                path: ["Parent project", "Child project"]
+            )
+        ]
     }
 
     func impact() -> SharedSDK.ImpactView {
@@ -197,7 +309,8 @@ private extension SharedItemMappingTests {
             takenOverValues: 4,
             seriesInstances: 5,
             attachments: 6,
-            hostEvents: 7
+            hostEvents: 7,
+            subprojects: 2
         )
     }
 }

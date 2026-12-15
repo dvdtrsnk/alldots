@@ -18,6 +18,15 @@ final class SharedWorkScreenModelTests: XCTestCase {
         XCTAssertEqual(state?.phase, .failure(.unauthorized))
     }
 
+    @MainActor
+    func testTasksStartOfAProjectKeepsWhetherItStandsForItsSubprojects() {
+        let withSubprojects = isolatedFactory().makeTasks(start: TasksStart(projectId: "p1"))
+        XCTAssertTrue(withSubprojects.state.includeSubprojects)
+        let ownOnly = isolatedFactory().makeTasks(start: TasksStart(projectId: "p1", includeSubprojects: false))
+        XCTAssertFalse(ownOnly.state.includeSubprojects)
+        XCTAssertEqual(ownOnly.state.projectId, "p1")
+    }
+
     // A failed load ends in the same failure, so what shows that the Kotlin ViewModel loaded again is its state
     // value: a load replaces it (through LOADING) with a new value.
     @MainActor

@@ -59,17 +59,39 @@ public struct EntityRef: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// A project a task or an event can be tied to.
+/// A project a task or an event can be tied to. `parentId` is the project it is nested under, nil for a top-level
+/// project; `ancestors` are the names above it, the top-level project's first and its parent's last, empty for a
+/// top-level project, so that a list can tell two projects of one name apart ("Parent > Child").
 public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
 
     public let id: String
     public let title: String
     public let color: String?
+    public let parentId: String?
+    public let ancestors: [String]
 
-    public init(id: String, title: String, color: String? = nil) {
+    public init(id: String, title: String, color: String? = nil, parentId: String? = nil, ancestors: [String] = []) {
         self.id = id
         self.title = title
         self.color = color
+        self.parentId = parentId
+        self.ancestors = ancestors
+    }
+
+    /// The names from the top-level project down to this one, itself last.
+    public var path: [String] { ancestors + [title] }
+}
+
+/// A project's path of names, the way every place that shows projects words it: "Parent > Child". Searching by path
+/// is the shared layer's (`pathMatches`), never done here.
+public enum ProjectPath {
+
+    /// What tells the names above a project from its own.
+    public static let separator = " > "
+
+    /// The names joined for display.
+    public static func text(_ path: [String]) -> String {
+        path.joined(separator: separator)
     }
 }
 

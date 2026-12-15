@@ -25,7 +25,7 @@ private struct CollectionSectionDrop: ViewModifier {
 
     // MARK: - State
     @State private var isTargeted = false
-    @State private var drop: CollectionSectionDropProviders?
+    @State private var drop: CollectionDropProviders?
     @Environment(\.scenePhase)
     private var scenePhase
 
@@ -62,8 +62,9 @@ private struct CollectionSectionDrop: ViewModifier {
     }
 }
 
-/// The providers of one drop on a section; each drop is new even when it carries the same rows.
-private struct CollectionSectionDropProviders: Equatable {
+/// The providers of one drop on a section or on a row of the project tree; each drop is new even when it carries the
+/// same rows.
+struct CollectionDropProviders: Equatable {
 
     let id = UUID()
     let providers: [NSItemProvider]
@@ -76,7 +77,7 @@ private struct CollectionSectionDropDelegate: DropDelegate {
 
     // MARK: - Dependencies
     @Binding var isTargeted: Bool
-    @Binding var drop: CollectionSectionDropProviders?
+    @Binding var drop: CollectionDropProviders?
 
     // MARK: - DropDelegate
     func validateDrop(info: DropInfo) -> Bool {
@@ -99,13 +100,13 @@ private struct CollectionSectionDropDelegate: DropDelegate {
         isTargeted = false
         let providers = info.itemProviders(for: [CollectionItemTransfer.contentType])
         guard !providers.isEmpty else { return false }
-        drop = CollectionSectionDropProviders(providers: providers)
+        drop = CollectionDropProviders(providers: providers)
         return true
     }
 }
 
 // MARK: - Loading
-private extension CollectionItemTransfer {
+extension CollectionItemTransfer {
 
     /// The row a provider carries; nil when it carries none, which leaves the row where it is.
     @MainActor

@@ -59,7 +59,10 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var projectLink: ValueLink?
     public var peopleLink: ValueLink?
     public var choices: ChoicesPhase
+    /// The projects to pick from, those whose path holds `projectSearch` when it is not blank.
     public var projectChoices: [ProjectRef]
+    /// What the project picker was last asked to search for.
+    public var projectSearch: String
     public var personChoices: [EntityRef]
     /// A write that failed; the sheet shows what the server holds again.
     public var notice: FailureKind?
@@ -105,6 +108,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         peopleLink: ValueLink? = nil,
         choices: ChoicesPhase = .idle,
         projectChoices: [ProjectRef] = [],
+        projectSearch: String = "",
         personChoices: [EntityRef] = [],
         notice: FailureKind? = nil,
         attendance: ItemAttendance? = nil,
@@ -142,6 +146,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.peopleLink = peopleLink
         self.choices = choices
         self.projectChoices = projectChoices
+        self.projectSearch = projectSearch
         self.personChoices = personChoices
         self.notice = notice
         self.attendance = attendance
@@ -196,6 +201,8 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case dismissNotice
     /// Loads the projects and people a person can pick, once.
     case loadChoices
+    /// Narrows the projects to pick from to those whose path ("Parent > Child") holds the text, ignoring case.
+    case searchProjects(String)
     case setTitle(String)
     case toggleDone
     /// The quick second tap on the check mark: the task will not be done.

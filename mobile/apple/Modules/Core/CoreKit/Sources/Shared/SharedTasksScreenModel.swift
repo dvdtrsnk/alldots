@@ -52,6 +52,7 @@ extension SharedTasksScreenModel {
             hideDone: state.hideDone,
             projectId: state.projectId,
             flaggedOnly: state.flaggedOnly,
+            includeSubprojects: state.includeSubprojects,
             filterActive: state.filterActive,
             groups: state.groups.map(group),
             openCount: Int(state.openCount),
@@ -68,6 +69,7 @@ extension SharedTasksScreenModel {
         case .toggleHideDone: SharedSDK.TasksActionToggleHideDone.shared
         case .setProject(let id): SharedSDK.TasksActionSetProject(projectId: id)
         case .setFlaggedOnly(let flagged): SharedSDK.TasksActionSetFlaggedOnly(flaggedOnly: flagged)
+        case .setIncludeSubprojects(let include): SharedSDK.TasksActionSetIncludeSubprojects(include: include)
         case .clearFilters: SharedSDK.TasksActionClearFilters.shared
         case .retry: SharedSDK.TasksActionRetry.shared
         case .refresh: SharedSDK.TasksActionRefresh.shared
@@ -114,11 +116,18 @@ extension SharedTasksScreenModel {
             repeatRule: row.repeatRule.map(RepeatRule.init),
             overdue: row.overdue,
             missed: row.missed,
-            skipped: row.skipped
+            skipped: row.skipped,
+            fromSubproject: row.fromSubproject
         )
     }
 
     private static func option(_ option: SharedSDK.TaskFilterOption) -> TaskFilterOption {
-        TaskFilterOption(id: option.id, title: option.title, color: option.color, count: Int(option.count))
+        TaskFilterOption(
+            id: option.id,
+            title: option.title,
+            color: option.color,
+            count: Int(option.count),
+            ancestors: option.ancestors
+        )
     }
 }

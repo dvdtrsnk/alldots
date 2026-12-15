@@ -24,12 +24,14 @@ final class MailMappingTests: XCTestCase {
             threadId: "t1", subject: "Re", lastMessageAt: "2026-10-20T12:41:00.000000Z", senderName: "Petr",
             senderAddress: "p@x.cz", senderRelationship: "Klient", messageCount: 4, preview: "Díky",
             hasAttachment: true, unread: true, flagged: true, mailboxNames: ["Gmail"], projectName: "Web",
-            companyName: "Novák", hasSempDraft: true
+            companyName: "Novák", hasSempDraft: true, fromSubproject: true
         )
         let facets = SharedSDK.MailFacetsState(
             phase: .ready,
             projectTotal: 7,
-            projects: [SharedSDK.MailFilterOption(id: "p1", name: "Web", color: "#FF9500", count: 3)]
+            projects: [
+                SharedSDK.MailFilterOption(id: "p1", name: "Web", color: "#FF9500", count: 3, ancestors: ["Agency"])
+            ]
         )
         let state = SharedMailThreadsScreenModel.state(
             threadsState(
@@ -54,7 +56,7 @@ final class MailMappingTests: XCTestCase {
                     threadId: "t1", subject: "Re", lastMessageAt: "2026-10-20T12:41:00.000000Z", senderName: "Petr",
                     senderAddress: "p@x.cz", senderRelationship: "Klient", messageCount: 4, preview: "Díky",
                     hasAttachment: true, unread: true, flagged: true, mailboxNames: ["Gmail"], projectName: "Web",
-                    companyName: "Novák", hasSempDraft: true
+                    companyName: "Novák", hasSempDraft: true, fromSubproject: true
                 )
             ]
         )
@@ -63,7 +65,9 @@ final class MailMappingTests: XCTestCase {
             CoreKit.MailFacetsState(
                 phase: .ready,
                 projectTotal: 7,
-                projects: [CoreKit.MailFilterOption(id: "p1", name: "Web", color: "#FF9500", count: 3)]
+                projects: [
+                    CoreKit.MailFilterOption(id: "p1", name: "Web", color: "#FF9500", count: 3, ancestors: ["Agency"])
+                ]
             )
         )
     }
@@ -116,6 +120,16 @@ final class MailMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testThreadsMapWhetherTheListHoldsTheSubprojectsOfItsProject() {
+        let withSubprojects = SharedMailThreadsScreenModel.state(threadsState(.content))
+        XCTAssertTrue(withSubprojects.includeSubprojects)
+        XCTAssertEqual(withSubprojects.projectId, "p1")
+        XCTAssertFalse(
+            SharedMailThreadsScreenModel.state(threadsState(.content, includeSubprojects: false)).includeSubprojects
+        )
+    }
+
+    @MainActor
     func testThreadsMapEachActionAndEffect() throws {
         XCTAssertTrue(SharedMailThreadsScreenModel.action(.retry) is SharedSDK.MailThreadsActionRetry)
         XCTAssertTrue(SharedMailThreadsScreenModel.action(.refresh) is SharedSDK.MailThreadsActionRefresh)
@@ -147,6 +161,16 @@ final class MailMappingTests: XCTestCase {
             SharedMailThreadsScreenModel.action(.setProject(nil)) as? SharedSDK.MailThreadsActionSetProject
         )
         XCTAssertNil(none.projectId)
+        let withSubprojects = try XCTUnwrap(
+            SharedMailThreadsScreenModel.action(.setIncludeSubprojects(true))
+                as? SharedSDK.MailThreadsActionSetIncludeSubprojects
+        )
+        XCTAssertTrue(withSubprojects.include)
+        let ownOnly = try XCTUnwrap(
+            SharedMailThreadsScreenModel.action(.setIncludeSubprojects(false))
+                as? SharedSDK.MailThreadsActionSetIncludeSubprojects
+        )
+        XCTAssertFalse(ownOnly.include)
         let read = try XCTUnwrap(
             SharedMailThreadsScreenModel.action(.toggleRead(threadId: "t1")) as? SharedSDK.MailThreadsActionToggleRead
         )

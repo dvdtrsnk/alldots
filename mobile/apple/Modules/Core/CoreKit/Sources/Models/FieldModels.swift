@@ -23,19 +23,22 @@ public struct FieldOption: Equatable, Sendable, Hashable {
     }
 }
 
-/// An item another item points at. `databaseKey` is nil for a database a person created.
+/// An item another item points at. `databaseKey` is nil for a database a person created. `path` is, for a project a
+/// picker offers, the names from its top-level project down to it, itself last; it is empty for anything else.
 public struct FieldTarget: Equatable, Sendable, Hashable {
 
     public let id: String
     public let databaseKey: String?
     public let title: String
     public let color: String?
+    public let path: [String]
 
-    public init(id: String, databaseKey: String?, title: String, color: String?) {
+    public init(id: String, databaseKey: String?, title: String, color: String?, path: [String] = []) {
         self.id = id
         self.databaseKey = databaseKey
         self.title = title
         self.color = color
+        self.path = path
     }
 }
 

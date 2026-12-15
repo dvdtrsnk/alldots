@@ -801,6 +801,100 @@ with an extension of its media type (`attachmentFileName` in `shared/domain`); `
 name that sanitizer would change as `INVALID_DATA`, so no path reaches the file system. Every end of the session
 deletes them.
 
+## The project tree
+
+Projects form a tree through the `parent` relation of the Projects database, and the shared layer is the one place that
+knows it (`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`, the
+_Mobile_ section).
+
+- `ProjectTree` (`shared/domain`) is built from the `parent` of each project and answers roots, children, descendants,
+  ancestors, level and path without recursion; a missing parent, a self reference or a cycle reads as a top-level
+  project. `ProjectContext` holds the tree with the project items it was built from, read by `LoadProjectContext`
+  (`CatalogRepository.projectTree()` reads the projects with their `parent` for the pickers and the task list).
+- A move is `MoveProject` (`shared/domain`) over `ProjectTreeWrites.moveProject`, which `HttpCollectionWrites` sends as
+  `PUT /api/items/:id/relations/parent` through the write path of every other write, so it also waits in the offline
+  queue and `QueuedWriteProjection` shows it in the kept projects and items. `ProjectTree.refusalOfMove` refuses a move
+  the device can see is invalid before any request; the server's four refusals come back as the same `ProjectTreeRefusal`
+  in `ProjectMoveOutcome.Refused`, decoded from `details.code`. State never carries their text: each platform renders
+  one string per value.
+- The all-projects page (`CollectionViewModel` with the Projects database and the `Everything` scope) reads the whole
+  matching list and every project through `CollectionReader`, at most 1000 of each (`QUERY_ALL_LIMIT`), with no next
+  page. It keeps the tag sections of
+  `docs/adr/2026-12-05-a-collections-declared-property-sections-its-list-instead-of-a-chip-bar.md`, and the tree is
+  nested inside them: a project is in the section of each of its tags, the section of the projects with no tag is
+  always shown, the rows follow the status order, a heading collapses its section, and a project dropped on another
+  section is `CollectionAction.MoveToSection`, as in every other list. `CollectionSection.rows` is the flat list of a
+  section, and `CollectionSection.tree` its `ProjectTreeRow` rows (depth within the section, `childCount`, `expanded`,
+  `dimmed`, `hasParent`). `tree` is empty, and the section drawn flat, in every other list, in a section with no
+  project, in the gallery and on the board, when the section property is a system property (not movable) and when the
+  database has no section property; the screen draws a section as a tree only when its `tree` has rows.
+  `CollectionState.tree` (`ProjectTreeView`) holds the rest: the `MovePicker` (`projectId`, `title`, `canClearParent`,
+  `search`, `candidates`) and the last `ProjectTreeRefusal`. The tree actions are `CollectionAction.Tree`.
+- The nesting inside a section (`nestSections`) is the shared layer's alone. A project is a top-level row of a section
+  unless the project it lies under is shown in the same section, and then it is listed under that project, not as a
+  top-level row as well, while it stays in the section of each of its tags. Every project below a project that a
+  section shows is shown under it, whatever its own tags, in the order of the database and down to the tenth level,
+  when it matches what the list is narrowed by or lies above a project that does, so a project shows its subprojects in
+  every section it is in. A parent that is trashed or unknown reads as no parent,
+  and a cycle is cut by `ProjectTree`. Top-level rows follow the order of the status options, then of the database. A
+  project that does not match the quick filter, the search or the filters but lies above one that does is shown dimmed
+  and open, from the one above the match up to the first matching project, in each section the match is in; that first
+  match is shown in the section when it is a project of the section or lies below a project the section shows. Whether a
+  project is open is kept once per project in the shared ViewModel (`CollectionAction.Tree.ToggleExpanded`) for all the
+  sections that show it; every project that has children starts open, and Retry forgets it.
+- A drop on a project's row is `CollectionAction.Tree.Move`, and the Top level zone, which stays under the list while
+  some project lies under another, and the "Top level" action of a row, offered while it has a parent
+  (`ProjectTreeRow.hasParent`), are `ClearParent`. A project dropped on a section that has no parent is `MoveToSection`,
+  which writes its tags; one that has a parent is `MoveToSection` too, which `CollectionSectionMoves` writes in two
+  halves through `CollectionTreeFlow.leaveParent`: the parent is cleared first (`PUT /api/items/:id/relations/parent`,
+  `null`), and only when the server has that is the section's value written, with the version the project had, because
+  a relation write bumps no version. Both are shown at once and the list is read again afterwards. A clearing that is
+  refused or fails is undone and shown like a refused move under a project, and nothing else is written; a tag write
+  that fails after the clearing leaves the project at the top level with its tags put back. A drop on the section the
+  project was dragged from only clears the parent and writes no tags, also when the project is shown there only through
+  its parent. A project shown only as a dimmed parent is not among the loaded items, so a drop of it on a section is
+  ignored, and `WritingItems` is the one registry that ignores a move of a project whose earlier write is still
+  running, whichever of the two moves it is. Offline the two writes queue in that order and replay in it; a clearing
+  the server refuses only at replay drops that write and does not stop the tag write
+  (`docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md`).
+- The device sends the database's `collectionFilter` with every query, which is what leaves system projects out of that
+  list; the server applies it only to counts with `collection: true`, and the catalog's read of the tree sends none,
+  so a system project is in that tree marked `system`. The Move-under picker is `ProjectTree.moveTargetsOf`,
+  `refusalOfMove` over every project, and offers "Top level" only while `MovePicker.canClearParent`. The screen's
+  highlight of a row a drag may land on is only a hint over the rows of that row's own section (not the dragged
+  project and not below it); a row that lies below the dragged project only in a section that does not show the dragged
+  project lights up, and the guard refuses that drop with the reason like every other invalid move. A row that does not
+  accept the dragged project answers the drag `.forbidden` instead of standing aside, which is meant to keep the drop
+  from reaching the section around it; that is the design's intent, not yet seen on a running app.
+- A project's detail shows `ItemState.project` (`ProjectView`): its parent, its subprojects, the
+  `includeSubprojects` switch, and the offer to close the subprojects with the project.
+- `includeSubprojects` is sent with a project's related reads, the mail thread list (only with a `projectId`), its
+  changes and its facets; `FileMailThreadListCache` keeps one file per view, and the flag is part of the view.
+  `ItemFilterMatch` reads `relation_in_project_subtree` as the project itself and `relation_path_in_project_subtree` as
+  matching nothing, so a made-up item waits for the server instead of showing where it may not belong.
+- A picker that picks a project shows its path ("Parent > Child", `PROJECT_PATH_SEPARATOR`) and finds it by any of the
+  names (`pathMatches`, `shared/domain`). The generic relation picker gets the path from `FindRelationTargets`
+  (`RelationTarget.path`, `TargetView.path`), which reads the whole tree and still leaves out the closed and the system
+  projects; the catalog's projects (`CatalogRepository.projects()`, the Tasks and Events picker) carry `parentId` and
+  `ancestors` and come in tree order, and a project is a system project there when it carries `systemActive`, true or
+  false, as it is for the guards. The project picker of a task or an event searches in the shared ViewModel
+  (`ItemDetailsAction.SearchProjects`, `ItemDetailsState.projectSearch`) with the same `pathMatches`, so no platform
+  writes the rule again. The project filters of Tasks and mail (`TaskFilterOption.ancestors`,
+  `MailFilterOption.ancestors`) show the path with `ProjectPath.text` and have no search of their own.
+- Tasks and mail lists opened from a project's detail carry `includeSubprojects` (`TasksStart`, `MailListStart`,
+  `CollectionTarget.OfItem`); the scope's own default is `false`, and the detail, the Tasks filter and the mail list
+  start at `true`. "Only this project" is on when the flag is off, and the three screens share
+  `OnlyThisProjectSwitch` (DesignSystem) for that. A row of a subproject shows a chip with the subproject's name
+  (`SubprojectChip`): a `TaskRow` has `fromSubproject`, a `CollectionRow` of a related list has `subproject` and
+  `subprojectColor`, a `MailThreadItem` has `fromSubproject`. The collection rows and the mail threads learn the
+  project the list stands for from `subtreeOf` (`CollectionConfig`, `MailThreadsState`), since a filter is opaque to the
+  presentation layer; an item tied to that project and to a subproject is the project's own and has no chip. The notes
+  of a project are never merged, so `showProjectNotes` has no flag, and a task added from a project's list belongs to
+  that project.
+- The delete impact of a project (`DeleteImpact.subprojects`) is the one place that says how many subprojects the delete
+  leaves at the top level: the server also lists them as a `projects` related row, which the data layer drops when
+  `subprojects` is above 0 so the confirmation does not name them twice.
+
 ## Decisions
 
 - [`docs/adr/2026-10-24-monorepo-holds-backend-web-and-mobile.md`](../../docs/adr/2026-10-24-monorepo-holds-backend-web-and-mobile.md)
@@ -815,4 +909,5 @@ deletes them.
 - [`docs/adr/2026-11-26-the-wake-guard-holds-the-volume-up-with-undocumented-uikit-internals.md`](../../docs/adr/2026-11-26-the-wake-guard-holds-the-volume-up-with-undocumented-uikit-internals.md)
 - [`docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md`](../../docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md)
 - [`docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md`](../../docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md)
+- [`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`](../../docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md)
 - [`docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md`](../../docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md)

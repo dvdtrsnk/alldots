@@ -26,7 +26,15 @@ final class MailViewModelTests: XCTestCase {
         viewModel.send(.retry)
         viewModel.send(.search("is:unread"))
         viewModel.send(.toggleRead(threadId: "t1"))
-        XCTAssertEqual(model.actions, [.retry, .search("is:unread"), .toggleRead(threadId: "t1")])
+        viewModel.send(.setIncludeSubprojects(false))
+        viewModel.send(.setIncludeSubprojects(true))
+        XCTAssertEqual(
+            model.actions,
+            [
+                .retry, .search("is:unread"), .toggleRead(threadId: "t1"), .setIncludeSubprojects(false),
+                .setIncludeSubprojects(true)
+            ]
+        )
     }
 
     @MainActor

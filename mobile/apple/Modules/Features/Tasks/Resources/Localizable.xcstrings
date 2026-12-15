@@ -1009,6 +1009,38 @@
         }
       }
     },
+    "details.project.noMatch" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Žádný projekt neodpovídá"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No project matches"
+          }
+        }
+      }
+    },
+    "details.project.search" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hledat projekty"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search projects"
+          }
+        }
+      }
+    },
     "details.reminder" : {
       "localizations" : {
         "cs" : {
@@ -3760,6 +3792,22 @@
         }
       }
     },
+    "tasks.filter.onlyThis" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jen tento projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only this project"
+          }
+        }
+      }
+    },
     "tasks.filter.project" : {
       "localizations" : {
         "cs" : {
@@ -3940,6 +3988,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Flagged"
+          }
+        }
+      }
+    },
+    "tasks.row.fromSubproject" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Z podprojektu %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From subproject %@"
           }
         }
       }

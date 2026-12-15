@@ -1188,6 +1188,22 @@
         }
       }
     },
+    "collection.row.fromSubproject" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Z podprojektu %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From subproject %@"
+          }
+        }
+      }
+    },
     "collection.sort" : {
       "localizations" : {
         "cs" : {
@@ -1200,6 +1216,214 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sort by"
+          }
+        }
+      }
+    },
+    "collection.tree.collapse" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sbalit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse"
+          }
+        }
+      }
+    },
+    "collection.tree.context" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazeno, protože odpovídá projekt pod ním."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shown because a project under it matches."
+          }
+        }
+      }
+    },
+    "collection.tree.expand" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozbalit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand"
+          }
+        }
+      }
+    },
+    "collection.tree.level" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úroveň %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Level %lld"
+          }
+        }
+      }
+    },
+    "collection.tree.moveUnder" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesunout pod…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move under…"
+          }
+        }
+      }
+    },
+    "collection.tree.moveUnder.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesunout „%@“ pod…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move “%@” under…"
+          }
+        }
+      }
+    },
+    "collection.tree.refusal.cycle" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt nejde vložit pod jeho vlastní podprojekt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A project can’t be put under one of its own subprojects."
+          }
+        }
+      }
+    },
+    "collection.tree.refusal.depthExceeded" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekty by byly vnořené příliš hluboko."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The projects would be nested too deep."
+          }
+        }
+      }
+    },
+    "collection.tree.refusal.ownParent" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt nejde vložit sám pod sebe."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A project can’t be put under itself."
+          }
+        }
+      }
+    },
+    "collection.tree.refusal.systemNotNestable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vestavěný projekt nejde přesouvat a nic se pod něj vložit nedá."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A built-in project can’t be moved, and nothing can be put under it."
+          }
+        }
+      }
+    },
+    "collection.tree.refusal.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt nejde přesunout"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project can’t be moved"
+          }
+        }
+      }
+    },
+    "collection.tree.topLevel" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nejvyšší úroveň"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Top level"
+          }
+        }
+      }
+    },
+    "collection.tree.topLevel.zone" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pusť sem pro přesun na nejvyšší úroveň"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drop here to move it to the top level"
           }
         }
       }
@@ -1600,6 +1824,58 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Occurrences of the repeating series: %lld"
+          }
+        }
+      }
+    },
+    "delete.subprojects %lld" : {
+      "localizations" : {
+        "cs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld podprojekt se stane samostatným projektem"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld podprojekty se stanou samostatnými projekty"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld podprojektu se stane samostatnými projekty"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld podprojektů se stane samostatnými projekty"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld subproject becomes a standalone project"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld subprojects become standalone projects"
+                }
+              }
+            }
           }
         }
       }
@@ -2692,6 +2968,106 @@
         }
       }
     },
+    "project.closeOffer.confirm" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzavřít i podprojekty"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close subprojects too"
+          }
+        }
+      }
+    },
+    "project.closeOffer.dismiss" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jen tento projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Just this project"
+          }
+        }
+      }
+    },
+    "project.closeOffer.message %lld" : {
+      "localizations" : {
+        "cs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pod tímto projektem je stále aktivní %lld podprojekt."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pod tímto projektem jsou stále aktivní %lld podprojekty."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pod tímto projektem je stále aktivních %lld podprojektu."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pod tímto projektem je stále aktivních %lld podprojektů."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld subproject below this project is still active."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld subprojects below this project are still active."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "project.closeOffer.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzavřít i podprojekty?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close the subprojects too?"
+          }
+        }
+      }
+    },
     "project.deadline" : {
       "localizations" : {
         "cs" : {
@@ -2820,6 +3196,54 @@
         }
       }
     },
+    "project.onlyThis" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jen tento projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only this project"
+          }
+        }
+      }
+    },
+    "project.onlyThis.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úkoly, pošta, soubory a další kolekce tohoto projektu počítají i položky jeho podprojektů, pokud tohle není zapnuté."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The tasks, mail, files and other collections of this project count its subprojects' items too, unless this is on."
+          }
+        }
+      }
+    },
+    "project.parent.label" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadřazený projekt: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parent project: %@"
+          }
+        }
+      }
+    },
     "project.pinned.footer" : {
       "localizations" : {
         "cs" : {
@@ -2896,6 +3320,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Which people, domains and keywords mark the mail of this project."
+          }
+        }
+      }
+    },
+    "project.subproject.closed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, uzavřený"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, closed"
+          }
+        }
+      }
+    },
+    "project.subprojects" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podprojekty"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subprojects"
           }
         }
       }

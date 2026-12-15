@@ -32,6 +32,21 @@ struct RelationPickerSheet: View {
     }
 }
 
+// MARK: - Methods
+extension RelationPickerSheet {
+
+    /// The name a candidate is shown by: a project that lies under another with the names above it ("Parent > Child"),
+    /// any other item by its title.
+    static func name(of target: FieldTarget) -> String {
+        target.path.isEmpty ? target.title : ProjectPath.text(target.path)
+    }
+
+    /// The same for VoiceOver, which reads the names one by one rather than the separator.
+    static func spokenName(of target: FieldTarget) -> String {
+        target.path.isEmpty ? target.title : target.path.joined(separator: ", ")
+    }
+}
+
 // MARK: - Subviews
 private extension RelationPickerSheet {
 
@@ -54,13 +69,15 @@ private extension RelationPickerSheet {
                             isRound: true,
                             size: 30
                         )
-                        Text(target.title)
+                        Text(Self.name(of: target)).lineLimit(2)
                         Spacer()
                     }
                     .contentShape(Rectangle())
                 }
                 .listRowButton()
                 .foregroundStyle(.primary)
+                .accessibilityLabel(Text(Self.spokenName(of: target)))
+                .accessibilityIdentifier(CollectionsIdentifiers.pickerCandidatePrefix + target.id)
             }
         }
     }

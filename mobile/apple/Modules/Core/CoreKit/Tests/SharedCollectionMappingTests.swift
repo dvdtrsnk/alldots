@@ -38,7 +38,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         ]
         for (kotlin, native) in kinds {
             let section = SharedSDK.CollectionSection(
-                kind: kotlin, key: "k", label: "l", color: nil, rows: [], icon: nil
+                kind: kotlin, key: "k", label: "l", color: nil, rows: [], icon: nil, tree: []
             )
             XCTAssertEqual(SharedCollectionScreenModel.section(section).kind, native)
         }
@@ -71,7 +71,9 @@ final class SharedCollectionMappingTests: XCTestCase {
             date: "2027-01-31",
             subtitle: [.text("t")],
             fileType: "PDF",
-            rating: 4
+            rating: 4,
+            subproject: "Child project",
+            subprojectColor: "#AF52DE"
         )
         XCTAssertEqual(
             mapped.sections,
@@ -98,6 +100,82 @@ final class SharedCollectionMappingTests: XCTestCase {
         XCTAssertTrue(SharedCollectionScreenModel.state(fullState()).sectionsMovable)
     }
 
+    // MARK: - Project tree
+    @MainActor
+    func testCollectionMapsNoTreeForACollectionThatDoesNotNest() {
+        XCTAssertNil(SharedCollectionScreenModel.state(fullState()).tree)
+    }
+
+    @MainActor
+    func testCollectionMapsTheNestedRowsOfASection() throws {
+        let mapped = SharedCollectionScreenModel.state(treeState(picker: nil, refusal: nil))
+        let section = try XCTUnwrap(mapped.sections.first)
+        XCTAssertEqual(section.rows.map(\.id), ["a", "b"])
+        XCTAssertEqual(
+            section.tree,
+            [
+                ProjectTreeRow(
+                    row: CollectionRow(
+                        id: "a", title: "Parent project", group: nil, date: nil, subtitle: [], fileType: nil
+                    ),
+                    depth: 0,
+                    childCount: 1,
+                    expanded: true,
+                    dimmed: true,
+                    hasParent: false
+                ),
+                ProjectTreeRow(
+                    row: CollectionRow(
+                        id: "b", title: "Child project", group: nil, date: nil, subtitle: [], fileType: nil
+                    ),
+                    depth: 1,
+                    childCount: 0,
+                    expanded: false,
+                    dimmed: false,
+                    hasParent: true
+                )
+            ]
+        )
+        let tree = try XCTUnwrap(mapped.tree)
+        XCTAssertNil(tree.picker)
+        XCTAssertNil(tree.refusal)
+    }
+
+    @MainActor
+    func testCollectionMapsTheMoveUnderChoiceOfTheProjectTree() throws {
+        let picker = SharedSDK.MovePicker(
+            projectId: "b",
+            title: "Child project",
+            canClearParent: true,
+            search: "par",
+            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"])]
+        )
+        let tree = try XCTUnwrap(SharedCollectionScreenModel.state(treeState(picker: picker, refusal: nil)).tree)
+        XCTAssertEqual(
+            tree.picker,
+            MovePicker(
+                projectId: "b",
+                title: "Child project",
+                canClearParent: true,
+                search: "par",
+                candidates: [MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"])]
+            )
+        )
+    }
+
+    @MainActor
+    func testCollectionMapsEveryRefusalOfTheProjectTree() throws {
+        let refusals: [(SharedSDK.ProjectTreeRefusal, CoreKit.ProjectTreeRefusal)] = [
+            (.ownParent, .ownParent), (.systemNotNestable, .systemNotNestable), (.cycle, .cycle),
+            (.depthExceeded, .depthExceeded)
+        ]
+        for (kotlin, native) in refusals {
+            XCTAssertEqual(SharedCollectionScreenModel.refusal(kotlin), native)
+            let tree = try XCTUnwrap(SharedCollectionScreenModel.state(treeState(picker: nil, refusal: kotlin)).tree)
+            XCTAssertEqual(tree.refusal, native)
+        }
+    }
+
     @MainActor
     func testCollectionMapsAFailureAndTheInitialState() {
         let failed = SharedSDK.CollectionState(
@@ -122,7 +200,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             canCreate: false,
             canUpload: false,
             creating: false,
-            writeFailure: nil
+            writeFailure: nil,
+            tree: nil
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -141,7 +220,9 @@ private extension SharedCollectionMappingTests {
             date: "2027-01-31",
             subtitle: [SharedSDK.FieldContentText(text: "t")],
             fileType: "PDF",
-            rating: KotlinInt(int: 4)
+            rating: KotlinInt(int: 4),
+            subproject: "Child project",
+            subprojectColor: "#AF52DE"
         )
         return SharedSDK.CollectionState(
             phase: .content,
@@ -164,7 +245,8 @@ private extension SharedCollectionMappingTests {
             layout: .board,
             sections: [
                 SharedSDK.CollectionSection(
-                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row], icon: nil
+                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row], icon: nil,
+                    tree: []
                 )
             ],
             filterSheet: sheet(),
@@ -176,7 +258,80 @@ private extension SharedCollectionMappingTests {
             canCreate: true,
             canUpload: true,
             creating: true,
-            writeFailure: SharedSDK.Failed(kind: nil)
+            writeFailure: SharedSDK.Failed(kind: nil),
+            tree: nil
+        )
+    }
+
+    /// A row of a section with only its title, which is all the nested rows of a test need.
+    func treeRow(_ id: String, _ title: String) -> SharedSDK.CollectionRow {
+        SharedSDK.CollectionRow(
+            id: id, title: title, group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+            subproject: nil, subprojectColor: nil
+        )
+    }
+
+    /// A section whose nested rows are a dimmed parent, open, and its child.
+    func treeSection() -> SharedSDK.CollectionSection {
+        SharedSDK.CollectionSection(
+            kind: .option,
+            key: "a",
+            label: "A",
+            color: nil,
+            rows: [treeRow("a", "Parent project"), treeRow("b", "Child project")],
+            icon: nil,
+            tree: [
+                SharedSDK.ProjectTreeRow(
+                    row: treeRow("a", "Parent project"),
+                    depth: 0,
+                    childCount: 1,
+                    expanded: true,
+                    dimmed: true,
+                    hasParent: false
+                ),
+                SharedSDK.ProjectTreeRow(
+                    row: treeRow("b", "Child project"),
+                    depth: 1,
+                    childCount: 0,
+                    expanded: false,
+                    dimmed: false,
+                    hasParent: true
+                )
+            ]
+        )
+    }
+
+    /// The Projects database's state with that section and the given picker and refusal.
+    func treeState(
+        picker: SharedSDK.MovePicker?,
+        refusal: SharedSDK.ProjectTreeRefusal?
+    ) -> SharedSDK.CollectionState {
+        let section = treeSection()
+        let tree = SharedSDK.ProjectTreeView(picker: picker, refusal: refusal)
+        return SharedSDK.CollectionState(
+            phase: .content,
+            failure: nil,
+            header: nil,
+            search: "",
+            quickFilters: [],
+            selectedQuickFilter: nil,
+            sorts: [],
+            selectedSort: nil,
+            descending: false,
+            layouts: [.list],
+            layout: .list,
+            sections: [section],
+            filterSheet: nil,
+            sectionsMovable: false,
+            activeFilterCount: 0,
+            hasMore: false,
+            loadingMore: false,
+            refreshing: false,
+            canCreate: false,
+            canUpload: false,
+            creating: false,
+            writeFailure: nil,
+            tree: tree
         )
     }
 

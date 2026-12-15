@@ -2,8 +2,8 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// One task of a list: its checkbox, its title (tap to rename in place), the line under it and, while it is renamed,
-/// a button for Podrobnosti.
+/// One task of a list: its checkbox, its title (tap to rename in place), the line under it, the chip with the name of
+/// the subproject it comes from and, while it is renamed, a button for Podrobnosti.
 struct TaskRowView: View {
 
     // MARK: - Dependencies
@@ -25,6 +25,7 @@ struct TaskRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 title
                 if !meta.isEmpty { metaText.font(.subheadline) }
+                subprojectChip
             }
             Spacer(minLength: 0)
             if row.flagged {
@@ -69,6 +70,19 @@ private extension TaskRowView {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: beginEdit)
         }
+    }
+
+    /// The name of the subproject a task of the project's list comes from, in the subproject's color.
+    @ViewBuilder var subprojectChip: some View {
+        if row.fromSubproject, let project = row.projectTitle {
+            SubprojectChip(name: project, tint: Color(hex: row.projectColor) ?? Theme.Colors.accent)
+                .accessibilityLabel(Text(subprojectLabel(project)))
+                .accessibilityIdentifier(TasksIdentifiers.subprojectChipPrefix + row.id)
+        }
+    }
+
+    func subprojectLabel(_ project: String) -> String {
+        String(format: String(localized: "tasks.row.fromSubproject", bundle: .module), locale: .current, project)
     }
 
     var detailsButton: some View {

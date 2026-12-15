@@ -9,10 +9,12 @@ public enum CollectionTarget: Equatable, Sendable, Hashable {
     /// the schema, as the overview row that opens a database by its id does: it tells the screen which app module's
     /// switch it leaves for even when the app module is switched off before the schema read answers.
     case whole(databaseKey: String?, databaseId: String?, ownerModuleId: String? = nil)
-    /// The items whose relation `relationKey` holds the item `itemId` (the files of a project).
-    case ofItem(databaseKey: String, relationKey: String, itemId: String)
-    /// The items a filter selects, such as the filter of an item's related collection.
-    case matching(databaseKey: String?, databaseId: String?, filterJson: String)
+    /// The items whose relation `relationKey` holds the item `itemId` (the files of a project). For a project,
+    /// `includeSubprojects` adds the items of the projects below it; it is set only when `itemId` is a project.
+    case ofItem(databaseKey: String, relationKey: String, itemId: String, includeSubprojects: Bool = false)
+    /// The items a filter selects, such as the filter of an item's related collection. `subtreeOf` is the project
+    /// whose subprojects' items the filter holds too, when it is such a related collection of a project.
+    case matching(databaseKey: String?, databaseId: String?, filterJson: String, subtreeOf: String? = nil)
 }
 
 public enum CollectionPhase: Equatable, Sendable {
@@ -103,6 +105,11 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
     public let fileType: String?
     /// The person's own stars (1 to 5) of a book, a film or the like; nil without any.
     public let rating: Int?
+    /// The name of the subproject the item comes from, in a list of a project's subprojects' items when the item is
+    /// tied to a project below it and not to the project itself; nil otherwise.
+    public let subproject: String?
+    /// The `#RRGGBB` colour of `subproject`, when it has one.
+    public let subprojectColor: String?
 
     public init(
         id: String,
@@ -111,7 +118,9 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         date: String?,
         subtitle: [FieldContent],
         fileType: String?,
-        rating: Int? = nil
+        rating: Int? = nil,
+        subproject: String? = nil,
+        subprojectColor: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -120,6 +129,8 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         self.subtitle = subtitle
         self.fileType = fileType
         self.rating = rating
+        self.subproject = subproject
+        self.subprojectColor = subprojectColor
     }
 }
 
@@ -133,6 +144,9 @@ public struct CollectionSection: Equatable, Sendable, Identifiable {
     public let rows: [CollectionRow]
     /// The icon of an area section, an SF Symbol name or an emoji; nil when the section has none.
     public let icon: String?
+    /// On the all-projects list the same projects nested as the section draws them: a project listed under the project
+    /// it lies under, and the subprojects a project brings with it. Empty on every other list, which draws `rows`.
+    public let tree: [ProjectTreeRow]
 
     public var id: String { "\(kind)-\(key)" }
 
@@ -142,7 +156,8 @@ public struct CollectionSection: Equatable, Sendable, Identifiable {
         label: String,
         color: String?,
         rows: [CollectionRow],
-        icon: String? = nil
+        icon: String? = nil,
+        tree: [ProjectTreeRow] = []
     ) {
         self.kind = kind
         self.key = key
@@ -150,6 +165,7 @@ public struct CollectionSection: Equatable, Sendable, Identifiable {
         self.color = color
         self.rows = rows
         self.icon = icon
+        self.tree = tree
     }
 }
 
@@ -231,6 +247,9 @@ public struct CollectionState: Equatable, Sendable {
     public var canUpload: Bool
     public var creating: Bool
     public var writeFailure: Failed?
+    /// What the whole Projects database, whose projects nest, keeps besides its sections: the "Move under..." choice
+    /// and the last refused move. The nested rows are in each section's `tree`.
+    public var tree: ProjectTreeView?
 
     public init(
         phase: CollectionPhase = .loading,
@@ -254,7 +273,8 @@ public struct CollectionState: Equatable, Sendable {
         canCreate: Bool = false,
         canUpload: Bool = false,
         creating: Bool = false,
-        writeFailure: Failed? = nil
+        writeFailure: Failed? = nil,
+        tree: ProjectTreeView? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -278,6 +298,7 @@ public struct CollectionState: Equatable, Sendable {
         self.canUpload = canUpload
         self.creating = creating
         self.writeFailure = writeFailure
+        self.tree = tree
     }
 }
 
@@ -293,6 +314,7 @@ public enum CollectionAction: Equatable, Sendable {
     case selectLayout(CollectionLayout)
     case loadMore
     case openItem(id: String)
+    /// Clears the last failed write and, in the project tree, the last refused move.
     case dismissWriteFailure
     /// Moves the item from the section keyed `fromSection` to the section keyed `toSection` of the property the list
     /// is sectioned by; the unsorted section's key is empty, and moving there clears the property.
@@ -300,8 +322,25 @@ public enum CollectionAction: Equatable, Sendable {
     /// Changes the choice the section keyed `key` stands for (an area of the projects) for every item: a new name, a
     /// colour (`#RRGGBB`), an icon (an SF Symbol name or an emoji) or any of them; nil leaves that part as it is.
     case editSection(key: String, label: String?, color: String?, icon: String?)
+    case tree(Tree)
     case filter(Filter)
     case write(Write)
+
+    /// The tree of the all-projects page: opening and closing a project, and putting one under another.
+    public enum Tree: Equatable, Sendable {
+
+        /// Opens a project that is closed, or closes one that is open; a dimmed project stays open.
+        case toggleExpanded(projectId: String)
+        /// Puts the project under `parentId` with one write of its parent. A move the tree already shows to be invalid
+        /// is not sent but comes back as `ProjectTreeView.refusal`.
+        case move(projectId: String, parentId: String)
+        /// Puts the project at the top level.
+        case clearParent(projectId: String)
+        case openMovePicker(projectId: String)
+        /// Narrows the choice to the projects whose path holds the text; an empty text shows them all.
+        case searchMovePicker(String)
+        case closeMovePicker
+    }
 
     /// The filter sheet.
     public enum Filter: Equatable, Sendable {

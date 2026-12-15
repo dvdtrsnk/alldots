@@ -25,11 +25,19 @@ public struct TasksStart: Equatable, Hashable, Sendable {
     public let tab: TasksTab
     public let hideDone: Bool
     public let projectId: String?
+    /// Whether the project stands for its subprojects too (true) or only itself ("Only this project").
+    public let includeSubprojects: Bool
 
-    public init(tab: TasksTab = .today, hideDone: Bool = false, projectId: String? = nil) {
+    public init(
+        tab: TasksTab = .today,
+        hideDone: Bool = false,
+        projectId: String? = nil,
+        includeSubprojects: Bool = true
+    ) {
         self.tab = tab
         self.hideDone = hideDone
         self.projectId = projectId
+        self.includeSubprojects = includeSubprojects
     }
 }
 
@@ -55,6 +63,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let missed: Bool
     /// The person decided not to do the task: a cross where a done task has a check.
     public let skipped: Bool
+    /// The task belongs to a project below the one the list is filtered to, whose name `projectTitle` is.
+    public let fromSubproject: Bool
 
     public init(
         id: String,
@@ -71,7 +81,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         repeatRule: RepeatRule? = nil,
         overdue: Bool = false,
         missed: Bool = false,
-        skipped: Bool = false
+        skipped: Bool = false,
+        fromSubproject: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -88,6 +99,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.overdue = overdue
         self.missed = missed
         self.skipped = skipped
+        self.fromSubproject = fromSubproject
     }
 }
 
@@ -110,12 +122,19 @@ public struct TaskFilterOption: Equatable, Sendable, Identifiable {
     public let title: String
     public let color: String?
     public let count: Int
+    /// The names above the project, the top-level project's first, so two projects of one name under different
+    /// parents are told apart by their path.
+    public let ancestors: [String]
 
-    public init(id: String, title: String, color: String? = nil, count: Int) {
+    /// The names from the top-level project down to this one, itself last.
+    public var path: [String] { ancestors + [title] }
+
+    public init(id: String, title: String, color: String? = nil, count: Int, ancestors: [String] = []) {
         self.id = id
         self.title = title
         self.color = color
         self.count = count
+        self.ancestors = ancestors
     }
 }
 
@@ -135,6 +154,8 @@ public struct TasksState: Equatable, Sendable {
     public var hideDone: Bool
     public var projectId: String?
     public var flaggedOnly: Bool
+    /// Whether the chosen project stands for its subprojects too (true) or only itself ("Only this project").
+    public var includeSubprojects: Bool
     public var filterActive: Bool
     public var groups: [TaskGroup]
     public var openCount: Int
@@ -150,6 +171,7 @@ public struct TasksState: Equatable, Sendable {
         hideDone: Bool = false,
         projectId: String? = nil,
         flaggedOnly: Bool = false,
+        includeSubprojects: Bool = true,
         filterActive: Bool = false,
         groups: [TaskGroup] = [],
         openCount: Int = 0,
@@ -163,6 +185,7 @@ public struct TasksState: Equatable, Sendable {
         self.hideDone = hideDone
         self.projectId = projectId
         self.flaggedOnly = flaggedOnly
+        self.includeSubprojects = includeSubprojects
         self.filterActive = filterActive
         self.groups = groups
         self.openCount = openCount
@@ -179,6 +202,9 @@ public enum TasksAction: Equatable, Sendable {
     case toggleHideDone
     case setProject(String?)
     case setFlaggedOnly(Bool)
+    /// Whether the chosen project stands for its subprojects too (true) or only itself; it changes nothing while no
+    /// project is chosen.
+    case setIncludeSubprojects(Bool)
     case clearFilters
     case retry
     case refresh

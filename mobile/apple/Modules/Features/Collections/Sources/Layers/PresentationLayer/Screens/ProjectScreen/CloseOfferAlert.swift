@@ -1,0 +1,60 @@
+import CoreKit
+import SwiftUI
+
+/// Asks, once a project was set to done or archived while projects below it are still active, whether to close those
+/// too. Either answer is a button: "Close subprojects too" writes the project's new status on each of them, and "Just
+/// this project" leaves them as they are. It is shown while the project is not being closed and only on the screen
+/// that is on top (`isEnabled`), because the settings sheet where the status is set covers the project's screen.
+struct CloseOfferAlert: ViewModifier {
+
+    // MARK: - Dependencies
+    let project: ProjectView?
+    let isEnabled: Bool
+    let send: (ItemAction) -> Void
+
+    // MARK: - Body
+    func body(content: Content) -> some View {
+        content.alert(
+            Text("project.closeOffer.title", bundle: .module),
+            isPresented: Binding(get: { isShown }, set: { _ in }),
+            presenting: project?.closeOffer
+        ) { _ in
+            Button { send(.project(.closeSubprojects)) } label: {
+                Text("project.closeOffer.confirm", bundle: .module)
+            }
+            .accessibilityIdentifier(CollectionsIdentifiers.closeOfferConfirm)
+            Button(role: .cancel) { send(.project(.dismissCloseOffer)) } label: {
+                Text("project.closeOffer.dismiss", bundle: .module)
+            }
+            .accessibilityIdentifier(CollectionsIdentifiers.closeOfferDismiss)
+        } message: { offer in
+            Text(Self.message(for: offer))
+        }
+    }
+
+    // MARK: - Methods
+    /// "3 subprojects below this project are still active."
+    static func message(for offer: CloseOffer) -> String {
+        String(localized: "project.closeOffer.message \(offer.count)", bundle: .module)
+    }
+}
+
+// MARK: - Private
+private extension CloseOfferAlert {
+
+    var isShown: Bool {
+        isEnabled && project?.closeOffer != nil && project?.closing == false
+    }
+}
+
+// MARK: - View
+extension View {
+
+    func closeOfferAlert(
+        _ project: ProjectView?,
+        isEnabled: Bool = true,
+        send: @escaping (ItemAction) -> Void
+    ) -> some View {
+        modifier(CloseOfferAlert(project: project, isEnabled: isEnabled, send: send))
+    }
+}

@@ -27,6 +27,21 @@ enum CollectionsIdentifiers {
     static let areaEmojiButton = "collection.area.emojiButton"
     static let areaEmojiField = "collection.area.emojiField"
 
+    // MARK: - Project tree
+    /// Followed by the project id, e.g. `collection.tree.toggle.p1`: opens or closes the projects under a project.
+    static let treeTogglePrefix = "collection.tree.toggle."
+    /// The zone a dragged project is dropped on to leave its parent.
+    static let treeTopLevel = "collection.tree.topLevel"
+    /// Followed by the project id: the row's "Move under..." action.
+    static let treeMoveUnderPrefix = "collection.tree.moveUnder."
+    /// Followed by the project id: the row's action that puts the project at the top level.
+    static let treeTopLevelActionPrefix = "collection.tree.topLevelAction."
+    static let movePickerSheet = "collection.movePicker"
+    static let movePickerCancel = "collection.movePicker.cancel"
+    static let movePickerTopLevel = "collection.movePicker.topLevel"
+    /// Followed by the project id, e.g. `collection.movePicker.candidate.p1`.
+    static let movePickerCandidatePrefix = "collection.movePicker.candidate."
+
     // MARK: - Item
     static let itemScreen = "item.screen"
     static let itemTitle = "item.title"
@@ -35,6 +50,8 @@ enum CollectionsIdentifiers {
     /// Followed by the property key.
     static let originPrefix = "item.origin."
     static let pickerSheet = "item.picker"
+    /// Followed by the target's id, e.g. `item.picker.candidate.p1`.
+    static let pickerCandidatePrefix = "item.picker.candidate."
     static let previewSheet = "item.preview"
     static let pageEditor = "item.pageEditor"
     static let pageEditorSheet = "item.pageEditor.sheet"
@@ -50,6 +67,19 @@ enum CollectionsIdentifiers {
     static let projectSettings = "project.settings"
     static let projectMailSignals = "project.settings.mailSignals"
     static let projectTags = "project.tags"
+    /// The line of a nested project that names its parent and opens it.
+    static let projectParent = "project.parent"
+    static let projectSubprojects = "project.subprojects"
+    /// Followed by the subproject's id, e.g. `project.subproject.p2`.
+    static let subprojectPrefix = "project.subproject."
+    /// The switch that counts only the project's own items, not its subprojects'.
+    static let projectOnlyThis = "project.onlyThis"
+    /// Followed by the item's id: the chip that names the subproject an item of a project's list comes from.
+    static let subprojectChipPrefix = "collection.subproject."
+    /// The button that closes the alert that says why a project was not moved.
+    static let treeRefusalDismiss = "collection.tree.refusal.dismiss"
+    static let closeOfferConfirm = "project.closeOffer.confirm"
+    static let closeOfferDismiss = "project.closeOffer.dismiss"
     static let projectSettingsTags = "project.settings.tags"
     static let projectTagsSheet = "project.settings.tags.sheet"
     static let projectTagsCancel = "project.settings.tags.cancel"

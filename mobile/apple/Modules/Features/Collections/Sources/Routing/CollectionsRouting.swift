@@ -18,8 +18,10 @@ public protocol CollectionsRouting: AnyObject {
     // MARK: - Screens of other features
     /// The shared "Podrobnosti" sheet of an event.
     func showEvent(itemId: String)
-    func showProjectTasks(projectId: String)
-    func showProjectMail(projectId: String)
+    /// The tasks of a project; with `includeSubprojects` those of the projects below it too.
+    func showProjectTasks(projectId: String, includeSubprojects: Bool)
+    /// The mail of a project; with `includeSubprojects` that of the projects below it too.
+    func showProjectMail(projectId: String, includeSubprojects: Bool)
     /// Which people, domains and keywords mark the project's mail, with the threads they match.
     func showProjectMailSignals(projectId: String)
     func showProjectNotes(projectId: String)
@@ -34,8 +36,8 @@ final class PreviewCollectionsRouter: CollectionsRouting {
     func showItem(itemId: String, databaseKey: String?) {}
     func showCollection(_ target: CollectionTarget) {}
     func showEvent(itemId: String) {}
-    func showProjectTasks(projectId: String) {}
-    func showProjectMail(projectId: String) {}
+    func showProjectTasks(projectId: String, includeSubprojects: Bool) {}
+    func showProjectMail(projectId: String, includeSubprojects: Bool) {}
     func showProjectMailSignals(projectId: String) {}
     func showProjectNotes(projectId: String) {}
     func showProjectAgent(projectId: String) {}

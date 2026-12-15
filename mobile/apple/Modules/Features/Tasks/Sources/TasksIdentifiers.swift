@@ -15,6 +15,10 @@ enum TasksIdentifiers {
     static let add = "tasks.add"
     static let newTitle = "tasks.newTitle"
     static let filterSheet = "tasks.filterSheet"
+    /// The switch of the filter sheet that leaves out the subprojects of the chosen project.
+    static let filterOnlyThis = "tasks.filter.onlyThis"
+    /// Followed by the task's id: the chip with the name of the subproject a task comes from.
+    static let subprojectChipPrefix = "tasks.subproject."
 
     static let detailsScreen = "taskDetails.screen"
     static let detailsTitle = "taskDetails.title"
@@ -24,6 +28,11 @@ enum TasksIdentifiers {
     static let detailsDelete = "taskDetails.delete"
     static let detailsDate = "taskDetails.date"
     static let detailsProject = "taskDetails.project"
+    /// The row that puts the item in no project.
+    static let detailsProjectNone = "taskDetails.project.none"
+    /// Followed by the project's id, e.g. `taskDetails.project.row.p1`.
+    static let detailsProjectRowPrefix = "taskDetails.project.row."
+    static let detailsProjectPicker = "taskDetails.project.picker"
     static let detailsPeople = "taskDetails.people"
     static let detailsRepeat = "taskDetails.repeat"
     static let detailsRepeatEnd = "taskDetails.repeatEnd"

@@ -59,6 +59,7 @@ extension SharedMailThreadsScreenModel {
             folderId: state.folderId,
             projectId: state.projectId,
             projectName: state.projectName,
+            includeSubprojects: state.includeSubprojects,
             mailboxes: state.mailboxes.map { MailMailboxChip(id: $0.id, name: $0.name) },
             reauthorization: state.reauthorization.map { MailAccountNotice(id: $0.id, name: $0.name, since: $0.since) },
             facets: facets(state.facets),
@@ -77,6 +78,7 @@ extension SharedMailThreadsScreenModel {
         case .selectFilter(let filter): SharedSDK.MailThreadsActionSelectFilter(filter: sharedFilter(filter))
         case .selectMailbox(let id): SharedSDK.MailThreadsActionSelectMailbox(mailboxId: id)
         case .setProject(let id): SharedSDK.MailThreadsActionSetProject(projectId: id)
+        case .setIncludeSubprojects(let include): SharedSDK.MailThreadsActionSetIncludeSubprojects(include: include)
         case .clearContext: SharedSDK.MailThreadsActionClearContext.shared
         case .toggleRead(let id): SharedSDK.MailThreadsActionToggleRead(threadId: id)
         case .dismissFailure: SharedSDK.MailThreadsActionDismissFailure.shared
@@ -149,7 +151,8 @@ extension SharedMailThreadsScreenModel {
             mailboxNames: item.mailboxNames,
             projectName: item.projectName,
             companyName: item.companyName,
-            hasSempDraft: item.hasSempDraft
+            hasSempDraft: item.hasSempDraft,
+            fromSubproject: item.fromSubproject
         )
     }
 
@@ -171,6 +174,12 @@ extension SharedMailThreadsScreenModel {
     }
 
     private static func option(_ option: SharedSDK.MailFilterOption) -> MailFilterOption {
-        MailFilterOption(id: option.id, name: option.name, color: option.color, count: Int(option.count))
+        MailFilterOption(
+            id: option.id,
+            name: option.name,
+            color: option.color,
+            count: Int(option.count),
+            ancestors: option.ancestors
+        )
     }
 }

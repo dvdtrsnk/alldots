@@ -5,6 +5,8 @@ enum MailIdentifiers {
     static let threadsFilter = "mail.threads.filter"
     static let threadRowPrefix = "mail.threads.row."
     static let threadReadPrefix = "mail.threads.read."
+    /// Followed by the thread id: the chip that names the subproject a thread of a project's list comes from.
+    static let subprojectChipPrefix = "mail.threads.subproject."
     static let threadsFolders = "mail.threads.folders"
     static let threadsCompose = "mail.threads.compose"
     static let threadsReauth = "mail.threads.reauth"
@@ -12,6 +14,8 @@ enum MailIdentifiers {
     static let filterSheet = "mail.filter.sheet"
     static let filterClear = "mail.filter.clear"
     static let filterDone = "mail.filter.done"
+    /// The switch that leaves out the threads of the chosen project's subprojects.
+    static let filterOnlyThis = "mail.filter.onlyThis"
 
     static let threadScreen = "mail.thread.screen"
     static let threadFlag = "mail.thread.flag"

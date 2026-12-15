@@ -111,7 +111,47 @@ final class ItemViewModelTests: XCTestCase {
         try await eventually { !router.collections.isEmpty }
         XCTAssertEqual(router.tasks, ["p1"])
         XCTAssertEqual(router.mail, ["p1"])
-        XCTAssertEqual(router.collections, [.matching(databaseKey: "files", databaseId: "f", filterJson: "{\"a\":1}")])
+        XCTAssertEqual(router.tasksIncludeSubprojects, [true], "A project counts its subprojects until told otherwise")
+        XCTAssertEqual(router.mailIncludeSubprojects, [true])
+        XCTAssertEqual(
+            router.collections,
+            [.matching(databaseKey: "files", databaseId: "f", filterJson: "{\"a\":1}", subtreeOf: "p1")],
+            "The related collection of a project that counts its subprojects names the subproject of each row"
+        )
+        observer.cancel()
+    }
+
+    @MainActor
+    func testTheRelatedTasksAndMailOfAProjectOnlyHoldItsOwnWhenTheDetailIsSetToThat() async throws {
+        let ownOnly = ProjectView(
+            parent: nil,
+            subprojects: [],
+            includeSubprojects: false,
+            closeOffer: nil,
+            closing: false
+        )
+        var projectState = state(databaseKey: "projects")
+        projectState.project = ownOnly
+        let model = ScriptedItemScreenModel(
+            state: projectState,
+            effects: [
+                .openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}"),
+                .openCollection(databaseId: "m", databaseKey: "threads", filterJson: nil),
+                .openCollection(databaseId: "f", databaseKey: "files", filterJson: "{}"),
+                .close
+            ]
+        )
+        let router = RouterSpy()
+        let observer = Task { await ItemViewModel(itemId: "p1", model: model, router: router).observe() }
+        try await eventually { !router.mail.isEmpty && !router.collections.isEmpty }
+        XCTAssertEqual(router.tasks, ["p1"])
+        XCTAssertEqual(router.tasksIncludeSubprojects, [false])
+        XCTAssertEqual(router.mailIncludeSubprojects, [false])
+        XCTAssertEqual(
+            router.collections,
+            [.matching(databaseKey: "files", databaseId: "f", filterJson: "{}", subtreeOf: nil)],
+            "Only this project names no subproject, because the list holds none"
+        )
         observer.cancel()
     }
 
@@ -149,7 +189,65 @@ final class ItemViewModelTests: XCTestCase {
         XCTAssertEqual(router.mailSignals, ["p1"])
         XCTAssertEqual(router.notes, ["p1"])
         XCTAssertEqual(router.agents, ["p1"])
-        XCTAssertEqual(router.collections, [.ofItem(databaseKey: "files", relationKey: "projects", itemId: "p1")])
+        XCTAssertEqual(
+            router.collections,
+            [.ofItem(databaseKey: "files", relationKey: "projects", itemId: "p1", includeSubprojects: true)]
+        )
+        XCTAssertEqual(router.tasksIncludeSubprojects, [true])
+        XCTAssertEqual(router.mailIncludeSubprojects, [true])
+    }
+
+    @MainActor
+    func testTheRowsOfAProjectOnlyCountItsOwnItemsWhenOnlyThisProjectIsOn() {
+        var projectState = state(databaseKey: "projects")
+        projectState.project = ProjectView(
+            parent: nil,
+            subprojects: [],
+            includeSubprojects: false,
+            closeOffer: nil,
+            closing: false
+        )
+        let router = RouterSpy()
+        let viewModel = ItemViewModel(
+            itemId: "p1", model: ScriptedItemScreenModel(state: projectState), router: router
+        )
+        viewModel.showProject(.tasks)
+        viewModel.showProject(.mail)
+        viewModel.showProject(.files)
+        viewModel.showProject(.notes)
+        XCTAssertEqual(router.tasksIncludeSubprojects, [false])
+        XCTAssertEqual(router.mailIncludeSubprojects, [false])
+        XCTAssertEqual(
+            router.collections,
+            [.ofItem(databaseKey: "files", relationKey: "projects", itemId: "p1", includeSubprojects: false)]
+        )
+        // The notes of a project are its own whatever is counted: there is no flag to pass.
+        XCTAssertEqual(router.notes, ["p1"])
+    }
+
+    @MainActor
+    func testTheParentAndTheSubprojectsOfAProjectOpenAsProjects() {
+        let router = RouterSpy()
+        let viewModel = ItemViewModel(
+            itemId: "p1", model: ScriptedItemScreenModel(state: state(databaseKey: "projects")), router: router
+        )
+        viewModel.showProject(.project("parent"))
+        viewModel.showProject(.project("child"))
+        XCTAssertEqual(router.items, ["parent:projects", "child:projects"])
+        XCTAssertTrue(router.tasks.isEmpty && router.mail.isEmpty && router.collections.isEmpty)
+    }
+
+    @MainActor
+    func testTheChoicesOfAProjectAboutItsSubprojectsAreForwarded() {
+        let model = ScriptedItemScreenModel(state: state(databaseKey: "projects"))
+        let viewModel = ItemViewModel(itemId: "p1", model: model, router: RouterSpy())
+        viewModel.send(.project(.setIncludeSubprojects(false)))
+        viewModel.send(.project(.closeSubprojects))
+        viewModel.send(.project(.dismissCloseOffer))
+        XCTAssertEqual(
+            model.actions,
+            [.project(.setIncludeSubprojects(false)), .project(.closeSubprojects), .project(.dismissCloseOffer)]
+        )
     }
 
     @MainActor
