@@ -239,19 +239,10 @@ private extension CollectionScreen {
 
     @ToolbarContentBuilder
     func toolbar(_ state: CollectionState) -> some ToolbarContent {
-        PlainToolbarItem(placement: .collectionSearchLeading) {
-            Button(action: openSearch) {
-                Image(systemName: "magnifyingglass")
-            }
-            .accessibilityLabel(Text("picker.search", bundle: .module))
-            .accessibilityIdentifier(CollectionsIdentifiers.searchButton)
-        }
-        if state.header != nil || !state.quickFilters.isEmpty {
-            PlainToolbarItem(placement: .primaryAction) {
+        PlainToolbarItemGroup(placement: .primaryAction) {
+            if state.header != nil || !state.quickFilters.isEmpty {
                 CollectionFilterMenu(state: state, send: viewModel.send)
             }
-        }
-        PlainToolbarItem(placement: .primaryAction) {
             Menu {
                 if state.layouts.count > 1 {
                     Picker(selection: layoutBinding(state)) {
@@ -276,6 +267,11 @@ private extension CollectionScreen {
             }
             .accessibilityLabel(Text("collection.options", bundle: .module))
             .accessibilityIdentifier(CollectionsIdentifiers.layoutMenu)
+            Button(action: openSearch) {
+                Image(systemName: "magnifyingglass")
+            }
+            .accessibilityLabel(Text("picker.search", bundle: .module))
+            .accessibilityIdentifier(CollectionsIdentifiers.searchButton)
         }
     }
 

@@ -28,16 +28,3 @@ extension View {
     }
 
 }
-
-// MARK: - Search toolbar placement
-extension ToolbarItemPlacement {
-
-    /// Search sits at the leading edge of each platform's navigation chrome.
-    public static var collectionSearchLeading: ToolbarItemPlacement {
-        #if os(iOS)
-            .topBarLeading
-        #else
-            .navigation
-        #endif
-    }
-}
