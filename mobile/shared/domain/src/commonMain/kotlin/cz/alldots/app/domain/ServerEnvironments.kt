@@ -2,6 +2,8 @@ package cz.alldots.app.domain
 
 import cz.alldots.app.core.ServerEnvironment
 import cz.alldots.app.core.ServerEnvironmentStorage
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 private const val PRODUCTION_URL = "https://api.alldots.app"
 private const val DEVELOPMENT_URL = "https://api-dev.alldots.app"
@@ -42,14 +44,18 @@ class ServerEnvironments(
         }
 
     /**
-     * Makes [environment] the deployment of the next sign-in. Choosing another one than [current] first signs the
-     * session out, so that nothing of one deployment's account is kept while the app talks to the other. The choice
-     * is stored only after that: a switch that does not finish leaves the old deployment chosen. A deployment the
-     * build does not offer is ignored.
+     * Makes [environment] the deployment of the next sign-in. Choosing another one than [current] stores the choice
+     * and signs the session out, so that nothing of one deployment's account is kept while the app talks to the
+     * other. The choice is stored first: the sign-in form shows as soon as the session is gone, and a preview
+     * build's automatic sign-in must already see the new deployment there instead of signing in again to the old one.
+     * A switch that has begun runs to its end even when its caller is cancelled, so that the choice and the session
+     * never disagree. A deployment the build does not offer is ignored.
      */
     suspend fun switchTo(environment: ServerEnvironment) {
         if (environment !in available() || environment == current()) return
-        auth.signOut()
-        storage.save(environment.key)
+        withContext(NonCancellable) {
+            storage.save(environment.key)
+            auth.signOut()
+        }
     }
 }

@@ -82,7 +82,7 @@ class ServerEnvironmentsTest {
         }
     }
 
-    @Test fun `switching to another deployment signs out before it stores the choice`() = runTest {
+    @Test fun `switching to another deployment stores the choice before it signs out`() = runTest {
         val storage = stored(null)
         val keysAtSignOut = mutableListOf<String?>()
         val auth = RecordingAuth(onSignOut = { keysAtSignOut += storage.load() })
@@ -90,13 +90,13 @@ class ServerEnvironmentsTest {
 
         environments.switchTo(ServerEnvironment.DEVELOPMENT)
 
-        assertEquals(listOf<String?>(null), keysAtSignOut)
+        assertEquals(listOf<String?>("development"), keysAtSignOut)
         assertEquals("development", storage.load())
         assertEquals(ServerEnvironment.DEVELOPMENT, environments.current())
 
         environments.switchTo(ServerEnvironment.PRODUCTION)
 
-        assertEquals(listOf(null, "development"), keysAtSignOut)
+        assertEquals(listOf<String?>("development", "production"), keysAtSignOut)
         assertEquals(ServerEnvironment.PRODUCTION, environments.current())
     }
 
