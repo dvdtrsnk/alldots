@@ -2,6 +2,9 @@
 enum CollectionsIdentifiers {
 
     // MARK: - Collection
+    static let searchButton = "collection.search"
+    static let searchField = "collection.searchField"
+    static let closeSearch = "collection.closeSearch"
     static let collectionScreen = "collection.screen"
     /// Followed by the item id, e.g. `collection.row.p1`.
     static let rowPrefix = "collection.row."

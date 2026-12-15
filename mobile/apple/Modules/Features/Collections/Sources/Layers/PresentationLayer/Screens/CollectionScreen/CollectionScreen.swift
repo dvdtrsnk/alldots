@@ -15,7 +15,14 @@ struct CollectionScreen: View {
     @StateObject private var viewModel: CollectionViewModel
 
     // MARK: - State
-    @State private var query = ""
+    @State var query = ""
+    @State var isSearching = false
+    @State var isClosingSearch = false
+    @State var isKeyboardVisible = false
+    @State private var keyboardLift: CGFloat = 0
+    @FocusState var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion)
+    var reduceMotion
     @State private var isNaming = false
     @State private var isImporting = false
     /// A picked file whose bytes could not be read.
@@ -48,32 +55,72 @@ private extension CollectionScreen {
 
     @ViewBuilder var content: some View {
         switch viewModel.state.phase {
-        case .loading:
+        case .loading where !isSearching:
             StatusView(.loading)
         case .error:
             StatusView(.failure(
                 message: Text(FailureKind.message(for: viewModel.state.failure)),
                 retry: { viewModel.send(.retry) }
             ))
-        case .content, .empty:
+        case .loading, .content, .empty:
             loaded
         }
     }
 
     var loaded: some View {
         let state = viewModel.state
+        let isDimmed = isSearching && query.isEmpty && !isClosingSearch
         return items(state)
-            .searchable(
-                text: $query,
-                placement: Self.searchPlacement,
-                prompt: Text(state.header?.searchPlaceholder ?? "")
-            )
-            .onSubmit(of: .search) { viewModel.send(.search(query)) }
+            .overlay {
+                if isSearching && !query.isEmpty && state.phase == .empty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+            .overlay {
+                Color.black
+                    .opacity(isDimmed ? Theme.Opacity.selectedFill : 0)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(isDimmed)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isDimmed)
+            }
+            .safeAreaInset(edge: .bottom) {
+                if isSearching {
+                    CollectionSearchBar(
+                        query: $query,
+                        focus: $searchFocused,
+                        isClosing: isClosingSearch,
+                        placeholder: state.header?.searchPlaceholder ?? "",
+                        submit: { viewModel.send(.search(query)) },
+                        close: closeSearch
+                    )
+                    .padding(.bottom, keyboardLift)
+                    .transition(.opacity)
+                } else if state.canCreate || state.canUpload {
+                    HStack {
+                        Spacer()
+                        addButton(state)
+                    }
+                    .padding(Theme.Spacing.medium)
+                }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .onCollectionKeyboardLift { lift, duration in
+                withAnimation(reduceMotion ? nil : .timingCurve(0.17, 0.84, 0.44, 1, duration: duration)) {
+                    keyboardLift = lift
+                }
+            }
+            .collectionSearchNavigationHidden(isSearching)
+            .onCollectionKeyboardVisibilityChange { visible in
+                isKeyboardVisible = visible
+                if !visible && isClosingSearch { finishClosingSearch() }
+            }
             .onChange(of: query) { _, text in
-                if text.isEmpty { viewModel.send(.search("")) }
+                viewModel.send(.search(text))
             }
             .refreshable { viewModel.send(.refresh) }
-            .toolbar { toolbar(state) }
+            .toolbar {
+                if !isSearching { toolbar(state) }
+            }
             .sheet(isPresented: filterSheetBinding) {
                 if let sheet = state.filterSheet {
                     FilterSheetView(sheet: sheet, hasActiveFilters: state.activeFilterCount > 0, send: viewModel.send)
@@ -113,7 +160,8 @@ private extension CollectionScreen {
     @ViewBuilder
     func items(_ state: CollectionState) -> some View {
         let appearance = appearance(state)
-        if state.phase == .empty && state.sections.allSatisfy({ $0.rows.isEmpty }) && state.layout != .board {
+        if state.phase == .empty && state.sections.allSatisfy({ $0.rows.isEmpty }) && state.layout != .board
+            && !isSearching {
             StatusView(.empty(message: Text("collection.empty", bundle: .module), systemImage: "tray"))
         } else {
             switch state.layout {
@@ -205,12 +253,10 @@ private extension CollectionScreen {
 
     @ToolbarContentBuilder
     func toolbar(_ state: CollectionState) -> some ToolbarContent {
-        if state.header != nil || !state.quickFilters.isEmpty {
-            PlainToolbarItem(placement: .primaryAction) {
+        PlainToolbarItemGroup(placement: .primaryAction) {
+            if state.header != nil || !state.quickFilters.isEmpty {
                 CollectionFilterMenu(state: state, send: viewModel.send)
             }
-        }
-        PlainToolbarItem(placement: .primaryAction) {
             Menu {
                 if state.layouts.count > 1 {
                     Picker(selection: layoutBinding(state)) {
@@ -235,11 +281,11 @@ private extension CollectionScreen {
             }
             .accessibilityLabel(Text("collection.options", bundle: .module))
             .accessibilityIdentifier(CollectionsIdentifiers.layoutMenu)
-        }
-        if state.canCreate || state.canUpload {
-            PlainToolbarItem(placement: .primaryAction) {
-                addButton(state)
+            Button(action: openSearch) {
+                Image(systemName: "magnifyingglass")
             }
+            .accessibilityLabel(Text("picker.search", bundle: .module))
+            .accessibilityIdentifier(CollectionsIdentifiers.searchButton)
         }
     }
 
@@ -248,8 +294,15 @@ private extension CollectionScreen {
         Button {
             if state.canUpload { isImporting = true } else { isNaming = true }
         } label: {
-            if state.creating { ProgressView() } else { Image(systemName: "plus") }
+            Group {
+                if state.creating { ProgressView().tint(.white) } else { Image(systemName: "plus") }
+            }
+            .font(.title.weight(.light))
+            .foregroundStyle(.white)
+            .frame(width: Theme.Layout.buttonHeight, height: Theme.Layout.buttonHeight)
         }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(Theme.Colors.appAccent).interactive(), in: .circle)
         .disabled(state.creating)
         .accessibilityLabel(Text(state.canUpload ? "collection.upload" : "collection.new", bundle: .module))
         .accessibilityIdentifier(CollectionsIdentifiers.addButton)
@@ -258,15 +311,6 @@ private extension CollectionScreen {
 
 // MARK: - Actions
 private extension CollectionScreen {
-
-    /// On iPhone the search field stays under the title, as the design draws it, instead of hiding until a pull.
-    static var searchPlacement: SearchFieldPlacement {
-        #if os(iOS)
-        .navigationBarDrawer(displayMode: .always)
-        #else
-        .automatic
-        #endif
-    }
 
     func expansion(of section: CollectionSection) -> Binding<Bool> {
         Binding(
@@ -335,24 +379,4 @@ private extension CollectionScreen {
         Binding(get: { state.layout }, set: { viewModel.send(.selectLayout($0)) })
     }
 
-    func layoutName(_ layout: CollectionLayout) -> Text {
-        switch layout {
-        case .list: Text("collection.layout.list", bundle: .module)
-        case .gallery: Text("collection.layout.gallery", bundle: .module)
-        case .board: Text("collection.layout.board", bundle: .module)
-        }
-    }
-
-    func layoutSymbol(_ layout: CollectionLayout) -> String {
-        switch layout {
-        case .list: "list.bullet"
-        case .gallery: "square.grid.2x2"
-        case .board: "rectangle.split.3x1"
-        }
-    }
-
-    func sortSymbol(_ axis: SortAxis, _ state: CollectionState) -> String {
-        guard state.selectedSort == axis else { return "" }
-        return state.descending ? "arrow.down" : "arrow.up"
-    }
 }

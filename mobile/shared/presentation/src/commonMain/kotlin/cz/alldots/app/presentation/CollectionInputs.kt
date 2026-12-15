@@ -39,8 +39,8 @@ internal data class Inputs(
     /** The first page, or the page after [cursor], of this collection. */
     fun queryOf(config: CollectionConfig, database: CollectionDatabase, cursor: String?) = CollectionQuery(
         scope = config.scope,
-        quickFilter = chip(database)?.filter,
-        selections = selections.toDomain(),
+        quickFilter = chip(database)?.filter.takeIf { search.isEmpty() },
+        selections = if (search.isEmpty()) selections.toDomain() else emptyList(),
         search = search.ifEmpty { null },
         sort = sortOf(database),
         cursor = cursor,
