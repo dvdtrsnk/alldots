@@ -82,6 +82,12 @@ private extension CollectionScreen {
                         close: closeSearch
                     )
                     .transition(.opacity)
+                } else if state.canCreate || state.canUpload {
+                    HStack {
+                        Spacer()
+                        addButton(state)
+                    }
+                    .padding(Theme.Spacing.medium)
                 }
             }
             .collectionSearchNavigationHidden(isSearching)
@@ -225,7 +231,7 @@ private extension CollectionScreen {
 
     @ToolbarContentBuilder
     func toolbar(_ state: CollectionState) -> some ToolbarContent {
-        PlainToolbarItem(placement: .primaryAction) {
+        PlainToolbarItem(placement: .collectionSearchLeading) {
             Button { isSearching = true } label: {
                 Image(systemName: "magnifyingglass")
             }
@@ -263,11 +269,6 @@ private extension CollectionScreen {
             .accessibilityLabel(Text("collection.options", bundle: .module))
             .accessibilityIdentifier(CollectionsIdentifiers.layoutMenu)
         }
-        if state.canCreate || state.canUpload {
-            PlainToolbarItem(placement: .primaryAction) {
-                addButton(state)
-            }
-        }
     }
 
     @ViewBuilder
@@ -275,8 +276,15 @@ private extension CollectionScreen {
         Button {
             if state.canUpload { isImporting = true } else { isNaming = true }
         } label: {
-            if state.creating { ProgressView() } else { Image(systemName: "plus") }
+            Group {
+                if state.creating { ProgressView().tint(.white) } else { Image(systemName: "plus") }
+            }
+            .font(.title.weight(.light))
+            .foregroundStyle(.white)
+            .frame(width: Theme.Layout.buttonHeight, height: Theme.Layout.buttonHeight)
         }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(Theme.Colors.appAccent).interactive(), in: .circle)
         .disabled(state.creating)
         .accessibilityLabel(Text(state.canUpload ? "collection.upload" : "collection.new", bundle: .module))
         .accessibilityIdentifier(CollectionsIdentifiers.addButton)
