@@ -15,13 +15,14 @@ struct CollectionScreen: View {
     @StateObject private var viewModel: CollectionViewModel
 
     // MARK: - State
-    @State private var query = ""
-    @State private var isSearching = false
-    @State private var isClosingSearch = false
-    @State private var isKeyboardVisible = false
-    @FocusState private var searchFocused: Bool
+    @State var query = ""
+    @State var isSearching = false
+    @State var isClosingSearch = false
+    @State var isKeyboardVisible = false
+    @State private var keyboardLift: CGFloat = 0
+    @FocusState var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion)
-    private var reduceMotion
+    var reduceMotion
     @State private var isNaming = false
     @State private var isImporting = false
     /// A picked file whose bytes could not be read.
@@ -92,6 +93,7 @@ private extension CollectionScreen {
                         submit: { viewModel.send(.search(query)) },
                         close: closeSearch
                     )
+                    .padding(.bottom, keyboardLift)
                     .transition(.opacity)
                 } else if state.canCreate || state.canUpload {
                     HStack {
@@ -99,6 +101,12 @@ private extension CollectionScreen {
                         addButton(state)
                     }
                     .padding(Theme.Spacing.medium)
+                }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .onCollectionKeyboardLift { lift, duration in
+                withAnimation(reduceMotion ? nil : .timingCurve(0.17, 0.84, 0.44, 1, duration: duration)) {
+                    keyboardLift = lift
                 }
             }
             .collectionSearchNavigationHidden(isSearching)
@@ -303,28 +311,6 @@ private extension CollectionScreen {
 
 // MARK: - Actions
 private extension CollectionScreen {
-
-    func openSearch() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25), completionCriteria: .removed) {
-            isSearching = true
-        } completion: {
-            if isSearching && !isClosingSearch { searchFocused = true }
-        }
-    }
-
-    func closeSearch() {
-        isClosingSearch = true
-        query = ""
-        searchFocused = false
-        if !isKeyboardVisible { finishClosingSearch() }
-    }
-
-    func finishClosingSearch() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-            isSearching = false
-            isClosingSearch = false
-        }
-    }
 
     func expansion(of section: CollectionSection) -> Binding<Bool> {
         Binding(

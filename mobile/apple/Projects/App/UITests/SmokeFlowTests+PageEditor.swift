@@ -73,7 +73,7 @@ extension SmokeFlowTests {
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        XCTAssertEqual(field.value as? String, field.placeholderValue)
+        XCTAssertTrue(Self.isEmpty(field))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         field.typeText("x")
         close.tap()
