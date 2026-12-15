@@ -10,6 +10,10 @@ struct AppModulesSettingsScreen: View {
     // MARK: - Dependencies
     @StateObject private var viewModel: AppModulesSettingsViewModel
 
+    @Namespace private var confirmationTransition
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
+
     // MARK: - Init
     /// `viewModel` runs once per screen, when SwiftUI creates the state object.
     init(viewModel: @autoclosure @escaping () -> AppModulesSettingsViewModel) {
@@ -21,20 +25,9 @@ struct AppModulesSettingsScreen: View {
         content
             .navigationTitle(Text("modules.title", bundle: .module))
             .inlineNavigationTitle()
-            .confirmationDialog(
-                Text(verbatim: offTitle),
-                isPresented: confirmingOff,
-                titleVisibility: .visible,
-                actions: {
-                    Button { viewModel.confirmOff() } label: { Text("modules.off.confirm", bundle: .module) }
-                        .accessibilityIdentifier(AccountIdentifiers.modulesConfirmOff)
-                    Button(role: .cancel) { viewModel.cancelOff() } label: {
-                        Text("modules.off.cancel", bundle: .module)
-                    }
-                    .accessibilityIdentifier(AccountIdentifiers.modulesCancelOff)
-                },
-                message: { Text("modules.off.message", bundle: .module) }
-            )
+            .overlay { confirmation }
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.86),
+                       value: viewModel.confirmingOff)
             .alert(
                 Text("profile.failed.title", bundle: .module),
                 isPresented: Binding(
@@ -72,19 +65,58 @@ private extension AppModulesSettingsScreen {
         Form {
             Section {
                 ForEach(viewModel.state.modules, id: \.key) { module in
-                    AppModuleRow(module: module) { viewModel.set(module.key, enabled: $0) }
+                    AppModuleRow(
+                        module: module,
+                        confirmationTransition: reduceMotion ? nil : confirmationTransition,
+                        isConfirming: viewModel.confirmingOff == module.key
+                    ) { viewModel.set(module.key, enabled: $0) }
                 }
             }
         }
         .formStyle(.grouped)
+        .disabled(viewModel.confirmingOff != nil)
+        .accessibilityHidden(viewModel.confirmingOff != nil)
     }
 
-    /// Open while the person has been asked to confirm switching an app module off.
-    var confirmingOff: Binding<Bool> {
-        Binding(
-            get: { viewModel.confirmingOff != nil },
-            set: { if !$0, viewModel.confirmingOff != nil { viewModel.cancelOff() } }
-        )
+    @ViewBuilder var confirmation: some View {
+        if let key = viewModel.confirmingOff {
+            ZStack {
+                Color.black.opacity(Theme.Opacity.dimmed)
+                    .ignoresSafeArea()
+                    .onTapGesture { viewModel.cancelOff() }
+                    .accessibilityHidden(true)
+                confirmationCard
+                    .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
+                    .modifier(ModuleConfirmationGeometry(
+                        id: key.identifier, namespace: reduceMotion ? nil : confirmationTransition
+                    ))
+                    .padding(Theme.Spacing.large)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    var confirmationCard: some View {
+        VStack(spacing: Theme.Spacing.large) {
+            Text(verbatim: offTitle)
+                .font(Theme.Typography.title)
+                .accessibilityAddTraits(.isHeader)
+            Text("modules.off.message", bundle: .module)
+            Button { viewModel.confirmOff() } label: { Text("modules.off.confirm", bundle: .module) }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier(AccountIdentifiers.modulesConfirmOff)
+            Button(role: .cancel) { viewModel.cancelOff() } label: {
+                Text("modules.off.cancel", bundle: .module)
+            }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier(AccountIdentifiers.modulesCancelOff)
+        }
+        .multilineTextAlignment(.center)
+        .padding(Theme.Spacing.large)
+        .frame(maxWidth: Theme.Layout.formWidth)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { viewModel.cancelOff() }
     }
 
     var offTitle: String {

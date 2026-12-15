@@ -8,11 +8,13 @@ struct AppModuleRow: View {
 
     // MARK: - Dependencies
     let module: AppModuleSwitch
+    var confirmationTransition: Namespace.ID?
+    var isConfirming = false
     let onChange: (Bool) -> Void
 
     // MARK: - Body
     var body: some View {
-        Toggle(isOn: Binding(get: { module.enabled }, set: onChange)) {
+        HStack(spacing: Theme.Spacing.medium) {
             HStack(spacing: Theme.Spacing.medium) {
                 Image(systemName: module.key.symbol)
                     .font(.callout)
@@ -27,7 +29,21 @@ struct AppModuleRow: View {
                         .foregroundStyle(Theme.Colors.secondaryText)
                 }
             }
+            Spacer(minLength: Theme.Spacing.small)
+            if isConfirming {
+                toggle.hidden()
+            } else {
+                toggle
+                    .modifier(ModuleConfirmationGeometry(id: module.key.identifier, namespace: confirmationTransition))
+            }
         }
+    }
+
+    private var toggle: some View {
+        Toggle(isOn: Binding(get: { module.enabled }, set: onChange)) {
+            Text(verbatim: module.key.name)
+        }
+        .labelsHidden()
         .accessibilityIdentifier(AccountIdentifiers.modulesSwitchPrefix + module.key.identifier)
     }
 }
