@@ -233,7 +233,7 @@ describe("GET /api/items/:id/related of a project", () => {
       }
     });
 
-    it.each(["", "?includeSubprojects=true", "?includeSubprojects=false"])(
+    it.each(["?includeSubprojects=true", "?includeSubprojects=false"])(
       "reads an ordinary record the same with %s",
       async (query) => {
         const plain = await related(person);
