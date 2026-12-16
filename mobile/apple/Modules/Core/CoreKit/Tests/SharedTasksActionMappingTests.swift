@@ -81,7 +81,7 @@ final class SharedTasksActionMappingTests: XCTestCase {
 
     @MainActor
     func testTasksMapsADraggedTaskToItsGroupAndNeighbours() throws {
-        let kinds: [(TaskSectionKind, SharedSDK.TaskSectionKind)] = [
+        let kinds: [(CoreKit.TaskSectionKind, SharedSDK.TaskSectionKind)] = [
             (.late, .late), (.today, .today), (.tomorrow, .tomorrow), (.week, .week), (.later, .later),
             (.noDate, .none)
         ]
