@@ -44,7 +44,9 @@ extension DefaultsAppPreferencesStorage: @preconcurrency SharedSDK.AppPreference
 
     func save(preferences: SharedSDK.DeviceAppPreferences) {
         write(Self.stored(preferences.shown))
-        defaults.set(try? JSONEncoder().encode(Self.stored(preferences.agreed)), forKey: agreedKey)
+        if let agreed = try? JSONEncoder().encode(Self.stored(preferences.agreed)) {
+            defaults.set(agreed, forKey: agreedKey)
+        }
     }
 
     func clear() {
@@ -112,7 +114,7 @@ private extension DefaultsAppPreferencesStorage {
             colorScheme: name(of: preferences.colorScheme),
             calendarHourHeight: preferences.calendarHourHeight?.doubleValue,
             calendarMonthRowHeight: preferences.calendarMonthRowHeight?.doubleValue,
-            sempBubbleSide: preferences.sempBubbleSide == .left ? "left" : "right",
+            sempBubbleSide: name(of: preferences.sempBubbleSide),
             sempBubbleY: preferences.sempBubbleY?.doubleValue
         )
     }
@@ -130,6 +132,13 @@ private extension DefaultsAppPreferencesStorage {
         case .light: "light"
         case .dark: "dark"
         case .system: "system"
+        }
+    }
+
+    static func name(of side: SharedSDK.SempBubbleSide) -> String {
+        switch side {
+        case .left: "left"
+        case .right: "right"
         }
     }
 }
