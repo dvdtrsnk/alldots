@@ -69,6 +69,12 @@ private extension TaskEditorCard {
         .focused(focus, equals: .title)
         .submitLabel(.done)
         .onSubmit(submit)
+        .onChange(of: draft.title) { _, title in
+            // A multi-line field takes Return as a line break; it ends the title instead.
+            guard title.contains(where: \.isNewline) else { return }
+            draft.title = String(title.filter { !$0.isNewline })
+            submit()
+        }
         .accessibilityIdentifier(TasksIdentifiers.editorTitle)
     }
 
