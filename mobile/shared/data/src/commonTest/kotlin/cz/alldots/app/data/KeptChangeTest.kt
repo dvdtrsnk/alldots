@@ -53,6 +53,7 @@ class KeptChangeTest {
             SyncChangeDto("schema", databaseId = "db"),
             SyncChangeDto("appModules"),
             SyncChangeDto("item", databaseId = "db"),
+            SyncChangeDto("aScopeOfALaterServer", itemId = "i"),
         ).forEach { unnamed -> assertEquals(KeptChange.Everything, keptChangeOf(named + unnamed), unnamed.scope) }
     }
 

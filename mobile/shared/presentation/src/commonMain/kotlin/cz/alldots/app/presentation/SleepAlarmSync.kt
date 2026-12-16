@@ -70,7 +70,10 @@ class SleepAlarmSync internal constructor(
         }
     }
 
-    /** Nobody is signed in: removes the alarms of the person who was, apart from one that rings now. */
+    /**
+     * Nobody is signed in: removes the alarms of the person who was, apart from one that rings now, and forgets the copy
+     * of their wake settings on this device.
+     */
     suspend fun signedOut(): SleepAlarmSyncResult = exclusively {
         hold(SleepAlarmNights(enabled = false, nights = emptyList()))
     }

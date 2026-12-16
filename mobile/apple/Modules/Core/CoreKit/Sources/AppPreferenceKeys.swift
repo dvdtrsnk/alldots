@@ -14,23 +14,21 @@ public enum AppPreferenceKeys {
     static let all = [colorScheme, calendarHourHeight, calendarMonthRowHeight, sempBubbleSide, sempBubbleY]
 }
 
-/// Yields each time one of the preference keys of `defaults` holds another value than at the last yield. The user
-/// defaults announce every write of any key, so the values are compared.
+/// Tells every stream it made each time one of the preference keys of `defaults` holds another value than at the
+/// last change. The user defaults announce every write of any key, so the values are compared.
 @MainActor
 final class AppPreferenceChanges {
 
     // MARK: - Properties
-    let stream: AsyncStream<Void>
-    private let continuation: AsyncStream<Void>.Continuation
     private let defaults: UserDefaults
     private var last: [String]
     private var observer: AnyCancellable?
+    private var continuations: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     // MARK: - Init
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         last = Self.snapshot(of: defaults)
-        (stream, continuation) = AsyncStream<Void>.makeStream()
         observer = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: defaults)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -39,7 +37,19 @@ final class AppPreferenceChanges {
     }
 
     isolated deinit {
-        continuation.finish()
+        continuations.values.forEach { $0.finish() }
+    }
+
+    // MARK: - Methods
+    /// A stream of its own, told of every change from now on; it is forgotten once its iteration ends.
+    func stream() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        let id = UUID()
+        continuations[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.continuations[id] = nil }
+        }
+        return stream
     }
 
     // MARK: - Private
@@ -47,7 +57,7 @@ final class AppPreferenceChanges {
         let now = Self.snapshot(of: defaults)
         guard now != last else { return }
         last = now
-        continuation.yield()
+        continuations.values.forEach { $0.yield() }
     }
 
     private static func snapshot(of defaults: UserDefaults) -> [String] {

@@ -72,16 +72,33 @@ internal data class SyncChangeDto(
 )
 
 /**
- * The scopes whose change cannot be told by what it names: a link, whose other end is not named, a schema, which
- * every read of its database follows, and an app module switch.
+ * The scopes whose change is told by what it names: an item or a page names itself, and the others change no read of
+ * one item or one database. Any other scope may have changed anything, as a link, whose other end is not named, a
+ * schema, which every read of its database follows, an app module switch and a scope this client does not know.
  */
-private val UNNAMED_SCOPES = setOf("relation", "schema", "appModules")
+private val NAMED_SCOPES = setOf(
+    "item",
+    "doc",
+    "mailThread",
+    "inboxCards",
+    "overview",
+    "badgeCounts",
+    "notifications",
+    "notificationPreferences",
+    "approvalRequest",
+    "projectAgent",
+    "agentRuns",
+    "sempThread",
+    "sempStatus",
+    "account",
+    "mcpServers",
+)
 
 /** What the changes a catch-up answered may have made stale, together. */
 internal fun keptChangeOf(changes: List<SyncChangeDto>): KeptChange {
     val ids = HashSet<String>()
     for (change in changes) {
-        if (change.scope in UNNAMED_SCOPES || (change.scope == "item" && change.itemId == null)) {
+        if (change.scope !in NAMED_SCOPES || (change.scope == "item" && change.itemId == null)) {
             return KeptChange.Everything
         }
         ids += listOfNotNull(

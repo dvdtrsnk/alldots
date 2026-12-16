@@ -154,6 +154,7 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         for ((reason, server) in refused) {
             wake.changeSettings { WakeSettings(false, listOf("kept")) }
             val vm = viewModel(server)
+            val nightReads = server.nightRanges.size
 
             vm.onAction(WakeSettingsAction.SetRequiresCode(true))
             vm.onAction(WakeSettingsAction.AddCode("123"))
@@ -165,6 +166,7 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             assertEquals(WakeSettings(false, listOf("kept")), storage.loadSettings(), reason)
             val restored = WakeSettingsState(false, listOf("kept"), WakeMode.OFF, WakeSettingsFailure.SAVE_FAILED)
             assertEquals(restored, vm.state.value, reason)
+            assertEquals(nightReads, server.nightRanges.size, "$reason: the alarms do not read the plan again")
             vm.close()
         }
     }

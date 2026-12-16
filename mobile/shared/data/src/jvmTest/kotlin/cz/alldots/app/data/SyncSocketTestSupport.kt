@@ -68,6 +68,7 @@ internal class OfflineWindow(
  * a closed database. With [appModulesReply] set, the read of the list answers that status and body instead, and with
  * [appModulesStallMillis] set it answers only after that long. `GET /api/sync/changes` answers [syncChanges], with the
  * `since` it was asked for, and `404` while that is not set; [changesAsked] records each `since`, empty for none.
+ * [booksRead] receives one element for each query of the Books database.
  */
 internal class FakeSyncServer(val port: Int) {
     val connections = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
@@ -83,6 +84,7 @@ internal class FakeSyncServer(val port: Int) {
     val schemaReads = AtomicInteger()
     val appModulesReads = AtomicInteger()
     val booksReads = AtomicInteger()
+    val booksRead = Channel<Unit>(Channel.UNLIMITED)
     @Volatile var syncChanges: ((since: String?) -> String)? = null
     val changesAsked = Channel<String>(Channel.UNLIMITED)
     private var server: EmbeddedServer<*, *>? = null
@@ -126,6 +128,7 @@ internal class FakeSyncServer(val port: Int) {
                 }
                 post(BOOKS_QUERY) {
                     booksReads.incrementAndGet()
+                    booksRead.send(Unit)
                     if (books) {
                         call.respondText(BOOKS_PAGE, ContentType.Application.Json)
                     } else {

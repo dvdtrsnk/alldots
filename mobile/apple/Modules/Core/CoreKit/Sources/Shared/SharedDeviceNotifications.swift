@@ -169,7 +169,7 @@ extension SharedDeviceNotifications: AppPreferencesService {
     }
 
     public func appPreferenceChanges() -> AsyncStream<Void> {
-        preferenceChanges.stream
+        preferenceChanges.stream()
     }
 }
 

@@ -22,6 +22,7 @@ public protocol AppPreferencesService: AnyObject {
     /// Nobody is signed in: forgets this device's copy of the person who was.
     func forgetAppPreferences() async
 
-    /// Yields each time the device's copy changes. It ends when the iterating task is cancelled.
+    /// A stream of its own for each call, which yields each time the device's copy changes. It ends when the
+    /// iterating task is cancelled.
     func appPreferenceChanges() -> AsyncStream<Void>
 }

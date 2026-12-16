@@ -127,7 +127,7 @@ final class AppPreferencesTests: XCTestCase {
     func testAChangeOfAPreferenceKeyIsToldOnceAndOtherKeysAreNot() async throws {
         let defaults = try Self.isolatedDefaults()
         let changes = AppPreferenceChanges(defaults: defaults)
-        var iterator = changes.stream.makeAsyncIterator()
+        var iterator = changes.stream().makeAsyncIterator()
 
         defaults.set("unrelated", forKey: "some.other.key")
         defaults.set("dark", forKey: AppPreferenceKeys.colorScheme)
@@ -135,6 +135,21 @@ final class AppPreferencesTests: XCTestCase {
 
         let told: Void? = await iterator.next()
         XCTAssertNotNil(told)
+    }
+
+    @MainActor
+    func testEveryStreamIsToldOfTheSameChange() async throws {
+        let defaults = try Self.isolatedDefaults()
+        let changes = AppPreferenceChanges(defaults: defaults)
+        var first = changes.stream().makeAsyncIterator()
+        var second = changes.stream().makeAsyncIterator()
+
+        defaults.set("dark", forKey: AppPreferenceKeys.colorScheme)
+
+        let toldFirst: Void? = await first.next()
+        let toldSecond: Void? = await second.next()
+        XCTAssertNotNil(toldFirst)
+        XCTAssertNotNil(toldSecond)
     }
 }
 

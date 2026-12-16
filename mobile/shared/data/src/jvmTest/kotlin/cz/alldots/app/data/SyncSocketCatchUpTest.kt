@@ -1,6 +1,5 @@
 package cz.alldots.app.data
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -15,8 +14,9 @@ private const val BOOK_ITEM = """{"scope":"item","databaseId":"db-books","itemId
 internal class SyncSocketCatchUpTest : SyncSocketHarness() {
     private suspend fun asked() = withTimeout(WAIT_MILLIS) { server.changesAsked.receive() }
 
+    /** Waits for the server to answer the Books query until it was asked [count] times in all. */
     private suspend fun booksReadsReach(count: Int) {
-        withTimeout(WAIT_MILLIS) { while (server.booksReads.get() < count) delay(10) }
+        withTimeout(WAIT_MILLIS) { while (server.booksReads.get() < count) server.booksRead.receive() }
         assertEquals(count, server.booksReads.get())
     }
 

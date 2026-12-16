@@ -116,7 +116,10 @@ class WakeSettingsViewModel internal constructor(
         if (writing?.isActive != true) writing = viewModelScope.launch { writeAndSync() }
     }
 
-    /** Writes what is wanted until nothing newer is waiting, then brings the alarms in step with the server. */
+    /**
+     * Writes what is wanted until nothing newer is waiting, then brings the alarms in step with the server. A refused
+     * write takes the change back on this device and leaves the alarms as they are, since they never followed it.
+     */
     private suspend fun writeAndSync() {
         var saved = true
         while (saved) {
@@ -130,9 +133,9 @@ class WakeSettingsViewModel internal constructor(
             wanted = null
             if (restored != null) wake.changeSettings { restored }
             update { it.copy(failure = WakeSettingsFailure.SAVE_FAILED) }
+            return
         }
-        val failure = sleepAlarms.sync().failure()
-        if (failure != null && saved) update { it.copy(failure = failure) }
+        sleepAlarms.sync().failure()?.let { failure -> update { it.copy(failure = failure) } }
     }
 
     private suspend fun write(target: WakeSettings): Boolean = try {

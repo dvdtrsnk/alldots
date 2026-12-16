@@ -253,6 +253,16 @@ class WakeMissionSyncTest : MainDispatcherTest() {
         assertTrue(device.phases.isEmpty())
     }
 
+    @Test fun `signing out forgets the wake settings the person kept on this device`() = runTest(dispatcher) {
+        requireCode("123")
+        sync(nightOn(WAKE_DAY)).sync()
+
+        sync(nightOn(WAKE_DAY)).signedOut()
+
+        assertEquals(WakeSettings(), wake.settings.value)
+        assertEquals(WakeSettings(), storage.loadSettings())
+    }
+
     @Test fun `a mission whose alarm the device lost is scheduled again`() = runTest(dispatcher) {
         requireCode("123")
         sync(nightOn(WAKE_DAY)).sync()
