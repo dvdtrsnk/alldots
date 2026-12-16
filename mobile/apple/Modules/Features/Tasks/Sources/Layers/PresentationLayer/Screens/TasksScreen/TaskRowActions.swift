@@ -116,7 +116,7 @@ private extension TaskRowActions {
     }
 }
 
-// MARK: - State
+// MARK: - Helpers
 private extension TaskRowActions {
 
     /// Deleting the task takes more than the row: its subtasks, or every occurrence of its series.

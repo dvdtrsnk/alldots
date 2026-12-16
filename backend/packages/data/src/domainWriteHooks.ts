@@ -318,7 +318,8 @@ const itemUpdatePreLockHooks: readonly (readonly [string, ItemUpdatePreLockHook]
   [EVENTS_MODULE_ID, accountCalendarEventUpdatePreLockHook],
   // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
   [EVENTS_MODULE_ID, seriesOccurrenceUpdatePreLockHook],
-  // Lock order: the task tree lock before a completed task's row, as a trash of a task takes them.
+  // Lock order: the task tree lock before a completed task's row, as a move takes it before the rows of its edge, so
+  // the subtasks the completion cascade reads cannot move under it.
   [TASKS_MODULE_ID, taskTreeItemUpdatePreLockHook],
 ];
 
