@@ -148,6 +148,8 @@ export async function seedTenDatabasesInTransaction(
     // Derived from timeFrom/timeTo; the generic update path refuses it (system-owned).
     { key: "time", name: "Time", type: "time", owner: "system", ownerProcess: TASKS_MODULE_ID, locked: true },
     { key: "flagged", name: null, type: "checkbox", owner: "user" },
+    // The place of the task among the tasks of its day, lower first; written by a client's drag.
+    { key: "manualOrder", name: null, type: "number", owner: "user" },
     { key: "description", name: null, type: "longText", owner: "user" },
     { key: "since", name: null, type: "date", owner: "system", ownerProcess: TASKS_MODULE_ID },
     { key: "sinceTime", name: null, type: "json", owner: "system", ownerProcess: TASKS_MODULE_ID },
@@ -443,6 +445,16 @@ export async function seedTenDatabasesInTransaction(
     targetDatabaseId: projects.id,
     cardinality: "one_to_many",
     inverse: { key: "parent", name: "Parent project" },
+  });
+  // Tasks <-> Tasks (1:N): a subtask sits under at most one parent task. Tasks.subtasks is property A; Tasks.parent is
+  // single-valued. The guard on the edge is `tasks/taskTreeGuard.ts`.
+  await relate({
+    sourceDatabaseId: tasks.id,
+    key: "subtasks",
+    name: "Subtasks",
+    targetDatabaseId: tasks.id,
+    cardinality: "one_to_many",
+    inverse: { key: "parent", name: "Parent task" },
   });
   // Tasks -> Projects (hub backlink), optional (relations carry no NOT NULL). Projects.tasks is property A;
   // Tasks.project is single-valued.

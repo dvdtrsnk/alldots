@@ -63,19 +63,46 @@ object TaskSections {
         }
     }
 
-    /** [items] grouped for [tab], each group ordered by day, start time and title; tasks of no shown group drop out. */
+    /**
+     * [items] grouped for [tab], each group ordered by the day each task stands on ([dayOf]), then by the place the
+     * person gave it among the tasks of that day ([WorkItem.manualOrder]), the tasks without one after those with one
+     * by start time and title. Tasks of no shown group drop out.
+     */
     fun group(items: List<WorkItem>, today: IsoDate, tab: TasksTab): List<TaskSection> {
         val byKind = items.groupBy { kindOf(it, today) }
         return kinds(tab).map { kind ->
-            TaskSection(kind, (byKind[kind] ?: emptyList()).sortedWith(ORDER))
+            TaskSection(kind, (byKind[kind] ?: emptyList()).sortedWith(order(today)))
         }
     }
 
-    private val ORDER = compareBy<WorkItem>(
-        { it.effectiveDate ?: it.schedule.date ?: NO_DATE },
+    /**
+     * The day [item] stands on in a list on [today] (`YYYY-MM-DD`), `null` for no day: today for a task in the today
+     * group, otherwise its effective day.
+     */
+    fun dayOf(item: WorkItem, today: IsoDate): String? = when (kindOf(item, today)) {
+        TaskSectionKind.TODAY -> today.toString()
+        TaskSectionKind.LATE, TaskSectionKind.TOMORROW, TaskSectionKind.WEEK, TaskSectionKind.LATER,
+        TaskSectionKind.NONE,
+        -> item.effectiveDate ?: item.schedule.date
+    }
+
+    /** The order of the tasks of a group on [today]. */
+    fun order(today: IsoDate): Comparator<WorkItem> = compareBy<WorkItem>(
+        { dayOf(it, today) ?: NO_DATE },
+        { it.manualOrder == null },
+        { it.manualOrder },
         { it.schedule.timeFrom?.padStart(TIME_WIDTH, '0') ?: NO_TIME },
         { it.title.lowercase() },
     )
+
+    /** The first day of a group on [today], `null` for the group without a day and for the late one. */
+    fun firstDay(kind: TaskSectionKind, today: IsoDate): String? = when (kind) {
+        TaskSectionKind.LATE, TaskSectionKind.NONE -> null
+        TaskSectionKind.TODAY -> today.toString()
+        TaskSectionKind.TOMORROW -> today.plusDays(1).toString()
+        TaskSectionKind.WEEK -> today.plusDays(2).toString()
+        TaskSectionKind.LATER -> today.plusDays(WEEK_DAYS + 1).toString()
+    }
 
     private const val TIME_WIDTH = 5
 }

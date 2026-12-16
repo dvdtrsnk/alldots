@@ -78,6 +78,8 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     val created = mutableListOf<NewTask>()
     val updates = mutableListOf<Pair<WorkItem, ItemChange>>()
     val deleted = mutableListOf<String>()
+    val restored = mutableListOf<String>()
+    var onRestore: suspend (String) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     /** The items whose later occurrences were asked to go with them. */
     val deletedFollowing = mutableListOf<WorkItem>()
     var onDeleteFollowing: suspend (WorkItem) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
@@ -159,6 +161,11 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             return onDelete(kind, id)
         }
 
+        override suspend fun restore(id: String): RepositoryResult<Unit> {
+            restored += id
+            return onRestore(id)
+        }
+
         override suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> {
             deletedFollowing += item
             return onDeleteFollowing(item)
@@ -199,4 +206,15 @@ data class InviteesCall(
     val remove: List<String>,
     val onlyOccurrence: Boolean,
     val mailboxId: String?,
+)
+
+/** The Add the native card sends when the person only typed [title] into a card that holds the list's presets. */
+internal fun TasksViewModel.typed(title: String) = TasksAction.Add(
+    title = title,
+    notes = "",
+    date = state.value.newTaskDate,
+    timeFrom = null,
+    projectId = state.value.projectId,
+    flagged = false,
+    openDetails = false,
 )

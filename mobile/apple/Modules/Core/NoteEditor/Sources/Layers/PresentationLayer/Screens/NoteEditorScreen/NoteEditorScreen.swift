@@ -49,9 +49,8 @@ struct NoteEditorScreen: View {
             .sensoryFeedback(.success, trigger: confirmations)
             .sensoryFeedback(.selection, trigger: interaction.swipe?.step)
             .sensoryFeedback(.selection, trigger: interaction.menu?.highlighted)
-            .sensoryFeedback(.selection, trigger: interaction.drag.map { [$0.target, $0.indent] })
+            .reorderFeedback(holds: interaction.holds, target: interaction.drag.map { [$0.target, $0.indent] })
             .sensoryFeedback(trigger: NoteSelectionHaptic(interaction)) { old, new in old.feedback(to: new) }
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: interaction.holds)
             .foldFeedback(folds)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(NoteEditorIdentifiers.editor)
@@ -135,7 +134,7 @@ private extension NoteEditorScreen {
                 }
             }
             .coordinateSpace(.named(NoteEditorMetrics.space))
-            .onPreferenceChange(NoteRowFramesKey.self) { frames in
+            .onPreferenceChange(ReorderFramesKey<String>.self) { frames in
                 MainActor.assumeIsolated { interaction.rowFrames = frames }
             }
             .onGeometryChange(for: CGSize.self, of: \.size) { size in
@@ -249,23 +248,16 @@ private extension NoteEditorScreen {
             }
         }
         if let drag = interaction.drag, let first = state.blocks.first(where: { $0.id == drag.blockIds.first }) {
-            NoteDropLine(
-                top: dropLineY(drag),
-                inset: viewModel.variant == .full ? Theme.Spacing.medium : 0,
-                indent: drag.indent,
-                insideToggle: drag.insideToggle
+            let inset = viewModel.variant == .full ? Theme.Spacing.medium : 0
+            ReorderDropLine(
+                top: DragReorder.lineY(for: drag.target, in: state.blocks.map(\.id), frames: interaction.rowFrames),
+                leading: inset + CGFloat(drag.indent) * NoteBlockStyle.indentWidth,
+                trailing: inset,
+                marked: drag.insideToggle
             )
             NoteDragPreview(block: first, count: drag.blockIds.count, width: interaction.visible.width)
                 .offset(y: drag.location.y - (interaction.rowFrames[first.id]?.height ?? 44) / 2)
         }
-    }
-
-    /// Where the line showing the place the dragged blocks go to is: at the top of the block they go before, or
-    /// under the last block.
-    func dropLineY(_ drag: NoteDragState) -> CGFloat {
-        let blocks = state.blocks
-        if drag.target < blocks.count { return interaction.rowFrames[blocks[drag.target].id]?.minY ?? 0 }
-        return blocks.last.flatMap { interaction.rowFrames[$0.id]?.maxY } ?? 0
     }
 
     var tapBelow: some View {

@@ -2,40 +2,42 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// One task of a list: its checkbox, its title (tap to rename in place), the line under it, the chip with the name of
-/// the subproject it comes from and, while it is renamed, a button for Podrobnosti.
+/// One task of a list as Reminders draws it: a thin circle that ticks it off, its title, its notes and a line with
+/// when it is, the tasks it is a subtask of, the project it is in and how it repeats. A subtask shown under its parent
+/// is indented so that its circle stands under the parent's title. A tap on the text opens the task's card.
 struct TaskRowView: View {
 
     // MARK: - Dependencies
     let row: TaskRow
-    let meta: String
-    let editing: Bool
-    @Binding var draft: String
-    var focus: FocusState<TasksScreen.Focus?>.Binding
+    let whenText: String
+    let repeatText: String
     let toggle: () -> Void
     let skip: () -> Void
     let beginEdit: () -> Void
-    let commit: () -> Void
-    let openDetails: () -> Void
 
     // MARK: - Body
     var body: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.small) {
+        HStack(alignment: .top, spacing: Theme.Spacing.small + 4) {
             checkbox
             VStack(alignment: .leading, spacing: 2) {
-                title
-                if !meta.isEmpty { metaText.font(.subheadline) }
-                subprojectChip
+                Text(row.title)
+                    .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
+                if !row.notes.isEmpty {
+                    Text(row.notes).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText).lineLimit(2)
+                }
+                detailLine
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: beginEdit)
             if row.flagged {
                 Image(systemName: "flag.fill").foregroundStyle(.orange).accessibilityLabel(flagLabel)
             }
-            if editing { detailsButton }
         }
+        .padding(.leading, Self.indentWidth * CGFloat(row.depth))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.rowPrefix + row.id)
-        .dropTarget(SempTarget(kind: .task, title: row.title, meta: meta.isEmpty ? nil : meta, itemId: row.id))
+        .dropTarget(SempTarget(kind: .task, title: row.title, meta: dropMeta, itemId: row.id))
     }
 }
 
@@ -45,8 +47,10 @@ private extension TaskRowView {
     var checkbox: some View {
         TaskMarkButton(onToggle: toggle, onSkip: skip) {
             Image(systemName: markSymbol)
-                .font(.title2)
-                .foregroundStyle(isClosed ? Theme.Colors.accent : Theme.Colors.secondaryText)
+                .font(.system(size: 26, weight: .thin))
+                .foregroundStyle(markStyle)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 28, height: 28)
         }
         .accessibilityLabel(checkLabel)
         .accessibilityAddTraits(isClosed ? .isSelected : [])
@@ -54,53 +58,61 @@ private extension TaskRowView {
         .accessibilityIdentifier(TasksIdentifiers.checkPrefix + row.id)
     }
 
-    @ViewBuilder var title: some View {
-        if editing {
-            TextField(text: $draft) { Text("tasks.row.title", bundle: .module) }
-                .focused(focus, equals: .row(row.id))
-                .submitLabel(.done)
-                .onSubmit(commit)
-                .onChange(of: focus.wrappedValue) { _, new in
-                    if new != .row(row.id) { commit() }
+    /// When the task is, the tasks it is a subtask of, the project it is in and how it repeats; nothing for a task
+    /// with none of them.
+    @ViewBuilder var detailLine: some View {
+        if !whenText.isEmpty || !repeatText.isEmpty || row.projectTitle != nil || !row.parentTrail.isEmpty {
+            HStack(spacing: 6) {
+                if !whenText.isEmpty { Text(whenText).font(.subheadline).foregroundStyle(metaStyle) }
+                if !row.parentTrail.isEmpty { parentTrail }
+                if let project = row.projectTitle {
+                    ProjectLabel(name: project, color: row.projectColor)
+                        .accessibilityLabel(Text(projectLabel(project)))
+                        .accessibilityIdentifier(TasksIdentifiers.projectLabelPrefix + row.id)
                 }
-        } else {
-            Text(row.title)
-                .strikethrough(isClosed)
-                .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: beginEdit)
+                if !repeatText.isEmpty { Text(repeatText).font(.subheadline).foregroundStyle(metaStyle) }
+            }
         }
     }
+}
 
-    /// The name of the subproject a task of the project's list comes from, in the subproject's color.
-    @ViewBuilder var subprojectChip: some View {
-        if row.fromSubproject, let project = row.projectTitle {
-            SubprojectChip(name: project, tint: Color(hex: row.projectColor) ?? Theme.Colors.accent)
-                .accessibilityLabel(Text(subprojectLabel(project)))
-                .accessibilityIdentifier(TasksIdentifiers.subprojectChipPrefix + row.id)
+// MARK: - Parent trail
+private extension TaskRowView {
+
+    /// The tasks above a subtask that is not shown under its parent: `↳ Parent › Child`.
+    var parentTrail: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.turn.down.right")
+            Text(trailText).lineLimit(1)
         }
+        .accessibilityElement(children: .ignore)
+        .font(.subheadline)
+        .foregroundStyle(Theme.Colors.secondaryText)
+        .accessibilityLabel(Text(subtaskLabel))
+        .accessibilityIdentifier(TasksIdentifiers.parentTrailPrefix + row.id)
     }
 
-    func subprojectLabel(_ project: String) -> String {
-        String(format: String(localized: "tasks.row.fromSubproject", bundle: .module), locale: .current, project)
-    }
+    var trailText: String { row.parentTrail.joined(separator: " › ") }
 
-    var detailsButton: some View {
-        Button(action: openDetails) { Image(systemName: "ellipsis.circle") }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(detailsLabel)
-            .accessibilityIdentifier(TasksIdentifiers.detailsPrefix + row.id)
+    var subtaskLabel: String {
+        String(format: String(localized: "tasks.row.subtaskOf", bundle: .module), locale: .current, trailText)
     }
+}
 
-    /// The line under the title, with the project's name in the project's color when it has one.
-    var metaText: Text {
-        guard let title = row.projectTitle, let color = Color(hex: row.projectColor),
-              let range = meta.range(of: title) else {
-            return Text(meta).foregroundStyle(metaStyle)
-        }
-        return Text(String(meta[..<range.lowerBound])).foregroundStyle(metaStyle)
-            + Text(title).foregroundStyle(color)
-            + Text(String(meta[range.upperBound...])).foregroundStyle(metaStyle)
+// MARK: - Layout
+extension TaskRowView {
+
+    /// How far a subtask moves in per level: the width of the check mark and the space after it.
+    static let indentWidth: CGFloat = 28 + Theme.Spacing.small + 4
+}
+
+// MARK: - State
+private extension TaskRowView {
+
+    var dropMeta: String? {
+        let parts = [whenText, row.parentTrail.joined(separator: " › "), row.projectTitle ?? "", repeatText]
+        let text = parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return text.isEmpty ? nil : text
     }
 
     var metaStyle: Color {
@@ -112,10 +124,15 @@ private extension TaskRowView {
     /// Done, or one the person decided not to do: a task that is no longer open.
     var isClosed: Bool { row.done || row.skipped }
 
-    /// A check for a done task, a cross for a skipped one.
+    /// A filled circle for a done task, a cross for a skipped one.
     var markSymbol: String {
-        if row.skipped { return "xmark.circle.fill" }
-        return row.done ? "checkmark.circle.fill" : "circle"
+        if row.skipped { return "xmark.circle" }
+        return row.done ? "circle.inset.filled" : "circle"
+    }
+
+    var markStyle: Color {
+        guard isClosed else { return Theme.Colors.secondaryText }
+        return Color(hex: row.projectColor) ?? Theme.Colors.accent
     }
 
     var checkLabel: String {
@@ -123,8 +140,9 @@ private extension TaskRowView {
         return String(format: String(localized: key, bundle: .module), locale: .current, row.title)
     }
 
-    var detailsLabel: String {
-        String(format: String(localized: "tasks.row.details", bundle: .module), locale: .current, row.title)
+    func projectLabel(_ project: String) -> String {
+        let key: String.LocalizationValue = row.fromSubproject ? "tasks.row.fromSubproject" : "tasks.row.inProject"
+        return String(format: String(localized: key, bundle: .module), locale: .current, project)
     }
 
     var flagLabel: String {

@@ -10,20 +10,20 @@ final class TasksFilterSwitchTests: XCTestCase {
     @MainActor
     func testTheSwitchIsOffWhileTheProjectStandsForItsSubprojects() {
         let state = TasksState(phase: .content, includeSubprojects: true)
-        XCTAssertFalse(TasksFilterSheet.ownItemsOnly(of: state, send: { _ in }).wrappedValue)
+        XCTAssertFalse(TasksFilterMenu.ownItemsOnly(of: state, send: { _ in }).wrappedValue)
     }
 
     @MainActor
     func testTheSwitchIsOnWhenTheProjectStandsForItselfAlone() {
         let state = TasksState(phase: .content, includeSubprojects: false)
-        XCTAssertTrue(TasksFilterSheet.ownItemsOnly(of: state, send: { _ in }).wrappedValue)
+        XCTAssertTrue(TasksFilterMenu.ownItemsOnly(of: state, send: { _ in }).wrappedValue)
     }
 
     @MainActor
     func testTurningTheSwitchOnLeavesTheSubprojectsOut() {
         var sent: [TasksAction] = []
         let state = TasksState(phase: .content, includeSubprojects: true)
-        TasksFilterSheet.ownItemsOnly(of: state, send: { sent.append($0) }).wrappedValue = true
+        TasksFilterMenu.ownItemsOnly(of: state, send: { sent.append($0) }).wrappedValue = true
         XCTAssertEqual(sent, [.setIncludeSubprojects(false)])
     }
 
@@ -31,7 +31,7 @@ final class TasksFilterSwitchTests: XCTestCase {
     func testTurningTheSwitchOffCountsTheSubprojectsAgain() {
         var sent: [TasksAction] = []
         let state = TasksState(phase: .content, includeSubprojects: false)
-        TasksFilterSheet.ownItemsOnly(of: state, send: { sent.append($0) }).wrappedValue = false
+        TasksFilterMenu.ownItemsOnly(of: state, send: { sent.append($0) }).wrappedValue = false
         XCTAssertEqual(sent, [.setIncludeSubprojects(true)])
     }
 }

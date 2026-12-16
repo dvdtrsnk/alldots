@@ -59,6 +59,7 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         status = STATUSES[properties.text(WorkKeys.STATUS)] ?: TaskStatus.NOT_DONE,
         effectiveDate = properties.text(WorkKeys.EFFECTIVE_DATE),
         flagged = properties.flag(WorkKeys.FLAGGED),
+        manualOrder = properties.number(WorkKeys.MANUAL_ORDER),
         // A task's two switches as one: an alarm without notifications reminds of nothing; an event never reminds.
         reminder = when {
             kind != ItemKind.TASK || !properties.flag(WorkKeys.NOTIFICATIONS) -> TaskReminder.OFF
@@ -69,6 +70,7 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         repeatRule = rule,
         place = properties.text(WorkKeys.PLACE).orEmpty(),
         project = relations[WorkKeys.PROJECT].visible().firstOrNull()?.toProject(),
+        parent = relations[WorkKeys.PARENT].visible().firstOrNull()?.toEntity(),
         people = people,
         files = relations[WorkKeys.FILES].visible().map { it.toEntity() },
         hostEvents = relations[WorkKeys.HOST_EVENTS].visible().map { it.toEntity() },

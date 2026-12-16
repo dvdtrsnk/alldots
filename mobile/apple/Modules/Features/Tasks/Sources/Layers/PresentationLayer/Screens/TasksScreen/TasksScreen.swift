@@ -2,25 +2,45 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The Tasks screen: three lists (today, planned, all), a filter by project and flag, grouped rows that tick
-/// off, rename in place and open Podrobnosti, and a row to add a task. It is the one screen for every start: the
-/// model it is made over carries the tab and the filter.
+/// The Tasks screen in the manner of Reminders: a switch between today, planned and all as the first row of the list,
+/// the tasks grouped by day, a row with a dashed circle that opens the card a new task is written in, and a navigation
+/// bar of glass buttons with the filters, the switch of the done tasks and the search. It is the one screen for every
+/// start: the model it is made over carries the tab and the filter.
 struct TasksScreen: View {
 
     // MARK: - Dependencies
-    @StateObject private var viewModel: TasksViewModel
+    @StateObject var viewModel: TasksViewModel
 
     // MARK: - State
-    @State private var adding = false
-    @State private var draft = ""
-    @State private var editingId: String?
-    @State private var editDraft = ""
-    @State private var filterOpen = false
-    @FocusState private var focus: Focus?
+    @State private var query = ""
+    @State private var searchPresented = false
+    @State var session: EditSession?
+    /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
+    @State private var pendingTab: TasksTab?
+    @State var creations = TaskCreations()
+    /// Counts the moves of the card, so the list also scrolls to a new card that replaces the one just left.
+    @State var cardMoves = 0
+    @StateObject var reorder = ReorderSession<TaskSectionKind, String>()
+    @FocusState var focus: EditorField?
 
-    enum Focus: Hashable {
-        case newTask
-        case row(String)
+    static let cardId = "tasks.card"
+
+    /// The fields of a card that can hold the keyboard.
+    enum EditorField: Hashable {
+        case title
+        case notes
+    }
+
+    /// The card that is open: a new task, or an existing one, with what the person has written in it so far.
+    struct EditSession: Equatable {
+
+        enum Target: Equatable {
+            case new
+            case existing(TaskRow)
+        }
+
+        let target: Target
+        var draft: TaskDraft
     }
 
     // MARK: - Init
@@ -32,13 +52,7 @@ struct TasksScreen: View {
     var body: some View {
         content
             .navigationTitle(Text("tasks.title", bundle: .module))
-            .inlineNavigationTitle()
-            .toolbar {
-                PlainToolbarItem(placement: .primaryAction) { hideDoneButton }
-            }
-            .sheet(isPresented: $filterOpen) {
-                TasksFilterSheet(state: viewModel.state, send: viewModel.send)
-            }
+            .navigationSubtitle(subtitle)
             .alert(
                 Text("tasks.notice.title", bundle: .module),
                 isPresented: noticeShown,
@@ -48,11 +62,16 @@ struct TasksScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(TasksIdentifiers.screen)
             .task { await viewModel.observe() }
+            .onDisappear {
+                commit()
+                creations.settle()
+                viewModel.finishSaving()
+            }
     }
 }
 
 // MARK: - Subviews
-private extension TasksScreen {
+extension TasksScreen {
 
     @ViewBuilder var content: some View {
         switch viewModel.state.phase {
@@ -66,89 +85,103 @@ private extension TasksScreen {
     }
 
     var list: some View {
-        List {
-            Section {
-                tabPicker
-                filterBar
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-            if adding { newTaskSection }
-            ForEach(viewModel.state.groups) { group in
-                Section {
-                    rows(of: group)
-                } header: {
-                    groupHeader(group.kind)
+        ScrollViewReader { proxy in
+            reorderable(
+                List {
+                    tabRow
+                    Section { groups }
+                    if !pinnedRows.isEmpty {
+                        Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
+                    }
+                    if showsNothingMatches { nothingMatches }
+                    if !searching { addRows }
                 }
+                .listStyle(.plain)
+            )
+            .scrollDismissesKeyboard(.interactively)
+            .animation(.default, value: viewModel.state.groups)
+            .animation(.default, value: session?.target)
+            .refreshable {
+                creations.settle()
+                viewModel.send(.refresh)
             }
-            if viewModel.state.matchesNothing { nothingMatches }
+            .searchable(
+                text: $query,
+                isPresented: $searchPresented,
+                placement: .titleDrawer,
+                prompt: Text("tasks.search", bundle: .module)
+            )
+            .textInput(.plain)
+            .onChange(of: query) { _, text in viewModel.send(.search(text)) }
+            .onChange(of: searchPresented) { _, presented in
+                if !presented { query = "" }
+            }
+            .onChange(of: viewModel.state.tab) { _, _ in pendingTab = nil }
+            .onChange(of: viewModel.state.groups) { _, groups in creations.observe(groups) }
+            .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
+            .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
+            .toolbar { toolbar }
+            .safeAreaInset(edge: .bottom) { undoBar }
+            .animation(.default, value: viewModel.state.deleted)
+            .onChange(of: cardMoves) { _, _ in scrollToCard(proxy) }
         }
-        .groupedListStyle()
-        .refreshable { viewModel.send(.refresh) }
-        .safeAreaInset(edge: .bottom) { addButton }
     }
 
-    var tabPicker: some View {
-        Picker(selection: tab) {
-            ForEach(TasksTab.allCases, id: \.self) { tab in
-                Text(tab.title).tag(tab).accessibilityIdentifier(TasksIdentifiers.tabPrefix + tab.identifier)
+    var tabRow: some View {
+        Section {
+            Picker(selection: tab) {
+                ForEach(TasksTab.allCases, id: \.self) { tab in
+                    Text(tab.title).tag(tab).accessibilityIdentifier(TasksIdentifiers.tabPrefix + tab.identifier)
+                }
+            } label: {
+                Text("tasks.tabs", bundle: .module)
             }
-        } label: {
-            Text("tasks.tabs", bundle: .module)
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, Theme.Spacing.medium)
-        .padding(.vertical, Theme.Spacing.small)
-    }
-
-    var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Theme.Spacing.small) {
-                ForEach(chips) { chip in
-                    FilterChip(title: chip.title, color: chip.color ?? Theme.Colors.accent) {
-                        Button(action: chip.clear) {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Colors.secondaryText)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(removeLabel(chip.title))
-                    }
-                }
-                Button { filterOpen = true } label: {
-                    Label {
-                        Text(viewModel.state.filterActive ? "tasks.filter.edit" : "tasks.filter.add", bundle: .module)
-                    } icon: {
-                        Image(systemName: "line.3.horizontal.decrease")
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityIdentifier(TasksIdentifiers.filter)
-                if viewModel.state.filterActive {
-                    Text(openCountText).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
-                }
+            .pickerStyle(.segmented)
+            if viewModel.state.switching {
+                ProgressView().frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, Theme.Spacing.medium)
-            .padding(.bottom, Theme.Spacing.small)
         }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     @ViewBuilder
-    func rows(of group: TaskGroup) -> some View {
-        ForEach(group.rows) { row in
+    func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
+        if let card = card(for: row) {
+            card.id(Self.cardId)
+        } else {
             TaskRowView(
                 row: row,
-                meta: WorkFormatting.meta(for: row, in: group.kind, today: IsoDay.today()),
-                editing: editingId == row.id,
-                draft: $editDraft,
-                focus: $focus,
-                toggle: { viewModel.send(.toggleDone(taskId: row.id)) },
-                skip: { viewModel.send(.skip(taskId: row.id)) },
-                beginEdit: { beginEditing(row) },
-                commit: { commitEditing(row) },
-                openDetails: { openDetails(row) }
+                whenText: WorkFormatting.whenText(for: row, in: kind, today: IsoDay.today()),
+                repeatText: WorkFormatting.repeatText(for: row),
+                toggle: { checked(.toggleDone(taskId: row.id)) },
+                skip: { checked(.skip(taskId: row.id)) },
+                beginEdit: { beginEditing(row) }
             )
+            .taskRowActions(row) { action in
+                commit()
+                viewModel.send(action)
+            }
         }
-        if group.rows.isEmpty { allDone }
+    }
+
+    /// The open card, in place of `row` when that is the task being edited.
+    func card(for row: TaskRow) -> TaskEditorCard? {
+        guard case .existing(let edited)? = session?.target, edited.id == row.id else { return nil }
+        return editorCard
+    }
+
+    var editorCard: TaskEditorCard {
+        TaskEditorCard(
+            draft: draft,
+            isNew: !isEditingExisting,
+            projects: viewModel.state.projectOptions,
+            canOpenDetails: isEditingExisting || !(session?.draft.isBlank ?? true),
+            focus: $focus,
+            submit: submit,
+            finish: commit,
+            openDetails: openDetails
+        )
     }
 
     var allDone: some View {
@@ -162,54 +195,97 @@ private extension TasksScreen {
 
     func groupHeader(_ kind: TaskSectionKind) -> some View {
         Text(kind.title)
-            .font(.headline)
-            .textCase(nil)
+            .font(.title3.bold())
             .foregroundStyle(kind == .late ? Theme.Colors.destructive : Color.primary)
+            .padding(.top, Theme.Spacing.small)
+            .listRowSeparator(.hidden)
+            .accessibilityAddTraits(.isHeader)
     }
 
-    var newTaskSection: some View {
-        Section {
-            TextField(text: $draft) {
-                Text("tasks.new.placeholder", bundle: .module)
+    @ViewBuilder var nothingMatches: some View {
+        if viewModel.state.search.isEmpty {
+            Section {
+                Text("tasks.nothingMatches", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
+                Button { viewModel.send(.clearFilters) } label: { Text("tasks.clearFilters", bundle: .module) }
+                    .listRowButton()
+                    .accessibilityIdentifier(TasksIdentifiers.clearFilters)
             }
-            .focused($focus, equals: .newTask)
-            .submitLabel(.done)
-            .onSubmit { commitNewTask() }
-            .accessibilityIdentifier(TasksIdentifiers.newTitle)
+        } else {
+            ContentUnavailableView.search(text: viewModel.state.search)
+                .listRowBackground(Color.clear)
         }
     }
 
-    var nothingMatches: some View {
-        Section {
-            Text("tasks.nothingMatches", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
-            Button { viewModel.send(.clearFilters) } label: { Text("tasks.clearFilters", bundle: .module) }
-                .listRowButton()
-                .accessibilityIdentifier(TasksIdentifiers.clearFilters)
+    /// The end of the list: the card of a new task, or the row with the dashed circle, and the empty area under it.
+    @ViewBuilder var addRows: some View {
+        if case .new? = session?.target {
+            editorCard.id(Self.cardId)
+        } else {
+            Button(action: beginNew) {
+                Circle()
+                    .strokeBorder(Theme.Colors.secondaryText, style: StrokeStyle(lineWidth: 1.5, dash: [2, 3]))
+                    .frame(width: 26, height: 26)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("tasks.add", bundle: .module))
+            .accessibilityIdentifier(TasksIdentifiers.addRow)
+        }
+        Color.clear
+            .frame(height: Self.emptyAreaHeight)
+            .contentShape(Rectangle())
+            .listRowSeparator(.hidden)
+            .onTapGesture(perform: tapEmptyArea)
+            .accessibilityHidden(true)
+            .accessibilityIdentifier(TasksIdentifiers.addArea)
+    }
+
+    @ToolbarContentBuilder var toolbar: some ToolbarContent {
+        if session == nil {
+            PlainToolbarItem(placement: .primaryAction) {
+                TasksFilterMenu(state: viewModel.state, send: viewModel.send)
+            }
+        }
+        PlainToolbarItem(placement: .primaryAction) { moreMenu }
+        if session == nil {
+            PlainToolbarItem(placement: .primaryAction) { searchButton }
+        } else {
+            ToolbarItem(placement: .confirmationAction) { doneButton }
         }
     }
 
-    var addButton: some View {
-        Button {
-            adding = true
-            focus = .newTask
+    var moreMenu: some View {
+        Menu {
+            Toggle(isOn: showDone) {
+                Text("tasks.showDone", bundle: .module)
+            }
+            .accessibilityIdentifier(TasksIdentifiers.showDone)
         } label: {
-            Label {
-                Text("tasks.add", bundle: .module)
-            } icon: {
-                Image(systemName: "plus")
-            }
+            Image(systemName: "ellipsis")
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .padding(.bottom, Theme.Spacing.small)
-        .accessibilityIdentifier(TasksIdentifiers.add)
+        .accessibilityLabel(Text("tasks.more", bundle: .module))
+        .accessibilityIdentifier(TasksIdentifiers.moreMenu)
     }
 
-    var hideDoneButton: some View {
-        Button { viewModel.send(.toggleHideDone) } label: {
-            Text(viewModel.state.hideDone ? "tasks.showDone" : "tasks.hideDone", bundle: .module)
+    var searchButton: some View {
+        Button { searchPresented = true } label: { Image(systemName: "magnifyingglass") }
+            .accessibilityLabel(Text("tasks.search", bundle: .module))
+            .accessibilityIdentifier(TasksIdentifiers.search)
+    }
+
+    var doneButton: some View {
+        Button { commit() } label: { Image(systemName: "checkmark") }
+            .buttonStyle(.glassProminent)
+            .accessibilityLabel(Text("tasks.editor.done", bundle: .module))
+            .accessibilityIdentifier(TasksIdentifiers.doneButton)
+    }
+
+    /// The task deleted last, offered back for a moment.
+    @ViewBuilder var undoBar: some View {
+        if let deleted = viewModel.state.deleted {
+            TasksUndoBar(title: deleted.title) { viewModel.send(.undoDelete) }
         }
-        .accessibilityIdentifier(TasksIdentifiers.hideDone)
     }
 
     var okLabel: some View {
@@ -218,128 +294,75 @@ private extension TasksScreen {
 }
 
 // MARK: - State
-private extension TasksScreen {
+extension TasksScreen {
+
+    static let emptyAreaHeight: CGFloat = 240
 
     var tab: Binding<TasksTab> {
-        Binding(get: { viewModel.state.tab }, set: { viewModel.send(.selectTab($0)) })
+        Binding(
+            get: { pendingTab ?? viewModel.state.tab },
+            set: { new in
+                commit()
+                creations.settle()
+                pendingTab = new
+                viewModel.send(.selectTab(new))
+            }
+        )
+    }
+
+    var showDone: Binding<Bool> {
+        Binding(
+            get: { !viewModel.state.hideDone },
+            set: { if $0 == viewModel.state.hideDone { viewModel.send(.toggleHideDone) } }
+        )
     }
 
     var noticeShown: Binding<Bool> {
         Binding(get: { viewModel.state.notice != nil }, set: { if !$0 { viewModel.send(.dismissNotice) } })
     }
 
-    var openCountText: String {
-        String(
-            format: String(localized: "tasks.openCount", bundle: .module),
-            locale: .current,
-            viewModel.state.openCount
+    var draft: Binding<TaskDraft> {
+        Binding(
+            get: { session?.draft ?? TaskDraft(date: nil, projectId: nil) },
+            set: { session?.draft = $0 }
         )
     }
 
-    var chips: [Chip] {
+    var searching: Bool { !viewModel.state.search.isEmpty }
+
+    var pinnedIds: Set<String> { searching ? [] : Set(creations.pinned) }
+
+    /// The tasks created since the list was settled, in the order they were written.
+    var pinnedRows: [(row: TaskRow, kind: TaskSectionKind)] {
+        guard !searching else { return [] }
+        let found = viewModel.state.groups.flatMap { group in group.rows.map { (row: $0, kind: group.kind) } }
+        return creations.pinned.compactMap { id in found.first { $0.row.id == id } }
+    }
+
+    var isEditingExisting: Bool {
+        if case .existing? = session?.target { return true }
+        return false
+    }
+
+    /// The groups to show: while searching, the ones that hold a result.
+    var shownGroups: [TaskGroup] {
+        searching ? viewModel.state.groups.filter { !$0.rows.isEmpty } : viewModel.state.groups
+    }
+
+    var showsNothingMatches: Bool { viewModel.state.matchesNothing }
+
+    /// The filters that narrow the list, under the title: `Project: Home · Important`.
+    var subtitle: String {
         let state = viewModel.state
-        var chips: [Chip] = []
+        var parts: [String] = []
         if let projectId = state.projectId {
-            let option = state.projectOptions.first { $0.id == projectId }
-            chips.append(
-                Chip(
-                    id: "project",
-                    title: option.map { chipTitle("tasks.chip.project", $0.title) }
-                        ?? String(localized: "tasks.filter.project", bundle: .module),
-                    color: option.flatMap { Color(hex: $0.color) }
-                ) {
-                    viewModel.send(.setProject(nil))
-                }
-            )
+            let name = state.projectOptions.first { $0.id == projectId }?.title
+                ?? String(localized: "tasks.filter.project", bundle: .module)
+            let format = String(localized: "tasks.chip.project", bundle: .module)
+            parts.append(String(format: format, locale: .current, name))
         }
-        if state.flaggedOnly {
-            chips.append(
-                Chip(id: "flag", title: String(localized: "tasks.chip.flagged", bundle: .module), color: .orange) {
-                    viewModel.send(.setFlaggedOnly(false))
-                }
-            )
-        }
-        return chips
-    }
-
-    func removeLabel(_ title: String) -> String {
-        String(format: String(localized: "tasks.chip.remove", bundle: .module), locale: .current, title)
-    }
-
-    func chipTitle(_ key: String.LocalizationValue, _ name: String) -> String {
-        String(format: String(localized: key, bundle: .module), locale: .current, name)
-    }
-
-    func beginEditing(_ row: TaskRow) {
-        viewModel.state.groups.flatMap(\.rows).filter { $0.id == editingId && $0.id != row.id }.forEach(commitEditing)
-        editingId = row.id
-        editDraft = row.title
-        focus = .row(row.id)
-    }
-
-    /// The row's editing ends before the details open, so the list is not left with a field waiting for focus.
-    func openDetails(_ row: TaskRow) {
-        commitEditing(row)
-        focus = nil
-        viewModel.send(.openDetails(taskId: row.id))
-    }
-
-    func commitEditing(_ row: TaskRow) {
-        guard editingId == row.id else { return }
-        editingId = nil
-        let title = editDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty, title != row.title { viewModel.send(.rename(taskId: row.id, title: title)) }
-    }
-
-    func commitNewTask() {
-        let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        adding = false
-        draft = ""
-        if !title.isEmpty { viewModel.send(.add(title: title)) }
-    }
-}
-
-// MARK: - Chips
-private struct Chip: Identifiable {
-
-    let id: String
-    let title: String
-    let color: Color?
-    let clear: () -> Void
-}
-
-// MARK: - Tab titles
-extension TasksTab {
-
-    var title: String {
-        switch self {
-        case .today: String(localized: "tasks.tab.today", bundle: .module)
-        case .planned: String(localized: "tasks.tab.planned", bundle: .module)
-        case .all: String(localized: "tasks.tab.all", bundle: .module)
-        }
-    }
-
-    var identifier: String {
-        switch self {
-        case .today: "today"
-        case .planned: "planned"
-        case .all: "all"
-        }
-    }
-}
-
-// MARK: - Section titles
-extension TaskSectionKind {
-
-    var title: String {
-        switch self {
-        case .late: String(localized: "tasks.section.late", bundle: .module)
-        case .today: String(localized: "tasks.section.today", bundle: .module)
-        case .tomorrow: String(localized: "tasks.section.tomorrow", bundle: .module)
-        case .week: String(localized: "tasks.section.week", bundle: .module)
-        case .later: String(localized: "tasks.section.later", bundle: .module)
-        case .noDate: String(localized: "tasks.section.noDate", bundle: .module)
-        }
+        if state.flaggedOnly { parts.append(String(localized: "tasks.chip.flagged", bundle: .module)) }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -362,37 +385,6 @@ extension TaskSectionKind {
                 model: ScriptedTasksScreenModel(state: TasksState(phase: .failure(.unavailable))),
                 router: PreviewTasksRouter()
             )
-        )
-    }
-}
-
-// MARK: - Preview content
-extension TasksState {
-
-    /// A list for previews: one late task, three for today (one of them from a subproject), one without a day.
-    static var preview: TasksState {
-        TasksState(
-            phase: .content,
-            groups: [
-                TaskGroup(kind: .late, rows: [
-                    TaskRow(
-                        id: "1",
-                        title: "Daňové přiznání – podklady",
-                        date: "2026-10-13",
-                        projectTitle: "Účetnictví",
-                        overdue: true
-                    )
-                ]),
-                TaskGroup(kind: .today, rows: [
-                    TaskRow(id: "2", title: "Odeslat fakturu", flagged: true, timeFrom: "14:00", timeTo: "15:30"),
-                    TaskRow(id: "3", title: "Zaplatit nájem", done: true, projectTitle: "Domácnost"),
-                    TaskRow(
-                        id: "4", title: "Paint the wall", projectTitle: "Painting", projectColor: "#34C759",
-                        fromSubproject: true
-                    )
-                ])
-            ],
-            openCount: 2
         )
     }
 }

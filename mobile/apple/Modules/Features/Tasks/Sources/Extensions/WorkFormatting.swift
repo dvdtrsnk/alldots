@@ -85,9 +85,8 @@ enum WorkFormatting {
     }
 
     // MARK: - Rows
-    /// The line under a task's title: where it was moved from, or when it is, then its project and how it repeats.
-    /// The group already says today or tomorrow, so those days are left out of it. A task of a subproject names it in a
-    /// chip of its own, so the line leaves the project out.
+    /// The line under a task's title, apart from its project, which a row names in a label of its own: when the task
+    /// is (or where it was moved from), then how it repeats.
     static func meta(
         for row: TaskRow,
         in group: TaskSectionKind,
@@ -95,21 +94,35 @@ enum WorkFormatting {
         calendar: Calendar = .current,
         locale: Locale = .current
     ) -> String {
-        var parts: [String] = []
+        [
+            whenText(for: row, in: group, today: today, calendar: calendar, locale: locale),
+            repeatText(for: row, calendar: calendar, locale: locale)
+        ]
+        .filter { !$0.isEmpty }
+        .joined(separator: " · ")
+    }
+
+    /// Where a task was moved from, or when it is; the group already says today or tomorrow, so those days are left
+    /// out of it. Empty for a task with no day and no time.
+    static func whenText(
+        for row: TaskRow,
+        in group: TaskSectionKind,
+        today: String,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
         if let moved = row.movedFrom {
-            parts.append(movedText(from: moved, today: today, calendar: calendar, locale: locale))
-        } else {
-            parts.append(contentsOf: whenParts(of: row, in: group, today: today, calendar: calendar, locale: locale))
+            return movedText(from: moved, today: today, calendar: calendar, locale: locale)
         }
-        if let project = row.projectTitle, !row.fromSubproject { parts.append(project) }
-        if row.repeats != .never {
-            let title = RepeatRuleFormatting.title(
-                row.repeats, rule: row.repeatRule, calendar: calendar, locale: locale
-            )
-            // Only the first letter: the rest may hold weekday or month names, which English capitalizes.
-            parts.append("↻ " + title.prefix(1).lowercased(with: locale) + title.dropFirst())
-        }
-        return parts.joined(separator: " · ")
+        return whenParts(of: row, in: group, today: today, calendar: calendar, locale: locale).first ?? ""
+    }
+
+    /// `↻ every week`, or an empty text for a task that does not repeat.
+    static func repeatText(for row: TaskRow, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        guard row.repeats != .never else { return "" }
+        let title = RepeatRuleFormatting.title(row.repeats, rule: row.repeatRule, calendar: calendar, locale: locale)
+        // Only the first letter: the rest may hold weekday or month names, which English capitalizes.
+        return "↻ " + title.prefix(1).lowercased(with: locale) + title.dropFirst()
     }
 
     /// "přesunuto ze včerejška" or "přesunuto z 13. 10.".

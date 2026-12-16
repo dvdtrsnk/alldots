@@ -397,7 +397,9 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     ItemChange.SkipOccurrence,
+    is ItemChange.Arrange,
     is ItemChange.Project,
+    is ItemChange.Parent,
     is ItemChange.AddPerson,
     is ItemChange.RemovePerson,
     is ItemChange.RemoveFile,
@@ -426,10 +428,12 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     is ItemChange.Description,
     is ItemChange.Flagged,
     is ItemChange.Reminder,
+    is ItemChange.Arrange,
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,
     ItemChange.SkipOccurrence,
     is ItemChange.Project,
+    is ItemChange.Parent,
     is ItemChange.AddPerson,
     is ItemChange.RemovePerson,
     is ItemChange.RemoveFile,

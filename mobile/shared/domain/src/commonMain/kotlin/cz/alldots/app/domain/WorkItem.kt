@@ -33,6 +33,8 @@ data class WorkItem(
     val status: TaskStatus = TaskStatus.NOT_DONE,
     val effectiveDate: String? = null,
     val flagged: Boolean = false,
+    /** A task's place among the tasks of its day, lower first; `null` for a task never put in place by hand. */
+    val manualOrder: Double? = null,
     val reminder: TaskReminder = TaskReminder.OFF,
     val repeat: TaskRepeat = TaskRepeat.NONE,
     /**
@@ -42,6 +44,8 @@ data class WorkItem(
     val repeatRule: RepeatRule? = null,
     val place: String = "",
     val project: ProjectRef? = null,
+    /** The task this task is a subtask of, `null` for a task at the top. */
+    val parent: EntityRef? = null,
     val people: List<EntityRef> = emptyList(),
     val files: List<EntityRef> = emptyList(),
     val hostEvents: List<EntityRef> = emptyList(),
@@ -70,6 +74,9 @@ data class WorkItem(
      */
     val canSkipOccurrence: Boolean
         get() = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE && !isUnstoredOccurrence
+
+    /** Whether this task may be a subtask or have subtasks: the server keeps repeating tasks out of task trees. */
+    val canJoinTaskTree: Boolean get() = repeat == TaskRepeat.NONE
 }
 
 /** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */
@@ -111,6 +118,9 @@ sealed interface ItemChange {
     /** How a task reminds of itself at its time. */
     data class Reminder(val reminder: TaskReminder) : ItemChange
     data class Reschedule(val schedule: Schedule) : ItemChange
+
+    /** Puts a task at [order] among the tasks of its day, and on the day of [schedule] when it names one. */
+    data class Arrange(val order: Double, val schedule: Schedule? = null) : ItemChange
     /** A preset, or [TaskRepeat.CUSTOM] with the [rule] the person composed. */
     data class Repeat(val repeat: TaskRepeat, val rule: RepeatRule? = null) : ItemChange
 
@@ -122,6 +132,9 @@ sealed interface ItemChange {
 
     /** `null` is no project. */
     data class Project(val projectId: String?) : ItemChange
+
+    /** Makes a task a subtask of the task [parentId]; `null` puts it at the top. */
+    data class Parent(val parentId: String?) : ItemChange
     data class AddPerson(val personId: String) : ItemChange
     data class RemovePerson(val personId: String) : ItemChange
     data class RemoveFile(val fileId: String) : ItemChange
@@ -132,5 +145,15 @@ sealed interface ItemChange {
 /** What a person can pick for the project and the people of an item. */
 data class Choices(val projects: List<ProjectRef>, val people: List<EntityRef>)
 
-/** A task to create: it lands on [date] (`null` is no date) and in [projectId] when one is named. */
-data class NewTask(val title: String, val date: String?, val projectId: String?)
+/**
+ * A task to create: it lands on [date] (`null` is no date), at [timeFrom] (only with a day) when it has one, and in
+ * [projectId] when one is named.
+ */
+data class NewTask(
+    val title: String,
+    val date: String?,
+    val projectId: String?,
+    val timeFrom: String? = null,
+    val flagged: Boolean = false,
+    val description: String = "",
+)

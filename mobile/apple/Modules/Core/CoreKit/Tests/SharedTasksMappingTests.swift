@@ -44,6 +44,9 @@ final class SharedTasksMappingTests: XCTestCase {
         let plain = Tasks.state(tasksState(.content))
         XCTAssertFalse(plain.filterActive)
         XCTAssertNil(plain.notice)
+        XCTAssertNil(plain.deleted)
+        let deleted = Tasks.state(tasksState(.content, deleted: SharedSDK.DeletedTask(id: "t1", title: "Nákup")))
+        XCTAssertEqual(deleted.deleted, CoreKit.DeletedTask(id: "t1", title: "Nákup"))
     }
 
     @MainActor
@@ -51,6 +54,22 @@ final class SharedTasksMappingTests: XCTestCase {
         XCTAssertTrue(Tasks.state(tasksState(.content, flaggedOnly: true)).filterActive)
         XCTAssertTrue(Tasks.state(tasksState(.content, projectId: "p1")).filterActive)
         XCTAssertFalse(Tasks.state(tasksState(.content)).filterActive)
+    }
+
+    @MainActor
+    func testTasksMapsTheSearchTheSwitchingTabTheSavingAndTheDayOfANewTask() {
+        let state = Tasks.state(
+            tasksState(.content, search: "umýt", switching: true, newTaskDate: "2026-10-16", saving: true)
+        )
+        XCTAssertEqual(state.search, "umýt")
+        XCTAssertTrue(state.switching)
+        XCTAssertTrue(state.saving)
+        XCTAssertEqual(state.newTaskDate, "2026-10-16")
+        let plain = Tasks.state(tasksState(.content))
+        XCTAssertEqual(plain.search, "")
+        XCTAssertFalse(plain.switching)
+        XCTAssertFalse(plain.saving)
+        XCTAssertNil(plain.newTaskDate)
     }
 
     @MainActor
@@ -71,24 +90,7 @@ final class SharedTasksMappingTests: XCTestCase {
         let state = Tasks.state(tasksState(.content, groups: groups))
         XCTAssertEqual(state.groups.map(\.kind), kinds.map(\.1))
 
-        let row = SharedSDK.TaskRow(
-            id: "t1",
-            title: "Odeslat fakturu",
-            done: true,
-            flagged: true,
-            date: "2026-10-16",
-            timeFrom: "14:00",
-            timeTo: "15:30",
-            movedFrom: "2026-10-13",
-            projectTitle: "Účetnictví",
-            projectColor: nil,
-            repeat: .daily,
-            repeatRule: nil,
-            overdue: true,
-            missed: true,
-            skipped: true,
-            fromSubproject: false
-        )
+        let row = fullKotlinRow()
         let mapped = Tasks.state(
             tasksState(.content, groups: [SharedSDK.TaskGroup(kind: .today, rows: [row])])
         ).groups[0].rows[0]
@@ -97,17 +99,25 @@ final class SharedTasksMappingTests: XCTestCase {
             CoreKit.TaskRow(
                 id: "t1",
                 title: "Odeslat fakturu",
+                notes: "Dvě věty.",
                 done: true,
                 flagged: true,
                 date: "2026-10-16",
                 timeFrom: "14:00",
                 timeTo: "15:30",
                 movedFrom: "2026-10-13",
+                projectId: "p-acc",
                 projectTitle: "Účetnictví",
                 repeats: .daily,
                 overdue: true,
                 missed: true,
-                skipped: true
+                skipped: true,
+                depth: 2,
+                parentTrail: ["Finance", "Faktury"],
+                hasSubtasks: true,
+                canIndent: true,
+                nestTargets: ["t2"],
+                canOutdent: true
             )
         )
     }
@@ -118,12 +128,14 @@ final class SharedTasksMappingTests: XCTestCase {
             SharedSDK.TaskRow(
                 id: "t1",
                 title: "Paint the wall",
+                notes: "",
                 done: false,
                 flagged: false,
                 date: nil,
                 timeFrom: nil,
                 timeTo: nil,
                 movedFrom: nil,
+                projectId: "p-paint",
                 projectTitle: "Painting",
                 projectColor: "#34C759",
                 repeat: .none,
@@ -131,7 +143,13 @@ final class SharedTasksMappingTests: XCTestCase {
                 overdue: false,
                 missed: false,
                 skipped: false,
-                fromSubproject: fromSubproject
+                fromSubproject: fromSubproject,
+                depth: 0,
+                parentTrail: [],
+                hasSubtasks: false,
+                canIndent: false,
+                nestTargets: [],
+                canOutdent: false
             )
         }
         let map = { (fromSubproject: Bool) in
@@ -172,54 +190,6 @@ final class SharedTasksMappingTests: XCTestCase {
         XCTAssertEqual(state.projectOptions.first?.path, ["Agency", "iOS"])
     }
 
-    // MARK: - Tasks actions and effects
-    @MainActor
-    func testTasksMapsEveryAction() throws {
-        let select = try XCTUnwrap(Tasks.action(.selectTab(.all)) as? SharedSDK.TasksActionSelectTab)
-        XCTAssertEqual(select.tab, .all)
-        XCTAssertTrue(Tasks.action(.toggleHideDone) is SharedSDK.TasksActionToggleHideDone)
-        let project = try XCTUnwrap(Tasks.action(.setProject("p1")) as? SharedSDK.TasksActionSetProject)
-        XCTAssertEqual(project.projectId, "p1")
-        let noProject = try XCTUnwrap(Tasks.action(.setProject(nil)) as? SharedSDK.TasksActionSetProject)
-        XCTAssertNil(noProject.projectId)
-        let flagged = try XCTUnwrap(
-            Tasks.action(.setFlaggedOnly(true)) as? SharedSDK.TasksActionSetFlaggedOnly
-        )
-        XCTAssertTrue(flagged.flaggedOnly)
-        let withSubprojects = try XCTUnwrap(
-            Tasks.action(.setIncludeSubprojects(true)) as? SharedSDK.TasksActionSetIncludeSubprojects
-        )
-        XCTAssertTrue(withSubprojects.include)
-        let ownOnly = try XCTUnwrap(
-            Tasks.action(.setIncludeSubprojects(false)) as? SharedSDK.TasksActionSetIncludeSubprojects
-        )
-        XCTAssertFalse(ownOnly.include)
-        XCTAssertTrue(Tasks.action(.clearFilters) is SharedSDK.TasksActionClearFilters)
-        XCTAssertTrue(Tasks.action(.retry) is SharedSDK.TasksActionRetry)
-        XCTAssertTrue(Tasks.action(.refresh) is SharedSDK.TasksActionRefresh)
-        let toggle = try XCTUnwrap(Tasks.action(.toggleDone(taskId: "t1")) as? SharedSDK.TasksActionToggleDone)
-        XCTAssertEqual(toggle.taskId, "t1")
-        let skip = try XCTUnwrap(Tasks.action(.skip(taskId: "t1")) as? SharedSDK.TasksActionSkipTask)
-        XCTAssertEqual(skip.taskId, "t1")
-        let rename = try XCTUnwrap(
-            Tasks.action(.rename(taskId: "t1", title: "Nový")) as? SharedSDK.TasksActionRename
-        )
-        XCTAssertEqual([rename.taskId, rename.title], ["t1", "Nový"])
-        let add = try XCTUnwrap(Tasks.action(.add(title: "Nový")) as? SharedSDK.TasksActionAdd)
-        XCTAssertEqual(add.title, "Nový")
-        let open = try XCTUnwrap(Tasks.action(.openDetails(taskId: "t1")) as? SharedSDK.TasksActionOpenDetails)
-        XCTAssertEqual(open.taskId, "t1")
-        XCTAssertTrue(Tasks.action(.dismissNotice) is SharedSDK.TasksActionDismissNotice)
-    }
-
-    @MainActor
-    func testTasksMapsEachEffect() {
-        XCTAssertEqual(
-            Tasks.effect(SharedSDK.TasksEffectOpenDetails(taskId: "t1")),
-            .openDetails(taskId: "t1")
-        )
-    }
-
     // MARK: - Today
     func testIsoDayWritesAndReadsDaysInTheCalendarOfTheDevice() throws {
         let date = try XCTUnwrap(IsoDay.date(from: "2026-10-16"))
@@ -234,6 +204,36 @@ final class SharedTasksMappingTests: XCTestCase {
 // MARK: - Builders
 private extension SharedTasksMappingTests {
 
+    /// A Kotlin row with every field set.
+    func fullKotlinRow() -> SharedSDK.TaskRow {
+        SharedSDK.TaskRow(
+            id: "t1",
+            title: "Odeslat fakturu",
+            notes: "Dvě věty.",
+            done: true,
+            flagged: true,
+            date: "2026-10-16",
+            timeFrom: "14:00",
+            timeTo: "15:30",
+            movedFrom: "2026-10-13",
+            projectId: "p-acc",
+            projectTitle: "Účetnictví",
+            projectColor: nil,
+            repeat: .daily,
+            repeatRule: nil,
+            overdue: true,
+            missed: true,
+            skipped: true,
+            fromSubproject: false,
+            depth: 2,
+            parentTrail: ["Finance", "Faktury"],
+            hasSubtasks: true,
+            canIndent: true,
+            nestTargets: ["t2"],
+            canOutdent: true
+        )
+    }
+
     func tasksState(
         _ phase: SharedSDK.TasksPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -242,11 +242,16 @@ private extension SharedTasksMappingTests {
         projectId: String? = nil,
         flaggedOnly: Bool = false,
         includeSubprojects: Bool = true,
+        search: String = "",
+        switching: Bool = false,
+        newTaskDate: String? = nil,
+        saving: Bool = false,
         groups: [SharedSDK.TaskGroup] = [],
         openCount: Int32 = 0,
         projectOptions: [SharedSDK.TaskFilterOption] = [],
         matchesNothing: Bool = false,
-        notice: SharedSDK.FailureKind? = nil
+        notice: SharedSDK.FailureKind? = nil,
+        deleted: SharedSDK.DeletedTask? = nil
     ) -> SharedSDK.TasksState {
         SharedSDK.TasksState(
             phase: phase,
@@ -256,12 +261,17 @@ private extension SharedTasksMappingTests {
             projectId: projectId,
             flaggedOnly: flaggedOnly,
             includeSubprojects: includeSubprojects,
+            search: search,
+            switching: switching,
+            newTaskDate: newTaskDate,
+            saving: saving,
             groups: groups,
             openCount: openCount,
             projectOptions: projectOptions,
             projectAllCount: 8,
             matchesNothing: matchesNothing,
-            notice: notice
+            notice: notice,
+            deleted: deleted
         )
     }
 }

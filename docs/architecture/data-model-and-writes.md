@@ -573,6 +573,8 @@ decision and its rejected alternatives are in
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
 - Trashing a project trashes no subproject, and purging one leaves its children as roots (*The project tree*).
+- Trashing a task trashes every task below it in the task tree, under the same `deletedAt`
+  ([*The task tree*](domain-calendar-tasks-and-media.md#the-task-tree)).
 - A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
   sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database, an
   item of an inline database that such an item owns, and that inline database itself once it is archived. They belong to
