@@ -10,8 +10,12 @@ import kotlinx.serialization.json.JsonObject
  * runs, badge counts); those are dropped here, as is anything outside the catalog.
  */
 internal sealed interface SyncFrame {
-    /** An `invalidate` frame of scope `item` or `relation`: an item of [databaseId], or one of its links, changed. */
-    data class DatabaseChanged(val databaseId: String) : SyncFrame
+    /**
+     * An `invalidate` frame of scope `item` or `relation`: an item of [databaseId], or one of its links, changed.
+     * [itemId] is the item of an `item` frame, and `null` for a `relation` frame, which does not name the other end of
+     * the link.
+     */
+    data class DatabaseChanged(val databaseId: String, val itemId: String? = null) : SyncFrame
 
     /** A `notification` frame: a notification of [kind] was created or read for this person. */
     data class Notified(val kind: String) : SyncFrame
@@ -109,9 +113,10 @@ private fun frameOf(root: JsonObject): SyncFrame? =
     }
 
 private fun itemFrame(frame: JsonObject): SyncFrame? {
-    val databaseId = frame.text("databaseId") ?: return null
-    val valid = frame.text("itemId") != null && frame.text("updatedAt") != null && frame.text("op") in ITEM_OPS
-    return if (valid) SyncFrame.DatabaseChanged(databaseId) else null
+    val databaseId = frame.text("databaseId")
+    val itemId = frame.text("itemId")
+    val valid = frame.text("updatedAt") != null && frame.text("op") in ITEM_OPS
+    return if (valid && databaseId != null && itemId != null) SyncFrame.DatabaseChanged(databaseId, itemId) else null
 }
 
 private fun relationFrame(frame: JsonObject): SyncFrame? {

@@ -18,6 +18,8 @@ import kotlinx.serialization.Serializable
 import kotlin.random.Random
 
 private const val SYNC_PATH = "/api/sync"
+private const val CHANGES_PATH = "/api/sync/changes"
+private val CURSOR = Regex("[0-9]{1,18}")
 private const val RECONNECT_BASE_DELAY_MILLIS = 1_000L
 private const val RECONNECT_MAX_DELAY_MILLIS = 30_000L
 // The first attempt whose ceiling, 1 s doubled per attempt, passes the 30 s cap.
@@ -50,8 +52,11 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * ([AuthenticatedApi.openSocket] signs the window out), and nor does one started while nobody is signed in. [start] and [stop] are called on one thread, the main thread of the app.
  *
  * With [offline], every connect and every text frame tells the offline layer that what it keeps may have changed and
- * that the server is reached (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md), before the frame
- * raises anything. A frame that a page changed raises its item on [pages], so an open note reads it again
+ * that the server is reached, before the frame raises anything: a frame makes stale only what its change can affect
+ * ([keptChange]), and a connect what changed since the cursor of the last connect of the same account, which it reads
+ * from `GET /api/sync/changes` ([catchUp]); everything when that cannot be told
+ * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md). A frame that a page
+ * changed raises its item on [pages], so an open note reads it again
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). A frame that an app module was
  * switched drops what the window kept of the databases it closes or reopens ([AuthenticatedApi.appModulesSwitched]:
  * every answer the offline layer kept, and the schema the collection reads hold) and reads the list after it
@@ -99,6 +104,9 @@ class SyncSocket internal constructor(
 
     private var job: Job? = null
 
+    /** The account key and the cursor of the last catch-up that was answered. */
+    private var caughtUp: Pair<String, String>? = null
+
     /** Connects, and stays connected until [stop]; does nothing while it already runs. */
     fun start() {
         if (job?.isActive == true) return
@@ -127,7 +135,7 @@ class SyncSocket internal constructor(
         // First of all, as for a frame: connected() ends an offline state and tells the windows to read again, and what
         // they then read must not be an answer that a switch made while the socket was away closed.
         api.loadedAppModules.refresh(appModulesReadTimeoutMillis)
-        offline?.connected()
+        offline?.connected(catchUp())
         val databases = databaseKeys()
         changes.raise(SyncTopic.entries.toSet())
         val raised = Channel<Set<SyncTopic>>(Channel.UNLIMITED)
@@ -156,7 +164,7 @@ class SyncSocket internal constructor(
                         loading = launch { loadAppModules() }
                     }
                 }
-                offline?.frameArrived()
+                offline?.frameArrived(parsed.keptChange())
                 if (parsed is SyncFrame.PageChanged) pages.changed(parsed.itemId)
                 val topics = parsed?.topics(databases).orEmpty()
                 if (topics.isNotEmpty()) raised.trySend(topics)
@@ -187,6 +195,27 @@ class SyncSocket internal constructor(
                 offline?.frameArrived()
                 changes.raise(SyncTopic.entries.toSet())
             }
+        }
+    }
+
+    /**
+     * What the server changed while the socket was away, read from `GET /api/sync/changes` since the cursor of the last
+     * catch-up of the account signed in, for at most [appModulesReadTimeoutMillis]; the cursor it answers is kept for
+     * the next connect. [KeptChange.Everything] without an offline layer, on the first connect of an account, when the
+     * server answers `reset` and when the read fails, which keeps the cursor as it was. The read starts once the socket
+     * is open, so a change the socket was not there for is either answered or arrives as a frame.
+     */
+    private suspend fun catchUp(): KeptChange {
+        val account = api.session()?.let(::accountKey)
+        if (offline == null || account == null) return KeptChange.Everything
+        val since = caughtUp?.takeIf { it.first == account }?.second
+        val path = if (since == null) CHANGES_PATH else "$CHANGES_PATH?since=$since"
+        val read = api.readFromServer(path, appModulesReadTimeoutMillis).decode<SyncChangesAnswer>()
+        val answer = (read as? RepositoryResult.Content)?.value?.takeIf { CURSOR.matches(it.cursor) }
+        answer?.let { caughtUp = account to it.cursor }
+        return when {
+            answer == null || since == null || answer.reset -> KeptChange.Everything
+            else -> keptChangeOf(answer.changes)
         }
     }
 

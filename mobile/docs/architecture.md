@@ -794,8 +794,17 @@ them in order behind, list the writes the server refused for the person to send 
 note pages; a read outside the offline set waits until the queue is sent, and a frame of the sync socket ends the
 offline state
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
-`docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`,
-`docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md`).
+`docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
+
+A change on the server makes stale only the kept answers it can affect
+(`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)
+is what a frame names (`SyncFrame.keptChange`): the database and item of an `item` frame, the item of a page, a mail
+thread, or nothing for a notification or a summary; a read of one item or one database turns stale when its request
+or its kept body names one of them, and every other read of the offline set with every such change. A `relation`
+frame, an app module switch and a frame the client does not read make everything stale. On each connect `SyncSocket`
+reads `GET /api/sync/changes` since the cursor of the last connect of the account and hands what changed to
+`OfflineLayer.connected`; the first connect, a `reset` and a failed read make everything stale. The connect still
+raises every topic.
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
 `HomeSDK(cacheDirectory:)` names (Apple: the caches directory for the Keychain session store, none for the in-memory
