@@ -70,6 +70,8 @@
   "property.tasks.date.name": "Date",
   "property.tasks.timeFrom.name": "Time from",
   "property.tasks.timeTo.name": "Time to",
+  "property.tasks.subtasks.name": "Subtasks",
+  "property.tasks.parent.name": "Parent task",
   "property.tasks.flagged.name": "Flagged",
   "property.tasks.description.name": "Description",
   "property.tasks.since.name": "First planned day",

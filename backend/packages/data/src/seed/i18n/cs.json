@@ -70,6 +70,8 @@
   "property.tasks.date.name": "Datum",
   "property.tasks.timeFrom.name": "Čas od",
   "property.tasks.timeTo.name": "Čas do",
+  "property.tasks.subtasks.name": "Podúkoly",
+  "property.tasks.parent.name": "Nadřazený úkol",
   "property.tasks.flagged.name": "Označeno",
   "property.tasks.description.name": "Popis",
   "property.tasks.since.name": "První plánovaný den",

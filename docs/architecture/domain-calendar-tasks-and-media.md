@@ -634,6 +634,27 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 - `registerItemDeleteImpactReader` lets Tasks report `seriesInstanceCount`, `attachmentCount`, `hostEventCount` in the
   delete preview and the `item.delete` approval snapshot, counting only what the reader may read.
 
+### The task tree
+
+- A task sits under at most one parent task through the self relation `Tasks.subtasks` (side A, the parent) /
+  `Tasks.parent` (side B, single-valued), seeded in `seedTenDatabases.ts`. A tree has at most `TASK_TREE_MAX_DEPTH`
+  (10) levels (`tasks/taskTree.ts`).
+- **Guard** (`tasks/taskTreeGuard.ts`, a relation edge write hook and delete hook). For every writer and both sides it
+  takes the relation definition's lock, then the tenant's task tree advisory lock, then locks both tasks `FOR SHARE`
+  in id order, and refuses a task under itself (`taskParentSelf`), a task of a recurring series as parent or subtask
+  (`taskRecurringNotNestable`), a cycle (`taskParentCycle`) and a tree past the cap (`taskDepthExceeded`), measured on
+  the stored tree, trashed tasks included.
+- **No recurrence in a tree.** `applyRecurrenceCommand` refuses to start a series for a task with a parent or a
+  subtask (`taskTreeNotRecurring`). It runs under the task's row lock, which the guard's `FOR SHARE` waits for, so
+  the two checks cannot both pass.
+- **Trash.** The Tasks cascade expansion (`tasks/taskTreeCascade.ts`) adds the series instances
+  (*Recurring task series*) and every task below the root, so trashing a parent trashes its subtree under one
+  `deletedAt` and restoring it brings back what was trashed with it. A subtask trashed alone leaves its parent; edges
+  stay. Delete, restore and purge take the task tree lock shared before the series pre-lock hook locks any task.
+- **Completion.** An item update hook sets each live subtask that is neither `done` nor `wontDo` to `done`, on the
+  parent's completion day and as the parent's writer, when the parent becomes `done`; each subtask's write runs the
+  hook again, so the whole subtree completes. Reopening a parent changes no subtask.
+
 ### Host Events (task in event)
 
 - `hiddenUntil` and `effectiveDate` are stored, computed by the pure `computeTaskHostState`

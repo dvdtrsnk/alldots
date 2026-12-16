@@ -446,6 +446,16 @@ export async function seedTenDatabasesInTransaction(
     cardinality: "one_to_many",
     inverse: { key: "parent", name: "Parent project" },
   });
+  // Tasks <-> Tasks (1:N): a subtask sits under at most one parent task. Tasks.subtasks is property A; Tasks.parent is
+  // single-valued. The guard on the edge is `tasks/taskTreeGuard.ts`.
+  await relate({
+    sourceDatabaseId: tasks.id,
+    key: "subtasks",
+    name: "Subtasks",
+    targetDatabaseId: tasks.id,
+    cardinality: "one_to_many",
+    inverse: { key: "parent", name: "Parent task" },
+  });
   // Tasks -> Projects (hub backlink), optional (relations carry no NOT NULL). Projects.tasks is property A;
   // Tasks.project is single-valued.
   await relate({
