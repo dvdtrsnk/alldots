@@ -15,6 +15,8 @@ struct TaskEditorCard: View {
     let canOpenDetails: Bool
     var focus: FocusState<TasksScreen.EditorField?>.Binding
     let submit: () -> Void
+    /// Escape on a hardware keyboard ends the card the way its checkmark does.
+    let finish: () -> Void
     let openDetails: () -> Void
 
     // MARK: - Body
@@ -30,6 +32,10 @@ struct TaskEditorCard: View {
         }
         .padding(Theme.Spacing.small + 4)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .onKeyPress(.escape) {
+            finish()
+            return .handled
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.editor)
     }

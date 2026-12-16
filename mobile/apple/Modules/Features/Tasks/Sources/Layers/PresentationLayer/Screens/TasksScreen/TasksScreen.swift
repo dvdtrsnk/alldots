@@ -169,6 +169,7 @@ private extension TasksScreen {
             canOpenDetails: isEditingExisting || !(session?.draft.isBlank ?? true),
             focus: $focus,
             submit: submit,
+            finish: commit,
             openDetails: openDetails
         )
     }
