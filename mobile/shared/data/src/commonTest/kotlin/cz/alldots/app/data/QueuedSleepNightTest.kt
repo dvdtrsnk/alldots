@@ -42,7 +42,7 @@ class QueuedSleepNightTest {
     }
 
     @Test
-    fun `the nights show a queued change of the times as an exception with its length, and leave the other nights`() {
+    fun `the nights show a queued change of the times as an exception with its length and leave the other nights`() {
         val answer = projected("""{"bedTime":"23:00","wakeTime":"07:30"}""")
 
         assertEquals(
@@ -56,7 +56,7 @@ class QueuedSleepNightTest {
     }
 
     @Test
-    fun `skipped triggers alone do not make the night an exception, and a reset is left to the server`() {
+    fun `skipped triggers alone do not make the night an exception and a reset is left to the server`() {
         val skipped = night(projected("""{"skippedTriggerIds":["t1"]}"""), 0)
         assertEquals("""["t1"]""", skipped["skippedTriggerIds"].toString())
         assertEquals("false", skipped["changed"].toString())
@@ -66,7 +66,7 @@ class QueuedSleepNightTest {
     }
 
     @Test
-    fun `the made-up answer is the night when the change names both times and the alarm, else no night`() {
+    fun `the made-up answer is the night when the change names both times and the alarm else no night`() {
         val full = QueuedAnswers.answer(
             QueuedRoute.SLEEP_NIGHT,
             change("""{"bedTime":"23:00","wakeTime":"07:00","alarm":false}"""),

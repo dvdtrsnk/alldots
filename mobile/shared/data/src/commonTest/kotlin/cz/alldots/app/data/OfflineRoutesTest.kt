@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 
 class OfflineRoutesTest {
     @Test
-    fun `the reads of transcripts, trash, approvals and the account summary are kept, the others still are not`() {
+    fun `the reads of transcripts trash approvals and the account summary are kept the others still are not`() {
         val reads = listOf(
             "/api/account/summary" to true,
             "/api/transcripts" to true,

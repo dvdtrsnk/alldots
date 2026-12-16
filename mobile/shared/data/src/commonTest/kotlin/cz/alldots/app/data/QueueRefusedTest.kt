@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 class QueueRefusedTest : QueueReplayFixture() {
     private val refusing = FakeSender(account).apply { answer = { failure(400, FailureKind.REJECTED) } }
 
-    @Test fun `a refused change is listed with the title its item had, what it did and why`() = runTest {
+    @Test fun `a refused change is listed with the title its item had what it did and why`() = runTest {
         val layer = layer()
         layer.read(QUEUE_SESSION, ApiRequest(HttpMethod.Get, "/api/items/i1")) {
             success("""{"id":"i1","databaseId":"d1","properties":{"name":"Call"}}""")
@@ -57,7 +57,7 @@ class QueueRefusedTest : QueueReplayFixture() {
         assertEquals(1L, queued.acknowledged)
     }
 
-    @Test fun `a retried create is no longer dropped, so a change queued after it names its new id`() = runTest {
+    @Test fun `a retried create is no longer dropped so a change queued after it names its new id`() = runTest {
         val layer = layer()
         val made = layer.write(create)
         layer.writes.attach(refusing)
