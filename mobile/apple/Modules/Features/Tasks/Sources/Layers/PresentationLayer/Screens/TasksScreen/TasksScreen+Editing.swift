@@ -12,12 +12,14 @@ extension TasksScreen {
         commit()
         session = EditSession(target: .new, draft: preset)
         focus = .title
+        cardMoves += 1
     }
 
     func beginEditing(_ row: TaskRow) {
         commit()
         session = EditSession(target: .existing(row), draft: TaskDraft(row: row))
         focus = .title
+        cardMoves += 1
     }
 
     /// Ends the open card: a new task with a title is created, an existing one is changed by what differs.
@@ -27,7 +29,7 @@ extension TasksScreen {
         focus = nil
         switch open.target {
         case .new:
-            if let add = open.draft.addAction() { viewModel.send(add) }
+            if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
             open.draft.actions(changing: row).forEach(viewModel.send)
         }
@@ -38,9 +40,16 @@ extension TasksScreen {
         guard let open = session else { return }
         guard case .new = open.target else { return commit() }
         guard let add = open.draft.addAction() else { return commit() }
-        viewModel.send(add)
+        create(add, from: open.draft)
         session = EditSession(target: .new, draft: preset)
         focus = .title
+        cardMoves += 1
+    }
+
+    /// Sends a new task and keeps it where it was written until the list is settled.
+    private func create(_ add: TasksAction, from draft: TaskDraft) {
+        creations.expect(title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines), in: viewModel.state.groups)
+        viewModel.send(add)
     }
 
     /// The Podrobnosti of the task in the card, which a new task gets by being created first.
@@ -51,7 +60,7 @@ extension TasksScreen {
             guard let add = open.draft.addAction(openDetails: true) else { return }
             session = nil
             focus = nil
-            viewModel.send(add)
+            create(add, from: open.draft)
         case .existing(let row):
             commit()
             viewModel.send(.openDetails(taskId: row.id))

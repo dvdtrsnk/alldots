@@ -31,7 +31,11 @@ struct TaskEditorCard: View {
             properties
         }
         .padding(Theme.Spacing.small + 4)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .background(
+            Theme.Colors.card,
+            in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
         .onKeyPress(.escape) {
             finish()
             return .handled

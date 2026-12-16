@@ -17,6 +17,9 @@ struct TasksScreen: View {
     @State var session: EditSession?
     /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
     @State private var pendingTab: TasksTab?
+    @State var creations = TaskCreations()
+    /// Counts the moves of the card, so the list also scrolls to a new card that replaces the one just left.
+    @State var cardMoves = 0
     @FocusState var focus: EditorField?
 
     static let cardId = "tasks.card"
@@ -60,6 +63,7 @@ struct TasksScreen: View {
             .task { await viewModel.observe() }
             .onDisappear {
                 commit()
+                creations.settle()
                 viewModel.finishSaving()
             }
     }
@@ -90,6 +94,9 @@ private extension TasksScreen {
                         groupHeader(group.kind)
                     }
                 }
+                if !pinnedRows.isEmpty {
+                    Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
+                }
                 if showsNothingMatches { nothingMatches }
                 if !searching { addRows }
             }
@@ -97,7 +104,10 @@ private extension TasksScreen {
             .scrollDismissesKeyboard(.interactively)
             .animation(.default, value: viewModel.state.groups)
             .animation(.default, value: session?.target)
-            .refreshable { viewModel.send(.refresh) }
+            .refreshable {
+                creations.settle()
+                viewModel.send(.refresh)
+            }
             .searchable(
                 text: $query,
                 isPresented: $searchPresented,
@@ -110,11 +120,11 @@ private extension TasksScreen {
                 if !presented { query = "" }
             }
             .onChange(of: viewModel.state.tab) { _, _ in pendingTab = nil }
+            .onChange(of: viewModel.state.groups) { _, groups in creations.observe(groups) }
+            .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
+            .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
             .toolbar { toolbar }
-            .onChange(of: session?.target) { _, target in
-                guard target != nil else { return }
-                scrollToCard(proxy)
-            }
+            .onChange(of: cardMoves) { _, _ in scrollToCard(proxy) }
         }
     }
 
@@ -138,21 +148,26 @@ private extension TasksScreen {
 
     @ViewBuilder
     func rows(of group: TaskGroup) -> some View {
-        ForEach(group.rows) { row in
-            if let card = card(for: row) {
-                card.id(Self.cardId)
-            } else {
-                TaskRowView(
-                    row: row,
-                    whenText: WorkFormatting.whenText(for: row, in: group.kind, today: IsoDay.today()),
-                    repeatText: WorkFormatting.repeatText(for: row),
-                    toggle: { checked(.toggleDone(taskId: row.id)) },
-                    skip: { checked(.skip(taskId: row.id)) },
-                    beginEdit: { beginEditing(row) }
-                )
-            }
+        ForEach(group.rows.filter { !pinnedIds.contains($0.id) }) { row in
+            rowView(row, in: group.kind)
         }
         if group.rows.isEmpty && !searching { allDone }
+    }
+
+    @ViewBuilder
+    func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
+        if let card = card(for: row) {
+            card.id(Self.cardId)
+        } else {
+            TaskRowView(
+                row: row,
+                whenText: WorkFormatting.whenText(for: row, in: kind, today: IsoDay.today()),
+                repeatText: WorkFormatting.repeatText(for: row),
+                toggle: { checked(.toggleDone(taskId: row.id)) },
+                skip: { checked(.skip(taskId: row.id)) },
+                beginEdit: { beginEditing(row) }
+            )
+        }
     }
 
     /// The open card, in place of `row` when that is the task being edited.
@@ -284,6 +299,7 @@ private extension TasksScreen {
             get: { pendingTab ?? viewModel.state.tab },
             set: { new in
                 commit()
+                creations.settle()
                 pendingTab = new
                 viewModel.send(.selectTab(new))
             }
@@ -309,6 +325,15 @@ private extension TasksScreen {
     }
 
     var searching: Bool { !viewModel.state.search.isEmpty }
+
+    var pinnedIds: Set<String> { searching ? [] : Set(creations.pinned) }
+
+    /// The tasks created since the list was settled, in the order they were written.
+    var pinnedRows: [(row: TaskRow, kind: TaskSectionKind)] {
+        guard !searching else { return [] }
+        let found = viewModel.state.groups.flatMap { group in group.rows.map { (row: $0, kind: group.kind) } }
+        return creations.pinned.compactMap { id in found.first { $0.row.id == id } }
+    }
 
     var isEditingExisting: Bool {
         if case .existing? = session?.target { return true }
