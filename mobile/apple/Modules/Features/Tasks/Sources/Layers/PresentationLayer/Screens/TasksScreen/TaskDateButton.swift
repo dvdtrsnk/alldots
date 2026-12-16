@@ -44,7 +44,7 @@ struct TaskDateButton: View {
             TaskPropertyLabel(symbol: symbol, title: chipTitle, tint: draft.date == nil ? nil : Theme.Colors.accent)
         }
         .propertyButton(isChip: draft.date != nil)
-        .glassPopover(isPresented: $customOpen) { customPicker }
+        .glassPopover(isPresented: $customOpen, arrowEdge: .bottom) { customPicker }
         .accessibilityLabel(Text("tasks.editor.date", bundle: .module))
         .accessibilityValue(Text(chipTitle ?? ""))
         .accessibilityIdentifier(TasksIdentifiers.editorDate)

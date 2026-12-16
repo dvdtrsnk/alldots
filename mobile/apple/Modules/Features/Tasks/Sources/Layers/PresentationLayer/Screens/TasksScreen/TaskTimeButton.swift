@@ -44,7 +44,7 @@ struct TaskTimeButton: View {
             )
         }
         .propertyButton(isChip: draft.timeFrom != nil)
-        .glassPopover(isPresented: $customOpen) { customPicker }
+        .glassPopover(isPresented: $customOpen, arrowEdge: .bottom) { customPicker }
         .accessibilityLabel(Text("tasks.editor.time", bundle: .module))
         .accessibilityValue(Text(draft.timeFrom.map(WorkFormatting.clock) ?? ""))
         .accessibilityIdentifier(TasksIdentifiers.editorTime)
