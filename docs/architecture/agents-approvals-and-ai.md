@@ -477,8 +477,9 @@ The project set on a mail thread never takes part in a send decision.
   skipped via `runWhileConfirmingCard`. Every writer of `proposal` stores `referencedItemIds`.
 - Source split order: card `FOR UPDATE`, source Inbox item `FOR UPDATE`, card's `sourceInbox` edge `FOR SHARE`. Writers
   holding the source reserve cards `NOWAIT`.
-- Card actions honour `Idempotency-Key` through `runIdempotent` (`inbox/idempotentResponsesStore.ts`): advisory lock
-  per (tenant, user, key, route), stored first response <400 replayed for 24 hours, different request hash is 400.
+- Card actions (confirm, reject, reopen, revise, reset-overrides, recompute, values, Inbox type change) honour
+  `Idempotency-Key` through the shared request idempotency mechanism (see
+  [transactions-and-side-effects.md](transactions-and-side-effects.md#guards-and-idempotency)).
 
 ### Cross-domain proposal rules
 

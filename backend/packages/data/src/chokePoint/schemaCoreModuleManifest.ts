@@ -40,7 +40,12 @@ export {
   createPatchNotificationPreferencesRouteHandler,
 } from "../notifications/notificationPreferencesRoutes.js";
 export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
+export {
+  createGetAppPreferencesRouteHandler,
+  createPatchAppPreferencesRouteHandler,
+} from "../appPreferences/appPreferencesRoutes.js";
 export { createBadgeCountsRouteHandler } from "../notifications/badgeCountsRoute.js";
+export { createSyncChangesRouteHandler } from "../sync/syncChangesRoute.js";
 export { createTriggerHeartbeatRouteHandler } from "../scheduler/triggerHeartbeatRoute.js";
 export { createSetHeartbeatEnabledRouteHandler } from "../scheduler/setHeartbeatEnabledRoute.js";
 export { createProjectHeartbeatsRouteHandler } from "../scheduler/projectHeartbeatsRoute.js";
@@ -219,6 +224,22 @@ export const manifest: ModuleManifest = {
       justification: "transactional-semantics",
     },
     {
+      name: "getAppPreferences",
+      method: "GET",
+      path: "/api/app-preferences",
+      handlerExport: "createGetAppPreferencesRouteHandler",
+      // The app's launch: the caller's appearance and layout preferences, or the defaults.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "patchAppPreferences",
+      method: "PATCH",
+      path: "/api/app-preferences",
+      handlerExport: "createPatchAppPreferencesRouteHandler",
+      // The first change inserts the caller's row and the update commits with it in one transaction.
+      justification: "transactional-semantics",
+    },
+    {
       name: "getAppModules",
       method: "GET",
       path: "/api/app-modules",
@@ -240,6 +261,14 @@ export const manifest: ModuleManifest = {
       path: "/api/badge-counts",
       handlerExport: "createBadgeCountsRouteHandler",
       // The app icon badge: three counts of what waits for the caller's decision.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "getSyncChanges",
+      method: "GET",
+      path: "/api/sync/changes",
+      handlerExport: "createSyncChangesRouteHandler",
+      // What a reconnecting sync socket missed: the tenant's change log read for the caller, not item state.
       justification: "single-consumer-read",
     },
     {

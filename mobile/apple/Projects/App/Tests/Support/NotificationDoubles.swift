@@ -10,7 +10,7 @@ struct Registration: Equatable {
 }
 
 @MainActor
-final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmService {
+final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmService, AppPreferencesService {
 
     // MARK: - Properties
     var reminders: [DeviceReminder]? = []
@@ -29,6 +29,11 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmS
     /// What `register(deviceToken:environment:)` answers: whether the server took the token.
     var registers = true
     private(set) var reminderReads = 0
+    private let preferenceChanges = AsyncStream<Void>.makeStream()
+    /// What a run of the preferences sync answers.
+    var preferencesResult: AppPreferencesSyncResult? = .synced
+    private(set) var preferenceRuns: [AlarmRun] = []
+    var preferenceSyncCount: Int { preferenceRuns.filter { $0 == .sync }.count }
 
     // MARK: - Protocol conformance
     func register(deviceToken: Data, environment: PushEnvironment) async -> Bool {
@@ -45,8 +50,13 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmS
     }
 
     var moments: [SleepMoment]? = []
+    var triggers: [SleepShortcutTrigger] = []
+    var turnsOffSleepFocus = false
 
-    func sleepMoments(from date: Date) async -> [SleepMoment]? { moments }
+    /// What the server's sleep data plans: nil while `moments` is nil, as a read that failed.
+    func sleepSchedule(from date: Date) async -> SleepSchedule? {
+        moments.map { SleepSchedule(moments: $0, triggers: triggers, turnsOffSleepFocus: turnsOffSleepFocus) }
+    }
 
     func dataChanges() -> AsyncStream<Void> { changes.stream }
 
@@ -93,6 +103,22 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmS
     func removeSleepAlarms() async -> SleepAlarmSyncResult? {
         alarmRuns.append(.removal)
         return alarmResult
+    }
+
+    func syncAppPreferences() async -> AppPreferencesSyncResult? {
+        preferenceRuns.append(.sync)
+        return preferencesResult
+    }
+
+    func forgetAppPreferences() async {
+        preferenceRuns.append(.removal)
+    }
+
+    func appPreferenceChanges() -> AsyncStream<Void> { preferenceChanges.stream }
+
+    /// The device's copy of the preferences changed.
+    func announcePreferenceChange() {
+        preferenceChanges.continuation.yield()
     }
 
     func syncTaskAlarms() async -> TaskAlarmOutcome? {

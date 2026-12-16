@@ -93,13 +93,17 @@ describe("sleep module manifest (issue #1776)", () => {
         "muteSemp",
         "alarmSnooze",
         "showInCalendar",
+        "wakeRequiresCode",
+        "turnsOffSleepFocus",
+        "wakeCodes",
+        "shortcutTriggers",
         "goalMinutes",
         "prepReminderMinutes",
         "alarmSound",
         "systemActive",
       ],
       sleepPlans: ["name", "wakeDays", "bedTime", "wakeTime", "alarm", "position"],
-      sleepNights: ["night", "bedTime", "wakeTime", "alarm"],
+      sleepNights: ["night", "bedTime", "wakeTime", "alarm", "skippedTriggerIds"],
     };
     const expectedKeys = [
       ...SLEEP_DATABASE_KEYS.map((key) => `database.${key}.name`),

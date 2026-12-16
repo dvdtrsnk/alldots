@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 
 /// How tall a week of the month view is and what its days show, as the system Calendar changes them under two
@@ -21,7 +22,7 @@ enum CalendarMonthZoom {
 
     // MARK: - Properties
     /// Where the height a person zoomed the month to is kept for the next time.
-    static let storageKey = "calendarMonthRowHeight"
+    static let storageKey = AppPreferenceKeys.calendarMonthRowHeight
 
     /// The height of a compact week, the least a pinch goes to.
     static let compactHeight: CGFloat = 69

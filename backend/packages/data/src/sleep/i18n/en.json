@@ -6,6 +6,10 @@
   "property.sleepSettings.muteSemp.name": "Mute Semp during sleep",
   "property.sleepSettings.alarmSnooze.name": "Alarm snooze",
   "property.sleepSettings.showInCalendar.name": "Show in calendar",
+  "property.sleepSettings.wakeRequiresCode.name": "Alarm stops only with a scanned code",
+  "property.sleepSettings.turnsOffSleepFocus.name": "Turn off Sleep Focus when the alarm stops",
+  "property.sleepSettings.wakeCodes.name": "Wake codes",
+  "property.sleepSettings.shortcutTriggers.name": "Shortcut triggers",
   "property.sleepSettings.goalMinutes.name": "Sleep goal (minutes)",
   "property.sleepSettings.prepReminderMinutes.name": "Remind before bedtime (minutes)",
   "property.sleepSettings.alarmSound.name": "Alarm sound",
@@ -35,6 +39,7 @@
   "property.sleepNights.bedTime.name": "Bedtime",
   "property.sleepNights.wakeTime.name": "Wake time",
   "property.sleepNights.alarm.name": "Alarm",
+  "property.sleepNights.skippedTriggerIds.name": "Skipped shortcut triggers",
 
   "seed.sleepPlans.weekdays.name": "Weekdays",
   "seed.sleepPlans.weekend.name": "Weekend"

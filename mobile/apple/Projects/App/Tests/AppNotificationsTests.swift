@@ -225,6 +225,7 @@ final class AppNotificationsTests: XCTestCase {
         XCTAssertEqual(center.badges, [0])
         XCTAssertEqual(service.alarmRuns, [.removal])
         XCTAssertEqual(service.taskAlarmRuns, [.removal])
+        XCTAssertEqual(service.preferenceRuns, [.removal], "the next person starts from their own preferences")
     }
 
     // MARK: - Reconciling
@@ -319,6 +320,7 @@ extension AppNotificationsTests {
         grants: Bool = false,
         undecided: Bool = false,
         environment: PushEnvironment = .sandbox,
+        modeOff: SleepModeOff = scratchModeOff(),
         changeDelay: Duration = .seconds(2),
         keepRunning: @escaping @MainActor (Task<Bool, Never>) -> Void = { _ in }
     ) -> (AppNotifications, ServiceSpy, CenterSpy) {
@@ -328,9 +330,11 @@ extension AppNotificationsTests {
             service: service,
             alarms: service,
             taskAlarms: service,
+            preferences: service,
             center: center,
             environment: environment,
             deviceServices: SharedDeviceNotifications(sessionStore: .memory).deviceServices,
+            modeOff: modeOff,
             changeDelay: changeDelay,
             keepRunning: keepRunning,
             now: { Self.now }
@@ -339,6 +343,14 @@ extension AppNotificationsTests {
     }
 
     static let now = Date(timeIntervalSince1970: 1_763_714_700)
+
+    /// A device copy of the Sleep Focus switch in a suite of its own, so a test never touches the real defaults.
+    static func scratchModeOff() -> SleepModeOff {
+        guard let defaults = UserDefaults(suiteName: "AppNotificationsTests.\(UUID().uuidString)") else {
+            preconditionFailure("A suite named after a fresh UUID always opens.")
+        }
+        return SleepModeOff(defaults: defaults)
+    }
 
     /// A notification the device holds that no plan of these tests matches.
     static func held(_ identifier: String) -> LocalNotification {

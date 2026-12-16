@@ -4,6 +4,7 @@ import cz.alldots.app.core.DeviceAlarmPhase
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.HeldDeviceAlarm
 import cz.alldots.app.core.WakeMission
+import cz.alldots.app.core.WakeSettings
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
@@ -278,6 +279,24 @@ class LoadSleepAlarmNightsTest {
             LoadSleepAlarmNights(repository)(TODAY),
         )
         assertTrue(repository.calls.none { it.startsWith("nights") })
+    }
+
+    @Test fun `the wake settings of the server come with the nights also while the plan is off`() = runTest {
+        val server = sampleSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("123"))
+        val wake = WakeSettings(true, listOf("123"))
+        val on = RecordingSleepRepository(RepositoryResult.Content(SleepOverview(server, emptyList(), null)))
+        val off = RecordingSleepRepository(
+            RepositoryResult.Content(SleepOverview(server.copy(enabled = false), emptyList(), null)),
+        )
+
+        assertEquals(
+            RepositoryResult.Content(SleepAlarmNights(true, emptyList(), wake)),
+            LoadSleepAlarmNights(on)(TODAY),
+        )
+        assertEquals(
+            RepositoryResult.Content(SleepAlarmNights(false, emptyList(), wake)),
+            LoadSleepAlarmNights(off)(TODAY),
+        )
     }
 
     @Test fun `a failed read of the settings or of the nights is that failure`() = runTest {

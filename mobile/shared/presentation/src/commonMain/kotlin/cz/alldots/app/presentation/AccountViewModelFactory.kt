@@ -7,6 +7,8 @@ import cz.alldots.app.domain.AccountUsageRepository
 import cz.alldots.app.domain.AppModulesRepository
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.LoadAppModules
+import cz.alldots.app.domain.NoOfflineStatus
+import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RequestPasswordReset
 import cz.alldots.app.domain.SetAppModule
 import cz.alldots.app.domain.SignOut
@@ -29,10 +31,11 @@ class AccountViewModelFactory(
     private val auth: AuthRepository,
     private val appModules: AppModulesRepository,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val offline: OfflineStatusSource = NoOfflineStatus,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun profileViewModel(): ProfileViewModel =
-        ProfileViewModel(account, auth, RequestPasswordReset(auth), SignOut(auth), changes)
+        ProfileViewModel(account, auth, RequestPasswordReset(auth), SignOut(auth), changes, offline)
 
     fun devicesViewModel(): DevicesViewModel = DevicesViewModel(account)
 

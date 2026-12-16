@@ -2759,6 +2759,30 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       await sendOk(b.member, PATCH("/api/notification-preferences", { approvals: true, badgeApprovals: true }));
     }
   },
+  "get app preferences": async () => {
+    await sendOk(a.member, PATCH("/api/app-preferences", { colorScheme: "dark", calendarHourHeight: 88 }));
+    try {
+      expect(JSON.parse(await sendOk(a.member, GET("/api/app-preferences")))).toMatchObject({
+        colorScheme: "dark",
+        calendarHourHeight: 88,
+      });
+      const foreign = await expectExcludesA(b.member, GET("/api/app-preferences"));
+      expect(JSON.parse(foreign.text)).toMatchObject({ colorScheme: "system", calendarHourHeight: null });
+    } finally {
+      await sendOk(a.member, PATCH("/api/app-preferences", { colorScheme: "system", calendarHourHeight: null }));
+    }
+  },
+  "patch app preferences": async () => {
+    const aBefore = await sendOk(a.member, GET("/api/app-preferences"));
+    try {
+      expect(
+        JSON.parse(await sendOk(b.member, PATCH("/api/app-preferences", { colorScheme: "light", sempBubbleY: 12 }))),
+      ).toMatchObject({ colorScheme: "light", sempBubbleY: 12 });
+      expect(await sendOk(a.member, GET("/api/app-preferences"))).toEqual(aBefore);
+    } finally {
+      await sendOk(b.member, PATCH("/api/app-preferences", { colorScheme: "system", sempBubbleY: null }));
+    }
+  },
   // The switches hold no ids, so these cases compare values: A switches an app module on, and B must read
   // its own switches and change only its own rows.
   "get app modules": async () => {
@@ -4770,6 +4794,32 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       pendingInvites: bBefore.pendingInvites + 1,
       openInboxItems: bBefore.openInboxItems + 1,
     });
+  },
+  "sync changes since a cursor": async () => {
+    const answerOf = async (tenant: TenantFixture, since?: string) =>
+      z
+        .object({
+          cursor: z.string(),
+          reset: z.boolean(),
+          changes: z.array(z.object({ scope: z.string(), itemId: z.string().optional() })),
+        })
+        .parse(
+          JSON.parse(
+            await sendOk(tenant.member, GET(`/api/sync/changes${since === undefined ? "" : `?since=${since}`}`)),
+          ),
+        );
+    const since = (await answerOf(a)).cursor;
+    // Raw insert: the realtime publisher that logs a change is not wired into this server.
+    await inTenantTransaction(a.tenantId, (client) =>
+      client.query(`INSERT INTO sync_changes (message) VALUES ($1::jsonb)`, [
+        JSON.stringify({ type: "invalidation", scope: "item", databaseId: a.databaseId, itemId: a.itemId }),
+      ]),
+    );
+
+    expect((await answerOf(a, since)).changes).toContainEqual({ scope: "item", itemId: a.itemId });
+    const ofB = await answerOf(b, since);
+    expect(ofB.reset).toBe(false);
+    expectNoneOf(JSON.stringify(ofB), [a.itemId, a.databaseId], "sync changes");
   },
   "calendar timeline": async () => {
     const seedDay = (tenant: TenantFixture) =>

@@ -67,6 +67,7 @@ extension SharedWakeSettingsScreenModel {
         case .notAuthorized: .notAuthorized
         case .limitReached: .limitReached
         case .readFailed: .readFailed
+        case .saveFailed: .saveFailed
         case .deviceFailed: .deviceFailed
         }
     }

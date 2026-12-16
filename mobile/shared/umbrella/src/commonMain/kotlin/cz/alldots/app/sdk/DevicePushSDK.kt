@@ -1,6 +1,8 @@
 package cz.alldots.app.sdk
 
+import cz.alldots.app.core.AppPreferencesStorage
 import cz.alldots.app.core.DeviceAlarms
+import cz.alldots.app.core.InMemoryAppPreferencesStorage
 import cz.alldots.app.core.InMemoryPushSubscriptionStorage
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.InMemorySleepAlarmLedger
@@ -13,11 +15,14 @@ import cz.alldots.app.core.WakeStorage
 import cz.alldots.app.data.ApiClient
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.HttpAccountNotificationRepository
+import cz.alldots.app.data.HttpAppPreferencesRepository
 import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSleepRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.presentation.AppPreferencesSync
+import cz.alldots.app.presentation.AppPreferencesSyncFactory
 import cz.alldots.app.presentation.DebugAlarms
 import cz.alldots.app.presentation.DebugAlarmsFactory
 import cz.alldots.app.presentation.DeviceNotifications
@@ -32,10 +37,11 @@ import kotlinx.coroutines.flow.emptyFlow
 /**
  * The notifications of the whole process rather than of one window: the APNs token, the reminders the device
  * schedules, the icon's number and the system alarms of the sleep plan and of the task reminders, which [alarms]
- * rings and [sleepAlarmLedger] and [wakeStorage] keep track of. The app creates one per process. Its calls go out with the session in
- * [sessionStorage], the same store every window's [HomeSDK] signs in to. A rejected session is left for the windows
- * to notice; this SDK signs no one out. [subscriptions] is shared with the windows' [HomeSDK], whose sign-out revokes
- * the subscription it holds.
+ * rings and [sleepAlarmLedger] and [wakeStorage] keep track of, and the person's appearance preferences, which
+ * [appPreferencesStorage] holds as this device's copy. The app creates one per process. Its calls go out with the
+ * session in [sessionStorage], the same store every window's [HomeSDK] signs in to. A rejected session is left for the
+ * windows to notice; this SDK signs no one out. [subscriptions] is shared with the windows' [HomeSDK], whose sign-out
+ * revokes the subscription it holds.
  *
  * With [dataDirectory], the directory the windows keep their data in, its reads go through the process's
  * [OfflineLayer] of it, as a system entry point's do: the reminders and the alarms are planned from what the device
@@ -49,6 +55,7 @@ class DevicePushSDK(
     alarms: DeviceAlarms = UnavailableDeviceAlarms(),
     sleepAlarmLedger: SleepAlarmLedger = InMemorySleepAlarmLedger(),
     wakeStorage: WakeStorage = InMemoryWakeStorage(),
+    appPreferencesStorage: AppPreferencesStorage = InMemoryAppPreferencesStorage(),
     dataDirectory: String? = null,
 ) {
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
@@ -81,6 +88,10 @@ class DevicePushSDK(
     /** The alarms of the reminders of tasks that ring as an alarm, through the same [alarms], ledger and lock. */
     val taskAlarms: TaskAlarmSync = TaskAlarmSyncFactory(calendar, sleep, preferences, alarms, sleepAlarmLedger, wake)
         .taskAlarmSync()
+
+    /** Keeps the appearance and layout preferences on the server and the device's copy in step. */
+    val appPreferences: AppPreferencesSync =
+        AppPreferencesSyncFactory(HttpAppPreferencesRepository(api), appPreferencesStorage).appPreferencesSync()
 
     /** The alarms of the debug tool, which ring through the same [alarms], ledger and missions as the sleep alarms. */
     val debugAlarms: DebugAlarms = DebugAlarmsFactory(alarms, sleepAlarmLedger, wake).debugAlarms()

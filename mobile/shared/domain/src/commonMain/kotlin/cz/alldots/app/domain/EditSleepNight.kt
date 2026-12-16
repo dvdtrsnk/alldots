@@ -11,12 +11,14 @@ class EditSleepNight(private val repository: SleepRepository) {
      */
     suspend operator fun invoke(night: CalendarDay, change: SleepNightChange): RepositoryResult<SleepNight?> {
         val times = listOfNotNull(change.bed, change.wake)
-        val empty = !change.reset && times.isEmpty() && change.alarm == null
+        val skips = change.skippedTriggerIds
+        val empty = !change.reset && times.isEmpty() && change.alarm == null && skips == null
         val bed = change.bed
         val wake = change.wake
         val badLength = bed != null && wake != null && !SleepDial.isNightLength(SleepRules.durationMinutes(bed, wake))
         return when {
-            empty || !times.all(SleepRules::isSleepTime) || badLength ->
+            empty || !times.all(SleepRules::isSleepTime) || badLength ||
+                (skips != null && !SleepTriggerRules.areValidSkips(skips)) ->
                 RepositoryResult.Failure(FailureKind.REJECTED)
             else -> repository.changeNight(night, change)
         }

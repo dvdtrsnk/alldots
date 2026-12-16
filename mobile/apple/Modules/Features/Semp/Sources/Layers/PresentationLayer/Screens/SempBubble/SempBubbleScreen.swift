@@ -19,9 +19,9 @@ struct SempBubbleScreen: View {
     private let reportFrame: (CGRect) -> Void
 
     // MARK: - Properties
-    @AppStorage("semp.bubble.side")
+    @AppStorage(AppPreferenceKeys.sempBubbleSide)
     private var sideName = SempBubbleSide.right.rawValue
-    @AppStorage("semp.bubble.y")
+    @AppStorage(AppPreferenceKeys.sempBubbleY)
     private var restingY: Double = -1
     @State private var drag = SempBubbleDrag()
     /// Set while a bubble let go is on its way back into its dock, where it is shown until it arrives.

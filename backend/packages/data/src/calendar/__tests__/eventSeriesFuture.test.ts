@@ -10,7 +10,7 @@ import * as itemsStore from "../../chokePoint/itemsStore.js";
 import { createRelationWithClient } from "../../chokePoint/relationOps.js";
 import { CALENDAR_SYNC_WRITER, type WriterIdentity } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
-import { ChokePointError } from "../../errors.js";
+import { ChokePointError, ValidationError } from "../../errors.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import { MAILBOXES_MODULE_ID } from "../../seed/emailModuleKeys.js";
 import { seedSystem } from "../../seed/seedSystem.js";
@@ -176,8 +176,13 @@ async function setup() {
     });
   const end = (seriesId: string, body: unknown) =>
     createEndEventSeriesRouteHandler(runtime)({ params: { seriesId }, body, identity: { user: { id: userId } } });
-  const split = (seriesId: string, body: unknown) =>
-    createSplitEventSeriesRouteHandler(runtime)({ params: { seriesId }, body, identity: { user: { id: userId } } });
+  const split = (seriesId: string, body: unknown, key?: string) =>
+    createSplitEventSeriesRouteHandler(runtime)({
+      params: { seriesId },
+      body,
+      identity: { user: { id: userId } },
+      ...(key === undefined ? {} : { req: { headers: { "idempotency-key": key } } }),
+    });
   /** Each Event entry of the timeline, as `<series or item id> <day>`. */
   const timeline = async (from: string, to: string): Promise<string[]> => {
     const { items } = await withTransaction(runtime, (client) =>
@@ -376,6 +381,21 @@ describe("ending and splitting a local Event series from a day on", () => {
           `${next.id} 2026-10-21`,
           `${next.id} 2026-10-23`,
         ]);
+      }));
+
+    it("splits once for a repeat with the same Idempotency-Key and answers the first new series with 201 again", () =>
+      runInTenant(tenant, async () => {
+        const f = await setup();
+        const series = await f.eventIn(f.calendar("Work"), STANDUP);
+
+        const first = await f.split(series, { from: "2026-10-19" }, "split-1");
+        const live = await f.liveIds();
+        const repeat = await f.split(series, { from: "2026-10-19" }, "split-1");
+
+        expect(first.status).toBe(201);
+        expect(repeat).toEqual(first);
+        expect(await f.liveIds()).toEqual(live);
+        await expect(f.split(series, { from: "2026-10-21" }, "split-1")).rejects.toBeInstanceOf(ValidationError);
       }));
 
     it("moves the rule, the occurrence items and the end by the days from `from` to `to`", () =>

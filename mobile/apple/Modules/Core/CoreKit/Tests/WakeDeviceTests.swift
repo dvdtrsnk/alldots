@@ -51,18 +51,14 @@ final class WakeDeviceTests: XCTestCase {
     // MARK: - The device services
     @MainActor
     func testFactoriesGivenTheSameDeviceServicesShareTheWakeSettingsAndOthersDoNot() throws {
-        let services = SharedDeviceNotifications(sessionStore: .memory).deviceServices
+        let services = SharedDeviceNotifications(memoryWakeCodes: ["123"]).deviceServices
         let first = SharedScreenModelFactory(sessionStore: .memory, deviceServices: services)
         let second = SharedScreenModelFactory(sessionStore: .memory, deviceServices: services)
         let apart = isolatedFactory()
-        let firstSettings = first.makeWakeSettings()
-        let secondSettings = second.makeWakeSettings()
-        let apartSettings = apart.makeWakeSettings()
 
-        firstSettings.send(.addCode("123"))
-
-        XCTAssertEqual(secondSettings.state.codes, ["123"])
-        XCTAssertEqual(apartSettings.state.codes, [])
+        XCTAssertEqual(first.makeWakeSettings().state.codes, ["123"])
+        XCTAssertEqual(second.makeWakeSettings().state.codes, ["123"])
+        XCTAssertEqual(apart.makeWakeSettings().state.codes, [])
     }
 
     // MARK: - The beep

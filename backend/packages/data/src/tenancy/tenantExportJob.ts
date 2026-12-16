@@ -25,8 +25,9 @@ import { errorName } from "@alldots/shared";
 
 /**
  * Never exported: credential ciphertext, the wrapped tenant key, the exports themselves, card-action responses
- * (transient, 24 h), the calendar push channels, whose rows hold the secret their webhooks are checked against, and
- * the Sent copies waiting for their APPEND (transient; the message itself is exported as its Emails item).
+ * (transient, 24 h), the sync change log (transient, 24 h), the calendar push channels, whose rows hold the secret
+ * their webhooks are checked against, and the Sent copies waiting for their APPEND (transient; the message itself is
+ * exported as its Emails item).
  */
 export const EXPORT_EXCLUDED_TABLES = [
   "external_credentials",
@@ -34,6 +35,7 @@ export const EXPORT_EXCLUDED_TABLES = [
   "tenant_exports",
   "mail_oauth_states",
   "idempotent_responses",
+  "sync_changes",
   "calendar_push_channels",
   "mail_sent_copies",
 ] as const;

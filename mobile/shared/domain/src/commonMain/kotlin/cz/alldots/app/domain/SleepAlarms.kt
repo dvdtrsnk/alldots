@@ -3,6 +3,7 @@ package cz.alldots.app.domain
 import cz.alldots.app.core.DeviceAlarmPhase
 import cz.alldots.app.core.HeldDeviceAlarm
 import cz.alldots.app.core.WakeMission
+import cz.alldots.app.core.WakeSettings
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -15,8 +16,11 @@ import kotlinx.datetime.toLocalDateTime
  */
 data class SleepAlarmRequest(val key: String, val ringAt: Instant, val codes: List<String> = emptyList())
 
-/** The nights the device may ring for: [enabled] is the sleep plan on, and [nights] is empty while it is off. */
-data class SleepAlarmNights(val enabled: Boolean, val nights: List<SleepNight>)
+/**
+ * The nights the device may ring for: [enabled] is the sleep plan on, and [nights] is empty while it is off. [wake] is
+ * how the server says a ring is stopped, which the device rings its alarms by.
+ */
+data class SleepAlarmNights(val enabled: Boolean, val nights: List<SleepNight>, val wake: WakeSettings = WakeSettings())
 
 /**
  * The alarms the device holds for the sleep plan: [ledger] says which key each plain alarm was scheduled for, as key
@@ -52,20 +56,23 @@ class LoadSleepAlarmNights(private val repository: SleepRepository) {
         when (val overview = repository.overview(null)) {
             is RepositoryResult.Failure -> overview
             is RepositoryResult.Content ->
-                if (overview.value.settings.enabled) nights(today) else RepositoryResult.Content(OFF)
+                overview.value.settings.let { settings ->
+                    val wake = WakeSettings(settings.wakeRequiresCode, settings.wakeCodes)
+                    if (settings.enabled) nights(today, wake) else RepositoryResult.Content(off(wake))
+                }
         }
 
-    private suspend fun nights(today: CalendarDay): RepositoryResult<SleepAlarmNights> =
+    private suspend fun nights(today: CalendarDay, wake: WakeSettings): RepositoryResult<SleepAlarmNights> =
         when (val read = repository.nights(today.plusDays(-1), today.plusDays(HORIZON_DAYS - 2))) {
             is RepositoryResult.Failure -> read
-            is RepositoryResult.Content -> RepositoryResult.Content(SleepAlarmNights(true, read.value))
+            is RepositoryResult.Content -> RepositoryResult.Content(SleepAlarmNights(true, read.value, wake))
         }
 
     companion object {
         /** How many mornings ahead the device rings: the device reads again whenever the app opens or the plan changes. */
         const val HORIZON_DAYS: Int = 7
 
-        private val OFF = SleepAlarmNights(enabled = false, nights = emptyList())
+        private fun off(wake: WakeSettings) = SleepAlarmNights(enabled = false, nights = emptyList(), wake = wake)
     }
 }
 

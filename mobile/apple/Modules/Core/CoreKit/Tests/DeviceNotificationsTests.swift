@@ -83,7 +83,8 @@ final class DeviceNotificationsTests: XCTestCase {
             night: "2025-11-21",
             bedAt: "2025-11-21T22:30:00.000Z",
             wakeAt: "2025-11-22T06:45:00Z",
-            alarm: true
+            alarm: true,
+            skippedTriggerIds: ["t1"]
         )
         XCTAssertEqual(
             SharedDeviceNotifications.sleepMoment(shared),
@@ -91,23 +92,53 @@ final class DeviceNotificationsTests: XCTestCase {
                 night: "2025-11-21",
                 bedAt: Date(timeIntervalSince1970: 1_763_764_200),
                 wakeAt: Date(timeIntervalSince1970: 1_763_793_900),
-                alarm: true
+                alarm: true,
+                skippedTriggerIds: ["t1"]
             )
         )
         let unreadableBed = SharedSDK.DeviceSleepMoment(
             night: "2025-11-21",
             bedAt: "late",
             wakeAt: "2025-11-22T06:45:00Z",
-            alarm: false
+            alarm: false,
+            skippedTriggerIds: []
         )
         let unreadableWake = SharedSDK.DeviceSleepMoment(
             night: "2025-11-21",
             bedAt: "2025-11-21T22:30:00.000Z",
             wakeAt: "morning",
-            alarm: false
+            alarm: false,
+            skippedTriggerIds: []
         )
         XCTAssertNil(SharedDeviceNotifications.sleepMoment(unreadableBed))
         XCTAssertNil(SharedDeviceNotifications.sleepMoment(unreadableWake))
+    }
+
+    @MainActor
+    func testTheScheduleCarriesItsTriggersTheSleepFocusSwitchAndOnlyTheNightsItCanRead() {
+        let readable = SharedSDK.DeviceSleepMoment(
+            night: "2025-11-21", bedAt: "2025-11-21T22:30:00.000Z", wakeAt: "2025-11-22T06:45:00Z",
+            alarm: true, skippedTriggerIds: []
+        )
+        let unreadable = SharedSDK.DeviceSleepMoment(
+            night: "2025-11-22", bedAt: "late", wakeAt: "2025-11-23T06:45:00Z", alarm: true, skippedTriggerIds: []
+        )
+        let schedule = SharedDeviceNotifications.sleepSchedule(
+            SharedSDK.DeviceSleepSchedule(
+                moments: [readable, unreadable],
+                triggers: [SharedSDK.SleepTriggerItem(
+                    id: "t1", moment: .bedtime, offsetMinutes: 30, code: "4Z", type: .custom
+                )],
+                turnsOffSleepFocus: true
+            )
+        )
+
+        XCTAssertEqual(schedule.moments.map(\.night), ["2025-11-21"])
+        XCTAssertEqual(
+            schedule.triggers,
+            [SleepShortcutTrigger(id: "t1", anchor: .bedtime, offsetMinutes: 30, code: "4Z", kind: .custom)]
+        )
+        XCTAssertTrue(schedule.turnsOffSleepFocus)
     }
 
     func testThePayloadKeepsOnlyStringKeysWithStringValues() {

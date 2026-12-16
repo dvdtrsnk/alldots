@@ -74,3 +74,26 @@ object SleepRules {
     /** A sleep time is a start time: `24:00` is only an end of day and the server refuses it. */
     fun isSleepTime(time: ClockTime): Boolean = !time.isEndOfDay
 }
+
+/** What the settings accept as shortcut triggers and as the ids of the triggers a night turns off. */
+object SleepTriggerRules {
+    const val MAX_TRIGGERS: Int = 32
+    const val MAX_OFFSET_MINUTES: Int = 480
+    const val MAX_CODE_LENGTH: Int = 32
+    const val MAX_ID_LENGTH: Int = 64
+
+    /** Whether [triggers] can be stored: a bounded list of triggers with unique ids, near their anchor, with a code. */
+    fun isValid(triggers: List<SleepShortcutTrigger>): Boolean =
+        triggers.size <= MAX_TRIGGERS &&
+            triggers.map { it.id }.distinct().size == triggers.size &&
+            triggers.all {
+                it.id.isNotBlank() && it.id.length <= MAX_ID_LENGTH &&
+                    it.code.isNotBlank() && it.code.length <= MAX_CODE_LENGTH &&
+                    it.offsetMinutes in -MAX_OFFSET_MINUTES..MAX_OFFSET_MINUTES
+            }
+
+    /** Whether [ids] can be stored as the triggers a night turns off. */
+    fun areValidSkips(ids: List<String>): Boolean =
+        ids.size <= MAX_TRIGGERS && ids.distinct().size == ids.size &&
+            ids.all { it.isNotBlank() && it.length <= MAX_ID_LENGTH }
+}

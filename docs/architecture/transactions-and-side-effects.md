@@ -92,6 +92,16 @@ concurrent writers are ordered. What may be written, and by whom, is in
 - An idempotency check reads inside the transaction it protects (`insertItemWithReplay` reserves
   the key and checks for a live replay in the write transaction).
 - A replay returns the stored result and runs no hooks, transforms, heartbeats or invalidations.
+- A route that is not idempotent by its own state honours an optional `Idempotency-Key` header through
+  `withIdempotentTransaction` (`idempotency/idempotentTransaction.ts`). It opens the write's transaction, takes an
+  advisory lock per (tenant, user, key, route) and either replays the stored first response or runs the write and
+  stores its response (status <400) in the same transaction (`idempotency/idempotentResponsesStore.ts`, the only
+  writer of `idempotent_responses`). A stored response lives 24 hours; the same key with a different request hash is
+  a 400; no header runs the write as before. Each route stores a zod-checked codec of its result, never a cast.
+- Routes using it: the card actions, the Inbox type change among them (see
+  [agents-approvals-and-ai.md](agents-approvals-and-ai.md)), task recurrence skip, event series split, and the page operations `createSubpage` and `duplicate`. Routes whose
+  repeat already changes nothing (series end, restore from trash, approval-request answers, a transcript action
+  item's task) do not use it.
 
 ## Non-transactional calls
 

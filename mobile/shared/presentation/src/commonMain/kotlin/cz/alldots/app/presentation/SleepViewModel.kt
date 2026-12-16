@@ -51,6 +51,13 @@ class SleepViewModel internal constructor(
         }
     }
 
+    private fun onTriggerAction(action: SleepAction.Triggers) {
+        when (action) {
+            is SleepAction.Triggers.Replace -> session.setShortcutTriggers(action.triggers)
+            is SleepAction.Triggers.SetSkipped -> session.setTriggerSkipped(action.triggerId, action.skipped)
+        }
+    }
+
     override fun onAction(action: SleepAction) {
         if (isClosed) return
         when (action) {
@@ -61,6 +68,7 @@ class SleepViewModel internal constructor(
             is SleepAction.PickMinutes -> session.pick(action.toChange())
             is SleepAction.PickSound -> session.pick(SleepSettingsChange(alarmSound = action.sound.toDomain()))
             is SleepAction.Draft -> onDraftAction(action)
+            is SleepAction.Triggers -> onTriggerAction(action)
             SleepAction.CommitSettings -> session.commitSettings()
             SleepAction.DiscardSettings -> session.discardSettings()
             SleepAction.ResetNight -> session.resetNight()

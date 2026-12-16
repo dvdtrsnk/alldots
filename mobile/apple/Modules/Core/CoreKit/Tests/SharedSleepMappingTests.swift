@@ -12,9 +12,17 @@ final class SharedSleepMappingTests: XCTestCase {
     func testStateMapsEveryValueOfAReadySheet() {
         let parts = SleepKotlin.Parts(
             plans: [SleepKotlin.plan()],
-            night: SleepKotlin.night(reminder: 1350),
+            night: SleepKotlin.night(reminder: 1350, skippedTriggerIds: ["t1"]),
             editor: SleepKotlin.draft(planId: "p1", isNew: false),
-            nightDraft: SleepKotlin.draft(planId: nil, isNew: false)
+            nightDraft: SleepKotlin.draft(planId: nil, isNew: false),
+            triggers: [
+                SharedSDK.SleepTriggerItem(
+                    id: "t1", moment: .alarm, offsetMinutes: -15, code: "7G", type: .custom
+                ),
+                SharedSDK.SleepTriggerItem(
+                    id: "t2", moment: .bedtime, offsetMinutes: 0, code: "ON", type: .sleepModeOn
+                )
+            ]
         )
         let state = SharedSleepScreenModel.state(SleepKotlin.state(phase: .ready, screen: .night, parts: parts))
 
@@ -35,9 +43,15 @@ final class SharedSleepMappingTests: XCTestCase {
             state.night,
             CoreKit.SleepNightItem(
                 night: "2026-10-16", planName: "Weekdays", bedMinutes: 1380, wakeMinutes: 405,
-                durationMinutes: 465, alarm: true, changed: false, reminderMinutes: 1350
+                durationMinutes: 465, alarm: true, changed: false, reminderMinutes: 1350,
+                skippedTriggerIds: ["t1"]
             )
         )
+        XCTAssertTrue(state.turnsOffSleepFocus)
+        XCTAssertEqual(state.shortcutTriggers, [
+            SleepShortcutTrigger(id: "t1", anchor: .alarm, offsetMinutes: -15, code: "7G", kind: .custom),
+            SleepShortcutTrigger(id: "t2", anchor: .bedtime, offsetMinutes: 0, code: "ON", kind: .sleepModeOn)
+        ])
         XCTAssertEqual(state.editor, SleepKotlin.mappedDraft(planId: "p1", isNew: false))
         XCTAssertEqual(state.nightDraft, SleepKotlin.mappedDraft(planId: nil, isNew: false))
         XCTAssertTrue(state.saving)
@@ -55,6 +69,7 @@ final class SharedSleepMappingTests: XCTestCase {
         XCTAssertNil(state.nightDraft)
         XCTAssertNil(state.saveFailure)
         XCTAssertTrue(state.plans.isEmpty)
+        XCTAssertTrue(state.shortcutTriggers.isEmpty)
     }
 
     @MainActor
@@ -89,7 +104,7 @@ final class SharedSleepMappingTests: XCTestCase {
     func testStateMapsANightWithoutAPlanOrReminder() {
         let night = SharedSDK.SleepNightItem(
             night: "2026-10-17", planName: nil, bedMinutes: 1380, wakeMinutes: 420, durationMinutes: 480,
-            alarm: false, changed: true, reminderMinutes: nil
+            alarm: false, changed: true, reminderMinutes: nil, skippedTriggerIds: []
         )
         let state = SharedSleepScreenModel.state(
             SleepKotlin.state(phase: .ready, screen: .night, parts: SleepKotlin.Parts(night: night))
@@ -98,6 +113,7 @@ final class SharedSleepMappingTests: XCTestCase {
         XCTAssertEqual(state.night?.planName, nil)
         XCTAssertEqual(state.night?.reminderMinutes, nil)
         XCTAssertEqual(state.night?.changed, true)
+        XCTAssertEqual(state.night?.skippedTriggerIds, [])
     }
 
     @MainActor
@@ -124,10 +140,26 @@ final class SharedSleepMappingTests: XCTestCase {
         XCTAssertEqual(CoreKit.SleepSwitch.muteSemp.shared, .muteSemp)
         XCTAssertEqual(CoreKit.SleepSwitch.alarmSnooze.shared, .alarmSnooze)
         XCTAssertEqual(CoreKit.SleepSwitch.prepReminder.shared, .prepReminder)
+        XCTAssertEqual(CoreKit.SleepSwitch.turnsOffSleepFocus.shared, .turnsOffSleepFocus)
         XCTAssertEqual(CoreKit.SleepDialHandle.bed.shared, .bed)
         XCTAssertEqual(CoreKit.SleepDialHandle.wake.shared, .wake)
         XCTAssertEqual(CoreKit.SleepDialHandle.whole.shared, .whole)
         XCTAssertEqual(CoreKit.SleepMinutesChoice.reminderLead.shared, .reminderLead)
         XCTAssertEqual(CoreKit.SleepMinutesChoice.goal.shared, .goal)
+    }
+
+    @MainActor
+    func testEveryTriggerAnchorAndKindRoundTrips() {
+        for anchor in SleepTriggerAnchor.allCases {
+            XCTAssertEqual(SleepTriggerAnchor(anchor.shared), anchor)
+        }
+        for kind in SleepTriggerKind.allCases {
+            XCTAssertEqual(SleepTriggerKind(kind.shared), kind)
+        }
+        let trigger = SleepShortcutTrigger(id: "t1", anchor: .alarm, offsetMinutes: -15, code: "7G", kind: .custom)
+        XCTAssertEqual(SleepShortcutTrigger(trigger.shared), trigger)
+        XCTAssertEqual(trigger.shared.moment, .alarm)
+        XCTAssertEqual(trigger.shared.offsetMinutes, -15)
+        XCTAssertEqual(trigger.shared.type, .custom)
     }
 }

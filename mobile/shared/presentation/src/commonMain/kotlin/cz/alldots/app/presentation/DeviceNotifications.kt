@@ -4,7 +4,7 @@ import cz.alldots.app.core.ApnsEnvironment
 import cz.alldots.app.core.AppPlatform
 import cz.alldots.app.domain.LoadAppBadge
 import cz.alldots.app.domain.LoadDeviceReminders
-import cz.alldots.app.domain.LoadSleepMoments
+import cz.alldots.app.domain.LoadSleepSchedule
 import cz.alldots.app.domain.PlanSleepAlarms
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.ReminderKind
@@ -30,8 +30,27 @@ data class DeviceReminder(
     val startsAt: String,
 )
 
-/** One planned night: [bedAt] and [wakeAt] are ISO 8601 instants, [alarm] says whether the plan rings at [wakeAt]. */
-data class DeviceSleepMoment(val night: String, val bedAt: String, val wakeAt: String, val alarm: Boolean)
+/**
+ * One planned night: [bedAt] and [wakeAt] are ISO 8601 instants, [alarm] says whether the plan rings at [wakeAt], and
+ * [skippedTriggerIds] are the shortcut triggers the person turned off for it.
+ */
+data class DeviceSleepMoment(
+    val night: String,
+    val bedAt: String,
+    val wakeAt: String,
+    val alarm: Boolean,
+    val skippedTriggerIds: List<String> = emptyList(),
+)
+
+/**
+ * What the device posts its shortcut notifications from: the planned [moments], the shortcut [triggers] the person
+ * set up and whether the Sleep Focus is turned off when the alarm stops.
+ */
+data class DeviceSleepSchedule(
+    val moments: List<DeviceSleepMoment>,
+    val triggers: List<SleepTriggerItem>,
+    val turnsOffSleepFocus: Boolean,
+)
 
 /** What a silent push asks the device to read again. */
 enum class DeviceResync { REMINDERS, SLEEP_ALARMS }
@@ -57,7 +76,7 @@ class DeviceNotifications internal constructor(
     private val loadBadge: LoadAppBadge,
     val changes: Flow<Unit>,
     private val zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
-    private val loadSleepMoments: LoadSleepMoments? = null,
+    private val loadSleepSchedule: LoadSleepSchedule? = null,
 ) {
     /** Uploads [deviceToken] (the token's bytes in lower-case hex); answers whether the server registered it. */
     suspend fun register(deviceToken: String, environment: ApnsEnvironment, platform: AppPlatform): Boolean =
@@ -79,19 +98,30 @@ class DeviceNotifications internal constructor(
 
     /**
      * The nights the device plans around, from the one whose wake time is not before [from] (an ISO 8601 instant) for
-     * a week, soonest first; empty while the sleep plan is off. `null` when they could not be read or [from] is no
-     * instant, so what was scheduled from them stays.
+     * a week, soonest first, with the shortcut triggers and the Sleep Focus switch of the settings; no night while the
+     * sleep plan is off. `null` when they could not be read or [from] is no instant, so what was scheduled from them
+     * stays.
      */
-    suspend fun sleepMoments(from: String): List<DeviceSleepMoment>? {
-        val load = loadSleepMoments
+    suspend fun sleepSchedule(from: String): DeviceSleepSchedule? {
+        val load = loadSleepSchedule
         val now = parseInstant(from)
         if (load == null || now == null) return null
         val zone = zone()
         val today = PlanSleepAlarms.today(now, zone)
         return when (val read = guarded { load(now, today, zone) }) {
-            is RepositoryResult.Content -> read.value.map {
-                DeviceSleepMoment(it.night.toString(), it.bedAt.toString(), it.wakeAt.toString(), it.alarm)
-            }
+            is RepositoryResult.Content -> DeviceSleepSchedule(
+                moments = read.value.moments.map {
+                    DeviceSleepMoment(
+                        it.night.toString(),
+                        it.bedAt.toString(),
+                        it.wakeAt.toString(),
+                        it.alarm,
+                        it.skippedTriggerIds,
+                    )
+                },
+                triggers = read.value.triggers.map { it.toItem() },
+                turnsOffSleepFocus = read.value.turnsOffSleepFocus,
+            )
             is RepositoryResult.Failure, null -> null
         }
     }

@@ -56,6 +56,8 @@ extension SharedSleepScreenModel {
             goalMinutes: Int(state.goalMinutes),
             prepReminder: state.prepReminder,
             prepReminderMinutes: Int(state.prepReminderMinutes),
+            turnsOffSleepFocus: state.turnsOffSleepFocus,
+            shortcutTriggers: state.shortcutTriggers.map(SleepShortcutTrigger.init),
             goalOptions: state.goalOptions.map(\.intValue),
             reminderLeadOptions: state.reminderLeadOptions.map(\.intValue),
             plans: state.plans.map(SleepPlanItem.init),
@@ -80,6 +82,7 @@ extension SharedSleepScreenModel {
         case .commitSettings: SharedSDK.SleepActionCommitSettings.shared
         case .discardSettings: SharedSDK.SleepActionDiscardSettings.shared
         case .draft(let draft): draftAction(draft)
+        case .triggers(let triggers): triggersAction(triggers)
         case .resetNight: SharedSDK.SleepActionResetNight.shared
         case .dismissSaveFailure: SharedSDK.SleepActionDismissSaveFailure.shared
         }
@@ -96,6 +99,15 @@ extension SharedSleepScreenModel {
         case .deletePlan: SharedSDK.SleepActionDraftDeleteDraftPlan.shared
         case .discard: SharedSDK.SleepActionDraftDiscardDraft.shared
         case .commitNight: SharedSDK.SleepActionDraftCommitNight.shared
+        }
+    }
+
+    static func triggersAction(_ action: SleepTriggersAction) -> any SharedSDK.SleepAction {
+        switch action {
+        case .replace(let triggers):
+            SharedSDK.SleepActionTriggersReplace(triggers: triggers.map(\.shared))
+        case .setSkipped(let id, let skipped):
+            SharedSDK.SleepActionTriggersSetSkipped(triggerId: id, skipped: skipped)
         }
     }
 

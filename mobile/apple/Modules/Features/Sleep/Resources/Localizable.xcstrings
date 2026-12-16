@@ -1617,6 +1617,22 @@
         }
       }
     },
+    "sleep.wake.failure.saveFailed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nastavení budíku se nepodařilo uložit na server, takže zůstalo, jak bylo."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The wake settings could not be saved to the server, so they stay as they were."
+          }
+        }
+      }
+    },
     "sleep.wake.footer.needsCode" : {
       "localizations" : {
         "cs" : {

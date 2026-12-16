@@ -3,8 +3,13 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SleepShortcutTrigger
+import cz.alldots.app.domain.SleepTriggerAnchor
+import cz.alldots.app.domain.SleepTriggerKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -232,17 +237,19 @@ class SleepViewModelTest : MainDispatcherTest() {
 
     @Test fun `every switch of the overview writes its own setting`() = runTest(dispatcher) {
         val expected = mapOf(
-            SleepSwitch.ENABLED to "enabled=false",
-            SleepSwitch.MUTE_SEMP to "muteSemp=false",
-            SleepSwitch.ALARM_SNOOZE to "alarmSnooze=false",
-            SleepSwitch.PREP_REMINDER to "prepReminder=false",
+            SleepSwitch.ENABLED to ("enabled=false" to false),
+            SleepSwitch.MUTE_SEMP to ("muteSemp=false" to false),
+            SleepSwitch.ALARM_SNOOZE to ("alarmSnooze=false" to false),
+            SleepSwitch.PREP_REMINDER to ("prepReminder=false" to false),
+            SleepSwitch.TURNS_OFF_SLEEP_FOCUS to ("turnsOffSleepFocus=true" to true),
         )
         assertEquals(SleepSwitch.entries.toSet(), expected.keys)
-        for ((target, field) in expected) {
+        for ((target, write) in expected) {
+            val (field, on) = write
             val repository = FakeSleepRepository(sleepContent())
             val vm = sleep(repository)
             runCurrent()
-            vm.onAction(SleepAction.SetSwitch(target, on = false))
+            vm.onAction(SleepAction.SetSwitch(target, on = on))
             vm.onAction(SleepAction.CommitSettings)
             runCurrent()
             assertTrue(repository.writes.single().contains(field), "$target wrote ${repository.writes}")
@@ -370,6 +377,177 @@ class SleepViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertTrue(repository.writes[0].contains("alarmSound=PIANO"))
         assertTrue(repository.writes[1].contains("prepReminderMinutes=45"))
+        vm.close()
+    }
+
+    private val windDown = SleepTriggerItem("t1", SleepTriggerMoment.ALARM, -15, "wind-down", SleepTriggerType.CUSTOM)
+    private val sleepModeOn =
+        SleepTriggerItem("t2", SleepTriggerMoment.BEDTIME, 0, "sleep-on", SleepTriggerType.SLEEP_MODE_ON)
+
+    private fun skipping(vararg ids: String) =
+        sleepContent(sleepOverview(night = sleepFridayNight().copy(skippedTriggerIds = ids.toList())))
+
+    @Test fun `the shortcut triggers of the settings are shown at once and written with them`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent())
+        val vm = sleep(repository)
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.shortcutTriggers)
+
+        vm.onAction(SleepAction.Triggers.Replace(listOf(windDown, sleepModeOn)))
+        assertEquals(listOf(windDown, sleepModeOn), vm.state.value.shortcutTriggers)
+        assertTrue(repository.writes.isEmpty())
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+
+        val expected = listOf(
+            SleepShortcutTrigger("t1", SleepTriggerAnchor.ALARM, -15, "wind-down", SleepTriggerKind.CUSTOM),
+            SleepShortcutTrigger("t2", SleepTriggerAnchor.BEDTIME, 0, "sleep-on", SleepTriggerKind.SLEEP_MODE_ON),
+        )
+        assertEquals(expected, repository.settingsWrites.single().shortcutTriggers)
+        vm.close()
+    }
+
+    @Test fun `shortcut triggers the settings cannot hold are refused and change nothing`() = runTest(dispatcher) {
+        val refused = mapOf(
+            "an offset beyond eight hours" to listOf(windDown.copy(offsetMinutes = 481)),
+            "an empty code" to listOf(windDown.copy(code = "")),
+            "one id twice" to listOf(windDown, windDown.copy(code = "other")),
+            "more than thirty-two triggers" to List(33) { windDown.copy(id = "t$it") },
+        )
+        for ((reason, triggers) in refused) {
+            val repository = FakeSleepRepository(sleepContent())
+            val vm = sleep(repository)
+            runCurrent()
+
+            vm.onAction(SleepAction.Triggers.Replace(triggers))
+            vm.onAction(SleepAction.CommitSettings)
+            runCurrent()
+
+            assertEquals(FailureKind.REJECTED, vm.state.value.saveFailure, reason)
+            assertEquals(emptyList(), vm.state.value.shortcutTriggers, reason)
+            assertTrue(repository.writes.isEmpty(), reason)
+            vm.close()
+        }
+    }
+
+    @Test fun `a trigger turned off for the night is shown at once and the night is written`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent(), skipping("t1"))
+        val vm = sleep(repository)
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.night?.skippedTriggerIds)
+
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        assertEquals(listOf("t1"), vm.state.value.night?.skippedTriggerIds)
+        runCurrent()
+
+        val write = repository.writes.single()
+        assertTrue(write.startsWith("night:2026-10-16:"), write)
+        assertTrue(write.contains("skippedTriggerIds=[t1]"), write)
+        assertEquals(listOf("t1"), vm.state.value.night?.skippedTriggerIds)
+        vm.close()
+    }
+
+    @Test fun `a trigger turned back on is dropped from the list of the night`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(skipping("t1", "t2"), skipping("t2"))
+        val vm = sleep(repository)
+        runCurrent()
+
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = false))
+        assertEquals(listOf("t2"), vm.state.value.night?.skippedTriggerIds)
+        runCurrent()
+
+        assertTrue(repository.writes.single().contains("skippedTriggerIds=[t2]"), repository.writes.toString())
+        vm.close()
+    }
+
+    @Test fun `turning a trigger off that is off already or on that is on writes nothing`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(skipping("t1"))
+        val vm = sleep(repository)
+        runCurrent()
+
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        vm.onAction(SleepAction.Triggers.SetSkipped("t2", skipped = false))
+        runCurrent()
+
+        assertTrue(repository.writes.isEmpty())
+        assertEquals(1, repository.overviewCalls)
+        vm.close()
+    }
+
+    @Test fun `a toggle made while a write runs stays shown through that write's refresh`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent(), skipping("t1"), skipping("t1", "t2"))
+        val vm = sleep(repository)
+        runCurrent()
+        val shown = mutableListOf<List<String>?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.state.collect { shown += it.night?.skippedTriggerIds }
+        }
+
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        vm.onAction(SleepAction.Triggers.SetSkipped("t2", skipped = true))
+        runCurrent()
+
+        assertEquals(2, repository.writes.size, repository.writes.toString())
+        assertTrue(repository.writes.last().contains("skippedTriggerIds=[t1, t2]"), repository.writes.toString())
+        val afterSecondToggle = shown.dropWhile { it != listOf("t1", "t2") }
+        assertTrue(afterSecondToggle.isNotEmpty(), shown.toString())
+        assertTrue(afterSecondToggle.all { it == listOf("t1", "t2") }, shown.toString())
+        vm.close()
+    }
+
+    @Test fun `when the writes of two toggles both fail the night shows what the server has`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(
+            sleepContent(),
+            writeAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+        )
+        val vm = sleep(repository)
+        runCurrent()
+
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        vm.onAction(SleepAction.Triggers.SetSkipped("t2", skipped = true))
+        assertEquals(listOf("t1", "t2"), vm.state.value.night?.skippedTriggerIds)
+        runCurrent()
+
+        assertEquals(2, repository.writes.size, repository.writes.toString())
+        assertEquals(emptyList(), vm.state.value.night?.skippedTriggerIds)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.saveFailure)
+        vm.close()
+    }
+
+    @Test fun `a retry while a trigger write runs shows the night as the server has it`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent())
+        val vm = sleep(repository)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        runCurrent()
+
+        repository.gate = null
+        vm.onAction(SleepAction.Retry)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(SleepPhase.READY, vm.state.value.phase)
+        assertEquals(emptyList(), vm.state.value.night?.skippedTriggerIds)
+        vm.close()
+    }
+
+    @Test fun `a refused night write puts the trigger back as the server has it`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(
+            sleepContent(),
+            writeAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+        )
+        val vm = sleep(repository)
+        runCurrent()
+
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        assertEquals(listOf("t1"), vm.state.value.night?.skippedTriggerIds)
+        runCurrent()
+
+        assertEquals(emptyList(), vm.state.value.night?.skippedTriggerIds)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.saveFailure)
         vm.close()
     }
 

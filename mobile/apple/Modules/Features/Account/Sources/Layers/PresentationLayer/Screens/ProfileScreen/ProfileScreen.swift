@@ -50,6 +50,10 @@ struct ProfileScreen: View {
             titleVisibility: .visible
         ) {
             Button(role: .destructive) { viewModel.signOut() } label: { Text("profile.signOut", bundle: .module) }
+        } message: {
+            if viewModel.state.unsentChanges > 0 {
+                Text(Self.unsentText(count: viewModel.state.unsentChanges))
+            }
         }
         .alert(
             Text("profile.failed.title", bundle: .module),
@@ -74,6 +78,10 @@ private struct ProfileTile {
 
 // MARK: - Subviews
 private extension ProfileScreen {
+
+    static func unsentText(count: Int) -> String {
+        String(format: String(localized: "profile.signOut.unsent", bundle: .module), locale: .current, count)
+    }
 
     var identity: some View {
         Section {

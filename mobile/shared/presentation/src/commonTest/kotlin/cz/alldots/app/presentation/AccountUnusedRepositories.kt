@@ -19,6 +19,8 @@ import cz.alldots.app.domain.AccountUsageRepository
 import cz.alldots.app.domain.AppModule
 import cz.alldots.app.domain.AppModulesRepository
 import cz.alldots.app.domain.AuthRepository
+import cz.alldots.app.domain.NoOfflineStatus
+import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -81,6 +83,7 @@ internal fun accountFactory(
     account: AccountRepository,
     auth: AuthRepository,
     changes: Flow<Unit> = emptyFlow(),
+    offline: OfflineStatusSource = NoOfflineStatus,
 ) = AccountViewModelFactory(
     account,
     AccountUnusedNotifications,
@@ -89,4 +92,5 @@ internal fun accountFactory(
     auth,
     AccountUnusedAppModules,
     changes,
+    offline,
 )

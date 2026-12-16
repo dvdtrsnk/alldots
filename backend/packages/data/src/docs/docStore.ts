@@ -41,6 +41,12 @@ import {
 import { listPageChanges, type ListPageChangesOptions, type PageChange } from "./pageChanges.js";
 import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { assertAgentPageAccess, pageItemNotFound } from "./pageOwnerDatabase.js";
+import { z } from "zod";
+import { schemaCodec, withIdempotentTransaction } from "../idempotency/idempotentTransaction.js";
+
+const pageRefSchema = z.object({ pageItemId: z.string(), docId: z.string(), blockId: z.string() });
+const subpageCodec = schemaCodec(z.object({ pages: z.array(pageRefSchema) }));
+const duplicateCodec = schemaCodec(pageRefSchema);
 
 function assertKind(doc: DocRow, expected: DocKind): void {
   if (doc.kind !== expected) {
@@ -169,23 +175,38 @@ export function createDocStore(pool: Pool) {
       });
     },
 
+    /** With `input.idempotencyKey`, a repeat by `userId` answers the first call's pages and creates nothing. */
     async createSubpage(
       input: PageCreateSubpageInput,
       origin: CreatedBy,
       reader?: DatabaseReader,
+      userId?: string,
     ): Promise<PageCreateSubpageOutput> {
-      return withTransaction(pool, (client) => createSubpageWithClient(client, input, origin, reader));
+      const { idempotencyKey, ...request } = input;
+      return withIdempotentTransaction(
+        pool,
+        { key: idempotencyKey, userId, route: "page.createSubpage", request },
+        subpageCodec,
+        (client) => createSubpageWithClient(client, request, origin, reader),
+      );
     },
 
+    /** With `idempotencyKey`, a repeat by `userId` answers the first call's copy and copies nothing. */
     async duplicatePage(
       pageItemId: string,
       options: DuplicatePageOptions,
       reader?: DatabaseReader,
+      idempotency?: { key: string | undefined; userId: string },
     ): Promise<PageDuplicateOutput> {
-      return withTransaction(pool, async (client) => {
-        await assertAgentPageAccess(client, reader, pageItemId, "write", () => pageItemNotFound(pageItemId));
-        return duplicatePageWithClient(client, pageItemId, options);
-      });
+      return withIdempotentTransaction(
+        pool,
+        { key: idempotency?.key, userId: idempotency?.userId, route: "page.duplicate", request: { pageItemId } },
+        duplicateCodec,
+        async (client) => {
+          await assertAgentPageAccess(client, reader, pageItemId, "write", () => pageItemNotFound(pageItemId));
+          return duplicatePageWithClient(client, pageItemId, options);
+        },
+      );
     },
 
     async renamePage(input: PageRenameInput, origin: CreatedBy, reader?: DatabaseReader): Promise<PageRenameOutput> {

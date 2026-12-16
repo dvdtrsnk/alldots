@@ -177,6 +177,7 @@ private extension WakeSettingsFailure {
         case .notAuthorized: Text("sleep.wake.failure.notAuthorized", bundle: .module)
         case .limitReached: Text("sleep.wake.failure.limitReached", bundle: .module)
         case .readFailed: Text("sleep.wake.failure.readFailed", bundle: .module)
+        case .saveFailed: Text("sleep.wake.failure.saveFailed", bundle: .module)
         case .deviceFailed: Text("sleep.wake.failure.deviceFailed", bundle: .module)
         }
     }

@@ -64,6 +64,30 @@ final class SharedSleepActionMappingTests: XCTestCase {
         )
     }
 
+    // MARK: - Triggers
+    @MainActor
+    func testTheTriggerActionsCarryTheirValues() throws {
+        let triggers = [
+            SleepShortcutTrigger(id: "t1", anchor: .alarm, offsetMinutes: -15, code: "7G"),
+            SleepShortcutTrigger.sleepModeOn(id: "t2", offsetMinutes: 5)
+        ]
+        let replace = try XCTUnwrap(
+            SharedSleepScreenModel.action(.triggers(.replace(triggers))) as? SharedSDK.SleepActionTriggersReplace
+        )
+        XCTAssertEqual(replace.triggers.map(\.id), ["t1", "t2"])
+        XCTAssertEqual(replace.triggers.map(\.moment), [.alarm, .bedtime])
+        XCTAssertEqual(replace.triggers.map(\.offsetMinutes), [-15, 5])
+        XCTAssertEqual(replace.triggers.map(\.code), ["7G", SleepShortcutTrigger.sleepModeOnCode])
+        XCTAssertEqual(replace.triggers.map(\.type), [.custom, .sleepModeOn])
+
+        let skip = try XCTUnwrap(
+            SharedSleepScreenModel.action(.triggers(.setSkipped(id: "t1", skipped: true)))
+                as? SharedSDK.SleepActionTriggersSetSkipped
+        )
+        XCTAssertEqual(skip.triggerId, "t1")
+        XCTAssertTrue(skip.skipped)
+    }
+
     // MARK: - Draft
     @MainActor
     func testEditingAPlanCarriesTheIdOrNone() throws {

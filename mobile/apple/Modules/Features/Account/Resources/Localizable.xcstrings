@@ -3109,6 +3109,22 @@
         }
       }
     },
+    "profile.signOut.unsent" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Změny, které ještě nejsou na serveru (%lld), se ztratí."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes not on the server yet (%lld) will be lost."
+          }
+        }
+      }
+    },
     "profile.title" : {
       "localizations" : {
         "cs" : {

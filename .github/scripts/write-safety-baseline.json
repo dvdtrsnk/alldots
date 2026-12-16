@@ -82,6 +82,7 @@
     "packages/data/src/seed/seedTenDatabases.ts::0f8343d1c537",
     "packages/data/src/semp/sempThreadActivity.ts::89afa3befdb4",
     "packages/data/src/semp/sempTickThreadStore.ts::abb88097b410",
+    "packages/data/src/sync/syncChangeLog.ts::befc927f9236",
     "packages/data/src/tasks/taskRecurrenceStore.ts::40ad64005ff9",
     "packages/data/src/tenancy/invites.ts::f6df2d56f365",
     "packages/data/src/tenancy/tenantExportsStore.ts::ac303547258e"

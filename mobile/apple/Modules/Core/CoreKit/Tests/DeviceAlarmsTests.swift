@@ -44,6 +44,7 @@ final class DeviceAlarmsTests: XCTestCase {
             alarms: device,
             sleepAlarmLedger: ledger,
             wakeStorage: SharedSDK.InMemoryWakeStorage(),
+            appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
             dataDirectory: nil
         )
 
@@ -65,6 +66,7 @@ final class DeviceAlarmsTests: XCTestCase {
             alarms: device,
             sleepAlarmLedger: ledger,
             wakeStorage: SharedSDK.InMemoryWakeStorage(),
+            appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
             dataDirectory: nil
         )
 
@@ -86,6 +88,7 @@ final class DeviceAlarmsTests: XCTestCase {
             alarms: device,
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: SharedSDK.InMemoryWakeStorage(),
+            appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
             dataDirectory: nil
         )
 

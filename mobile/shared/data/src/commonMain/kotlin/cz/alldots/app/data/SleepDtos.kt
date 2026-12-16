@@ -34,6 +34,20 @@ internal data class SleepSettingsProperties(
     val goalMinutes: Int,
     val prepReminder: Boolean,
     val prepReminderMinutes: Int,
+    val wakeRequiresCode: Boolean = false,
+    val wakeCodes: List<String> = emptyList(),
+    val turnsOffSleepFocus: Boolean = false,
+    val shortcutTriggers: List<SleepTriggerProperties> = emptyList(),
+)
+
+/** One shortcut trigger as the settings item stores it; [anchor] is `bedtime` or `alarm`, [kind] `custom` or `sleepModeOn`. */
+@Serializable
+internal data class SleepTriggerProperties(
+    val id: String,
+    val anchor: String,
+    val offsetMinutes: Int,
+    val code: String,
+    val kind: String,
 )
 
 /** The write rules require a name and both times; an absent `wakeDays` is no day, `alarm` is off, `position` 0. */
@@ -58,6 +72,7 @@ internal data class SleepNightDto(
     val alarm: Boolean,
     val changed: Boolean,
     val durationMinutes: Int,
+    val skippedTriggerIds: List<String> = emptyList(),
 )
 
 @Serializable

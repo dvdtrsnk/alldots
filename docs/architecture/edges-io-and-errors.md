@@ -188,7 +188,8 @@ same generic catalog.
 ### Payloads
 
 - Frames are thin: identifiers, `op` and `updatedAt`, never a row's content. A client heals by
-  refetching over REST. The server never buffers or replays a missed frame.
+  refetching over REST. The server never buffers or replays a missed frame; a reconnecting client asks the
+  change log what it missed instead ([Catch-up after a reconnect](#catch-up-after-a-reconnect)).
 - There are two exceptions. The `notification` frame carries the resolved row, and doc-sync frames
   (`docSync.ts`) carry Yjs bytes. When a referenced `doc_updates` row is gone, doc sync falls back to
   a full SyncStep2 from `doc_snapshots`. Doc-sync writes are rate-limited per socket
@@ -235,6 +236,31 @@ same generic catalog.
   a `PATCH` closes the database can arrive after that `PATCH`'s own frames, as a frame waiting in a slow
   socket's coalescer can. It carries identifiers only.
 
+### Catch-up after a reconnect
+
+- The messages on `alldots_events` that a client acts on are also logged in `sync_changes`, a tenant table
+  with RLS, by the same statement that sends the `NOTIFY` (`publishWithChangeLog` in
+  `backend/packages/data/src/sync/syncChangeLog.ts`, called by `publishRealtimeMessage`): the row and the
+  notification go out together or not at all. A row names the one user the message is delivered to, or none
+  for every user of the tenant, by the same rules `isRecipient` applies (`changeLogOf` in `pgNotifyPublisher.ts`);
+  a message dropped for want of its user is not logged either. Document updates, agent stream deltas and
+  `session_revoked` are not logged: pages are read from `docs.last_edited_at` instead, and the others are
+  not state a client keeps. A message published outside a tenant scope is sent and not logged.
+- Each logged change deletes up to 100 of its tenant's rows older than `SYNC_CHANGE_RETENTION_HOURS` (24 h).
+  The log is not exported and not a durable record.
+- `GET /api/sync/changes?since=<cursor>` (`syncChangesRoute.ts`) answers `{ cursor, reset, changes }`: the
+  changes the caller would have been told from the cursor's time on, each once, as `{ scope, …identifiers }`,
+  the pages edited as `{ scope: "doc", itemId }`, and the notifications as `{ scope: "notifications" }`. A cursor
+  is a time in microseconds since the epoch, taken when the read began, so it tells a caller nothing about other
+  tenants. The read starts 30 s before the cursor, because a change is stamped when it is logged and its
+  transaction can commit later; a change handed out twice only costs a second read.
+- What the closed database gate drops is left out by the same decision (`withheldInvalidations` in
+  `backend/packages/data/src/appModules/withheldInvalidations.ts`, which the gate calls too); a page is left out
+  as an `item` invalidation of its item would be.
+- `reset: true`, with no changes, tells the client to read everything again: without a cursor, for a cursor in
+  the future or older than the retention less the 30 s, and for a catch-up over 2,000 rows or 500 changes. A
+  malformed cursor is a 400.
+
 ### Backpressure and outages
 
 - Every outbound frame goes through `sendWithBackpressure` (`backpressure.ts`), never `ws.send`. Above
@@ -242,7 +268,7 @@ same generic catalog.
 - While a socket is behind, item-scope invalidations are coalesced per `(databaseId, itemId)`, keeping
   the newest frame (`invalidationCoalescer.ts`). Only thin, idempotent frame types may be coalesced.
 - Losing or regaining the `LISTEN` connection closes every socket with 1012. Clients treat 1012 and
-  1013 as "reconnect and refetch".
+  1013 as "reconnect and refetch": what changed, through the catch-up, or everything when it answers `reset`.
 - Closing a tenant's sockets for a revoked session or a deactivated tenant uses 4401.
 
 ## Outbound requests

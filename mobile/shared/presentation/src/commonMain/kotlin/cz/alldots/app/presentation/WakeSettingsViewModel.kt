@@ -2,10 +2,16 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.WakeSettings
+import cz.alldots.app.domain.EditWakeSettings
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.WakeCodes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 
 /** What the wake settings do to the sleep alarms of this device. */
 enum class WakeMode {
@@ -33,6 +39,9 @@ enum class WakeSettingsFailure {
     /** The sleep plan could not be read, so the alarms stay as they were. */
     READ_FAILED,
 
+    /** The settings could not be written to the server, so they are as they were. */
+    SAVE_FAILED,
+
     /** The device could not list, remove or ring an alarm for a reason the app cannot explain. */
     DEVICE_FAILED,
 }
@@ -52,14 +61,26 @@ sealed interface WakeSettingsAction {
 }
 
 /**
- * The wake settings of this device: whether only a scanned code stops a sleep alarm, and the codes. Every change is
- * kept at once and the sleep alarms are brought in step with it; what the device refused is the state's [failure].
- * Closing the screen while the alarms are being changed ends that run, and the next one picks it up.
+ * The wake settings of the person: whether only a scanned code stops a sleep alarm, and the codes. They are kept on the
+ * server with the sleep settings, so every device of the person rings by them; this device holds a copy
+ * ([WakeMissions.settings]) for what must run without the app. Every change is shown at once, written to the server,
+ * and then the sleep alarms are brought in step with what the server holds; what the server or the device refused is
+ * the state's [failure], and a change that was not written is taken back. Changes made while a write runs are written
+ * after it, together. Closing the screen while the settings are being written or the alarms changed ends that run, and
+ * the next sync of the sleep alarms picks it up.
  */
 class WakeSettingsViewModel internal constructor(
     private val wake: WakeMissions,
     private val sleepAlarms: SleepAlarmSync,
+    private val editWake: EditWakeSettings,
 ) : ScreenViewModel<WakeSettingsState, WakeSettingsAction, Nothing>(stateOf(wake.settings.value, null)) {
+    /** What the person wants the server to hold, while a change is waiting for its write or being written. */
+    private var wanted: WakeSettings? = null
+
+    /** What the server held before the first change that is waiting or being written, which a refused write restores. */
+    private var held: WakeSettings? = null
+    private var writing: Job? = null
+
     init {
         wake.settings.onEach { settings -> update { stateOf(settings, it.failure) } }.launchIn(viewModelScope)
     }
@@ -87,12 +108,58 @@ class WakeSettingsViewModel internal constructor(
     }
 
     private fun change(transform: (WakeSettings) -> WakeSettings) {
-        wake.changeSettings(transform)
-        update { stateOf(wake.settings.value, null) }
-        viewModelScope.launch {
+        if (wanted == null) held = wake.settings.value
+        val next = transform(wanted ?: wake.settings.value)
+        wanted = next
+        wake.changeSettings { next }
+        update { stateOf(next, null) }
+        if (writing?.isActive != true) writing = viewModelScope.launch { writeAndSync() }
+    }
+
+    /**
+     * Writes what is wanted until nothing newer is waiting, then brings the alarms in step with the server. A change
+     * made while the alarms are brought in step is kept on this device again, since that run keeps the server's copy,
+     * and is written and followed by the alarms in turn. A refused write takes the change back on this device and
+     * leaves the alarms as they are, since they never followed it.
+     */
+    private suspend fun writeAndSync() {
+        while (true) {
+            if (!writeWanted()) {
+                val restored = held
+                wanted = null
+                if (restored != null) wake.changeSettings { restored }
+                update { it.copy(failure = WakeSettingsFailure.SAVE_FAILED) }
+                return
+            }
             val failure = sleepAlarms.sync().failure()
-            if (failure != null) update { it.copy(failure = failure) }
+            coroutineContext.ensureActive()
+            val pending = wanted
+            if (pending == null) {
+                failure?.let { found -> update { it.copy(failure = found) } }
+                return
+            }
+            wake.changeSettings { pending }
+            update { stateOf(pending, null) }
         }
+    }
+
+    /** Writes what is wanted until nothing newer is waiting; false when a write failed. */
+    private suspend fun writeWanted(): Boolean {
+        while (true) {
+            val target = wanted ?: return true
+            val saved = write(target)
+            coroutineContext.ensureActive()
+            if (!saved) return false
+            if (wanted == target) wanted = null
+        }
+    }
+
+    private suspend fun write(target: WakeSettings): Boolean = try {
+        editWake(target) is RepositoryResult.Content
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
     }
 
     private fun SleepAlarmSyncResult.failure(): WakeSettingsFailure? = when (this) {

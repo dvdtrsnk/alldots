@@ -16,13 +16,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** At most this many answers are kept per account; the least recently used one goes first. */
-internal const val MAX_KEPT_ANSWERS = 500
+internal const val MAX_KEPT_ANSWERS = 2000
 
 /** An answer whose body is longer than this many bytes of UTF-8 is not kept; the one kept before it stays. */
 internal const val MAX_KEPT_ANSWER_BYTES = 1_048_576
 
 /** How many kept answers the store holds decoded in memory; the others are read from their files again. */
-private const val MEMORY_ANSWERS = 100
+private const val MEMORY_ANSWERS = 200
 
 internal const val OFFLINE_FILE_VERSION = 1
 private const val ROOT = "offline"
@@ -35,16 +35,25 @@ private const val FNV_PRIME = 0x100000001b3L
 private const val BYTE_MASK = 0xffL
 private const val HEX_RADIX = 16
 
-/** An answer of the server as the device keeps it: the status, body and `ETag` of an [ApiResponse.Success]. */
-internal data class KeptAnswer(val status: Int, val body: String, val etag: String?) {
+/**
+ * An answer of the server as the device keeps it: the status, body and `ETag` of an [ApiResponse.Success], and how many
+ * queued writes the server had acknowledged ([QueueState.acknowledged]) when its request went out, so the writes
+ * acknowledged later are still shown in it ([QueuedViews]).
+ */
+internal data class KeptAnswer(val status: Int, val body: String, val etag: String?, val acknowledged: Long = 0) {
     fun toResponse(): ApiResponse.Success = ApiResponse.Success(status, body, etag)
+
+    /** Whether [other] answers the same as this one, whenever their requests went out. */
+    fun sameAs(other: KeptAnswer?): Boolean =
+        other != null && status == other.status && body == other.body && etag == other.etag
 }
 
 /**
  * What the device keeps for the signed-in account, in a directory the system does not empty: under
  * `directory/offline/<account>`, one directory per account named by [accountKey] (a SHA-1 of the server and the
  * session token), JSON files written with [writeCacheFile]
- * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md). [answers] holds the answers of the offline
+ * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md).
+ * [answers] holds the answers of the offline
  * set, [people] the person the server last confirmed for the session, [queue] the writes waiting for the server
  * (docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md), [pages] the note pages
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md), [appModules] the app modules the device
@@ -176,7 +185,7 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             deleteCachePath(path)
             return@using null
         }
-        KeptAnswer(file.status, file.body, file.etag).also { remember(key, it) }
+        KeptAnswer(file.status, file.body, file.etag, file.acknowledged).also { remember(key, it) }
     }
 
     /**
@@ -195,9 +204,18 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             val names = indexOf(account)
             val name = keptAnswerFileName(key)
             // The same answer read again, as the reads behind an answer given at once mostly bring, is already on
-            // disk: only its place in the index moves.
-            val unchanged = memory[key] == answer && name in names
-            val file = KeptAnswerFile(OFFLINE_FILE_VERSION, account, key, answer.status, answer.body, answer.etag)
+            // disk: only its place in the index moves. The disk may then name fewer acknowledged writes than memory,
+            // which after a restart only shows writes the answer already holds once more.
+            val unchanged = answer.sameAs(memory[key]) && name in names
+            val file = KeptAnswerFile(
+                OFFLINE_FILE_VERSION,
+                account,
+                key,
+                answer.status,
+                answer.body,
+                answer.etag,
+                answer.acknowledged,
+            )
             val kept = unchanged ||
                 writeCacheFile(path(account, name), store.json.encodeToString(KeptAnswerFile.serializer(), file))
             if (kept) {
@@ -345,6 +363,7 @@ private data class KeptAnswerFile(
     val status: Int,
     val body: String,
     val etag: String? = null,
+    val acknowledged: Long = 0,
 ) {
     fun belongsTo(account: String, key: String) =
         version == OFFLINE_FILE_VERSION && this.account == account && this.key == key

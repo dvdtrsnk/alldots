@@ -141,3 +141,13 @@ internal data class AccountRestoreDto(val results: List<AccountRestoreRowDto> = 
 
 @Serializable
 internal data class AccountRestoreRowDto(val id: String, val status: String = "")
+
+/** `GET` and `PATCH /api/app-preferences`. */
+@Serializable
+internal data class AppPreferencesDto(
+    val colorScheme: String = "system",
+    val calendarHourHeight: Double? = null,
+    val calendarMonthRowHeight: Double? = null,
+    val sempBubbleSide: String = "right",
+    val sempBubbleY: Double? = null,
+)

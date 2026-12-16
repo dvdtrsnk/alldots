@@ -12,23 +12,30 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+
+/** A queued route the device does not show from the queue, so it is sent directly while online. */
+private const val HOST_EVENT = "/api/tasks/t1/host-events/e1"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AuthenticatedApiOfflineTest {
     private val directory = newTestDirectory()
     private val requests = mutableListOf<String>()
     private var reachable = true
-    private var patchStatus = HttpStatusCode.OK
+    private var writeStatus = HttpStatusCode.OK
 
     private fun TestScope.api(offline: OfflineLayer? = layer()): AuthenticatedApi {
         val engine = MockEngine { request ->
             if (!reachable) error("no network")
             requests += "${request.method.value} ${request.url.encodedPath}"
-            val status = if (request.method == HttpMethod.Patch) patchStatus else HttpStatusCode.OK
+            val writes = request.method == HttpMethod.Put || request.method == HttpMethod.Patch
+            val status = if (writes) writeStatus else HttpStatusCode.OK
             respond("""{"n":${requests.size}}""", status, headersOf("ETag", "\"v${requests.size}\""))
         }
         val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
@@ -39,6 +46,9 @@ class AuthenticatedApiOfflineTest {
         OfflineLayer(OfflineStore(directory, StandardTestDispatcher(testScheduler)), backgroundScope)
 
     private fun count(route: String) = requests.count { it == route }
+
+    private fun nameOf(body: String): String? =
+        (Json.parseToJsonElement(body).jsonObject["properties"]?.jsonObject?.get("name"))?.jsonPrimitive?.content
 
     @Test fun `a read of the offline set is answered from the device while nothing changed`() = runTest {
         val api = api()
@@ -88,10 +98,10 @@ class AuthenticatedApiOfflineTest {
         assertEquals(2, count("POST /api/items/count"))
     }
 
-    @Test fun `a successful write makes the kept reads stale`() = runTest {
+    @Test fun `a successful write sent directly makes the kept reads stale`() = runTest {
         val api = api()
         api.send(HttpMethod.Get, "/api/overview")
-        api.send(HttpMethod.Patch, "/api/items/i1", body = "{}")
+        api.send(HttpMethod.Put, HOST_EVENT, body = "{}")
         api.send(HttpMethod.Get, "/api/overview")
         assertEquals(2, count("GET /api/overview"))
     }
@@ -99,18 +109,33 @@ class AuthenticatedApiOfflineTest {
     @Test fun `a read kept on disk by an earlier process waits for the server after a write`() = runTest {
         api(layer()).send(HttpMethod.Get, "/api/overview")
         val api = api(layer())
-        api.send(HttpMethod.Patch, "/api/items/i1", body = "{}")
+        api.send(HttpMethod.Put, HOST_EVENT, body = "{}")
         api.send(HttpMethod.Get, "/api/overview")
         assertEquals(2, count("GET /api/overview"))
     }
 
-    @Test fun `a write refused for a stale version makes the kept reads stale`() = runTest {
+    @Test fun `a write sent directly and refused for a stale version makes the kept reads stale`() = runTest {
         val api = api()
         api.send(HttpMethod.Get, "/api/items/i1")
-        patchStatus = HttpStatusCode.Conflict
-        api.send(HttpMethod.Patch, "/api/items/i1", body = "{}")
+        writeStatus = HttpStatusCode.Conflict
+        api.send(HttpMethod.Put, HOST_EVENT, body = "{}")
         api.send(HttpMethod.Get, "/api/items/i1")
         assertEquals(2, count("GET /api/items/i1"))
+    }
+
+    @Test fun `a change the device shows is answered at once without waiting for the server`() = runTest {
+        val api = api()
+        api.send(HttpMethod.Get, "/api/items/i1")
+        val answer = api.send(HttpMethod.Patch, "/api/items/i1", body = """{"properties":{"name":"A"}}""")
+        assertEquals(0, count("PATCH /api/items/i1"))
+        assertEquals("A", (assertIs<ApiResponse.Success>(answer).body).let(::nameOf))
+    }
+
+    @Test fun `a read outside the offline set waits until the queued writes reached the server`() = runTest {
+        val api = api()
+        api.send(HttpMethod.Patch, "/api/items/i1", body = """{"properties":{"name":"A"}}""")
+        api.send(HttpMethod.Get, "/api/mail/threads")
+        assertEquals(listOf("PATCH /api/items/i1", "GET /api/mail/threads"), requests)
     }
 
     @Test fun `saving the text of a page makes the kept reads stale`() = runTest {
@@ -165,7 +190,7 @@ class AuthenticatedApiOfflineTest {
         runTest {
             val api = api()
             val kept = api.send(HttpMethod.Get, "/api/overview")
-            patchStatus = HttpStatusCode.Forbidden
+            writeStatus = HttpStatusCode.Forbidden
 
             api.send(HttpMethod.Patch, "/api/app-modules", body = """{"modules":{"books":true}}""")
 

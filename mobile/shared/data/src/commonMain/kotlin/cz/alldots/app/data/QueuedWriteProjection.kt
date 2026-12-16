@@ -100,6 +100,11 @@ internal object QueuedWriteProjection {
                 related(element, write, context)
             QueuedRoute.OCCURRENCE -> occurrence(element, write)
             QueuedRoute.INVITATION_ANSWER -> answered(element, write)
+            QueuedRoute.SLEEP_NIGHT -> QueuedSettingsViews.sleepNight(element, write)
+            QueuedRoute.NOTIFICATION_PREFERENCES -> QueuedSettingsViews.preferences(read, element, write)
+            QueuedRoute.OPTION_UPDATE, QueuedRoute.OPTION_REMOVE -> QueuedSettingsViews.option(element, write)
+            QueuedRoute.PROPOSAL_CONFIRM, QueuedRoute.PROPOSAL_REJECT, QueuedRoute.APPROVAL_DECISION ->
+                QueuedSettingsViews.decided(read, element, write)
             QueuedRoute.VALUE_LINK,
             QueuedRoute.SET_TASK_RECURRENCE,
             QueuedRoute.CLEAR_TASK_RECURRENCE,
@@ -110,6 +115,21 @@ internal object QueuedWriteProjection {
             QueuedRoute.PERIOD_PAGE,
             QueuedRoute.EVENT_ATTENDANCE_ANSWER,
             QueuedRoute.EVENT_INVITEES,
+            QueuedRoute.ACCOUNT_PROFILE,
+            QueuedRoute.PAGE_TITLE,
+            QueuedRoute.PAGE_SUBPAGES,
+            QueuedRoute.PAGE_DUPLICATE,
+            QueuedRoute.TASK_SKIP,
+            QueuedRoute.SERIES_END,
+            QueuedRoute.TRANSCRIPT_SPEAKER,
+            QueuedRoute.ACTION_ITEM_STATE,
+            QueuedRoute.ACTION_ITEM_TASK,
+            QueuedRoute.ACTION_ITEM_TASK_REMOVE,
+            QueuedRoute.INBOX_ITEM_EDIT,
+            QueuedRoute.INBOX_ITEM_DELETE,
+            QueuedRoute.INBOX_ITEM_TYPE,
+            QueuedRoute.PROPOSAL_REOPEN,
+            QueuedRoute.PROPOSAL_RECOMPUTE,
             -> element
         }
 
@@ -220,7 +240,7 @@ internal object QueuedWriteProjection {
 }
 
 /** [this] tree with every object passed through [change] (its children first) and the array elements [drop] names left out. */
-private fun JsonElement.rewritten(
+internal fun JsonElement.rewritten(
     drop: (JsonObject) -> Boolean = { false },
     change: (JsonObject) -> JsonObject = { it },
 ): JsonElement = when (this) {
@@ -260,12 +280,24 @@ internal fun parseJsonObject(text: String?): JsonObject? = text?.let {
 /**
  * Applies the queue of an account to the answers its reads get ([QueuedWriteProjection]), gathering what that needs
  * from the store: the database ids of the kept `GET /api/schema`, the kept objects of the items the writes relate to,
- * the item each queued create made up, and [today].
+ * the item each queued create made up, and [today]. The writes applied are the acknowledged ones the answer's request
+ * went out before, then the ones still waiting, in the order they were made.
  */
 internal class QueuedViews(private val store: OfflineStore, private val today: () -> String) {
-    /** [answer] to [read] with the writes of [queued] applied; unchanged when nothing is queued. */
-    suspend fun project(account: String, read: ApiRequest, answer: ApiResponse, queued: QueueState?): ApiResponse {
-        val writes = queued?.writes.orEmpty().mapNotNull { it.pending(queued?.ids.orEmpty()) }
+    /**
+     * [answer] to [read], whose request went out when the server had acknowledged [acknowledged] writes, with the
+     * writes of [queued] applied; unchanged when none applies.
+     */
+    suspend fun project(
+        account: String,
+        read: ApiRequest,
+        answer: ApiResponse,
+        acknowledged: Long,
+        queued: QueueState?,
+    ): ApiResponse {
+        val ids = queued?.ids.orEmpty()
+        val settled = queued?.settled.orEmpty().filter { it.seq > acknowledged }.map { it.write }
+        val writes = (settled + queued?.writes.orEmpty()).mapNotNull { it.pending(ids) }
         val day = CalendarDay.parse(today())
         if (writes.isEmpty() || day == null) return answer
         val related = writes.flatMap(::relatedIds).distinct().mapNotNull { id ->
@@ -317,11 +349,14 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         return if (defaults.isEmpty()) this else JsonObject(this + ("properties" to JsonObject(properties + defaults)))
     }
 
-    /** [this] queued write as a projection reads it, with every server id of [ids] in place of the id made for it. */
+    /**
+     * [this] queued write as a projection reads it, with every server id of [ids] in place of the id made for it, its
+     * own new id included once the server answered it.
+     */
     private fun QueuedWrite.pending(ids: Map<String, String>): PendingWrite? {
         val request = toRequest().resolved(ids)
         val route = QueuedRoute.of(request.method, request.path) ?: return null
-        return PendingWrite(route, request, newId, queuedAt)
+        return PendingWrite(route, request, newId?.let { ids[it] ?: it }, queuedAt)
     }
 }
 

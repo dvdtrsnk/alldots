@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.ChangeKind
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.Serializable
@@ -9,6 +10,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 private const val QUEUE = "queue.json"
+
+/**
+ * How many writes the server acknowledged the queue remembers, the newest kept: an answer kept before one of them is
+ * read again long before that many writes follow it.
+ */
+internal const val MAX_SETTLED_WRITES = 200
 
 /**
  * One write of the offline set that waits for the server: the request as the repository built it, the id made on the
@@ -52,9 +59,31 @@ internal data class QueuedWrite(
     }
 }
 
-/** A queued write the server refused, without its ids or body: the route, why, and when it was dropped. */
+/**
+ * A queued write the server acknowledged, as the [seq]-th acknowledged write of the account: the answers kept from
+ * requests that went out before it ([KeptAnswer.acknowledged] below [seq]) still show it ([QueuedViews]), so what a
+ * screen shows does not step back to before the write until the screen reads the server again.
+ */
 @Serializable
-internal data class QueuedWriteFailure(val route: String, val kind: FailureKind, val at: String)
+internal data class SettledWrite(val write: QueuedWrite, val seq: Long)
+
+/**
+ * A queued write the server refused: the route, why, and when it was dropped; the write itself ([write], whose id
+ * names the failure), so it can be sent once more, what the item it was made to is called ([title]) and what it did
+ * ([change]), as far as the device knew them when it was dropped.
+ */
+@Serializable
+internal data class QueuedWriteFailure(
+    val route: String,
+    val kind: FailureKind,
+    val at: String,
+    val write: QueuedWrite? = null,
+    val title: String? = null,
+    val change: ChangeKind = ChangeKind.OTHER,
+) {
+    /** What names the failure: the id of its write, or its time for one recorded without it. */
+    val id: String get() = write?.id ?: at
+}
 
 /** What the queue of an account holds at one moment. */
 internal data class QueueState(
@@ -64,6 +93,10 @@ internal data class QueueState(
     /** The ids made on the device whose write was dropped, with why it was dropped. */
     val dropped: Map<String, FailureKind>,
     val failures: List<QueuedWriteFailure>,
+    /** The newest writes the server acknowledged, oldest first, at most [MAX_SETTLED_WRITES]. */
+    val settled: List<SettledWrite> = emptyList(),
+    /** How many writes the server acknowledged so far, the count that numbers each of [settled]. */
+    val acknowledged: Long = 0,
 )
 
 private val EMPTY_QUEUE = QueueState(emptyList(), emptyMap(), emptyMap(), emptyList())
@@ -86,13 +119,18 @@ internal class KeptQueue(private val store: OfflineStore) {
         change(account) { it.copy(writes = it.writes + write) }
 
     /**
-     * Removes the answered [write]; [serverId] is the server's id of what it created. When a write that created
-     * something gets an answer naming no id, the writes naming the id made for it are dropped as unreadable.
+     * Removes the answered [write] and remembers it as acknowledged; [serverId] is the server's id of what it created.
+     * When a write that created something gets an answer naming no id, the writes naming the id made for it are dropped
+     * as unreadable, and it is not remembered.
      */
     suspend fun complete(account: String, write: QueuedWrite, serverId: String?): QueueState? = change(account) {
         val made = write.newId
+        val seq = it.acknowledged + 1
+        val settles = made == null || serverId != null
         it.copy(
             writes = it.writes.filterNot { queued -> queued.id == write.id },
+            settled = if (settles) (it.settled + SettledWrite(write, seq)).takeLast(MAX_SETTLED_WRITES) else it.settled,
+            acknowledged = seq,
             ids = if (made != null && serverId != null) it.ids + (made to serverId) else it.ids,
             dropped = if (made != null && serverId == null) {
                 it.dropped + (made to FailureKind.INVALID_DATA)
@@ -122,8 +160,24 @@ internal class KeptQueue(private val store: OfflineStore) {
         )
     }
 
-    /** Forgets the recorded failures. */
-    suspend fun forgetFailures(account: String): QueueState? = change(account) { it.copy(failures = emptyList()) }
+    /** Forgets the recorded failure [id], or with  every one; the queue as it was when there is no such one. */
+    suspend fun forgetFailures(account: String, id: String? = null): QueueState? = change(account) { state ->
+        state.copy(failures = if (id == null) emptyList() else state.failures.filterNot { it.id == id })
+    }
+
+    /**
+     * Appends the write of the failure [id] once more, made again at [at] with no attempt counted, and forgets the
+     * failure; what it creates is no longer dropped, so a write naming it that is queued after it is sent. The queue as
+     * it was when there is no such failure or it kept no write.
+     */
+    suspend fun retry(account: String, id: String, at: String): QueueState? = change(account) { state ->
+        val write = state.failures.firstOrNull { it.id == id }?.write ?: return@change state
+        state.copy(
+            writes = state.writes + write.copy(attempts = 0, queuedAt = at),
+            failures = state.failures.filterNot { it.id == id },
+            dropped = write.newId?.let { state.dropped - it } ?: state.dropped,
+        )
+    }
 
     /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */
     fun reset() {
@@ -138,27 +192,36 @@ internal class KeptQueue(private val store: OfflineStore) {
         store.using(account, keeping = true) {
             val next = edit(load(account))
             held = next
-            val file = QueueFile(OFFLINE_FILE_VERSION, account, next.writes, next.ids, next.dropped, next.failures)
-            writeCacheFile(path(account), store.json.encodeToString(QueueFile.serializer(), file))
+            val file = QueueFile(
+                OFFLINE_FILE_VERSION,
+                account,
+                next.writes,
+                next.ids,
+                next.dropped,
+                next.failures,
+                next.settled,
+                next.acknowledged,
+            )
+            writeCacheFile(store.queuePath(account), store.json.encodeToString(QueueFile.serializer(), file))
             next
         }
 
     private fun load(account: String): QueueState {
         held?.let { return it }
-        val file = readCacheFile(path(account))?.let { text ->
+        val file = readCacheFile(store.queuePath(account))?.let { text ->
             decodeQueueOrNull { store.json.decodeFromString(QueueFile.serializer(), text) }
         }
         val state = if (file != null && file.version == OFFLINE_FILE_VERSION && file.account == account) {
-            QueueState(file.writes, file.ids, file.dropped, file.failures)
+            QueueState(file.writes, file.ids, file.dropped, file.failures, file.settled, file.acknowledged)
         } else {
             EMPTY_QUEUE
         }
         held = state
         return state
     }
-
-    private fun path(account: String) = "${store.root}/$account/$QUEUE"
 }
+
+private fun OfflineStore.queuePath(account: String) = "$root/$account/$QUEUE"
 
 private inline fun <T> decodeQueueOrNull(decode: () -> T): T? = try {
     decode()
@@ -176,6 +239,8 @@ private data class QueueFile(
     val ids: Map<String, String> = emptyMap(),
     val dropped: Map<String, FailureKind> = emptyMap(),
     val failures: List<QueuedWriteFailure> = emptyList(),
+    val settled: List<SettledWrite> = emptyList(),
+    val acknowledged: Long = 0,
 )
 
 /** Why a write naming an id made for a dropped write is dropped too: the failure of that write, or `null`. */

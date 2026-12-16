@@ -15,7 +15,8 @@ import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
-import type { RouteParams, RouteBody, RouteUser } from "../customRoute.js";
+import type { RouteParams, RouteBody, RouteHeaders, RouteUser } from "../customRoute.js";
+import { idempotencyKeyOf, itemResultCodec, withIdempotentTransaction } from "../idempotency/idempotentTransaction.js";
 
 /** The `owner: 'system'` properties these routes write as the Tasks module. */
 const SERIES_PROPERTY_KEYS = ["seriesId", "occurrenceDate", "recurrence"] as const;
@@ -104,9 +105,17 @@ export function createTaskRecurrenceClearRouteHandler(pool: Pool) {
  * occurrence already holds.
  */
 export function createTaskRecurrenceSkipRouteHandler(pool: Pool) {
-  return async (ctx: RouteParams & RouteBody & RouteUser): Promise<{ status: number; item: ItemRow }> => {
+  return async (
+    ctx: RouteParams & RouteBody & RouteUser & Partial<RouteHeaders>,
+  ): Promise<{ status: number; item: ItemRow }> => {
     const id = taskId(ctx);
-    return withTransaction(pool, async (client) => {
+    const call = {
+      key: idempotencyKeyOf(ctx),
+      userId: ctx.identity.user.id,
+      route: "POST /api/tasks/:id/recurrence/skip",
+      request: { id },
+    };
+    return withIdempotentTransaction(pool, call, itemResultCodec, async (client) => {
       const { databaseId, task } = await lockTask(client, id);
       const seriesId = typeof task.properties.seriesId === "string" ? task.properties.seriesId : null;
       const occurrenceDate = task.properties.occurrenceDate;

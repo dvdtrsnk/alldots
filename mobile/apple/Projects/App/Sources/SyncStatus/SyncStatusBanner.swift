@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// The banner above the tabs of a signed-in scene: that the scene is offline, with how many changes wait to be sent,
-/// and how many changes the server refused, until they are dismissed. It shows nothing while the scene is online and
+/// and how many changes the server refused, until they are dismissed; the line of the refused changes opens them, each
+/// to send once more or to discard. It shows nothing while the scene is online and
 /// no change was refused. A line comes down from the top of the screen and pushes the screen below down with it, and
 /// goes back up the same way.
 struct SyncStatusBanner: View {
@@ -14,6 +15,8 @@ struct SyncStatusBanner: View {
     // MARK: - State
     /// The lines shown, which follow the state in an animation that moves the screen below too.
     @State private var lines: [SyncStatusLine] = []
+    /// Whether the refused changes are open.
+    @State private var showsRefused = false
 
     // MARK: - Init
     /// `viewModel` runs once per banner, when SwiftUI creates the state object.
@@ -38,6 +41,7 @@ struct SyncStatusBanner: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AppIdentifiers.syncStatus)
+        .sheet(isPresented: $showsRefused) { RefusedChangesSheet(viewModel: viewModel) }
         .task { await viewModel.observe() }
     }
 }
@@ -62,12 +66,16 @@ private extension SyncStatusBanner {
             .accessibilityIdentifier(AppIdentifiers.syncOffline)
         case .failed(let count):
             HStack(spacing: Theme.Spacing.small) {
-                Label {
-                    Text(Self.failedText(count: count))
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle")
+                Button { showsRefused = true } label: {
+                    Label {
+                        Text(Self.failedText(count: count))
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                    }
                 }
+                .buttonStyle(.plain)
                 .foregroundStyle(Theme.Colors.destructive)
+                .accessibilityIdentifier(AppIdentifiers.syncShowRefused)
                 Spacer(minLength: 0)
                 Button { viewModel.dismissFailures() } label: { Text("sync.dismiss") }
                     .accessibilityIdentifier(AppIdentifiers.syncDismiss)

@@ -1,6 +1,5 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { currentTenantScope } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { withTransaction } from "../db/pool.js";
 import { getDatabaseByKey, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -22,7 +21,14 @@ import {
 } from "./proposalActions.js";
 import type { ProposalEntityKind } from "./proposalEnvelope.js";
 import type { KeptItem } from "./undoConfirmedProposal.js";
-import { hashIdempotentRequest, readIdempotencyKeyHeader, runIdempotent } from "./idempotentResponsesStore.js";
+import { readIdempotencyKeyHeader } from "../idempotency/idempotentResponsesStore.js";
+import {
+  idempotencyKeyOf,
+  itemCodec,
+  storedItemSchema,
+  withIdempotentTransaction,
+  type IdempotentCodec,
+} from "../idempotency/idempotentTransaction.js";
 import { listActiveInboxTypes, type InboxTypeSummary } from "./inboxTypesStore.js";
 import { listInboxCards } from "./inboxCardsStore.js";
 import { countOpenInboxCards } from "./openInboxCount.js";
@@ -50,6 +56,7 @@ import {
   changeInboxItemTypeWithClient,
   lockActiveInboxType,
   type ChangeInboxItemTypeInput,
+  type ChangeInboxItemTypeResult,
 } from "./inboxTypeChange.js";
 import { CREDENTIAL_TYPES, type CredentialType } from "../credentials/externalCredentialsStore.js";
 import {
@@ -153,17 +160,27 @@ export function createConfirmProposalRouteHandler(pool: Pool) {
     const credential = parseConfirmCredential(body);
     const ifVersion = parseIfVersion(body);
     const actingUserId = ctx.identity?.user.id;
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return confirmProposalWithClient(
-        client,
-        { processingProposalsDatabaseId },
-        proposalId,
-        credential,
-        actingUserId,
-        ifVersion,
-      );
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/confirm",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return confirmProposalWithClient(
+          client,
+          { processingProposalsDatabaseId },
+          proposalId,
+          credential,
+          actingUserId,
+          ifVersion,
+        );
+      },
+    );
     return { status: 200, item, results: readConfirmationResults(item.properties) };
   };
 }
@@ -198,10 +215,20 @@ export function createRejectProposalRouteHandler(pool: Pool) {
     const body = bodyObject(ctx.body);
     const message = parseRejectMessage(body);
     const ifVersion = parseIfVersion(body);
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return rejectProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, message, ifVersion);
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/reject",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return rejectProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, message, ifVersion);
+      },
+    );
     return { status: 200, item };
   };
 }
@@ -216,16 +243,26 @@ export function createReopenProposalRouteHandler(pool: Pool) {
     if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const ifVersion = parseIfVersion(bodyObject(ctx.body));
     const actingUserId = ctx.identity?.user.id;
-    const { item, keptItems } = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return reopenProposalWithClient(
-        client,
-        { processingProposalsDatabaseId },
-        proposalId,
-        ifVersion === undefined ? {} : { ifVersion },
-        actingUserId,
-      );
-    });
+    const { item, keptItems } = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/reopen",
+        request: { proposalId, body: ctx.body },
+      },
+      reopenCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return reopenProposalWithClient(
+          client,
+          { processingProposalsDatabaseId },
+          proposalId,
+          ifVersion === undefined ? {} : { ifVersion },
+          actingUserId,
+        );
+      },
+    );
     return { status: 200, item, keptItems };
   };
 }
@@ -318,10 +355,20 @@ export function createReviseProposalRouteHandler(pool: Pool) {
     if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const input = parseReviseBody(ctx.body);
     const actingUserId = ctx.identity?.user.id;
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return reviseProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, input, actingUserId);
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/revise",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return reviseProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, input, actingUserId);
+      },
+    );
     return { status: 200, item };
   };
 }
@@ -398,64 +445,58 @@ function parseUpdateValuesBody(body: unknown): UpdateProposalValuesInput {
   };
 }
 
-const storedCardSchema = z.object({
-  id: z.string(),
-  databaseId: z.string(),
-  properties: z.record(z.string(), z.unknown()),
-  computed: z.record(z.string(), z.unknown()),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  deletedAt: z.string().nullable(),
-  version: z.string(),
-  fromInbox: z.boolean().optional(),
-});
-
 const storedUpdateSchema = z.object({
-  item: storedCardSchema,
+  item: storedItemSchema,
   warnings: z.array(z.object({ ref: z.string().optional(), field: z.string(), code: z.literal("required") })),
 });
 
-/** Stored as `idempotent_responses.route`. */
-const UPDATE_VALUES_ROUTE = "PATCH /api/proposals/:id/values";
+const updateValuesCodec: IdempotentCodec<UpdateProposalValuesResult> = {
+  store: (result) => ({ status: 200, body: result }),
+  replay: ({ body }) => storedUpdateSchema.parse(body),
+};
+
+const keptItemSchema = z.object({
+  itemId: z.string(),
+  databaseKey: z.string().nullable(),
+  label: z.string(),
+  reason: z.literal("attachmentMovedToFiles"),
+});
+
+const reopenCodec: IdempotentCodec<{ item: ItemRow; keptItems: KeptItem[] }> = {
+  store: (result) => ({ status: 200, body: result }),
+  replay: ({ body }) => z.object({ item: storedItemSchema, keptItems: z.array(keptItemSchema) }).parse(body),
+};
+
+const changeTypeCodec: IdempotentCodec<ChangeInboxItemTypeResult> = {
+  store: (result) => ({ status: 200, body: result }),
+  replay: ({ body }) =>
+    z.object({ itemId: z.string(), typeId: z.string(), card: storedItemSchema.nullable() }).parse(body),
+};
 
 /**
  * Thin mapping over `updateProposalValuesWithClient`, in one transaction opened here. Answers the card with its
- * required-field `warnings`.
- *
- * With an `Idempotency-Key` the update runs through `runIdempotent`: a repeat by the same user with the same card and
- * body replays the first answer and applies nothing; the same key with another card or body is `400`.
+ * required-field `warnings`. With an `Idempotency-Key` a repeat replays the first answer (`withIdempotentTransaction`).
  */
 export function createUpdateProposalValuesRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
     if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const input = parseUpdateValuesBody(ctx.body);
-    const idempotencyKey = readIdempotencyKeyHeader(ctx.req?.headers);
-    const update = async (client: PoolClient): Promise<UpdateProposalValuesResult> => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return updateProposalValuesWithClient(client, { processingProposalsDatabaseId }, proposalId, input);
-    };
-    if (idempotencyKey === undefined) {
-      const { item, warnings } = await withTransaction(pool, update);
-      return { status: 200, item, warnings };
-    }
-    const userId = ctx.identity?.user.id;
-    if (userId === undefined) throw new Error("An idempotent update of proposal values needs the authenticated user");
-    const response = await withTransaction(pool, (client) =>
-      runIdempotent(
-        client,
-        {
-          tenantScope: currentTenantScope(),
-          userId,
-          key: idempotencyKey,
-          route: UPDATE_VALUES_ROUTE,
-          requestHash: hashIdempotentRequest({ proposalId, body: ctx.body }),
-        },
-        async () => ({ status: 200, body: await update(client) }),
-      ),
+    const { item, warnings } = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "PATCH /api/proposals/:id/values",
+        request: { proposalId, body: ctx.body },
+      },
+      updateValuesCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return updateProposalValuesWithClient(client, { processingProposalsDatabaseId }, proposalId, input);
+      },
     );
-    const stored = storedUpdateSchema.parse(response.body);
-    return { status: response.status, item: stored.item, warnings: stored.warnings };
+    return { status: 200, item, warnings };
   };
 }
 
@@ -465,15 +506,25 @@ export function createResetProposalOverridesRouteHandler(pool: Pool) {
     const proposalId = requireParam(ctx.params, "id");
     if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const ifVersion = parseIfVersion(bodyObject(ctx.body));
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return resetProposalOverridesWithClient(
-        client,
-        { processingProposalsDatabaseId },
-        proposalId,
-        ifVersion === undefined ? {} : { ifVersion },
-      );
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/reset-overrides",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return resetProposalOverridesWithClient(
+          client,
+          { processingProposalsDatabaseId },
+          proposalId,
+          ifVersion === undefined ? {} : { ifVersion },
+        );
+      },
+    );
     return { status: 200, item };
   };
 }
@@ -492,13 +543,23 @@ export function createRecomputeProposalRouteHandler(pool: Pool) {
     }
     const ifVersion = parseIfVersion(body);
     const actingUserId = ctx.identity?.user.id;
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return recomputeProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, {
-        ...(ifVersion === undefined ? {} : { ifVersion }),
-        ...(actingUserId === undefined ? {} : { actingUserId }),
-      });
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/recompute",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return recomputeProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, {
+          ...(ifVersion === undefined ? {} : { ifVersion }),
+          ...(actingUserId === undefined ? {} : { actingUserId }),
+        });
+      },
+    );
     return { status: 200, item };
   };
 }
@@ -591,16 +652,25 @@ export function createChangeInboxItemTypeRouteHandler(pool: Pool) {
     if (!UUID_RE.test(itemId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const input = parseChangeTypeBody(ctx.body);
     const actingUserId = ctx.identity?.user.id;
-    const result = await withTransaction(pool, async (client) =>
-      changeInboxItemTypeWithClient(
-        client,
-        {
-          inboxDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_MODULE_ID),
-          inboxItemTypesDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_ITEM_TYPES_MODULE_ID),
-          processingProposalsDatabaseId: await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
-        },
-        { itemId, ...input, ...(actingUserId === undefined ? {} : { actingUserId }) },
-      ),
+    const result = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "PUT /api/inbox/items/:id/type",
+        request: { itemId, body: ctx.body },
+      },
+      changeTypeCodec,
+      async (client) =>
+        changeInboxItemTypeWithClient(
+          client,
+          {
+            inboxDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_MODULE_ID),
+            inboxItemTypesDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_ITEM_TYPES_MODULE_ID),
+            processingProposalsDatabaseId: await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+          },
+          { itemId, ...input, ...(actingUserId === undefined ? {} : { actingUserId }) },
+        ),
     );
     return { status: 200, body: result };
   };

@@ -9,6 +9,24 @@ enum class SleepScreen { MAIN, NIGHT, REMIND, SOUND, GOAL }
 
 enum class SleepAlarmSound { MORNING, BIRDS, PIANO, VIBRATE_ONLY }
 
+/** The moment of a night a shortcut trigger is counted from. */
+enum class SleepTriggerMoment { BEDTIME, ALARM }
+
+/** What the shortcut of a trigger does: a custom one is the person's own, the other turns the Sleep Focus on. */
+enum class SleepTriggerType { CUSTOM, SLEEP_MODE_ON }
+
+/**
+ * One notification the person asked for around their bedtime or alarm so that an Apple Shortcut can react to it.
+ * [offsetMinutes] is negative before [moment] and positive after it; [code] is the text the shortcut filters on.
+ */
+data class SleepTriggerItem(
+    val id: String,
+    val moment: SleepTriggerMoment,
+    val offsetMinutes: Int,
+    val code: String,
+    val type: SleepTriggerType,
+)
+
 /** One plan. Times are minutes after midnight; [wakeDays] are ISO weekdays, 1 for Monday up to 7 for Sunday. */
 data class SleepPlanItem(
     val id: String,
@@ -23,6 +41,7 @@ data class SleepPlanItem(
 /**
  * One resolved night. [night] is the date of the evening, `YYYY-MM-DD`; [planName] is `null` for a night that
  * follows no plan; [reminderMinutes] is the time of the preparation reminder, or `null` when it is off.
+ * [skippedTriggerIds] are the shortcut triggers turned off for this night only.
  */
 data class SleepNightItem(
     val night: String,
@@ -33,6 +52,7 @@ data class SleepNightItem(
     val alarm: Boolean,
     val changed: Boolean,
     val reminderMinutes: Int?,
+    val skippedTriggerIds: List<String> = emptyList(),
 )
 
 /**
@@ -78,6 +98,8 @@ data class SleepState(
     val goalMinutes: Int = 0,
     val prepReminder: Boolean = true,
     val prepReminderMinutes: Int = 0,
+    val turnsOffSleepFocus: Boolean = false,
+    val shortcutTriggers: List<SleepTriggerItem> = emptyList(),
     val goalOptions: List<Int> = emptyList(),
     val reminderLeadOptions: List<Int> = emptyList(),
     val plans: List<SleepPlanItem> = emptyList(),

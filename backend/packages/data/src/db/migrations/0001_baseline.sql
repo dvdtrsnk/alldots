@@ -831,6 +831,33 @@ GRANT SELECT(tenant_id) ON TABLE public.ai_gateway_calls TO alldots_router;
 GRANT SELECT,USAGE ON SEQUENCE public.ai_gateway_calls_id_seq TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- app_preferences
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.app_preferences (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    user_id uuid NOT NULL,
+    color_scheme text DEFAULT 'system'::text NOT NULL,
+    calendar_hour_height double precision,
+    calendar_month_row_height double precision,
+    semp_bubble_side text DEFAULT 'right'::text NOT NULL,
+    semp_bubble_y double precision,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_preferences_calendar_hour_height_check CHECK (((calendar_hour_height IS NULL) OR ((calendar_hour_height > (0)::double precision) AND (calendar_hour_height <= (2000)::double precision)))),
+    CONSTRAINT app_preferences_calendar_month_row_height_check CHECK (((calendar_month_row_height IS NULL) OR ((calendar_month_row_height > (0)::double precision) AND (calendar_month_row_height <= (2000)::double precision)))),
+    CONSTRAINT app_preferences_color_scheme_check CHECK ((color_scheme = ANY (ARRAY['system'::text, 'light'::text, 'dark'::text]))),
+    CONSTRAINT app_preferences_semp_bubble_side_check CHECK ((semp_bubble_side = ANY (ARRAY['left'::text, 'right'::text]))),
+    CONSTRAINT app_preferences_semp_bubble_y_check CHECK (((semp_bubble_y IS NULL) OR ((semp_bubble_y >= (0)::double precision) AND (semp_bubble_y <= (10000)::double precision))))
+);
+
+COMMENT ON TABLE public.app_preferences IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.app_preferences
+    ADD CONSTRAINT app_preferences_pkey PRIMARY KEY (tenant_id, user_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.app_preferences TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- approval_requests
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3147,6 +3174,42 @@ CREATE INDEX sessions_user_id_idx ON public.sessions USING btree (user_id);
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.sessions TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- sync_changes
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.sync_changes (
+    id bigint NOT NULL,
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    user_id uuid,
+    message jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+
+COMMENT ON TABLE public.sync_changes IS 'alldots:tenancy=tenant';
+
+COMMENT ON COLUMN public.sync_changes.user_id IS 'The one user the change was published to; NULL for every user of the tenant.';
+
+CREATE SEQUENCE public.sync_changes_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.sync_changes_id_seq OWNED BY public.sync_changes.id;
+
+ALTER TABLE ONLY public.sync_changes ALTER COLUMN id SET DEFAULT nextval('public.sync_changes_id_seq'::regclass);
+
+ALTER TABLE ONLY public.sync_changes
+    ADD CONSTRAINT sync_changes_pkey PRIMARY KEY (id);
+
+CREATE INDEX sync_changes_tenant_created_at_idx ON public.sync_changes USING btree (tenant_id, created_at);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.sync_changes TO alldots_side;
+
+GRANT SELECT,USAGE ON SEQUENCE public.sync_changes_id_seq TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- task_recurrence
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3622,6 +3685,15 @@ ALTER TABLE ONLY public.approval_requests
 ALTER TABLE ONLY public.approval_requests
     ADD CONSTRAINT approval_requests_agent_run_id_tenant_fkey FOREIGN KEY (tenant_id, agent_run_id) REFERENCES public.agent_runs(tenant_id, id);
 
+ALTER TABLE ONLY public.app_preferences
+    ADD CONSTRAINT app_preferences_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.app_preferences
+    ADD CONSTRAINT app_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.app_preferences
+    ADD CONSTRAINT app_preferences_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.users(tenant_id, id);
+
 ALTER TABLE ONLY public.approval_requests
     ADD CONSTRAINT approval_requests_decided_by_fkey FOREIGN KEY (decided_by) REFERENCES public.users(id);
 
@@ -4039,6 +4111,9 @@ ALTER TABLE ONLY public.semp_threads
 ALTER TABLE ONLY public.sessions
     ADD CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
+ALTER TABLE ONLY public.sync_changes
+    ADD CONSTRAINT sync_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.task_recurrence
     ADD CONSTRAINT task_recurrence_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4310,6 +4385,12 @@ ALTER TABLE public.ai_gateway_calls ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.ai_gateway_calls AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.ai_gateway_calls USING (true) WITH CHECK (true);
+
+ALTER TABLE public.app_preferences ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.app_preferences AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.app_preferences USING (true) WITH CHECK (true);
 
 ALTER TABLE public.approval_requests ENABLE ROW LEVEL SECURITY;
 
@@ -4688,6 +4769,12 @@ ALTER TABLE public.semp_threads ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.semp_threads AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.semp_threads USING (true) WITH CHECK (true);
+
+ALTER TABLE public.sync_changes ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.sync_changes AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.sync_changes USING (true) WITH CHECK (true);
 
 ALTER TABLE public.task_recurrence ENABLE ROW LEVEL SECURITY;
 

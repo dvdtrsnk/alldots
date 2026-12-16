@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
+import cz.alldots.app.domain.RefusedChange
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CoroutineScope
@@ -73,20 +74,21 @@ internal data class ApiRequest(
 
 /**
  * Answers the reads of the offline set ([OfflineRoutes]) from what the device keeps in [store], keeps what the server
- * answers (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md), and queues the writes of the offline
- * set made without a connection ([writes], docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-
- * connection.md). Every window of the process shares the layer of its directory ([shared]); [AuthenticatedApi] hands
- * it each such request.
+ * answers (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md), and queues the
+ * writes of the offline set made without a connection ([writes], docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-
+ * queue-without-a-connection.md). Every window of the process shares the layer of its directory ([shared]);
+ * [AuthenticatedApi] hands it each such request.
  *
  * A kept answer is fresh when this process kept it after the last change signal and less than
  * [KEPT_ANSWER_FRESH_FOR] ago; a fresh answer is returned without a request. The change signals are a write that
  * succeeded ([wrote]), the sync socket connecting ([connected]), every frame it receives ([frameArrived]) and every
- * queued write that reached the server or was dropped. A kept answer that is not fresh is still returned at once,
- * its request going out behind it, unless a write went to the server after it was asked for
- * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md). Any other read goes out: a
- * success is kept and returned, `404` removes the kept answer, and a request that got no answer, a `5xx` or a `429`
- * returns the kept answer when there is one; an item's own read (`GET /api/items/:id`) without one returns the newest
- * copy of the item that another kept answer holds, when one holds it with its `databaseId`.
+ * queued write that reached the server or was dropped. A connect or a frame whose change names what it changed
+ * ([KeptChange.Naming]) makes stale only the answers it may affect ([KeptChange.affects]). A kept answer that is not
+ * fresh is still returned at once, its request going out behind it, unless a write went to the server after it was
+ * asked for. Any other read goes out: a success is kept and returned, `404` removes the kept answer, and a request
+ * that got no answer, a `5xx` or a `429` returns the kept answer when there is one; an item's own read
+ * (`GET /api/items/:id`) without one returns the newest copy of the item that another kept answer holds, when one
+ * holds it with its `databaseId`.
  *
  * A request that got no answer makes the process offline until a request gets one, the socket connects or the socket
  * receives a frame. Offline, a read with a kept answer returns it at once, and at most once every
@@ -115,10 +117,10 @@ class OfflineLayer internal constructor(
     private val reads = KeptReads(store, state, scope)
 
     /** The note pages read and written through the device. */
-    val pages = OfflinePages(store, state) { writes.sender() }
+    val pages = OfflinePages(store, state) { writes.sender }
 
     /** The Inbox captures that wait for the server, sent through the window's sender; never removed by [clear]. */
-    internal val captures = CaptureOutbox(store, scope, state, clock, newId) { writes.sender() }
+    internal val captures = CaptureOutbox(store, scope, state, clock, newId) { writes.sender }
     private val captureViews = CaptureViews(store, captures)
 
     init {
@@ -150,7 +152,8 @@ class OfflineLayer internal constructor(
      */
     override val status: Flow<OfflineStatus> =
         combine(state.connectivity.offlineChanges, writes.status, captures.waiting) { offline, queue, captured ->
-            OfflineStatus(offline, queue.waiting + captured, queue.failures.size)
+            val refused = queue.failures.map { RefusedChange(it.id, it.title, it.change, it.kind) }
+            OfflineStatus(offline, queue.waiting + captured, refused.size, refused)
         }.distinctUntilChanged()
 
     /**
@@ -167,7 +170,8 @@ class OfflineLayer internal constructor(
         val account = accountKey(session)
         val queued = store.queue.state(account)
         val resolved = queued?.let { request.resolved(it.ids) } ?: request
-        val answer = views.project(account, resolved, reads.answer(account, resolved, transmit), queued)
+        val read = reads.answer(account, resolved, transmit)
+        val answer = views.project(account, resolved, read.response, read.acknowledged, queued)
         return captureViews.project(session, account, resolved, answer)
     }
 
@@ -193,8 +197,12 @@ class OfflineLayer internal constructor(
         state.signal()
     }
 
-    /** The sync socket of a window connected: the server is reached, what it sent meanwhile is unknown. */
-    internal suspend fun connected() {
+    /**
+     * The sync socket of a window connected: the server is reached, and [change] is what the server changed meanwhile,
+     * [KeptChange.Everything] when that is unknown.
+     */
+    internal suspend fun connected(change: KeptChange = KeptChange.Everything) {
+        state.stale(change, store.answers)
         state.connected()
         state.signal()
         warmups.due()
@@ -228,17 +236,25 @@ class OfflineLayer internal constructor(
     suspend fun capturesWait(): Boolean = captures.waits()
 
     /**
-     * The sync socket of a window received a frame: something the server keeps changed, and the server is reached, so
+     * The sync socket of a window received a frame: [change] is what the server changed, and the server is reached, so
      * an offline state ends as it does for an answer.
      */
-    internal suspend fun frameArrived() {
-        state.locked { state.freshness.changed() }
+    internal suspend fun frameArrived(change: KeptChange = KeptChange.Everything) {
+        state.stale(change, store.answers)
         state.reached()
         state.signal()
     }
 
     override suspend fun forgetFailures() {
         writes.forgetFailures()
+    }
+
+    override suspend fun retry(id: String) {
+        writes.retry(id)
+    }
+
+    override suspend fun discard(id: String) {
+        writes.forgetFailures(id)
     }
 
     /**
@@ -296,7 +312,7 @@ private class KeptReads(
         account: String,
         request: ApiRequest,
         transmit: suspend (ApiRequest) -> ApiResponse,
-    ): ApiResponse {
+    ): ReadAnswer {
         val key = request.key()
         // Taken before the kept answer is read: the loaded list is stored after the answers of a switch it applies are
         // removed, so a read that finds the list loaded cannot be given an answer that the switch removed.
@@ -317,19 +333,24 @@ private class KeptReads(
         if (kept != null && served != null) {
             if (served.probe) probe(account, key, request, transmit)
             if (served.readAgain) readAgain(account, key, request, transmit, kept)
-            return kept.toResponse()
+            return ReadAnswer(kept.toResponse(), kept.acknowledged)
         }
-        val sent = sending()
+        val sent = sending(account)
         return settle(account, key, transmit(request), kept, sent) { itemCopy(account, request) }
     }
 
     /** What is known now, to be stored with a request that goes out. */
-    private suspend fun sending() = Sent(state.locked { state.freshness.signal }, store.answersClearedNow())
+    private suspend fun sending(account: String) = Sent(
+        state.locked { state.freshness.signal },
+        store.answersClearedNow(),
+        store.queue.state(account)?.acknowledged ?: 0,
+    )
 
     /**
      * Keeps or forgets what [response] answered for [key]; a request that got no answer, a `5xx` or a `429` returns
      * [kept], else [copy], else the failure. A request that went out before the answers were cleared
-     * ([OfflineStore.clearAnswers]) is returned but not kept, as it may hold what the clear removed.
+     * ([OfflineStore.clearAnswers]) is returned but not kept, as it may hold what the clear removed. What is
+     * returned names the acknowledged writes its answer may lack ([ReadAnswer]).
      */
     private suspend fun settle(
         account: String,
@@ -338,36 +359,49 @@ private class KeptReads(
         kept: KeptAnswer?,
         sent: Sent,
         copy: suspend () -> ApiResponse? = { null },
-    ): ApiResponse = when (response) {
+    ): ReadAnswer = when (response) {
         is ApiResponse.Success -> {
-            val kept =
-                store.answers.keep(account, key, KeptAnswer(response.status, response.body, response.etag), sent.clears)
+            val answer = KeptAnswer(response.status, response.body, response.etag, sent.acknowledged)
+            val keeps = store.answers.keep(account, key, answer, sent.clears)
             state.locked {
-                if (kept) state.freshness.kept(account, key, sent.signal) else state.freshness.unkept(account, key)
+                if (keeps) state.freshness.kept(account, key, sent.signal) else state.freshness.unkept(account, key)
             }
             state.reached()
-            response
+            ReadAnswer(response, sent.acknowledged)
         }
         is ApiResponse.Failure -> when {
             response.status == null -> {
                 state.answered(response)
-                kept?.toResponse() ?: copy() ?: response
+                fallback(response, kept, copy)
             }
             response.kind == FailureKind.UNAVAILABLE -> {
                 state.reached()
-                kept?.toResponse() ?: copy() ?: response
+                fallback(response, kept, copy)
             }
             response.status == NOT_FOUND_STATUS -> {
                 store.answers.forget(account, key)
                 state.locked { state.freshness.forgot(account, key) }
                 state.reached()
-                response
+                ReadAnswer(response, sent.acknowledged)
             }
             else -> {
                 state.reached()
-                response
+                ReadAnswer(response, sent.acknowledged)
             }
         }
+    }
+
+    /**
+     * [kept], else [copy], else [response]. A copy may predate every acknowledged write, so it is shown with all of
+     * them; they apply to an answer that already holds them without changing it.
+     */
+    private suspend fun fallback(
+        response: ApiResponse,
+        kept: KeptAnswer?,
+        copy: suspend () -> ApiResponse?,
+    ): ReadAnswer {
+        if (kept != null) return ReadAnswer(kept.toResponse(), kept.acknowledged)
+        return ReadAnswer(copy() ?: response, 0)
     }
 
     /**
@@ -383,7 +417,7 @@ private class KeptReads(
     ) {
         scope.launch {
             try {
-                val sent = sending()
+                val sent = sending(account)
                 val response = transmit(request)
                 settle(account, key, response, kept, sent)
                 val changed = when (response) {
@@ -421,7 +455,7 @@ private class KeptReads(
     ) {
         scope.launch {
             try {
-                val sent = sending()
+                val sent = sending(account)
                 settle(account, key, transmit(request), null, sent)
             } finally {
                 withContext(NonCancellable) { state.locked { state.connectivity.probeEnded() } }
@@ -448,8 +482,17 @@ private class KeptReads(
     private class Served(val probe: Boolean, val readAgain: Boolean = false)
 }
 
-/** What was known when a request went out: the change signals it followed and how often the answers were cleared. */
-private class Sent(val signal: FreshnessStamp, val clears: Long)
+/**
+ * What was known when a request went out: the change signals it followed, how often the answers were cleared and how
+ * many queued writes the server had acknowledged.
+ */
+private class Sent(val signal: FreshnessStamp, val clears: Long, val acknowledged: Long)
+
+/**
+ * An answer of a read of the offline set, and how many queued writes the server had acknowledged when its request went
+ * out: the acknowledged writes after those are shown in it.
+ */
+internal class ReadAnswer(val response: ApiResponse, val acknowledged: Long)
 
 /** How long the answers read again behind those given at once are gathered before the windows are told. */
 private val TELL_WINDOWS_AFTER: Duration = 150.milliseconds
@@ -478,9 +521,22 @@ internal class LayerState(timeSource: TimeSource) {
 
     suspend fun <T> locked(block: () -> T): T = lock.withLock { block() }
 
-    /** A write of the queue changed what every window shows: the kept answers turn stale and the windows are told. */
+    /**
+     * A write the device kept reached the server or was refused, changing what every window shows: the kept answers
+     * turn stale, a read waits for the server so it shows that, and the windows are told.
+     */
     suspend fun changed() {
         locked { freshness.wrote() }
+        mutableChanges.tryEmit(Unit)
+    }
+
+    /**
+     * A queued write was acknowledged or refused: the kept answers turn stale but are still answered at once, as they
+     * show the acknowledged write ([QueuedViews]) and no longer the refused one, and their requests go out behind them;
+     * the windows are told.
+     */
+    suspend fun settled() {
+        locked { freshness.changed() }
         mutableChanges.tryEmit(Unit)
     }
 
@@ -514,58 +570,118 @@ internal class LayerState(timeSource: TimeSource) {
         }
     }
 
-    /** A socket connected: the kept answers turn stale; an offline state ends and the windows are told. */
+    /**
+     * A socket connected: an offline state ends, the kept answers turn stale and the windows are told. Online, the
+     * caller made stale what the server changed meanwhile.
+     */
     suspend fun connected() {
         val wasOffline = locked {
-            freshness.changed()
-            connectivity.offline.also { connectivity.offline = false }
+            connectivity.offline.also { wasOffline ->
+                if (wasOffline) freshness.changed()
+                connectivity.offline = false
+            }
         }
         if (wasOffline) mutableChanges.tryEmit(Unit)
     }
 }
 
-/** How many change signals, and of them how many writes, a process had seen when a request went out. */
-internal data class FreshnessStamp(val changes: Long, val writes: Long)
+/**
+ * Makes stale what [change] may affect of the answers kept in [answers]. The fresh answers are listed under the lock
+ * that starts the change, so an answer whose request went out before it is not taken as fresh when it arrives
+ * ([Freshness.namedChange]); which of them it affects is decided outside it, as that may read their bodies from the
+ * disk.
+ */
+private suspend fun LayerState.stale(change: KeptChange, answers: KeptAnswers) {
+    when (change) {
+        KeptChange.Everything -> locked { freshness.changed() }
+        is KeptChange.Naming -> {
+            val fresh = locked { freshness.namedChange() }
+            val affected = fresh.filter { (account, key) -> change.affects(key) { answers.answer(account, key)?.body } }
+            locked { affected.forEach { (account, key) -> freshness.staled(account, key) } }
+        }
+    }
+}
+
+/**
+ * How many change signals, and of them how many writes, a process had seen when a request went out, and how many
+ * changes that named what they changed.
+ */
+internal data class FreshnessStamp(val changes: Long, val writes: Long, val named: Long = 0)
+
+/** An answer this process kept: whose and of what, the change signals its request went out after, and when. */
+private class KeptAt(val account: String, val key: String, val sentAt: FreshnessStamp, val at: TimeMark) {
+    /** Whether no change signal other than [signal]'s named changes followed it and it is recent enough. */
+    fun followedNoChange(signal: FreshnessStamp): Boolean =
+        sentAt.changes == signal.changes && sentAt.writes == signal.writes && at.elapsedNow() < KEPT_ANSWER_FRESH_FOR
+}
 
 /**
  * When each answer of this process was kept: the change signals its request went out after and the time it arrived.
  * An answer is fresh while no change signal followed and [KEPT_ANSWER_FRESH_FOR] has not passed. A change signal is
  * either a change on the server ([changed]: a frame, a connect, reaching the server again) or a write that went to the
- * server ([wrote]), which is a change too.
+ * server ([wrote]), which is a change too. A change on the server that names what it changed makes stale only the
+ * answers it affects ([namedChange], [staled]).
  */
 internal class Freshness(private val timeSource: TimeSource) {
     var signal = FreshnessStamp(changes = 0, writes = 0)
         private set
-    private val kept = HashMap<String, Pair<FreshnessStamp, TimeMark>>()
+    private val kept = HashMap<String, KeptAt>()
     private val unkept = HashSet<String>()
+
+    /** The answers a change that named what it changed made stale; any other change makes every answer stale. */
+    private val staledByName = HashSet<String>()
 
     fun changed() {
         signal = signal.copy(changes = signal.changes + 1)
+        staledByName.clear()
     }
 
     fun wrote() {
-        signal = FreshnessStamp(changes = signal.changes + 1, writes = signal.writes + 1)
+        signal = signal.copy(changes = signal.changes + 1, writes = signal.writes + 1)
+        staledByName.clear()
+    }
+
+    /**
+     * Starts a change on the server that names what it changed, and answers the fresh answers, by account and key,
+     * that it may make stale ([staled]). An answer whose request went out before it and arrives after it is never fresh
+     * ([kept]), as it may predate the change.
+     */
+    fun namedChange(): List<Pair<String, String>> {
+        signal = signal.copy(named = signal.named + 1)
+        return kept
+            .filter { (freshnessKey, entry) -> freshnessKey !in staledByName && entry.followedNoChange(signal) }
+            .values.map { it.account to it.key }
+    }
+
+    /** The answer of [key] turned stale through a change that named it ([namedChange]). */
+    fun staled(account: String, key: String) {
+        val freshnessKey = freshnessKey(account, key)
+        if (freshnessKey in kept) staledByName.add(freshnessKey)
     }
 
     fun kept(account: String, key: String, sentAt: FreshnessStamp) {
-        unkept.remove(freshnessKey(account, key))
-        kept[freshnessKey(account, key)] = sentAt to timeSource.markNow()
+        val freshnessKey = freshnessKey(account, key)
+        unkept.remove(freshnessKey)
+        kept[freshnessKey] = KeptAt(account, key, sentAt, timeSource.markNow())
+        if (sentAt.named == signal.named) staledByName.remove(freshnessKey) else staledByName.add(freshnessKey)
     }
 
     /** The answer of [key] arrived but could not be kept: the answer kept before it is never served online again. */
     fun unkept(account: String, key: String) {
         kept.remove(freshnessKey(account, key))
+        staledByName.remove(freshnessKey(account, key))
         unkept.add(freshnessKey(account, key))
     }
 
     fun forgot(account: String, key: String) {
         kept.remove(freshnessKey(account, key))
+        staledByName.remove(freshnessKey(account, key))
         unkept.remove(freshnessKey(account, key))
     }
 
     fun isFresh(account: String, key: String): Boolean {
-        val (sentAt, keptAt) = kept[freshnessKey(account, key)] ?: return false
-        return sentAt == signal && keptAt.elapsedNow() < KEPT_ANSWER_FRESH_FOR
+        val freshnessKey = freshnessKey(account, key)
+        return freshnessKey !in staledByName && kept[freshnessKey]?.followedNoChange(signal) == true
     }
 
     /**
@@ -577,7 +693,7 @@ internal class Freshness(private val timeSource: TimeSource) {
      */
     fun servesAtOnce(account: String, key: String): Boolean {
         val freshnessKey = freshnessKey(account, key)
-        val sentAt = kept[freshnessKey]?.first
+        val sentAt = kept[freshnessKey]?.sentAt
         return when {
             freshnessKey in unkept -> false
             sentAt == null -> signal.writes == 0L
@@ -588,6 +704,7 @@ internal class Freshness(private val timeSource: TimeSource) {
     fun clear() {
         kept.clear()
         unkept.clear()
+        staledByName.clear()
     }
 }
 

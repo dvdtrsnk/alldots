@@ -25,6 +25,13 @@ enum AppIdentifiers {
     static let syncFailed = "sync.status.failed"
     /// The button that dismisses the refused changes.
     static let syncDismiss = "sync.status.dismiss"
+    /// The line's button that opens the refused changes, the sheet that lists them, its close button, and the buttons
+    /// of each change that send it once more and that discard it.
+    static let syncShowRefused = "sync.status.showRefused"
+    static let syncRefused = "sync.refused"
+    static let syncRefusedDone = "sync.refused.done"
+    static let syncRetry = "sync.refused.retry"
+    static let syncDiscard = "sync.refused.discard"
     /// The screen that covers a window while a wake mission rings; Apple-only until Android has sleep alarms.
     static let wakeGuard = "wake.guard"
     /// The button that opens the tap challenge.

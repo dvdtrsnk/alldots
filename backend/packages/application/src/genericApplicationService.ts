@@ -718,7 +718,7 @@ export function createGenericApplicationService(
 
     /** The block is authored as `ai_agent` for an agent actor, `user` for a person. */
     async createSubpage(actor, input) {
-      return docStore.createSubpage(input, toActor(actor).type, readerOf(actor));
+      return docStore.createSubpage(input, toActor(actor).type, readerOf(actor), actor.userId);
     },
 
     /** Authored like `createSubpage`; the copy's title suffix follows the locale of the user the actor is or acts for (English when not found). */
@@ -730,6 +730,7 @@ export function createGenericApplicationService(
           locale: (await chokePoint.findUserLocale(actor.userId)) ?? "en",
         },
         readerOf(actor),
+        { key: input.idempotencyKey, userId: actor.userId },
       );
     },
 

@@ -1,4 +1,4 @@
-// Stores the first response of a card action per Idempotency-Key.
+// Stores the first response of a write per Idempotency-Key, so a repeat replays it instead of writing again.
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { canonicalizeJson, type TenantScope } from "@alldots/shared";

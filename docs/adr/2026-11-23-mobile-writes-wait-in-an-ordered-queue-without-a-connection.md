@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-23
 area: [mobile]
 supersedes: []
-superseded-by: null
+superseded-by: 2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides
 ---
 
 # Mobile writes wait in an ordered queue without a connection

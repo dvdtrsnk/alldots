@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.ChangeKind
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +11,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +39,9 @@ private const val NOT_FOUND_STATUS = 404
 private const val CONFLICT_STATUS = 409
 private const val NO_CONTENT_STATUS = 204
 private const val IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
+
+/** The segment of a queued write's path that names the item it is made to (`/api/items/:id`, `/api/tasks/:id/…`). */
+private const val PATH_ITEM_SEGMENT = 3
 
 /**
  * Sends what the device keeps with the session signed in now: [session] is that session and [account] names it, both
@@ -71,12 +77,14 @@ internal fun nextReplayDelayMillis(attempt: Int, random: () -> Double): Long {
 }
 
 /**
- * The writes of the offline set made without a connection
- * (docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md). With nothing queued and the
- * process not offline, a write is sent directly, and it waits in the account's queue ([KeptQueue]) only when it gets
- * no answer, a `5xx` or a `429`. While the process is offline a write is queued at once; while other writes wait, it
- * is queued behind them and its caller waits up to [QUEUED_WRITE_WAIT] for its own answer. A write that waits answers
- * what [QueuedAnswers] makes up. [replayer] sends the queue.
+ * The writes of the offline set
+ * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md).
+ * A write of a route the device shows from the queue ([QueuedRoute.shownAtOnce]) is queued in the account's queue
+ * ([KeptQueue]) and answered at once, with or without a connection. A write of any other queued route is sent directly
+ * while nothing is queued and the process is not offline, and waits in the queue only when it gets no answer, a `5xx`
+ * or a `429`; while the process is offline it is queued at once, and while other writes wait it is queued behind them
+ * and its caller waits up to [QUEUED_WRITE_WAIT] for its own answer. A write that waits answers what [QueuedAnswers]
+ * makes up. [replayer] sends the queue.
  */
 internal class OfflineWrites(
     private val store: OfflineStore,
@@ -103,7 +111,7 @@ internal class OfflineWrites(
         }
 
     /** The sender of the window attached last, which sends what the device keeps; `null` before any attached. */
-    fun sender(): QueueSender? = replayer.current()
+    val sender: QueueSender? get() = replayer.current()
 
     /** The window's [sender] sends what is queued from now on; whatever waits is replayed. */
     fun attach(sender: QueueSender) {
@@ -128,13 +136,27 @@ internal class OfflineWrites(
     ): ApiResponse {
         val account = accountKey(session)
         val made = if (route.createsId) newId() else null
-        val prepared = request.withIdempotencyKey(route, made)
+        val key = made ?: if (route.keyed) newId() else null
+        val prepared = key?.let { request.withIdempotencyKey(route, it) } ?: request
         val queued = store.queue.state(account)
         val offline = state.locked { state.connectivity.offline }
         return when {
             queued == null -> transmit(prepared)
+            route.shownAtOnce -> enqueue(account, route, prepared, made, wait = false)
             queued.writes.isNotEmpty() || offline -> enqueue(account, route, prepared, made, wait = !offline)
             else -> sendDirectly(account, route, prepared, made, transmit)
+        }
+    }
+
+    /**
+     * Returns once no write of the signed-in account waits, the process is offline, or [QUEUED_WRITE_WAIT] passed, so
+     * a read the device does not keep goes out after the writes made before it and shows them when it can.
+     */
+    suspend fun drained() {
+        withTimeoutOrNull(QUEUED_WRITE_WAIT) {
+            combine(mutableStatus, state.connectivity.offlineChanges) { queue, offline ->
+                queue.waiting == 0 || offline
+            }.first { it }
         }
     }
 
@@ -143,10 +165,22 @@ internal class OfflineWrites(
         scope.launch { replayer.run() }
     }
 
-    /** Forgets the failures recorded for the account signed in. */
-    suspend fun forgetFailures() {
+    /** Forgets the failure [id] recorded for the account signed in, or with  every one of them. */
+    suspend fun forgetFailures(id: String? = null) {
         val account = replayer.account() ?: return
-        store.queue.forgetFailures(account)?.let { mutableStatus.value = it.status() }
+        store.queue.forgetFailures(account, id)?.let { mutableStatus.value = it.status() }
+    }
+
+    /**
+     * Queues the write of the failure [id] of the account signed in once more and replays the queue; what it changes
+     * is shown again at once when its route is shown from the queue.
+     */
+    suspend fun retry(id: String) {
+        val account = replayer.account() ?: return
+        val next = store.queue.retry(account, id, clock.now()) ?: return
+        mutableStatus.value = next.status()
+        state.settled()
+        replaySoon()
     }
 
     /** The store forgot every queue: nothing waits and nothing failed any more. */
@@ -194,22 +228,31 @@ internal class OfflineWrites(
         return when {
             appended == null -> ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
             answered != null -> answered
-            else -> madeUp(account, route, request, made, write.queuedAt)
+            else -> store.madeUp(account, route, request, write, appended)
         }
     }
+}
 
-    private suspend fun madeUp(
-        account: String,
-        route: QueuedRoute,
-        request: ApiRequest,
-        made: String?,
-        queuedAt: String,
-    ): ApiResponse {
-        val kept = QueuedAnswers.lookups(route, request).mapNotNull { id ->
-            store.answers.newestObject(account, id)?.let { id to it }
-        }.toMap()
-        return QueuedAnswers.answer(route, request, made, queuedAt, kept)
-    }
+/**
+ * What the device answers [request], a write of [route] queued as [write] in [queue], from what it keeps for [account]:
+ * an answer that starts from a kept read ([QueuedAnswers.readOf]) also carries the writes to the same path that the
+ * read does not show yet.
+ */
+private suspend fun OfflineStore.madeUp(
+    account: String,
+    route: QueuedRoute,
+    request: ApiRequest,
+    write: QueuedWrite,
+    queue: QueueState,
+): ApiResponse {
+    val kept = QueuedAnswers.lookups(route, request).mapNotNull { id ->
+        answers.newestObject(account, id)?.let { id to it }
+    }.toMap()
+    val read = QueuedAnswers.readOf(route)?.let { answers.answer(account, it.key()) }
+    val unshown = queue.settled.filter { it.seq > (read?.acknowledged ?: 0) }.map { it.write } + queue.writes
+    val earlier = unshown.filter { it.id != write.id && it.method == write.method && it.path == write.path }
+        .map { it.toRequest() }
+    return QueuedAnswers.answer(route, request, write.newId, write.queuedAt, kept, parseJsonObject(read?.body), earlier)
 }
 
 /** The write being replayed, the account whose queue holds it and the sender that sends it. */
@@ -312,7 +355,7 @@ internal class QueueReplayer(
                 val serverId = write.newId?.let { createdId(request, outcome.answer.body) }
                 store.queue.complete(replaying.account, write, serverId)?.let(publish)
                 waiters.complete(write.id, outcome.answer)
-                state.changed()
+                state.settledOrChanged(write)
                 true
             }
             is ReplayOutcome.Stays -> keepOrStop(replaying, outcome, response)
@@ -361,12 +404,35 @@ internal class QueueReplayer(
     /** Drops the write with a failure of [kind]; its caller, if it still waits, gets [response]. Always goes on. */
     private suspend fun drop(replaying: Replaying, kind: FailureKind, response: ApiResponse?): Boolean {
         val write = replaying.write
-        val route = QueuedRoute.of(HttpMethod.parse(write.method), write.path)?.template ?: write.method
-        store.queue.drop(replaying.account, write, QueuedWriteFailure(route, kind, clock.now()))?.let(publish)
+        val queued = QueuedRoute.of(HttpMethod.parse(write.method), write.path)
+        val title = queued?.let { route ->
+            val request = write.toRequest()
+            val named = segment(request.path, PATH_ITEM_SEGMENT)
+            val kept = named?.let { id -> store.answers.newestObject(replaying.account, id)?.let { mapOf(id to it) } }
+            QueuedAnswers.title(route, request, kept.orEmpty())
+        }
+        val failure = QueuedWriteFailure(
+            route = queued?.template ?: write.method,
+            kind = kind,
+            at = clock.now(),
+            write = write,
+            title = title,
+            change = queued?.change ?: ChangeKind.OTHER,
+        )
+        store.queue.drop(replaying.account, write, failure)?.let(publish)
         waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
-        state.changed()
+        state.settledOrChanged(write)
         return true
     }
+}
+
+/**
+ * Tells what [write] reaching the server or being refused changed: the answers kept show a write of a route
+ * [QueuedRoute.shownAtOnce] from the queue, so they are still answered at once ([LayerState.settled]); for any other
+ * route a read waits for the server to show it ([LayerState.changed]).
+ */
+private suspend fun LayerState.settledOrChanged(write: QueuedWrite) {
+    if (QueuedRoute.of(HttpMethod.parse(write.method), write.path)?.shownAtOnce == true) settled() else changed()
 }
 
 /**
@@ -457,9 +523,12 @@ private fun ApiResponse.isStaleVersion(): Boolean = this is ApiResponse.Failure 
 private fun ApiResponse.waitsInQueue(): Boolean =
     this is ApiResponse.Failure && (status == null || kind == FailureKind.UNAVAILABLE)
 
-/** A create without an `Idempotency-Key` gets [made] as its key, so a repeat after a lost answer creates nothing. */
-private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, made: String?): ApiRequest {
+/**
+ * A create or a [QueuedRoute.keyed] write without an `Idempotency-Key` gets [key] as its key, so a repeat after a lost
+ * answer does nothing more.
+ */
+private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, key: String): ApiRequest {
     val keyed = extraHeaders.any { (name, _) -> name.equals(IDEMPOTENCY_KEY_HEADER, ignoreCase = true) }
-    if (route != QueuedRoute.CREATE_ITEM || made == null || keyed) return this
-    return copy(extraHeaders = extraHeaders + (IDEMPOTENCY_KEY_HEADER to made))
+    if (!(route == QueuedRoute.CREATE_ITEM || route.keyed) || keyed) return this
+    return copy(extraHeaders = extraHeaders + (IDEMPOTENCY_KEY_HEADER to key))
 }

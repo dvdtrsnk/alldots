@@ -382,7 +382,20 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   on macOS; `SleepAlarmLedger` (the user defaults) remembers which alarm is which ring.
   `AppNotifications` runs it when a scene shows its tabs or becomes active
   (`SleepAlarmUpkeep`) and on the silent push `kind: sleepResync`, and removes the alarms
-  on sign-out. A plan that cannot be read keeps the alarms the device holds.
+  on sign-out. A plan that cannot be read keeps the alarms the device holds. The wake
+  settings (the code switch and the codes), the Sleep Focus switch and the Shortcuts
+  triggers are properties of the server's sleep settings, written through the shared
+  ViewModels; the device's `WakeStorage` and `SleepModeOff` are copies that the sync and
+  `AppNotifications` replace from the plan they read
+  (`docs/adr/2026-12-15-mobile-the-server-holds-the-wake-settings-codes-and-shortcut-triggers.md`).
+- Appearance and layout preferences: the light, dark or system appearance, the height of an hour of the day view and of a
+  week of the month view, and the side and height of the Semp bubble are held per person on the server
+  (`/api/app-preferences`). The screens keep reading and writing their `@AppStorage` keys (`AppPreferenceKeys`); the
+  device's copy is `DefaultsAppPreferencesStorage`, and `AppPreferencesSync` (`shared/presentation`, on `DevicePushSDK`)
+  writes the fields changed on this device and takes the server's value for the rest
+  (`AppPreferencesRules`, `shared/domain`). `AppNotifications` runs it with every reconcile and a short while after a
+  change of one of the keys, and forgets the copy on sign-out
+  (`docs/adr/2026-12-15-mobile-appearance-and-layout-preferences-follow-the-person-through-the-server.md`).
 - Task alarms: a task whose reminder is set to Alarm on its details (`alarm` and
   `notifications` on) rings a system alarm at its reminder's moment instead of a
   notification. `PlanTaskAlarms` (`shared/domain`) picks the 20 soonest from the
@@ -776,11 +789,22 @@ it holds the steps. Following the Settings feature, a new feature touches:
 
 The shared layer keeps the answers of the offline set, the pages and the write queue, and the mail thread lists.
 `OfflineLayer`, `OfflineStore` and `KeptQueue` (`shared/data`) answer the reads of `OfflineRoutes` from the device and
-read them again behind, queue the writes made without a connection in order, and keep the text of note pages; a frame
-of the sync socket ends the offline state
+read them again behind, answer the writes they show from the queue at once (with or without a connection) and send
+them in order behind, list the writes the server refused for the person to send again or discard, and keep the text of
+note pages; a read outside the offline set waits until the queue is sent, and a frame of the sync socket ends the
+offline state
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
-`docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md`,
-`docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md`).
+`docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
+
+A change on the server makes stale only the kept answers it can affect
+(`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)
+is what a frame names (`SyncFrame.keptChange`): the database and item of an `item` frame, the item of a page, a mail
+thread, or nothing for a notification or a summary; a read of one item or one database turns stale when its request
+or its kept body names one of them, and every other read of the offline set with every such change. A `relation`
+frame, an app module switch and a frame the client does not read make everything stale. On each connect `SyncSocket`
+reads `GET /api/sync/changes` since the cursor of the last connect of the account and hands what changed to
+`OfflineLayer.connected`; the first connect, a `reset` and a failed read make everything stale. The connect still
+raises every topic.
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
 `HomeSDK(cacheDirectory:)` names (Apple: the caches directory for the Keychain session store, none for the in-memory
@@ -856,7 +880,7 @@ _Mobile_ section).
   ignored, and `WritingItems` is the one registry that ignores a move of a project whose earlier write is still
   running, whichever of the two moves it is. Offline the two writes queue in that order and replay in it; a clearing
   the server refuses only at replay drops that write and does not stop the tag write
-  (`docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md`).
+  (`docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 - The device sends the database's `collectionFilter` with every query, which is what leaves system projects out of that
   list; the server applies it only to counts with `collection: true`, and the catalog's read of the tree sends none,
   so a system project is in that tree marked `system`. The Move-under picker is `ProjectTree.moveTargetsOf`,

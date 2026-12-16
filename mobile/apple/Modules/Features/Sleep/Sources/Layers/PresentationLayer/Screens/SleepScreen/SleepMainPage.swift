@@ -11,7 +11,6 @@ struct SleepMainPage: View {
     let send: (SleepAction) -> Void
     let openWakeSettings: () -> Void
     @Binding var triggerEditing: SleepTriggerEditing?
-    @ObservedObject var triggerDraft: SleepTriggerDraft
 
     // MARK: - Body
     var body: some View {
@@ -20,7 +19,7 @@ struct SleepMainPage: View {
             SleepScheduleSections(state: state, send: send)
             preparationSection
             alarmSection
-            SleepTriggersSection(draft: triggerDraft, editing: $triggerEditing)
+            SleepTriggersSection(state: state, send: send, editing: $triggerEditing)
         }
         .formStyle(.grouped)
         .clearsFloatingControls()
@@ -128,8 +127,5 @@ private extension SleepMainPage {
 
 // MARK: - Preview
 #Preview("Overview") {
-    SleepMainPage(
-        state: .previewReady, send: { _ in }, openWakeSettings: {}, triggerEditing: .constant(nil),
-        triggerDraft: SleepTriggerDraft()
-    )
+    SleepMainPage(state: .previewReady, send: { _ in }, openWakeSettings: {}, triggerEditing: .constant(nil))
 }

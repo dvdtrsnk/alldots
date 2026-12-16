@@ -56,6 +56,7 @@ final class NotificationNavigationTests: XCTestCase {
             service: shared,
             alarms: shared,
             taskAlarms: shared,
+            preferences: shared,
             center: SystemNotificationCenter(),
             environment: .sandbox,
             deviceServices: shared.deviceServices

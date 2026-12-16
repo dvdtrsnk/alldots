@@ -1,8 +1,10 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.SleepNight
 import cz.alldots.app.domain.SleepNightChange
 import cz.alldots.app.domain.SleepSettingsChange
+import cz.alldots.app.domain.SleepTriggerRules
 import cz.alldots.app.domain.applyTo
 import cz.alldots.app.domain.differencesFrom
 
@@ -12,8 +14,19 @@ internal fun SleepSession.setSwitch(target: SleepSwitch, on: Boolean) {
         SleepSwitch.MUTE_SEMP -> SleepSettingsChange(muteSemp = on)
         SleepSwitch.ALARM_SNOOZE -> SleepSettingsChange(alarmSnooze = on)
         SleepSwitch.PREP_REMINDER -> SleepSettingsChange(prepReminder = on)
+        SleepSwitch.TURNS_OFF_SLEEP_FOCUS -> SleepSettingsChange(turnsOffSleepFocus = on)
     }
     changeSettings(change)
+}
+
+/** Shows [triggers] at once, unless a write runs or the settings cannot hold them; they are written by [commitSettings]. */
+internal fun SleepSession.setShortcutTriggers(triggers: List<SleepTriggerItem>) {
+    val domain = triggers.map { it.toDomain() }
+    if (SleepTriggerRules.isValid(domain)) {
+        changeSettings(SleepSettingsChange(shortcutTriggers = domain))
+    } else {
+        fail(FailureKind.REJECTED)
+    }
 }
 
 /** Goes back to the overview and writes the picked value. */

@@ -1,11 +1,11 @@
 import Foundation
 @preconcurrency internal import SharedSDK
 
-/// The Kotlin `DeviceNotifications`, `SleepAlarmSync` and `TaskAlarmSync` of the process as a
-/// `DeviceNotificationService`, a `SleepAlarmService` and a `TaskAlarmService`. Their calls go out with the session the
-/// windows sign in to and read through the offline data the windows keep (`OfflineDirectory`), so reminders are planned
-/// without a connection too; it shares the stored push subscription with their screen model factories, whose sign-out
-/// revokes it.
+/// The Kotlin `DeviceNotifications`, `SleepAlarmSync`, `TaskAlarmSync` and `AppPreferencesSync` of the process as a
+/// `DeviceNotificationService`, a `SleepAlarmService`, a `TaskAlarmService` and an `AppPreferencesService`. Their
+/// calls go out with the session the windows sign in to and read through the offline data the windows keep
+/// (`OfflineDirectory`), so reminders are planned without a connection too; it shares the stored push subscription with
+/// their screen model factories, whose sign-out revokes it.
 @MainActor
 public final class SharedDeviceNotifications {
 
@@ -13,13 +13,15 @@ public final class SharedDeviceNotifications {
     let notifications: SharedSDK.DeviceNotifications
     let sleepAlarms: SharedSDK.SleepAlarmSync
     let taskAlarms: SharedSDK.TaskAlarmSync
+    let appPreferences: SharedSDK.AppPreferencesSync
+    let preferenceChanges: AppPreferenceChanges
     /// The wake missions and the sleep alarm sync, which the process's owner hands to every scene's model factory.
     public let deviceServices: DeviceServices
     private let platform: SharedSDK.AppPlatform
 
     // MARK: - Init
     /// `sessionStore` must be the store of the windows' `SharedScreenModelFactory`.
-    public init(sessionStore: SharedScreenModelFactory.SessionStore = .keychain) {
+    public convenience init(sessionStore: SharedScreenModelFactory.SessionStore = .keychain) {
         let sdk = switch sessionStore {
         case .keychain:
             SharedSDK.DevicePushSDK(
@@ -28,23 +30,42 @@ public final class SharedDeviceNotifications {
                 alarms: DeviceAlarmScheduler(),
                 sleepAlarmLedger: DefaultsSleepAlarmLedger(),
                 wakeStorage: DefaultsWakeStorage(),
+                appPreferencesStorage: DefaultsAppPreferencesStorage(),
                 dataDirectory: OfflineDirectory.path()
             )
         case .memory:
-            SharedSDK.DevicePushSDK(
-                sessionStorage: SharedSDK.InMemorySessionStorage(),
-                subscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
-                alarms: SharedSDK.UnavailableDeviceAlarms(),
-                sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
-                wakeStorage: SharedSDK.InMemoryWakeStorage(),
-                dataDirectory: nil
-            )
+            SharedDeviceNotifications.memorySDK(wakeStorage: SharedSDK.InMemoryWakeStorage())
         }
+        self.init(sdk: sdk, changes: AppPreferenceChanges())
+    }
+
+    /// Process services over memory only, whose wake settings start as one that asks for a scanned code among `codes`.
+    convenience init(memoryWakeCodes codes: [String]) {
+        let storage = SharedSDK.InMemoryWakeStorage()
+        storage.saveSettings(settings: SharedSDK.WakeSettings(requiresCode: true, codes: codes))
+        self.init(sdk: Self.memorySDK(wakeStorage: storage), changes: AppPreferenceChanges())
+    }
+
+    private init(sdk: SharedSDK.DevicePushSDK, changes: AppPreferenceChanges) {
         notifications = sdk.notifications
         sleepAlarms = sdk.sleepAlarms
         taskAlarms = sdk.taskAlarms
+        appPreferences = sdk.appPreferences
+        preferenceChanges = changes
         deviceServices = DeviceServices(wake: sdk.wake, sleepAlarms: sdk.sleepAlarms, debugAlarms: sdk.debugAlarms)
         platform = DeviceIdentity.current().platform
+    }
+
+    private static func memorySDK(wakeStorage: SharedSDK.WakeStorage) -> SharedSDK.DevicePushSDK {
+        SharedSDK.DevicePushSDK(
+            sessionStorage: SharedSDK.InMemorySessionStorage(),
+            subscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
+            alarms: SharedSDK.UnavailableDeviceAlarms(),
+            sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
+            wakeStorage: wakeStorage,
+            appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
+            dataDirectory: nil
+        )
     }
 }
 
@@ -65,9 +86,9 @@ extension SharedDeviceNotifications: DeviceNotificationService {
         return read.compactMap(Self.reminder)
     }
 
-    public func sleepMoments(from date: Date) async -> [SleepMoment]? {
-        guard let read = try? await notifications.sleepMoments(from: Self.instant(date)) else { return nil }
-        return read.compactMap(Self.sleepMoment)
+    public func sleepSchedule(from date: Date) async -> SleepSchedule? {
+        guard let read = try? await notifications.sleepSchedule(from: Self.instant(date)) else { return nil }
+        return Self.sleepSchedule(read)
     }
 
     public func dataChanges() -> AsyncStream<Void> {
@@ -132,10 +153,37 @@ extension SharedDeviceNotifications: TaskAlarmService {
     }
 }
 
+// MARK: - Protocol conformance
+extension SharedDeviceNotifications: AppPreferencesService {
+
+    public func syncAppPreferences() async -> AppPreferencesSyncResult? {
+        do {
+            return Self.preferencesResult(try await appPreferences.sync())
+        } catch {
+            return nil
+        }
+    }
+
+    public func forgetAppPreferences() async {
+        _ = try? await appPreferences.signedOut()
+    }
+
+    public func appPreferenceChanges() -> AsyncStream<Void> {
+        preferenceChanges.stream()
+    }
+}
+
 // MARK: - Mapping
 // Pure functions between the Kotlin and the Swift values, internal so that CoreKitTests check every branch with
 // Kotlin values they build.
 extension SharedDeviceNotifications {
+
+    static func preferencesResult(_ result: SharedSDK.AppPreferencesSyncResult) -> AppPreferencesSyncResult {
+        switch result {
+        case .synced: .synced
+        case .failed: .failed
+        }
+    }
 
     /// The token's bytes in lower-case hex, as APNs addresses a device.
     static func hex(_ token: Data) -> String {
@@ -205,9 +253,23 @@ extension SharedDeviceNotifications {
     }
 
     /// A night whose instants cannot be read is left out.
+    static func sleepSchedule(_ schedule: SharedSDK.DeviceSleepSchedule) -> SleepSchedule {
+        SleepSchedule(
+            moments: schedule.moments.compactMap(sleepMoment),
+            triggers: schedule.triggers.map(SleepShortcutTrigger.init),
+            turnsOffSleepFocus: schedule.turnsOffSleepFocus
+        )
+    }
+
     static func sleepMoment(_ moment: SharedSDK.DeviceSleepMoment) -> SleepMoment? {
         guard let bedAt = date(moment.bedAt), let wakeAt = date(moment.wakeAt) else { return nil }
-        return SleepMoment(night: moment.night, bedAt: bedAt, wakeAt: wakeAt, alarm: moment.alarm)
+        return SleepMoment(
+            night: moment.night,
+            bedAt: bedAt,
+            wakeAt: wakeAt,
+            alarm: moment.alarm,
+            skippedTriggerIds: Set(moment.skippedTriggerIds)
+        )
     }
 
     static func kind(_ kind: SharedSDK.DeviceReminderKind) -> DeviceReminderKind {

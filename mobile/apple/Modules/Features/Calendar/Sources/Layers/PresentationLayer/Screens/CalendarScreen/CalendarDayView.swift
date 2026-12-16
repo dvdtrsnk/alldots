@@ -58,7 +58,7 @@ struct CalendarDayView: View {
     /// Counts the moments a held item has rested at a side edge, each of which turns a day.
     @State var edgeMoments = 0
     /// The height of an hour the person pinched the timeline to, kept for the next time.
-    @AppStorage("calendarHourHeight")
+    @AppStorage(AppPreferenceKeys.calendarHourHeight)
     var hourHeight = Double(CalendarGeometry.standardHourHeight)
     /// Counts the day changes that tick: a turn of the day pager, a tap on a day, or a day selected elsewhere.
     @State var dayTicks = 0

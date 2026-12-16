@@ -18,7 +18,7 @@ class SyncFrameTest {
         val keyedRelation = relation.replace("\"propertyKey\":null", "\"propertyKey\":\"attendees\"")
         val notification = """{"type":"notification","notification":{"id":"n1","userId":"u1",""" +
             """"kind":"calendar_invitation","title":"Invite"}}"""
-        assertEquals(SyncFrame.DatabaseChanged(DB), parseSyncFrame(item))
+        assertEquals(SyncFrame.DatabaseChanged(DB, ITEM), parseSyncFrame(item))
         assertEquals(SyncFrame.DatabaseChanged(DB), parseSyncFrame(relation))
         assertEquals(SyncFrame.DatabaseChanged(DB), parseSyncFrame(keyedRelation))
         assertEquals(SyncFrame.Notified("calendar_invitation"), parseSyncFrame(notification))
