@@ -108,7 +108,6 @@ private extension TaskEditorCard {
             }
             .padding(.vertical, 2)
         }
-        .scrollClipDisabled()
         .padding(.leading, Self.inset)
     }
 

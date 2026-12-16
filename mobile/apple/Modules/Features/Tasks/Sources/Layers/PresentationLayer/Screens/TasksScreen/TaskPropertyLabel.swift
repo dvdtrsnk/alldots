@@ -11,13 +11,15 @@ struct TaskPropertyLabel: View {
     let tint: Color?
 
     // MARK: - Body
+    private static let maxWidth: CGFloat = 180
+
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: symbol)
-            if let title { Text(title).lineLimit(1) }
+            if let title { Text(title).lineLimit(1).truncationMode(.tail) }
         }
         .foregroundStyle(tint ?? Color.primary)
-        .frame(minWidth: 24, minHeight: 24)
+        .frame(minWidth: 24, maxWidth: Self.maxWidth, minHeight: 24)
     }
 }
 

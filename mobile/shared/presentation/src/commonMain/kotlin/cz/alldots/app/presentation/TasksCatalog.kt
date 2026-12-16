@@ -45,9 +45,10 @@ internal fun TasksState.shaped(
     val needle = foldForSearch(search)
     val matching = loaded.filter(filter::matches).filter { needle.isEmpty() || it.holds(needle) }
     val shown = if (hideDone) matching.filter { !it.isClosed || it.id in lingering } else matching
+    val ownColors = catalog.projects.associate { it.id to it.color }
     val groups = TaskSections.group(shown, day, tab)
         .filter { it.items.isNotEmpty() || it.kind == TaskSectionKind.TODAY }
-        .map { section -> TaskGroup(section.kind, section.items.map { it.toRow(day, projectId) }) }
+        .map { section -> TaskGroup(section.kind, section.items.map { it.toRow(day, projectId, ownColors) }) }
     fun count(narrowed: TaskFilter): Int = loaded.count(narrowed::matches)
     return copy(
         groups = groups,
@@ -77,7 +78,11 @@ private fun TasksState.chosenOutsideCatalog(catalog: TasksCatalog, loaded: List<
 /** Done or skipped: a task that is no longer open. */
 private val WorkItem.isClosed: Boolean get() = status == TaskStatus.DONE || status == TaskStatus.WONT_DO
 
-private fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?): TaskRow {
+/**
+ * A task's row. The project's colour is the project's own, as the filter options and the catalog give it, so one
+ * project looks the same on every row; a project outside the catalog keeps the colour the task came with.
+ */
+private fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?, ownColors: Map<String, String?>): TaskRow {
     val moved = effectiveDate
     val day = moved ?: schedule.date
     val planned = schedule.date
@@ -97,7 +102,7 @@ private fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?): TaskRow 
         movedFrom = planned.takeIf { movedForward },
         projectId = project?.id,
         projectTitle = project?.title,
-        projectColor = project?.color,
+        projectColor = project?.let { if (it.id in ownColors) ownColors[it.id] else it.color },
         repeat = repeat,
         repeatRule = repeatRule,
         overdue = !done && !skipped && dayDate != null && dayDate < today,

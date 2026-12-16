@@ -36,6 +36,18 @@ class TasksViewModelTest : MainDispatcherTest() {
         fake.onTasks = { RepositoryResult.Content(items.toList()) }
     }
 
+    @Test fun `a row shows the colour the catalog gives its project, not the one the task was loaded with`() =
+        runTest(dispatcher) {
+            content(aTask("a", project = WORK_PROJECT.copy(color = "#0A84FF")), aTask("b", project = WORK_PROJECT))
+            val vm = tasks()
+            runCurrent()
+
+            assertEquals(
+                listOf("#007AFF", "#007AFF"),
+                vm.rows(TaskSectionKind.TODAY).map { it.projectColor },
+            )
+        }
+
     @Test fun `loads the tasks of the tab and groups them by day`() = runTest(dispatcher) {
         content(
             aTask("late", "2026-10-13", effective = WORK_TODAY, project = WORK_PROJECT),
