@@ -11,17 +11,17 @@ final class SyncStatusMappingTests: XCTestCase {
 
     func testTheStateMapsTheOfflineStateAndTheCounts() {
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: true, waiting: 3, failed: 2)),
+            Model.state(SharedSDK.SyncStatusState(offline: true, waiting: 3, failed: 2, refused: [])),
             SyncStatusState(offline: true, waiting: 3, failed: 2)
         )
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 0)),
+            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 0, refused: [])),
             SyncStatusState(offline: false, waiting: 0, failed: 0)
         )
     }
 
     func testTheRefusedChangesMapWithEveryKind() {
-        let kinds: [(SharedSDK.RefusedChangeKind, RefusedChangeKind)] = [
+        let kinds: [(SharedSDK.RefusedChangeKind, CoreKit.RefusedChangeKind)] = [
             (.created, .created), (.changed, .changed), (.deleted, .deleted), (.other, .other)
         ]
         for (kotlin, swift) in kinds {
