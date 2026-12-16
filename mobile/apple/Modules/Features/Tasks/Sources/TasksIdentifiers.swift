@@ -30,6 +30,17 @@ enum TasksIdentifiers {
     static let addArea = "tasks.addArea"
     /// Followed by the task's id: the label with the name of the project a task is in.
     static let projectLabelPrefix = "tasks.project."
+    /// Followed by the task's id: the label with the tasks a subtask is below.
+    static let parentTrailPrefix = "tasks.parentTrail."
+    /// Followed by the task's id: the actions of a swiped row and of its menu.
+    static let deletePrefix = "tasks.swipe.delete."
+    static let flagPrefix = "tasks.swipe.flag."
+    static let openDetailsPrefix = "tasks.swipe.details."
+    static let indentPrefix = "tasks.swipe.indent."
+    static let outdentPrefix = "tasks.swipe.outdent."
+    /// The capsule that offers the task deleted last back, and its button.
+    static let deletedBanner = "tasks.deleted"
+    static let undoButton = "tasks.undo"
 
     static let editor = "tasks.editor"
     static let editorTitle = "tasks.editor.title"

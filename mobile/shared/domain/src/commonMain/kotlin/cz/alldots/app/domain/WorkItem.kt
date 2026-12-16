@@ -44,6 +44,8 @@ data class WorkItem(
     val repeatRule: RepeatRule? = null,
     val place: String = "",
     val project: ProjectRef? = null,
+    /** The task this task is a subtask of, `null` for a task at the top. */
+    val parent: EntityRef? = null,
     val people: List<EntityRef> = emptyList(),
     val files: List<EntityRef> = emptyList(),
     val hostEvents: List<EntityRef> = emptyList(),
@@ -127,6 +129,9 @@ sealed interface ItemChange {
 
     /** `null` is no project. */
     data class Project(val projectId: String?) : ItemChange
+
+    /** Makes a task a subtask of the task [parentId]; `null` puts it at the top. */
+    data class Parent(val parentId: String?) : ItemChange
     data class AddPerson(val personId: String) : ItemChange
     data class RemovePerson(val personId: String) : ItemChange
     data class RemoveFile(val fileId: String) : ItemChange

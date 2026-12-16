@@ -46,9 +46,21 @@ internal fun TasksState.shaped(
     val matching = loaded.filter(filter::matches).filter { needle.isEmpty() || it.holds(needle) }
     val shown = if (hideDone) matching.filter { !it.isClosed || it.id in lingering } else matching
     val ownColors = catalog.projects.associate { it.id to it.color }
+    val byId = loaded.associateBy { it.id }
+    val parentIds = loaded.mapNotNullTo(mutableSetOf()) { it.parent?.id }
     val groups = TaskSections.group(shown, day, tab)
         .filter { it.items.isNotEmpty() || it.kind == TaskSectionKind.TODAY }
-        .map { section -> TaskGroup(section.kind, section.items.map { it.toRow(day, projectId, ownColors) }) }
+        .map { section ->
+            val rows = section.items.nestedForDisplay().map { (task, depth) ->
+                task.toRow(day, projectId, ownColors).copy(
+                    depth = depth,
+                    parentTrail = if (depth == 0) trailOf(task, byId) else emptyList(),
+                    hasSubtasks = task.id in parentIds,
+                    canOutdent = task.parent != null,
+                )
+            }
+            TaskGroup(section.kind, rows.map { it.copy(canIndent = rows.indentTarget(it.id) != null) })
+        }
     fun count(narrowed: TaskFilter): Int = loaded.count(narrowed::matches)
     return copy(
         groups = groups,

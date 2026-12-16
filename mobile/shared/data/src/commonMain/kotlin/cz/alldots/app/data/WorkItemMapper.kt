@@ -70,6 +70,7 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         repeatRule = rule,
         place = properties.text(WorkKeys.PLACE).orEmpty(),
         project = relations[WorkKeys.PROJECT].visible().firstOrNull()?.toProject(),
+        parent = relations[WorkKeys.PARENT].visible().firstOrNull()?.toEntity(),
         people = people,
         files = relations[WorkKeys.FILES].visible().map { it.toEntity() },
         hostEvents = relations[WorkKeys.HOST_EVENTS].visible().map { it.toEntity() },

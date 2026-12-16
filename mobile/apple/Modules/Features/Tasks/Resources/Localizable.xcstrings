@@ -3664,6 +3664,70 @@
         }
       }
     },
+    "tasks.delete.repeating" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smažou se všechny výskyty tohoto opakovaného úkolu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every occurrence of this repeating task will be deleted."
+          }
+        }
+      }
+    },
+    "tasks.delete.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smazat „%@“?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete “%@”?"
+          }
+        }
+      }
+    },
+    "tasks.delete.withSubtasks" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smažou se i jeho podúkoly."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its subtasks will be deleted too."
+          }
+        }
+      }
+    },
+    "tasks.deleted" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smazáno: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleted “%@”"
+          }
+        }
+      }
+    },
     "tasks.editor.date" : {
       "localizations" : {
         "cs" : {
@@ -4160,6 +4224,22 @@
         }
       }
     },
+    "tasks.row.delete" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smazat"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete"
+          }
+        }
+      }
+    },
     "tasks.row.details" : {
       "localizations" : {
         "cs" : {
@@ -4172,6 +4252,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Details of task: %@"
+          }
+        }
+      }
+    },
+    "tasks.row.flag" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Označit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flag"
           }
         }
       }
@@ -4224,6 +4320,22 @@
         }
       }
     },
+    "tasks.row.indent" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odsadit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indent"
+          }
+        }
+      }
+    },
     "tasks.row.markDone" : {
       "localizations" : {
         "cs" : {
@@ -4256,6 +4368,38 @@
         }
       }
     },
+    "tasks.row.openDetails" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrobnosti"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details"
+          }
+        }
+      }
+    },
+    "tasks.row.outdent" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit odsazení"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outdent"
+          }
+        }
+      }
+    },
     "tasks.row.skip" : {
       "localizations" : {
         "cs" : {
@@ -4272,6 +4416,22 @@
         }
       }
     },
+    "tasks.row.subtaskOf" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podúkol úkolu %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subtask of %@"
+          }
+        }
+      }
+    },
     "tasks.row.title" : {
       "localizations" : {
         "cs" : {
@@ -4284,6 +4444,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Task title"
+          }
+        }
+      }
+    },
+    "tasks.row.unflag" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit označení"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unflag"
           }
         }
       }
@@ -4492,6 +4668,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tasks"
+          }
+        }
+      }
+    },
+    "tasks.undo" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vrátit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo"
           }
         }
       }

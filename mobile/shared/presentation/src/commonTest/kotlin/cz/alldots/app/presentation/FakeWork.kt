@@ -78,6 +78,8 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     val created = mutableListOf<NewTask>()
     val updates = mutableListOf<Pair<WorkItem, ItemChange>>()
     val deleted = mutableListOf<String>()
+    val restored = mutableListOf<String>()
+    var onRestore: suspend (String) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     /** The items whose later occurrences were asked to go with them. */
     val deletedFollowing = mutableListOf<WorkItem>()
     var onDeleteFollowing: suspend (WorkItem) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
@@ -157,6 +159,11 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> {
             deleted += id
             return onDelete(kind, id)
+        }
+
+        override suspend fun restore(id: String): RepositoryResult<Unit> {
+            restored += id
+            return onRestore(id)
         }
 
         override suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> {

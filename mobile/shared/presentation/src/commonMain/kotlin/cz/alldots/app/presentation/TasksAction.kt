@@ -31,6 +31,18 @@ sealed interface TasksAction {
     data class SetNotes(val taskId: String, val notes: String) : TasksAction
     data class FlagTask(val taskId: String, val flagged: Boolean) : TasksAction
 
+    /** Moves the task, with every task below it, to the trash; it is offered back for a moment ([UndoDelete]). */
+    data class DeleteTask(val taskId: String) : TasksAction
+
+    /** Brings back the task deleted last while it is offered. */
+    data object UndoDelete : TasksAction
+
+    /** Makes the task a subtask of the task shown above it on its level, when it [TaskRow.canIndent]. */
+    data class IndentTask(val taskId: String) : TasksAction
+
+    /** Moves a subtask one level up: it becomes a subtask of its parent's parent, or a task at the top. */
+    data class OutdentTask(val taskId: String) : TasksAction
+
     /** A new day and times for a task (`null` is none); an end that does not come after the start is dropped. */
     data class Reschedule(
         val taskId: String,

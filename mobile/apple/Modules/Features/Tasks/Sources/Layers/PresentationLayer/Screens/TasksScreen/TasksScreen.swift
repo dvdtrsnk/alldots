@@ -121,6 +121,8 @@ extension TasksScreen {
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
             .toolbar { toolbar }
+            .safeAreaInset(edge: .bottom) { undoBar }
+            .animation(.default, value: viewModel.state.deleted)
             .onChange(of: cardMoves) { _, _ in scrollToCard(proxy) }
         }
     }
@@ -156,6 +158,10 @@ extension TasksScreen {
                 skip: { checked(.skip(taskId: row.id)) },
                 beginEdit: { beginEditing(row) }
             )
+            .taskRowActions(row) { action in
+                commit()
+                viewModel.send(action)
+            }
         }
     }
 
@@ -273,6 +279,13 @@ extension TasksScreen {
             .buttonStyle(.glassProminent)
             .accessibilityLabel(Text("tasks.editor.done", bundle: .module))
             .accessibilityIdentifier(TasksIdentifiers.doneButton)
+    }
+
+    /// The task deleted last, offered back for a moment.
+    @ViewBuilder var undoBar: some View {
+        if let deleted = viewModel.state.deleted {
+            TasksUndoBar(title: deleted.title) { viewModel.send(.undoDelete) }
+        }
     }
 
     var okLabel: some View {

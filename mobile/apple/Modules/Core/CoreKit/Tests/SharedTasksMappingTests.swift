@@ -44,6 +44,9 @@ final class SharedTasksMappingTests: XCTestCase {
         let plain = Tasks.state(tasksState(.content))
         XCTAssertFalse(plain.filterActive)
         XCTAssertNil(plain.notice)
+        XCTAssertNil(plain.deleted)
+        let deleted = Tasks.state(tasksState(.content, deleted: SharedSDK.DeletedTask(id: "t1", title: "Nákup")))
+        XCTAssertEqual(deleted.deleted, CoreKit.DeletedTask(id: "t1", title: "Nákup"))
     }
 
     @MainActor
@@ -87,26 +90,7 @@ final class SharedTasksMappingTests: XCTestCase {
         let state = Tasks.state(tasksState(.content, groups: groups))
         XCTAssertEqual(state.groups.map(\.kind), kinds.map(\.1))
 
-        let row = SharedSDK.TaskRow(
-            id: "t1",
-            title: "Odeslat fakturu",
-            notes: "Dvě věty.",
-            done: true,
-            flagged: true,
-            date: "2026-10-16",
-            timeFrom: "14:00",
-            timeTo: "15:30",
-            movedFrom: "2026-10-13",
-            projectId: "p-acc",
-            projectTitle: "Účetnictví",
-            projectColor: nil,
-            repeat: .daily,
-            repeatRule: nil,
-            overdue: true,
-            missed: true,
-            skipped: true,
-            fromSubproject: false
-        )
+        let row = fullKotlinRow()
         let mapped = Tasks.state(
             tasksState(.content, groups: [SharedSDK.TaskGroup(kind: .today, rows: [row])])
         ).groups[0].rows[0]
@@ -127,7 +111,12 @@ final class SharedTasksMappingTests: XCTestCase {
                 repeats: .daily,
                 overdue: true,
                 missed: true,
-                skipped: true
+                skipped: true,
+                depth: 2,
+                parentTrail: ["Finance", "Faktury"],
+                hasSubtasks: true,
+                canIndent: true,
+                canOutdent: true
             )
         )
     }
@@ -153,7 +142,12 @@ final class SharedTasksMappingTests: XCTestCase {
                 overdue: false,
                 missed: false,
                 skipped: false,
-                fromSubproject: fromSubproject
+                fromSubproject: fromSubproject,
+                depth: 0,
+                parentTrail: [],
+                hasSubtasks: false,
+                canIndent: false,
+                canOutdent: false
             )
         }
         let map = { (fromSubproject: Bool) in
@@ -208,6 +202,35 @@ final class SharedTasksMappingTests: XCTestCase {
 // MARK: - Builders
 private extension SharedTasksMappingTests {
 
+    /// A Kotlin row with every field set.
+    func fullKotlinRow() -> SharedSDK.TaskRow {
+        SharedSDK.TaskRow(
+            id: "t1",
+            title: "Odeslat fakturu",
+            notes: "Dvě věty.",
+            done: true,
+            flagged: true,
+            date: "2026-10-16",
+            timeFrom: "14:00",
+            timeTo: "15:30",
+            movedFrom: "2026-10-13",
+            projectId: "p-acc",
+            projectTitle: "Účetnictví",
+            projectColor: nil,
+            repeat: .daily,
+            repeatRule: nil,
+            overdue: true,
+            missed: true,
+            skipped: true,
+            fromSubproject: false,
+            depth: 2,
+            parentTrail: ["Finance", "Faktury"],
+            hasSubtasks: true,
+            canIndent: true,
+            canOutdent: true
+        )
+    }
+
     func tasksState(
         _ phase: SharedSDK.TasksPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -224,7 +247,8 @@ private extension SharedTasksMappingTests {
         openCount: Int32 = 0,
         projectOptions: [SharedSDK.TaskFilterOption] = [],
         matchesNothing: Bool = false,
-        notice: SharedSDK.FailureKind? = nil
+        notice: SharedSDK.FailureKind? = nil,
+        deleted: SharedSDK.DeletedTask? = nil
     ) -> SharedSDK.TasksState {
         SharedSDK.TasksState(
             phase: phase,
@@ -243,7 +267,8 @@ private extension SharedTasksMappingTests {
             projectOptions: projectOptions,
             projectAllCount: 8,
             matchesNothing: matchesNothing,
-            notice: notice
+            notice: notice,
+            deleted: deleted
         )
     }
 }

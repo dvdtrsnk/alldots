@@ -38,7 +38,23 @@ data class TaskRow(
     val skipped: Boolean = false,
     /** The task belongs to a project below the one the list is filtered to, whose name [projectTitle] is. */
     val fromSubproject: Boolean = false,
+    /** How many levels below the top of its group the task is shown: under its parent when that is in the group. */
+    val depth: Int = 0,
+    /**
+     * The titles of the tasks the task is a subtask of, the top one first, when it is not shown under its parent;
+     * empty for a task at the top or one shown under its parent.
+     */
+    val parentTrail: List<String> = emptyList(),
+    /** Tasks are stored below this one: deleting it deletes them too. */
+    val hasSubtasks: Boolean = false,
+    /** The task can become a subtask of the task shown above it on its level. */
+    val canIndent: Boolean = false,
+    /** The task is a subtask and can move one level up. */
+    val canOutdent: Boolean = false,
 )
+
+/** A task just moved to the trash, which the person can still bring back. */
+data class DeletedTask(val id: String, val title: String)
 
 data class TaskGroup(val kind: TaskSectionKind, val rows: List<TaskRow>)
 
@@ -60,7 +76,8 @@ data class TaskFilterOption(
  * leaves, grouped by day, and [matchesNothing] says a filter or the [search] text hid every task. [switching] is a
  * tab whose tasks are still on their way, while the list shows the ones it had. [newTaskDate] is the day a task added
  * here starts on (`null` is no day). [saving] is a task being created or changed that the server has not answered
- * yet. [notice] is a failed write; the list shows what the server holds again.
+ * yet. [notice] is a failed write; the list shows what the server holds again. [deleted] is the task deleted last,
+ * offered back for a moment.
  */
 data class TasksState(
     val phase: TasksPhase = TasksPhase.LOADING,
@@ -80,6 +97,8 @@ data class TasksState(
     val projectAllCount: Int = 0,
     val matchesNothing: Boolean = false,
     val notice: FailureKind? = null,
+    /** The task deleted last, offered back for a moment; `null` when there is none. */
+    val deleted: DeletedTask? = null,
 ) {
     val filterActive: Boolean get() = projectId != null || flaggedOnly
 }

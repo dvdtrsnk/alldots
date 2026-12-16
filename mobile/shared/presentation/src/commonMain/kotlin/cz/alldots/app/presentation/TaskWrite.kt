@@ -1,7 +1,9 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.singleLineTitle
@@ -19,8 +21,29 @@ internal class TaskWrite(
     val optimistic: (WorkItem) -> WorkItem,
 )
 
-/** The write [this] asks for on the task it names among [loaded], or `null` when there is none or it changes nothing. */
-internal fun TasksAction.taskWrite(loaded: List<WorkItem>, projects: List<ProjectRef>): TaskWrite? = when (this) {
+/**
+ * The writes [this] asks for: those of the new places of a dragged task and the tasks of its day on [today], or the
+ * one [taskWrite] names.
+ */
+internal fun TasksAction.taskWrites(
+    loaded: List<WorkItem>,
+    projects: List<ProjectRef>,
+    groups: List<TaskGroup>,
+    today: IsoDate?,
+): List<TaskWrite> = when {
+    this is TasksAction.MoveTask -> today?.let { writes(loaded, it) }.orEmpty()
+    else -> listOfNotNull(taskWrite(loaded, projects, groups))
+}
+
+/**
+ * The write [this] asks for on the task it names among [loaded], or `null` when there is none or it changes nothing.
+ * An indent reads the task above in the shown [groups].
+ */
+internal fun TasksAction.taskWrite(
+    loaded: List<WorkItem>,
+    projects: List<ProjectRef>,
+    groups: List<TaskGroup>,
+): TaskWrite? = when (this) {
     is TasksAction.ToggleDone -> loaded.named(taskId)?.toggleDoneWrite()
     is TasksAction.SkipTask -> loaded.named(taskId)?.skipWrite()
     is TasksAction.Rename -> loaded.named(taskId)?.renameWrite(singleLineTitle(title))
@@ -28,14 +51,18 @@ internal fun TasksAction.taskWrite(loaded: List<WorkItem>, projects: List<Projec
     is TasksAction.FlagTask -> loaded.named(taskId)?.flagWrite(flagged)
     is TasksAction.Reschedule -> loaded.named(taskId)?.rescheduleWrite(date, timeFrom, timeTo)
     is TasksAction.MoveToProject -> loaded.named(taskId)?.projectWrite(projectId, projects)
-    is TasksAction.MoveTask,
+    is TasksAction.IndentTask -> groups.firstOrNull { group -> group.rows.any { it.id == taskId } }
+        ?.rows?.indentTarget(taskId)
+        ?.let { target -> loaded.named(taskId)?.parentWrite(EntityRef(target.id, target.title)) }
+    is TasksAction.OutdentTask -> loaded.named(taskId)?.outdentWrite(loaded)
+    is TasksAction.MoveTask, is TasksAction.DeleteTask, TasksAction.UndoDelete,
     is TasksAction.SelectTab, TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
     is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry, TasksAction.Refresh,
     is TasksAction.Search, is TasksAction.Add, is TasksAction.OpenDetails, TasksAction.DismissNotice,
     -> null
 }
 
-private fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.id == taskId }
+internal fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.id == taskId }
 
 private fun WorkItem.toggleDoneWrite(): TaskWrite {
     val done = status == TaskStatus.NOT_DONE || status == TaskStatus.MISSED

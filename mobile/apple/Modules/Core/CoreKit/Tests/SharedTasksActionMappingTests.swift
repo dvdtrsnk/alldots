@@ -56,6 +56,13 @@ final class SharedTasksActionMappingTests: XCTestCase {
         )
         XCTAssertEqual(flag.taskId, "t1")
         XCTAssertTrue(flag.flagged)
+        let delete = try XCTUnwrap(Tasks.action(.delete(taskId: "t1")) as? SharedSDK.TasksActionDeleteTask)
+        XCTAssertEqual(delete.taskId, "t1")
+        XCTAssertTrue(Tasks.action(.undoDelete) is SharedSDK.TasksActionUndoDelete)
+        let indent = try XCTUnwrap(Tasks.action(.indent(taskId: "t2")) as? SharedSDK.TasksActionIndentTask)
+        XCTAssertEqual(indent.taskId, "t2")
+        let outdent = try XCTUnwrap(Tasks.action(.outdent(taskId: "t3")) as? SharedSDK.TasksActionOutdentTask)
+        XCTAssertEqual(outdent.taskId, "t3")
         let reschedule = try XCTUnwrap(
             Tasks.action(
                 .reschedule(taskId: "t1", date: "2026-10-17", timeFrom: "14:00", timeTo: nil)

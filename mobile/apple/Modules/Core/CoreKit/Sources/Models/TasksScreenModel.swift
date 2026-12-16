@@ -69,6 +69,16 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let skipped: Bool
     /// The task belongs to a project below the one the list is filtered to, whose name `projectTitle` is.
     public let fromSubproject: Bool
+    /// How many levels below the top of its group the task is shown: under its parent when that is in the group.
+    public let depth: Int
+    /// The titles of the tasks the task is a subtask of, the top one first, when it is not shown under its parent.
+    public let parentTrail: [String]
+    /// Tasks are stored below this one: deleting it deletes them too.
+    public let hasSubtasks: Bool
+    /// The task can become a subtask of the task shown above it on its level.
+    public let canIndent: Bool
+    /// The task is a subtask and can move one level up.
+    public let canOutdent: Bool
 
     public init(
         id: String,
@@ -88,7 +98,12 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         overdue: Bool = false,
         missed: Bool = false,
         skipped: Bool = false,
-        fromSubproject: Bool = false
+        fromSubproject: Bool = false,
+        depth: Int = 0,
+        parentTrail: [String] = [],
+        hasSubtasks: Bool = false,
+        canIndent: Bool = false,
+        canOutdent: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -108,6 +123,23 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.missed = missed
         self.skipped = skipped
         self.fromSubproject = fromSubproject
+        self.depth = depth
+        self.parentTrail = parentTrail
+        self.hasSubtasks = hasSubtasks
+        self.canIndent = canIndent
+        self.canOutdent = canOutdent
+    }
+}
+
+/// A task just moved to the trash, which the person can still bring back.
+public struct DeletedTask: Equatable, Sendable {
+
+    public let id: String
+    public let title: String
+
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
     }
 }
 
@@ -180,6 +212,8 @@ public struct TasksState: Equatable, Sendable {
     public var matchesNothing: Bool
     /// A write that failed; the list shows what the server holds again.
     public var notice: FailureKind?
+    /// The task deleted last, offered back for a moment.
+    public var deleted: DeletedTask?
 
     public init(
         phase: TasksPhase = .loading,
@@ -198,7 +232,8 @@ public struct TasksState: Equatable, Sendable {
         projectOptions: [TaskFilterOption] = [],
         projectAllCount: Int = 0,
         matchesNothing: Bool = false,
-        notice: FailureKind? = nil
+        notice: FailureKind? = nil,
+        deleted: DeletedTask? = nil
     ) {
         self.phase = phase
         self.tab = tab
@@ -217,6 +252,7 @@ public struct TasksState: Equatable, Sendable {
         self.projectAllCount = projectAllCount
         self.matchesNothing = matchesNothing
         self.notice = notice
+        self.deleted = deleted
     }
 }
 
@@ -240,6 +276,14 @@ public enum TasksAction: Equatable, Sendable {
     case rename(taskId: String, title: String)
     case setNotes(taskId: String, notes: String)
     case flag(taskId: String, flagged: Bool)
+    /// Moves the task, with every task below it, to the trash; it is offered back for a moment (`undoDelete`).
+    case delete(taskId: String)
+    /// Brings back the task deleted last while it is offered.
+    case undoDelete
+    /// Makes the task a subtask of the task shown above it on its level.
+    case indent(taskId: String)
+    /// Moves a subtask one level up.
+    case outdent(taskId: String)
     /// A new day and times (`nil` is none); an end that does not come after the start is dropped.
     case reschedule(taskId: String, date: String?, timeFrom: String?, timeTo: String?)
     /// `nil` takes the task out of its project.

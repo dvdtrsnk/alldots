@@ -16,6 +16,7 @@ import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -151,6 +152,18 @@ internal class HttpItemRepository(
     override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> =
         stored(kind, id, version = "").then { (storedId, _) -> writes.delete(storedId) }
 
+    /** `POST /api/trash/restore` of the one item; an item the server did not restore is refused. */
+    override suspend fun restore(id: String): RepositoryResult<Unit> {
+        val body = buildJsonObject { put("itemIds", JsonArray(listOf(JsonPrimitive(id)))) }
+        val answer = items.send(HttpMethod.Post, "/api/trash/restore", body = body).decode<AccountRestoreDto>()
+        return answer.then { dto ->
+            when {
+                dto.results.any { it.id == id && it.status == "restored" } -> RepositoryResult.Content(Unit)
+                else -> RepositoryResult.Failure(FailureKind.REJECTED)
+            }
+        }
+    }
+
     /** `POST /api/events/series/:seriesId/end` from the occurrence's rule day on. */
     override suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> {
         val place = item.series
@@ -183,6 +196,7 @@ internal class HttpItemRepository(
         ItemChange.SkipOccurrence ->
             items.send(HttpMethod.Post, "/api/tasks/${item.id}/recurrence/skip").ignoreBody()
         is ItemChange.Project -> writes.setRelation(item.id, WorkKeys.PROJECT, change.projectId)
+        is ItemChange.Parent -> writes.setRelation(item.id, WorkKeys.PARENT, change.parentId)
         is ItemChange.AddPerson -> writes.addRelation(item.id, WorkKeys.PEOPLE, change.personId)
         is ItemChange.RemovePerson -> writes.removeRelation(item.id, WorkKeys.PEOPLE, change.personId)
         is ItemChange.RemoveFile -> writes.removeRelation(item.id, WorkKeys.FILES, change.fileId)
@@ -226,6 +240,7 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
         is ItemChange.SeriesEnd,
         ItemChange.SkipOccurrence,
         is ItemChange.Project,
+        is ItemChange.Parent,
         is ItemChange.AddPerson,
         is ItemChange.RemovePerson,
         is ItemChange.RemoveFile,

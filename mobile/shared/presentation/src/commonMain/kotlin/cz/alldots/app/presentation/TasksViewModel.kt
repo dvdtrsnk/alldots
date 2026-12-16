@@ -5,13 +5,10 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.IsoDate
-import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.TaskArrangement
-import cz.alldots.app.domain.TaskDrop
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -20,7 +17,6 @@ import cz.alldots.app.domain.singleLineTitle
 import cz.alldots.app.domain.then
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -78,8 +74,13 @@ class TasksViewModel internal constructor(
 
     private val written = WrittenTasks()
 
-    /** Tasks closed a moment ago that stay in the list while done tasks are hidden, each with the job that ends it. */
-    private val lingering = mutableMapOf<String, Job>()
+    /** Tasks closed a moment ago that stay in the list for [LINGER_MILLIS] while done tasks are hidden. */
+    private val lingering = Momentary<String>(viewModelScope, LINGER_MILLIS) { update { shaped(it) } }
+
+    /** The task deleted last, offered back for [UNDO_MILLIS]. */
+    private val deletedOffer = Momentary<DeletedTask>(viewModelScope, UNDO_MILLIS) { gone ->
+        update { if (it.deleted == gone) it.copy(deleted = null) else it }
+    }
 
     init {
         load(Load.SCREEN)
@@ -100,8 +101,9 @@ class TasksViewModel internal constructor(
             TasksAction.Refresh -> load(Load.QUIET)
             is TasksAction.ToggleDone, is TasksAction.SkipTask, is TasksAction.Rename, is TasksAction.SetNotes,
             is TasksAction.FlagTask, is TasksAction.Reschedule, is TasksAction.MoveToProject,
-            -> action.taskWrite(loaded, catalog.projects)?.let { write(it) }
-            is TasksAction.MoveTask -> move(action)
+            is TasksAction.IndentTask, is TasksAction.OutdentTask, is TasksAction.MoveTask,
+            -> action.taskWrites(loaded, catalog.projects, state.value.groups, IsoDate.parse(today())).forEach(::write)
+            is TasksAction.DeleteTask, TasksAction.UndoDelete -> trash(action)
             is TasksAction.Add -> add(action)
             is TasksAction.OpenDetails -> openDetails(action.taskId)
             TasksAction.DismissNotice -> update { it.copy(notice = null) }
@@ -170,16 +172,6 @@ class TasksViewModel internal constructor(
         }
     }
 
-    /** Keeps a task just closed in the list for [LINGER_MILLIS] when done tasks are hidden, so the tap shows. */
-    private fun linger(taskId: String) {
-        lingering.remove(taskId)?.cancel()
-        lingering[taskId] = viewModelScope.launch {
-            delay(LINGER_MILLIS)
-            lingering.remove(taskId)
-            update { shaped(it) }
-        }
-    }
-
     /** Opens the details once the writes asked for before are answered, so they show what the person just changed. */
     private fun openDetails(taskId: String) {
         viewModelScope.launch {
@@ -191,7 +183,7 @@ class TasksViewModel internal constructor(
 
     private fun write(edit: TaskWrite) {
         val task = edit.task
-        if (edit.lingers) linger(task.id)
+        if (edit.lingers) lingering.start(task.id)
         replace(edit.optimistic(task))
         pendingWrites += 1
         publishSaving()
@@ -233,21 +225,77 @@ class TasksViewModel internal constructor(
         }
     }
 
-    /** Writes the new place of a dragged task, and of the tasks of its day when they are numbered again. */
-    private fun move(action: TasksAction.MoveTask) {
-        val day = IsoDate.parse(today()) ?: return
-        val drop = TaskDrop(action.taskId, action.section, action.afterTaskId, action.beforeTaskId)
-        val placements = TaskArrangement.place(loaded, day, drop)
-        placements.forEach { placement ->
-            val schedule = placement.schedule
-            write(
-                TaskWrite(placement.task, ItemChange.Arrange(placement.order, schedule), reload = schedule != null) {
-                    when (schedule) {
-                        null -> it.copy(manualOrder = placement.order)
-                        else -> it.copy(manualOrder = placement.order, schedule = schedule, effectiveDate = null)
-                    }
+    /**
+     * Deletes the task [action] names, or restores the task deleted last while it is still offered back. A delete takes
+     * the task and the loaded tasks below it out of the list at once and moves the task to the trash, which takes the
+     * tasks below it along; the deleted task is then offered back for [UNDO_MILLIS], and a failed delete puts the tasks
+     * back with a notice.
+     */
+    private fun trash(action: TasksAction) {
+        if (action is TasksAction.DeleteTask) {
+            val removed = loaded.withDescendantsOf(action.taskId)
+            val task = removed.firstOrNull() ?: return
+            val removedIds = removed.mapTo(mutableSetOf()) { it.id }
+            loaded = loaded.filterNot { it.id in removedIds }
+            deletedOffer.clear()
+            update { shaped(it.copy(deleted = null)) }
+            serverWrite(
+                call = { dependencies.items.delete(task.kind, task.id) },
+                failed = { kind ->
+                    val back = removed.filter { gone -> loaded.none { it.id == gone.id } }
+                    loaded = loaded + back
+                    update { shaped(it.copy(notice = kind)) }
+                },
+                done = {
+                    val deleted = DeletedTask(task.id, task.title)
+                    update { it.copy(deleted = deleted) }
+                    deletedOffer.start(deleted)
                 },
             )
+        } else {
+            val deleted = state.value.deleted ?: return
+            deletedOffer.clear()
+            update { it.copy(deleted = null) }
+            serverWrite(
+                call = { dependencies.items.restore(deleted.id) },
+                failed = { kind -> update { it.copy(notice = kind) } },
+                done = {},
+            )
+        }
+    }
+
+    /**
+     * Sends [call] after the writes asked for before, shown as saving until it is answered; then [done] and a quiet
+     * load, or [failed] with what went wrong.
+     */
+    private fun serverWrite(
+        call: suspend () -> RepositoryResult<Unit>,
+        failed: (FailureKind) -> Unit,
+        done: () -> Unit,
+    ) {
+        pendingWrites += 1
+        publishSaving()
+        viewModelScope.launch {
+            val result = writes.withLock {
+                val answer = try {
+                    call()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                }
+                pendingWrites -= 1
+                publishSaving()
+                answer
+            }
+            ensureActive()
+            when (result) {
+                is RepositoryResult.Failure -> failed(result.kind)
+                is RepositoryResult.Content -> {
+                    done()
+                    load(Load.QUIET)
+                }
+            }
         }
     }
 
@@ -292,6 +340,9 @@ class TasksViewModel internal constructor(
 }
 
 private const val LINGER_MILLIS = 1_500L
+
+/** How long a deleted task is offered back. */
+private const val UNDO_MILLIS = 5_000L
 
 private fun TasksTab.scope(): TaskScope = when (this) {
     TasksTab.TODAY -> TaskScope.TODAY

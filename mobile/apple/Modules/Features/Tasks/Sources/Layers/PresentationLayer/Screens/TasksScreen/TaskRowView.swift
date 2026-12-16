@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// One task of a list as Reminders draws it: a thin circle that ticks it off, its title, its notes and a line with
-/// when it is, the project it is in and how it repeats. A tap on the text opens the task's card.
+/// when it is, the tasks it is a subtask of, the project it is in and how it repeats. A subtask shown under its parent
+/// is indented so that its circle stands under the parent's title. A tap on the text opens the task's card.
 struct TaskRowView: View {
 
     // MARK: - Dependencies
@@ -33,6 +34,7 @@ struct TaskRowView: View {
                 Image(systemName: "flag.fill").foregroundStyle(.orange).accessibilityLabel(flagLabel)
             }
         }
+        .padding(.leading, Self.indentWidth * CGFloat(row.depth))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.rowPrefix + row.id)
         .dropTarget(SempTarget(kind: .task, title: row.title, meta: dropMeta, itemId: row.id))
@@ -56,11 +58,13 @@ private extension TaskRowView {
         .accessibilityIdentifier(TasksIdentifiers.checkPrefix + row.id)
     }
 
-    /// When the task is, the project it is in and how it repeats; nothing for a task with none of them.
+    /// When the task is, the tasks it is a subtask of, the project it is in and how it repeats; nothing for a task
+    /// with none of them.
     @ViewBuilder var detailLine: some View {
-        if !whenText.isEmpty || !repeatText.isEmpty || row.projectTitle != nil {
+        if !whenText.isEmpty || !repeatText.isEmpty || row.projectTitle != nil || !row.parentTrail.isEmpty {
             HStack(spacing: 6) {
                 if !whenText.isEmpty { Text(whenText).font(.subheadline).foregroundStyle(metaStyle) }
+                if !row.parentTrail.isEmpty { parentTrail }
                 if let project = row.projectTitle {
                     ProjectLabel(name: project, color: row.projectColor)
                         .accessibilityLabel(Text(projectLabel(project)))
@@ -72,11 +76,42 @@ private extension TaskRowView {
     }
 }
 
+// MARK: - Parent trail
+private extension TaskRowView {
+
+    /// The tasks above a subtask that is not shown under its parent: `↳ Parent › Child`.
+    var parentTrail: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.turn.down.right")
+            Text(trailText).lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .font(.subheadline)
+        .foregroundStyle(Theme.Colors.secondaryText)
+        .accessibilityLabel(Text(subtaskLabel))
+        .accessibilityIdentifier(TasksIdentifiers.parentTrailPrefix + row.id)
+    }
+
+    var trailText: String { row.parentTrail.joined(separator: " › ") }
+
+    var subtaskLabel: String {
+        String(format: String(localized: "tasks.row.subtaskOf", bundle: .module), locale: .current, trailText)
+    }
+}
+
+// MARK: - Layout
+extension TaskRowView {
+
+    /// How far a subtask moves in per level: the width of the check mark and the space after it.
+    static let indentWidth: CGFloat = 28 + Theme.Spacing.small + 4
+}
+
 // MARK: - State
 private extension TaskRowView {
 
     var dropMeta: String? {
-        let text = [whenText, row.projectTitle ?? "", repeatText].filter { !$0.isEmpty }.joined(separator: " · ")
+        let parts = [whenText, row.parentTrail.joined(separator: " › "), row.projectTitle ?? "", repeatText]
+        let text = parts.filter { !$0.isEmpty }.joined(separator: " · ")
         return text.isEmpty ? nil : text
     }
 
