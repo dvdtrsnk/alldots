@@ -17,6 +17,7 @@ import {
   type Weekday,
 } from "./taskRecurrenceRule.js";
 import { firstStartOnOrAfter } from "./nextDueDate.js";
+import { isTaskInTree } from "./taskTree.js";
 import {
   createTaskRecurrence,
   deactivateTaskRecurrenceSeries,
@@ -199,6 +200,13 @@ export async function applyRecurrenceCommand(
       occurrenceDate,
       recurrence: { preset: request.preset, mode: request.mode, rule },
     };
+  }
+  // The caller holds the task's row lock, which an edge writer of the task tree waits for before it checks the task.
+  if (await isTaskInTree(client, task.id)) {
+    throw new ValidationError("A subtask or a task with subtasks cannot repeat", {
+      field: "recurrence",
+      code: "taskTreeNotRecurring",
+    });
   }
   const input = { itemId: task.id, mode: request.mode, rule, anchorDate: date, template: templateOf(properties) };
   const created =

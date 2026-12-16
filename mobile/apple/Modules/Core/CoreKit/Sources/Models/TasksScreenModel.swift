@@ -47,12 +47,16 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
 
     public let id: String
     public let title: String
+    /// The task's notes as written, empty for none.
+    public let notes: String
     public let done: Bool
     public let flagged: Bool
     public let date: String?
     public let timeFrom: String?
     public let timeTo: String?
     public let movedFrom: String?
+    /// The id of the project the task is in; `nil` without one.
+    public let projectId: String?
     public let projectTitle: String?
     /// The project's `#RRGGBB` colour, which its area gives it.
     public let projectColor: String?
@@ -65,16 +69,30 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let skipped: Bool
     /// The task belongs to a project below the one the list is filtered to, whose name `projectTitle` is.
     public let fromSubproject: Bool
+    /// How many levels below the top of its group the task is shown: under its parent when that is in the group.
+    public let depth: Int
+    /// The titles of the tasks the task is a subtask of, the top one first, when it is not shown under its parent.
+    public let parentTrail: [String]
+    /// Tasks are stored below this one: deleting it deletes them too.
+    public let hasSubtasks: Bool
+    /// The task can become a subtask of the task shown above it on its level.
+    public let canIndent: Bool
+    /// The tasks of its group it can be dropped onto to become their subtask.
+    public let nestTargets: [String]
+    /// The task is a subtask and can move one level up.
+    public let canOutdent: Bool
 
     public init(
         id: String,
         title: String,
+        notes: String = "",
         done: Bool = false,
         flagged: Bool = false,
         date: String? = nil,
         timeFrom: String? = nil,
         timeTo: String? = nil,
         movedFrom: String? = nil,
+        projectId: String? = nil,
         projectTitle: String? = nil,
         projectColor: String? = nil,
         repeats: TaskRepeat = .never,
@@ -82,16 +100,24 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         overdue: Bool = false,
         missed: Bool = false,
         skipped: Bool = false,
-        fromSubproject: Bool = false
+        fromSubproject: Bool = false,
+        depth: Int = 0,
+        parentTrail: [String] = [],
+        hasSubtasks: Bool = false,
+        canIndent: Bool = false,
+        nestTargets: [String] = [],
+        canOutdent: Bool = false
     ) {
         self.id = id
         self.title = title
+        self.notes = notes
         self.done = done
         self.flagged = flagged
         self.date = date
         self.timeFrom = timeFrom
         self.timeTo = timeTo
         self.movedFrom = movedFrom
+        self.projectId = projectId
         self.projectTitle = projectTitle
         self.projectColor = projectColor
         self.repeats = repeats
@@ -100,6 +126,24 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.missed = missed
         self.skipped = skipped
         self.fromSubproject = fromSubproject
+        self.depth = depth
+        self.parentTrail = parentTrail
+        self.hasSubtasks = hasSubtasks
+        self.canIndent = canIndent
+        self.nestTargets = nestTargets
+        self.canOutdent = canOutdent
+    }
+}
+
+/// A task just moved to the trash, which the person can still bring back.
+public struct DeletedTask: Equatable, Sendable {
+
+    public let id: String
+    public let title: String
+
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
     }
 }
 
@@ -146,7 +190,7 @@ public enum TasksPhase: Equatable, Sendable {
     case failure(FailureKind?)
 }
 
-/// The Tasks screen: the filter and the tab the person chose, and what they leave of the tasks.
+/// The Tasks screen: the filter, the search and the tab the person chose, and what they leave of the tasks.
 public struct TasksState: Equatable, Sendable {
 
     public var phase: TasksPhase
@@ -157,6 +201,14 @@ public struct TasksState: Equatable, Sendable {
     /// Whether the chosen project stands for its subprojects too (true) or only itself ("Only this project").
     public var includeSubprojects: Bool
     public var filterActive: Bool
+    /// The text the tasks are narrowed to, trimmed; empty for no search.
+    public var search: String
+    /// A tab whose tasks are still on their way while the list shows the ones it had.
+    public var switching: Bool
+    /// The day (`yyyy-MM-dd`) a task added here starts on; `nil` is no day.
+    public var newTaskDate: String?
+    /// A task is being created or changed and the server has not answered yet.
+    public var saving: Bool
     public var groups: [TaskGroup]
     public var openCount: Int
     public var projectOptions: [TaskFilterOption]
@@ -164,6 +216,8 @@ public struct TasksState: Equatable, Sendable {
     public var matchesNothing: Bool
     /// A write that failed; the list shows what the server holds again.
     public var notice: FailureKind?
+    /// The task deleted last, offered back for a moment.
+    public var deleted: DeletedTask?
 
     public init(
         phase: TasksPhase = .loading,
@@ -173,12 +227,17 @@ public struct TasksState: Equatable, Sendable {
         flaggedOnly: Bool = false,
         includeSubprojects: Bool = true,
         filterActive: Bool = false,
+        search: String = "",
+        switching: Bool = false,
+        newTaskDate: String? = nil,
+        saving: Bool = false,
         groups: [TaskGroup] = [],
         openCount: Int = 0,
         projectOptions: [TaskFilterOption] = [],
         projectAllCount: Int = 0,
         matchesNothing: Bool = false,
-        notice: FailureKind? = nil
+        notice: FailureKind? = nil,
+        deleted: DeletedTask? = nil
     ) {
         self.phase = phase
         self.tab = tab
@@ -187,12 +246,17 @@ public struct TasksState: Equatable, Sendable {
         self.flaggedOnly = flaggedOnly
         self.includeSubprojects = includeSubprojects
         self.filterActive = filterActive
+        self.search = search
+        self.switching = switching
+        self.newTaskDate = newTaskDate
+        self.saving = saving
         self.groups = groups
         self.openCount = openCount
         self.projectOptions = projectOptions
         self.projectAllCount = projectAllCount
         self.matchesNothing = matchesNothing
         self.notice = notice
+        self.deleted = deleted
     }
 }
 
@@ -206,14 +270,49 @@ public enum TasksAction: Equatable, Sendable {
     /// project is chosen.
     case setIncludeSubprojects(Bool)
     case clearFilters
+    /// The text of the search field; an empty text clears the search.
+    case search(String)
     case retry
     case refresh
     case toggleDone(taskId: String)
     /// The quick second tap on a task's check mark: the task will not be done.
     case skip(taskId: String)
     case rename(taskId: String, title: String)
-    /// A new task for today in the chosen project; a blank title adds nothing.
-    case add(title: String)
+    case setNotes(taskId: String, notes: String)
+    case flag(taskId: String, flagged: Bool)
+    /// Moves the task, with every task below it, to the trash; it is offered back for a moment (`undoDelete`).
+    case delete(taskId: String)
+    /// Brings back the task deleted last while it is offered.
+    case undoDelete
+    /// Makes the task a subtask of the task shown above it on its level.
+    case indent(taskId: String)
+    /// Moves a subtask one level up.
+    case outdent(taskId: String)
+    /// A new day and times (`nil` is none); an end that does not come after the start is dropped.
+    case reschedule(taskId: String, date: String?, timeFrom: String?, timeTo: String?)
+    /// `nil` takes the task out of its project.
+    case moveToProject(taskId: String, projectId: String?)
+    /// The task dragged to the group `section`, between the shown tasks `afterTaskId` and `beforeTaskId` (`nil` at
+    /// the group's start or end), or onto the shown task `ontoTaskId`, under which it goes; it takes the day of the
+    /// task above it.
+    case moveTask(
+        taskId: String,
+        section: TaskSectionKind,
+        afterTaskId: String?,
+        beforeTaskId: String?,
+        ontoTaskId: String?
+    )
+    /// A new task; a blank title adds nothing and a start time without a day is dropped. With `openDetails` the
+    /// details of the created task open once it is stored.
+    case add(
+        title: String,
+        notes: String,
+        date: String?,
+        timeFrom: String?,
+        projectId: String?,
+        flagged: Bool,
+        openDetails: Bool
+    )
     case openDetails(taskId: String)
     case dismissNotice
 }

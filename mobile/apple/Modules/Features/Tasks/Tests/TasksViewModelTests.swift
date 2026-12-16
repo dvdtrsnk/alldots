@@ -32,7 +32,14 @@ final class TasksViewModelTests: XCTestCase {
         let actions: [TasksAction] = [
             .selectTab(.all), .toggleHideDone, .setProject("p1"), .setProject(nil), .setFlaggedOnly(true),
             .setIncludeSubprojects(false), .setIncludeSubprojects(true), .clearFilters, .retry, .refresh,
-            .toggleDone(taskId: "t1"), .rename(taskId: "t1", title: "Nový"), .add(title: "Koupit"),
+            .search("umýt"), .toggleDone(taskId: "t1"), .skip(taskId: "t1"), .rename(taskId: "t1", title: "Nový"),
+            .setNotes(taskId: "t1", notes: "Poznámka"), .flag(taskId: "t1", flagged: true),
+            .reschedule(taskId: "t1", date: "2026-10-17", timeFrom: "09:00", timeTo: nil),
+            .moveToProject(taskId: "t1", projectId: "p1"),
+            .add(
+                title: "Koupit", notes: "", date: nil, timeFrom: nil, projectId: nil, flagged: false,
+                openDetails: false
+            ),
             .openDetails(taskId: "t1"), .dismissNotice
         ]
         actions.forEach(viewModel.send)
@@ -78,6 +85,36 @@ final class TasksViewModelTests: XCTestCase {
         viewModel = nil
         XCTAssertNil(weakModel)
         XCTAssertNil(viewModel)
+    }
+
+    @MainActor
+    func testALeftScreenKeepsItsModelUntilTheServerAnswered() async throws {
+        weak var weakModel: ScriptedTasksScreenModel?
+        var viewModel: TasksViewModel?
+        do {
+            let model = ScriptedTasksScreenModel(state: TasksState(saving: true))
+            weakModel = model
+            viewModel = TasksViewModel(model: model, router: RouterSpy())
+        }
+        viewModel?.finishSaving()
+        viewModel = nil
+        XCTAssertNotNil(weakModel)
+        weakModel?.publish(TasksState(saving: false))
+        try await eventually { weakModel == nil }
+    }
+
+    @MainActor
+    func testALeftScreenWithNothingToSaveReleasesItsModelAtOnce() {
+        weak var weakModel: ScriptedTasksScreenModel?
+        var viewModel: TasksViewModel?
+        do {
+            let model = ScriptedTasksScreenModel(state: TasksState(saving: false))
+            weakModel = model
+            viewModel = TasksViewModel(model: model, router: RouterSpy())
+        }
+        viewModel?.finishSaving()
+        viewModel = nil
+        XCTAssertNil(weakModel)
     }
 
     // MARK: - Helpers

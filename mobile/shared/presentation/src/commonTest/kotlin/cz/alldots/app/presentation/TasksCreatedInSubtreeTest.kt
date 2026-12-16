@@ -52,7 +52,7 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
     }
 
     private fun TestScope.add(list: TasksViewModel) {
-        list.onAction(TasksAction.Add(ADDED))
+        list.onAction(list.typed(ADDED))
         runCurrent()
     }
 

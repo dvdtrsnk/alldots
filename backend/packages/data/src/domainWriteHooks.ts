@@ -12,6 +12,15 @@ import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxT
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
 import { projectTreeEdgeDeleteHook, projectTreeEdgeWriteHook } from "./projects/projectTreeGuard.js";
+import { taskTreeEdgeDeleteHook, taskTreeEdgeWriteHook } from "./tasks/taskTreeGuard.js";
+import {
+  taskCascadeExpansion,
+  taskTreeCompletionHook,
+  taskTreeItemDeletePreLockHook,
+  taskTreeItemPurgePreLockHook,
+  taskTreeItemRestorePreLockHook,
+  taskTreeItemUpdatePreLockHook,
+} from "./tasks/taskTreeCascade.js";
 import {
   projectTreeEdgeChangedHook,
   projectTreeItemDeleteHook,
@@ -179,7 +188,6 @@ import { taskCompletedInEventHook } from "./tasks/taskCompletedInEventHook.js";
 import { eventHostedTasksDeleteHook, eventHostedTasksRestoreHook } from "./tasks/eventHostedTasksHooks.js";
 import {
   taskDeleteImpactReader,
-  taskSeriesCascadeExpansion,
   taskSeriesItemDeleteHook,
   taskSeriesItemDeletePreLockHook,
   taskSeriesItemPurgePreLockHook,
@@ -310,11 +318,16 @@ const itemUpdatePreLockHooks: readonly (readonly [string, ItemUpdatePreLockHook]
   [EVENTS_MODULE_ID, accountCalendarEventUpdatePreLockHook],
   // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
   [EVENTS_MODULE_ID, seriesOccurrenceUpdatePreLockHook],
+  // Lock order: the task tree lock before a completed task's row, as a move takes it before the rows of its edge, so
+  // the subtasks the completion cascade reads cannot move under it.
+  [TASKS_MODULE_ID, taskTreeItemUpdatePreLockHook],
 ];
 
 const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook])[] = [
   // Lock order: the default mark before the calendar's row.
   [CALENDARS_MODULE_ID, calendarItemDeletePreLockHook],
+  // The task tree before any task row, as an edge writer takes it before it locks the tasks of the edge.
+  [TASKS_MODULE_ID, taskTreeItemDeletePreLockHook],
   // The whole recurring task series, before the cascade locks the named task.
   [TASKS_MODULE_ID, taskSeriesItemDeletePreLockHook],
   // Lock order: an Event's account calendar before the Event's row, as a calendar trash takes them.
@@ -325,10 +338,12 @@ const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook]
 
 const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHook])[] = [
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
+  [TASKS_MODULE_ID, taskTreeItemRestorePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemRestorePreLockHook],
 ];
 
 const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[] = [
+  [TASKS_MODULE_ID, taskTreeItemPurgePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemPurgePreLockHook],
 ];
 
@@ -415,6 +430,8 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
   // A task set to `done` before the end of its last host event is completed in that event; back to `notDone` or
   // `wontDo` removes the edge. After the host-state hooks and the recurrence advance.
   taskCompletedInEventHook,
+  // A task set to `done` completes its open subtasks, each through its own write.
+  taskTreeCompletionHook,
   sleepResyncUpdateHook,
   // A moved Event queues an updated invitation.
   eventInvitationItemUpdateHook,
@@ -521,6 +538,7 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
   accountCalendarEventEdgeWriteHook,
   // A parent edge of the project hierarchy, from either side, for every writer.
   projectTreeEdgeWriteHook,
+  taskTreeEdgeWriteHook,
 ];
 
 const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
@@ -531,6 +549,7 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
   accountCalendarEventEdgeDeleteHook,
   // Clearing or replacing a parent edge of the project hierarchy takes the tree's locks before the edge row goes.
   projectTreeEdgeDeleteHook,
+  taskTreeEdgeDeleteHook,
 ];
 
 const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
@@ -606,7 +625,7 @@ registerItemDeleteApprovalGuard(MAILBOXES_MODULE_ID, mailboxDeleteApprovalGuard)
 registerItemDeleteApprovalGuard(EVENTS_MODULE_ID, accountCalendarEventDeleteApprovalGuard);
 // A recurring task's trash covers its whole series; the delete impact reader feeds the delete preview and the
 // `item.delete` approval projection.
-registerItemCascadeExpansion(TASKS_MODULE_ID, taskSeriesCascadeExpansion);
+registerItemCascadeExpansion(TASKS_MODULE_ID, taskCascadeExpansion);
 registerItemDeleteImpactReader(TASKS_MODULE_ID, taskDeleteImpactReader);
 registerAutomationBatchReader(readAutomationForItems);
 

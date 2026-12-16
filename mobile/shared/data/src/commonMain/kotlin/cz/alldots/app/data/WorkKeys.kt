@@ -18,6 +18,7 @@ internal object WorkKeys {
     const val TIME_FROM = "timeFrom"
     const val TIME_TO = "timeTo"
     const val FLAGGED = "flagged"
+    const val MANUAL_ORDER = "manualOrder"
     const val NOTIFICATIONS = "notifications"
     const val ALARM = "alarm"
     const val DESCRIPTION = "description"
@@ -30,14 +31,15 @@ internal object WorkKeys {
     const val RECURRENCE_END = "recurrenceEnd"
     const val COLOR = "color"
     const val PROJECT = "project"
+    const val PARENT = "parent"
     const val FILES = "files"
     const val HOST_EVENTS = "hostEvents"
     const val COMPANY = "company"
 
     fun databaseKey(kind: ItemKind): String = if (kind == ItemKind.TASK) TASKS else EVENTS
 
-    /** The relations a task list expands: the project. */
-    val listRelations: Map<String, List<String>> = mapOf(PROJECT to emptyList())
+    /** The relations a task list expands: the project and the parent task. */
+    val listRelations: Map<String, List<String>> = mapOf(PROJECT to emptyList(), PARENT to emptyList())
 
     /** The relations the Podrobnosti sheet expands. */
     fun detailRelations(kind: ItemKind): Map<String, List<String>> = when (kind) {

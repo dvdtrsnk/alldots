@@ -3,11 +3,13 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskSectionKind
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.TaskFilter
 import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.foldForSearch
 
 /** The projects the filter sheet offers, and every project as the tree that says what lies below each. */
 internal class TasksCatalog(val projects: List<ProjectRef> = emptyList(), val tree: ProjectTree? = null)
@@ -19,22 +21,47 @@ internal fun TasksState.after(action: TasksAction): TasksState = when (action) {
     is TasksAction.SetFlaggedOnly -> copy(flaggedOnly = action.flaggedOnly)
     is TasksAction.SetIncludeSubprojects -> copy(includeSubprojects = action.include)
     TasksAction.ClearFilters -> copy(projectId = null, flaggedOnly = false)
+    is TasksAction.Search -> copy(search = action.text.trim())
     else -> this
 }
 
+/** The day a task added on [this] tab starts on: today, except on the tab of every task, where it has no day. */
+internal fun TasksTab.newTaskDate(today: String): String? = if (this == TasksTab.ALL) null else today
+
 /**
- * [this] with the groups, counts and options that [loaded], its filter and its tab give on [today]. Nothing is shaped
- * before the tasks loaded, or when [today] is no day.
+ * [this] with the groups, counts and options that [loaded], its filter, its search and its tab give on [today]. A task
+ * closed a moment ago stays among the shown ones while it is in [lingering]. Nothing is shaped before the tasks loaded,
+ * or when [today] is no day.
  */
-internal fun TasksState.shaped(loaded: List<WorkItem>, catalog: TasksCatalog, today: String): TasksState {
+internal fun TasksState.shaped(
+    loaded: List<WorkItem>,
+    catalog: TasksCatalog,
+    today: String,
+    lingering: Set<String> = emptySet(),
+): TasksState {
     val day = IsoDate.parse(today)
     if (phase != TasksPhase.CONTENT || day == null) return this
     val filter = TaskFilter(projectId, flaggedOnly, catalog.tree.takeIf { includeSubprojects })
-    val matching = loaded.filter(filter::matches)
-    val shown = if (hideDone) matching.filter { !it.isClosed } else matching
+    val needle = foldForSearch(search)
+    val matching = loaded.filter(filter::matches).filter { needle.isEmpty() || it.holds(needle) }
+    val shown = if (hideDone) matching.filter { !it.isClosed || it.id in lingering } else matching
+    val ownColors = catalog.projects.associate { it.id to it.color }
+    val byId = loaded.associateBy { it.id }
+    val parentIds = loaded.mapNotNullTo(mutableSetOf()) { it.parent?.id }
     val groups = TaskSections.group(shown, day, tab)
         .filter { it.items.isNotEmpty() || it.kind == TaskSectionKind.TODAY }
-        .map { section -> TaskGroup(section.kind, section.items.map { it.toRow(day, projectId) }) }
+        .map { section ->
+            val rows = section.items.nestedForDisplay().map { (task, depth) ->
+                task.toRow(day, projectId, ownColors).copy(
+                    depth = depth,
+                    parentTrail = if (depth == 0) trailOf(task, byId) else emptyList(),
+                    hasSubtasks = task.id in parentIds,
+                    canOutdent = task.parent != null,
+                )
+            }
+            val nesting = rows.map { row -> row.copy(nestTargets = nestTargets(row.id, rows, loaded, byId)) }
+            TaskGroup(section.kind, nesting.map { it.copy(canIndent = nesting.indentTarget(it.id) != null) })
+        }
     fun count(narrowed: TaskFilter): Int = loaded.count(narrowed::matches)
     return copy(
         groups = groups,
@@ -44,9 +71,13 @@ internal fun TasksState.shaped(loaded: List<WorkItem>, catalog: TasksCatalog, to
             TaskFilterOption(project.id, project.title, project.color, count(narrowed), project.ancestors)
         },
         projectAllCount = count(filter.copy(projectId = null)),
-        matchesNothing = filter.isActive && matching.isEmpty(),
+        matchesNothing = (filter.isActive || needle.isNotEmpty()) && matching.isEmpty(),
+        newTaskDate = tab.newTaskDate(today),
     )
 }
+
+private fun WorkItem.holds(needle: String): Boolean =
+    listOf(title, description, project?.title.orEmpty()).any { foldForSearch(it).contains(needle) }
 
 /**
  * The chosen project when the catalog does not offer it (it is done or archived, or the catalog was read before it
@@ -60,7 +91,11 @@ private fun TasksState.chosenOutsideCatalog(catalog: TasksCatalog, loaded: List<
 /** Done or skipped: a task that is no longer open. */
 private val WorkItem.isClosed: Boolean get() = status == TaskStatus.DONE || status == TaskStatus.WONT_DO
 
-private fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?): TaskRow {
+/**
+ * A task's row. The project's colour is the project's own, as the filter options and the catalog give it, so one
+ * project looks the same on every row; a project outside the catalog keeps the colour the task came with.
+ */
+private fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?, ownColors: Map<String, String?>): TaskRow {
     val moved = effectiveDate
     val day = moved ?: schedule.date
     val planned = schedule.date
@@ -71,14 +106,16 @@ private fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?): TaskRow 
     return TaskRow(
         id = id,
         title = title,
+        notes = description.trim(),
         done = done,
         flagged = flagged,
         date = day,
         timeFrom = schedule.timeFrom,
         timeTo = schedule.timeTo,
         movedFrom = planned.takeIf { movedForward },
+        projectId = project?.id,
         projectTitle = project?.title,
-        projectColor = project?.color,
+        projectColor = project?.let { if (it.id in ownColors) ownColors[it.id] else it.color },
         repeat = repeat,
         repeatRule = repeatRule,
         overdue = !done && !skipped && dayDate != null && dayDate < today,

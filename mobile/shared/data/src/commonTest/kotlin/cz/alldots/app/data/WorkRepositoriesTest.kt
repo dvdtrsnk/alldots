@@ -55,6 +55,7 @@ private const val TASK_JSON = """{"id":"$TASK_ID","databaseId":"$TASKS_ID",
     "recurrence":{"preset":"daily","mode":"fixed"}},
     "relations":{
       "project":[{"id":"p1","title":"Ucetnictvi","color":"#8E8E93"}],
+      "parent":[{"id":"t0","title":"Rodic"}],
       "people":[{"id":"u1","title":"Karel Zlaty"},{"id":"u2","hidden":true}],
       "files":[{"id":"f1","title":"Faktura.pdf"}],
       "hostEvents":[{"id":"e1","title":"Zubar"}]},
@@ -118,8 +119,10 @@ class WorkRepositoriesTest {
         val text = filter.toString()
         assertTrue("\"hiddenUntil\"" in text && "completedInEvent" in text && "\"effectiveDate\"" in text)
         assertTrue("\"completedOn\"" in text && "\"today\"" in text)
-        val project = query.getValue("include").jsonObject.getValue("relations").jsonObject.getValue("project")
-        assertTrue(project.jsonArray.isEmpty())
+        val relations = query.getValue("include").jsonObject.getValue("relations").jsonObject
+        assertTrue(relations.getValue("project").jsonArray.isEmpty())
+        assertTrue(relations.getValue("parent").jsonArray.isEmpty())
+        assertEquals(EntityRef("t0", "Rodic"), tasks.single().parent)
     }
 
     @Test
@@ -237,6 +240,34 @@ class WorkRepositoriesTest {
     }
 
     @Test
+    fun createWritesTheNotesTheStartTimeAndTheFlagOfATaskWithADay() = runTest {
+        val data = work { standard(it) }
+
+        data.tasks.create(
+            NewTask("Nova", "2026-10-16", null, timeFrom = "15:00", flagged = true, description = "Dve vety."),
+        )
+
+        val properties = Json.parseToJsonElement(bodies.first { it.contains("\"properties\"") })
+            .jsonObject.getValue("properties").jsonObject
+        assertEquals("15:00", properties.getValue("timeFrom").jsonPrimitive.content)
+        assertEquals("true", properties.getValue("flagged").jsonPrimitive.content)
+        assertEquals("Dve vety.", properties.getValue("description").jsonPrimitive.content)
+    }
+
+    @Test
+    fun createSendsNoTimeFlagOrNotesForATaskWithoutThem() = runTest {
+        val data = work { standard(it) }
+
+        data.tasks.create(NewTask("Nova", "2026-10-16", null))
+
+        val properties = Json.parseToJsonElement(bodies.first { it.contains("\"properties\"") })
+            .jsonObject.getValue("properties").jsonObject
+        assertTrue("timeFrom" !in properties)
+        assertTrue("flagged" !in properties)
+        assertTrue("description" !in properties)
+    }
+
+    @Test
     fun aTaskRemindsAsItsNotificationsAndAlarmSwitchesSayAndAnAlarmAloneRemindsOfNothing() = runTest {
         val cases = listOf(
             "" to TaskReminder.OFF,
@@ -280,6 +311,30 @@ class WorkRepositoriesTest {
     }
 
     @Test
+    fun aTaskReadsItsManualOrderAndAnArrangementWritesItWithTheNewDayInOnePatch() = runTest {
+        val json = TASK_JSON.replace(""""description":"Za zari"""", """"description":"Za zari","manualOrder":2.5""")
+        val data = work { if (it.url.encodedPath == "/api/items/$TASK_ID") json(json) else standard(it) }
+        val task = loaded(data)
+        assertEquals(2.5, task.manualOrder)
+        requests.clear()
+        bodies.clear()
+
+        data.details.update(task, ItemChange.Arrange(1.5))
+        data.details.update(task, ItemChange.Arrange(3.0, Schedule("2026-10-20", "14:00", "15:30")))
+
+        val sent = requests.indices.filter { requests[it].method.value == "PATCH" }.map {
+            Json.parseToJsonElement(bodies[it]).jsonObject.getValue("properties").toString()
+        }
+        assertEquals(
+            listOf(
+                """{"manualOrder":1.5}""",
+                """{"manualOrder":3.0,"date":"2026-10-20","timeFrom":"14:00","timeTo":"15:30"}""",
+            ),
+            sent,
+        )
+    }
+
+    @Test
     fun everyChangeIsWrittenWithTheVersionAndTheItemIsReadAgain() = runTest {
         val data = work { standard(it) }
         val task = loaded(data)
@@ -296,6 +351,8 @@ class WorkRepositoriesTest {
             ItemChange.Reschedule(Schedule(null, null, null)),
             ItemChange.Project("p9"),
             ItemChange.Project(null),
+            ItemChange.Parent("t9"),
+            ItemChange.Parent(null),
             ItemChange.AddPerson("u9"),
             ItemChange.RemovePerson("u1"),
             ItemChange.RemoveFile("f1"),
@@ -313,6 +370,7 @@ class WorkRepositoriesTest {
                 "PATCH /api/items/$TASK_ID", "PATCH /api/items/$TASK_ID", "PATCH /api/items/$TASK_ID",
                 "PATCH /api/items/$TASK_ID",
                 "PUT /api/items/$TASK_ID/relations/project", "PUT /api/items/$TASK_ID/relations/project",
+                "PUT /api/items/$TASK_ID/relations/parent", "PUT /api/items/$TASK_ID/relations/parent",
                 "PUT /api/items/$TASK_ID/relations/people/u9", "DELETE /api/items/$TASK_ID/relations/people/u1",
                 "DELETE /api/items/$TASK_ID/relations/files/f1",
                 "POST /api/items/$TASK_ID/links/project/unlink", "POST /api/items/$TASK_ID/links/people/relink",
@@ -643,6 +701,23 @@ class WorkRepositoriesTest {
             assertEquals(FailureKind.REJECTED, result.kind, item.id)
         }
         assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun restoreAsksTheTrashForTheOneItemAndRefusesWhatWasNotRestored() = runTest {
+        val restored = """{"results":[{"id":"$TASK_ID","status":"restored"}]}"""
+        val skipped = """{"results":[{"id":"$TASK_ID","status":"notFound"}]}"""
+        var answer = restored
+        val data = work { json(answer) }
+
+        assertIs<RepositoryResult.Content<Unit>>(data.details.restore(TASK_ID))
+        answer = skipped
+        val refused = assertIs<RepositoryResult.Failure>(data.details.restore(TASK_ID))
+
+        assertEquals(FailureKind.REJECTED, refused.kind)
+        assertEquals(List(2) { "POST /api/trash/restore" }, requests.map(::routes))
+        val itemIds = Json.parseToJsonElement(bodies.first()).jsonObject.getValue("itemIds").jsonArray
+        assertEquals(TASK_ID, itemIds.single().jsonPrimitive.content)
     }
 
     @Test

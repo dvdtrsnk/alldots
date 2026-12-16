@@ -54,32 +54,22 @@ extension SharedTasksScreenModel {
             flaggedOnly: state.flaggedOnly,
             includeSubprojects: state.includeSubprojects,
             filterActive: state.filterActive,
+            search: state.search,
+            switching: state.switching,
+            newTaskDate: state.newTaskDate,
+            saving: state.saving,
             groups: state.groups.map(group),
             openCount: Int(state.openCount),
             projectOptions: state.projectOptions.map(option),
             projectAllCount: Int(state.projectAllCount),
             matchesNothing: state.matchesNothing,
-            notice: state.notice.map(FailureKind.init)
+            notice: state.notice.map(FailureKind.init),
+            deleted: state.deleted.map { DeletedTask(id: $0.id, title: $0.title) }
         )
     }
 
     static func action(_ action: TasksAction) -> any SharedSDK.TasksAction {
-        switch action {
-        case .selectTab(let tab): SharedSDK.TasksActionSelectTab(tab: tab.shared)
-        case .toggleHideDone: SharedSDK.TasksActionToggleHideDone.shared
-        case .setProject(let id): SharedSDK.TasksActionSetProject(projectId: id)
-        case .setFlaggedOnly(let flagged): SharedSDK.TasksActionSetFlaggedOnly(flaggedOnly: flagged)
-        case .setIncludeSubprojects(let include): SharedSDK.TasksActionSetIncludeSubprojects(include: include)
-        case .clearFilters: SharedSDK.TasksActionClearFilters.shared
-        case .retry: SharedSDK.TasksActionRetry.shared
-        case .refresh: SharedSDK.TasksActionRefresh.shared
-        case .toggleDone(let id): SharedSDK.TasksActionToggleDone(taskId: id)
-        case .skip(let id): SharedSDK.TasksActionSkipTask(taskId: id)
-        case .rename(let id, let title): SharedSDK.TasksActionRename(taskId: id, title: title)
-        case .add(let title): SharedSDK.TasksActionAdd(title: title)
-        case .openDetails(let id): SharedSDK.TasksActionOpenDetails(taskId: id)
-        case .dismissNotice: SharedSDK.TasksActionDismissNotice.shared
-        }
+        action.shared
     }
 
     static func effect(_ effect: any SharedSDK.TasksEffect) -> TasksEffect {
@@ -104,12 +94,14 @@ extension SharedTasksScreenModel {
         TaskRow(
             id: row.id,
             title: row.title,
+            notes: row.notes,
             done: row.done,
             flagged: row.flagged,
             date: row.date,
             timeFrom: row.timeFrom,
             timeTo: row.timeTo,
             movedFrom: row.movedFrom,
+            projectId: row.projectId,
             projectTitle: row.projectTitle,
             projectColor: row.projectColor,
             repeats: TaskRepeat(row.repeat),
@@ -117,7 +109,13 @@ extension SharedTasksScreenModel {
             overdue: row.overdue,
             missed: row.missed,
             skipped: row.skipped,
-            fromSubproject: row.fromSubproject
+            fromSubproject: row.fromSubproject,
+            depth: Int(row.depth),
+            parentTrail: row.parentTrail,
+            hasSubtasks: row.hasSubtasks,
+            canIndent: row.canIndent,
+            nestTargets: row.nestTargets,
+            canOutdent: row.canOutdent
         )
     }
 
@@ -129,5 +127,55 @@ extension SharedTasksScreenModel {
             count: Int(option.count),
             ancestors: option.ancestors
         )
+    }
+}
+
+// MARK: - Actions
+extension TasksAction {
+
+    var shared: any SharedSDK.TasksAction {
+        switch self {
+        case .selectTab(let tab): SharedSDK.TasksActionSelectTab(tab: tab.shared)
+        case .toggleHideDone: SharedSDK.TasksActionToggleHideDone.shared
+        case .setProject(let id): SharedSDK.TasksActionSetProject(projectId: id)
+        case .setFlaggedOnly(let flagged): SharedSDK.TasksActionSetFlaggedOnly(flaggedOnly: flagged)
+        case .setIncludeSubprojects(let include): SharedSDK.TasksActionSetIncludeSubprojects(include: include)
+        case .clearFilters: SharedSDK.TasksActionClearFilters.shared
+        case .search(let text): SharedSDK.TasksActionSearch(text: text)
+        case .retry: SharedSDK.TasksActionRetry.shared
+        case .refresh: SharedSDK.TasksActionRefresh.shared
+        case .toggleDone(let id): SharedSDK.TasksActionToggleDone(taskId: id)
+        case .skip(let id): SharedSDK.TasksActionSkipTask(taskId: id)
+        case .rename(let id, let title): SharedSDK.TasksActionRename(taskId: id, title: title)
+        case .setNotes(let id, let notes): SharedSDK.TasksActionSetNotes(taskId: id, notes: notes)
+        case .flag(let id, let flagged): SharedSDK.TasksActionFlagTask(taskId: id, flagged: flagged)
+        case .delete(let id): SharedSDK.TasksActionDeleteTask(taskId: id)
+        case .undoDelete: SharedSDK.TasksActionUndoDelete.shared
+        case .indent(let id): SharedSDK.TasksActionIndentTask(taskId: id)
+        case .outdent(let id): SharedSDK.TasksActionOutdentTask(taskId: id)
+        case .reschedule(let id, let date, let timeFrom, let timeTo):
+            SharedSDK.TasksActionReschedule(taskId: id, date: date, timeFrom: timeFrom, timeTo: timeTo)
+        case .moveToProject(let id, let projectId): SharedSDK.TasksActionMoveToProject(taskId: id, projectId: projectId)
+        case .moveTask(let id, let section, let after, let before, let onto):
+            SharedSDK.TasksActionMoveTask(
+                taskId: id,
+                section: section.shared,
+                afterTaskId: after,
+                beforeTaskId: before,
+                ontoTaskId: onto
+            )
+        case .add(let title, let notes, let date, let timeFrom, let projectId, let flagged, let openDetails):
+            SharedSDK.TasksActionAdd(
+                title: title,
+                notes: notes,
+                date: date,
+                timeFrom: timeFrom,
+                projectId: projectId,
+                flagged: flagged,
+                openDetails: openDetails
+            )
+        case .openDetails(let id): SharedSDK.TasksActionOpenDetails(taskId: id)
+        case .dismissNotice: SharedSDK.TasksActionDismissNotice.shared
+        }
     }
 }

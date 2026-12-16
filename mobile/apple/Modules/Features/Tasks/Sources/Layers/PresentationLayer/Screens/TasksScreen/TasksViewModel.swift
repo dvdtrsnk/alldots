@@ -33,9 +33,28 @@ final class TasksViewModel: ObservableObject {
     func send(_ action: TasksAction) {
         model.send(action)
     }
+
+    /// For a screen that is going away: keeps the model, and with it the shared ViewModel, until the server has
+    /// answered what was just sent, because releasing the model cancels the requests that are still on their way.
+    func finishSaving() {
+        let model = model
+        guard model.state.saving else { return }
+        Task {
+            let waiting = Task { for await state in model.states() where !state.saving { return } }
+            let limit = Task {
+                try? await Task.sleep(for: Self.savingLimit)
+                waiting.cancel()
+            }
+            await waiting.value
+            limit.cancel()
+        }
+    }
+
+    // MARK: - Private
+    private static let savingLimit = Duration.seconds(60)
 }
 
-// MARK: - Private
+// MARK: - Routing
 private extension TasksViewModel {
 
     func route(_ effect: TasksEffect) {

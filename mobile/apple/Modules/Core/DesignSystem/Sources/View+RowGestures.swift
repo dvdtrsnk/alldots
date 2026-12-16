@@ -48,9 +48,23 @@ extension View {
     }
 
     /// A finger held still on the row for `duration`, then moved or lifted. `began` comes when the hold is long
-    /// enough; `changed` reports the finger from where the hold began.
+    /// enough; `changed` reports the finger from there on (on iOS from where the hold began), in the coordinate
+    /// space named `space`. On iOS
+    /// a finger that moved along the page and is held near the edge of the scroll view around the row scrolls it.
     public func holdAndDrag(
         in space: String,
+        duration: Double = 0.4,
+        isEnabled: Bool = true,
+        began: @escaping @MainActor () -> Void,
+        _ actions: RowGestureActions
+    ) -> some View {
+        holdAndDrag(in: .named(space), duration: duration, isEnabled: isEnabled, began: began, actions)
+    }
+
+    /// A finger held still on the row for `duration`, then moved or lifted, reported in `space`. A row inside a
+    /// `List` cannot see a space named outside the list, so it reports in `.global`.
+    public func holdAndDrag(
+        in space: some CoordinateSpaceProtocol,
         duration: Double = 0.4,
         isEnabled: Bool = true,
         began: @escaping @MainActor () -> Void,
@@ -63,7 +77,7 @@ extension View {
         #else
             simultaneousGesture(
                 LongPressGesture(minimumDuration: duration)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(space)))
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: space))
                     .onChanged { value in
                         guard case .second(true, let drag) = value else { return }
                         if let drag {
@@ -166,10 +180,11 @@ extension View {
         }
     }
 
-    /// A long press that follows the finger after it began.
-    private struct HoldPress: UIGestureRecognizerRepresentable {
+    /// A long press that follows the finger after it began. Held near the top or bottom edge of the scroll view
+    /// around the row, the finger scrolls it (`EdgeScroller`) and is reported again as the rows pass under it.
+    private struct HoldPress<Space: CoordinateSpaceProtocol>: UIGestureRecognizerRepresentable {
 
-        let space: String
+        let space: Space
         let duration: Double
         let isEnabled: Bool
         let began: @MainActor () -> Void
@@ -185,17 +200,30 @@ extension View {
             recognizer.isEnabled = isEnabled
         }
 
+        func makeCoordinator(converter: CoordinateSpaceConverter) -> EdgeScroller {
+            EdgeScroller()
+        }
+
         func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+            let scroller = context.coordinator
             switch recognizer.state {
-            case .began:
-                began()
-            case .changed:
-                actions.changed(RowGestureValue(
-                    translation: .zero,
-                    location: context.converter.location(in: .named(space))
-                ))
-            case .ended: actions.ended()
-            case .cancelled, .failed: actions.cancelled()
+            case .began, .changed:
+                if recognizer.state == .began {
+                    scroller.began(recognizer)
+                    began()
+                }
+                let converter = context.converter
+                scroller.report = { [space, actions] in
+                    actions.changed(RowGestureValue(translation: .zero, location: converter.location(in: space)))
+                }
+                scroller.report?()
+                scroller.follow()
+            case .ended:
+                scroller.stop()
+                actions.ended()
+            case .cancelled, .failed:
+                scroller.stop()
+                actions.cancelled()
             default: break
             }
         }

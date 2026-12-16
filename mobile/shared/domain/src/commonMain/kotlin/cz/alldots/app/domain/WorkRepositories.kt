@@ -28,6 +28,9 @@ interface ItemRepository {
     /** Moves the item to the trash, from where it can be restored for 30 days. */
     suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit>
 
+    /** Brings an item [delete] moved to the trash back, with what was deleted with it. */
+    suspend fun restore(id: String): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
+
     /**
      * Ends the series of [item], an occurrence of a repeating event, before its day: it and every later occurrence
      * are gone. A repository that cannot end a series refuses.

@@ -208,6 +208,17 @@ extension TaskSectionKind {
         case .none: self = .noDate
         }
     }
+
+    var shared: SharedSDK.TaskSectionKind {
+        switch self {
+        case .late: .late
+        case .today: .today
+        case .tomorrow: .tomorrow
+        case .week: .week
+        case .later: .later
+        case .noDate: .none
+        }
+    }
 }
 
 // MARK: - Things items point at
