@@ -5,7 +5,8 @@ import io.ktor.http.HttpMethod
 
 /**
  * The reads of the offline set: the requests whose answers [OfflineLayer] keeps on the device
- * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md). Mail, files, recordings, search, the runs and
+ * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md).
+ * Mail, files, recordings, search, the runs and
  * projects of Semp, the account's sessions and AI usage details, and the session are not among them, so their reads
  * always go to the server.
  */
