@@ -143,6 +143,33 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a change made while the alarms follow the last write is written and kept`() = runTest(dispatcher) {
+        val vm = viewModel()
+        val alarmsRead = CompletableDeferred<Unit>()
+        device.held = alarmsRead
+        vm.onAction(WakeSettingsAction.SetRequiresCode(true))
+        runCurrent()
+        assertEquals(1, device.heldReads, "the alarms are being brought in step with the first write")
+
+        vm.onAction(WakeSettingsAction.AddCode("123"))
+        device.held = null
+        alarmsRead.complete(Unit)
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                SleepSettingsChange(wakeRequiresCode = true),
+                SleepSettingsChange(wakeCodes = listOf("123")),
+            ),
+            repository.settingsWrites,
+        )
+        assertEquals(WakeSettings(true, listOf("123")), wake.settings.value)
+        assertEquals(listOf("123"), vm.state.value.codes)
+        assertEquals("sleep:2026-11-26T05:45:00Z", wake.missions.value.single().key)
+        assertNull(vm.state.value.failure)
+        vm.close()
+    }
+
     @Test fun `a write the server refuses takes the change back and says so`() = runTest(dispatcher) {
         val refused = mapOf(
             "the write is refused" to FakeSleepRepository(

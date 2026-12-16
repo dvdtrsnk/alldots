@@ -117,25 +117,41 @@ class WakeSettingsViewModel internal constructor(
     }
 
     /**
-     * Writes what is wanted until nothing newer is waiting, then brings the alarms in step with the server. A refused
-     * write takes the change back on this device and leaves the alarms as they are, since they never followed it.
+     * Writes what is wanted until nothing newer is waiting, then brings the alarms in step with the server. A change
+     * made while the alarms are brought in step is kept on this device again, since that run keeps the server's copy,
+     * and is written and followed by the alarms in turn. A refused write takes the change back on this device and
+     * leaves the alarms as they are, since they never followed it.
      */
     private suspend fun writeAndSync() {
-        var saved = true
-        while (saved) {
-            val target = wanted ?: break
-            saved = write(target)
+        while (true) {
+            if (!writeWanted()) {
+                val restored = held
+                wanted = null
+                if (restored != null) wake.changeSettings { restored }
+                update { it.copy(failure = WakeSettingsFailure.SAVE_FAILED) }
+                return
+            }
+            val failure = sleepAlarms.sync().failure()
             coroutineContext.ensureActive()
+            val pending = wanted
+            if (pending == null) {
+                failure?.let { found -> update { it.copy(failure = found) } }
+                return
+            }
+            wake.changeSettings { pending }
+            update { stateOf(pending, null) }
+        }
+    }
+
+    /** Writes what is wanted until nothing newer is waiting; false when a write failed. */
+    private suspend fun writeWanted(): Boolean {
+        while (true) {
+            val target = wanted ?: return true
+            val saved = write(target)
+            coroutineContext.ensureActive()
+            if (!saved) return false
             if (wanted == target) wanted = null
         }
-        if (!saved) {
-            val restored = held
-            wanted = null
-            if (restored != null) wake.changeSettings { restored }
-            update { it.copy(failure = WakeSettingsFailure.SAVE_FAILED) }
-            return
-        }
-        sleepAlarms.sync().failure()?.let { failure -> update { it.copy(failure = failure) } }
     }
 
     private suspend fun write(target: WakeSettings): Boolean = try {
