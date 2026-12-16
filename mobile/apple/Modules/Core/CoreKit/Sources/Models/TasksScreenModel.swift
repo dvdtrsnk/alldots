@@ -77,6 +77,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let hasSubtasks: Bool
     /// The task can become a subtask of the task shown above it on its level.
     public let canIndent: Bool
+    /// The tasks of its group it can be dropped onto to become their subtask.
+    public let nestTargets: [String]
     /// The task is a subtask and can move one level up.
     public let canOutdent: Bool
 
@@ -103,6 +105,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         parentTrail: [String] = [],
         hasSubtasks: Bool = false,
         canIndent: Bool = false,
+        nestTargets: [String] = [],
         canOutdent: Bool = false
     ) {
         self.id = id
@@ -127,6 +130,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.parentTrail = parentTrail
         self.hasSubtasks = hasSubtasks
         self.canIndent = canIndent
+        self.nestTargets = nestTargets
         self.canOutdent = canOutdent
     }
 }

@@ -1,6 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.domain.WorkItem
 
 /** A task of a group and how many levels below the top of the group it is shown. */
@@ -39,8 +38,23 @@ internal fun trailOf(task: WorkItem, loaded: Map<String, WorkItem>): List<String
 }
 
 /**
+ * The rows of [rows] the task [taskId] may go under: neither it nor the row stays out of task trees, and the row is not
+ * the task itself or below it among [loaded].
+ */
+internal fun nestTargets(
+    taskId: String,
+    rows: List<TaskRow>,
+    loaded: List<WorkItem>,
+    byId: Map<String, WorkItem>,
+): List<String> {
+    if (byId[taskId]?.canJoinTaskTree != true) return emptyList()
+    val moving = loaded.withDescendantsOf(taskId).mapTo(mutableSetOf()) { it.id }
+    return rows.map { it.id }.filter { it !in moving && byId[it]?.canJoinTaskTree == true }
+}
+
+/**
  * The row [taskId] becomes a subtask of when it is indented in [rows], one shown group: the nearest row above it on its
- * own level. `null` when there is none, or when either of the two repeats, which a subtask and its parent may not.
+ * own level. `null` when there is none, or when the task may not go under it ([TaskRow.nestTargets]).
  */
 internal fun List<TaskRow>.indentTarget(taskId: String): TaskRow? {
     val index = indexOfFirst { it.id == taskId }
@@ -49,7 +63,7 @@ internal fun List<TaskRow>.indentTarget(taskId: String): TaskRow? {
     val target = subList(0, index).asReversed()
         .takeWhile { it.depth >= row.depth }
         .firstOrNull { it.depth == row.depth }
-    return target?.takeIf { row.repeat == TaskRepeat.NONE && it.repeat == TaskRepeat.NONE }
+    return target?.takeIf { it.id in row.nestTargets }
 }
 
 /** [this] and every loaded task below it, the task first. */

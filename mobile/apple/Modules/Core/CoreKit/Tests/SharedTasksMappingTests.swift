@@ -116,6 +116,7 @@ final class SharedTasksMappingTests: XCTestCase {
                 parentTrail: ["Finance", "Faktury"],
                 hasSubtasks: true,
                 canIndent: true,
+                nestTargets: ["t2"],
                 canOutdent: true
             )
         )
@@ -147,6 +148,7 @@ final class SharedTasksMappingTests: XCTestCase {
                 parentTrail: [],
                 hasSubtasks: false,
                 canIndent: false,
+                nestTargets: [],
                 canOutdent: false
             )
         }
@@ -227,6 +229,7 @@ private extension SharedTasksMappingTests {
             parentTrail: ["Finance", "Faktury"],
             hasSubtasks: true,
             canIndent: true,
+            nestTargets: ["t2"],
             canOutdent: true
         )
     }

@@ -1,7 +1,6 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
-import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.TaskArrangement
@@ -33,10 +32,9 @@ internal fun TasksAction.MoveTask.writes(
     return placed + listOfNotNull(placedTask.takeIf { nestable }?.parentWrite(parent))
 }
 
-/** Whether [this] may become a subtask of [parent]: not below itself ([moving]), and neither of the two repeats. */
+/** Whether [this] may become a subtask of [parent]: not below itself ([moving]), and both may be in a task tree. */
 private fun WorkItem.canGoUnder(parent: EntityRef, moving: Set<String>, loaded: List<WorkItem>): Boolean =
-    parent.id !in moving && repeat == TaskRepeat.NONE &&
-        (loaded.named(parent.id)?.repeat ?: TaskRepeat.NONE) == TaskRepeat.NONE
+    parent.id !in moving && canJoinTaskTree && loaded.named(parent.id)?.canJoinTaskTree != false
 
 /** The writes that put a task where [drop] says among the tasks of its day. */
 private fun placementWrites(loaded: List<WorkItem>, today: IsoDate, drop: TaskDrop): List<TaskWrite> =

@@ -114,6 +114,7 @@ extension SharedTasksScreenModel {
             parentTrail: row.parentTrail,
             hasSubtasks: row.hasSubtasks,
             canIndent: row.canIndent,
+            nestTargets: row.nestTargets,
             canOutdent: row.canOutdent
         )
     }

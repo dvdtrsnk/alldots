@@ -49,6 +49,8 @@ data class TaskRow(
     val hasSubtasks: Boolean = false,
     /** The task can become a subtask of the task shown above it on its level. */
     val canIndent: Boolean = false,
+    /** The tasks of its group it can be dropped onto to become their subtask. */
+    val nestTargets: List<String> = emptyList(),
     /** The task is a subtask and can move one level up. */
     val canOutdent: Boolean = false,
 )

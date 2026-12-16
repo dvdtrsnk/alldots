@@ -74,6 +74,9 @@ data class WorkItem(
      */
     val canSkipOccurrence: Boolean
         get() = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE && !isUnstoredOccurrence
+
+    /** Whether this task may be a subtask or have subtasks: the server keeps repeating tasks out of task trees. */
+    val canJoinTaskTree: Boolean get() = repeat == TaskRepeat.NONE
 }
 
 /** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */

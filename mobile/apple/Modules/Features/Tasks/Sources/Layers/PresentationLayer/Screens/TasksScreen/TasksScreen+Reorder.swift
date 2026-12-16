@@ -42,7 +42,7 @@ extension TasksScreen {
         list.reorderArea(
             reorder,
             isEnabled: session == nil && !searching,
-            canNest: { canNest($0, under: $1) },
+            canNest: { row($0)?.nestTargets.contains($1) ?? false },
             canDrop: { $0.destination != .late || $0.from == .late },
             onMove: { move in
                 let action = TasksAction.moveTask(
@@ -57,19 +57,6 @@ extension TasksScreen {
             lineIndent: { id in TaskRowView.indentWidth * CGFloat(row(id)?.depth ?? 0) },
             preview: { dragPreview($0) }
         )
-    }
-
-    /// Whether the task `id` may be dropped under the task `parent`: neither repeats, and `parent` is not shown
-    /// below it.
-    func canNest(_ id: String, under parent: String) -> Bool {
-        guard let group = viewModel.state.groups.first(where: { $0.rows.contains { $0.id == parent } }),
-              let target = group.rows.firstIndex(where: { $0.id == parent }),
-              let dragged = row(id),
-              dragged.repeats == .never,
-              group.rows[target].repeats == .never else { return false }
-        guard let start = group.rows.firstIndex(where: { $0.id == id }) else { return true }
-        let below = group.rows[(start + 1)...].prefix { $0.depth > dragged.depth }
-        return !below.contains { $0.id == parent }
     }
 
     /// The task under the finger while it is dragged, as it looks in its group.

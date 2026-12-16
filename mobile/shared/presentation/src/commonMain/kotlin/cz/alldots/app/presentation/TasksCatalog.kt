@@ -59,7 +59,8 @@ internal fun TasksState.shaped(
                     canOutdent = task.parent != null,
                 )
             }
-            TaskGroup(section.kind, rows.map { it.copy(canIndent = rows.indentTarget(it.id) != null) })
+            val nesting = rows.map { row -> row.copy(nestTargets = nestTargets(row.id, rows, loaded, byId)) }
+            TaskGroup(section.kind, nesting.map { it.copy(canIndent = nesting.indentTarget(it.id) != null) })
         }
     fun count(narrowed: TaskFilter): Int = loaded.count(narrowed::matches)
     return copy(

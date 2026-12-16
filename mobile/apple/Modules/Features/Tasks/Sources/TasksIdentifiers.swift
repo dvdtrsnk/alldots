@@ -8,7 +8,6 @@ enum TasksIdentifiers {
     static let tabPrefix = "tasks.tab."
     static let rowPrefix = "tasks.row."
     static let checkPrefix = "tasks.check."
-    static let detailsPrefix = "tasks.details."
     /// The glass menu button of the navigation bar that holds the filters.
     static let filter = "tasks.filter"
     static let filterProject = "tasks.filter.project"

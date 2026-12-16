@@ -90,6 +90,22 @@ class TasksSubtasksTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a task can be dropped onto every task of its group but itself its subtasks and repeating ones`() =
+        runTest(dispatcher) {
+            val first = aTask("a")
+            val child = aSubtask("a1", first)
+            content(first, child, aSubtask("a2", child), aTask("r").copy(repeat = TaskRepeat.DAILY), aTask("b"))
+            val vm = tasks()
+            runCurrent()
+
+            assertEquals(listOf("b"), vm.row("a").nestTargets)
+            assertEquals(listOf("a", "b"), vm.row("a1").nestTargets)
+            assertEquals(listOf("a", "a1", "b"), vm.row("a2").nestTargets)
+            assertEquals(emptyList(), vm.row("r").nestTargets)
+            assertEquals(listOf("a", "a1", "a2"), vm.row("b").nestTargets)
+            vm.close()
+        }
+
     @Test fun `indenting writes the task above as the parent and shows the task under it at once`() =
         runTest(dispatcher) {
             content(aTask("a"), aTask("b"))
