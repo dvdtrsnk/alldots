@@ -48,9 +48,21 @@ extension View {
     }
 
     /// A finger held still on the row for `duration`, then moved or lifted. `began` comes when the hold is long
-    /// enough; `changed` reports the finger from where the hold began.
+    /// enough; `changed` reports the finger from where the hold began, in the coordinate space named `space`.
     public func holdAndDrag(
         in space: String,
+        duration: Double = 0.4,
+        isEnabled: Bool = true,
+        began: @escaping @MainActor () -> Void,
+        _ actions: RowGestureActions
+    ) -> some View {
+        holdAndDrag(in: .named(space), duration: duration, isEnabled: isEnabled, began: began, actions)
+    }
+
+    /// A finger held still on the row for `duration`, then moved or lifted, reported in `space`. A row inside a
+    /// `List` cannot see a space named outside the list, so it reports in `.global`.
+    public func holdAndDrag(
+        in space: some CoordinateSpaceProtocol,
         duration: Double = 0.4,
         isEnabled: Bool = true,
         began: @escaping @MainActor () -> Void,
@@ -63,7 +75,7 @@ extension View {
         #else
             simultaneousGesture(
                 LongPressGesture(minimumDuration: duration)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(space)))
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: space))
                     .onChanged { value in
                         guard case .second(true, let drag) = value else { return }
                         if let drag {
@@ -167,9 +179,9 @@ extension View {
     }
 
     /// A long press that follows the finger after it began.
-    private struct HoldPress: UIGestureRecognizerRepresentable {
+    private struct HoldPress<Space: CoordinateSpaceProtocol>: UIGestureRecognizerRepresentable {
 
-        let space: String
+        let space: Space
         let duration: Double
         let isEnabled: Bool
         let began: @MainActor () -> Void
@@ -192,7 +204,7 @@ extension View {
             case .changed:
                 actions.changed(RowGestureValue(
                     translation: .zero,
-                    location: context.converter.location(in: .named(space))
+                    location: context.converter.location(in: space)
                 ))
             case .ended: actions.ended()
             case .cancelled, .failed: actions.cancelled()

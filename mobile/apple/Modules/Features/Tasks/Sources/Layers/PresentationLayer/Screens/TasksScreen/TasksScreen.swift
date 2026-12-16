@@ -20,6 +20,7 @@ struct TasksScreen: View {
     @State var creations = TaskCreations()
     /// Counts the moves of the card, so the list also scrolls to a new card that replaces the one just left.
     @State var cardMoves = 0
+    @StateObject var reorder = ReorderSession<TaskSectionKind, String>()
     @FocusState var focus: EditorField?
 
     static let cardId = "tasks.card"
@@ -95,6 +96,7 @@ extension TasksScreen {
                 if !searching { addRows }
             }
             .listStyle(.plain)
+            .reorderArea(reorder) { dragPreview($0) }
             .scrollDismissesKeyboard(.interactively)
             .animation(.default, value: viewModel.state.groups)
             .animation(.default, value: session?.target)

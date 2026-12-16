@@ -47,20 +47,10 @@ struct NoteBlockSlot<Row: View>: View {
                 tray
                 slot.offset(x: presentation.swipe?.translation ?? 0)
             }
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: NoteRowFramesKey.self,
-                        value: [block.id: proxy.frame(in: .named(NoteEditorMetrics.space))]
-                    )
-                }
-            }
-            .scaleEffect(isLifted ? 1.02 : 1)
-            .shadow(color: .black.opacity(presentation.isHeld ? 0.15 : 0), radius: 10, y: 4)
-            .opacity(presentation.isDragged ? 0.3 : 1)
+            .reorderFrame(block.id, in: NoteEditorMetrics.space)
+            .reorderLift(isHeld: presentation.isHeld, isMoved: presentation.isDragged)
             // The whole width of the block takes a swipe or a hold, not only where it has text.
             .contentShape(Rectangle())
-            .animation(.snappy(duration: 0.2), value: presentation.isHeld)
             .sidewaysDrag(
                 in: NoteEditorMetrics.space,
                 isEnabled: swipes,
@@ -82,9 +72,6 @@ struct NoteBlockSlot<Row: View>: View {
 
 // MARK: - Subviews
 private extension NoteBlockSlot {
-
-    /// Held, and not yet moved away from its place.
-    var isLifted: Bool { presentation.isHeld && !presentation.isDragged }
 
     var slot: some View {
         HStack(alignment: .center, spacing: Theme.Spacing.small) {
@@ -171,15 +158,5 @@ private extension NoteBlockSlot {
                 in: .rect(cornerRadius: 10)
             )
         }
-    }
-}
-
-/// Where each block of the note is laid out, by its id.
-struct NoteRowFramesKey: PreferenceKey {
-
-    static let defaultValue: [String: CGRect] = [:]
-
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue()) { _, new in new }
     }
 }

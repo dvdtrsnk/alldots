@@ -34,8 +34,8 @@ public struct ReorderMove<SectionID: Hashable, ItemID: Hashable>: Equatable {
     }
 }
 
-/// The groups of a reorderable list as one run of rows, the form the system's drag to reorder works on: each group's
-/// header, then its items, or its placeholder while it holds none. It reads a drop on that run back as a move.
+/// The groups of a reorderable list as one run of rows, the form a drag works on: each group's header, then its
+/// items, or its placeholder while it holds none. It reads a drop on that run back as a move.
 public struct ReorderLayout<SectionID: Hashable, ItemID: Hashable> {
 
     /// One row of the run.
@@ -73,9 +73,9 @@ public struct ReorderLayout<SectionID: Hashable, ItemID: Hashable> {
         }
     }
 
-    /// The move a drop makes of the row at `source` to `destination`, both as the system's reorder gives them (the
-    /// destination counts the rows before the drag), or `nil` when the row is no item or lands where it was. A drop
-    /// above the first header goes to the start of the first group.
+    /// The move a drop makes of the row at `source` to before the row at `destination`, both indices of the rows
+    /// before the drag, or `nil` when the row is no item or lands where it was. A drop above the first header goes
+    /// to the start of the first group.
     public func move(from source: Int, to destination: Int) -> ReorderMove<SectionID, ItemID>? {
         guard rows.indices.contains(source), case .item(let item, let from) = rows[source] else { return nil }
         var moved = rows

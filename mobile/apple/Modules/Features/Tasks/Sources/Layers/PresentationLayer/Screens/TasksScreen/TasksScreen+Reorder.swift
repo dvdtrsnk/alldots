@@ -5,10 +5,11 @@ import SwiftUI
 // MARK: - Reorder
 extension TasksScreen {
 
-    /// The groups with their tasks, which can be dragged to another place or group as in Reminders; not while a card
-    /// is open or the list is searched, and never into the late group from another one.
+    /// The groups with their tasks, which can be held and dragged to another place or group as blocks are in a note;
+    /// not while a card is open or the list is searched, and never into the late group from another one.
     var groups: some View {
         ReorderableSections(
+            session: reorder,
             sections: reorderSections,
             isEnabled: session == nil && !searching,
             canDrop: { $0.destination != .late || $0.from == .late },
@@ -43,5 +44,14 @@ extension TasksScreen {
 
     func row(_ id: String) -> TaskRow? {
         viewModel.state.groups.lazy.flatMap(\.rows).first { $0.id == id }
+    }
+
+    /// The task under the finger while it is dragged, as it looks in its group.
+    @ViewBuilder
+    func dragPreview(_ id: String) -> some View {
+        if let group = viewModel.state.groups.first(where: { $0.rows.contains { $0.id == id } }),
+           let row = group.rows.first(where: { $0.id == id }) {
+            rowView(row, in: group.kind)
+        }
     }
 }
