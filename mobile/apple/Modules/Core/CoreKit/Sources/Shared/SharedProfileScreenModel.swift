@@ -66,7 +66,8 @@ extension SharedProfileScreenModel {
             },
             localeSaving: state.localeSaving,
             resetPhase: resetPhase(state.resetPhase),
-            writeFailure: state.writeFailure.map(Failed.init)
+            writeFailure: state.writeFailure.map(Failed.init),
+            unsentChanges: Int(state.unsentChanges)
         )
     }
 

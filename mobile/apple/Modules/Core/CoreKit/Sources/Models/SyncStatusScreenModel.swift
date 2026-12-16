@@ -1,17 +1,46 @@
 import Foundation
 
+/// What a change the server refused did.
+public enum RefusedChangeKind: Equatable, Sendable {
+
+    case created
+    case changed
+    case deleted
+    case other
+}
+
+/// A change the server refused: `id` names it for a retry or a discard, `title` is what its item is called when the
+/// device knew it, `kind` what it did and `reason` why the server refused it.
+public struct RefusedChange: Equatable, Sendable, Identifiable {
+
+    public let id: String
+    public let title: String?
+    public let kind: RefusedChangeKind
+    public let reason: FailureKind
+
+    public init(id: String, title: String?, kind: RefusedChangeKind, reason: FailureKind) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        self.reason = reason
+    }
+}
+
 /// What a signed-in scene tells of the changes it has not brought to the server: whether it is offline, how many
-/// changes wait to be sent, and how many the server refused since they were dismissed.
+/// changes wait to be sent, and the changes the server refused since they were dismissed (`failed` of them), oldest
+/// first.
 public struct SyncStatusState: Equatable, Sendable {
 
     public let offline: Bool
     public let waiting: Int
     public let failed: Int
+    public let refused: [RefusedChange]
 
-    public init(offline: Bool, waiting: Int, failed: Int) {
+    public init(offline: Bool, waiting: Int, failed: Int, refused: [RefusedChange] = []) {
         self.offline = offline
         self.waiting = waiting
         self.failed = failed
+        self.refused = refused
     }
 }
 
@@ -19,6 +48,10 @@ public enum SyncStatusAction: Equatable, Sendable {
 
     /// The person saw the refused changes; they are forgotten until another one is refused.
     case dismissFailures
+    /// Sends the refused change with this id once more.
+    case retry(String)
+    /// Forgets the refused change with this id.
+    case discard(String)
 }
 
 /// The sync status screen model raises no effects.

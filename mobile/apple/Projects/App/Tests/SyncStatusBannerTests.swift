@@ -56,4 +56,23 @@ final class SyncStatusBannerTests: XCTestCase {
         XCTAssertEqual(model.actions, [.dismissFailures])
         window.close()
     }
+
+    @MainActor
+    func testTheRefusedChangesForwardEachRetryAndDiscard() {
+        let model = ScriptedSyncStatusScreenModel(state: SyncStatusState(
+            offline: false,
+            waiting: 0,
+            failed: 2,
+            refused: [
+                RefusedChange(id: "w1", title: "Call the bank", kind: .changed, reason: .rejected),
+                RefusedChange(id: "w2", title: nil, kind: .deleted, reason: .notFound)
+            ]
+        ))
+        let viewModel = SyncStatusViewModel(model: model)
+
+        viewModel.retry("w1")
+        viewModel.discard("w2")
+
+        XCTAssertEqual(model.actions, [.retry("w1"), .discard("w2")])
+    }
 }

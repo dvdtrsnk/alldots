@@ -20,8 +20,31 @@ final class SyncStatusMappingTests: XCTestCase {
         )
     }
 
-    func testTheDismissalMapsToTheKotlinAction() {
+    func testTheRefusedChangesMapWithEveryKind() {
+        let kinds: [(SharedSDK.RefusedChangeKind, RefusedChangeKind)] = [
+            (.created, .created), (.changed, .changed), (.deleted, .deleted), (.other, .other)
+        ]
+        for (kotlin, swift) in kinds {
+            XCTAssertEqual(Model.kind(kotlin), swift)
+        }
+        let row = SharedSDK.RefusedChangeRow(id: "w1", title: "Call", kind: .changed, reason: .rejected)
+        XCTAssertEqual(
+            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 1, refused: [row])),
+            SyncStatusState(
+                offline: false,
+                waiting: 0,
+                failed: 1,
+                refused: [RefusedChange(id: "w1", title: "Call", kind: .changed, reason: .rejected)]
+            )
+        )
+        let untitled = SharedSDK.RefusedChangeRow(id: "w2", title: nil, kind: .other, reason: .notFound)
+        XCTAssertNil(Model.refused(untitled).title)
+    }
+
+    func testEveryActionMapsToItsKotlinAction() throws {
         XCTAssertTrue(Model.action(.dismissFailures) is SharedSDK.SyncStatusActionDismissFailures)
+        XCTAssertEqual(try XCTUnwrap(Model.action(.retry("w1")) as? SharedSDK.SyncStatusActionRetry).id, "w1")
+        XCTAssertEqual(try XCTUnwrap(Model.action(.discard("w2")) as? SharedSDK.SyncStatusActionDiscard).id, "w2")
     }
 
     func testTheRealViewModelWithoutADeviceStoreIsOnlineAndClosesWithItsBridge() throws {
