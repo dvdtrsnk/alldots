@@ -29,7 +29,7 @@ class TaskArrangementTest {
         TaskArrangement.place(items, today, TaskDrop(taskId, to, after, before))
             .map { Triple(it.task.id, it.order, it.schedule?.date) }
 
-    @Test fun `a task put between two ordered tasks of its day takes the order between them, nothing else changes`() {
+    @Test fun `a task put between two ordered tasks of its day takes the order between them and nothing else moves`() {
         val items = listOf(task("a", "2026-10-16", 1.0), task("b", "2026-10-16", 2.0), task("c", "2026-10-16", 3.0))
 
         assertEquals(listOf(Triple("c", 1.5, null)), place(items, "c", TaskSectionKind.TODAY, "a", "b"))
@@ -87,7 +87,7 @@ class TaskArrangementTest {
         )
     }
 
-    @Test fun `a task put into a group that shows no task takes the group's first day, or loses its day and times`() {
+    @Test fun `a task put into a group that shows no task takes the group's first day or loses its day and times`() {
         val items = listOf(task("today", "2026-10-16", from = "9:00"))
 
         assertEquals(

@@ -104,7 +104,7 @@ class TasksViewModelTest : MainDispatcherTest() {
         assertEquals(FailureKind.REJECTED, vm.state.value.notice)
     }
 
-    @Test fun `a row shows the colour the catalog gives its project, not the one the task was loaded with`() =
+    @Test fun `a row shows the colour the catalog gives its project rather than the one the task was loaded with`() =
         runTest(dispatcher) {
             content(aTask("a", project = WORK_PROJECT.copy(color = "#0A84FF")), aTask("b", project = WORK_PROJECT))
             val vm = tasks()

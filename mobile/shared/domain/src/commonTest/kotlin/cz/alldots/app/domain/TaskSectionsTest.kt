@@ -79,7 +79,7 @@ class TaskSectionsTest {
         assertEquals(listOf("c", "d", "b", "a"), sections[1].items.map { it.id })
     }
 
-    @Test fun `within a day the tasks put in place by hand come first in their order, then the others by time`() {
+    @Test fun `within a day the tasks put in place by hand come first in their order and then the others by time`() {
         val items = listOf(
             task("timed", "2026-10-16", from = "8:00"),
             task("second", "2026-10-16", from = "14:00").copy(manualOrder = 2.0),
