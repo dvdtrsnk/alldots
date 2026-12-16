@@ -136,7 +136,8 @@ internal class OfflineWrites(
     ): ApiResponse {
         val account = accountKey(session)
         val made = if (route.createsId) newId() else null
-        val prepared = request.withIdempotencyKey(route, made)
+        val key = made ?: if (route.keyed) newId() else null
+        val prepared = key?.let { request.withIdempotencyKey(route, it) } ?: request
         val queued = store.queue.state(account)
         val offline = state.locked { state.connectivity.offline }
         return when {
@@ -227,23 +228,31 @@ internal class OfflineWrites(
         return when {
             appended == null -> ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
             answered != null -> answered
-            else -> store.madeUp(account, route, request, made, write.queuedAt)
+            else -> store.madeUp(account, route, request, write, appended)
         }
     }
 }
 
-/** What the device answers [request], a write of [route] queued at [queuedAt], from what it keeps for [account]. */
+/**
+ * What the device answers [request], a write of [route] queued as [write] in [queue], from what it keeps for [account]:
+ * an answer that starts from a kept read ([QueuedAnswers.readOf]) also carries the writes to the same path that the
+ * read does not show yet.
+ */
 private suspend fun OfflineStore.madeUp(
     account: String,
     route: QueuedRoute,
     request: ApiRequest,
-    made: String?,
-    queuedAt: String,
+    write: QueuedWrite,
+    queue: QueueState,
 ): ApiResponse {
     val kept = QueuedAnswers.lookups(route, request).mapNotNull { id ->
         answers.newestObject(account, id)?.let { id to it }
     }.toMap()
-    return QueuedAnswers.answer(route, request, made, queuedAt, kept)
+    val read = QueuedAnswers.readOf(route)?.let { answers.answer(account, it.key()) }
+    val unshown = queue.settled.filter { it.seq > (read?.acknowledged ?: 0) }.map { it.write } + queue.writes
+    val earlier = unshown.filter { it.id != write.id && it.method == write.method && it.path == write.path }
+        .map { it.toRequest() }
+    return QueuedAnswers.answer(route, request, write.newId, write.queuedAt, kept, parseJsonObject(read?.body), earlier)
 }
 
 /** The write being replayed, the account whose queue holds it and the sender that sends it. */
@@ -514,9 +523,12 @@ private fun ApiResponse.isStaleVersion(): Boolean = this is ApiResponse.Failure 
 private fun ApiResponse.waitsInQueue(): Boolean =
     this is ApiResponse.Failure && (status == null || kind == FailureKind.UNAVAILABLE)
 
-/** A create without an `Idempotency-Key` gets [made] as its key, so a repeat after a lost answer creates nothing. */
-private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, made: String?): ApiRequest {
+/**
+ * A create or a [QueuedRoute.keyed] write without an `Idempotency-Key` gets [key] as its key, so a repeat after a lost
+ * answer does nothing more.
+ */
+private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, key: String): ApiRequest {
     val keyed = extraHeaders.any { (name, _) -> name.equals(IDEMPOTENCY_KEY_HEADER, ignoreCase = true) }
-    if (route != QueuedRoute.CREATE_ITEM || made == null || keyed) return this
-    return copy(extraHeaders = extraHeaders + (IDEMPOTENCY_KEY_HEADER to made))
+    if (!(route == QueuedRoute.CREATE_ITEM || route.keyed) || keyed) return this
+    return copy(extraHeaders = extraHeaders + (IDEMPOTENCY_KEY_HEADER to key))
 }

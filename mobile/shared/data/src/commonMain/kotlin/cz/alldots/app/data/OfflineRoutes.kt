@@ -78,7 +78,9 @@ internal object OfflineRoutes {
  * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md). [template] names the route
  * without its ids, as a recorded failure shows it; [createsId] tells that the write creates something whose id the
  * device makes up until the server answers; [shownAtOnce] tells that the answers of the offline set show the write
- * from the queue ([QueuedWriteProjection]), so it is queued and answered at once even with a connection. Every other
+ * from the queue ([QueuedWriteProjection]), so it is queued and answered at once even with a connection; [keyed] tells
+ * that the write carries an `Idempotency-Key` made on the device, so a repeat after a lost answer does nothing more
+ * on the server. Every other
  * write goes to the server as before, and so does
  * `POST /api/calendar/items/:id/duplicate`, which the server cannot recognize when it is sent twice. An Inbox capture
  * (`POST /api/inbox/items`) is not queued here: it waits in the [CaptureOutbox]
@@ -91,6 +93,7 @@ internal enum class QueuedRoute(
     val createsId: Boolean = false,
     val shownAtOnce: Boolean = false,
     val change: ChangeKind = ChangeKind.OTHER,
+    val keyed: Boolean = false,
 ) {
     CREATE_ITEM(
         HttpMethod.Post,
@@ -173,9 +176,152 @@ internal enum class QueuedRoute(
         createsId = true,
     ),
     SLEEP_NIGHT(HttpMethod.Put, "/api/sleep/nights/[^/]+", "PUT /api/sleep/nights/:night", change = ChangeKind.CHANGED),
+    NOTIFICATION_PREFERENCES(
+        HttpMethod.Patch,
+        "/api/notification-preferences",
+        "PATCH /api/notification-preferences",
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
+    ACCOUNT_PROFILE(
+        HttpMethod.Patch,
+        "/api/account/profile",
+        "PATCH /api/account/profile",
+        change = ChangeKind.CHANGED,
+    ),
+    PAGE_TITLE(
+        HttpMethod.Patch,
+        "/api/items/[^/]+/page/title",
+        "PATCH /api/items/:id/page/title",
+        change = ChangeKind.CHANGED,
+    ),
+    PAGE_SUBPAGES(
+        HttpMethod.Post,
+        "/api/items/[^/]+/page/subpages",
+        "POST /api/items/:id/page/subpages",
+        keyed = true,
+        change = ChangeKind.CREATED,
+    ),
+    PAGE_DUPLICATE(
+        HttpMethod.Post,
+        "/api/items/[^/]+/page/duplicate",
+        "POST /api/items/:id/page/duplicate",
+        keyed = true,
+        change = ChangeKind.CREATED,
+    ),
+    OPTION_UPDATE(
+        HttpMethod.Patch,
+        "/api/properties/[^/]+/options/[^/]+",
+        "PATCH /api/properties/:id/options/:key",
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
+    OPTION_REMOVE(
+        HttpMethod.Delete,
+        "/api/properties/[^/]+/options/[^/]+",
+        "DELETE /api/properties/:id/options/:key",
+        shownAtOnce = true,
+        change = ChangeKind.DELETED,
+    ),
+    TASK_SKIP(
+        HttpMethod.Post,
+        "/api/tasks/[^/]+/recurrence/skip",
+        "POST /api/tasks/:id/recurrence/skip",
+        keyed = true,
+        change = ChangeKind.CHANGED,
+    ),
+    SERIES_END(
+        HttpMethod.Post,
+        "/api/events/series/[^/]+/end",
+        "POST /api/events/series/:id/end",
+        keyed = true,
+        change = ChangeKind.DELETED,
+    ),
+    TRANSCRIPT_SPEAKER(
+        HttpMethod.Put,
+        "/api/transcripts/[^/]+/speakers/[^/]+",
+        "PUT /api/transcripts/:id/speakers/:speaker",
+        change = ChangeKind.CHANGED,
+    ),
+    ACTION_ITEM_STATE(
+        HttpMethod.Put,
+        "/api/transcripts/[^/]+/action-items/[^/]+/state",
+        "PUT /api/transcripts/:id/action-items/:item/state",
+        change = ChangeKind.CHANGED,
+    ),
+    ACTION_ITEM_TASK(
+        HttpMethod.Post,
+        "/api/transcripts/[^/]+/action-items/[^/]+/task",
+        "POST /api/transcripts/:id/action-items/:item/task",
+        keyed = true,
+        change = ChangeKind.CREATED,
+    ),
+    ACTION_ITEM_TASK_REMOVE(
+        HttpMethod.Delete,
+        "/api/transcripts/[^/]+/action-items/[^/]+/task",
+        "DELETE /api/transcripts/:id/action-items/:item/task",
+        change = ChangeKind.DELETED,
+    ),
+    INBOX_ITEM_EDIT(
+        HttpMethod.Patch,
+        "/api/inbox/items/[^/]+",
+        "PATCH /api/inbox/items/:id",
+        change = ChangeKind.CHANGED,
+    ),
+    INBOX_ITEM_DELETE(
+        HttpMethod.Delete,
+        "/api/inbox/items/[^/]+",
+        "DELETE /api/inbox/items/:id",
+        change = ChangeKind.DELETED,
+    ),
+    INBOX_ITEM_TYPE(
+        HttpMethod.Put,
+        "/api/inbox/items/[^/]+/type",
+        "PUT /api/inbox/items/:id/type",
+        keyed = true,
+        change = ChangeKind.CHANGED,
+    ),
+    PROPOSAL_CONFIRM(
+        HttpMethod.Post,
+        "/api/proposals/[^/]+/confirm",
+        "POST /api/proposals/:id/confirm",
+        keyed = true,
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
+    PROPOSAL_REJECT(
+        HttpMethod.Post,
+        "/api/proposals/[^/]+/reject",
+        "POST /api/proposals/:id/reject",
+        keyed = true,
+        shownAtOnce = true,
+        change = ChangeKind.DELETED,
+    ),
+    PROPOSAL_REOPEN(HttpMethod.Post, "/api/proposals/[^/]+/reopen", "POST /api/proposals/:id/reopen", keyed = true),
+    PROPOSAL_RECOMPUTE(
+        HttpMethod.Post,
+        "/api/proposals/[^/]+/recompute",
+        "POST /api/proposals/:id/recompute",
+        keyed = true,
+    ),
+    APPROVAL_DECISION(
+        HttpMethod.Patch,
+        "/api/approval-requests/[^/]+",
+        "PATCH /api/approval-requests/:id",
+        keyed = true,
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
     ;
 
     private val regex = route(pattern)
+
+    /**
+     * Whether a write of this route with [body] may wait on the device: a confirmation that carries a credential is
+     * sent at once, so the credential is never written to the queue.
+     */
+    fun accepts(body: String?): Boolean =
+        this != PROPOSAL_CONFIRM || parseJsonObject(body)?.containsKey("credential") != true
 
     companion object {
         /** The queued route of [method] on [path] (without its query), or `null` for a write that is not queued. */

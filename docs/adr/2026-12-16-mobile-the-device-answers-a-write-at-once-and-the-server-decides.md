@@ -29,11 +29,22 @@ keeping the online wait and only hiding it behind each screen's optimism, which 
 - **Queued routes.** `POST /api/databases/:id/items`, `PATCH` and `DELETE /api/items/:id`, the relation and value-link
   writes of an item, the storing of a series occurrence, a task's repetition, host event, completion in an event and
   day time, an invitation's and an event attendance's answer, the invitees of an event, the ensuring of a diary
-  period's page, and the change of one sleep night (`PUT /api/sleep/nights/:night`) (`QueuedRoute`). `POST /api/calendar/items/:id/duplicate` is not queued, because the server cannot
+  period's page, the change of one sleep night (`PUT /api/sleep/nights/:night`), the notification preferences, the
+  account's language, a page's title, a subpage made from a block and a duplicated subpage, the change and removal of
+  a property option, the skip of a task's next repetition, the end of an event series, a transcript's speaker, the
+  state and task of its action items, the edit, removal and type of an Inbox item, the confirmation, rejection,
+  reopening and recomputation of a proposal and the decision of an approval request (`QueuedRoute`). A write that the
+  server would carry out again when it is sent twice (`keyed`) carries an `Idempotency-Key` made on the device and
+  kept with it in the queue, so a repeat after a lost answer replays the server's first answer. A confirmation that
+  carries a credential is sent at once and never queued, so no credential is written to the device. Still sent at
+  once: the creation of a property option and the split of a series, whose answers name what the server makes; the
+  edit, revision and reset of a proposal's values, which the server recomputes; the restore from the trash. `POST /api/calendar/items/:id/duplicate` is not queued, because the server cannot
   recognize it when it is sent twice. An Inbox capture waits in its own outbox
   ([[2026-11-27-inbox-captures-wait-in-a-device-outbox-that-outlives-the-session]]).
 - **Shown at once.** A queued route that the answers of the offline set show from the queue (`shownAtOnce`: an item's
-  create, change and delete, its relations, a stored occurrence and an invitation's answer) is always queued and
+  create, change and delete, its relations, a stored occurrence, an invitation's answer, the notification
+  preferences, a property option's change and removal, and a proposal's confirmation or rejection and an approval's
+  decision, which take the card out of the Inbox stack and its count) is always queued and
   answered at once with what `QueuedAnswers` makes up, with or without a connection, and the queue sends it behind.
 - **The other queued routes** keep the earlier rule: with nothing queued and the process online they are sent directly
   and only wait in the queue without an answer, on a `5xx` or a `429`; offline they are queued at once; behind other

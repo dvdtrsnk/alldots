@@ -2,8 +2,6 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarDay
-import cz.alldots.app.domain.ClockTime
-import cz.alldots.app.domain.SleepRules
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -22,7 +20,6 @@ private const val RELATION_TARGET_SEGMENT = 6
 private const val SERIES_SEGMENT = 4
 private const val OCCURRENCE_DATE_SEGMENT = 6
 private const val INVITATION_SEGMENT = 4
-private const val SLEEP_NIGHT_SEGMENT = 4
 private const val EVENTS_KEY = "events"
 private const val TASKS_KEY = "tasks"
 private const val STATUS_DONE = "done"
@@ -103,7 +100,11 @@ internal object QueuedWriteProjection {
                 related(element, write, context)
             QueuedRoute.OCCURRENCE -> occurrence(element, write)
             QueuedRoute.INVITATION_ANSWER -> answered(element, write)
-            QueuedRoute.SLEEP_NIGHT -> sleepNight(element, write)
+            QueuedRoute.SLEEP_NIGHT -> QueuedSettingsViews.sleepNight(element, write)
+            QueuedRoute.NOTIFICATION_PREFERENCES -> QueuedSettingsViews.preferences(read, element, write)
+            QueuedRoute.OPTION_UPDATE, QueuedRoute.OPTION_REMOVE -> QueuedSettingsViews.option(element, write)
+            QueuedRoute.PROPOSAL_CONFIRM, QueuedRoute.PROPOSAL_REJECT, QueuedRoute.APPROVAL_DECISION ->
+                QueuedSettingsViews.decided(read, element, write)
             QueuedRoute.VALUE_LINK,
             QueuedRoute.SET_TASK_RECURRENCE,
             QueuedRoute.CLEAR_TASK_RECURRENCE,
@@ -114,6 +115,21 @@ internal object QueuedWriteProjection {
             QueuedRoute.PERIOD_PAGE,
             QueuedRoute.EVENT_ATTENDANCE_ANSWER,
             QueuedRoute.EVENT_INVITEES,
+            QueuedRoute.ACCOUNT_PROFILE,
+            QueuedRoute.PAGE_TITLE,
+            QueuedRoute.PAGE_SUBPAGES,
+            QueuedRoute.PAGE_DUPLICATE,
+            QueuedRoute.TASK_SKIP,
+            QueuedRoute.SERIES_END,
+            QueuedRoute.TRANSCRIPT_SPEAKER,
+            QueuedRoute.ACTION_ITEM_STATE,
+            QueuedRoute.ACTION_ITEM_TASK,
+            QueuedRoute.ACTION_ITEM_TASK_REMOVE,
+            QueuedRoute.INBOX_ITEM_EDIT,
+            QueuedRoute.INBOX_ITEM_DELETE,
+            QueuedRoute.INBOX_ITEM_TYPE,
+            QueuedRoute.PROPOSAL_REOPEN,
+            QueuedRoute.PROPOSAL_RECOMPUTE,
             -> element
         }
 
@@ -212,31 +228,6 @@ internal object QueuedWriteProjection {
         })
     }
 
-    /**
-     * A night of the sleep answers with the times, the alarm and the skipped triggers its change sets, as an exception
-     * of its plan. A change that sets the night back to its plan is not shown: the plan's times are the server's.
-     */
-    private fun sleepNight(element: JsonElement, write: PendingWrite): JsonElement {
-        val night = segment(write.request.path, SLEEP_NIGHT_SEGMENT)
-        val change = parseJsonObject(write.request.body)?.takeIf { it["bedTime"] !is JsonNull } ?: return element
-        val set = listOf("bedTime", "wakeTime", "alarm", "skippedTriggerIds").mapNotNull { key ->
-            change[key]?.let { key to it }
-        }.toMap()
-        return element.rewritten(change = { node ->
-            if (node.text("night") != night || node.text("bedTime") == null) return@rewritten node
-            val exception = set.keys.any { it != "skippedTriggerIds" }
-            val changed =
-                JsonObject(node + set + if (exception) mapOf("changed" to JsonPrimitive(true)) else emptyMap())
-            val bed = changed.text("bedTime")?.let(ClockTime::parse)
-            val wake = changed.text("wakeTime")?.let(ClockTime::parse)
-            if (bed == null || wake == null) {
-                changed
-            } else {
-                JsonObject(changed + ("durationMinutes" to JsonPrimitive(SleepRules.durationMinutes(bed, wake))))
-            }
-        })
-    }
-
     /** What the server derives from a task's change: the day it was completed, the day it counts for. */
     private fun derived(change: JsonObject, isTask: Boolean, today: CalendarDay): Map<String, JsonElement> = buildMap {
         if (!isTask) return@buildMap
@@ -249,7 +240,7 @@ internal object QueuedWriteProjection {
 }
 
 /** [this] tree with every object passed through [change] (its children first) and the array elements [drop] names left out. */
-private fun JsonElement.rewritten(
+internal fun JsonElement.rewritten(
     drop: (JsonObject) -> Boolean = { false },
     change: (JsonObject) -> JsonObject = { it },
 ): JsonElement = when (this) {

@@ -1,14 +1,11 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.domain.ClockTime
-import cz.alldots.app.domain.SleepRules
+import io.ktor.http.HttpMethod
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -47,9 +44,16 @@ internal object QueuedAnswers {
         }
     }
 
+    /** The read whose kept answer the made-up answer of [route] starts from, or `null` for none. */
+    fun readOf(route: QueuedRoute): ApiRequest? = when (route) {
+        QueuedRoute.NOTIFICATION_PREFERENCES -> ApiRequest(HttpMethod.Get, NOTIFICATION_PREFERENCES_PATH)
+        QueuedRoute.OPTION_UPDATE -> ApiRequest(HttpMethod.Get, SCHEMA_PATH)
+        else -> null
+    }
+
     /**
-     * The answer to [request] queued under [route] at [queuedAt]: [newId] is the id made for what it creates and
-     * [kept] the newest kept object of each id [lookups] named that the device holds.
+     * The answer to [request] queued under [route] at [queuedAt]: [newId] is the id made for what it creates, [kept]
+     * the newest kept object of each id [lookups] named that the device holds, and [read] the kept answer of [readOf].
      */
     fun answer(
         route: QueuedRoute,
@@ -57,13 +61,28 @@ internal object QueuedAnswers {
         newId: String?,
         queuedAt: String,
         kept: Map<String, JsonObject>,
+        read: JsonObject? = null,
+        earlier: List<ApiRequest> = emptyList(),
     ): ApiResponse.Success = when (route) {
         QueuedRoute.CREATE_ITEM -> created(request, newId.orEmpty(), queuedAt, kept)
         QueuedRoute.PATCH_ITEM -> patched(request, queuedAt, kept)
         QueuedRoute.OCCURRENCE -> occurrence(request, newId.orEmpty(), queuedAt, kept)
         QueuedRoute.PERIOD_PAGE -> ApiResponse.Success(OK_STATUS, buildJsonObject { put("itemId", newId) }.toString())
-        QueuedRoute.SLEEP_NIGHT -> sleepNight(request)
+        QueuedRoute.SLEEP_NIGHT -> QueuedSettingsAnswers.sleepNight(request)
+        QueuedRoute.NOTIFICATION_PREFERENCES ->
+            QueuedSettingsAnswers.preferences(request, read, earlier)
+        QueuedRoute.OPTION_UPDATE -> QueuedSettingsAnswers.option(request, read, earlier)
+        QueuedRoute.PROPOSAL_CONFIRM -> ApiResponse.Success(
+            OK_STATUS,
+            buildJsonObject {
+                put("id", segment(request.path, CARD_SEGMENT).orEmpty())
+                put("results", JsonArray(emptyList()))
+            }.toString(),
+        )
         QueuedRoute.DELETE_ITEM,
+        QueuedRoute.OPTION_REMOVE,
+        QueuedRoute.ACTION_ITEM_TASK_REMOVE,
+        QueuedRoute.INBOX_ITEM_DELETE,
         QueuedRoute.SET_RELATION,
         QueuedRoute.ADD_RELATION,
         QueuedRoute.REMOVE_RELATION,
@@ -78,6 +97,21 @@ internal object QueuedAnswers {
         QueuedRoute.INVITATION_ANSWER,
         QueuedRoute.EVENT_ATTENDANCE_ANSWER,
         QueuedRoute.EVENT_INVITEES,
+        QueuedRoute.ACCOUNT_PROFILE,
+        QueuedRoute.PAGE_TITLE,
+        QueuedRoute.PAGE_SUBPAGES,
+        QueuedRoute.PAGE_DUPLICATE,
+        QueuedRoute.TASK_SKIP,
+        QueuedRoute.SERIES_END,
+        QueuedRoute.TRANSCRIPT_SPEAKER,
+        QueuedRoute.ACTION_ITEM_STATE,
+        QueuedRoute.ACTION_ITEM_TASK,
+        QueuedRoute.INBOX_ITEM_EDIT,
+        QueuedRoute.INBOX_ITEM_TYPE,
+        QueuedRoute.PROPOSAL_REJECT,
+        QueuedRoute.PROPOSAL_REOPEN,
+        QueuedRoute.PROPOSAL_RECOMPUTE,
+        QueuedRoute.APPROVAL_DECISION,
         -> ApiResponse.Success(OK_STATUS, "{}")
     }
 
@@ -156,41 +190,7 @@ internal object QueuedAnswers {
             key to targets
         }
 
-    /**
-     * The night a change of its times answers: the night as the change sets it when it names both times and the alarm,
-     * else no night, because the rest of it is the plan's and only the server knows it.
-     */
-    private fun sleepNight(request: ApiRequest): ApiResponse.Success {
-        val body = body(request)
-        val night = segment(request.path, SLEEP_NIGHT_SEGMENT)
-        val bed = (body["bedTime"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val wake = (body["wakeTime"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val alarm = (body["alarm"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
-        val bedTime = bed?.let(ClockTime::parse)
-        val wakeTime = wake?.let(ClockTime::parse)
-        val times = if (bedTime != null && wakeTime != null) bedTime to wakeTime else null
-        val answer = buildJsonObject {
-            if (night == null || times == null || alarm == null) {
-                put("night", JsonNull)
-            } else {
-                put(
-                    "night",
-                    buildJsonObject {
-                        put("night", night)
-                        put("bedTime", bed)
-                        put("wakeTime", wake)
-                        put("alarm", alarm)
-                        put("changed", true)
-                        put("durationMinutes", SleepRules.durationMinutes(times.first, times.second))
-                        put("skippedTriggerIds", body["skippedTriggerIds"] as? JsonArray ?: JsonArray(emptyList()))
-                    },
-                )
-            }
-        }
-        return ApiResponse.Success(OK_STATUS, answer.toString())
-    }
-
-    private fun body(request: ApiRequest): JsonObject = request.body?.let { text ->
+    fun body(request: ApiRequest): JsonObject = request.body?.let { text ->
         try {
             ApiJson.parseToJsonElement(text) as? JsonObject
         } catch (_: SerializationException) {
@@ -202,7 +202,9 @@ internal object QueuedAnswers {
     private const val ITEM_SEGMENT = 3
     private const val SERIES_SEGMENT = 4
     private const val OCCURRENCE_DATE_SEGMENT = 6
-    private const val SLEEP_NIGHT_SEGMENT = 4
+    private const val CARD_SEGMENT = 3
+    private const val NOTIFICATION_PREFERENCES_PATH = "/api/notification-preferences"
+    private const val SCHEMA_PATH = "/api/schema"
 }
 
 /** The [index]-th segment of [path] (`/api/items/i1`: 1 is `api`, 3 is `i1`), or `null`. */

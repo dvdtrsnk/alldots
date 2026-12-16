@@ -148,7 +148,7 @@ class AuthenticatedApi(
     ): ApiResponse {
         val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
         val request = ApiRequest(method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis)
-        val queued = QueuedRoute.of(method, path)
+        val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }
         val layer = offline
         val response = when {
             layer == null -> transmit(session, request)
