@@ -45,6 +45,7 @@ export {
   createPatchAppPreferencesRouteHandler,
 } from "../appPreferences/appPreferencesRoutes.js";
 export { createBadgeCountsRouteHandler } from "../notifications/badgeCountsRoute.js";
+export { createSyncChangesRouteHandler } from "../sync/syncChangesRoute.js";
 export { createTriggerHeartbeatRouteHandler } from "../scheduler/triggerHeartbeatRoute.js";
 export { createSetHeartbeatEnabledRouteHandler } from "../scheduler/setHeartbeatEnabledRoute.js";
 export { createProjectHeartbeatsRouteHandler } from "../scheduler/projectHeartbeatsRoute.js";
@@ -260,6 +261,14 @@ export const manifest: ModuleManifest = {
       path: "/api/badge-counts",
       handlerExport: "createBadgeCountsRouteHandler",
       // The app icon badge: three counts of what waits for the caller's decision.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "getSyncChanges",
+      method: "GET",
+      path: "/api/sync/changes",
+      handlerExport: "createSyncChangesRouteHandler",
+      // What a reconnecting sync socket missed: the tenant's change log read for the caller, not item state.
       justification: "single-consumer-read",
     },
     {

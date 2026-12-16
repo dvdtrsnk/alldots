@@ -4795,6 +4795,32 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       openInboxItems: bBefore.openInboxItems + 1,
     });
   },
+  "sync changes since a cursor": async () => {
+    const answerOf = async (tenant: TenantFixture, since?: string) =>
+      z
+        .object({
+          cursor: z.string(),
+          reset: z.boolean(),
+          changes: z.array(z.object({ scope: z.string(), itemId: z.string().optional() })),
+        })
+        .parse(
+          JSON.parse(
+            await sendOk(tenant.member, GET(`/api/sync/changes${since === undefined ? "" : `?since=${since}`}`)),
+          ),
+        );
+    const since = (await answerOf(a)).cursor;
+    // Raw insert: the realtime publisher that logs a change is not wired into this server.
+    await inTenantTransaction(a.tenantId, (client) =>
+      client.query(`INSERT INTO sync_changes (message) VALUES ($1::jsonb)`, [
+        JSON.stringify({ type: "invalidation", scope: "item", databaseId: a.databaseId, itemId: a.itemId }),
+      ]),
+    );
+
+    expect((await answerOf(a, since)).changes).toContainEqual({ scope: "item", itemId: a.itemId });
+    const ofB = await answerOf(b, since);
+    expect(ofB.reset).toBe(false);
+    expectNoneOf(JSON.stringify(ofB), [a.itemId, a.databaseId], "sync changes");
+  },
   "calendar timeline": async () => {
     const seedDay = (tenant: TenantFixture) =>
       inTenantTransaction(tenant.tenantId, async (client) => {

@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
+import { publishWithChangeLog } from "@alldots/data";
 import { isAgentRunEventId, isUuid, type AgentDeltaChunk } from "./protocolV1.js";
 
 /** The one durable channel for every recoverable realtime message kind, distinguished by `type`. */
@@ -88,21 +89,58 @@ export async function publishRealtimeMessage(pool: Pool | PoolClient, message: R
     const serialized = JSON.stringify(validated);
     const bounded =
       Buffer.byteLength(serialized, "utf8") <= 7000 ? serialized : JSON.stringify({ ...validated, propertyKey: null });
-    await publishEnveloped(pool, REALTIME_CHANNEL, bounded);
+    await publishWithChangeLog(pool, REALTIME_CHANNEL, bounded, changeLogOf(validated));
     return;
   }
-  await publishEnveloped(pool, REALTIME_CHANNEL, JSON.stringify(message));
+  await publishWithChangeLog(pool, REALTIME_CHANNEL, JSON.stringify(message), changeLogOf(message));
 }
 
 /**
- * The envelope is built inside Postgres, so the tenant always comes from the publisher's scope and never from the
- * message body.
+ * Whether a message goes into the tenant's change log, and for whom, as the sync server delivers it: the owner- and
+ * actor-only invalidations to their user (and not at all without one, as they are then dropped), the per-user ones
+ * and the notifications to their user, the tenant-wide ones to everybody, and the others to their user when they name
+ * one. Page updates are read from the documents themselves, and agent-run events have their own cursor, so neither is
+ * logged; a revoked session concerns no data.
  */
-async function publishEnveloped(pool: Pool | PoolClient, channel: string, messageJson: string): Promise<void> {
-  await pool.query(
-    `SELECT pg_notify($1, json_build_object('tenantId', app_tenant_default(), 'message', $2::json)::text)`,
-    [channel, messageJson],
-  );
+export function changeLogOf(message: RealtimeMessage): { recipientUserId: string | null } | null {
+  switch (message.type) {
+    case "invalidation":
+      return invalidationLogOf(message);
+    case "notification_created":
+    case "notification_read_state":
+      return { recipientUserId: message.userId };
+    case "doc_update":
+    case "agent_run_event":
+    case "session_revoked":
+      return null;
+  }
+}
+
+function invalidationLogOf(
+  message: Extract<RealtimeMessage, { type: "invalidation" }>,
+): { recipientUserId: string | null } | null {
+  switch (message.scope) {
+    case "approvalRequest":
+    case "agentRuns":
+      return message.userId === undefined ? null : { recipientUserId: message.userId };
+    case "notificationPreferences":
+    case "badgeCounts":
+    case "account":
+      return { recipientUserId: message.userId };
+    case "projectAgent":
+    case "sempStatus":
+    case "overview":
+    case "mcpServers":
+    case "appModules":
+    case "sempThread":
+      return { recipientUserId: null };
+    case "item":
+    case "relation":
+    case "schema":
+    case "mailThread":
+    case "inboxCards":
+      return { recipientUserId: message.userId ?? null };
+  }
 }
 
 type VoiceDeltaIdentity = { sempMessageId?: string; afterEventId?: string; deltaSequence?: number };
@@ -149,7 +187,7 @@ export async function publishAgentRunDelta(
     ...identity,
   };
   if (serializedBytes(single) < MAX_AGENT_STREAM_NOTIFY_BYTES) {
-    await publishEnveloped(pool, AGENT_STREAM_CHANNEL, JSON.stringify(single));
+    await publishWithChangeLog(pool, AGENT_STREAM_CHANNEL, JSON.stringify(single), null);
     return;
   }
 
@@ -170,7 +208,7 @@ export async function publishAgentRunDelta(
     if (serializedBytes(message) >= MAX_AGENT_STREAM_NOTIFY_BYTES) {
       throw new Error("Agent run delta chunk exceeds the NOTIFY payload limit");
     }
-    await publishEnveloped(pool, AGENT_STREAM_CHANNEL, JSON.stringify(message));
+    await publishWithChangeLog(pool, AGENT_STREAM_CHANNEL, JSON.stringify(message), null);
   }
 }
 

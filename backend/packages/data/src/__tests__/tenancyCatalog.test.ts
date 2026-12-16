@@ -102,6 +102,8 @@ const TENANT_TABLES = [
   "calendar_account_sync_state",
   "calendar_event_push_state",
   "calendar_push_channels",
+  "app_preferences",
+  "sync_changes",
 ];
 
 type Queryable = Pick<Pool | PoolClient, "query">;
@@ -656,7 +658,7 @@ describe("tenancy classification catalog", () => {
           AND c.relnamespace = 'public'::regnamespace AND NOT c.relispartition
         ORDER BY k.conname`,
     );
-    expect(twins).toHaveLength(38);
+    expect(twins).toHaveLength(39);
     expect(twins).toContainEqual({
       table_name: "agent_guidance_drift_findings",
       constraint_name: "agent_guidance_drift_findings_resolved_by_tenant_fkey",

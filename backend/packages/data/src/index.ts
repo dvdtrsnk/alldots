@@ -187,6 +187,16 @@ export * from "./manifest/fullModuleRegistry.js";
 export * from "./appModules/appModuleCatalog.js";
 export * from "./appModules/appModulesStore.js";
 export { listAppModuleHiddenItemIds } from "./appModules/appModuleHiddenItems.js";
+export { withheldInvalidations, type GatedInvalidation } from "./appModules/withheldInvalidations.js";
+export {
+  publishWithChangeLog,
+  readSyncChangesSince,
+  SYNC_CHANGE_RETENTION_HOURS,
+  MAX_SYNC_CHANGES,
+  MAX_SYNC_CHANGE_ROWS,
+  type SyncChange,
+  type SyncChangesAnswer,
+} from "./sync/syncChangeLog.js";
 export {
   appModuleClosedSql,
   listClosedAppModuleDatabaseIds,
