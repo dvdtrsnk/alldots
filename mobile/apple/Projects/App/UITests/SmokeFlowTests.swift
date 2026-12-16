@@ -67,6 +67,31 @@ final class SmokeFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)[AppIdentifiers.debugAlarmPermission].firstMatch.exists)
     }
 
+    /// The profile sheet's debug menu offers the deployments the app signs in to, the choice the sign-in form's hidden
+    /// menu offers too. It needs a signed-in session, so it is skipped on a fresh simulator.
+    @MainActor
+    func testTheDebugMenuOfTheProfileSheetOffersTheDeployments() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
+        profile.tap()
+        let debugOpen = app.descendants(matching: .any)[AppIdentifiers.debugOpen].firstMatch
+        XCTAssertTrue(debugOpen.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
+        debugOpen.tap()
+
+        let menu = app.descendants(matching: .any)[AppIdentifiers.debugMenu].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "The debug menu must open")
+        let production = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentProduction].firstMatch
+        let development = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentDevelopment].firstMatch
+        XCTAssertTrue(production.waitForExistence(timeout: 10), "The debug menu must offer production")
+        XCTAssertTrue(development.exists, "The debug menu must offer development")
+        XCTAssertTrue(
+            production.isSelected || development.isSelected,
+            "One of the deployments must be the chosen one"
+        )
+    }
+
     /// Semp's button sits apart from the tabs at the trailing end of the tab bar, with the bubble docked over it: a
     /// tap opens the chat, and the bubble dragged out and let go where nothing can be given to Semp springs back into
     /// the button. The system's tab buttons expose no identifier to XCUITest, so the bubble is found by its own and
