@@ -155,8 +155,14 @@ extension TasksAction {
         case .reschedule(let id, let date, let timeFrom, let timeTo):
             SharedSDK.TasksActionReschedule(taskId: id, date: date, timeFrom: timeFrom, timeTo: timeTo)
         case .moveToProject(let id, let projectId): SharedSDK.TasksActionMoveToProject(taskId: id, projectId: projectId)
-        case .moveTask(let id, let section, let after, let before):
-            SharedSDK.TasksActionMoveTask(taskId: id, section: section.shared, afterTaskId: after, beforeTaskId: before)
+        case .moveTask(let id, let section, let after, let before, let onto):
+            SharedSDK.TasksActionMoveTask(
+                taskId: id,
+                section: section.shared,
+                afterTaskId: after,
+                beforeTaskId: before,
+                ontoTaskId: onto
+            )
         case .add(let title, let notes, let date, let timeFrom, let projectId, let flagged, let openDetails):
             SharedSDK.TasksActionAdd(
                 title: title,

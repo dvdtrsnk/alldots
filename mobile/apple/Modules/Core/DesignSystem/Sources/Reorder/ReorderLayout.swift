@@ -16,7 +16,7 @@ public struct ReorderSection<SectionID: Hashable, ItemID: Hashable>: Equatable {
 }
 
 /// Where a dragged item was put: into the group `destination`, right after the item `after` and right before the
-/// item `before` of that group (`nil` at its start or end).
+/// item `before` of that group (`nil` at its start or end), and under the item `onto` when it was dropped onto one.
 public struct ReorderMove<SectionID: Hashable, ItemID: Hashable>: Equatable {
 
     public let item: ItemID
@@ -24,13 +24,22 @@ public struct ReorderMove<SectionID: Hashable, ItemID: Hashable>: Equatable {
     public let destination: SectionID
     public let after: ItemID?
     public let before: ItemID?
+    public let onto: ItemID?
 
-    public init(item: ItemID, from: SectionID, destination: SectionID, after: ItemID?, before: ItemID?) {
+    public init(
+        item: ItemID,
+        from: SectionID,
+        destination: SectionID,
+        after: ItemID?,
+        before: ItemID?,
+        onto: ItemID? = nil
+    ) {
         self.item = item
         self.from = from
         self.destination = destination
         self.after = after
         self.before = before
+        self.onto = onto
     }
 }
 
@@ -89,6 +98,16 @@ public struct ReorderLayout<SectionID: Hashable, ItemID: Hashable> {
         let before = head == nil ? sections.first?.items.first { $0 != item } : next
         let result = ReorderMove(item: item, from: from, destination: destination, after: after, before: before)
         return result == stay(item, in: from) ? nil : result
+    }
+
+    /// The move a drop of `item` onto the item `target` makes: into the group of `target`, right after it, or `nil`
+    /// when either is not laid out.
+    public func nest(_ item: ItemID, onto target: ItemID) -> ReorderMove<SectionID, ItemID>? {
+        guard let from = sections.first(where: { $0.items.contains(item) })?.id,
+              let section = sections.first(where: { $0.items.contains(target) }) else { return nil }
+        let items = section.items.filter { $0 != item }
+        let before = items.firstIndex(of: target).flatMap { items.indices.contains($0 + 1) ? items[$0 + 1] : nil }
+        return ReorderMove(item: item, from: from, destination: section.id, after: target, before: before, onto: target)
     }
 
     /// The groups as they show once `move` is made.

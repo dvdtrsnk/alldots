@@ -139,6 +139,75 @@ class TasksSubtasksTest : MainDispatcherTest() {
         vm.close()
     }
 
+    private fun move(id: String, after: String? = null, before: String? = null, onto: String? = null) =
+        TasksAction.MoveTask(id, TaskSectionKind.TODAY, afterTaskId = after, beforeTaskId = before, ontoTaskId = onto)
+
+    private fun parentWrites() = fake.updates.mapNotNull { (item, change) ->
+        (change as? ItemChange.Parent)?.let { item.id to it }
+    }
+
+    @Test fun `dropping a task onto another makes it that task's last subtask at once`() = runTest(dispatcher) {
+        val first = aTask("a")
+        content(first, aSubtask("a1", first), aTask("b"))
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(move("b", onto = "a"))
+
+        assertEquals(listOf("a" to 0, "a1" to 1, "b" to 1), vm.rows().map { it.id to it.depth })
+        runCurrent()
+        assertEquals(listOf("b" to ItemChange.Parent("a")), parentWrites())
+        vm.close()
+    }
+
+    @Test fun `a task put between tasks takes the level of the task below it`() = runTest(dispatcher) {
+        val first = aTask("a")
+        val subtask = aSubtask("a1", first)
+        val cases = listOf(
+            move("b", after = "a", before = "a1") to listOf("b" to ItemChange.Parent("a")),
+            move("a1", after = "b") to listOf("a1" to ItemChange.Parent(null)),
+        )
+        cases.forEach { (action, expected) ->
+            fake.updates.clear()
+            content(first, subtask, aTask("b"))
+            val vm = tasks()
+            runCurrent()
+
+            vm.onAction(action)
+            runCurrent()
+
+            assertEquals(expected, parentWrites())
+            vm.close()
+        }
+    }
+
+    @Test fun `a subtask shown on its own day keeps its parent when it is moved there`() = runTest(dispatcher) {
+        val parent = aTask("p", date = TOMORROW)
+        content(parent, aSubtask("c", parent), aTask("k"))
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(move("c", after = "k"))
+        runCurrent()
+
+        assertTrue(parentWrites().isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a task dropped onto its own subtask or a repeating task writes nothing`() = runTest(dispatcher) {
+        val first = aTask("a")
+        content(first, aSubtask("a1", first), aTask("r").copy(repeat = TaskRepeat.DAILY), aTask("b"))
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(move("a", onto = "a1"))
+        vm.onAction(move("b", onto = "r"))
+        runCurrent()
+
+        assertTrue(fake.updates.isEmpty())
+        vm.close()
+    }
+
     @Test fun `deleting takes the task and its subtasks away at once and offers it back for a moment`() =
         runTest(dispatcher) {
             val parent = aTask("p")

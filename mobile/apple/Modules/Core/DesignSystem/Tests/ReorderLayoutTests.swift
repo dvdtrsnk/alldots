@@ -55,6 +55,18 @@ final class ReorderLayoutTests: XCTestCase {
         XCTAssertEqual(top.map(\.items), [["b", "a"], [], ["c"]])
     }
 
+    func testADropOntoAnItemGoesRightAfterItInItsGroup() {
+        XCTAssertEqual(
+            layout.nest("c", onto: "a"),
+            Move(item: "c", from: "later", destination: "today", after: "a", before: "b", onto: "a")
+        )
+        XCTAssertEqual(
+            layout.nest("a", onto: "b"),
+            Move(item: "a", from: "today", destination: "today", after: "b", before: nil, onto: "b")
+        )
+        XCTAssertNil(layout.nest("a", onto: "missing"))
+    }
+
     func testAnItemKeepsItsKeyInEveryGroup() {
         XCTAssertEqual(Layout.Row.item("a", section: "today").key, Layout.Row.item("a", section: "later").key)
     }

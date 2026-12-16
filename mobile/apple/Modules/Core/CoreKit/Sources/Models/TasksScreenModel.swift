@@ -289,8 +289,15 @@ public enum TasksAction: Equatable, Sendable {
     /// `nil` takes the task out of its project.
     case moveToProject(taskId: String, projectId: String?)
     /// The task dragged to the group `section`, between the shown tasks `afterTaskId` and `beforeTaskId` (`nil` at
-    /// the group's start or end); it takes the day of the task above it.
-    case moveTask(taskId: String, section: TaskSectionKind, afterTaskId: String?, beforeTaskId: String?)
+    /// the group's start or end), or onto the shown task `ontoTaskId`, under which it goes; it takes the day of the
+    /// task above it.
+    case moveTask(
+        taskId: String,
+        section: TaskSectionKind,
+        afterTaskId: String?,
+        beforeTaskId: String?,
+        ontoTaskId: String?
+    )
     /// A new task; a blank title adds nothing and a start time without a day is dropped. With `openDetails` the
     /// details of the created task open once it is stored.
     case add(

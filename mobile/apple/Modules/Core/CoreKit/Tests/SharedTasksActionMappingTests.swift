@@ -95,13 +95,19 @@ final class SharedTasksActionMappingTests: XCTestCase {
         for (kind, expected) in kinds {
             let move = try XCTUnwrap(
                 Tasks.action(
-                    .moveTask(taskId: "t1", section: kind, afterTaskId: "a", beforeTaskId: nil)
+                    .moveTask(taskId: "t1", section: kind, afterTaskId: "a", beforeTaskId: nil, ontoTaskId: "a")
                 ) as? SharedSDK.TasksActionMoveTask
             )
             XCTAssertEqual(move.section, expected)
-            XCTAssertEqual([move.taskId, move.afterTaskId], ["t1", "a"])
+            XCTAssertEqual([move.taskId, move.afterTaskId, move.ontoTaskId], ["t1", "a", "a"])
             XCTAssertNil(move.beforeTaskId)
         }
+        let between = try XCTUnwrap(
+            Tasks.action(
+                .moveTask(taskId: "t1", section: .today, afterTaskId: nil, beforeTaskId: "b", ontoTaskId: nil)
+            ) as? SharedSDK.TasksActionMoveTask
+        )
+        XCTAssertNil(between.ontoTaskId)
     }
 
     @MainActor

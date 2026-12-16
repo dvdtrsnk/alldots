@@ -52,8 +52,24 @@ class TasksViewModelTest : MainDispatcherTest() {
             val vm = tasks()
             runCurrent()
 
-            vm.onAction(TasksAction.MoveTask("b", TaskSectionKind.TODAY, afterTaskId = null, beforeTaskId = "a"))
-            vm.onAction(TasksAction.MoveTask("late", TaskSectionKind.TODAY, afterTaskId = "b", beforeTaskId = "a"))
+            vm.onAction(
+                TasksAction.MoveTask(
+                    "b",
+                    TaskSectionKind.TODAY,
+                    afterTaskId = null,
+                    beforeTaskId = "a",
+                    ontoTaskId = null,
+                ),
+            )
+            vm.onAction(
+                TasksAction.MoveTask(
+                    "late",
+                    TaskSectionKind.TODAY,
+                    afterTaskId = "b",
+                    beforeTaskId = "a",
+                    ontoTaskId = null,
+                ),
+            )
 
             assertEquals(listOf("b", "late", "a"), vm.rows(TaskSectionKind.TODAY).map { it.id })
             gate.complete(Unit)
@@ -73,7 +89,15 @@ class TasksViewModelTest : MainDispatcherTest() {
         val vm = tasks()
         runCurrent()
 
-        vm.onAction(TasksAction.MoveTask("b", TaskSectionKind.TODAY, afterTaskId = null, beforeTaskId = "a"))
+        vm.onAction(
+            TasksAction.MoveTask(
+                "b",
+                TaskSectionKind.TODAY,
+                afterTaskId = null,
+                beforeTaskId = "a",
+                ontoTaskId = null,
+            ),
+        )
         runCurrent()
 
         assertEquals(listOf("a", "b"), vm.rows(TaskSectionKind.TODAY).map { it.id })

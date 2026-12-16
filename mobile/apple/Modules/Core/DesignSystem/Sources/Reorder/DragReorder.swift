@@ -72,6 +72,16 @@ extension View {
             .animation(.snappy(duration: 0.2), value: isHeld)
     }
 
+    /// The row a dragged one would go under when the finger lifts is marked.
+    public func reorderNestTarget(_ isTarget: Bool) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Theme.Colors.accent.opacity(isTarget ? 0.15 : 0))
+                .strokeBorder(Theme.Colors.accent.opacity(isTarget ? 1 : 0), lineWidth: 2)
+                .animation(.snappy(duration: 0.2), value: isTarget)
+        }
+    }
+
     /// A soft tap when a hold lifts a row (`holds` counts them) and a tick each time the place it would go to
     /// changes.
     public func reorderFeedback(holds: Int, target: some Equatable) -> some View {

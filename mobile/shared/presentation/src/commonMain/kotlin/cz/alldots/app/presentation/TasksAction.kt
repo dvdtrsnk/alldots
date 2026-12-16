@@ -56,14 +56,17 @@ sealed interface TasksAction {
 
     /**
      * The task dragged to the group [section], between the shown tasks [afterTaskId] and [beforeTaskId] (`null` at the
-     * group's start or end). It takes the day of the task above it (`TaskArrangement`); a move into the late group
-     * from another group, or one that leaves the task where it was, changes nothing.
+     * group's start or end), or onto the shown task [ontoTaskId], which makes it that task's last subtask. It takes the
+     * day of the task above it (`TaskArrangement`); a move into the late group from another group, or one that leaves
+     * the task where it was, changes nothing. Put between tasks it takes the level of the task below it: a subtask of
+     * that task's parent, or a task at the top.
      */
     data class MoveTask(
         val taskId: String,
         val section: TaskSectionKind,
         val afterTaskId: String?,
         val beforeTaskId: String?,
+        val ontoTaskId: String?,
     ) : TasksAction
 
     /** The text of the search field; an empty text clears the search. */

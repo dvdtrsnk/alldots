@@ -22,8 +22,8 @@ internal class TaskWrite(
 )
 
 /**
- * The writes [this] asks for: those of the new places of a dragged task and the tasks of its day on [today], or the
- * one [taskWrite] names.
+ * The writes [this] asks for: those of the new place and parent of a dragged task and of the tasks of its day on
+ * [today], read against the shown [groups], or the one [taskWrite] names.
  */
 internal fun TasksAction.taskWrites(
     loaded: List<WorkItem>,
@@ -31,7 +31,7 @@ internal fun TasksAction.taskWrites(
     groups: List<TaskGroup>,
     today: IsoDate?,
 ): List<TaskWrite> = when {
-    this is TasksAction.MoveTask -> today?.let { writes(loaded, it) }.orEmpty()
+    this is TasksAction.MoveTask -> today?.let { writes(loaded, groups, it) }.orEmpty()
     else -> listOfNotNull(taskWrite(loaded, projects, groups))
 }
 

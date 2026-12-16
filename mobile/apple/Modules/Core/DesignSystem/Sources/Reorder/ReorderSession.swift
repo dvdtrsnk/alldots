@@ -9,13 +9,23 @@ public final class ReorderSession<SectionID: Hashable, ItemID: Hashable>: Observ
 
     public typealias Key = ReorderLayout<SectionID, ItemID>.Key
 
-    /// An item being moved: where the finger is, the index of the row it would go before, and where the line showing
-    /// that place is.
+    /// An item being moved: where the finger is, the index of the row it would go before, where the line showing
+    /// that place is, and the item it would go under instead while the finger is over the middle of one that takes it.
     public struct Drag: Equatable {
         public let item: ItemID
         public var location: CGPoint
         public var target: Int
         public var lineY: CGFloat
+        public var onto: ItemID?
+
+        /// Where the item would go, which changes less often than where the finger is.
+        public var spot: Spot { Spot(target: target, onto: onto) }
+
+        /// Before which row, or under which item, a dragged item would go.
+        public struct Spot: Equatable {
+            public let target: Int
+            public let onto: ItemID?
+        }
     }
 
     // MARK: - Published Properties
@@ -55,8 +65,13 @@ public final class ReorderSession<SectionID: Hashable, ItemID: Hashable>: Observ
     }
 
     /// The finger of a hold is at `location`: the first report lifts the item under it when `canMove` allows it, and
-    /// once the finger moves along the page the item moves with it.
-    func pressMoved(to location: CGPoint, canMove: (ItemID) -> Bool) {
+    /// once the finger moves along the page the item moves with it. Over the middle of an item that `canNest` lets
+    /// the held one go under, the held item would go under it.
+    func pressMoved(
+        to location: CGPoint,
+        canNest: (ItemID, ItemID) -> Bool = { _, _ in false },
+        canMove: (ItemID) -> Bool
+    ) {
         if pressing {
             pressing = false
             if let item = item(at: location.y), canMove(item) { lift(item, at: location) }
@@ -70,7 +85,8 @@ public final class ReorderSession<SectionID: Hashable, ItemID: Hashable>: Observ
             item: item,
             location: location,
             target: target,
-            lineY: DragReorder.lineY(for: target, in: order, frames: frames)
+            lineY: DragReorder.lineY(for: target, in: order, frames: frames),
+            onto: nestTarget(at: location.y, for: item, canNest: canNest)
         )
     }
 
@@ -79,6 +95,7 @@ public final class ReorderSession<SectionID: Hashable, ItemID: Hashable>: Observ
         defer { cancelled() }
         let layout = layout
         guard let drag, let source = layout.rows.firstIndex(where: { $0.key == .item(drag.item) }) else { return nil }
+        if let onto = drag.onto { return layout.nest(drag.item, onto: onto) }
         return layout.move(from: source, to: drag.target)
     }
 
@@ -98,6 +115,17 @@ private extension ReorderSession {
         held = item
         holdStart = location
         holds += 1
+    }
+
+    /// The item whose middle half holds `top` and that `canNest` lets `item` go under.
+    func nestTarget(at top: CGFloat, for item: ItemID, canNest: (ItemID, ItemID) -> Bool) -> ItemID? {
+        frames.first { key, frame in
+            guard case .item(let other) = key, other != item else { return false }
+            let band = frame.height / 4
+            return frame.minY + band < top && top < frame.maxY - band && canNest(item, other)
+        }.flatMap { key, _ in
+            if case .item(let other) = key { other } else { nil }
+        }
     }
 
     /// The item laid out at `top`, or within `slack` of it, the nearest one when several are.

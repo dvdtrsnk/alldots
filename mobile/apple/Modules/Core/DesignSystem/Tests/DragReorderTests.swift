@@ -99,6 +99,27 @@ final class DragReorderTests: XCTestCase {
         }
     }
 
+    func testAnItemHeldOverTheMiddleOfOneThatTakesItGoesUnderIt() {
+        let cases: [(top: CGFloat, nests: Bool, onto: String?)] = [
+            (180, true, "c"), (165, true, nil), (195, true, nil), (180, false, nil)
+        ]
+        for (top, nests, onto) in cases {
+            let session = session()
+            press(session, at: 60)
+            session.pressMoved(to: CGPoint(x: 10, y: top), canNest: { _, _ in nests }, canMove: { _ in true })
+            XCTAssertEqual(session.drag?.onto, onto, "\(top)")
+            let move = session.pressEnded()
+            XCTAssertEqual(move?.onto, onto, "\(top)")
+        }
+        let session = session()
+        press(session, at: 60)
+        session.pressMoved(to: CGPoint(x: 10, y: 180), canNest: { $0 == "a" && $1 == "c" }, canMove: { _ in true })
+        XCTAssertEqual(
+            session.pressEnded(),
+            Move(item: "a", from: "today", destination: "tomorrow", after: "c", before: nil, onto: "c")
+        )
+    }
+
     func testTheMoveIsReadFromTheRowsAsTheLastMoveLeftThem() {
         let session = session()
         session.moved = [

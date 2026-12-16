@@ -45,6 +45,7 @@ public struct ReorderableSections<SectionID: Hashable, ItemID: Hashable, Header:
                 item(id, section)
                     .reorderFrame(row.key, in: .global)
                     .reorderLift(isHeld: session.held == id, isMoved: session.drag?.item == id)
+                    .reorderNestTarget(session.drag?.onto == id)
             case .placeholder(let section):
                 placeholder(section).reorderFrame(row.key, in: .global)
             }
