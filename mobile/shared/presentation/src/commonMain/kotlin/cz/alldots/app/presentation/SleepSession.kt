@@ -58,6 +58,12 @@ internal class SleepSession(
     /** The night on the night view, until the view is left or the night is written; a refresh never replaces it. */
     var nightDraft: SleepDraftEdit? = null
 
+    /**
+     * The skipped triggers of the night asked for last, while their write waits or runs; a refresh shows them on top of
+     * the server's night until that write is over.
+     */
+    var pendingSkippedTriggers: PendingSkippedTriggers? = null
+
     /** What was asked for while another write ran (a draft write, a commit of the settings); it runs in turn. */
     private val waiting = ArrayDeque<() -> Unit>()
     private var saveFailed = false
@@ -182,13 +188,23 @@ internal class SleepSession(
         publish()
     }
 
-    /** Shows [loaded], with the settings the person changed and has not written still on top of the server's. */
+    /**
+     * Shows [loaded], with the settings the person changed and has not written, and the skipped triggers still being
+     * written, on top of the server's.
+     */
     private fun show(loaded: SleepOverview) {
         val shown = overview?.settings
         val saved = savedSettings
         val unwritten = if (shown != null && saved != null) shown.differencesFrom(saved) else null
         savedSettings = loaded.settings
-        overview = if (unwritten == null) loaded else loaded.copy(settings = unwritten.applyTo(loaded.settings))
+        val withSettings = if (unwritten == null) loaded else loaded.copy(settings = unwritten.applyTo(loaded.settings))
+        val skipped = pendingSkippedTriggers?.ids
+        val night = withSettings.night
+        overview = if (skipped == null || night == null) {
+            withSettings
+        } else {
+            withSettings.copy(night = night.copy(skippedTriggerIds = skipped))
+        }
         phase = SleepPhase.READY
         loadFailure = null
         ensureNightDraft()
@@ -242,3 +258,6 @@ private fun SleepState.withData(data: SleepOverview, editing: SleepDraftEdit?, n
         nightDraft = nightEdit?.toState(plans, goal),
     )
 }
+
+/** The skipped triggers of one toggle, compared by identity so that two toggles with the same list stay apart. */
+internal class PendingSkippedTriggers(val ids: List<String>)

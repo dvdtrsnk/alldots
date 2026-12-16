@@ -8,6 +8,8 @@ import cz.alldots.app.domain.SleepTriggerAnchor
 import cz.alldots.app.domain.SleepTriggerKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -469,6 +471,27 @@ class SleepViewModelTest : MainDispatcherTest() {
 
         assertTrue(repository.writes.isEmpty())
         assertEquals(1, repository.overviewCalls)
+        vm.close()
+    }
+
+    @Test fun `a toggle made while a write runs stays shown through that write's refresh`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent(), skipping("t1"), skipping("t1", "t2"))
+        val vm = sleep(repository)
+        runCurrent()
+        val shown = mutableListOf<List<String>?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.state.collect { shown += it.night?.skippedTriggerIds }
+        }
+
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        vm.onAction(SleepAction.Triggers.SetSkipped("t2", skipped = true))
+        runCurrent()
+
+        assertEquals(2, repository.writes.size, repository.writes.toString())
+        assertTrue(repository.writes.last().contains("skippedTriggerIds=[t1, t2]"), repository.writes.toString())
+        val afterSecondToggle = shown.dropWhile { it != listOf("t1", "t2") }
+        assertTrue(afterSecondToggle.isNotEmpty(), shown.toString())
+        assertTrue(afterSecondToggle.all { it == listOf("t1", "t2") }, shown.toString())
         vm.close()
     }
 
