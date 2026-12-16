@@ -79,6 +79,21 @@ class TaskSectionsTest {
         assertEquals(listOf("c", "d", "b", "a"), sections[1].items.map { it.id })
     }
 
+    @Test fun `within a day the tasks put in place by hand come first in their order, then the others by time`() {
+        val items = listOf(
+            task("timed", "2026-10-16", from = "8:00"),
+            task("second", "2026-10-16", from = "14:00").copy(manualOrder = 2.0),
+            task("first", "2026-10-16").copy(manualOrder = 1.0),
+            task("done late", "2026-10-13", status = TaskStatus.DONE).copy(manualOrder = 1.5),
+            task("tomorrow", "2026-10-17").copy(manualOrder = 0.5),
+        )
+
+        val sections = TaskSections.group(items, today, TasksTab.PLANNED)
+
+        assertEquals(listOf("first", "done late", "second", "timed"), sections[1].items.map { it.id })
+        assertEquals(listOf("tomorrow"), sections[2].items.map { it.id })
+    }
+
     @Test fun `tasks of a group the tab does not show drop out`() {
         val items = listOf(task("a", "2026-10-17"), task("b", null, effective = null))
         assertTrue(TaskSections.group(items, today, TasksTab.TODAY).all { it.items.isEmpty() })

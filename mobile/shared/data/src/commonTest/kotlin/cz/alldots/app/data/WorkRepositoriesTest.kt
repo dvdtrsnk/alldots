@@ -308,6 +308,30 @@ class WorkRepositoriesTest {
     }
 
     @Test
+    fun aTaskReadsItsManualOrderAndAnArrangementWritesItWithTheNewDayInOnePatch() = runTest {
+        val json = TASK_JSON.replace(""""description":"Za zari"""", """"description":"Za zari","manualOrder":2.5""")
+        val data = work { if (it.url.encodedPath == "/api/items/$TASK_ID") json(json) else standard(it) }
+        val task = loaded(data)
+        assertEquals(2.5, task.manualOrder)
+        requests.clear()
+        bodies.clear()
+
+        data.details.update(task, ItemChange.Arrange(1.5))
+        data.details.update(task, ItemChange.Arrange(3.0, Schedule("2026-10-20", "14:00", "15:30")))
+
+        val sent = requests.indices.filter { requests[it].method.value == "PATCH" }.map {
+            Json.parseToJsonElement(bodies[it]).jsonObject.getValue("properties").toString()
+        }
+        assertEquals(
+            listOf(
+                """{"manualOrder":1.5}""",
+                """{"manualOrder":3.0,"date":"2026-10-20","timeFrom":"14:00","timeTo":"15:30"}""",
+            ),
+            sent,
+        )
+    }
+
+    @Test
     fun everyChangeIsWrittenWithTheVersionAndTheItemIsReadAgain() = runTest {
         val data = work { standard(it) }
         val task = loaded(data)

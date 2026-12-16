@@ -4,10 +4,14 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.IsoDate
+import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.TaskArrangement
+import cz.alldots.app.domain.TaskDrop
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -97,6 +101,7 @@ class TasksViewModel internal constructor(
             is TasksAction.ToggleDone, is TasksAction.SkipTask, is TasksAction.Rename, is TasksAction.SetNotes,
             is TasksAction.FlagTask, is TasksAction.Reschedule, is TasksAction.MoveToProject,
             -> action.taskWrite(loaded, catalog.projects)?.let { write(it) }
+            is TasksAction.MoveTask -> move(action)
             is TasksAction.Add -> add(action)
             is TasksAction.OpenDetails -> openDetails(action.taskId)
             TasksAction.DismissNotice -> update { it.copy(notice = null) }
@@ -225,6 +230,24 @@ class TasksViewModel internal constructor(
                 }
                 is RepositoryResult.Content -> if (edit.reload) load(Load.QUIET)
             }
+        }
+    }
+
+    /** Writes the new place of a dragged task, and of the tasks of its day when they are numbered again. */
+    private fun move(action: TasksAction.MoveTask) {
+        val day = IsoDate.parse(today()) ?: return
+        val drop = TaskDrop(action.taskId, action.section, action.afterTaskId, action.beforeTaskId)
+        val placements = TaskArrangement.place(loaded, day, drop)
+        placements.forEach { placement ->
+            val schedule = placement.schedule
+            write(
+                TaskWrite(placement.task, ItemChange.Arrange(placement.order, schedule), reload = schedule != null) {
+                    when (schedule) {
+                        null -> it.copy(manualOrder = placement.order)
+                        else -> it.copy(manualOrder = placement.order, schedule = schedule, effectiveDate = null)
+                    }
+                },
+            )
         }
     }
 

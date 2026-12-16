@@ -70,7 +70,7 @@ struct TasksScreen: View {
 }
 
 // MARK: - Subviews
-private extension TasksScreen {
+extension TasksScreen {
 
     @ViewBuilder var content: some View {
         switch viewModel.state.phase {
@@ -87,13 +87,7 @@ private extension TasksScreen {
         ScrollViewReader { proxy in
             List {
                 tabRow
-                ForEach(shownGroups) { group in
-                    Section {
-                        rows(of: group)
-                    } header: {
-                        groupHeader(group.kind)
-                    }
-                }
+                Section { groups }
                 if !pinnedRows.isEmpty {
                     Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
                 }
@@ -147,14 +141,6 @@ private extension TasksScreen {
     }
 
     @ViewBuilder
-    func rows(of group: TaskGroup) -> some View {
-        ForEach(group.rows.filter { !pinnedIds.contains($0.id) }) { row in
-            rowView(row, in: group.kind)
-        }
-        if group.rows.isEmpty && !searching { allDone }
-    }
-
-    @ViewBuilder
     func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
         if let card = card(for: row) {
             card.id(Self.cardId)
@@ -201,8 +187,10 @@ private extension TasksScreen {
     func groupHeader(_ kind: TaskSectionKind) -> some View {
         Text(kind.title)
             .font(.title3.bold())
-            .textCase(nil)
             .foregroundStyle(kind == .late ? Theme.Colors.destructive : Color.primary)
+            .padding(.top, Theme.Spacing.small)
+            .listRowSeparator(.hidden)
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder var nothingMatches: some View {
@@ -290,7 +278,7 @@ private extension TasksScreen {
 }
 
 // MARK: - State
-private extension TasksScreen {
+extension TasksScreen {
 
     static let emptyAreaHeight: CGFloat = 240
 

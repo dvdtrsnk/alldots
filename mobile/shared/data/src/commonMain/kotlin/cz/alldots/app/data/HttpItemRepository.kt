@@ -176,6 +176,7 @@ internal class HttpItemRepository(
         is ItemChange.Flagged,
         is ItemChange.Reminder,
         is ItemChange.Reschedule,
+        is ItemChange.Arrange,
         -> writes.patch(item.id, change.properties(item.kind), item.version).map { }
         is ItemChange.Repeat -> setRepeat(item, change)
         is ItemChange.SeriesEnd -> RepositoryResult.Failure(FailureKind.REJECTED)
@@ -219,6 +220,8 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
             WorkKeys.ALARM to JsonPrimitive(reminder == TaskReminder.ALARM),
         )
         is ItemChange.Reschedule -> schedule.properties(kind)
+        is ItemChange.Arrange ->
+            mapOf(WorkKeys.MANUAL_ORDER to JsonPrimitive(order)) + schedule?.properties(kind).orEmpty()
         is ItemChange.Repeat,
         is ItemChange.SeriesEnd,
         ItemChange.SkipOccurrence,

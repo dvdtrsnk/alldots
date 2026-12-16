@@ -148,6 +148,8 @@ export async function seedTenDatabasesInTransaction(
     // Derived from timeFrom/timeTo; the generic update path refuses it (system-owned).
     { key: "time", name: "Time", type: "time", owner: "system", ownerProcess: TASKS_MODULE_ID, locked: true },
     { key: "flagged", name: null, type: "checkbox", owner: "user" },
+    // The place of the task among the tasks of its day, lower first; written by a client's drag.
+    { key: "manualOrder", name: null, type: "number", owner: "user" },
     { key: "description", name: null, type: "longText", owner: "user" },
     { key: "since", name: null, type: "date", owner: "system", ownerProcess: TASKS_MODULE_ID },
     { key: "sinceTime", name: null, type: "json", owner: "system", ownerProcess: TASKS_MODULE_ID },

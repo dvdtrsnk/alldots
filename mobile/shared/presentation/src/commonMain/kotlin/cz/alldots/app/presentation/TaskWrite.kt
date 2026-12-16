@@ -28,6 +28,7 @@ internal fun TasksAction.taskWrite(loaded: List<WorkItem>, projects: List<Projec
     is TasksAction.FlagTask -> loaded.named(taskId)?.flagWrite(flagged)
     is TasksAction.Reschedule -> loaded.named(taskId)?.rescheduleWrite(date, timeFrom, timeTo)
     is TasksAction.MoveToProject -> loaded.named(taskId)?.projectWrite(projectId, projects)
+    is TasksAction.MoveTask,
     is TasksAction.SelectTab, TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
     is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry, TasksAction.Refresh,
     is TasksAction.Search, is TasksAction.Add, is TasksAction.OpenDetails, TasksAction.DismissNotice,

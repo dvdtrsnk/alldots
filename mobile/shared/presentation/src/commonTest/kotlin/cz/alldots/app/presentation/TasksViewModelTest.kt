@@ -9,6 +9,7 @@ import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.TaskScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +35,49 @@ class TasksViewModelTest : MainDispatcherTest() {
 
     private fun content(vararg items: cz.alldots.app.domain.WorkItem) {
         fake.onTasks = { RepositoryResult.Content(items.toList()) }
+    }
+
+    @Test fun `a dragged task shows in its new place at once and its order and day are written`() =
+        runTest(dispatcher) {
+            content(
+                aTask("a").copy(manualOrder = 1.0),
+                aTask("b").copy(manualOrder = 2.0),
+                aTask("late", "2026-10-13").copy(manualOrder = 1.0),
+            )
+            val gate = CompletableDeferred<Unit>()
+            fake.onUpdate = { item, _ ->
+                gate.await()
+                RepositoryResult.Content(item)
+            }
+            val vm = tasks()
+            runCurrent()
+
+            vm.onAction(TasksAction.MoveTask("b", TaskSectionKind.TODAY, afterTaskId = null, beforeTaskId = "a"))
+            vm.onAction(TasksAction.MoveTask("late", TaskSectionKind.TODAY, afterTaskId = "b", beforeTaskId = "a"))
+
+            assertEquals(listOf("b", "late", "a"), vm.rows(TaskSectionKind.TODAY).map { it.id })
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(
+                listOf(
+                    ItemChange.Arrange(0.0),
+                    ItemChange.Arrange(0.5, Schedule(WORK_TODAY, null, null)),
+                ),
+                fake.updates.map { it.second },
+            )
+        }
+
+    @Test fun `a move the server refuses puts the task back with a notice`() = runTest(dispatcher) {
+        content(aTask("a").copy(manualOrder = 1.0), aTask("b").copy(manualOrder = 2.0))
+        fake.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.REJECTED) }
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(TasksAction.MoveTask("b", TaskSectionKind.TODAY, afterTaskId = null, beforeTaskId = "a"))
+        runCurrent()
+
+        assertEquals(listOf("a", "b"), vm.rows(TaskSectionKind.TODAY).map { it.id })
+        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
     }
 
     @Test fun `a row shows the colour the catalog gives its project, not the one the task was loaded with`() =

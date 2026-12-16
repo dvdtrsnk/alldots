@@ -80,6 +80,24 @@ final class SharedTasksActionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTasksMapsADraggedTaskToItsGroupAndNeighbours() throws {
+        let kinds: [(TaskSectionKind, SharedSDK.TaskSectionKind)] = [
+            (.late, .late), (.today, .today), (.tomorrow, .tomorrow), (.week, .week), (.later, .later),
+            (.noDate, .none)
+        ]
+        for (kind, expected) in kinds {
+            let move = try XCTUnwrap(
+                Tasks.action(
+                    .moveTask(taskId: "t1", section: kind, afterTaskId: "a", beforeTaskId: nil)
+                ) as? SharedSDK.TasksActionMoveTask
+            )
+            XCTAssertEqual(move.section, expected)
+            XCTAssertEqual([move.taskId, move.afterTaskId], ["t1", "a"])
+            XCTAssertNil(move.beforeTaskId)
+        }
+    }
+
+    @MainActor
     func testTasksMapsAddingATaskAndOpeningItsDetails() throws {
         let add = try XCTUnwrap(
             Tasks.action(

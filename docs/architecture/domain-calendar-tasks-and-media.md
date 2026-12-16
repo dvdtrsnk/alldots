@@ -664,6 +664,13 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   the TypeScript recurrence owner and writes `missed` through a status-only handover; an existing latest occurrence is
   reserved `FOR UPDATE NOWAIT` (55P03 rolls back the batch for retry).
 
+### Manual order
+
+- `manualOrder` is a user-owned number of a task: its place among the tasks of its day, lower first. The mobile Tasks list sorts
+  the tasks of a day by it, the tasks without one after those with one (by start time, then title). Moving a task
+  writes it, and the task's `date` with it when the move puts the task on another day, in one patch through the
+  choke point. The server reads it nowhere; a series does not copy it to the next occurrence.
+
 ### Value-link inheritance
 
 Link rules declared in the `systemDatabases` manifest (engine: [data-model-and-writes.md](data-model-and-writes.md)):
