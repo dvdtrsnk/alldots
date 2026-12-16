@@ -6,6 +6,7 @@ import type {
   ItemPurgePreLockHook,
   ItemRestorePreLockHook,
   ItemUpdateHook,
+  ItemUpdatePreLockHook,
 } from "../chokePoint/hooks.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -46,6 +47,11 @@ export const taskTreeItemDeletePreLockHook: ItemDeletePreLockHook = ({ client })
 export const taskTreeItemRestorePreLockHook: ItemRestorePreLockHook = ({ client }) => lockTaskTreeShared(client);
 
 export const taskTreeItemPurgePreLockHook: ItemPurgePreLockHook = ({ client }) => lockTaskTreeShared(client);
+
+/** The same for a write that completes a task, so the subtasks `taskTreeCompletionHook` completes cannot change. */
+export const taskTreeItemUpdatePreLockHook: ItemUpdatePreLockHook = async ({ client, patch }) => {
+  if (patch.status === "done") await lockTaskTreeShared(client);
+};
 
 /**
  * A task set to `done` from another status completes its live subtasks that are neither `done` nor `wontDo`, as the

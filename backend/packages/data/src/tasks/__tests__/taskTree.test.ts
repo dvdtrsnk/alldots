@@ -12,11 +12,12 @@ import type { WriterIdentity } from "../../chokePoint/writerKind.js";
 import { ValidationError } from "../../errors.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { TASKS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
+import { withTenantTransaction } from "../../testSupport/tenantFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import { startTaskSeries } from "../../testSupport/taskSeriesFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../taskRecurrenceRoutes.js";
 import type { TaskRecurrenceRule } from "../taskRecurrenceRule.js";
-import { TASK_PARENT_KEY, TASK_SUBTASKS_KEY, TASK_TREE_MAX_DEPTH } from "../taskTree.js";
+import { lockTaskTree, TASK_PARENT_KEY, TASK_SUBTASKS_KEY, TASK_TREE_MAX_DEPTH } from "../taskTree.js";
 
 // Seeding the system databases of two tenants is the slow part of this file.
 const SEEDING_TEST_TIMEOUT_MS = 120_000;
@@ -114,6 +115,19 @@ async function seriesCount(itemId: string): Promise<number> {
 
 function startRepeating(id: string): Promise<unknown> {
   return run(() => createTaskRecurrenceSetRouteHandler(pool)({ params: { id }, body: { preset: "daily" }, identity }));
+}
+
+async function waitForTreeLockWaiter(): Promise<void> {
+  for (let attempt = 0; attempt < 250; attempt += 1) {
+    const { rows: waiting } = await admin.query<{ pid: number }>(
+      `SELECT pid FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+         AND query LIKE '%pg_advisory_xact_lock_shared(hashtextextended(''tasks-tree:''%'`,
+    );
+    if (waiting[0]) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("No write waited for the task tree lock");
 }
 
 async function expectRefusal(promise: Promise<unknown>, code: string): Promise<void> {
@@ -311,6 +325,39 @@ describe("the task tree", () => {
         expect(after.get(id)).toMatchObject({ status: "done", completed_on: "2026-12-01" });
       }
       expect(after.get(wontDo)?.status).toBe("wontDo");
+    });
+
+    it("waits for a move holding the tree lock before it locks the completed task", async () => {
+      const [root, child] = await newChain(2);
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const move = run(() =>
+        withTenantTransaction(pool, tenant, async (client) => {
+          await lockTaskTree(client);
+          locked();
+          await released;
+        }),
+      );
+      await held;
+
+      const completion = run(() =>
+        cp.updateItem({ databaseId: tasksId, itemId: root!, propertiesPatch: { status: "done" } }),
+      );
+      try {
+        await waitForTreeLockWaiter();
+      } finally {
+        release();
+        await move;
+      }
+      await completion;
+
+      expect((await rows([child!])).get(child!)?.status).toBe("done");
     });
 
     it("leaves the parent open when a subtask is completed, and the subtasks done when the parent reopens", async () => {

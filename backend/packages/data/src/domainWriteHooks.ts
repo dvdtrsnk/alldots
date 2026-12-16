@@ -19,6 +19,7 @@ import {
   taskTreeItemDeletePreLockHook,
   taskTreeItemPurgePreLockHook,
   taskTreeItemRestorePreLockHook,
+  taskTreeItemUpdatePreLockHook,
 } from "./tasks/taskTreeCascade.js";
 import {
   projectTreeEdgeChangedHook,
@@ -317,6 +318,8 @@ const itemUpdatePreLockHooks: readonly (readonly [string, ItemUpdatePreLockHook]
   [EVENTS_MODULE_ID, accountCalendarEventUpdatePreLockHook],
   // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
   [EVENTS_MODULE_ID, seriesOccurrenceUpdatePreLockHook],
+  // Lock order: the task tree lock before a completed task's row, as a trash of a task takes them.
+  [TASKS_MODULE_ID, taskTreeItemUpdatePreLockHook],
 ];
 
 const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook])[] = [

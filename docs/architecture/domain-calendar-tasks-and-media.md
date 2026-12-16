@@ -653,7 +653,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   stay. Delete, restore and purge take the task tree lock shared before the series pre-lock hook locks any task.
 - **Completion.** An item update hook sets each live subtask that is neither `done` nor `wontDo` to `done`, on the
   parent's completion day and as the parent's writer, when the parent becomes `done`; each subtask's write runs the
-  hook again, so the whole subtree completes. Reopening a parent changes no subtask.
+  hook again, so the whole subtree completes. Reopening a parent changes no subtask. A write that sets `done` takes
+  the task tree lock shared in an update pre-lock hook, before it locks the task, so the subtasks it completes cannot
+  move under it.
 
 ### Host Events (task in event)
 
