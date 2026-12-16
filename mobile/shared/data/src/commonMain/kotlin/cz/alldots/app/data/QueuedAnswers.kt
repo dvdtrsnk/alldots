@@ -1,10 +1,14 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.ClockTime
+import cz.alldots.app.domain.SleepRules
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -29,6 +33,21 @@ internal object QueuedAnswers {
     }
 
     /**
+     * What the item [request] is made to is called, as far as the device knows: the name a create gives it, else the
+     * kept object of the item its path names ([kept], by id), else the name it sets; `null` when none names it.
+     */
+    fun title(route: QueuedRoute, request: ApiRequest, kept: Map<String, JsonObject>): String? {
+        val properties = body(request)["properties"] as? JsonObject
+        fun text(key: String) = (properties?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val itemId = segment(request.path, ITEM_SEGMENT)
+        val named = text("name") ?: text("title")
+        return when (route) {
+            QueuedRoute.CREATE_ITEM -> named
+            else -> itemId?.let { kept[it]?.titleOf() } ?: named
+        }
+    }
+
+    /**
      * The answer to [request] queued under [route] at [queuedAt]: [newId] is the id made for what it creates and
      * [kept] the newest kept object of each id [lookups] named that the device holds.
      */
@@ -43,6 +62,7 @@ internal object QueuedAnswers {
         QueuedRoute.PATCH_ITEM -> patched(request, queuedAt, kept)
         QueuedRoute.OCCURRENCE -> occurrence(request, newId.orEmpty(), queuedAt, kept)
         QueuedRoute.PERIOD_PAGE -> ApiResponse.Success(OK_STATUS, buildJsonObject { put("itemId", newId) }.toString())
+        QueuedRoute.SLEEP_NIGHT -> sleepNight(request)
         QueuedRoute.DELETE_ITEM,
         QueuedRoute.SET_RELATION,
         QueuedRoute.ADD_RELATION,
@@ -136,6 +156,40 @@ internal object QueuedAnswers {
             key to targets
         }
 
+    /**
+     * The night a change of its times answers: the night as the change sets it when it names both times and the alarm,
+     * else no night, because the rest of it is the plan's and only the server knows it.
+     */
+    private fun sleepNight(request: ApiRequest): ApiResponse.Success {
+        val body = body(request)
+        val night = segment(request.path, SLEEP_NIGHT_SEGMENT)
+        val bed = (body["bedTime"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val wake = (body["wakeTime"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val alarm = (body["alarm"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+        val bedTime = bed?.let(ClockTime::parse)
+        val wakeTime = wake?.let(ClockTime::parse)
+        val times = if (bedTime != null && wakeTime != null) bedTime to wakeTime else null
+        val answer = buildJsonObject {
+            if (night == null || times == null || alarm == null) {
+                put("night", JsonNull)
+            } else {
+                put(
+                    "night",
+                    buildJsonObject {
+                        put("night", night)
+                        put("bedTime", bed)
+                        put("wakeTime", wake)
+                        put("alarm", alarm)
+                        put("changed", true)
+                        put("durationMinutes", SleepRules.durationMinutes(times.first, times.second))
+                        put("skippedTriggerIds", body["skippedTriggerIds"] as? JsonArray ?: JsonArray(emptyList()))
+                    },
+                )
+            }
+        }
+        return ApiResponse.Success(OK_STATUS, answer.toString())
+    }
+
     private fun body(request: ApiRequest): JsonObject = request.body?.let { text ->
         try {
             ApiJson.parseToJsonElement(text) as? JsonObject
@@ -148,6 +202,7 @@ internal object QueuedAnswers {
     private const val ITEM_SEGMENT = 3
     private const val SERIES_SEGMENT = 4
     private const val OCCURRENCE_DATE_SEGMENT = 6
+    private const val SLEEP_NIGHT_SEGMENT = 4
 }
 
 /** The [index]-th segment of [path] (`/api/items/i1`: 1 is `api`, 3 is `i1`), or `null`. */

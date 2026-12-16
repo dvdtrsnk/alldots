@@ -5,13 +5,19 @@ import cz.alldots.app.domain.ACCOUNT_LOCALES
 import cz.alldots.app.domain.AccountRepository
 import cz.alldots.app.domain.AccountSummary
 import cz.alldots.app.domain.AuthRepository
+import cz.alldots.app.domain.NoOfflineStatus
+import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RequestPasswordReset
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SignOut
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 /**
@@ -22,7 +28,9 @@ import kotlinx.coroutines.launch
  * (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md): they include the switch of an
  * app module made here and one made anywhere, which changes the trash count the server reports, as the profile stays
  * open under the page that switches it. A newer read supersedes an older one, so an answer that was read before the
- * latest event and arrives after it is dropped. A quiet read that fails keeps the figures on screen.
+ * latest event and arrives after it is dropped. A quiet read that fails keeps the figures on screen. The changes of the
+ * device that wait for the server are counted from [offline] as they change, so the sign-out can say they would be
+ * lost.
  */
 class ProfileViewModel internal constructor(
     private val account: AccountRepository,
@@ -30,11 +38,17 @@ class ProfileViewModel internal constructor(
     private val requestReset: RequestPasswordReset,
     private val signOut: SignOut,
     changes: Flow<Unit> = emptyFlow(),
+    offline: OfflineStatusSource = NoOfflineStatus,
 ) : ScreenViewModel<ProfileState, ProfileAction, ProfileEffect>(identity(auth)) {
     private var loadJob: Job? = null
 
     init {
         reloadOnChanges(changes) { load(quietly = true) }
+        offline.status
+            .map { it.waiting }
+            .distinctUntilChanged()
+            .onEach { waiting -> update { it.copy(unsentChanges = waiting) } }
+            .launchIn(viewModelScope)
         load(quietly = false)
     }
 

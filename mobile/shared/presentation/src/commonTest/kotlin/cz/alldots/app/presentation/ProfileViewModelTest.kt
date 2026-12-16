@@ -5,12 +5,15 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.AccountDevice
 import cz.alldots.app.domain.AccountRepository
 import cz.alldots.app.domain.AccountSummary
+import cz.alldots.app.domain.OfflineStatus
+import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -71,6 +74,24 @@ class ProfileViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(ProfilePhase.CONTENT, vm.state.value.phase)
         assertEquals(FIGURES, vm.state.value.figures)
+        vm.close()
+    }
+
+    @Test fun `the changes that wait for the server are counted as they change`() = runTest(dispatcher) {
+        val status = MutableStateFlow(OfflineStatus(offline = true, waiting = 2, failed = 0))
+        val source = object : OfflineStatusSource {
+            override val status = status
+            override suspend fun forgetFailures() = Unit
+            override suspend fun retry(id: String) = Unit
+            override suspend fun discard(id: String) = Unit
+        }
+        val vm = accountFactory(ScriptedProfileAccount(), FakeAuthRepository(initial = signedIn), offline = source)
+            .profileViewModel()
+        runCurrent()
+        assertEquals(2, vm.state.value.unsentChanges)
+        status.value = OfflineStatus(offline = false, waiting = 0, failed = 0)
+        runCurrent()
+        assertEquals(0, vm.state.value.unsentChanges)
         vm.close()
     }
 

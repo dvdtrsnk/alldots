@@ -58,7 +58,8 @@ internal fun ApiRequest.holdsDay(day: String?, root: JsonObject): Boolean {
 
 /** [this] page with [item] in `items`, placed by the first key of [sort] when the item has a value for it. */
 internal fun JsonObject.withItem(item: JsonObject, sort: JsonElement?): JsonObject {
-    val items = (this["items"] as? JsonArray)?.toList() ?: return this
+    val items = (this["items"] as? JsonArray)?.toList()?.takeIf { list -> list.none { it.idOf() == item.idOf() } }
+        ?: return this
     val order = ((sort as? JsonArray)?.firstOrNull() as? JsonObject)
     val property = order?.text("property")
     val descending = order?.text("direction") == "desc"
@@ -77,7 +78,8 @@ internal fun JsonObject.withItem(item: JsonObject, sort: JsonElement?): JsonObje
 
 /** [this] timeline or agenda with [entry] in `items`, after the entries of the same day and time or earlier. */
 internal fun JsonObject.withEntry(entry: JsonObject): JsonObject {
-    val items = (this["items"] as? JsonArray)?.toList() ?: return this
+    val items = (this["items"] as? JsonArray)?.toList()?.takeIf { list -> list.none { it.idOf() == entry.idOf() } }
+        ?: return this
     val key = entry.text("date").orEmpty() + entry.text("timeFrom").orEmpty()
     val index = items.indexOfFirst { other ->
         val node = other as? JsonObject

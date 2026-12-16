@@ -167,7 +167,7 @@ class HomeSDK(
     )
 
     /** The profile and the account screens below it. */
-    val account: AccountSDK = AccountSDK.create(auth.api, auth, collectionReads)
+    val account: AccountSDK = AccountSDK.create(auth.api, auth, collectionReads, offline ?: NoOfflineStatus)
 
     /** The generic collection screens: any database's items, and one item of it. */
     val collections: CollectionSDK =

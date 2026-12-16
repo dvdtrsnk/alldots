@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
+import cz.alldots.app.domain.RefusedChange
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CoroutineScope
@@ -115,10 +116,10 @@ class OfflineLayer internal constructor(
     private val reads = KeptReads(store, state, scope)
 
     /** The note pages read and written through the device. */
-    val pages = OfflinePages(store, state) { writes.sender() }
+    val pages = OfflinePages(store, state) { writes.sender }
 
     /** The Inbox captures that wait for the server, sent through the window's sender; never removed by [clear]. */
-    internal val captures = CaptureOutbox(store, scope, state, clock, newId) { writes.sender() }
+    internal val captures = CaptureOutbox(store, scope, state, clock, newId) { writes.sender }
     private val captureViews = CaptureViews(store, captures)
 
     init {
@@ -150,7 +151,8 @@ class OfflineLayer internal constructor(
      */
     override val status: Flow<OfflineStatus> =
         combine(state.connectivity.offlineChanges, writes.status, captures.waiting) { offline, queue, captured ->
-            OfflineStatus(offline, queue.waiting + captured, queue.failures.size)
+            val refused = queue.failures.map { RefusedChange(it.id, it.title, it.change, it.kind) }
+            OfflineStatus(offline, queue.waiting + captured, refused.size, refused)
         }.distinctUntilChanged()
 
     /**
@@ -167,7 +169,8 @@ class OfflineLayer internal constructor(
         val account = accountKey(session)
         val queued = store.queue.state(account)
         val resolved = queued?.let { request.resolved(it.ids) } ?: request
-        val answer = views.project(account, resolved, reads.answer(account, resolved, transmit), queued)
+        val read = reads.answer(account, resolved, transmit)
+        val answer = views.project(account, resolved, read.response, read.acknowledged, queued)
         return captureViews.project(session, account, resolved, answer)
     }
 
@@ -241,6 +244,14 @@ class OfflineLayer internal constructor(
         writes.forgetFailures()
     }
 
+    override suspend fun retry(id: String) {
+        writes.retry(id)
+    }
+
+    override suspend fun discard(id: String) {
+        writes.forgetFailures(id)
+    }
+
     /**
      * Removes everything kept, the queue included, as the session ended. The Inbox captures stay on the device until
      * the server created them; with nobody signed in none of them is counted.
@@ -296,7 +307,7 @@ private class KeptReads(
         account: String,
         request: ApiRequest,
         transmit: suspend (ApiRequest) -> ApiResponse,
-    ): ApiResponse {
+    ): ReadAnswer {
         val key = request.key()
         // Taken before the kept answer is read: the loaded list is stored after the answers of a switch it applies are
         // removed, so a read that finds the list loaded cannot be given an answer that the switch removed.
@@ -317,19 +328,24 @@ private class KeptReads(
         if (kept != null && served != null) {
             if (served.probe) probe(account, key, request, transmit)
             if (served.readAgain) readAgain(account, key, request, transmit, kept)
-            return kept.toResponse()
+            return ReadAnswer(kept.toResponse(), kept.acknowledged)
         }
-        val sent = sending()
+        val sent = sending(account)
         return settle(account, key, transmit(request), kept, sent) { itemCopy(account, request) }
     }
 
     /** What is known now, to be stored with a request that goes out. */
-    private suspend fun sending() = Sent(state.locked { state.freshness.signal }, store.answersClearedNow())
+    private suspend fun sending(account: String) = Sent(
+        state.locked { state.freshness.signal },
+        store.answersClearedNow(),
+        store.queue.state(account)?.acknowledged ?: 0,
+    )
 
     /**
      * Keeps or forgets what [response] answered for [key]; a request that got no answer, a `5xx` or a `429` returns
      * [kept], else [copy], else the failure. A request that went out before the answers were cleared
-     * ([OfflineStore.clearAnswers]) is returned but not kept, as it may hold what the clear removed.
+     * ([OfflineStore.clearAnswers]) is returned but not kept, as it may hold what the clear removed. What is
+     * returned names the acknowledged writes its answer may lack ([ReadAnswer]).
      */
     private suspend fun settle(
         account: String,
@@ -338,36 +354,49 @@ private class KeptReads(
         kept: KeptAnswer?,
         sent: Sent,
         copy: suspend () -> ApiResponse? = { null },
-    ): ApiResponse = when (response) {
+    ): ReadAnswer = when (response) {
         is ApiResponse.Success -> {
-            val kept =
-                store.answers.keep(account, key, KeptAnswer(response.status, response.body, response.etag), sent.clears)
+            val answer = KeptAnswer(response.status, response.body, response.etag, sent.acknowledged)
+            val keeps = store.answers.keep(account, key, answer, sent.clears)
             state.locked {
-                if (kept) state.freshness.kept(account, key, sent.signal) else state.freshness.unkept(account, key)
+                if (keeps) state.freshness.kept(account, key, sent.signal) else state.freshness.unkept(account, key)
             }
             state.reached()
-            response
+            ReadAnswer(response, sent.acknowledged)
         }
         is ApiResponse.Failure -> when {
             response.status == null -> {
                 state.answered(response)
-                kept?.toResponse() ?: copy() ?: response
+                fallback(response, kept, copy)
             }
             response.kind == FailureKind.UNAVAILABLE -> {
                 state.reached()
-                kept?.toResponse() ?: copy() ?: response
+                fallback(response, kept, copy)
             }
             response.status == NOT_FOUND_STATUS -> {
                 store.answers.forget(account, key)
                 state.locked { state.freshness.forgot(account, key) }
                 state.reached()
-                response
+                ReadAnswer(response, sent.acknowledged)
             }
             else -> {
                 state.reached()
-                response
+                ReadAnswer(response, sent.acknowledged)
             }
         }
+    }
+
+    /**
+     * [kept], else [copy], else [response]. A copy may predate every acknowledged write, so it is shown with all of
+     * them; they apply to an answer that already holds them without changing it.
+     */
+    private suspend fun fallback(
+        response: ApiResponse,
+        kept: KeptAnswer?,
+        copy: suspend () -> ApiResponse?,
+    ): ReadAnswer {
+        if (kept != null) return ReadAnswer(kept.toResponse(), kept.acknowledged)
+        return ReadAnswer(copy() ?: response, 0)
     }
 
     /**
@@ -383,7 +412,7 @@ private class KeptReads(
     ) {
         scope.launch {
             try {
-                val sent = sending()
+                val sent = sending(account)
                 val response = transmit(request)
                 settle(account, key, response, kept, sent)
                 val changed = when (response) {
@@ -421,7 +450,7 @@ private class KeptReads(
     ) {
         scope.launch {
             try {
-                val sent = sending()
+                val sent = sending(account)
                 settle(account, key, transmit(request), null, sent)
             } finally {
                 withContext(NonCancellable) { state.locked { state.connectivity.probeEnded() } }
@@ -448,8 +477,17 @@ private class KeptReads(
     private class Served(val probe: Boolean, val readAgain: Boolean = false)
 }
 
-/** What was known when a request went out: the change signals it followed and how often the answers were cleared. */
-private class Sent(val signal: FreshnessStamp, val clears: Long)
+/**
+ * What was known when a request went out: the change signals it followed, how often the answers were cleared and how
+ * many queued writes the server had acknowledged.
+ */
+private class Sent(val signal: FreshnessStamp, val clears: Long, val acknowledged: Long)
+
+/**
+ * An answer of a read of the offline set, and how many queued writes the server had acknowledged when its request went
+ * out: the acknowledged writes after those are shown in it.
+ */
+internal class ReadAnswer(val response: ApiResponse, val acknowledged: Long)
 
 /** How long the answers read again behind those given at once are gathered before the windows are told. */
 private val TELL_WINDOWS_AFTER: Duration = 150.milliseconds
@@ -478,9 +516,22 @@ internal class LayerState(timeSource: TimeSource) {
 
     suspend fun <T> locked(block: () -> T): T = lock.withLock { block() }
 
-    /** A write of the queue changed what every window shows: the kept answers turn stale and the windows are told. */
+    /**
+     * A write the device kept reached the server or was refused, changing what every window shows: the kept answers
+     * turn stale, a read waits for the server so it shows that, and the windows are told.
+     */
     suspend fun changed() {
         locked { freshness.wrote() }
+        mutableChanges.tryEmit(Unit)
+    }
+
+    /**
+     * A queued write was acknowledged or refused: the kept answers turn stale but are still answered at once, as they
+     * show the acknowledged write ([QueuedViews]) and no longer the refused one, and their requests go out behind them;
+     * the windows are told.
+     */
+    suspend fun settled() {
+        locked { freshness.changed() }
         mutableChanges.tryEmit(Unit)
     }
 

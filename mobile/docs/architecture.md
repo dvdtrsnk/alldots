@@ -789,10 +789,12 @@ it holds the steps. Following the Settings feature, a new feature touches:
 
 The shared layer keeps the answers of the offline set, the pages and the write queue, and the mail thread lists.
 `OfflineLayer`, `OfflineStore` and `KeptQueue` (`shared/data`) answer the reads of `OfflineRoutes` from the device and
-read them again behind, queue the writes made without a connection in order, and keep the text of note pages; a frame
-of the sync socket ends the offline state
+read them again behind, answer the writes they show from the queue at once (with or without a connection) and send
+them in order behind, list the writes the server refused for the person to send again or discard, and keep the text of
+note pages; a read outside the offline set waits until the queue is sent, and a frame of the sync socket ends the
+offline state
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
-`docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md`,
+`docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`,
 `docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md`).
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
@@ -869,7 +871,7 @@ _Mobile_ section).
   ignored, and `WritingItems` is the one registry that ignores a move of a project whose earlier write is still
   running, whichever of the two moves it is. Offline the two writes queue in that order and replay in it; a clearing
   the server refuses only at replay drops that write and does not stop the tag write
-  (`docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md`).
+  (`docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 - The device sends the database's `collectionFilter` with every query, which is what leaves system projects out of that
   list; the server applies it only to counts with `collection: true`, and the catalog's read of the tree sends none,
   so a system project is in that tree marked `system`. The Move-under picker is `ProjectTree.moveTargetsOf`,

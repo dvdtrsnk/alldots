@@ -1,8 +1,11 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
+import cz.alldots.app.domain.RefusedChange
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -11,16 +14,35 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A status the test sets, counting how often the failures were forgotten; [refusing] makes forgetting throw. */
+private val REFUSED = RefusedChange("w1", "Call", ChangeKind.CHANGED, FailureKind.REJECTED)
+
+/**
+ * A status the test sets, counting how often the failures were forgotten and which were retried or discarded;
+ * [refusing] makes every step throw.
+ */
 private class FakeOfflineStatus : OfflineStatusSource {
     override val status = MutableStateFlow(OfflineStatus(offline = false, waiting = 0, failed = 0))
     var forgotten = 0
+    val retried = mutableListOf<String>()
+    val discarded = mutableListOf<String>()
     var refusing = false
 
     override suspend fun forgetFailures() {
         forgotten += 1
         check(!refusing) { "the store could not be written" }
-        status.value = status.value.copy(failed = 0)
+        status.value = status.value.copy(failed = 0, refused = emptyList())
+    }
+
+    override suspend fun retry(id: String) {
+        retried += id
+        check(!refusing) { "the store could not be written" }
+        status.value = status.value.copy(waiting = status.value.waiting + 1, failed = 0, refused = emptyList())
+    }
+
+    override suspend fun discard(id: String) {
+        discarded += id
+        check(!refusing) { "the store could not be written" }
+        status.value = status.value.copy(failed = 0, refused = emptyList())
     }
 }
 
@@ -87,6 +109,61 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(1, source.forgotten)
         assertEquals(0, vm.state.value.failed)
+        vm.close()
+    }
+
+    @Test fun `each refused change is shown with its title kind and reason`() = runTest(dispatcher) {
+        val kinds = listOf(
+            ChangeKind.CREATED to RefusedChangeKind.CREATED,
+            ChangeKind.CHANGED to RefusedChangeKind.CHANGED,
+            ChangeKind.DELETED to RefusedChangeKind.DELETED,
+            ChangeKind.OTHER to RefusedChangeKind.OTHER,
+        )
+        source.status.value = OfflineStatus(
+            offline = false,
+            waiting = 0,
+            failed = kinds.size,
+            refused = kinds.mapIndexed { index, (kind, _) ->
+                RefusedChange("w$index", null, kind, FailureKind.NOT_FOUND)
+            },
+        )
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        assertEquals(
+            kinds.mapIndexed { index, (_, row) -> RefusedChangeRow("w$index", null, row, FailureKind.NOT_FOUND) },
+            vm.state.value.refused,
+        )
+        vm.close()
+    }
+
+    @Test fun `retrying or discarding a refused change hands its id over and the state follows`() =
+        runTest(dispatcher) {
+            source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 1, refused = listOf(REFUSED))
+            val vm = SyncStatusViewModel(source)
+            runCurrent()
+            assertEquals(
+                listOf(RefusedChangeRow("w1", "Call", RefusedChangeKind.CHANGED, FailureKind.REJECTED)),
+                vm.state.value.refused
+            )
+            vm.onAction(SyncStatusAction.Retry("w1"))
+            runCurrent()
+            assertEquals(listOf("w1"), source.retried)
+            assertEquals(SyncStatusState(offline = false, waiting = 1, failed = 0), vm.state.value)
+            vm.onAction(SyncStatusAction.Discard("w2"))
+            runCurrent()
+            assertEquals(listOf("w2"), source.discarded)
+            vm.close()
+        }
+
+    @Test fun `a retry or a discard that fails leaves the refused change shown`() = runTest(dispatcher) {
+        source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 1, refused = listOf(REFUSED))
+        source.refusing = true
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        vm.onAction(SyncStatusAction.Retry("w1"))
+        vm.onAction(SyncStatusAction.Discard("w1"))
+        runCurrent()
+        assertEquals(1, vm.state.value.refused.size)
         vm.close()
     }
 

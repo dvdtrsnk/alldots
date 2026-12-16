@@ -8,6 +8,7 @@ import cz.alldots.app.data.HttpAccountUsageRepository
 import cz.alldots.app.data.HttpAppModulesRepository
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CollectionReads
+import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.presentation.AccountViewModelFactory
 import cz.alldots.app.presentation.AiUsageViewModel
 import cz.alldots.app.presentation.AppModulesSettingsViewModel
@@ -33,7 +34,12 @@ class AccountSDK internal constructor(private val factory: AccountViewModelFacto
     fun trashViewModel(): TrashViewModel = factory.trashViewModel()
 
     internal companion object {
-        fun create(api: AuthenticatedApi, auth: AuthRepository, reads: CollectionReads): AccountSDK = AccountSDK(
+        fun create(
+            api: AuthenticatedApi,
+            auth: AuthRepository,
+            reads: CollectionReads,
+            offline: OfflineStatusSource,
+        ): AccountSDK = AccountSDK(
             AccountViewModelFactory(
                 account = HttpAccountRepository(api),
                 notifications = HttpAccountNotificationRepository(api),
@@ -42,6 +48,7 @@ class AccountSDK internal constructor(private val factory: AccountViewModelFacto
                 auth = auth,
                 appModules = HttpAppModulesRepository(api),
                 changes = api.changes.events,
+                offline = offline,
             ),
         )
     }

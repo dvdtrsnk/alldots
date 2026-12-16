@@ -1,12 +1,13 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.ChangeKind
 import io.ktor.http.HttpMethod
 
 /**
  * The reads of the offline set: the requests whose answers [OfflineLayer] keeps on the device
- * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md). Mail, files, recordings, transcripts, search,
- * Semp, the account apart from its notification preferences and its app modules, and the session are not among them,
- * so their reads always go to the server.
+ * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md). Mail, files, recordings, search, the runs and
+ * projects of Semp, the account's sessions and AI usage details, and the session are not among them, so their reads
+ * always go to the server.
  */
 internal object OfflineRoutes {
     private val keptGets: List<Regex> = listOf(
@@ -26,6 +27,18 @@ internal object OfflineRoutes {
         "/api/inbox/cards",
         "/api/inbox/cards/count",
         "/api/inbox-types",
+        "/api/account/summary",
+        "/api/transcripts",
+        "/api/transcripts/[^/]+",
+        "/api/trash/items",
+        "/api/trash/databases",
+        "/api/events/[^/]+/tasks",
+        "/api/events/[^/]+/transcript-action-items",
+        "/api/approval-requests",
+        "/api/approval-requests/count",
+        "/api/approval-requests/[^/]+",
+        "/api/semp-status/summary",
+        "/api/ai-usage/summary",
     ).map(::route)
 
     private val keptPosts: List<Regex> = listOf(
@@ -61,10 +74,12 @@ internal object OfflineRoutes {
 }
 
 /**
- * The writes of the offline set that wait in the queue without a connection
- * (docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md). [template] names the route
+ * The writes of the offline set that wait in the queue
+ * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md). [template] names the route
  * without its ids, as a recorded failure shows it; [createsId] tells that the write creates something whose id the
- * device makes up until the server answers. Every other write goes to the server as before, and so does
+ * device makes up until the server answers; [shownAtOnce] tells that the answers of the offline set show the write
+ * from the queue ([QueuedWriteProjection]), so it is queued and answered at once even with a connection. Every other
+ * write goes to the server as before, and so does
  * `POST /api/calendar/items/:id/duplicate`, which the server cannot recognize when it is sent twice. An Inbox capture
  * (`POST /api/inbox/items`) is not queued here: it waits in the [CaptureOutbox]
  * (docs/adr/2026-11-27-inbox-captures-wait-in-a-device-outbox-that-outlives-the-session.md).
@@ -74,20 +89,48 @@ internal enum class QueuedRoute(
     pattern: String,
     val template: String,
     val createsId: Boolean = false,
+    val shownAtOnce: Boolean = false,
+    val change: ChangeKind = ChangeKind.OTHER,
 ) {
-    CREATE_ITEM(HttpMethod.Post, "/api/databases/[^/]+/items", "POST /api/databases/:id/items", createsId = true),
-    PATCH_ITEM(HttpMethod.Patch, "/api/items/[^/]+", "PATCH /api/items/:id"),
-    DELETE_ITEM(HttpMethod.Delete, "/api/items/[^/]+", "DELETE /api/items/:id"),
-    SET_RELATION(HttpMethod.Put, "/api/items/[^/]+/relations/[^/]+", "PUT /api/items/:id/relations/:key"),
+    CREATE_ITEM(
+        HttpMethod.Post,
+        "/api/databases/[^/]+/items",
+        "POST /api/databases/:id/items",
+        createsId = true,
+        shownAtOnce = true,
+        change = ChangeKind.CREATED,
+    ),
+    PATCH_ITEM(
+        HttpMethod.Patch,
+        "/api/items/[^/]+",
+        "PATCH /api/items/:id",
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
+    DELETE_ITEM(
+        HttpMethod.Delete,
+        "/api/items/[^/]+",
+        "DELETE /api/items/:id",
+        shownAtOnce = true,
+        change = ChangeKind.DELETED,
+    ),
+    SET_RELATION(
+        HttpMethod.Put,
+        "/api/items/[^/]+/relations/[^/]+",
+        "PUT /api/items/:id/relations/:key",
+        shownAtOnce = true,
+    ),
     ADD_RELATION(
         HttpMethod.Put,
         "/api/items/[^/]+/relations/[^/]+/[^/]+",
         "PUT /api/items/:id/relations/:key/:target",
+        shownAtOnce = true,
     ),
     REMOVE_RELATION(
         HttpMethod.Delete,
         "/api/items/[^/]+/relations/[^/]+/[^/]+",
         "DELETE /api/items/:id/relations/:key/:target",
+        shownAtOnce = true,
     ),
     VALUE_LINK(HttpMethod.Post, "/api/items/[^/]+/links/[^/]+/[^/]+", "POST /api/items/:id/links/:key/:action"),
     OCCURRENCE(
@@ -95,6 +138,7 @@ internal enum class QueuedRoute(
         "/api/(events|tasks)/series/[^/]+/occurrences/[^/]+",
         "POST /api/:family/series/:id/occurrences/:date",
         createsId = true,
+        shownAtOnce = true,
     ),
     SET_TASK_RECURRENCE(HttpMethod.Put, "/api/tasks/[^/]+/recurrence", "PUT /api/tasks/:id/recurrence"),
     CLEAR_TASK_RECURRENCE(HttpMethod.Delete, "/api/tasks/[^/]+/recurrence", "DELETE /api/tasks/:id/recurrence"),
@@ -110,6 +154,7 @@ internal enum class QueuedRoute(
         HttpMethod.Post,
         "/api/calendar/invitations/[^/]+/respond",
         "POST /api/calendar/invitations/:id/respond",
+        shownAtOnce = true,
     ),
     EVENT_ATTENDANCE_ANSWER(
         HttpMethod.Post,
@@ -127,6 +172,7 @@ internal enum class QueuedRoute(
         "PUT /api/journal/periods/:type/:period/doc",
         createsId = true,
     ),
+    SLEEP_NIGHT(HttpMethod.Put, "/api/sleep/nights/[^/]+", "PUT /api/sleep/nights/:night", change = ChangeKind.CHANGED),
     ;
 
     private val regex = route(pattern)

@@ -25,7 +25,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * route ([QueuedRoute]) is sent or queued by it (docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-
  * connection.md); the window's [AuthenticatedApi] sends what the layer replays, and the Inbox captures its outbox keeps
  * ([CaptureOutbox]). Every other request still goes to the server, and the layer learns from its outcome whether the
- * server was reached and whether a write may have changed what it keeps.
+ * server was reached and whether a write may have changed what it keeps; a `GET` among them first waits until the
+ * queued writes reached the server ([OfflineWrites.drained]), so it shows them.
  *
  * A window's api ([takesOverSender] `true`) attaches its sender to [offline] and replaces the one attached before; an
  * entry without a window (`false`, `InboxCaptureSDK`) attaches its sender only when none is attached yet
@@ -148,16 +149,20 @@ class AuthenticatedApi(
         val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
         val request = ApiRequest(method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis)
         val queued = QueuedRoute.of(method, path)
+        val layer = offline
         val response = when {
-            offline == null -> transmit(session, request)
-            OfflineRoutes.keeps(method, path) -> offline.read(session, request) { transmit(session, it) }
-            queued != null -> offline.write(session, queued, request) { transmit(session, it) }
-            else -> transmit(session, request).also { sent ->
+            layer == null -> transmit(session, request)
+            OfflineRoutes.keeps(method, path) -> layer.read(session, request) { transmit(session, it) }
+            queued != null -> layer.write(session, queued, request) { transmit(session, it) }
+            else -> {
+                if (method == HttpMethod.Get) layer.writes.drained()
+                val sent = transmit(session, request)
                 if (sent is ApiResponse.Success && OfflineRoutes.changesKept(method, path)) {
-                    offline.wrote()
+                    layer.wrote()
                 } else {
-                    offline.observed(sent)
+                    layer.observed(sent)
                 }
+                sent
             }
         }
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()

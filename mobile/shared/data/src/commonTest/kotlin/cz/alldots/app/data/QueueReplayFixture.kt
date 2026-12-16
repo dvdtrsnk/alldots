@@ -60,6 +60,8 @@ open class QueueReplayFixture {
 
     internal val patch =
         ApiRequest(HttpMethod.Patch, "/api/items/i1", body = """{"properties":{"name":"A"},"ifVersion":"v1"}""")
+    /** A queued write the device does not show from the queue: sent directly while online and nothing waits. */
+    internal val direct = ApiRequest(HttpMethod.Put, "/api/tasks/t1/host-events/e1")
     internal val create =
         ApiRequest(HttpMethod.Post, "/api/databases/d1/items", body = """{"properties":{"name":"T"}}""")
 
