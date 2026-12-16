@@ -64,6 +64,9 @@ internal class SleepSession(
      */
     var pendingSkippedTriggers: PendingSkippedTriggers? = null
 
+    /** The skipped triggers of the night as the server last confirmed them, which a failed trigger write restores. */
+    var savedSkippedTriggers: List<String>? = null
+
     /** What was asked for while another write ran (a draft write, a commit of the settings); it runs in turn. */
     private val waiting = ArrayDeque<() -> Unit>()
     private var saveFailed = false
@@ -72,6 +75,7 @@ internal class SleepSession(
     fun load() {
         job?.cancel()
         waiting.clear()
+        pendingSkippedTriggers = null
         phase = SleepPhase.LOADING
         loadFailure = null
         saving = false
@@ -197,6 +201,7 @@ internal class SleepSession(
         val saved = savedSettings
         val unwritten = if (shown != null && saved != null) shown.differencesFrom(saved) else null
         savedSettings = loaded.settings
+        savedSkippedTriggers = loaded.night?.skippedTriggerIds
         val withSettings = if (unwritten == null) loaded else loaded.copy(settings = unwritten.applyTo(loaded.settings))
         val skipped = pendingSkippedTriggers?.ids
         val night = withSettings.night

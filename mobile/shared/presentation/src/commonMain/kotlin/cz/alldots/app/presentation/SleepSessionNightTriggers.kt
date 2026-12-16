@@ -4,8 +4,10 @@ import cz.alldots.app.domain.SleepNightChange
 
 /**
  * Turns the trigger [triggerId] off for the night of the sheet, or on again, and writes the night's whole list at
- * once. The list is shown ahead of the write, also across the refresh of a write that ran before it, and undone when
- * the write fails and no later toggle is waiting; a toggle that comes while a write runs takes its turn after it.
+ * once. The list is shown ahead of the write, also across the refresh of a write that ran before it; a toggle that
+ * comes while a write runs takes its turn after it, with the whole list as shown. When the write of the last toggle
+ * fails, the list the server last confirmed is shown again; the failed write of an earlier toggle changes nothing
+ * shown, since the later toggle's write carries its change too.
  */
 internal fun SleepSession.setTriggerSkipped(triggerId: String, skipped: Boolean) {
     val day = nightDay
@@ -23,10 +25,13 @@ internal fun SleepSession.setTriggerSkipped(triggerId: String, skipped: Boolean)
             onFailed = {
                 if (pendingSkippedTriggers === pending) {
                     pendingSkippedTriggers = null
-                    showSkippedTriggers(night.skippedTriggerIds)
+                    savedSkippedTriggers?.let { showSkippedTriggers(it) }
                 }
             },
-            onDone = { _ -> if (pendingSkippedTriggers === pending) pendingSkippedTriggers = null },
+            onDone = { _ ->
+                savedSkippedTriggers = ids
+                if (pendingSkippedTriggers === pending) pendingSkippedTriggers = null
+            },
         ) {
             useCases.night(day, SleepNightChange(skippedTriggerIds = ids))
         }
@@ -34,5 +39,7 @@ internal fun SleepSession.setTriggerSkipped(triggerId: String, skipped: Boolean)
 }
 
 private fun SleepSession.showSkippedTriggers(ids: List<String>) {
-    overview = overview?.let { it.copy(night = it.night?.copy(skippedTriggerIds = ids)) }
+    val current = overview ?: return
+    val night = current.night ?: return
+    overview = current.copy(night = night.copy(skippedTriggerIds = ids))
 }

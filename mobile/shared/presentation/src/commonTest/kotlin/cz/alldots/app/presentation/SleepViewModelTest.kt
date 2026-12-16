@@ -495,6 +495,45 @@ class SleepViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `when the writes of two toggles both fail the night shows what the server has`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(
+            sleepContent(),
+            writeAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+        )
+        val vm = sleep(repository)
+        runCurrent()
+
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        vm.onAction(SleepAction.Triggers.SetSkipped("t2", skipped = true))
+        assertEquals(listOf("t1", "t2"), vm.state.value.night?.skippedTriggerIds)
+        runCurrent()
+
+        assertEquals(2, repository.writes.size, repository.writes.toString())
+        assertEquals(emptyList(), vm.state.value.night?.skippedTriggerIds)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.saveFailure)
+        vm.close()
+    }
+
+    @Test fun `a retry while a trigger write runs shows the night as the server has it`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent())
+        val vm = sleep(repository)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        vm.onAction(SleepAction.Triggers.SetSkipped("t1", skipped = true))
+        runCurrent()
+
+        repository.gate = null
+        vm.onAction(SleepAction.Retry)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(SleepPhase.READY, vm.state.value.phase)
+        assertEquals(emptyList(), vm.state.value.night?.skippedTriggerIds)
+        vm.close()
+    }
+
     @Test fun `a refused night write puts the trigger back as the server has it`() = runTest(dispatcher) {
         val repository = FakeSleepRepository(
             sleepContent(),
