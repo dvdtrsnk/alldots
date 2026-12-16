@@ -1,9 +1,9 @@
 import Combine
 import CoreGraphics
 
-/// The drag going on in one `ReorderableSections`, which the space it is shown in (`reorderArea`) draws and keeps
-/// still: the item a finger holds, and once it moves along the page, where the finger is and the row of the layout
-/// the item would go before. Locations are global: the rows of a `List` cannot see a space named around it.
+/// The drag going on in one `ReorderableSections`, which the space it is shown in (`reorderArea`) runs, draws and
+/// keeps still: the item a finger holds, and once it moves along the page, where the finger is and the row of the
+/// layout the item would go before. Locations are global: the rows of a `List` cannot see a space named around it.
 @MainActor
 public final class ReorderSession<SectionID: Hashable, ItemID: Hashable>: ObservableObject {
 
@@ -27,11 +27,18 @@ public final class ReorderSession<SectionID: Hashable, ItemID: Hashable>: Observ
     /// The groups as the last move left them, until the groups shown follow it.
     @Published var moved: [ReorderSection<SectionID, ItemID>]?
 
+    /// The groups shown.
+    var sections: [ReorderSection<SectionID, ItemID>] = []
     /// Where each row is laid out.
     var frames: [Key: CGRect] = [:]
 
+    /// Set from the moment a hold is long enough until its first report says where the finger is.
+    private var pressing = false
     /// Where the finger of a hold was when it began.
     private var holdStart: CGPoint?
+
+    /// How far above or below an item a finger may be held and still lift it, the gap between rows.
+    private static var slack: CGFloat { 12 }
 
     // MARK: - Init
     public init() {}
@@ -39,21 +46,23 @@ public final class ReorderSession<SectionID: Hashable, ItemID: Hashable>: Observ
     // MARK: - Methods
     public var isActive: Bool { held != nil }
 
-    /// A finger held `item` long enough: it is lifted, to be moved.
-    func hold(_ item: ItemID) {
-        guard held != item else { return }
-        held = item
-        holdStart = nil
-        holds += 1
+    /// The rows as they show now.
+    var layout: ReorderLayout<SectionID, ItemID> { ReorderLayout(sections: moved ?? sections) }
+
+    /// A finger was held long enough somewhere in the space; its first report decides which item it lifts.
+    func pressed() {
+        pressing = true
     }
 
-    /// The finger holding `item` is at `location`; once it moves along the page, the item moves with it.
-    func holdMoved(_ item: ItemID, to location: CGPoint, in layout: ReorderLayout<SectionID, ItemID>) {
-        guard held == item else { return }
-        guard let start = holdStart else {
-            holdStart = location
+    /// The finger of a hold is at `location`: the first report lifts the item under it when `canMove` allows it, and
+    /// once the finger moves along the page the item moves with it.
+    func pressMoved(to location: CGPoint, canMove: (ItemID) -> Bool) {
+        if pressing {
+            pressing = false
+            if let item = item(at: location.y), canMove(item) { lift(item, at: location) }
             return
         }
+        guard let item = held, let start = holdStart else { return }
         guard drag != nil || abs(location.y - start.y) > DragReorder.moveThreshold else { return }
         let order = layout.rows.map(\.key)
         let target = DragReorder.target(at: location.y, in: order, frames: frames, moving: [.item(item)])
@@ -66,16 +75,39 @@ public final class ReorderSession<SectionID: Hashable, ItemID: Hashable>: Observ
     }
 
     /// The finger holding an item lifted: the move it makes, or `nil` when it did not move or lands where it was.
-    func holdEnded(in layout: ReorderLayout<SectionID, ItemID>) -> ReorderMove<SectionID, ItemID>? {
+    func pressEnded() -> ReorderMove<SectionID, ItemID>? {
         defer { cancelled() }
+        let layout = layout
         guard let drag, let source = layout.rows.firstIndex(where: { $0.key == .item(drag.item) }) else { return nil }
         return layout.move(from: source, to: drag.target)
     }
 
     /// The hold ended without the finger lifting (the system took the touch), or it was handled.
     func cancelled() {
+        pressing = false
         held = nil
         holdStart = nil
         drag = nil
+    }
+}
+
+// MARK: - Private
+private extension ReorderSession {
+
+    func lift(_ item: ItemID, at location: CGPoint) {
+        held = item
+        holdStart = location
+        holds += 1
+    }
+
+    /// The item laid out at `top`, or within `slack` of it, the nearest one when several are.
+    func item(at top: CGFloat) -> ItemID? {
+        let near = frames.compactMap { key, frame -> (item: ItemID, distance: CGFloat)? in
+            guard case .item(let item) = key, frame.minY - Self.slack <= top, top <= frame.maxY + Self.slack else {
+                return nil
+            }
+            return (item, abs(frame.midY - top))
+        }
+        return near.min { $0.distance < $1.distance }?.item
     }
 }

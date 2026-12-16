@@ -3,22 +3,41 @@ import SwiftUI
 // MARK: - Reorder area
 extension View {
 
-    /// The space `ReorderableSections` with `session` are shown in, usually their `List`: it measures their rows,
-    /// keeps the page from scrolling while an item is held, and draws the item under the finger (`preview`) and the
-    /// line showing where it goes, inset by `lineInset` on both sides.
+    /// The space `ReorderableSections` with `session` are shown in, usually their `List`. A touch and hold on one of
+    /// their items lifts it unless `isEnabled` is off or `canMove` refuses it; the space measures their rows, keeps
+    /// the page from scrolling under the finger (it scrolls only while the finger is held near its top or bottom
+    /// edge), draws the item under the finger (`preview`) and the line showing where it goes, inset by `lineInset` on
+    /// both sides, and hands the move to `onMove` when the finger lifts. A move `canDrop` refuses is not handed on,
+    /// and the item stays where it was.
     public func reorderArea<SectionID: Hashable, ItemID: Hashable, Preview: View>(
         _ session: ReorderSession<SectionID, ItemID>,
+        isEnabled: Bool = true,
+        canMove: @escaping (ItemID) -> Bool = { _ in true },
+        canDrop: @escaping (ReorderMove<SectionID, ItemID>) -> Bool = { _ in true },
+        onMove: @escaping (ReorderMove<SectionID, ItemID>) -> Void,
         lineInset: CGFloat = Theme.Spacing.medium,
         @ViewBuilder preview: @escaping (ItemID) -> Preview
     ) -> some View {
-        modifier(ReorderArea(session: session, lineInset: lineInset, preview: preview))
+        modifier(ReorderArea(
+            session: session,
+            isEnabled: isEnabled,
+            canMove: canMove,
+            canDrop: canDrop,
+            onMove: onMove,
+            lineInset: lineInset,
+            preview: preview
+        ))
     }
 }
 
-/// What `reorderArea(_:lineInset:preview:)` adds to the space the rows are shown in.
+/// What `reorderArea` adds to the space the rows are shown in.
 private struct ReorderArea<SectionID: Hashable, ItemID: Hashable, Preview: View>: ViewModifier {
 
     @ObservedObject var session: ReorderSession<SectionID, ItemID>
+    let isEnabled: Bool
+    let canMove: (ItemID) -> Bool
+    let canDrop: (ReorderMove<SectionID, ItemID>) -> Bool
+    let onMove: (ReorderMove<SectionID, ItemID>) -> Void
     let lineInset: CGFloat
     let preview: (ItemID) -> Preview
 
@@ -27,6 +46,16 @@ private struct ReorderArea<SectionID: Hashable, ItemID: Hashable, Preview: View>
             .onPreferenceChange(ReorderFramesKey<ReorderSession<SectionID, ItemID>.Key>.self) { frames in
                 MainActor.assumeIsolated { session.frames = frames }
             }
+            .holdAndDrag(
+                in: .global,
+                isEnabled: isEnabled,
+                began: { session.pressed() },
+                RowGestureActions(
+                    changed: { session.pressMoved(to: $0.location, canMove: canMove) },
+                    ended: { drop() },
+                    cancelled: { session.cancelled() }
+                )
+            )
             .scrollDisabled(session.isActive)
             .reorderFeedback(holds: session.holds, target: session.drag?.target)
             .overlay(alignment: .topLeading) {
@@ -41,5 +70,12 @@ private struct ReorderArea<SectionID: Hashable, ItemID: Hashable, Preview: View>
                     }
                 }
             }
+    }
+
+    private func drop() {
+        let layout = session.layout
+        guard let move = session.pressEnded(), canDrop(move) else { return }
+        session.moved = layout.applying(move)
+        onMove(move)
     }
 }

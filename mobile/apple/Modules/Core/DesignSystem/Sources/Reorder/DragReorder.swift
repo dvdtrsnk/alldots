@@ -2,7 +2,9 @@ import SwiftUI
 
 /// Moving rows by holding and dragging them, the way the note editor moves its blocks: the row a finger holds lifts,
 /// once the finger moves along the page the row stays in its place faded while a copy of it follows the finger, and a
-/// line shows where it goes when the finger lifts. Rows report where they are laid out with `reorderFrame(_:in:)`.
+/// line shows where it goes when the finger lifts. Held near the top or bottom edge of the page the finger scrolls it,
+/// so the row reaches places that were not on screen (`holdAndDrag`). Rows report where they are laid out with
+/// `reorderFrame(_:in:)`.
 public enum DragReorder {
 
     /// How far along the page a holding finger moves before the row moves with it.

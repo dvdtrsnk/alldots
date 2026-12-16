@@ -86,17 +86,18 @@ extension TasksScreen {
 
     var list: some View {
         ScrollViewReader { proxy in
-            List {
-                tabRow
-                Section { groups }
-                if !pinnedRows.isEmpty {
-                    Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
+            reorderable(
+                List {
+                    tabRow
+                    Section { groups }
+                    if !pinnedRows.isEmpty {
+                        Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
+                    }
+                    if showsNothingMatches { nothingMatches }
+                    if !searching { addRows }
                 }
-                if showsNothingMatches { nothingMatches }
-                if !searching { addRows }
-            }
-            .listStyle(.plain)
-            .reorderArea(reorder) { dragPreview($0) }
+                .listStyle(.plain)
+            )
             .scrollDismissesKeyboard(.interactively)
             .animation(.default, value: viewModel.state.groups)
             .animation(.default, value: session?.target)

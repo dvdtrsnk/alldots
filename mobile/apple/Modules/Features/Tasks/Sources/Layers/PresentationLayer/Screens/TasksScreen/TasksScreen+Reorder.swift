@@ -5,23 +5,12 @@ import SwiftUI
 // MARK: - Reorder
 extension TasksScreen {
 
-    /// The groups with their tasks, which can be held and dragged to another place or group as blocks are in a note;
-    /// not while a card is open or the list is searched, and never into the late group from another one.
+    /// The groups with their tasks, which can be held and dragged to another place or group as blocks are in a note
+    /// (`reorderable(_:)`).
     var groups: some View {
         ReorderableSections(
             session: reorder,
             sections: reorderSections,
-            isEnabled: session == nil && !searching,
-            canDrop: { $0.destination != .late || $0.from == .late },
-            onMove: { move in
-                let action = TasksAction.moveTask(
-                    taskId: move.item,
-                    section: move.destination,
-                    afterTaskId: move.after,
-                    beforeTaskId: move.before
-                )
-                viewModel.send(action)
-            },
             header: { groupHeader($0) },
             item: { id, kind in
                 if let row = row(id) { rowView(row, in: kind) }
@@ -44,6 +33,26 @@ extension TasksScreen {
 
     func row(_ id: String) -> TaskRow? {
         viewModel.state.groups.lazy.flatMap(\.rows).first { $0.id == id }
+    }
+
+    /// The list in which the tasks of the groups are dragged: not while a card is open or the list is searched, and
+    /// never into the late group from another one.
+    func reorderable(_ list: some View) -> some View {
+        list.reorderArea(
+            reorder,
+            isEnabled: session == nil && !searching,
+            canDrop: { $0.destination != .late || $0.from == .late },
+            onMove: { move in
+                let action = TasksAction.moveTask(
+                    taskId: move.item,
+                    section: move.destination,
+                    afterTaskId: move.after,
+                    beforeTaskId: move.before
+                )
+                viewModel.send(action)
+            },
+            preview: { dragPreview($0) }
+        )
     }
 
     /// The task under the finger while it is dragged, as it looks in its group.
