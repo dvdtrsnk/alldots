@@ -98,8 +98,8 @@ concurrent writers are ordered. What may be written, and by whom, is in
   stores its response (status <400) in the same transaction (`idempotency/idempotentResponsesStore.ts`, the only
   writer of `idempotent_responses`). A stored response lives 24 hours; the same key with a different request hash is
   a 400; no header runs the write as before. Each route stores a zod-checked codec of its result, never a cast.
-- Routes using it: the card actions (see [agents-approvals-and-ai.md](agents-approvals-and-ai.md)), Inbox type change,
-  task recurrence skip, event series split, and the page operations `createSubpage` and `duplicate`. Routes whose
+- Routes using it: the card actions, the Inbox type change among them (see
+  [agents-approvals-and-ai.md](agents-approvals-and-ai.md)), task recurrence skip, event series split, and the page operations `createSubpage` and `duplicate`. Routes whose
   repeat already changes nothing (series end, restore from trash, approval-request answers, a transcript action
   item's task) do not use it.
 

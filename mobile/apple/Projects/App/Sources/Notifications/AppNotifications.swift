@@ -289,6 +289,8 @@ private extension AppNotifications {
         await preferences.syncAppPreferences()
         let ringing = await taskAlarms.syncTaskAlarms()?.ringing ?? []
         let schedule = await service.sleepSchedule(from: now())
+        // A schedule that cannot be read leaves `modeOff` as the last schedule read set it, whatever the preferences
+        // sync above did; the alarm reads it without a connection.
         if let schedule, modeOff.isEnabled != schedule.turnsOffSleepFocus {
             modeOff.isEnabled = schedule.turnsOffSleepFocus
         }
