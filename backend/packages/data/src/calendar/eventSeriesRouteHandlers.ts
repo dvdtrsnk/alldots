@@ -1,10 +1,16 @@
 import type { Pool } from "pg";
 import { z } from "zod";
-import type { CustomRouteResult, RouteBody, RouteParams, RouteUser } from "../customRoute.js";
+import type { CustomRouteResult, RouteBody, RouteHeaders, RouteParams, RouteUser } from "../customRoute.js";
+import {
+  idempotencyKeyOf,
+  storedItemSchema,
+  withIdempotentTransaction,
+  type IdempotentCodec,
+} from "../idempotency/idempotentTransaction.js";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import type { ItemRow } from "../types.js";
-import { endEventSeries, splitEventSeries } from "./eventSeriesFuture.js";
+import { endEventSeries, splitEventSeries, type SplitEventSeriesResult } from "./eventSeriesFuture.js";
 
 const endBodySchema = z.object({ from: z.string() }).strict();
 
@@ -34,14 +40,28 @@ export function createEndEventSeriesRouteHandler(pool: Pool) {
   };
 }
 
+/** A split's result: `created` answers `201`, else `200`. */
+const splitCodec: IdempotentCodec<SplitEventSeriesResult> = {
+  store: (result) => ({ status: result.created ? 201 : 200, body: result }),
+  replay: ({ body }) => z.object({ item: storedItemSchema, created: z.boolean() }).parse(body),
+};
+
 /**
  * `POST /api/events/series/:seriesId/split` with `{ from, to? }`: 201 with the new series' item envelope, or 200 with
  * the series' own when nothing is split off. See `splitEventSeries` for the transaction and errors.
  */
 export function createSplitEventSeriesRouteHandler(pool: Pool) {
-  return async (ctx: RouteParams & RouteBody & RouteUser): Promise<{ status: number; item: ItemRow }> => {
+  return async (
+    ctx: RouteParams & RouteBody & RouteUser & Partial<RouteHeaders>,
+  ): Promise<{ status: number; item: ItemRow }> => {
     const body = parseBody(splitBodySchema, ctx.body, "{ from, to? }");
-    const { item, created } = await withTransaction(pool, (client) =>
+    const call = {
+      key: idempotencyKeyOf(ctx),
+      userId: ctx.identity.user.id,
+      route: "POST /api/events/series/:seriesId/split",
+      request: { seriesId: ctx.params.seriesId, body },
+    };
+    const { item, created } = await withIdempotentTransaction(pool, call, splitCodec, (client) =>
       splitEventSeries(client, {
         seriesId: ctx.params.seriesId ?? "",
         from: body.from,

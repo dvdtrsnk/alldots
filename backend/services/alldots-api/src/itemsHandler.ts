@@ -456,7 +456,8 @@ export function createItemRoutes(
       },
     },
     {
-      // The path item is the parent. A Journal period parent is reachable only through the catalog
+      // The path item is the parent; a repeat with the same `Idempotency-Key` answers the first pages.
+      // A Journal period parent is reachable only through the catalog
       // (MCP, agent tools), because a period without an entry has no item id to name.
       method: "POST",
       path: "/api/items/:id/page/subpages",
@@ -471,18 +472,21 @@ export function createItemRoutes(
           afterBlockId: body.afterBlockId,
           title: body.title,
           fromBlockIds: body.fromBlockIds,
+          idempotencyKey: optionalHeader(ctx.req, "Idempotency-Key"),
         });
         return { status: 201, body: created };
       },
     },
     {
-      // The path item is the subpage to copy; the request body is not used.
+      // The path item is the subpage to copy; the request body is not used. A repeat with the same
+      // `Idempotency-Key` answers the first copy.
       method: "POST",
       path: "/api/items/:id/page/duplicate",
       handler: async (ctx) => ({
         status: 201,
         body: await dispatchGenericOperation(service, "page.duplicate", restActor(ctx.identity.user.id), {
           pageItemId: requireUuidParam(ctx.params, "id"),
+          idempotencyKey: optionalHeader(ctx.req, "Idempotency-Key"),
         }),
       }),
     },

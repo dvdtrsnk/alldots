@@ -12,7 +12,7 @@ import {
   readIdempotencyKeyHeader,
   runIdempotent,
   type IdempotentResponse,
-} from "../inbox/idempotentResponsesStore.js";
+} from "../idempotency/idempotentResponsesStore.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";

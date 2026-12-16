@@ -53,7 +53,7 @@ import { assignTranscriptSpeaker } from "../../transcription/transcriptSpeakerAs
 import { createTranscriptSpeakersRouteHandler } from "../../transcription/transcriptionRouteHandlers.js";
 import { hasCredential } from "../../credentials/externalCredentialsStore.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../../transcription/transcriptionJob.js";
-import { hashIdempotentRequest } from "../idempotentResponsesStore.js";
+import { hashIdempotentRequest } from "../../idempotency/idempotentResponsesStore.js";
 import {
   confirmProposalWithClient,
   readConfirmationResults,
@@ -582,6 +582,61 @@ describe("inbox custom route handlers", () => {
     if (!response) throw new Error("Missing overlap result");
     return response;
   }
+
+  describe("card actions with an Idempotency-Key", () => {
+    const userId = randomUUID();
+    const keyed = (key: string) => ({
+      req: { headers: { "idempotency-key": key } },
+      identity: { user: { id: userId } },
+    });
+    const storedRowCount = async (): Promise<number> => {
+      const { rows } = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM idempotent_responses");
+      return rows[0]?.n ?? -1;
+    };
+    const keyedConfirm = (cardId: string, body: Record<string, unknown>, key: string) =>
+      inTenant(() => createConfirmProposalRouteHandler(pool)({ params: { id: cardId }, body, ...keyed(key) }));
+
+    it("answers a repeated confirm sent with the first version with the first answer and confirms once", async () => {
+      const proposalId = await createDatabaseProposal("Buy milk");
+      const body = { ifVersion: (await storedCard(proposalId)).version };
+
+      const first = await keyedConfirm(proposalId, body, "confirm-1");
+      const confirmed = await storedCard(proposalId);
+      const second = await keyedConfirm(proposalId, body, "confirm-1");
+
+      expect(first.status).toBe(200);
+      expect(second).toEqual(first);
+      expect(await storedCard(proposalId)).toEqual(confirmed);
+      expect(await storedRowCount()).toBe(1);
+    });
+
+    it("refuses the key of a confirm for another card and confirms nothing", async () => {
+      const proposalId = await createDatabaseProposal("Buy milk");
+      const otherId = await createDatabaseProposal("Buy bread");
+      await keyedConfirm(proposalId, {}, "confirm-1");
+      const before = await storedCard(otherId);
+
+      const error = await failureOf(keyedConfirm(otherId, {}, "confirm-1"));
+
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error).toHaveProperty("details.field", "Idempotency-Key");
+      expect(await storedCard(otherId)).toEqual(before);
+    });
+
+    it("stores nothing for a reject without the header and replays a keyed reject", async () => {
+      const proposalId = await createDatabaseProposal("Buy milk");
+      const reject = (extra: Partial<RouteContext>) =>
+        inTenant(() => createRejectProposalRouteHandler(pool)({ params: { id: proposalId }, body: {}, ...extra }));
+
+      const keyedFirst = await reject(keyed("reject-1"));
+      const keyedRepeat = await reject(keyed("reject-1"));
+      expect(keyedRepeat).toEqual(keyedFirst);
+      expect(await storedRowCount()).toBe(1);
+
+      await reject({});
+      expect(await storedRowCount()).toBe(1);
+    });
+  });
 
   describe("createConfirmProposalRouteHandler", () => {
     it.each([false, true])("attributes a confirmed page block to the user with existing block=%s", (existingBlock) =>

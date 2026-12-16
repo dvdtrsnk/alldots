@@ -743,12 +743,20 @@ export const PageCreateSubpageInputSchema = z
       .max(PAGE_CREATE_SUBPAGE_MAX_FROM_BLOCKS)
       .refine((ids) => new Set(ids).size === ids.length, "fromBlockIds must not repeat an id")
       .optional(),
+    /** A repeat with the same key answers the first call's pages and creates nothing. */
+    idempotencyKey: z.string().min(1).max(255).optional(),
   })
   .strict();
 export type PageCreateSubpageInput = z.infer<typeof PageCreateSubpageInputSchema>;
 
 /** Duplicates the subpage with every page nested in it. Tree size and Pages membership are checked by the operation. */
-export const PageDuplicateInputSchema = z.object({ pageItemId: canonicalUuid }).strict();
+export const PageDuplicateInputSchema = z
+  .object({
+    pageItemId: canonicalUuid,
+    /** A repeat with the same key answers the first call's copy and copies nothing. */
+    idempotencyKey: z.string().min(1).max(255).optional(),
+  })
+  .strict();
 export type PageDuplicateInput = z.infer<typeof PageDuplicateInputSchema>;
 
 /** The operation normalizes `title` and refuses one that is too long, so no length here. */
