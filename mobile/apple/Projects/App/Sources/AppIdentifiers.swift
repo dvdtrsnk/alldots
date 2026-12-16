@@ -8,8 +8,6 @@ enum AppIdentifiers {
     static let sempTab = "tab.semp"
     /// The gate that shows the wait, the sign-in form, the retry or the app; Apple-only until Android has one.
     static let sessionGate = "app.sessionGate"
-    /// The label that marks a preview build while it uses its thread's preview backend; Apple-only.
-    static let previewBanner = "app.previewBanner"
     /// The notice that stands in for a screen a later wave builds.
     static let pendingScreen = "app.pending"
     /// The handle that closes the Semp chat; Apple-only until Android has the chat.

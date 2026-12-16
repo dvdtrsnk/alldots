@@ -3,17 +3,13 @@ import Foundation
 
 /// What a preview build does around its thread's preview backend: it checks that the backend answers, goes back to the
 /// normal deployment when it does not, signs the preview user in whenever the sign-in form shows while the preview is
-/// the chosen deployment, and tells which deployment the app uses. A normal build has no `PreviewConfiguration`, and
-/// every method returns at once.
+/// the chosen deployment. A normal build has no `PreviewConfiguration`, and every method returns at once.
 @MainActor
 final class PreviewSupport: ObservableObject {
 
     // MARK: - Published Properties
     /// The deployment the app signs in to, as last read; `nil` until the first read.
     @Published private(set) var selected: ServerEnvironment?
-    /// What the preview's own sign-in is doing or why it ended, shown under the banner so that a failure is visible:
-    /// that sign-in runs on a model of its own, whose failure no form shows.
-    @Published private(set) var signInStatus: String?
     /// Whether the person was told that the app went back to production; the alert sets it to false when closed.
     @Published var showsFallbackNotice = false
 
@@ -42,12 +38,6 @@ final class PreviewSupport: ObservableObject {
         self.answers = answers
         self.reaching = reaching
         self.retryDelay = retryDelay
-    }
-
-    // MARK: - Derived
-    /// The text of the banner, while the preview is the chosen deployment.
-    var bannerText: String? {
-        selected == .preview ? configuration?.bannerText : nil
     }
 
     // MARK: - Start
@@ -131,15 +121,10 @@ final class PreviewSupport: ObservableObject {
                 refresh(models: models)
                 guard !Task.isCancelled, selected == .preview else { return }
             }
-            signInStatus = "sign-in \(attempt + 1)/\(Self.signInAttempts) → \(configuration.serverURL)"
             log.record("sign-in attempt \(attempt + 1)/\(Self.signInAttempts) as \(configuration.email)")
             let failure = await signIn(models: models, configuration: configuration)
             log.record("sign-in attempt \(attempt + 1) ended: \(failure.map { "failed \($0)" } ?? "no failure")")
-            guard failure == .unavailable else {
-                signInStatus = failure.map { "sign-in failed: \($0)" }
-                return
-            }
-            signInStatus = "server unreachable (\(attempt + 1)/\(Self.signInAttempts)) → \(configuration.serverURL)"
+            guard failure == .unavailable else { return }
         }
     }
 

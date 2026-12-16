@@ -67,12 +67,12 @@ class LoginViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `the tenth sign-in in a row with the debug code opens the debug menu once and nothing before`() =
+    @Test fun `the fifth sign-in in a row with the debug code opens the debug menu once and nothing before`() =
         runTest(dispatcher) {
             val auth = FakeAuthRepository()
             val vm = login(auth)
             val effects = collectEffects(vm)
-            repeat(9) {
+            repeat(4) {
                 vm.onAction(debugCode)
                 runCurrent()
                 assertEquals(LoginState(), vm.state.value)
@@ -82,7 +82,7 @@ class LoginViewModelTest : MainDispatcherTest() {
             runCurrent()
             assertEquals(listOf<LoginEffect>(LoginEffect.OpenDebugMenu), effects)
             assertEquals(LoginState(), vm.state.value)
-            repeat(9) { vm.onAction(debugCode) }
+            repeat(4) { vm.onAction(debugCode) }
             runCurrent()
             assertEquals(1, effects.size, "the count starts over once the menu opened")
             vm.onAction(debugCode)
@@ -99,7 +99,7 @@ class LoginViewModelTest : MainDispatcherTest() {
             vm.onAction(signIn())
             runCurrent()
             val failed = LoginState(LoginPhase.FAILED, FailureKind.UNAUTHORIZED)
-            repeat(9) { vm.onAction(debugCode) }
+            repeat(4) { vm.onAction(debugCode) }
             runCurrent()
             assertEquals(failed, vm.state.value)
             assertTrue(effects.isEmpty())
@@ -120,10 +120,10 @@ class LoginViewModelTest : MainDispatcherTest() {
         for ((index, interrupt) in interruptions.withIndex()) {
             val vm = login(FakeAuthRepository())
             val effects = collectEffects(vm)
-            repeat(9) { vm.onAction(debugCode) }
+            repeat(4) { vm.onAction(debugCode) }
             interrupt(vm)
             runCurrent()
-            repeat(9) { vm.onAction(debugCode) }
+            repeat(4) { vm.onAction(debugCode) }
             runCurrent()
             assertTrue(effects.isEmpty(), "interruption $index")
             vm.onAction(debugCode)
@@ -136,9 +136,9 @@ class LoginViewModelTest : MainDispatcherTest() {
     @Test fun `the e-mail edited to the debug code and a password edit keep the count`() = runTest(dispatcher) {
         val vm = login(FakeAuthRepository())
         val effects = collectEffects(vm)
-        repeat(4) { vm.onAction(debugCode) }
+        repeat(2) { vm.onAction(debugCode) }
         vm.onAction(LoginAction.EmailEdited("0000"))
-        repeat(4) { vm.onAction(debugCode) }
+        repeat(1) { vm.onAction(debugCode) }
         vm.onAction(LoginAction.Edited)
         vm.onAction(LoginAction.SignIn("0000", "anything"))
         vm.onAction(debugCode)

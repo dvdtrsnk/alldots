@@ -66,9 +66,9 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
     }
 
     @MainActor
-    func testTheTenthSignInWithTheDebugCodeOpensTheDebugMenuThroughTheBridge() async {
+    func testTheFifthSignInWithTheDebugCodeOpensTheDebugMenuThroughTheBridge() async {
         let model = isolatedFactory().makeLogin()
-        for _ in 0..<9 { model.send(.signIn(email: "0000", password: "")) }
+        for _ in 0..<4 { model.send(.signIn(email: "0000", password: "")) }
         XCTAssertEqual(model.state, .editing(resetRequested: false))
         model.send(.signIn(email: "0000", password: ""))
         var received: [CoreKit.LoginEffect] = []

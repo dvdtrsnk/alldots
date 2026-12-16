@@ -3,12 +3,12 @@ import XCTest
 extension SmokeFlowTests {
 
     // MARK: - Tests
-    /// The sign-in form hides the debug menu: with `0000` as the e-mail, nine taps on Sign in show nothing, the tenth
+    /// The sign-in form hides the debug menu: with `0000` as the e-mail, four taps on Sign in show nothing, the fifth
     /// opens the menu. Development picked there stays picked after the app restarts. Once Development is picked, a
     /// teardown block picks Production again, also when the test failed before its end. It needs the sign-in form,
     /// so it is skipped on a simulator that is signed in.
     @MainActor
-    func testTheTenthSignInWithTheDebugCodeOpensTheDebugMenuWhoseChoiceOutlivesARestart() throws {
+    func testTheFifthSignInWithTheDebugCodeOpensTheDebugMenuWhoseChoiceOutlivesARestart() throws {
         let app = XCUIApplication()
         app.launch()
         try openDebugMenu(app)
@@ -33,8 +33,8 @@ extension SmokeFlowTests {
         )
     }
 
-    /// Another e-mail between the taps starts the count over: nine taps, the e-mail edited to `00000` and back, one tap
-    /// opens nothing, nine more open the menu. It needs the sign-in form, so it is skipped on a simulator that is
+    /// Another e-mail between the taps starts the count over: four taps, the e-mail edited to `00000` and back, one tap
+    /// opens nothing, four more open the menu. It needs the sign-in form, so it is skipped on a simulator that is
     /// signed in.
     @MainActor
     func testAnotherEMailStartsTheDebugMenuCountOver() throws {
@@ -44,16 +44,16 @@ extension SmokeFlowTests {
         try XCTSkipUnless(email.waitForExistence(timeout: 15), "The app is signed in, so it shows no sign-in form")
         clear(email)
         email.typeText("0000")
-        tapSignIn(app, times: 9)
+        tapSignIn(app, times: 4)
         email.tap()
         email.typeText("0")
         email.typeText(XCUIKeyboardKey.delete.rawValue)
         tapSignIn(app, times: 1)
         XCTAssertFalse(element(app, AuthIdentifiers.serverEnvironmentScreen).exists, "The count must start over")
-        tapSignIn(app, times: 9)
+        tapSignIn(app, times: 4)
         XCTAssertTrue(
             element(app, AuthIdentifiers.serverEnvironmentScreen).waitForExistence(timeout: 10),
-            "The tenth tap after the edit must open the menu"
+            "The fifth tap after the edit must open the menu"
         )
         element(app, AuthIdentifiers.serverEnvironmentDone).tap()
     }
@@ -83,7 +83,7 @@ private extension SmokeFlowTests {
         app.descendants(matching: .any)[identifier].firstMatch
     }
 
-    /// Types `0000` into the e-mail and taps Sign in ten times, checking after each of the first nine that the form
+    /// Types `0000` into the e-mail and taps Sign in five times, checking after each of the first four that the form
     /// shows nothing new.
     @MainActor
     func openDebugMenu(_ app: XCUIApplication) throws {
@@ -91,7 +91,7 @@ private extension SmokeFlowTests {
         try XCTSkipUnless(email.waitForExistence(timeout: 15), "The app is signed in, so it shows no sign-in form")
         clear(email)
         email.typeText("0000")
-        for press in 1...9 {
+        for press in 1...4 {
             tapSignIn(app, times: 1)
             XCTAssertFalse(element(app, AuthIdentifiers.message).exists, "Tap \(press) must show no notice")
             XCTAssertFalse(element(app, AuthIdentifiers.serverEnvironmentScreen).exists, "Tap \(press) opened the menu")
@@ -99,7 +99,7 @@ private extension SmokeFlowTests {
         tapSignIn(app, times: 1)
         XCTAssertTrue(
             element(app, AuthIdentifiers.serverEnvironmentScreen).waitForExistence(timeout: 10),
-            "The tenth tap must open the debug menu"
+            "The fifth tap must open the debug menu"
         )
     }
 

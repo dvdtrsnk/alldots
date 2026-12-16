@@ -20,15 +20,7 @@ struct ServerEnvironmentScreen: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    ForEach(ServerEnvironment.offered(), id: \.self) { environment in
-                        row(environment)
-                    }
-                } header: {
-                    Text("serverEnvironment.section", bundle: .module)
-                } footer: {
-                    Text("serverEnvironment.footer", bundle: .module)
-                }
+                ServerEnvironmentRows(viewModel: viewModel)
             }
             .formStyle(.grouped)
             .navigationTitle(Text("serverEnvironment.title", bundle: .module))
@@ -48,8 +40,29 @@ struct ServerEnvironmentScreen: View {
     }
 }
 
+// MARK: - Rows
+/// The section of deployments, which the sign-in form's sheet and the in-app debug menu both show.
+struct ServerEnvironmentRows: View {
+
+    // MARK: - Dependencies
+    @ObservedObject var viewModel: ServerEnvironmentViewModel
+
+    // MARK: - Body
+    var body: some View {
+        Section {
+            ForEach(ServerEnvironment.offered(), id: \.self) { environment in
+                row(environment)
+            }
+        } header: {
+            Text("serverEnvironment.section", bundle: .module)
+        } footer: {
+            Text("serverEnvironment.footer", bundle: .module)
+        }
+    }
+}
+
 // MARK: - Subviews
-private extension ServerEnvironmentScreen {
+private extension ServerEnvironmentRows {
 
     func row(_ environment: ServerEnvironment) -> some View {
         let selected = viewModel.state.selected == environment
@@ -89,4 +102,23 @@ private extension ServerEnvironmentScreen {
             model: ScriptedServerEnvironmentScreenModel(state: .init(selected: .development, isSwitching: true))
         )
     )
+}
+
+// MARK: - Section
+/// The deployments as a section of a form of the host app, which owns the model for as long as it shows.
+struct ServerEnvironmentSection: View {
+
+    // MARK: - Dependencies
+    @StateObject private var viewModel: ServerEnvironmentViewModel
+
+    // MARK: - Init
+    init(viewModel: @autoclosure @escaping () -> ServerEnvironmentViewModel) {
+        _viewModel = StateObject(wrappedValue: viewModel())
+    }
+
+    // MARK: - Body
+    var body: some View {
+        ServerEnvironmentRows(viewModel: viewModel)
+            .task { await viewModel.observe() }
+    }
 }

@@ -1,3 +1,5 @@
+import AuthFeature
+import CoreKit
 import DesignSystem
 import SwiftUI
 
@@ -7,6 +9,7 @@ struct DebugMenuScreen: View {
 
     // MARK: - Dependencies
     let openAlarms: () -> Void
+    let makeServerEnvironment: @MainActor () -> any ServerEnvironmentScreenModel
 
     // MARK: - Body
     var body: some View {
@@ -23,6 +26,7 @@ struct DebugMenuScreen: View {
                 .listRowButton()
                 .accessibilityIdentifier(AppIdentifiers.debugAlarmsRow)
             }
+            AuthScreenFactory.serverEnvironmentSection(makeModel: makeServerEnvironment)
         }
         .navigationTitle(Text("debug.title"))
         .inlineNavigationTitle()
@@ -33,5 +37,12 @@ struct DebugMenuScreen: View {
 
 // MARK: - Preview
 #Preview {
-    NavigationStack { DebugMenuScreen(openAlarms: {}) }
+    NavigationStack {
+        DebugMenuScreen(
+            openAlarms: {},
+            makeServerEnvironment: {
+                ScriptedServerEnvironmentScreenModel(state: .init(selected: .production, isSwitching: false))
+            }
+        )
+    }
 }
