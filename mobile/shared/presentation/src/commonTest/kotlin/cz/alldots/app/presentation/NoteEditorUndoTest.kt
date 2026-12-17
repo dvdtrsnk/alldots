@@ -36,6 +36,18 @@ class NoteEditorUndoTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `an open editor shows the text an undo put back`() = runTest(dispatcher) {
+        val vm = noteViewModel().also { runCurrent() }
+        val original = vm.block(1).runs
+        typed(vm, 1, "First draft")
+
+        undo.undo()
+        runCurrent()
+
+        assertEquals(original, vm.block(1).runs)
+        vm.close()
+    }
+
     @Test fun `the undo still works once the editor is closed`() = runTest(dispatcher) {
         val vm = noteViewModel().also { runCurrent() }
         typed(vm, 1, "First draft")

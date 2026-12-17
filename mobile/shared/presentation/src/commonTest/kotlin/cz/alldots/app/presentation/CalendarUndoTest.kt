@@ -109,4 +109,42 @@ class CalendarUndoTest : MainDispatcherTest() {
         assertTrue(work.restored.isEmpty())
         vm.close()
     }
+
+    @Test fun `a created event is deleted by undo and a repeating one is not stored`() = runTest(dispatcher) {
+        val sheet = CalendarViewModelFactory(
+            repository,
+            FakeCatalogRepository(),
+            FakeInvitationRepository(),
+            repository.changes,
+            ScriptedInternetAccountRepository(),
+            items = work.itemRepository,
+            undo = work.undo,
+        ).newCalendarItemViewModel("2026-10-17").also { runCurrent() }
+        val kinds = kinds()
+        val create = NewItemAction.Create(NewItemKind.EVENT, "Lunch", "2026-10-17", true, 725, true, 780, "", "work")
+
+        sheet.onAction(create)
+        runCurrent()
+        work.undo.undo()
+        runCurrent()
+
+        assertEquals(listOf(UndoKind.ADD_ITEM), kinds)
+        assertEquals(1, work.deleted.size)
+        sheet.close()
+
+        val repeating = CalendarViewModelFactory(
+            repository,
+            FakeCatalogRepository(),
+            FakeInvitationRepository(),
+            repository.changes,
+            ScriptedInternetAccountRepository(),
+            items = work.itemRepository,
+            undo = work.undo,
+        ).newCalendarItemViewModel("2026-10-17").also { runCurrent() }
+        repeating.onAction(create.copy(repeat = NewItemRepeat.WEEKLY))
+        runCurrent()
+
+        assertEquals(listOf(UndoKind.ADD_ITEM), kinds)
+        repeating.close()
+    }
 }
