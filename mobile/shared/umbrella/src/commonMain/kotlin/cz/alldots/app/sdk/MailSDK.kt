@@ -20,6 +20,7 @@ import cz.alldots.app.presentation.MailListStart
 import cz.alldots.app.presentation.MailThreadViewModel
 import cz.alldots.app.presentation.MailThreadsViewModel
 import cz.alldots.app.presentation.MailViewModelFactory
+import cz.alldots.app.presentation.UndoCenter
 
 /** The mail screens and the internet accounts, which are the mailboxes; [HomeSDK.mail] hands it out. */
 class MailSDK internal constructor(
@@ -30,7 +31,8 @@ class MailSDK internal constructor(
         api: AuthenticatedApi,
         sync: SyncChanges,
         threadLists: MailThreadListCache,
-    ) : this(HttpMailboxRepository(api), HttpMailRepository(api), api, sync, threadLists)
+        undo: UndoCenter,
+    ) : this(HttpMailboxRepository(api), HttpMailRepository(api), api, sync, threadLists, undo)
 
     private constructor(
         mailboxes: HttpMailboxRepository,
@@ -38,6 +40,7 @@ class MailSDK internal constructor(
         api: AuthenticatedApi,
         sync: SyncChanges,
         threadLists: MailThreadListCache,
+        undo: UndoCenter,
     ) : this(
         MailViewModelFactory(
             mail,
@@ -49,6 +52,7 @@ class MailSDK internal constructor(
             api.changes.events,
             sync,
             threadLists,
+            undo,
         ),
         InternetAccountViewModelFactory(
             mailboxes,

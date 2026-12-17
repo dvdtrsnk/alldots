@@ -41,6 +41,7 @@ class MailThreadsViewModel internal constructor(
     start: MailListStart,
     changes: Flow<Unit> = emptyFlow(),
     remoteChanges: Flow<Unit> = emptyFlow(),
+    private val undo: MailUndo? = null,
 ) : ScreenViewModel<MailThreadsState, MailThreadsAction, MailThreadsEffect>(
     MailThreadsState(
         box = start.box,
@@ -223,7 +224,10 @@ class MailThreadsViewModel internal constructor(
             val result = mailWrite { mail.setRead(threadId, read = markRead) }
             ensureActive()
             when (result) {
-                is MailWrite.Done -> showUnread(threadId, result.value)
+                is MailWrite.Done -> {
+                    showUnread(threadId, result.value)
+                    undo?.read(threadId, read = markRead)
+                }
                 is MailWrite.Failed -> {
                     showUnread(threadId, unread = markRead)
                     update { it.copy(actionFailed = true, actionRefusal = result.refusal) }

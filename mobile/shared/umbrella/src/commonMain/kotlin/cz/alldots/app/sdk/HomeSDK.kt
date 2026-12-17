@@ -229,7 +229,7 @@ class HomeSDK(
     val invitees: InviteeSDK = InviteeSDK(InviteeViewModelFactory(work.people, work.mailboxes))
 
     /** The mail screens: the thread list, a thread, writing a message, the mailboxes and the accounts. */
-    val mail: MailSDK = MailSDK(auth.api, syncChanges, threadLists)
+    val mail: MailSDK = MailSDK(auth.api, syncChanges, threadLists, undo)
 
     /** The mail signals of a project: which people, domains and keywords mark its threads. */
     val mailSignals: MailSignalsSDK = MailSignalsSDK(auth.api)

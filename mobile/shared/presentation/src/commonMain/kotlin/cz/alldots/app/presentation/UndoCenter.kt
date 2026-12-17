@@ -34,6 +34,10 @@ enum class UndoKind {
     DELETE_ITEM,
     ADD_ITEM,
     MOVE_ITEM,
+    MARK_MAIL,
+    FLAG_MAIL,
+    ARCHIVE_MAIL,
+    TRASH_MAIL,
 }
 
 /** A write that takes a change back or repeats it. */
