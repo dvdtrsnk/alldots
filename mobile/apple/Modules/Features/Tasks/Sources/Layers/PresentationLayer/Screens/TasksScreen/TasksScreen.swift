@@ -69,6 +69,7 @@ struct TasksScreen: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(TasksIdentifiers.screen)
+            .shakesToUndo()
             .task { await viewModel.observe() }
             .onChange(of: undoManager, initial: true) { _, manager in viewModel.undoManager = manager }
             .onDisappear {
