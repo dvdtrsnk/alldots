@@ -175,6 +175,18 @@ class HabitsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `stopping to track twice while the first is saved writes once`() = runTest(dispatcher) {
+        val repository = FakeHabits(mutableListOf(content(habit())))
+        val vm = HabitsViewModel(repository)
+        runCurrent()
+        vm.onAction(HabitsAction.StopTracking("s1"))
+        vm.onAction(HabitsAction.StopTracking("s1"))
+        vm.onAction(HabitsAction.Complete("s1"))
+        runCurrent()
+        assertEquals(listOf("tracked s1 false"), repository.writes)
+        vm.close()
+    }
+
     @Test fun `a habit with no open day or an unknown series is not completed`() = runTest(dispatcher) {
         val repository = FakeHabits(mutableListOf(content(habit(ended = true))))
         val vm = HabitsViewModel(repository)
