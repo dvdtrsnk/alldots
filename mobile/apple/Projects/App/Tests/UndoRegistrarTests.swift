@@ -71,6 +71,30 @@ final class UndoRegistrarTests: XCTestCase {
     }
 
     @MainActor
+    func testClearingWhileMovingToAnotherManagerDropsItsTypingAndCarriesTheChanges() {
+        let model = ScriptedUndoModel()
+        let registrar = UndoRegistrar(model: model)
+        let window = UndoManager()
+        let field = UndoManager()
+        let typing = NSObject()
+        var typingUndone = 0
+
+        window.groupsByEvent = false
+
+        window.beginUndoGrouping()
+        registrar.register(.editNote, back: true, in: window)
+        window.endUndoGrouping()
+        field.registerUndo(withTarget: typing) { _ in typingUndone += 1 }
+        registrar.follow(field, clearing: true)
+
+        XCTAssertFalse(window.canUndo, "The registered change must leave the manager it was in")
+        field.undo()
+        XCTAssertEqual(model.undoCalls, 1, "The registered change must be undone through the model")
+        XCTAssertEqual(typingUndone, 0, "The typing the field registered itself must be gone")
+        XCTAssertFalse(field.canUndo)
+    }
+
+    @MainActor
     func testAnUndoManagerWithRegisteredChangesIsReleasedWithItsWindow() {
         let registrar = UndoRegistrar(model: ScriptedUndoModel())
         weak var released: UndoManager?
