@@ -273,7 +273,7 @@ extension TasksScreen {
     }
 
     var searchButton: some View {
-        Button(action: openSearch) label: { Image(systemName: "magnifyingglass") }
+        Button(action: openSearch) { Image(systemName: "magnifyingglass") }
             .accessibilityLabel(Text("tasks.search", bundle: .module))
             .accessibilityIdentifier(TasksIdentifiers.search)
     }
