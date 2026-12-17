@@ -36,6 +36,7 @@ private fun habit(
 private class FakeHabits(private val answers: MutableList<RepositoryResult<Habits>?>) : HabitsRepository {
     val writes = mutableListOf<String>()
     var writeResult: RepositoryResult<Unit> = RepositoryResult.Content(Unit)
+    var writeError: Exception? = null
     var loads = 0
 
     override suspend fun load(days: Int): RepositoryResult<Habits> {
@@ -45,11 +46,13 @@ private class FakeHabits(private val answers: MutableList<RepositoryResult<Habit
 
     override suspend fun complete(seriesId: String, day: String): RepositoryResult<Unit> {
         writes += "complete $seriesId $day"
+        writeError?.let { throw it }
         return writeResult
     }
 
     override suspend fun setTracked(seriesId: String, tracked: Boolean): RepositoryResult<Unit> {
         writes += "tracked $seriesId $tracked"
+        writeError?.let { throw it }
         return writeResult
     }
 
@@ -190,6 +193,19 @@ class HabitsViewModelTest : MainDispatcherTest() {
             assertEquals(false, vm.state.value.writeFailed)
             vm.close()
         }
+
+    @Test fun `a write that throws is kept as a failure without a kind`() = runTest(dispatcher) {
+        val repository = FakeHabits(mutableListOf(content(habit())))
+        repository.writeError = IllegalStateException("network")
+        val vm = HabitsViewModel(repository)
+        runCurrent()
+        vm.onAction(HabitsAction.Complete("s1"))
+        runCurrent()
+        assertEquals(true, vm.state.value.writeFailed)
+        assertNull(vm.state.value.writeFailure)
+        assertEquals(emptySet(), vm.state.value.completing)
+        vm.close()
+    }
 
     @Test fun `stopping to track writes the change and reloads`() = runTest(dispatcher) {
         val repository = FakeHabits(mutableListOf(content(habit())))

@@ -41,7 +41,7 @@ export async function isAppModuleEnabled(client: Queryable, key: AppModuleKey): 
  * Refuses with 403 `app_module_disabled` while the app module is off. The switch row is read `FOR SHARE`, so a
  * `PATCH /api/app-modules` that switches it off waits for the caller's transaction instead of overtaking it.
  */
-export async function requireAppModuleOn(client: Queryable, key: AppModuleKey): Promise<void> {
+export async function requireAppModuleOn(client: PoolClient, key: AppModuleKey): Promise<void> {
   const { rows } = await client.query<{ enabled: boolean }>(
     "SELECT enabled FROM tenant_app_modules WHERE module_key = $1 FOR SHARE",
     [key],

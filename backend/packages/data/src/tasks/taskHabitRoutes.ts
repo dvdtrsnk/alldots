@@ -78,6 +78,7 @@ export function createTaskHabitDisableRouteHandler(pool: Pool) {
     const seriesId = seriesIdOf(ctx.params);
     return withTransaction(pool, async (client) => {
       await requireAppModuleOn(client, "habits");
+      // A habit outlives a series that has no row; there is then nothing to lock and the habit can still be ended.
       await lockSeries(client, seriesId);
       const habit = await getTaskHabit(client, seriesId, true);
       if (!habit) throw new NotFoundError(`Series ${seriesId} is not a habit`);

@@ -2,7 +2,13 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { computeHabitStats, type HabitDay, type HabitStats, type StoredOccurrenceStatus } from "./habitStats.js";
+import {
+  computeHabitStats,
+  HABIT_HISTORY_DAYS,
+  type HabitDay,
+  type HabitStats,
+  type StoredOccurrenceStatus,
+} from "./habitStats.js";
 import { firstOccurrenceAfter } from "./nextDueDate.js";
 import { listTaskHabits, tenantToday, type TaskHabit } from "./taskHabitStore.js";
 import type { TaskRecurrenceMode } from "./taskRecurrenceRule.js";
@@ -69,8 +75,8 @@ export async function loadHabits(
             properties->>'status' AS status, properties->>'name' AS name
      FROM items
      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = ANY($2::text[])
-       AND properties->>'occurrenceDate' IS NOT NULL`,
-    [tasks.id, seriesIds],
+       AND properties->>'occurrenceDate' >= $3`,
+    [tasks.id, seriesIds, addDays(today, -HABIT_HISTORY_DAYS)],
   );
   const series = await client.query<Record<string, unknown>>(
     `SELECT series_id::text AS series_id, active, item_id::text AS item_id, template->>'name' AS template_name,

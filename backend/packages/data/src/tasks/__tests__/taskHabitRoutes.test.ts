@@ -159,6 +159,13 @@ describe("tracking a series as a habit", () => {
     expect(habit.days.at(-1)).toEqual({ date: "2026-10-16", state: "pending" });
   });
 
+  it("ends a habit whose series no longer has a row", async () => {
+    const seriesId = await dailySeries();
+    await enable(seriesId);
+    await admin.query("DELETE FROM task_recurrence WHERE series_id = $1", [seriesId]);
+    expect(await disable(seriesId)).toEqual({ status: 200, body: { seriesId, habit: false } });
+  });
+
   it("starts the habit again from the same history when it is turned on after it ended", async () => {
     const seriesId = await dailySeries();
     await enable(seriesId);

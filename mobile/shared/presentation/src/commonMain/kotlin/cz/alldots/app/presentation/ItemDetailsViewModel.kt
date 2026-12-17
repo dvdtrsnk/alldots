@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 
 /**
  * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
@@ -54,6 +56,8 @@ internal class ItemDetailsDependencies(
 }
 
 /** The repositories only the Podrobnosti sheet reads: the attendance of an event and the habit of a task. */
+@OptIn(ExperimentalObjCRefinement::class)
+@HiddenFromObjC
 class DetailRepositories(val attendance: EventAttendanceRepository, val habits: HabitsRepository)
 
 /**
@@ -516,7 +520,6 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         failure = null,
         kind = kind,
         repeating = kind == ItemKind.EVENT && series != null,
-        canTrackHabit = kind == ItemKind.TASK,
         title = title,
         done = status == TaskStatus.DONE,
         skipped = status == TaskStatus.WONT_DO,

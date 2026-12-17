@@ -624,7 +624,8 @@ stored, listed and announced like any other and decides only what a client offer
 `schema` invalidation follows it. Habits owns no database either, but a switched-off Habits refuses the habit routes
 (`PUT`/`DELETE /api/tasks/series/:seriesId/habit`, `GET /api/habits`, `GET /api/habits/:seriesId`) with 403
 `app_module_disabled` (`requireAppModuleOn`, which reads the switch row `FOR SHARE`) and empties the habit summary of
-the Overview; its `task_habits` rows are kept and come back when it is switched on. The decision and its gates are in
+the Overview; its `task_habits` rows are kept and come back when it is switched on. That gate is not covered by the ADR below.
+How a switched-off module that owns databases closes them to every reader is decided in
 [a disabled app module closes its databases to every reader](../adr/2026-12-10-a-disabled-app-module-closes-its-databases-to-every-reader.md).
 
 - **Catalog** (`data/appModules/appModuleCatalog.ts`). `APP_MODULES` is a constant, ordered list of

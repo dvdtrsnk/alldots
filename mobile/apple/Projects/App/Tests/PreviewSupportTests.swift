@@ -31,6 +31,7 @@ final class PreviewSupportTests: XCTestCase {
 
     private func support(
         defaults: UserDefaults? = nil,
+        sessionTimeout: Duration = .seconds(10),
         answers: @escaping @Sendable (String) async -> Bool
     ) -> PreviewSupport {
         PreviewSupport(
@@ -38,6 +39,7 @@ final class PreviewSupportTests: XCTestCase {
             answers: answers,
             reaching: { $0 },
             retryDelay: .milliseconds(20),
+            sessionTimeout: sessionTimeout,
             defaults: defaults ?? isolatedDefaults(),
             log: PreviewLog(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).log"))
         )
@@ -128,6 +130,21 @@ final class PreviewSupportTests: XCTestCase {
 
         await support(defaults: defaults) { _ in true }.start(models: models)
         XCTAssertEqual(session.actions, [.signOut], "The same build checks once")
+    }
+
+    func testASignOutThatDoesNotEndInTimeIsCheckedAgainOnTheNextLaunch() async throws {
+        let (models, _) = models(selected: .preview)
+        let session = session(email: "preview-t10@alldots.test", serverUrl: "https://mini.example.ts.net:44100")
+        models.scriptedSession = session
+        let defaults = isolatedDefaults()
+
+        await support(defaults: defaults, sessionTimeout: .milliseconds(50)) { _ in true }.start(models: models)
+        XCTAssertEqual(session.actions, [.signOut])
+
+        let again = Task { await support(defaults: defaults) { _ in true }.start(models: models) }
+        try await eventually { session.actions == [.signOut, .signOut] }
+        session.publish(.signedOut)
+        await again.value
     }
 
     func testASessionOfTheSameUserOnAnotherAddressIsSignedOut() async throws {

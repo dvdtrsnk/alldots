@@ -27,7 +27,7 @@ final class PreviewSupport: ObservableObject {
     private let defaults: UserDefaults
     /// The build whose first launch checked whose session the app held; each build checks once.
     private static let sessionStampKey = "cz.alldots.preview.sessionStamp"
-    private static let sessionTimeout: Duration = .seconds(10)
+    private let sessionTimeout: Duration
 
     // MARK: - Init
     init(
@@ -35,6 +35,7 @@ final class PreviewSupport: ObservableObject {
         answers: @escaping @Sendable (String) async -> Bool = PreviewSupport.healthz,
         reaching: @escaping @Sendable (PreviewConfiguration) async -> PreviewConfiguration = PreviewSupport.reaching,
         retryDelay: Duration = .seconds(2),
+        sessionTimeout: Duration = .seconds(10),
         defaults: UserDefaults = .standard,
         log: PreviewLog = PreviewLog()
     ) {
@@ -44,6 +45,7 @@ final class PreviewSupport: ObservableObject {
         self.answers = answers
         self.reaching = reaching
         self.retryDelay = retryDelay
+        self.sessionTimeout = sessionTimeout
     }
 
     // MARK: - Start
@@ -97,15 +99,22 @@ final class PreviewSupport: ObservableObject {
             log.record("session check: the stored session was not read in time; checking again next launch")
             return
         }
-        defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
-        guard case .signedIn(let user) = state else { return }
+        guard case .signedIn(let user) = state else {
+            defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
+            return
+        }
         let addresses = [configuration.serverURL, configuration.localServerURL].compactMap { $0 }.map(Self.trimmed)
-        if user.email == configuration.email, addresses.contains(Self.trimmed(user.serverUrl)) { return }
+        if user.email == configuration.email, addresses.contains(Self.trimmed(user.serverUrl)) {
+            defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
+            return
+        }
         log.record("session check: \(user.email) on \(user.serverUrl) is signed out for \(configuration.email)")
         session.send(.signOut)
         if await settled(session, where: { $0 == .signedOut }) == nil {
-            log.record("session check: the sign-out did not end in time")
+            log.record("session check: the sign-out did not end in time; checking again next launch")
+            return
         }
+        defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
     }
 
     private static func trimmed(_ url: String) -> String { url.hasSuffix("/") ? String(url.dropLast()) : url }
@@ -120,12 +129,17 @@ final class PreviewSupport: ObservableObject {
             return nil
         }
         let timer = Task {
-            try? await Task.sleep(for: Self.sessionTimeout)
+            try? await Task.sleep(for: sessionTimeout)
             reading.cancel()
         }
-        let state = await reading.value
-        timer.cancel()
-        return state
+        return await withTaskCancellationHandler {
+            let state = await reading.value
+            timer.cancel()
+            return state
+        } onCancel: {
+            reading.cancel()
+            timer.cancel()
+        }
     }
 
     private func reachable(_ serverURL: String) async -> Bool {
