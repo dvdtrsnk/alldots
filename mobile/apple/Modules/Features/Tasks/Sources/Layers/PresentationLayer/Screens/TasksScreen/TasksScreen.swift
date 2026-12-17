@@ -16,7 +16,7 @@ struct TasksScreen: View {
     @State var isSearching = false
     @State var isClosingSearch = false
     @State var isKeyboardVisible = false
-    @State private var keyboardLift: CGFloat = 0
+    @State var keyboardLift: CGFloat = 0
     @FocusState var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion)
     var reduceMotion
@@ -285,28 +285,6 @@ extension TasksScreen {
             .accessibilityIdentifier(TasksIdentifiers.doneButton)
     }
 
-    /// The search field above the keyboard while searching, otherwise the task deleted last, offered back for a moment.
-    @ViewBuilder var bottomBar: some View {
-        if isSearching {
-            FloatingSearchBar(
-                query: $query,
-                focus: $searchFocused,
-                isClosing: isClosingSearch,
-                placeholder: String(localized: "tasks.search", bundle: .module),
-                clearLabel: Text("tasks.search.clear", bundle: .module),
-                closeLabel: Text("tasks.search.close", bundle: .module),
-                fieldIdentifier: TasksIdentifiers.searchField,
-                closeIdentifier: TasksIdentifiers.closeSearch,
-                submit: { viewModel.send(.search(query)) },
-                close: closeSearch
-            )
-            .padding(.bottom, keyboardLift)
-            .transition(.opacity)
-        } else {
-            undoBar
-        }
-    }
-
     /// The task deleted last, offered back for a moment.
     @ViewBuilder var undoBar: some View {
         if let deleted = viewModel.state.deleted {
@@ -355,9 +333,6 @@ extension TasksScreen {
     }
 
     var searching: Bool { !viewModel.state.search.isEmpty }
-
-    /// The list is dimmed under the open search field until something is typed.
-    var isDimmed: Bool { isSearching && query.isEmpty && !isClosingSearch }
 
     var pinnedIds: Set<String> { searching ? [] : Set(creations.pinned) }
 
