@@ -33,6 +33,7 @@ const TENANT_TABLES = [
   "idempotency_keys",
   "rollup_dependencies",
   "task_recurrence",
+  "task_habits",
   "project_kept_dates",
   "project_mail_signals",
   "item_automation",

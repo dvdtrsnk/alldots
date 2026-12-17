@@ -39,6 +39,7 @@ public struct OverviewCollection: Equatable, Sendable, Identifiable {
 /// What the overview shows once it is loaded. `refreshing` is true while a pull to refresh reloads it.
 /// `transcriptsEnabled` is whether the Transcripts app module is switched on, which the Recordings row depends on.
 /// `financeEnabled` is whether the Finance app module is switched on, which the Finance row depends on.
+/// `habitsEnabled` is the same for the Habits app module and its row.
 public struct OverviewContent: Equatable, Sendable {
 
     public var refreshing: Bool
@@ -48,10 +49,15 @@ public struct OverviewContent: Equatable, Sendable {
     public var inboxPending: Int
     public var mailUnread: Int
     public var problemCount: Int
+    /// How many habits are tracked, running or ended; the Habits row is shown from one on.
+    public var habitCount: Int
+    public var habitsScheduledToday: Int
+    public var habitsDoneToday: Int
     public var projects: [OverviewProject]
     public var collections: [OverviewCollection]
     public var transcriptsEnabled: Bool
     public var financeEnabled: Bool
+    public var habitsEnabled: Bool
 
     public init(
         refreshing: Bool = false,
@@ -60,10 +66,14 @@ public struct OverviewContent: Equatable, Sendable {
         inboxPending: Int = 0,
         mailUnread: Int = 0,
         problemCount: Int = 0,
+        habitCount: Int = 0,
+        habitsScheduledToday: Int = 0,
+        habitsDoneToday: Int = 0,
         projects: [OverviewProject] = [],
         collections: [OverviewCollection] = [],
         transcriptsEnabled: Bool = false,
-        financeEnabled: Bool = false
+        financeEnabled: Bool = false,
+        habitsEnabled: Bool = false
     ) {
         self.refreshing = refreshing
         self.accountEmail = accountEmail
@@ -71,10 +81,14 @@ public struct OverviewContent: Equatable, Sendable {
         self.inboxPending = inboxPending
         self.mailUnread = mailUnread
         self.problemCount = problemCount
+        self.habitCount = habitCount
+        self.habitsScheduledToday = habitsScheduledToday
+        self.habitsDoneToday = habitsDoneToday
         self.projects = projects
         self.collections = collections
         self.transcriptsEnabled = transcriptsEnabled
         self.financeEnabled = financeEnabled
+        self.habitsEnabled = habitsEnabled
     }
 }
 
@@ -92,6 +106,7 @@ public enum OverviewTarget: Equatable, Sendable {
     case mail
     case recordings
     case tasks
+    case habits
     case finance
     case profile
     case allProjects

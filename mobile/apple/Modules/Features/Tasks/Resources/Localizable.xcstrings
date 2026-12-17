@@ -577,6 +577,38 @@
         }
       }
     },
+    "details.habit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zvyk"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habit"
+          }
+        }
+      }
+    },
+    "details.habit.hint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Počítá série ve dnech opakování; úkol bez opakování se začne opakovat každý den."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Counts streaks on the days it repeats; a task that does not repeat starts repeating every day."
+          }
+        }
+      }
+    },
     "details.history" : {
       "localizations" : {
         "cs" : {
@@ -3616,6 +3648,22 @@
         }
       }
     },
+    "tasks.chip.habits" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zvyky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habits"
+          }
+        }
+      }
+    },
     "tasks.chip.project" : {
       "localizations" : {
         "cs" : {
@@ -4112,6 +4160,22 @@
         }
       }
     },
+    "tasks.filter.habits" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jen zvyky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habits only"
+          }
+        }
+      }
+    },
     "tasks.filter.onlyThis" : {
       "localizations" : {
         "cs" : {
@@ -4284,6 +4348,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "From subproject %@"
+          }
+        }
+      }
+    },
+    "tasks.row.habit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zvyk"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habit"
           }
         }
       }

@@ -82,6 +82,7 @@ extension ItemDetailsScreen {
                 }
             }
             .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
+            if state.canTrackHabit { habitRow }
             if state.canSkipOccurrence {
                 Button {
                     skipping = true
@@ -114,6 +115,21 @@ extension ItemDetailsScreen {
         case .notification: "bell"
         case .alarm: "alarm"
         }
+    }
+
+    /// Tracks the repeating task as a habit. A task that does not repeat starts repeating every day when this is turned
+    /// on, and a task whose repeat is locked cannot start one.
+    private var habitRow: some View {
+        Toggle(isOn: Binding(get: { state.habit }, set: { viewModel.send(.setHabit($0)) })) {
+            rowLabel(
+                "details.habit",
+                symbol: "flame",
+                tint: .orange,
+                detail: String(localized: "details.habit.hint", bundle: .module)
+            )
+        }
+        .disabled(state.habitSaving || (state.repeatLock != nil && state.repeats == .never))
+        .accessibilityIdentifier(TasksIdentifiers.detailsHabit)
     }
 
     private var repeatRow: some View {

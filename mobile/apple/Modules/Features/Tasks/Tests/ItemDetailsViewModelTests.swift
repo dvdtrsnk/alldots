@@ -34,8 +34,9 @@ final class ItemDetailsViewModelTests: XCTestCase {
             .setDescription("B"), .setPlace("C"),
             .setFlagged(true), .setReminder(.alarm), .setDate("2026-10-16"), .setDate(nil), .setTimed(true),
             .setEnded(false),
-            .setTimeFrom("09:00"), .setTimeTo("10:00"), .setAllDay(true), .setRepeat(.weekly), .selectProject("p1"),
-            .selectProject(nil), .togglePerson("u1"), .removeFile("f1"), .unlink(.project), .relink(.people), .delete,
+            .setTimeFrom("09:00"), .setTimeTo("10:00"), .setAllDay(true), .setRepeat(.weekly),
+            .setHabit(true), .setHabit(false), .selectProject("p1"), .selectProject(nil), .togglePerson("u1"),
+            .removeFile("f1"), .unlink(.project), .relink(.people), .delete,
             .answerAttendance(.accept, onlyOccurrence: false), .answerAttendance(.tentative, onlyOccurrence: true),
             .invite([Invitee(address: "eva@x.test", name: nil, personId: nil)], onlyOccurrence: true, mailboxId: "m1"),
             .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1")

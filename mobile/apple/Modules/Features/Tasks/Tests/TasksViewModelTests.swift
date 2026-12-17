@@ -31,6 +31,7 @@ final class TasksViewModelTests: XCTestCase {
         let viewModel = TasksViewModel(model: model, router: RouterSpy())
         let actions: [TasksAction] = [
             .selectTab(.all), .toggleHideDone, .setProject("p1"), .setProject(nil), .setFlaggedOnly(true),
+            .setHabitsOnly(true),
             .setIncludeSubprojects(false), .setIncludeSubprojects(true), .clearFilters, .retry, .refresh,
             .search("umýt"), .toggleDone(taskId: "t1"), .skip(taskId: "t1"), .rename(taskId: "t1", title: "Nový"),
             .setNotes(taskId: "t1", notes: "Poznámka"), .flag(taskId: "t1", flagged: true),

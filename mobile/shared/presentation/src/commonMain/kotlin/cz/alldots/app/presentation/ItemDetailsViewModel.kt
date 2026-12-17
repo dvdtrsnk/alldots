@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
@@ -15,6 +16,7 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.Choices
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -27,9 +29,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 
 /**
  * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
@@ -39,13 +44,21 @@ import kotlinx.coroutines.sync.withLock
 internal class ItemDetailsDependencies(
     val catalog: CatalogRepository,
     val changes: ItemChanges,
-    val attendance: EventAttendanceRepository,
+    details: DetailRepositories,
     val reloads: Flow<Unit>,
     val calendar: CalendarChanges,
     val undo: ItemUndo,
+    val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
     val items: ItemRepository get() = undo.items
+    val attendance: EventAttendanceRepository = details.attendance
+    val habits: HabitsRepository = details.habits
 }
+
+/** The repositories only the Podrobnosti sheet reads: the attendance of an event and the habit of a task. */
+@OptIn(ExperimentalObjCRefinement::class)
+@HiddenFromObjC
+class DetailRepositories(val attendance: EventAttendanceRepository, val habits: HabitsRepository)
 
 /**
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
@@ -94,7 +107,28 @@ class ItemDetailsViewModel internal constructor(
         null
     }
 
+    private val habit: ItemHabitFlow? = if (kind == ItemKind.TASK) {
+        ItemHabitFlow(
+            dependencies.habits,
+            viewModelScope,
+            seriesId = { item?.series?.seriesId?.takeIf { habitsEnabled } },
+            changed = { publish() },
+            failed = { failure -> update { it.copy(notice = failure) } },
+            announce = { dependencies.changes.announce() },
+        )
+    } else {
+        null
+    }
+
+    /** Whether the Habits app module is on; the habit switch is offered only then. */
+    private var habitsEnabled = false
+
     init {
+        followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
+            habitsEnabled = enabled
+            if (enabled) habit?.refresh()
+            publish()
+        }
         load(silent = false)
         reloadOnChanges(dependencies.reloads) {
             if (item != null) reread()
@@ -111,16 +145,11 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DeleteFollowing -> delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
             ItemDetailsAction.CancelScope -> answerScope(null)
-            is ItemDetailsAction.AnswerAttendance -> meeting?.answer(action.reply, action.onlyOccurrence)
-            is ItemDetailsAction.Invite -> meeting?.change(
-                add = action.invitees.map { it.toEventInvitee() },
-                remove = emptyList(),
-                onlyOccurrence = action.onlyOccurrence,
-                mailboxId = action.mailboxId,
-            )
-            is ItemDetailsAction.RemoveAttendee ->
-                meeting?.change(emptyList(), listOf(action.address), action.onlyOccurrence, mailboxId = null)
+            is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
+                meeting?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
+            is ItemDetailsAction.SetHabit ->
+                if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
             is ItemDetailsAction.SetDescription,
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
@@ -187,6 +216,7 @@ class ItemDetailsViewModel internal constructor(
                     item = result.value
                     publish()
                     meeting?.load()
+                    habit?.refresh()
                 }
             }
         }
@@ -205,6 +235,7 @@ class ItemDetailsViewModel internal constructor(
                     item = result.value
                     publish()
                     meeting?.load()
+                    habit?.refresh()
                 }
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
                     emit(ItemDetailsEffect.Deleted)
@@ -260,6 +291,7 @@ class ItemDetailsViewModel internal constructor(
                             dependencies.undo.edited(current, result.value, change, following)
                         }
                         is RepositoryResult.Failure -> {
+                            habit?.repeatFailed()
                             update { it.copy(notice = result.kind) }
                             load(silent = true)
                         }
@@ -293,6 +325,7 @@ class ItemDetailsViewModel internal constructor(
         }
         publish()
         dependencies.changes.announce()
+        habit?.repeatWritten()
     }
 
     private fun delete(undoable: Boolean, operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
@@ -364,6 +397,9 @@ class ItemDetailsViewModel internal constructor(
                 personChoices = picked?.people.orEmpty(),
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
+                habit = habitsEnabled && habit?.tracked == true,
+                habitSaving = habit?.saving ?: false,
+                canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
             )
         }
     }

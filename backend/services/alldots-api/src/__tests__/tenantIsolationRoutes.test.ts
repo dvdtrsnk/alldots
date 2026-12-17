@@ -1928,6 +1928,14 @@ interface TaskRecurrenceSnapshot {
   anchor_date: string | null;
 }
 
+/** A daily series of the tenant, with the Habits app module switched on so that its habit routes answer. */
+async function habitSeriesOf(tenant: TenantFixture): Promise<string> {
+  await sendOk(tenant.member, PATCH("/api/app-modules", { modules: { habits: true } }));
+  const task = await datedTask(tenant);
+  const answer = await sendOk(tenant.member, PUT(`/api/tasks/${task}/recurrence`, { preset: "daily" }));
+  return readString(answer, "properties", "seriesId");
+}
+
 async function recurrenceState(tenant: TenantFixture, taskId: string): Promise<unknown> {
   return inTenantTransaction(tenant.tenantId, async (client) => {
     const item = await client.query<TaskItemSnapshot>("SELECT properties, updated_at::text FROM items WHERE id = $1", [
@@ -2786,7 +2794,9 @@ const ROUTE_CASES: Record<string, RouteCase> = {
   // The switches hold no ids, so these cases compare values: A switches an app module on, and B must read
   // its own switches and change only its own rows.
   "get app modules": async () => {
-    await sendOk(a.member, PATCH("/api/app-modules", { modules: { books: true } }));
+    // The habit cases switch Habits on for both tenants and leave it on.
+    await sendOk(b.member, PATCH("/api/app-modules", { modules: { habits: false } }));
+    await sendOk(a.member, PATCH("/api/app-modules", { modules: { books: true, habits: false } }));
     try {
       expect(JSON.parse(await sendOk(a.member, GET("/api/app-modules")))).toEqual({
         modules: [
@@ -2795,6 +2805,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "recipes", enabled: false },
           { key: "transcripts", enabled: true },
           { key: "finance", enabled: false },
+          { key: "habits", enabled: false },
         ],
       });
       const foreign = await expectExcludesA(b.member, GET("/api/app-modules"));
@@ -2805,6 +2816,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "recipes", enabled: false },
           { key: "transcripts", enabled: true },
           { key: "finance", enabled: false },
+          { key: "habits", enabled: false },
         ],
       });
     } finally {
@@ -2812,6 +2824,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     }
   },
   "patch app modules": async () => {
+    await sendOk(b.member, PATCH("/api/app-modules", { modules: { habits: false } }));
     const aBefore = await sendOk(a.member, GET("/api/app-modules"));
     try {
       expect(JSON.parse(await sendOk(b.member, PATCH("/api/app-modules", { modules: { movies: true } })))).toEqual({
@@ -2821,6 +2834,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "recipes", enabled: false },
           { key: "transcripts", enabled: true },
           { key: "finance", enabled: false },
+          { key: "habits", enabled: false },
         ],
       });
       expect(await sendOk(a.member, GET("/api/app-modules"))).toEqual(aBefore);
@@ -3924,6 +3938,40 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     }
     expect(await seriesOccurrenceState(a, foreign)).toEqual(before);
     expect(await seriesOccurrenceState(b, foreign)).toEqual({ items: [], series: [] });
+  },
+  "task habit enable": async () => {
+    const seriesOf = habitSeriesOf;
+    const [own, foreign] = [await seriesOf(b), await seriesOf(a)];
+    const request = (id: string) => PUT(`/api/tasks/series/${id}/habit`);
+    expect(JSON.parse(await sendOk(b.member, request(own)))).toEqual({ seriesId: own, habit: true });
+    await expectForeign404(b.member, [foreign], ([id]) => request(id!));
+    expect(JSON.parse(await sendOk(a.member, GET("/api/habits"))).habits).toEqual([]);
+  },
+  "task habit disable": async () => {
+    const seriesOf = habitSeriesOf;
+    const [own, foreign] = [await seriesOf(b), await seriesOf(a)];
+    await sendOk(b.member, PUT(`/api/tasks/series/${own}/habit`));
+    await sendOk(a.member, PUT(`/api/tasks/series/${foreign}/habit`));
+    const request = (id: string) => DELETE(`/api/tasks/series/${id}/habit`);
+    expect(JSON.parse(await sendOk(b.member, request(own)))).toEqual({ seriesId: own, habit: false });
+    await expectForeign404(b.member, [foreign], ([id]) => request(id!));
+    const habits: { status: string }[] = JSON.parse(await sendOk(a.member, GET("/api/habits"))).habits;
+    expect(habits.map((habit) => habit.status)).toEqual(["active"]);
+  },
+  "habits list": async () => {
+    const seriesOf = habitSeriesOf;
+    const [own, foreign] = [await seriesOf(b), await seriesOf(a)];
+    await sendOk(b.member, PUT(`/api/tasks/series/${own}/habit`));
+    await sendOk(a.member, PUT(`/api/tasks/series/${foreign}/habit`));
+    await expectExcludesA(b.member, GET("/api/habits"), [own], [foreign]);
+  },
+  "habit detail": async () => {
+    const seriesOf = habitSeriesOf;
+    const [own, foreign] = [await seriesOf(b), await seriesOf(a)];
+    await sendOk(b.member, PUT(`/api/tasks/series/${own}/habit`));
+    await sendOk(a.member, PUT(`/api/tasks/series/${foreign}/habit`));
+    expect(readString(await sendOk(b.member, GET(`/api/habits/${own}`)), "habit", "seriesId")).toBe(own);
+    await expectForeign404(b.member, [foreign], ([id]) => GET(`/api/habits/${id}`));
   },
   "task host event put": async () => {
     const [own, foreign] = [await taskAndEvent(b), await taskAndEvent(a)];
@@ -8496,6 +8544,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
         { key: "recipes", enabled: false },
         { key: "transcripts", enabled: true },
         { key: "finance", enabled: false },
+        { key: "habits", enabled: false },
       ],
     });
 

@@ -23,7 +23,7 @@ extension AppScene {
             )
         case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
              .calendars, .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
-             .projectMailSignals, .sempProjectAgent, .sempStatus, .calendarAgenda:
+             .projectMailSignals, .sempProjectAgent, .sempStatus, .calendarAgenda, .habits:
             EmptyView()
         }
     }

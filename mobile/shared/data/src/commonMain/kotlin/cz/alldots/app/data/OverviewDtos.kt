@@ -9,7 +9,11 @@ internal data class OverviewDto(
     val mailUnread: Int = 0,
     val collections: List<OverviewCollectionDto> = emptyList(),
     val problemCount: Int = 0,
+    val habits: OverviewHabitsDto = OverviewHabitsDto(),
 )
+
+@Serializable
+internal data class OverviewHabitsDto(val total: Int = 0, val scheduledToday: Int = 0, val doneToday: Int = 0)
 
 @Serializable
 internal data class OverviewCollectionDto(val databaseId: String, val ownerModuleId: String)

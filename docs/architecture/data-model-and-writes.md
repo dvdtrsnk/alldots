@@ -617,16 +617,20 @@ decision and its rejected alternatives are in
 
 ## App modules
 
-An app module is an optional part of Alldots (Books, Movies/TV, Recipes, Transcripts, Finance) that the signed-in person
+An app module is an optional part of Alldots (Books, Movies/TV, Recipes, Transcripts, Finance, Habits) that the signed-in person
 switches on or off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies, and the
 `systemDatabases` manifest declares Transcripts next to the core databases. Finance owns no database, so its switch is
 stored, listed and announced like any other and decides only what a client offers: it closes no database, and no
-`schema` invalidation follows it. The decision and its gates are in
+`schema` invalidation follows it. Habits owns no database either, but a switched-off Habits refuses the habit routes
+(`PUT`/`DELETE /api/tasks/series/:seriesId/habit`, `GET /api/habits`, `GET /api/habits/:seriesId`) with 403
+`app_module_disabled` (`requireAppModuleOn`, which reads the switch row `FOR SHARE`) and empties the habit summary of
+the Overview; its `task_habits` rows are kept and come back when it is switched on. That gate is not covered by the ADR below.
+How a switched-off module that owns databases closes them to every reader is decided in
 [a disabled app module closes its databases to every reader](../adr/2026-12-10-a-disabled-app-module-closes-its-databases-to-every-reader.md).
 
 - **Catalog** (`data/appModules/appModuleCatalog.ts`). `APP_MODULES` is a constant, ordered list of
   `{ key, databaseModuleIds }`: a canonical camelCase key and the `owner_module_id` values of the databases the app
-  module owns (none for Finance). `AppModuleKey` is the union of the keys. `APP_MODULES_WITH_DATABASES` is the entries
+  module owns (none for Finance and Habits). `AppModuleKey` is the union of the keys. `APP_MODULES_WITH_DATABASES` is the entries
   that own at least one database, in catalog order; the closed-database expression (`appModuleClosedSql`) is built from
   it, so an app module without a database closes nothing. The catalog is code, so adding an app module is a code change.
 - **Table**. `tenant_app_modules (tenant_id, module_key, enabled, updated_at)` holds one row per catalog key per
@@ -840,7 +844,7 @@ stored, listed and announced like any other and decides only what a client offer
   app module that owns no database). When a changed app module owns a database, it also refreshes the badge of the
   tenant's person, because the pending approvals the badge counts leave out those of a disabled app module: after commit
   a `badgeCounts` invalidation scoped to that person, and, in the call's own transaction, the debounced device badge
-  refresh job (`badge-refresh:<userId>`). A tenant without a person gets neither, and a change of Finance alone
+  refresh job (`badge-refresh:<userId>`). A tenant without a person gets neither, and a change of Finance or Habits alone
   publishes `appModules` and `overview` only. A changed `transcripts` value also queues, in that same transaction, the
   recompute of people's last contact (the *Last contact* bullet below). A call that changes nothing, or whose
   transaction rolls back, publishes and queues nothing. Those `schema` invalidations carry `appModuleSwitch`, which

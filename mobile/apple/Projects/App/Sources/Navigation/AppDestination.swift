@@ -54,6 +54,8 @@ enum AppDestination: Hashable {
     /// The health of Semp. The profile reaches it from its problems count.
     case sempStatus
 
+    /// The habits, on the stack of `tab`: the tracked task series with their streaks and days.
+    case habits(tab: AppTab)
     /// The recordings, on the stack of `tab`: the list and the recorder of a recording without an event.
     case recordings(tab: AppTab)
     /// The transcript of the recording `recordingId`, on the stack of `tab`.
@@ -73,7 +75,7 @@ extension AppDestination {
              .mailCompose, .itemSheet: true
         case .pending, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
              .mailThread, .mailFolders, .projectMailSignals, .sempProjectAgent, .sempStatus,
-             .recordings, .transcript, .calendarAgenda: false
+             .habits, .recordings, .transcript, .calendarAgenda: false
         }
     }
 }

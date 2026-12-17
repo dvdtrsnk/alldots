@@ -53,6 +53,9 @@ private fun assemble(
             inboxPending = summary.inboxPending,
             mailUnread = summary.mailUnread,
             problemCount = summary.problemCount,
+            habitCount = summary.habits.total,
+            habitsScheduledToday = summary.habits.scheduledToday,
+            habitsDoneToday = summary.habits.doneToday,
         ),
         projects = projects.map { it.toProject() },
         collections = summary.collections.mapNotNull { collection ->

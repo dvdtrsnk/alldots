@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import type { Queryable } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
+import { endTaskHabit, recordHabitScheduleChange, tenantToday } from "./taskHabitStore.js";
 import {
   parseTaskRecurrenceRule,
   TASK_RECURRENCE_MODES,
@@ -132,7 +133,16 @@ export async function replaceTaskRecurrenceRule(
     [seriesId, input.mode, JSON.stringify(rule), input.anchorDate ?? null],
   );
   requireAffectedRows(result, "task_recurrence series row");
-  return mapRow(requireSingleRow(result.rows, "task_recurrence series row"));
+  const replaced = mapRow(requireSingleRow(result.rows, "task_recurrence series row"));
+  if (replaced.anchorDate !== null) {
+    await recordHabitScheduleChange(
+      client,
+      seriesId,
+      { mode: replaced.mode, rule: replaced.rule, anchorDate: replaced.anchorDate },
+      await tenantToday(client),
+    );
+  }
+  return replaced;
 }
 
 /** Call holding the series row lock, after locking the occurrences the series edit writes. */
@@ -149,10 +159,11 @@ export async function updateTaskRecurrenceTemplate(
   requireAffectedRows(result, "task_recurrence series row");
 }
 
-/** The row stays, inactive, so the advance creates no next occurrence. */
+/** The row stays, inactive, so the advance creates no next occurrence; a habit of the series ends today. */
 export async function deactivateTaskRecurrenceSeries(client: PoolClient, seriesId: string): Promise<void> {
   const result = await client.query("UPDATE task_recurrence SET active = false WHERE series_id = $1::uuid", [seriesId]);
   requireAffectedRows(result, "task_recurrence series row");
+  await endTaskHabit(client, seriesId, await tenantToday(client));
 }
 
 /**

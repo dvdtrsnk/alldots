@@ -138,6 +138,7 @@ extension TasksScreen {
             .onChange(of: viewModel.state.groups) { _, groups in creations.observe(groups) }
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
+            .onChange(of: viewModel.state.habitsOnly) { _, _ in creations.settle() }
             .toolbar { toolbar }
             .animation(.default, value: viewModel.state.deleted)
             .onChange(of: cardMoves) { _, _ in scrollToCard(proxy) }
@@ -369,6 +370,7 @@ extension TasksScreen {
             parts.append(String(format: format, locale: .current, name))
         }
         if state.flaggedOnly { parts.append(String(localized: "tasks.chip.flagged", bundle: .module)) }
+        if state.habitsOnly { parts.append(String(localized: "tasks.chip.habits", bundle: .module)) }
         return parts.joined(separator: " · ")
     }
 }

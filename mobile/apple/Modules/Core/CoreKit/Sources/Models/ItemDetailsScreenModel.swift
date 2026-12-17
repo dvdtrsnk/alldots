@@ -51,6 +51,12 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var seriesEnd: String?
     /// An open occurrence of a repeating task, which can move to its next day.
     public var canSkipOccurrence: Bool
+    /// A task can be tracked as a habit; an event cannot.
+    public var canTrackHabit: Bool
+    /// The repeating task is tracked as a habit, which counts its streaks over the days it is scheduled on.
+    public var habit: Bool
+    /// The habit switch is being saved.
+    public var habitSaving: Bool
     public var project: ProjectRef?
     public var people: [EntityRef]
     public var files: [EntityRef]
@@ -99,6 +105,9 @@ public struct ItemDetailsState: Equatable, Sendable {
         repeatRule: RepeatRule? = nil,
         seriesEnd: String? = nil,
         canSkipOccurrence: Bool = false,
+        canTrackHabit: Bool = false,
+        habit: Bool = false,
+        habitSaving: Bool = false,
         project: ProjectRef? = nil,
         people: [EntityRef] = [],
         files: [EntityRef] = [],
@@ -137,6 +146,9 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.repeatRule = repeatRule
         self.seriesEnd = seriesEnd
         self.canSkipOccurrence = canSkipOccurrence
+        self.canTrackHabit = canTrackHabit
+        self.habit = habit
+        self.habitSaving = habitSaving
         self.project = project
         self.people = people
         self.files = files
@@ -228,6 +240,8 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setRepeatRule(RepeatRule)
     /// Moves a repeating task to its next day without keeping this one, unlike `skip` (won't do).
     case skipOccurrence
+    /// Tracks the repeating task as a habit, or stops; a task that does not repeat starts repeating every day.
+    case setHabit(Bool)
     /// The last day of a repeating event's series; `nil` repeats it without an end.
     case setSeriesEnd(String?)
     /// The answer to `askingScope`: the change waiting for it is for this occurrence alone or the later ones too.

@@ -101,6 +101,9 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel
     func makeSempBubble() -> any SempBubbleScreenModel
 
+    // MARK: - Habits
+    func makeHabits() -> any HabitsScreenModel
+
     // MARK: - Recordings
     func makeRecordings() -> any RecordingsScreenModel
     /// The recorder of a recording that belongs to the event `eventId`, or to none.

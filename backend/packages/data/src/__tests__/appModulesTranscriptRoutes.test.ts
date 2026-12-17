@@ -450,6 +450,7 @@ describe("the transcript routes while the transcripts app module is off", () => 
       { key: "recipes", enabled: false },
       { key: "transcripts", enabled: false },
       { key: "finance", enabled: false },
+      { key: "habits", enabled: false },
     ]);
 
     await modules({ transcripts: true });
@@ -460,6 +461,7 @@ describe("the transcript routes while the transcripts app module is off", () => 
       { key: "recipes", enabled: false },
       { key: "transcripts", enabled: true },
       { key: "finance", enabled: false },
+      { key: "habits", enabled: false },
     ]);
   });
 

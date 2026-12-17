@@ -23,12 +23,14 @@ private fun modules(
     recipes: Boolean = false,
     transcripts: Boolean = false,
     finance: Boolean = false,
+    habits: Boolean = false,
 ) = listOf(
     AppModule(AppModuleKey.BOOKS, books),
     AppModule(AppModuleKey.MOVIES, movies),
     AppModule(AppModuleKey.RECIPES, recipes),
     AppModule(AppModuleKey.TRANSCRIPTS, transcripts),
     AppModule(AppModuleKey.FINANCE, finance),
+    AppModule(AppModuleKey.HABITS, habits),
 )
 
 private fun switches(
@@ -37,16 +39,18 @@ private fun switches(
     recipes: Boolean = false,
     transcripts: Boolean = false,
     finance: Boolean = false,
+    habits: Boolean = false,
 ) = listOf(
     AppModuleSwitch(AppModuleKey.BOOKS, books),
     AppModuleSwitch(AppModuleKey.MOVIES, movies),
     AppModuleSwitch(AppModuleKey.RECIPES, recipes),
     AppModuleSwitch(AppModuleKey.TRANSCRIPTS, transcripts),
     AppModuleSwitch(AppModuleKey.FINANCE, finance),
+    AppModuleSwitch(AppModuleKey.HABITS, habits),
 )
 
 private fun everyModuleOn() =
-    modules(books = true, movies = true, recipes = true, transcripts = true, finance = true)
+    modules(books = true, movies = true, recipes = true, transcripts = true, finance = true, habits = true)
 
 private fun content(list: List<AppModuleSwitch>) =
     AppModulesSettingsState(AppModulesSettingsPhase.CONTENT, null, list)

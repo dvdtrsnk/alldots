@@ -63,6 +63,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let repeats: TaskRepeat
     /// The rule of a repeating task, for its label; `nil` when it does not repeat.
     public let repeatRule: RepeatRule?
+    /// The task's series is tracked as a habit.
+    public let habit: Bool
     public let overdue: Bool
     public let missed: Bool
     /// The person decided not to do the task: a cross where a done task has a check.
@@ -97,6 +99,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         projectColor: String? = nil,
         repeats: TaskRepeat = .never,
         repeatRule: RepeatRule? = nil,
+        habit: Bool = false,
         overdue: Bool = false,
         missed: Bool = false,
         skipped: Bool = false,
@@ -122,6 +125,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.projectColor = projectColor
         self.repeats = repeats
         self.repeatRule = repeatRule
+        self.habit = habit
         self.overdue = overdue
         self.missed = missed
         self.skipped = skipped
@@ -198,6 +202,10 @@ public struct TasksState: Equatable, Sendable {
     public var hideDone: Bool
     public var projectId: String?
     public var flaggedOnly: Bool
+    /// Only the tasks of tracked habits.
+    public var habitsOnly: Bool
+    /// Whether the Habits app module is on: the habit filter is offered, and a row shows its habit mark, only then.
+    public var habitsEnabled: Bool
     /// Whether the chosen project stands for its subprojects too (true) or only itself ("Only this project").
     public var includeSubprojects: Bool
     public var filterActive: Bool
@@ -225,6 +233,8 @@ public struct TasksState: Equatable, Sendable {
         hideDone: Bool = false,
         projectId: String? = nil,
         flaggedOnly: Bool = false,
+        habitsOnly: Bool = false,
+        habitsEnabled: Bool = false,
         includeSubprojects: Bool = true,
         filterActive: Bool = false,
         search: String = "",
@@ -244,6 +254,8 @@ public struct TasksState: Equatable, Sendable {
         self.hideDone = hideDone
         self.projectId = projectId
         self.flaggedOnly = flaggedOnly
+        self.habitsOnly = habitsOnly
+        self.habitsEnabled = habitsEnabled
         self.includeSubprojects = includeSubprojects
         self.filterActive = filterActive
         self.search = search
@@ -266,6 +278,7 @@ public enum TasksAction: Equatable, Sendable {
     case toggleHideDone
     case setProject(String?)
     case setFlaggedOnly(Bool)
+    case setHabitsOnly(Bool)
     /// Whether the chosen project stands for its subprojects too (true) or only itself; it changes nothing while no
     /// project is chosen.
     case setIncludeSubprojects(Bool)

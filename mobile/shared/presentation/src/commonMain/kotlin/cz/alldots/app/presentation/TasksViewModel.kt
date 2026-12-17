@@ -1,9 +1,11 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -18,7 +20,9 @@ import cz.alldots.app.domain.then
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,7 +44,9 @@ internal class TasksDependencies(
     val items: ItemRepository,
     val catalog: CatalogRepository,
     val changes: ItemChanges,
+    val habits: HabitsRepository,
     val undo: UndoCenter,
+    val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 )
 
 /**
@@ -65,6 +71,9 @@ class TasksViewModel internal constructor(
 ) {
     private var loaded: List<WorkItem> = emptyList()
     private var catalog = TasksCatalog()
+
+    /** The series tracked as habits and still running; the last read is kept when a later one fails. */
+    private var habitSeries: Set<String> = emptySet()
     private var loadJob: Job? = null
     private val writes = Mutex()
 
@@ -90,6 +99,16 @@ class TasksViewModel internal constructor(
 
     init {
         load(Load.SCREEN)
+        followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
+            update { shaped(it.copy(habitsEnabled = enabled)) }
+            if (enabled) {
+                viewModelScope.launch {
+                    val running = dependencies.habits.runningSeries() ?: return@launch
+                    habitSeries = running
+                    update { shaped(it) }
+                }
+            }
+        }
         viewModelScope.launch { dependencies.changes.events.collect { load(Load.QUIET, freshCatalog = true) } }
         viewModelScope.launch { dependencies.undo.replays.drop(1).collect { load(Load.QUIET, freshCatalog = true) } }
         viewModelScope.launch {
@@ -110,7 +129,8 @@ class TasksViewModel internal constructor(
                 load(Load.TAB)
             }
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
-            is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, is TasksAction.Search,
+            is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters,
+            is TasksAction.Search,
             -> update { shaped(it.after(action)) }
             TasksAction.Retry -> load(Load.SCREEN)
             TasksAction.Refresh -> load(Load.QUIET)
@@ -131,7 +151,12 @@ class TasksViewModel internal constructor(
         }
     }
 
-    private fun shaped(next: TasksState): TasksState = next.shaped(loaded, catalog, today(), lingering.keys)
+    /** While Habits is off no row is marked and the habit filter is off with it, whatever it was set to. */
+    private fun shaped(next: TasksState): TasksState {
+        val habits = if (next.habitsEnabled) habitSeries else emptySet()
+        return next.copy(habitsOnly = next.habitsOnly && next.habitsEnabled)
+            .shaped(loaded, catalog, today(), lingering.keys, habits)
+    }
 
     private fun publishSaving() {
         val saving = pendingWrites > 0 || pendingCreates > 0
@@ -155,7 +180,11 @@ class TasksViewModel internal constructor(
         val tab = state.value.tab
         loadJob = viewModelScope.launch {
             val result = try {
-                dependencies.fetch(tab, catalog.takeIf { !freshCatalog && it.projects.isNotEmpty() })
+                dependencies.fetch(
+                    tab,
+                    catalog.takeIf { !freshCatalog && it.projects.isNotEmpty() },
+                    state.value.habitsEnabled,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -172,6 +201,7 @@ class TasksViewModel internal constructor(
                 }
                 is RepositoryResult.Content -> {
                     catalog = result.value.catalog
+                    habitSeries = result.value.habitSeries ?: habitSeries
                     loaded = result.value.tasks.map(written::notOlderThan)
                     update { shaped(it.copy(phase = TasksPhase.CONTENT, failure = null, switching = false)) }
                 }
@@ -367,10 +397,15 @@ class TasksViewModel internal constructor(
 }
 
 /** The projects the tasks are filtered by and the tasks of a tab, as one answer. */
-private class Fetched(val catalog: TasksCatalog, val tasks: List<WorkItem>)
+/** [habitSeries] is null when the read of the running habits failed, and empty while Habits is off. */
+private class Fetched(val catalog: TasksCatalog, val tasks: List<WorkItem>, val habitSeries: Set<String>?)
 
 /** Reads the tasks of [tab], and the projects too unless the [known] ones are given. */
-private suspend fun TasksDependencies.fetch(tab: TasksTab, known: TasksCatalog?): RepositoryResult<Fetched> {
+private suspend fun TasksDependencies.fetch(
+    tab: TasksTab,
+    known: TasksCatalog?,
+    habitsEnabled: Boolean,
+): RepositoryResult<Fetched> {
     val prepared = if (known != null) {
         RepositoryResult.Content(known)
     } else {
@@ -378,7 +413,10 @@ private suspend fun TasksDependencies.fetch(tab: TasksTab, known: TasksCatalog?)
             catalog.projectTree().map { tree -> TasksCatalog(projects, tree) }
         }
     }
-    return prepared.then { ready -> tasks.tasks(tab.scope()).map { Fetched(ready, it) } }
+    return prepared.then { ready ->
+        val habitSeries = if (habitsEnabled) habits.runningSeries() else emptySet()
+        tasks.tasks(tab.scope()).map { Fetched(ready, it, habitSeries) }
+    }
 }
 
 private const val LINGER_MILLIS = 1_500L

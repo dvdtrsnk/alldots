@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// One task of a list as Reminders draws it: a thin circle that ticks it off, its title, its notes and a line with
-/// when it is, the tasks it is a subtask of, the project it is in and how it repeats. A subtask shown under its parent
+/// when it is, the tasks it is a subtask of, the project it is in and how it repeats, with a small flame in front of
+/// it when the task is a habit. A subtask shown under its parent
 /// is indented so that its circle stands under the parent's title. A tap on the text opens the task's card.
 struct TaskRowView: View {
 
@@ -61,7 +62,8 @@ private extension TaskRowView {
     /// When the task is, the tasks it is a subtask of, the project it is in and how it repeats; nothing for a task
     /// with none of them.
     @ViewBuilder var detailLine: some View {
-        if !whenText.isEmpty || !repeatText.isEmpty || row.projectTitle != nil || !row.parentTrail.isEmpty {
+        let hasRepeat = !repeatText.isEmpty || row.habit
+        if !whenText.isEmpty || hasRepeat || row.projectTitle != nil || !row.parentTrail.isEmpty {
             HStack(spacing: 6) {
                 if !whenText.isEmpty { Text(whenText).font(.subheadline).foregroundStyle(metaStyle) }
                 if !row.parentTrail.isEmpty { parentTrail }
@@ -70,9 +72,23 @@ private extension TaskRowView {
                         .accessibilityLabel(Text(projectLabel(project)))
                         .accessibilityIdentifier(TasksIdentifiers.projectLabelPrefix + row.id)
                 }
-                if !repeatText.isEmpty { Text(repeatText).font(.subheadline).foregroundStyle(metaStyle) }
+                if hasRepeat { repeatLabel }
             }
         }
+    }
+
+    /// How the task repeats, led by a small flame for a habit: quiet, in the colour of the rest of the line.
+    var repeatLabel: some View {
+        HStack(spacing: 3) {
+            if row.habit {
+                Image(systemName: "flame.fill")
+                    .font(.caption)
+                    .accessibilityLabel(Text("tasks.row.habit", bundle: .module))
+                    .accessibilityIdentifier(TasksIdentifiers.habitPrefix + row.id)
+            }
+            if !repeatText.isEmpty { Text(repeatText).font(.subheadline) }
+        }
+        .foregroundStyle(metaStyle)
     }
 }
 

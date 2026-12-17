@@ -3210,6 +3210,25 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.sync_changes TO alldots_side;
 GRANT SELECT,USAGE ON SEQUENCE public.sync_changes_id_seq TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- task_habits
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.task_habits (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    series_id uuid NOT NULL,
+    enabled_on date NOT NULL,
+    ended_on date,
+    schedule_epochs jsonb NOT NULL
+);
+
+COMMENT ON TABLE public.task_habits IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.task_habits
+    ADD CONSTRAINT task_habits_pkey PRIMARY KEY (tenant_id, series_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.task_habits TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- task_recurrence
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4114,6 +4133,9 @@ ALTER TABLE ONLY public.sessions
 ALTER TABLE ONLY public.sync_changes
     ADD CONSTRAINT sync_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.task_habits
+    ADD CONSTRAINT task_habits_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.task_recurrence
     ADD CONSTRAINT task_recurrence_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4775,6 +4797,12 @@ ALTER TABLE public.sync_changes ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.sync_changes AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.sync_changes USING (true) WITH CHECK (true);
+
+ALTER TABLE public.task_habits ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.task_habits AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.task_habits USING (true) WITH CHECK (true);
 
 ALTER TABLE public.task_recurrence ENABLE ROW LEVEL SECURITY;
 

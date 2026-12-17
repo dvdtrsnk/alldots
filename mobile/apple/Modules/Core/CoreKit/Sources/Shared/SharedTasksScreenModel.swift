@@ -52,6 +52,8 @@ extension SharedTasksScreenModel {
             hideDone: state.hideDone,
             projectId: state.projectId,
             flaggedOnly: state.flaggedOnly,
+            habitsOnly: state.habitsOnly,
+            habitsEnabled: state.habitsEnabled,
             includeSubprojects: state.includeSubprojects,
             filterActive: state.filterActive,
             search: state.search,
@@ -106,6 +108,7 @@ extension SharedTasksScreenModel {
             projectColor: row.projectColor,
             repeats: TaskRepeat(row.repeat),
             repeatRule: row.repeatRule.map(RepeatRule.init),
+            habit: row.habit,
             overdue: row.overdue,
             missed: row.missed,
             skipped: row.skipped,
@@ -139,6 +142,7 @@ extension TasksAction {
         case .toggleHideDone: SharedSDK.TasksActionToggleHideDone.shared
         case .setProject(let id): SharedSDK.TasksActionSetProject(projectId: id)
         case .setFlaggedOnly(let flagged): SharedSDK.TasksActionSetFlaggedOnly(flaggedOnly: flagged)
+        case .setHabitsOnly(let habits): SharedSDK.TasksActionSetHabitsOnly(habitsOnly: habits)
         case .setIncludeSubprojects(let include): SharedSDK.TasksActionSetIncludeSubprojects(include: include)
         case .clearFilters: SharedSDK.TasksActionClearFilters.shared
         case .search(let text): SharedSDK.TasksActionSearch(text: text)

@@ -61,6 +61,9 @@ extension SharedOverviewScreenModel {
             inboxPending: Int(state.inboxPending),
             mailUnread: Int(state.mailUnread),
             problemCount: Int(state.problemCount),
+            habitCount: Int(state.habitCount),
+            habitsScheduledToday: Int(state.habitsScheduledToday),
+            habitsDoneToday: Int(state.habitsDoneToday),
             projects: state.projects.map {
                 OverviewProject(id: $0.id, name: $0.name, color: $0.color, status: $0.status)
             },
@@ -74,7 +77,8 @@ extension SharedOverviewScreenModel {
                 )
             },
             transcriptsEnabled: state.transcriptsEnabled,
-            financeEnabled: state.financeEnabled
+            financeEnabled: state.financeEnabled,
+            habitsEnabled: state.habitsEnabled
         )
     }
 
@@ -92,6 +96,7 @@ extension SharedOverviewScreenModel {
         case .mail: .mail
         case .recordings: .recordings
         case .tasks: .tasks
+        case .habits: .habits
         case .finance: .finance
         case .profile: .profile
         case .allProjects: .allProjects
@@ -107,6 +112,7 @@ extension SharedOverviewScreenModel {
         case .mail: SharedSDK.OverviewTargetMail.shared
         case .recordings: SharedSDK.OverviewTargetRecordings.shared
         case .tasks: SharedSDK.OverviewTargetTasks.shared
+        case .habits: SharedSDK.OverviewTargetHabits.shared
         case .finance: SharedSDK.OverviewTargetFinance.shared
         case .profile: SharedSDK.OverviewTargetProfile.shared
         case .allProjects: SharedSDK.OverviewTargetAllProjects.shared

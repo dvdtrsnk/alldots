@@ -1,6 +1,7 @@
 // Assembles the Overview summary from each owner's counting function; counts nothing itself.
 import type { Pool } from "pg";
 import { currentTenantScope } from "@alldots/shared";
+import { isAppModuleEnabled } from "../appModules/appModulesStore.js";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { listAllDatabases } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -9,6 +10,7 @@ import { createCollectionMetadataResolver, type CollectionMetadataResolver } fro
 import { loadFullModuleRegistry } from "../manifest/fullModuleRegistry.js";
 import { countUnreadInboxThreads } from "../mail/mailSummary.js";
 import { readSempStatusSummary } from "../semp/sempStatusSummary.js";
+import { getHabitSummary, type HabitSummary } from "../tasks/taskHabitReads.js";
 
 interface OverviewCollection {
   databaseId: string;
@@ -22,6 +24,8 @@ export interface OverviewSummary {
   /** The client-visible system databases that are not closed, in `listAllDatabases` order. */
   collections: OverviewCollection[];
   problemCount: number;
+  /** The habits the person tracks and how today stands; the Overview shows its row once `total` is above zero. */
+  habits: HabitSummary;
 }
 
 export interface OverviewSummaryInput {
@@ -45,6 +49,9 @@ function getCollectionMetadataResolver(): Promise<CollectionMetadataResolver> {
   return collectionMetadataResolverPromise;
 }
 
+/** What the Overview reads while the Habits app module is off. */
+const NO_HABITS: HabitSummary = { total: 0, scheduledToday: 0, doneToday: 0 };
+
 /**
  * Each number comes from the same function its owner's route calls, all in one READ COMMITTED transaction on one
  * connection, so numbers may be read at slightly different moments. An unscoped call throws so it can never look like
@@ -64,6 +71,7 @@ export async function getOverviewSummary(pool: Pool, input: OverviewSummaryInput
     const inboxPending = await countOpenInboxCards(client, { ownerUserId: input.ownerUserId });
     const mailUnread = await countUnreadInboxThreads(client);
     const problemCount = (await readSempStatusSummary(client)).activeCount;
-    return { inboxPending, mailUnread, collections, problemCount };
+    const habits = (await isAppModuleEnabled(client, "habits")) ? await getHabitSummary(client) : NO_HABITS;
+    return { inboxPending, mailUnread, collections, problemCount, habits };
   });
 }

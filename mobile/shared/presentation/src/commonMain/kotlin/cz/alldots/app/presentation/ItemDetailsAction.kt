@@ -15,6 +15,9 @@ sealed interface ItemDetailsAction {
     data class SetTitle(val title: String) : ItemDetailsAction
     data object ToggleDone : ItemDetailsAction
 
+    /** Tracks the repeating task as a habit, or stops. A task that does not repeat starts repeating every day. */
+    data class SetHabit(val on: Boolean) : ItemDetailsAction
+
     /** The quick second tap on the check mark: the task will not be done. */
     data object Skip : ItemDetailsAction
     data class SetDescription(val text: String) : ItemDetailsAction

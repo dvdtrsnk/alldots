@@ -30,6 +30,12 @@ export {
   createTaskRecurrenceSkipRouteHandler,
 } from "../tasks/taskRecurrenceRoutes.js";
 export { createTaskSeriesPatchRouteHandler } from "../tasks/taskSeriesRoutes.js";
+export {
+  createHabitDetailRouteHandler,
+  createHabitsListRouteHandler,
+  createTaskHabitDisableRouteHandler,
+  createTaskHabitEnableRouteHandler,
+} from "../tasks/taskHabitRoutes.js";
 export { createTaskOccurrenceMaterializeRouteHandler } from "../tasks/taskOccurrenceRoutes.js";
 export {
   createTaskHostEventPutRouteHandler,
@@ -445,6 +451,39 @@ export const manifest: ModuleManifest = {
       handlerExport: "createTaskSeriesPatchRouteHandler",
       // The series template and its open occurrences change together under the occurrence and series locks.
       justification: "transactional-semantics",
+    },
+    {
+      name: "enableTaskHabit",
+      method: "PUT",
+      path: "/api/tasks/series/:seriesId/habit",
+      handlerExport: "createTaskHabitEnableRouteHandler",
+      // The habit row is written under the occurrence and series locks, so a rule change cannot slip between the
+      // schedule it records and the series row.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "disableTaskHabit",
+      method: "DELETE",
+      path: "/api/tasks/series/:seriesId/habit",
+      handlerExport: "createTaskHabitDisableRouteHandler",
+      // Ending the habit takes the same occurrence and series locks as every other write to the series.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "listHabits",
+      method: "GET",
+      path: "/api/habits",
+      handlerExport: "createHabitsListRouteHandler",
+      // Every habit's days and streaks come from its schedule epochs joined with the stored occurrences of its series.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "getHabit",
+      method: "GET",
+      path: "/api/habits/:seriesId",
+      handlerExport: "createHabitDetailRouteHandler",
+      // One habit with a longer window of days than the list carries.
+      justification: "single-consumer-read",
     },
     {
       name: "materializeTaskOccurrence",

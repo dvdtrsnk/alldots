@@ -22,6 +22,7 @@ import cz.alldots.app.data.FileMailThreadListCache
 import cz.alldots.app.data.HttpAuthRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
+import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
 import cz.alldots.app.data.HttpOverviewRepository
 import cz.alldots.app.data.HttpPushRepository
@@ -53,6 +54,7 @@ import cz.alldots.app.presentation.DebugAlarmViewModel
 import cz.alldots.app.presentation.DebugAlarmViewModelFactory
 import cz.alldots.app.presentation.DebugAlarms
 import cz.alldots.app.presentation.DebugAlarmsFactory
+import cz.alldots.app.presentation.DetailRepositories
 import cz.alldots.app.presentation.DetailViewModel
 import cz.alldots.app.presentation.HomeViewModel
 import cz.alldots.app.presentation.HomeViewModelFactory
@@ -214,10 +216,11 @@ class HomeSDK(
         work.details,
         work.catalog,
         auth.api.changes,
-        work.attendance,
+        DetailRepositories(work.attendance, HttpHabitsRepository(auth.api)),
         merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
         calendarChanges,
         undo,
+        auth.api.enabledAppModules,
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
@@ -283,6 +286,9 @@ class HomeSDK(
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
     val semp: SempSDK = SempSDK(auth.api)
+
+    /** The habits: the series the person tracks, with their streaks and days. */
+    val habits: HabitsSDK = HabitsSDK(auth.api)
 
     /** The recordings, the recorder, the transcript and the page of an event. */
     val recordings: RecordingsSDK = RecordingsSDK.create(auth.api, work.details, recorder, player)

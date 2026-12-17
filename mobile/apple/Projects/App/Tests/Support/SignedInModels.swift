@@ -194,6 +194,8 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeSempBubble() -> any SempBubbleScreenModel { real.makeSempBubble() }
 
+    func makeHabits() -> any HabitsScreenModel { real.makeHabits() }
+
     func makeRecordings() -> any RecordingsScreenModel { scriptedRecordings ?? real.makeRecordings() }
     func makeRecorder(eventId: String?) -> any RecorderScreenModel {
         scriptedRecorder ?? real.makeRecorder(eventId: eventId)

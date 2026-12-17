@@ -36,6 +36,27 @@ final class OverviewRowsTests: XCTestCase {
         XCTAssertEqual(quiet.map(\.trailing), [.none, .none, .none, .none, .none])
     }
 
+    func testTheHabitsRowAppearsOnlyOnceThereIsAHabitAndShowsHowTodayStands() {
+        let none = OverviewRows.main(OverviewContent())
+        XCTAssertFalse(none.contains { $0.target == .habits })
+
+        let running = OverviewRows.main(
+            OverviewContent(habitCount: 2, habitsScheduledToday: 3, habitsDoneToday: 1, habitsEnabled: true)
+        )
+        XCTAssertEqual(running.map(\.target), [.inbox, .mail, .tasks, .habits])
+        XCTAssertEqual(running.last?.trailing, .progress(done: 1, total: 3))
+
+        let idle = OverviewRows.main(OverviewContent(habitCount: 1, habitsEnabled: true))
+        XCTAssertEqual(idle.last?.target, .habits)
+        XCTAssertEqual(idle.last?.trailing, OverviewRow.Trailing.none)
+    }
+
+    func testTheHabitsRowLeavesWithTheHabitsAppModuleWhateverTheHabitsThereAre() {
+        let off = OverviewRows.main(OverviewContent(habitCount: 2, habitsScheduledToday: 3, habitsEnabled: false))
+        XCTAssertFalse(off.contains { $0.target == .habits })
+        XCTAssertFalse(OverviewContent().habitsEnabled)
+    }
+
     // MARK: - Projects, collections
     func testProjectRowsOpenTheirProjectAndNameItsStatus() {
         let content = OverviewContent(projects: [

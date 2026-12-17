@@ -48,8 +48,8 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertEqual(state.description, "Za září")
         XCTAssertTrue(state.flagged)
         XCTAssertEqual([state.date, state.timeFrom, state.timeTo], ["2026-10-16", "14:00", "15:30"])
-        XCTAssertEqual(state.lengthMinutes, 90)
-        XCTAssertEqual(state.repeats, .weekdays)
+        XCTAssertTrue(state.lengthMinutes == 90 && state.repeats == .weekdays)
+        XCTAssertEqual([state.canTrackHabit, state.habit, state.habitSaving], [true, true, false])
         XCTAssertEqual(state.project, CoreKit.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93"))
         XCTAssertEqual(state.people, [CoreKit.EntityRef(id: "u1", title: "Karel")])
         XCTAssertEqual(state.files, [CoreKit.EntityRef(id: "f1", title: "Faktura.pdf")])
@@ -393,7 +393,8 @@ private extension SharedDetailsMappingTests {
             attendance: attendance,
             repeating: repeating,
             askingScope: askingScope,
-            sentAnswer: sentAnswer
+            sentAnswer: sentAnswer,
+            canTrackHabit: true, habit: true, habitSaving: false
         )
     }
 }

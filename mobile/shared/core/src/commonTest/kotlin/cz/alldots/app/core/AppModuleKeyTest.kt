@@ -18,13 +18,14 @@ class AppModuleKeyTest {
         withDatabases.forEach { assertEquals(it, AppModuleKey.owningDatabase(it.wireKey)) }
     }
 
-    @Test fun `Finance is the only app module that owns no database`() {
+    @Test fun `Finance and Habits are the only app modules that own no database`() {
         val owning = mapOf(
             AppModuleKey.BOOKS to true,
             AppModuleKey.MOVIES to true,
             AppModuleKey.RECIPES to true,
             AppModuleKey.TRANSCRIPTS to true,
             AppModuleKey.FINANCE to false,
+            AppModuleKey.HABITS to false,
         )
         assertEquals(owning, AppModuleKey.entries.associateWith { it.ownsDatabases })
     }

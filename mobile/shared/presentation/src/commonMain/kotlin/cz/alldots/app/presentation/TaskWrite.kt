@@ -62,7 +62,8 @@ internal fun TasksAction.taskWrite(
     is TasksAction.OutdentTask -> loaded.named(taskId)?.outdentWrite(loaded)
     is TasksAction.MoveTask, is TasksAction.DeleteTask, is TasksAction.Batch,
     is TasksAction.SelectTab, TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
-    is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry, TasksAction.Refresh,
+    is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry,
+    TasksAction.Refresh,
     is TasksAction.Search, is TasksAction.Add, is TasksAction.OpenDetails, TasksAction.DismissNotice,
     -> null
 }

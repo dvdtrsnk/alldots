@@ -11,6 +11,9 @@ sealed interface TasksAction {
     data class SetProject(val projectId: String?) : TasksAction
     data class SetFlaggedOnly(val flaggedOnly: Boolean) : TasksAction
 
+    /** Narrows the list to the tasks of tracked habits. */
+    data class SetHabitsOnly(val habitsOnly: Boolean) : TasksAction
+
     /**
      * Whether a project stands for its subprojects too (`true`) or only itself ("Only this project"); the tasks of the
      * chosen project and the count beside each project of the filter follow it.

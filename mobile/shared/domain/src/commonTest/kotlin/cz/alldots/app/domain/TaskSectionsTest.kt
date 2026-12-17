@@ -21,6 +21,7 @@ class TaskSectionsTest {
         status: TaskStatus = TaskStatus.NOT_DONE,
         project: ProjectRef? = null,
         flagged: Boolean = false,
+        seriesId: String? = null,
     ) = WorkItem(
         kind = ItemKind.TASK,
         id = id,
@@ -31,6 +32,7 @@ class TaskSectionsTest {
         effectiveDate = effective,
         project = project,
         flagged = flagged,
+        series = seriesId?.let { SeriesPlace(it, date.orEmpty()) },
     )
 
     @Test fun `a task is in the group of its effective day`() {
@@ -116,6 +118,19 @@ class TaskSectionsTest {
         assertEquals(emptyList(), all.filter(TaskFilter(projectId = "p2", flaggedOnly = true)::matches))
         assertTrue(TaskFilter(projectId = "p2").isActive)
         assertTrue(TaskFilter(flaggedOnly = true).isActive)
+    }
+
+    @Test fun `the habits filter keeps the tasks of the given series only`() {
+        val habit = task("a", null, seriesId = "s1")
+        val otherSeries = task("b", null, seriesId = "s2")
+        val plain = task("c", null)
+        val all = listOf(habit, otherSeries, plain)
+
+        assertEquals(listOf(habit), all.filter(TaskFilter(habitSeries = setOf("s1"))::matches))
+        assertEquals(emptyList(), all.filter(TaskFilter(habitSeries = emptySet())::matches))
+        assertEquals(all, all.filter(TaskFilter(habitSeries = null)::matches))
+        assertTrue(TaskFilter(habitSeries = setOf("s1")).isActive)
+        assertTrue(TaskFilter(habitSeries = emptySet()).isActive)
     }
 
     private val tree = ProjectTree.of(

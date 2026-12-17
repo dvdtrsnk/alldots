@@ -24,6 +24,10 @@ final class PreviewSupport: ObservableObject {
     /// of a phone whose VPN is still waking up often fails.
     private static let signInAttempts = 8
     private let retryDelay: Duration
+    private let defaults: UserDefaults
+    /// The build whose first launch checked whose session the app held; each build checks once.
+    private static let sessionStampKey = "cz.alldots.preview.sessionStamp"
+    private let sessionTimeout: Duration
 
     // MARK: - Init
     init(
@@ -31,13 +35,17 @@ final class PreviewSupport: ObservableObject {
         answers: @escaping @Sendable (String) async -> Bool = PreviewSupport.healthz,
         reaching: @escaping @Sendable (PreviewConfiguration) async -> PreviewConfiguration = PreviewSupport.reaching,
         retryDelay: Duration = .seconds(2),
+        sessionTimeout: Duration = .seconds(10),
+        defaults: UserDefaults = .standard,
         log: PreviewLog = PreviewLog()
     ) {
+        self.defaults = defaults
         self.log = log
         self.configuration = configuration
         self.answers = answers
         self.reaching = reaching
         self.retryDelay = retryDelay
+        self.sessionTimeout = sessionTimeout
     }
 
     // MARK: - Start
@@ -70,6 +78,7 @@ final class PreviewSupport: ObservableObject {
         guard environment.state.selected == .preview else { return }
         if await reachable(configuration.serverURL) {
             log.record("preview backend answers; staying on it")
+            await endSessionOfAnotherBackend(models: models, configuration: configuration)
             return
         }
         log.record("preview backend did not answer twice; going back to production")
@@ -77,6 +86,60 @@ final class PreviewSupport: ObservableObject {
         for await state in environment.states() where state.selected == .production && !state.isSwitching { break }
         selected = .production
         showsFallbackNotice = true
+    }
+
+    /// Once per build, when the preview is the chosen deployment: a session that belongs to another backend or user,
+    /// as an earlier preview build left it, is signed out, so that the sign-in form shows and `watch` signs the
+    /// preview user of this build in. Installing a build over another preview's build then needs no manual sign-out.
+    /// A session of this preview's backend and user is kept, and so is the choice of a build that already checked.
+    private func endSessionOfAnotherBackend(models: any ScreenModelFactory, configuration: PreviewConfiguration) async {
+        guard defaults.string(forKey: Self.sessionStampKey) != configuration.stamp else { return }
+        let session = models.makeSession()
+        guard let state = await settled(session, where: { $0 != .restoring }) else {
+            log.record("session check: the stored session was not read in time; checking again next launch")
+            return
+        }
+        guard case .signedIn(let user) = state else {
+            defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
+            return
+        }
+        let addresses = [configuration.serverURL, configuration.localServerURL].compactMap { $0 }.map(Self.trimmed)
+        if user.email == configuration.email, addresses.contains(Self.trimmed(user.serverUrl)) {
+            defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
+            return
+        }
+        log.record("session check: \(user.email) on \(user.serverUrl) is signed out for \(configuration.email)")
+        session.send(.signOut)
+        if await settled(session, where: { $0 == .signedOut }) == nil {
+            log.record("session check: the sign-out did not end in time; checking again next launch")
+            return
+        }
+        defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
+    }
+
+    private static func trimmed(_ url: String) -> String { url.hasSuffix("/") ? String(url.dropLast()) : url }
+
+    /// The first state of `session` that satisfies `matches`, or `nil` when none does within `sessionTimeout`.
+    private func settled(
+        _ session: any SessionScreenModel,
+        where matches: @escaping @Sendable (SessionState) -> Bool
+    ) async -> SessionState? {
+        let reading = Task { @MainActor () -> SessionState? in
+            for await state in session.states() where matches(state) { return state }
+            return nil
+        }
+        let timer = Task {
+            try? await Task.sleep(for: sessionTimeout)
+            reading.cancel()
+        }
+        return await withTaskCancellationHandler {
+            let state = await reading.value
+            timer.cancel()
+            return state
+        } onCancel: {
+            reading.cancel()
+            timer.cancel()
+        }
     }
 
     private func reachable(_ serverURL: String) async -> Bool {

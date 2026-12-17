@@ -3,8 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// The filter button of the Tasks navigation bar: a menu with the project to narrow the list to (and, once one is
-/// chosen, the switch that leaves out its subprojects), the flagged tasks only and, while a filter is on, a way to
-/// clear them. The symbol is filled while a filter narrows the list.
+/// chosen, the switch that leaves out its subprojects), the flagged tasks only, the tasks of habits only and, while
+/// a filter is on, a way to clear them. The symbol is filled while a filter narrows the list.
 struct TasksFilterMenu: View {
 
     // MARK: - Dependencies
@@ -38,6 +38,12 @@ struct TasksFilterMenu: View {
                 Label { Text("tasks.filter.flagged", bundle: .module) } icon: { Image(systemName: "flag") }
             }
             .accessibilityIdentifier(TasksIdentifiers.filterFlagged)
+            if state.habitsEnabled {
+                Toggle(isOn: habits) {
+                    Label { Text("tasks.filter.habits", bundle: .module) } icon: { Image(systemName: "flame") }
+                }
+                .accessibilityIdentifier(TasksIdentifiers.filterHabits)
+            }
             if state.filterActive {
                 Button(role: .destructive) { send(.clearFilters) } label: {
                     Label { Text("tasks.clearFilters", bundle: .module) } icon: { Image(systemName: "xmark.circle") }
@@ -65,6 +71,10 @@ private extension TasksFilterMenu {
 
     var flagged: Binding<Bool> {
         Binding(get: { state.flaggedOnly }, set: { send(.setFlaggedOnly($0)) })
+    }
+
+    var habits: Binding<Bool> {
+        Binding(get: { state.habitsOnly }, set: { send(.setHabitsOnly($0)) })
     }
 
     /// The path of the project with the number of tasks that choosing it leaves.

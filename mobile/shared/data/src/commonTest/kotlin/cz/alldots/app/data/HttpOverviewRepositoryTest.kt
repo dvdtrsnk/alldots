@@ -103,6 +103,25 @@ class HttpOverviewRepositoryTest {
     }
 
     @Test
+    fun theHabitCountsOfTheSummaryAreRead() = runTest {
+        val withHabits = OVERVIEW.replace(
+            """"problemCount":2,""",
+            """"problemCount":2,"habits":{"total":3,"scheduledToday":2,"doneToday":1},""",
+        )
+
+        val summary = assertIs<RepositoryResult.Content<Overview>>(repository(withHabits).load()).value.summary
+
+        assertEquals(Triple(3, 2, 1), Triple(summary.habitCount, summary.habitsScheduledToday, summary.habitsDoneToday))
+    }
+
+    @Test
+    fun aSummaryWithoutHabitsHasNone() = runTest {
+        val summary = assertIs<RepositoryResult.Content<Overview>>(repository().load()).value.summary
+
+        assertEquals(0, summary.habitCount)
+    }
+
+    @Test
     fun theAnswerOfAServerThatStillCountsReadsAsWell() = runTest {
         val overview = assertIs<RepositoryResult.Content<Overview>>(repository(COUNTED_OVERVIEW).load()).value
 

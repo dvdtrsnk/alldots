@@ -4,8 +4,8 @@ import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 
 /**
  * The parts of Alldots a person switches on or off, in the order Settings lists them. `databaseModuleIds` are the
- * `databases.owner_module_id` values of the databases the app module owns; Finance owns none, so its switch only decides
- * what a client offers. An app module is not a module-registry manifest: the `library` manifest declares both Books and
+ * `databases.owner_module_id` values of the databases the app module owns; Finance and Habits own none, so their switches only
+ * decide what a client offers (Habits also closes the habit routes and empties the Overview's habit summary). An app module is not a module-registry manifest: the `library` manifest declares both Books and
  * Movies, and the `systemDatabases` manifest declares the Transcripts database next to the core ones.
  */
 export const APP_MODULES = [
@@ -14,6 +14,7 @@ export const APP_MODULES = [
   { key: "recipes", databaseModuleIds: [RECIPES_MODULE_ID] },
   { key: "transcripts", databaseModuleIds: [TRANSCRIPTS_MODULE_ID] },
   { key: "finance", databaseModuleIds: [] },
+  { key: "habits", databaseModuleIds: [] },
 ] as const satisfies readonly { key: string; databaseModuleIds: readonly string[] }[];
 
 export type AppModuleKey = (typeof APP_MODULES)[number]["key"];
