@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.Habit
@@ -9,6 +10,7 @@ import cz.alldots.app.domain.HabitStats
 import cz.alldots.app.domain.Habits
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private fun stats(today: HabitDayState? = HabitDayState.PENDING) =
     HabitStats(2, 3, 5, 0.5, null, 0.75, List(7) { null }, "2026-10-15", today)
@@ -37,11 +40,16 @@ private class FakeHabits(private val answers: MutableList<RepositoryResult<Habit
     val writes = mutableListOf<String>()
     var writeResult: RepositoryResult<Unit> = RepositoryResult.Content(Unit)
     var writeError: Exception? = null
+
+    /** Each gate holds back the answer of the load that takes it, in call order. */
+    val gates = ArrayDeque<CompletableDeferred<Unit>>()
     var loads = 0
 
     override suspend fun load(days: Int): RepositoryResult<Habits> {
         loads += 1
-        return answers.let { if (it.size > 1) it.removeAt(0) else it.first() } ?: error("unexpected")
+        val answer = answers.let { if (it.size > 1) it.removeAt(0) else it.first() } ?: error("unexpected")
+        gates.removeFirstOrNull()?.await()
+        return answer
     }
 
     override suspend fun complete(seriesId: String, day: String): RepositoryResult<Unit> {
@@ -205,6 +213,65 @@ class HabitsViewModelTest : MainDispatcherTest() {
         assertNull(vm.state.value.writeFailure)
         assertEquals(emptySet(), vm.state.value.completing)
         vm.close()
+    }
+
+    @Test fun `a closed ViewModel ignores actions`() = runTest(dispatcher) {
+        val repository = FakeHabits(mutableListOf(content(habit())))
+        val vm = HabitsViewModel(repository)
+        runCurrent()
+        val shown = vm.state.value
+        vm.close()
+        vm.onAction(HabitsAction.Retry)
+        vm.onAction(HabitsAction.Refresh)
+        vm.onAction(HabitsAction.Complete("s1"))
+        runCurrent()
+        assertEquals(1, repository.loads)
+        assertEquals(emptyList(), repository.writes)
+        assertEquals(shown, vm.state.value)
+    }
+
+    @Test fun `clearing the owning store ends it like close without calling close`() = runTest(dispatcher) {
+        val store = ViewModelStore()
+        val repository = FakeHabits(mutableListOf(content(habit())))
+        val vm = store.provide { HabitsViewModel(repository) }
+        runCurrent()
+        store.clear()
+        runCurrent()
+        assertTrue(vm.isClosed)
+        vm.onAction(HabitsAction.Retry)
+        runCurrent()
+        assertEquals(1, repository.loads)
+    }
+
+    @Test fun `a superseded load that answers late never overwrites the newer result`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeHabits(
+            mutableListOf(RepositoryResult.Failure(FailureKind.UNAVAILABLE), content(habit())),
+        )
+        repository.gates.add(gate)
+        val vm = HabitsViewModel(repository)
+        runCurrent()
+        vm.onAction(HabitsAction.Retry)
+        runCurrent()
+        assertEquals(HabitsPhase.CONTENT, vm.state.value.phase)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(HabitsPhase.CONTENT, vm.state.value.phase)
+        assertNull(vm.state.value.failure)
+        assertEquals(2, repository.loads)
+        vm.close()
+    }
+
+    @Test fun `a load that answers late after close never publishes`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeHabits(mutableListOf(content(habit())))
+        repository.gates.add(gate)
+        val vm = HabitsViewModel(repository)
+        runCurrent()
+        vm.close()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(HabitsPhase.LOADING, vm.state.value.phase)
     }
 
     @Test fun `stopping to track writes the change and reloads`() = runTest(dispatcher) {

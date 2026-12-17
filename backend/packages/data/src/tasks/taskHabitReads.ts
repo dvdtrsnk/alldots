@@ -34,7 +34,6 @@ export interface HabitView {
 
 const STATUSES = ["notDone", "done", "wontDo", "missed"] as const;
 const occurrenceRowSchema = z.object({
-  id: z.string(),
   series_id: z.string(),
   occurrence_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   status: z.enum(STATUSES).nullable(),
@@ -71,7 +70,7 @@ export async function loadHabits(
   const seriesIds = habits.map((habit) => habit.seriesId);
 
   const occurrences = await client.query<Record<string, unknown>>(
-    `SELECT id, properties->>'seriesId' AS series_id, properties->>'occurrenceDate' AS occurrence_date,
+    `SELECT properties->>'seriesId' AS series_id, properties->>'occurrenceDate' AS occurrence_date,
             properties->>'status' AS status, properties->>'name' AS name
      FROM items
      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = ANY($2::text[])
