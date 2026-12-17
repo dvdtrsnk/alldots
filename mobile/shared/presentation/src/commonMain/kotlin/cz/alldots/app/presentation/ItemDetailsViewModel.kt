@@ -30,25 +30,25 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
  * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
- * event's attendance, [serverChanges], the server's reports that the calendar or the invitations changed, and
+ * event's attendance, [reloads], the reports that the calendar or the invitations changed, and
  * [calendar], through which the calendar of the window shows the sheet's changes before the server answers them.
  */
 internal class ItemDetailsDependencies(
-    val items: ItemRepository,
     val catalog: CatalogRepository,
     val changes: ItemChanges,
     details: DetailRepositories,
-    val serverChanges: Flow<Unit>,
+    val reloads: Flow<Unit>,
     val calendar: CalendarChanges,
+    val undo: ItemUndo,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
+    val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
     val habits: HabitsRepository = details.habits
 }
@@ -126,7 +126,7 @@ class ItemDetailsViewModel internal constructor(
             publish()
         }
         load(silent = false)
-        reloadOnChanges(merge(dependencies.serverChanges, dependencies.changes.elsewhere)) {
+        reloadOnChanges(dependencies.reloads) {
             if (item != null) reread()
         }
     }
@@ -137,8 +137,8 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.Retry -> load(silent = false)
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }
             ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
-            ItemDetailsAction.Delete -> delete { dependencies.items.delete(it.kind, it.id) }
-            ItemDetailsAction.DeleteFollowing -> delete { dependencies.items.deleteFollowing(it) }
+            ItemDetailsAction.Delete -> delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
+            ItemDetailsAction.DeleteFollowing -> delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
@@ -282,7 +282,10 @@ class ItemDetailsViewModel internal constructor(
                     told = true
                     dependencies.calendar.ended(shown, result)
                     when (result) {
-                        is RepositoryResult.Content -> accept(result.value)
+                        is RepositoryResult.Content -> {
+                            accept(result.value)
+                            dependencies.undo.edited(current, result.value, change, following)
+                        }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
                             update { it.copy(notice = result.kind) }
@@ -321,7 +324,7 @@ class ItemDetailsViewModel internal constructor(
         habit?.repeatWritten()
     }
 
-    private fun delete(operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
+    private fun delete(undoable: Boolean, operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
         val current = item ?: return
         viewModelScope.launch {
             val result = try {
@@ -334,6 +337,7 @@ class ItemDetailsViewModel internal constructor(
             ensureActive()
             when (result) {
                 is RepositoryResult.Content -> {
+                    if (undoable) dependencies.undo.deleted(current)
                     dependencies.changes.announce()
                     emit(ItemDetailsEffect.Deleted)
                 }

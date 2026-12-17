@@ -12,8 +12,16 @@ struct TasksScreen: View {
     @StateObject var viewModel: TasksViewModel
 
     // MARK: - State
-    @State private var query = ""
-    @State private var searchPresented = false
+    @State var query = ""
+    @State var isSearching = false
+    @State var isClosingSearch = false
+    @State var isKeyboardVisible = false
+    @State var keyboardLift: CGFloat = 0
+    @FocusState var searchFocused: Bool
+    @Environment(\.undoManager)
+    private var undoManager
+    @Environment(\.accessibilityReduceMotion)
+    var reduceMotion
     @State var session: EditSession?
     /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
     @State private var pendingTab: TasksTab?
@@ -94,9 +102,10 @@ extension TasksScreen {
                         Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
                     }
                     if showsNothingMatches { nothingMatches }
-                    if !searching { addRows }
+                    if !searching && !isSearching { addRows }
                 }
                 .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 1)
             )
             .scrollDismissesKeyboard(.interactively)
             .animation(.default, value: viewModel.state.groups)
@@ -105,24 +114,32 @@ extension TasksScreen {
                 creations.settle()
                 viewModel.send(.refresh)
             }
-            .searchable(
-                text: $query,
-                isPresented: $searchPresented,
-                placement: .titleDrawer,
-                prompt: Text("tasks.search", bundle: .module)
-            )
-            .textInput(.plain)
-            .onChange(of: query) { _, text in viewModel.send(.search(text)) }
-            .onChange(of: searchPresented) { _, presented in
-                if !presented { query = "" }
+            .overlay {
+                Color.black
+                    .opacity(isDimmed ? Theme.Opacity.selectedFill : 0)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(isDimmed)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isDimmed)
             }
+            .safeAreaInset(edge: .bottom) { bottomBar }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .onCollectionKeyboardLift { lift, duration in
+                withAnimation(reduceMotion ? nil : .timingCurve(0.17, 0.84, 0.44, 1, duration: duration)) {
+                    keyboardLift = lift
+                }
+            }
+            .collectionSearchNavigationHidden(isSearching)
+            .onCollectionKeyboardVisibilityChange { visible in
+                isKeyboardVisible = visible
+                if !visible && isClosingSearch { finishClosingSearch() }
+            }
+            .onChange(of: query) { _, text in viewModel.send(.search(text)) }
             .onChange(of: viewModel.state.tab) { _, _ in pendingTab = nil }
             .onChange(of: viewModel.state.groups) { _, groups in creations.observe(groups) }
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.habitsOnly) { _, _ in creations.settle() }
             .toolbar { toolbar }
-            .safeAreaInset(edge: .bottom) { undoBar }
             .animation(.default, value: viewModel.state.deleted)
             .onChange(of: cardMoves) { _, _ in scrollToCard(proxy) }
         }
@@ -182,15 +199,6 @@ extension TasksScreen {
         )
     }
 
-    var allDone: some View {
-        Label {
-            Text("tasks.allDone", bundle: .module)
-        } icon: {
-            Image(systemName: "checkmark.seal").foregroundStyle(Theme.Colors.accent)
-        }
-        .foregroundStyle(Theme.Colors.secondaryText)
-    }
-
     func groupHeader(_ kind: TaskSectionKind) -> some View {
         Text(kind.title)
             .font(.title3.bold())
@@ -240,16 +248,18 @@ extension TasksScreen {
     }
 
     @ToolbarContentBuilder var toolbar: some ToolbarContent {
-        if session == nil {
-            PlainToolbarItem(placement: .primaryAction) {
-                TasksFilterMenu(state: viewModel.state, send: viewModel.send)
+        if !isSearching {
+            if session == nil {
+                PlainToolbarItem(placement: .primaryAction) {
+                    TasksFilterMenu(state: viewModel.state, send: viewModel.send)
+                }
             }
-        }
-        PlainToolbarItem(placement: .primaryAction) { moreMenu }
-        if session == nil {
-            PlainToolbarItem(placement: .primaryAction) { searchButton }
-        } else {
-            ToolbarItem(placement: .confirmationAction) { doneButton }
+            PlainToolbarItem(placement: .primaryAction) { moreMenu }
+            if session == nil {
+                PlainToolbarItem(placement: .primaryAction) { searchButton }
+            } else {
+                ToolbarItem(placement: .confirmationAction) { doneButton }
+            }
         }
     }
 
@@ -267,7 +277,7 @@ extension TasksScreen {
     }
 
     var searchButton: some View {
-        Button { searchPresented = true } label: { Image(systemName: "magnifyingglass") }
+        Button(action: openSearch) { Image(systemName: "magnifyingglass") }
             .accessibilityLabel(Text("tasks.search", bundle: .module))
             .accessibilityIdentifier(TasksIdentifiers.search)
     }
@@ -282,7 +292,7 @@ extension TasksScreen {
     /// The task deleted last, offered back for a moment.
     @ViewBuilder var undoBar: some View {
         if let deleted = viewModel.state.deleted {
-            TasksUndoBar(title: deleted.title) { viewModel.send(.undoDelete) }
+            TasksUndoBar(title: deleted.title) { undoManager?.undo() }
         }
     }
 
@@ -362,28 +372,5 @@ extension TasksScreen {
         if state.flaggedOnly { parts.append(String(localized: "tasks.chip.flagged", bundle: .module)) }
         if state.habitsOnly { parts.append(String(localized: "tasks.chip.habits", bundle: .module)) }
         return parts.joined(separator: " · ")
-    }
-}
-
-// MARK: - Preview
-#Preview("Content") {
-    NavigationStack {
-        TasksScreen(
-            viewModel: TasksViewModel(
-                model: ScriptedTasksScreenModel(state: .preview),
-                router: PreviewTasksRouter()
-            )
-        )
-    }
-}
-
-#Preview("Failure") {
-    NavigationStack {
-        TasksScreen(
-            viewModel: TasksViewModel(
-                model: ScriptedTasksScreenModel(state: TasksState(phase: .failure(.unavailable))),
-                router: PreviewTasksRouter()
-            )
-        )
     }
 }

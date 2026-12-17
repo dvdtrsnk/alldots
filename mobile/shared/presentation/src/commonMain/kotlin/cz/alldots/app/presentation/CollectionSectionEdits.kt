@@ -24,6 +24,7 @@ internal class CollectionSectionEdits(
     writes: CollectionWrites,
     private val loaded: () -> CollectionLoaded?,
     private val show: (CollectionLoaded) -> Unit,
+    private val undo: CollectionUndo? = null,
 ) {
     private val updateOption = UpdatePropertyOption(reads, writes)
     private var job: Job? = null
@@ -43,7 +44,10 @@ internal class CollectionSectionEdits(
                 ensureActive()
                 when (written) {
                     is Answer.Rejected -> host.update { it.copy(writeFailure = Failed(written.kind)) }
-                    is Answer.Done -> reopen()
+                    is Answer.Done -> {
+                        undo?.choiceEdited(property, action.key, label, action.color, action.icon)
+                        reopen()
+                    }
                 }
             }
         }

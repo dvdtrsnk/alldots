@@ -8,6 +8,7 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -253,10 +254,10 @@ class TasksSubtasksTest : MainDispatcherTest() {
         runCurrent()
         content(aTask("a"), aTask("b"))
 
-        vm.onAction(TasksAction.UndoDelete)
+        fake.undo.undo()
+        runCurrent()
 
         assertNull(vm.state.value.deleted)
-        runCurrent()
         assertEquals(listOf("a"), fake.restored)
         assertEquals(setOf("a", "b"), vm.rows().map { it.id }.toSet())
         vm.close()
@@ -278,18 +279,20 @@ class TasksSubtasksTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a refused restore is a notice`() = runTest(dispatcher) {
+    @Test fun `a refused restore is reported by the undo center`() = runTest(dispatcher) {
         content(aTask("a"))
         fake.onRestore = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        val failures = mutableListOf<FailureKind>()
+        backgroundScope.launch { fake.undo.failed.collect { failures += it } }
         val vm = tasks()
         runCurrent()
         vm.onAction(TasksAction.DeleteTask("a"))
         runCurrent()
 
-        vm.onAction(TasksAction.UndoDelete)
+        fake.undo.undo()
         runCurrent()
 
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(listOf(FailureKind.UNAVAILABLE), failures)
         assertFalse(vm.state.value.deleted != null)
         vm.close()
     }

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ItemChange
@@ -11,13 +12,16 @@ import cz.alldots.app.domain.singleLineTitle
 /**
  * One write to [task]: the [change] the server is asked for and what the row shows until it answers ([optimistic]).
  * The tasks are read again after the answer when [reload] is set, and the task stays in the list a moment while done
- * tasks are hidden when it [lingers].
+ * tasks are hidden when it [lingers]. [inverse] is the change that puts the task back as it was and [undoKind] says
+ * what the person did; without an [inverse] the write cannot be undone.
  */
 internal class TaskWrite(
     val task: WorkItem,
     val change: ItemChange,
     val reload: Boolean,
     val lingers: Boolean = false,
+    val inverse: ItemChange? = null,
+    val undoKind: UndoKind? = null,
     val optimistic: (WorkItem) -> WorkItem,
 )
 
@@ -32,6 +36,7 @@ internal fun TasksAction.taskWrites(
     today: IsoDate?,
 ): List<TaskWrite> = when {
     this is TasksAction.MoveTask -> today?.let { writes(loaded, groups, it) }.orEmpty()
+    this is TasksAction.Batch -> actions.flatMap { it.taskWrites(loaded, projects, groups, today) }
     else -> listOfNotNull(taskWrite(loaded, projects, groups))
 }
 
@@ -55,7 +60,7 @@ internal fun TasksAction.taskWrite(
         ?.rows?.indentTarget(taskId)
         ?.let { target -> loaded.named(taskId)?.parentWrite(EntityRef(target.id, target.title)) }
     is TasksAction.OutdentTask -> loaded.named(taskId)?.outdentWrite(loaded)
-    is TasksAction.MoveTask, is TasksAction.DeleteTask, TasksAction.UndoDelete,
+    is TasksAction.MoveTask, is TasksAction.DeleteTask, is TasksAction.Batch,
     is TasksAction.SelectTab, TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
     is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry,
     TasksAction.Refresh,
@@ -67,7 +72,14 @@ internal fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.
 
 private fun WorkItem.toggleDoneWrite(): TaskWrite {
     val done = status == TaskStatus.NOT_DONE || status == TaskStatus.MISSED
-    return TaskWrite(this, ItemChange.Done(done), reload = true, lingers = done) {
+    return TaskWrite(
+        this,
+        ItemChange.Done(done),
+        reload = true,
+        lingers = done,
+        inverse = ItemChange.Done(!done).takeIf { repeat == TaskRepeat.NONE },
+        undoKind = UndoKind.COMPLETE_TASK,
+    ) {
         it.copy(status = if (done) TaskStatus.DONE else TaskStatus.NOT_DONE)
     }
 }
@@ -77,17 +89,35 @@ private fun WorkItem.skipWrite(): TaskWrite =
 
 private fun WorkItem.renameWrite(newTitle: String): TaskWrite? = when {
     newTitle.isEmpty() || newTitle == title -> null
-    else -> TaskWrite(this, ItemChange.Title(newTitle), reload = false) { it.copy(title = newTitle) }
+    else -> TaskWrite(
+        this,
+        ItemChange.Title(newTitle),
+        reload = false,
+        inverse = ItemChange.Title(title),
+        undoKind = UndoKind.EDIT_TASK,
+    ) { it.copy(title = newTitle) }
 }
 
 private fun WorkItem.notesWrite(notes: String): TaskWrite? = when {
     notes == description.trim() -> null
-    else -> TaskWrite(this, ItemChange.Description(notes), reload = false) { it.copy(description = notes) }
+    else -> TaskWrite(
+        this,
+        ItemChange.Description(notes),
+        reload = false,
+        inverse = ItemChange.Description(description),
+        undoKind = UndoKind.EDIT_TASK,
+    ) { it.copy(description = notes) }
 }
 
 private fun WorkItem.flagWrite(flag: Boolean): TaskWrite? = when {
     flag == flagged -> null
-    else -> TaskWrite(this, ItemChange.Flagged(flag), reload = false) { it.copy(flagged = flag) }
+    else -> TaskWrite(
+        this,
+        ItemChange.Flagged(flag),
+        reload = false,
+        inverse = ItemChange.Flagged(flagged),
+        undoKind = UndoKind.FLAG_TASK,
+    ) { it.copy(flagged = flag) }
 }
 
 private fun WorkItem.rescheduleWrite(date: String?, from: String?, to: String?): TaskWrite? {
@@ -96,9 +126,13 @@ private fun WorkItem.rescheduleWrite(date: String?, from: String?, to: String?):
     val next = schedule.copy(date = date, timeFrom = timeFrom, timeTo = timeTo)
     return when (next) {
         schedule -> null
-        else -> TaskWrite(this, ItemChange.Reschedule(next), reload = true) {
-            it.copy(schedule = next, effectiveDate = null)
-        }
+        else -> TaskWrite(
+            this,
+            ItemChange.Reschedule(next),
+            reload = true,
+            inverse = ItemChange.Reschedule(schedule),
+            undoKind = UndoKind.EDIT_TASK,
+        ) { it.copy(schedule = next, effectiveDate = null) }
     }
 }
 
@@ -107,6 +141,12 @@ private fun WorkItem.projectWrite(projectId: String?, projects: List<ProjectRef>
     return when {
         projectId == project?.id -> null
         projectId != null && target == null -> null
-        else -> TaskWrite(this, ItemChange.Project(projectId), reload = true) { it.copy(project = target) }
+        else -> TaskWrite(
+            this,
+            ItemChange.Project(projectId),
+            reload = true,
+            inverse = ItemChange.Project(project?.id),
+            undoKind = UndoKind.EDIT_TASK,
+        ) { it.copy(project = target) }
     }
 }

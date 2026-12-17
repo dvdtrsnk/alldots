@@ -34,11 +34,14 @@ sealed interface TasksAction {
     data class SetNotes(val taskId: String, val notes: String) : TasksAction
     data class FlagTask(val taskId: String, val flagged: Boolean) : TasksAction
 
-    /** Moves the task, with every task below it, to the trash; it is offered back for a moment ([UndoDelete]). */
+    /** Moves the task, with every task below it, to the trash; it is offered back for a moment. */
     data class DeleteTask(val taskId: String) : TasksAction
 
-    /** Brings back the task deleted last while it is offered. */
-    data object UndoDelete : TasksAction
+    /**
+     * The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back. Only the
+     * actions that write a task count.
+     */
+    data class Batch(val actions: List<TasksAction>) : TasksAction
 
     /** Makes the task a subtask of the task shown above it on its level, when it [TaskRow.canIndent]. */
     data class IndentTask(val taskId: String) : TasksAction

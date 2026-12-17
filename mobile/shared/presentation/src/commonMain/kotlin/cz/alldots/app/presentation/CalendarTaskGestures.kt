@@ -12,7 +12,11 @@ internal fun CalendarGestureViewModel.toggleDone(itemId: String, inEventId: Stri
     if (entryOf(itemId) == null) return
     if (inEventId != null && entryOf(inEventId) == null) return
     queued(itemId, inEventId) { entry, event ->
-        if (event == null) edit.toggleDone(entry) else edit.toggleDoneInEvent(entry, event)
+        if (event == null) {
+            edit.toggleDone(entry).then { undo?.toggled(entry) }
+        } else {
+            edit.toggleDoneInEvent(entry, event)
+        }
     }
 }
 

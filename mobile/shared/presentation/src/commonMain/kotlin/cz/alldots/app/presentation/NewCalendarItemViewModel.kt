@@ -127,6 +127,7 @@ class NewCalendarItemViewModel internal constructor(
     day: String,
     private val catalog: CalendarCatalogRepository,
     private val create: CreateCalendarItem,
+    private val undo: CalendarUndo? = null,
 ) : ScreenViewModel<NewItemState, NewItemAction, NewItemEffect>(
     NewItemState(NewItemPhase.LOADING, null, emptyList(), day),
 ) {
@@ -186,7 +187,10 @@ class NewCalendarItemViewModel internal constructor(
             ensureActive()
             when (result) {
                 is RepositoryResult.Content -> when (val outcome = result.value) {
-                    is NewCalendarItemOutcome.Created -> emit(NewItemEffect.Created(outcome.itemId))
+                    is NewCalendarItemOutcome.Created -> {
+                        undo?.created(action.kind, outcome.itemId, action.repeat != NewItemRepeat.NEVER)
+                        emit(NewItemEffect.Created(outcome.itemId))
+                    }
                     NewCalendarItemOutcome.BreaksRules ->
                         update { it.copy(phase = NewItemPhase.FAILED, failure = FailureKind.REJECTED) }
                 }

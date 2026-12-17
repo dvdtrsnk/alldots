@@ -194,7 +194,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         }
     }
 
-    private val itemRepository = object : ItemRepository {
+    val itemRepository = object : ItemRepository {
         override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = onLoad(kind, id)
 
         override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
@@ -236,6 +236,8 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
 
     /** The app modules the window reports as on; Habits is on unless a test switches it off. */
     val enabledAppModules = MutableStateFlow(setOf(AppModuleKey.HABITS))
+    /** The undo center the ViewModels of [factory] store their changes in. */
+    val undo = UndoCenter()
 
     fun factory() = WorkViewModelFactory(
         taskRepository,
@@ -245,6 +247,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         DetailRepositories(attendanceRepository, habitsRepository),
         serverChanges,
         calendarChanges,
+        undo,
         enabledAppModules,
     )
 }

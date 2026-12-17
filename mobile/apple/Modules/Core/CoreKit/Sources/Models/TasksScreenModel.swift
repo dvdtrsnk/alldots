@@ -293,10 +293,10 @@ public enum TasksAction: Equatable, Sendable {
     case rename(taskId: String, title: String)
     case setNotes(taskId: String, notes: String)
     case flag(taskId: String, flagged: Bool)
-    /// Moves the task, with every task below it, to the trash; it is offered back for a moment (`undoDelete`).
+    /// Moves the task, with every task below it, to the trash; it is offered back for a moment.
     case delete(taskId: String)
-    /// Brings back the task deleted last while it is offered.
-    case undoDelete
+    /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back.
+    indirect case batch([TasksAction])
     /// Makes the task a subtask of the task shown above it on its level.
     case indent(taskId: String)
     /// Moves a subtask one level up.

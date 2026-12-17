@@ -30,6 +30,7 @@ class MailThreadViewModel internal constructor(
     private val mail: MailRepository,
     private val drafts: MailDraftRepository,
     content: MailContentRepository,
+    private val undo: MailUndo? = null,
 ) : ScreenViewModel<MailThreadState, MailThreadAction, MailThreadEffect>(MailThreadState()) {
     private var loadJob: Job? = null
     private var expanded: Set<String>? = null
@@ -117,7 +118,10 @@ class MailThreadViewModel internal constructor(
             val result = mailWrite { mail.setFlagged(threadId, flagged = !flagged) }
             ensureActive()
             when (result) {
-                is MailWrite.Done -> update { it.copy(flagged = result.value) }
+                is MailWrite.Done -> {
+                    update { it.copy(flagged = result.value) }
+                    undo?.flagged(threadId, flagged = !flagged)
+                }
                 is MailWrite.Failed -> update {
                     it.copy(flagged = flagged, actionFailed = true, actionRefusal = result.refusal)
                 }
@@ -145,6 +149,11 @@ class MailThreadViewModel internal constructor(
                 )
             }
             if (result is MailWrite.Done) {
+                when (to) {
+                    MailThreadMove.ARCHIVE -> undo?.archived(threadId)
+                    MailThreadMove.TRASH -> undo?.trashed(threadId)
+                    MailThreadMove.RESTORE -> Unit
+                }
                 if (to == MailThreadMove.RESTORE) load(showWait = false) else emit(MailThreadEffect.Close)
             }
         }

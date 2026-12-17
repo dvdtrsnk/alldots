@@ -15,12 +15,18 @@ extension TasksScreen {
             item: { id, kind in
                 if let row = row(id) { rowView(row, in: kind) }
             },
-            placeholder: { _ in allDone }
+            placeholder: { _ in
+                Color.clear
+                    .frame(height: 1)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .accessibilityHidden(true)
+            }
         )
     }
 
     /// The shown groups as the list that can be dragged in: the tasks without the ones created a moment ago, which
-    /// stay where they were written, and the "all done" row in a group with no task.
+    /// stay where they were written, and an invisible row in a group with no task, where a task can be dropped.
     var reorderSections: [ReorderSection<TaskSectionKind, String>] {
         shownGroups.map { group in
             ReorderSection(
@@ -41,7 +47,7 @@ extension TasksScreen {
     func reorderable(_ list: some View) -> some View {
         list.reorderArea(
             reorder,
-            isEnabled: session == nil && !searching,
+            isEnabled: session == nil && !searching && !isSearching,
             canNest: { row($0)?.nestTargets.contains($1) ?? false },
             canDrop: { $0.destination != .late || $0.from == .late },
             onMove: { move in

@@ -62,6 +62,7 @@ private extension TaskRowActions {
                 .accessibilityIdentifier(TasksIdentifiers.deletePrefix + row.id)
         } else {
             Button(role: .destructive) { send(.delete(taskId: row.id)) } label: { deleteLabel }
+                .tint(Theme.Colors.destructive)
                 .accessibilityIdentifier(TasksIdentifiers.deletePrefix + row.id)
         }
     }

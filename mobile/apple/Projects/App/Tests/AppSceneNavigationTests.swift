@@ -86,6 +86,25 @@ final class AppSceneNavigationTests: XCTestCase {
         window.close()
     }
 
+    // MARK: - Undo
+    @MainActor
+    func testAChangeThatCannotBeTakenBackShowsAnAlertOverTheScene() async throws {
+        let models = SignedInModels()
+        let undo = ScriptedUndoModel()
+        models.scriptedUndo = undo
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        _ = try await registeredStack(.overview, of: scene)
+        XCTAssertFalse(window.presentsSheet, "No alert may show before a change fails")
+
+        undo.fail(.rejected)
+
+        try await eventually { window.presentsSheet }
+        XCTAssertTrue(window.presentsSheet, "A change the server refused to take back must tell the person")
+        window.close()
+    }
+
     // MARK: - Password-reset links
     @MainActor
     func testAPasswordResetLinkShowsTheSetANewPasswordSheetForItsToken() async throws {

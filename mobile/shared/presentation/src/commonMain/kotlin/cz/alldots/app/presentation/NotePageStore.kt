@@ -41,6 +41,7 @@ internal class NotePageStore(
     private val newId: () -> String,
     private val settings: NoteEditorSettings,
     private val gone: () -> Boolean,
+    private val undo: NoteUndo? = null,
 ) {
     private val reads = NoteReads(source, repositories)
     var blocks: List<NoteBlock> = emptyList()
@@ -210,6 +211,7 @@ internal class NotePageStore(
     private suspend fun write(markdown: String): Boolean {
         val id = itemId ?: created()
         val token = etag
+        val before = saved
         if (id == null || token == null) return false
         // What the server, or the device until the server can be reached, holds now; `null` when nothing was written.
         val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, saved) }) {
@@ -222,14 +224,18 @@ internal class NotePageStore(
                     if (refresh()) host.update { it.reloaded() }
                     null
                 }
-                is PageWrite.Saved -> markdown.also { etag = written.etag }
-                PageWrite.Kept -> markdown
+                is PageWrite.Saved -> markdown.also {
+                    etag = written.etag
+                    undo?.written(id, before, markdown)
+                }
+                PageWrite.Kept -> markdown.also { undo?.written(id, before, markdown) }
                 is PageWrite.Merged -> {
                     etag = written.etag
                     val read = shownAfterMerge(blocks, origin, markdown, written.markdown, newId)
                     blocks = read.blocks
                     origin = read.source
                     host.update { it.copy(blocks = blocks.toEditor(), wordCount = NoteDocument.wordCount(blocks)) }
+                    undo?.written(id, before, written.markdown)
                     written.markdown
                 }
             }

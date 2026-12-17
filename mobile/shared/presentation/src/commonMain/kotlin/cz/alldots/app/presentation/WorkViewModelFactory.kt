@@ -9,6 +9,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.TaskRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.merge
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -29,11 +30,21 @@ class WorkViewModelFactory(
     details: DetailRepositories,
     serverChanges: Flow<Unit>,
     calendarChanges: CalendarChanges = CalendarChanges(),
+    undo: UndoCenter = UndoCenter(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
-    private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes, details.habits, enabledAppModules)
+    private val tasksDependencies =
+        TasksDependencies(tasks, items, catalog, changes, details.habits, undo, enabledAppModules)
     private val detailsDependencies =
-        ItemDetailsDependencies(items, catalog, changes, details, serverChanges, calendarChanges, enabledAppModules)
+        ItemDetailsDependencies(
+            catalog,
+            changes,
+            details,
+            merge(serverChanges, changes.elsewhere),
+            calendarChanges,
+            ItemUndo(items, undo),
+            enabledAppModules,
+        )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =

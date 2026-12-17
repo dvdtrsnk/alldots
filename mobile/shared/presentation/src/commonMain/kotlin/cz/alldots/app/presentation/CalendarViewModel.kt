@@ -36,7 +36,8 @@ class CalendarViewModel internal constructor(
     dataChanges: Flow<Unit> = emptyFlow(),
     editSleep: EditSleepNight? = null,
     clock: Flow<Instant> = emptyFlow(),
-) : CalendarNightViewModel(initialDay, loadWindow, changes, edit, editSleep) {
+    undo: CalendarUndo? = null,
+) : CalendarNightViewModel(initialDay, loadWindow, changes, edit, editSleep, undo) {
     private var copied: CalendarEntry? = null
 
     init {
@@ -133,7 +134,7 @@ class CalendarViewModel internal constructor(
             val schedule = ScheduleEditing.toDay(entry.schedule, target)
             if (schedule != entry.schedule) {
                 queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
-                    edit.reschedule(current, schedule)
+                    edit.reschedule(current, schedule).then { undo?.rescheduled(current, schedule) }
                 }
             }
         }
@@ -151,7 +152,7 @@ class CalendarViewModel internal constructor(
     private fun duplicate(itemId: String) {
         val entry = entryOf(itemId)
         update { it.copy(selectedItemId = null) }
-        if (entry != null) write { edit.duplicate(entry, entry.schedule) }
+        if (entry != null) write { edit.duplicate(entry, entry.schedule).then { undo?.duplicated(entry, it) } }
     }
 
     private fun paste(action: CalendarAction.Edit.Paste) {
@@ -161,15 +162,17 @@ class CalendarViewModel internal constructor(
         if (entry == null || mode == null || day == null) return
         val schedule = pasteSchedule(entry, day, action)
         when (mode) {
-            CalendarClipboardMode.COPIED -> write { edit.duplicate(entry, schedule) }
+            CalendarClipboardMode.COPIED -> write {
+                edit.duplicate(entry, schedule).then { undo?.duplicated(entry, it) }
+            }
             CalendarClipboardMode.CUT -> {
                 // The item as the window shows it now: it may have changed since it was cut.
                 if (entryOf(entry.id) != null) {
                     queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
-                        edit.reschedule(current, schedule)
+                        edit.reschedule(current, schedule).then { undo?.rescheduled(current, schedule) }
                     }
                 } else {
-                    write { edit.reschedule(entry, schedule) }
+                    write { edit.reschedule(entry, schedule).then { undo?.rescheduled(entry, schedule) } }
                 }
                 copied = null
                 update { it.copy(clipboard = null) }
@@ -186,7 +189,7 @@ class CalendarViewModel internal constructor(
         update { it.copy(selectedItemId = null) }
         if (entry != null && entry.isEditable) {
             queued(entry.id, null, CalendarPlacing(entry.id, schedule = null, following = false)) { current, _ ->
-                edit.delete(current)
+                edit.delete(current).then { undo?.deleted(current) }
             }
         }
     }

@@ -38,6 +38,8 @@ final class SignedInModels: ScreenModelFactory {
     /// When set, every item screen not scripted by its id is this scripted model, so that a test decides what the
     /// item raises.
     var scriptedItem: ScriptedItemScreenModel?
+    /// When set, the scene's undo model is this scripted one, so that a test decides what fails to be taken back.
+    var scriptedUndo: ScriptedUndoModel?
     /// When set, the scene's session is this scripted model, so that a test decides when the session ends.
     var scriptedSession: ScriptedSessionScreenModel?
     /// When set, the debug menu's model and the sign-in form's model are these scripted ones, so that a test decides
@@ -57,6 +59,8 @@ final class SignedInModels: ScreenModelFactory {
     }
 
     func makeSyncStatus() -> any SyncStatusScreenModel { real.makeSyncStatus() }
+
+    func makeUndo() -> any UndoModel { scriptedUndo ?? real.makeUndo() }
 
     func makeLogin() -> any LoginScreenModel { scriptedLogin ?? real.makeLogin() }
 

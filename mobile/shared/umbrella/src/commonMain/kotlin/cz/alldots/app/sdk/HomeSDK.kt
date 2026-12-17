@@ -72,6 +72,7 @@ import cz.alldots.app.presentation.SleepAlarmSync
 import cz.alldots.app.presentation.SyncStatusViewModelFactory
 import cz.alldots.app.presentation.TasksStart
 import cz.alldots.app.presentation.TasksViewModel
+import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.WakeMissions
 import cz.alldots.app.presentation.WorkViewModelFactory
 import kotlinx.coroutines.CoroutineScope
@@ -172,6 +173,12 @@ class HomeSDK(
     /** The profile and the account screens below it. */
     val account: AccountSDK = AccountSDK.create(auth.api, auth, collectionReads, offline ?: NoOfflineStatus)
 
+    // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
+    private val work = WorkData(auth.api)
+
+    /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
+    val undo: UndoCenter = UndoCenter()
+
     /** The generic collection screens: any database's items, and one item of it. */
     val collections: CollectionSDK =
         CollectionSDK(
@@ -180,6 +187,8 @@ class HomeSDK(
                 HttpCollectionWrites(auth.api, collectionReads),
                 auth.api.changes.events,
                 auth.api.switchedOffAppModules,
+                work.details,
+                undo,
             ),
         )
 
@@ -202,8 +211,6 @@ class HomeSDK(
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
     private val calendarChanges = CalendarChanges()
 
-    // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
-    private val work = WorkData(auth.api)
     private val workViewModels = WorkViewModelFactory(
         work.tasks,
         work.details,
@@ -212,6 +219,7 @@ class HomeSDK(
         DetailRepositories(work.attendance, HttpHabitsRepository(auth.api)),
         merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
         calendarChanges,
+        undo,
         auth.api.enabledAppModules,
     )
 
@@ -227,7 +235,7 @@ class HomeSDK(
     val invitees: InviteeSDK = InviteeSDK(InviteeViewModelFactory(work.people, work.mailboxes))
 
     /** The mail screens: the thread list, a thread, writing a message, the mailboxes and the accounts. */
-    val mail: MailSDK = MailSDK(auth.api, syncChanges, threadLists)
+    val mail: MailSDK = MailSDK(auth.api, syncChanges, threadLists, undo)
 
     /** The mail signals of a project: which people, domains and keywords mark its threads. */
     val mailSignals: MailSignalsSDK = MailSignalsSDK(auth.api)
@@ -256,7 +264,7 @@ class HomeSDK(
     val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles)
 
     /** The note editor of pages, Journal periods and texts kept elsewhere. */
-    val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges)
+    val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges, undo)
 
     /** The sleep plans, night exceptions and settings. */
     val sleep: SleepSDK = SleepSDK(auth.api, wake, sleepAlarms)
@@ -274,7 +282,7 @@ class HomeSDK(
     fun debugAlarmViewModel(): DebugAlarmViewModel = debugViewModels.debugAlarmViewModel()
 
     /** The calendar, its calendars list, its invitations and the new item form. */
-    val calendar: CalendarSDK = CalendarSDK(auth.api, syncChanges, calendarChanges)
+    val calendar: CalendarSDK = CalendarSDK(auth.api, syncChanges, calendarChanges, work.details, undo)
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
     val semp: SempSDK = SempSDK(auth.api)

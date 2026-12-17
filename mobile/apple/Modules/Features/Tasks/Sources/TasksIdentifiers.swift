@@ -22,6 +22,9 @@ enum TasksIdentifiers {
     static let moreMenu = "tasks.moreMenu"
     static let showDone = "tasks.showDone"
     static let search = "tasks.search"
+    /// The field of the search bar above the keyboard, and the button that closes it.
+    static let searchField = "tasks.searchField"
+    static let closeSearch = "tasks.closeSearch"
     /// The check mark of the navigation bar that ends the writing of a task.
     static let doneButton = "tasks.doneButton"
     /// The row with the dashed circle that opens the card of a new task.

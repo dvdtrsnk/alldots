@@ -54,6 +54,7 @@ struct AppScene: View {
             )
                 .environment(\.itemZoomNamespace, itemZoom)
                 .modifier(LiveUpdates(models: composition.models))
+                .modifier(UndoBridge(model: composition.models.makeUndo()))
                 .modifier(NotificationUpkeep(notifications: composition.notifications))
         } signedOut: {
             AuthScreenFactory.login(

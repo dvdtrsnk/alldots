@@ -33,6 +33,7 @@ class NoteEditorViewModel internal constructor(
     pageChanges: Flow<String> = emptyFlow(),
     itemChanges: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
+    undo: NoteUndo? = null,
 ) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(NoteEditorState()) {
     private var lastId = 0
     private val newId: () -> String = { "note-${++lastId}" }
@@ -54,8 +55,9 @@ class NoteEditorViewModel internal constructor(
             if (leaves) finish(NoteEditorState(), NoteEditorEffect.Close)
             leaves
         },
+        undo,
     )
-    private val subpages = NoteSubpageFlow(host, store, pages, newId)
+    private val subpages = NoteSubpageFlow(host, store, pages, newId, undo)
 
     init {
         followSwitchedOff(switchedOff)
