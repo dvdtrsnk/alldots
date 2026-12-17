@@ -19,15 +19,26 @@ final class PreviewSupportTests: XCTestCase {
         let models = SignedInModels()
         let environment = ScriptedServerEnvironmentScreenModel(state: .init(selected: selected, isSwitching: false))
         models.scriptedServerEnvironment = environment
+        models.scriptedSession = ScriptedSessionScreenModel(state: .signedOut)
         return (models, environment)
     }
 
-    private func support(answers: @escaping @Sendable (String) async -> Bool) -> PreviewSupport {
+    private func isolatedDefaults() -> UserDefaults {
+        let suite = "PreviewSupportTests.\(UUID())"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return UserDefaults(suiteName: suite) ?? .standard
+    }
+
+    private func support(
+        defaults: UserDefaults? = nil,
+        answers: @escaping @Sendable (String) async -> Bool
+    ) -> PreviewSupport {
         PreviewSupport(
             configuration: configuration,
             answers: answers,
             reaching: { $0 },
             retryDelay: .milliseconds(20),
+            defaults: defaults ?? isolatedDefaults(),
             log: PreviewLog(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).log"))
         )
     }
@@ -97,6 +108,64 @@ final class PreviewSupportTests: XCTestCase {
 
         XCTAssertEqual(support.selected, .production)
         XCTAssertTrue(support.showsFallbackNotice)
+    }
+
+    // MARK: - Session of another backend
+    private func session(email: String, serverUrl: String) -> ScriptedSessionScreenModel {
+        ScriptedSessionScreenModel(state: .signedIn(SessionUser(email: email, role: "admin", serverUrl: serverUrl)))
+    }
+
+    func testASessionOfAnotherPreviewBackendIsSignedOutOnTheFirstLaunchOfABuild() async throws {
+        let (models, _) = models(selected: .preview)
+        let session = session(email: "preview-t10@alldots.test", serverUrl: "https://mini.example.ts.net:44100")
+        models.scriptedSession = session
+        let defaults = isolatedDefaults()
+
+        let starting = Task { await support(defaults: defaults) { _ in true }.start(models: models) }
+        try await eventually { session.actions == [.signOut] }
+        session.publish(.signedOut)
+        await starting.value
+
+        await support(defaults: defaults) { _ in true }.start(models: models)
+        XCTAssertEqual(session.actions, [.signOut], "The same build checks once")
+    }
+
+    func testASessionOfTheSameUserOnAnotherAddressIsSignedOut() async throws {
+        let (models, _) = models(selected: .preview)
+        let session = session(email: configuration.email, serverUrl: "https://mini.example.ts.net/alldots-preview/t10")
+        models.scriptedSession = session
+
+        let starting = Task { await support { _ in true }.start(models: models) }
+        try await eventually { session.actions == [.signOut] }
+        session.publish(.signedOut)
+        await starting.value
+    }
+
+    func testTheSessionOfThisPreviewIsKept() async {
+        let (models, _) = models(selected: .preview)
+        let session = session(email: configuration.email, serverUrl: configuration.serverURL + "/")
+        models.scriptedSession = session
+
+        await support { _ in true }.start(models: models)
+
+        XCTAssertEqual(session.actions, [])
+    }
+
+    func testNoSessionIsTouchedWhenAnotherDeploymentIsChosenOrThePreviewDoesNotAnswer() async throws {
+        let (models, environment) = models(selected: .development)
+        let session = session(email: "someone@else.cz", serverUrl: "https://other.example")
+        models.scriptedSession = session
+        await support { _ in true }.start(models: models)
+        XCTAssertEqual(session.actions, [])
+
+        let (down, downEnvironment) = self.models(selected: .preview)
+        down.scriptedSession = session
+        let starting = Task { await support { _ in false }.start(models: down) }
+        try await eventually { downEnvironment.actions == [.select(.production)] }
+        downEnvironment.publish(.init(selected: .production, isSwitching: false))
+        await starting.value
+        XCTAssertEqual(session.actions, [])
+        XCTAssertEqual(environment.actions, [])
     }
 
     // MARK: - Sign-in
