@@ -47,6 +47,7 @@ class CollectionViewModel internal constructor(
     writes: CollectionWrites,
     changes: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
+    undo: CollectionUndo? = null,
 ) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(CollectionState()) {
     private var inputs = Inputs()
     private var loaded: CollectionLoaded? = null
@@ -68,7 +69,7 @@ class CollectionViewModel internal constructor(
     private var sheetJob: Job? = null
     private val host =
         FlowHost<CollectionState, CollectionEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
-    private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query)
+    private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query, undo)
     private val reader = CollectionReader(reads, config)
     private val writing = WritingItems()
     private val tree = CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing)

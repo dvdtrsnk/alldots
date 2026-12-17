@@ -42,6 +42,7 @@ class ItemViewModel internal constructor(
     private val writes: CollectionWrites,
     changes: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
+    private val undo: CollectionUndo? = null,
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(ItemState()) {
     private var detail: ItemDetail? = null
     private var loadJob: Job? = null
@@ -49,7 +50,7 @@ class ItemViewModel internal constructor(
     private val host = FlowHost<ItemState, ItemEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
-    private val deletion = ItemDeletionFlow(host, reads, writes, itemId)
+    private val deletion = ItemDeletionFlow(host, reads, writes, itemId, undo)
     private val project = ItemProjectFlow(host, writes, itemId, { detail }) { load(quiet = true) }
     private val picker = ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::mutate)
     private val choices = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
@@ -156,7 +157,12 @@ class ItemViewModel internal constructor(
         if (changes.keys.any { isBlocked(current, it) }) {
             update { it.copy(writeFailure = ItemWriteFailure(propertyKey, FailureKind.REJECTED)) }
         } else {
-            mutate(propertyKey, choice = false, afterDone = afterDone) {
+            val before = changes.mapValues { (key, _) -> current.item.values[key] }
+            val recorded: () -> Unit = {
+                afterDone()
+                undo?.edited(current.database, itemId, before, changes)
+            }
+            mutate(propertyKey, choice = false, afterDone = recorded) {
                 writes.update(current.database, itemId, current.item.version, changes)
             }
         }

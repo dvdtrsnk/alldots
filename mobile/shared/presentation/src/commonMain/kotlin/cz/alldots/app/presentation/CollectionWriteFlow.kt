@@ -19,6 +19,7 @@ internal class CollectionWriteFlow(
     private val config: CollectionConfig,
     private val database: () -> CollectionDatabase?,
     private val onUploaded: () -> Unit,
+    private val undo: CollectionUndo? = null,
 ) {
     private var job: Job? = null
 
@@ -44,6 +45,7 @@ internal class CollectionWriteFlow(
                 is Answer.Rejected ->
                     host.update { it.copy(creating = false, writeFailure = Failed(created.kind)) }
                 is Answer.Done -> {
+                    undo?.created(created.value.id)
                     host.update { it.copy(creating = false) }
                     host.emit(CollectionEffect.OpenItem(created.value.id, target.key))
                 }

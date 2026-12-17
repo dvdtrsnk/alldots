@@ -171,6 +171,12 @@ class HomeSDK(
     /** The profile and the account screens below it. */
     val account: AccountSDK = AccountSDK.create(auth.api, auth, collectionReads, offline ?: NoOfflineStatus)
 
+    // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
+    private val work = WorkData(auth.api)
+
+    /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
+    val undo: UndoCenter = UndoCenter()
+
     /** The generic collection screens: any database's items, and one item of it. */
     val collections: CollectionSDK =
         CollectionSDK(
@@ -179,6 +185,8 @@ class HomeSDK(
                 HttpCollectionWrites(auth.api, collectionReads),
                 auth.api.changes.events,
                 auth.api.switchedOffAppModules,
+                work.details,
+                undo,
             ),
         )
 
@@ -201,11 +209,6 @@ class HomeSDK(
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
     private val calendarChanges = CalendarChanges()
 
-    // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
-    private val work = WorkData(auth.api)
-
-    /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
-    val undo: UndoCenter = UndoCenter()
     private val workViewModels = WorkViewModelFactory(
         work.tasks,
         work.details,
