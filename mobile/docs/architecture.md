@@ -519,7 +519,11 @@ that owns no database (`AppModuleKey.ownsDatabases` is `false`): while it is off
 databases concern it: it has no database to close or to hold back offline, and the note editor, which receives its
 switch like every other, ignores it (`ScreenViewModel.anAppModuleWentOffSinceOpening`), so a page that is not found
 while only Finance went off was deleted and stays as it was. Its switch still counts as a switch of an app module for
-what the device kept, which every switch empties.
+what the device kept, which every switch empties. Habits (`AppModuleKey.HABITS`, wire key `habits`) is the third and
+also owns no database: while it is off the Overview has no Habits row (`OverviewState.habitsEnabled`), the Podrobnosti
+sheet of a task offers no habit switch and reads no habit (`ItemDetailsState.canTrackHabit`), the Tasks screen marks no
+row and offers no habits filter (`TasksState.habitsEnabled`; a set filter is reset), and an open Habits screen ends
+(`HabitsEffect.Close`, through `finishWhenSwitchedOff`). The habits themselves stay on the server.
 
 A write the server refuses with `403` and the error code `app_module_disabled`, because it names a database of a
 switched-off app module (an upload of a recording while Transcripts is off), reads as `FailureKind.NOT_FOUND` and not
