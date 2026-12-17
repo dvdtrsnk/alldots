@@ -119,6 +119,7 @@ extension TasksScreen {
                     .allowsHitTesting(isDimmed)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isDimmed)
             }
+            .safeAreaInset(edge: .bottom) { bottomBar }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .onCollectionKeyboardLift { lift, duration in
                 withAnimation(reduceMotion ? nil : .timingCurve(0.17, 0.84, 0.44, 1, duration: duration)) {
@@ -136,7 +137,6 @@ extension TasksScreen {
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
             .toolbar { toolbar }
-            .safeAreaInset(edge: .bottom) { bottomBar }
             .animation(.default, value: viewModel.state.deleted)
             .onChange(of: cardMoves) { _, _ in scrollToCard(proxy) }
         }
