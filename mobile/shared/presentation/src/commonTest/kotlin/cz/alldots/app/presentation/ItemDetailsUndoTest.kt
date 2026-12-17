@@ -66,12 +66,12 @@ class ItemDetailsUndoTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `the later occurrences and a change without one inverse are not recorded`() = runTest(dispatcher) {
+    @Test fun `an occurrence delete and a change without an inverse are not recorded`() = runTest(dispatcher) {
         val vm = open(stored.copy(series = SeriesPlace("s1", WORK_TODAY)))
         val kinds = mutableListOf<UndoKind>()
         backgroundScope.launch { fake.undo.recorded.collect { kinds += it } }
         runCurrent()
-        vm.onAction(ItemDetailsAction.SetTitle("New"))
+        vm.onAction(ItemDetailsAction.Delete)
         vm.onAction(ItemDetailsAction.DeleteFollowing)
         runCurrent()
         vm.close()

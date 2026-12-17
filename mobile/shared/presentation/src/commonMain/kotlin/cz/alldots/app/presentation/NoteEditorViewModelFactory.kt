@@ -20,8 +20,20 @@ class NoteEditorViewModelFactory(
     private val pageChanges: Flow<String> = emptyFlow(),
     private val itemChanges: Flow<Unit> = emptyFlow(),
     private val switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
+    undo: UndoCenter? = null,
 ) {
+    private val noteUndo = undo?.let { NoteUndo(pages, it) }
+
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel =
-        NoteEditorViewModel(source, pages, journal, NoteEditorSettings(), pageChanges, itemChanges, switchedOff)
+        NoteEditorViewModel(
+            source,
+            pages,
+            journal,
+            NoteEditorSettings(),
+            pageChanges,
+            itemChanges,
+            switchedOff,
+            noteUndo,
+        )
 }

@@ -257,7 +257,7 @@ class ItemDetailsViewModel internal constructor(
                     when (result) {
                         is RepositoryResult.Content -> {
                             accept(result.value)
-                            if (!following) dependencies.undo.edited(current, result.value, change)
+                            dependencies.undo.edited(current, result.value, change, following)
                         }
                         is RepositoryResult.Failure -> {
                             update { it.copy(notice = result.kind) }

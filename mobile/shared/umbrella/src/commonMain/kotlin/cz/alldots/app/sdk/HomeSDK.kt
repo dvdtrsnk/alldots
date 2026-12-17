@@ -261,7 +261,7 @@ class HomeSDK(
     val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles)
 
     /** The note editor of pages, Journal periods and texts kept elsewhere. */
-    val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges)
+    val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges, undo)
 
     /** The sleep plans, night exceptions and settings. */
     val sleep: SleepSDK = SleepSDK(auth.api, wake, sleepAlarms)

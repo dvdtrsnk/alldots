@@ -38,6 +38,7 @@ enum class UndoKind {
     FLAG_MAIL,
     ARCHIVE_MAIL,
     TRASH_MAIL,
+    EDIT_NOTE,
 }
 
 /** A write that takes a change back or repeats it. */
@@ -125,10 +126,12 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
 /** The writes of the changes of tasks and events: each reads the item as it is now, so a change made since is kept. */
 internal class ItemUndo(val items: ItemRepository, private val center: UndoCenter) {
 
-    fun change(kind: ItemKind, id: String, change: ItemChange): UndoWrite = {
+    /** [following] writes the change to the later occurrences of a series too. */
+    fun change(kind: ItemKind, id: String, change: ItemChange, following: Boolean = false): UndoWrite = {
         when (val read = items.load(kind, id)) {
             is RepositoryResult.Failure -> read
-            is RepositoryResult.Content -> items.update(read.value, change).map { }
+            is RepositoryResult.Content ->
+                (if (following) items.updateFollowing(read.value, change) else items.update(read.value, change)).map { }
         }
     }
 
@@ -140,19 +143,19 @@ internal class ItemUndo(val items: ItemRepository, private val center: UndoCente
         center.record(kind, undo, redo)
     }
 
-    /** Stores the change of [before] that [written] answered, when it has an inverse and is not part of a series. */
-    fun edited(before: WorkItem, written: WorkItem, change: ItemChange) {
-        if (before.series != null) return
+    /** Stores the change of [before] that [written] answered, when it has an inverse. */
+    fun edited(before: WorkItem, written: WorkItem, change: ItemChange, following: Boolean = false) {
         val back = before.inverse(change) ?: return
         center.record(
             UndoKind.EDIT_ITEM,
-            undo = change(before.kind, written.id, back),
-            redo = change(before.kind, written.id, change),
+            undo = change(before.kind, written.id, back, following),
+            redo = change(before.kind, written.id, change, following),
         )
     }
 
-    /** Stores the delete of [item], which a restore takes back. */
+    /** Stores the delete of [item], which a restore takes back; an occurrence of a series has no row to restore. */
     fun deleted(item: WorkItem) {
+        if (item.series != null) return
         center.record(UndoKind.DELETE_ITEM, undo = restore(item.id), redo = delete(item.kind, item.id))
     }
 }
