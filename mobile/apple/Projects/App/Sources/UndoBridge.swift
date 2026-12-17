@@ -12,8 +12,6 @@ struct UndoBridge: ViewModifier {
     let model: any UndoModel
     @Environment(\.undoManager)
     private var undoManager
-
-    // MARK: - Properties
     /// The undo manager does not keep the target of its entries, so the registrar lives as long as the scene's view.
     @State private var registrar: UndoRegistrar
     @State private var refused = false
@@ -102,11 +100,11 @@ final class UndoRegistrar {
 
     // MARK: - Private
     private func add(_ kind: UndoKind, back: Bool, to manager: UndoManager) {
-        manager.registerUndo(withTarget: self) { target in
+        manager.registerUndo(withTarget: self) { [weak manager] target in
             MainActor.assumeIsolated {
                 target.taken(kind, back: back)
                 if back { target.model.undo() } else { target.model.redo() }
-                target.register(kind, back: !back, in: target.holder ?? manager)
+                if let next = target.holder ?? manager { target.register(kind, back: !back, in: next) }
             }
         }
         manager.setActionName(kind.actionName)

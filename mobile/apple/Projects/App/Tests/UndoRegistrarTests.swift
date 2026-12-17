@@ -53,6 +53,22 @@ final class UndoRegistrarTests: XCTestCase {
     }
 
     @MainActor
+    func testAnUndoManagerWithRegisteredChangesIsReleasedWithItsWindow() {
+        let registrar = UndoRegistrar(model: ScriptedUndoModel())
+        weak var released: UndoManager?
+        autoreleasepool {
+            let manager = UndoManager()
+            manager.groupsByEvent = false
+            released = manager
+            manager.beginUndoGrouping()
+            registrar.register(.editNote, back: true, in: manager)
+            manager.endUndoGrouping()
+        }
+
+        XCTAssertNil(released, "The undo handler must not keep the manager that holds it")
+    }
+
+    @MainActor
     func testEveryKindOfChangeHasATranslatedName() {
         for kind in UndoKind.allCases {
             XCTAssertFalse(kind.actionName.isEmpty)
