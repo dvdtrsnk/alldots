@@ -73,6 +73,14 @@ class TasksViewModel internal constructor(
     private var pendingCreates = 0
 
     private val written = WrittenTasks()
+    private val undoing = TaskUndo(
+        dependencies.items,
+        loaded = { loaded },
+        stored = { task, against ->
+            written.record(task.id, against, task)
+            if (loaded.any { it.id == task.id }) replace(task)
+        },
+    )
 
     /** Tasks closed a moment ago that stay in the list for [LINGER_MILLIS] while done tasks are hidden. */
     private val lingering = Momentary<String>(viewModelScope, LINGER_MILLIS) { update { shaped(it) } }
@@ -102,10 +110,17 @@ class TasksViewModel internal constructor(
             is TasksAction.ToggleDone, is TasksAction.SkipTask, is TasksAction.Rename, is TasksAction.SetNotes,
             is TasksAction.FlagTask, is TasksAction.Reschedule, is TasksAction.MoveToProject,
             is TasksAction.IndentTask, is TasksAction.OutdentTask, is TasksAction.MoveTask,
-            -> action.taskWrites(loaded, catalog.projects, state.value.groups, IsoDate.parse(today())).forEach(::write)
-            is TasksAction.DeleteTask, TasksAction.UndoDelete -> trash(action)
+            is TasksAction.Batch,
+            -> Gesture(action.taskWrites(loaded, catalog.projects, state.value.groups, IsoDate.parse(today()))).write()
+            is TasksAction.DeleteTask -> trash(action)
+            TasksAction.Undo, TasksAction.Redo -> replay(back = action == TasksAction.Undo)
             is TasksAction.Add -> add(action)
-            is TasksAction.OpenDetails -> openDetails(action.taskId)
+            is TasksAction.OpenDetails -> viewModelScope.launch {
+                // The details show what the person just changed once the writes asked for before are answered.
+                writes.withLock { }
+                ensureActive()
+                emit(TasksEffect.OpenDetails(action.taskId))
+            }
             TasksAction.DismissNotice -> update { it.copy(notice = null) }
         }
     }
@@ -134,7 +149,7 @@ class TasksViewModel internal constructor(
         val tab = state.value.tab
         loadJob = viewModelScope.launch {
             val result = try {
-                fetch(tab, freshCatalog)
+                dependencies.fetch(tab, catalog.takeIf { !freshCatalog && it.projects.isNotEmpty() })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -150,38 +165,15 @@ class TasksViewModel internal constructor(
                     }
                 }
                 is RepositoryResult.Content -> {
-                    loaded = result.value.map(written::notOlderThan)
+                    catalog = result.value.catalog
+                    loaded = result.value.tasks.map(written::notOlderThan)
                     update { shaped(it.copy(phase = TasksPhase.CONTENT, failure = null, switching = false)) }
                 }
             }
         }
     }
 
-    private suspend fun fetch(tab: TasksTab, freshCatalog: Boolean): RepositoryResult<List<WorkItem>> {
-        val known = catalog.projects.isNotEmpty() && !freshCatalog
-        val prepared = if (known) {
-            RepositoryResult.Content(catalog)
-        } else {
-            dependencies.catalog.projects().then { projects ->
-                dependencies.catalog.projectTree().map { tree -> TasksCatalog(projects, tree) }
-            }
-        }
-        return prepared.then { ready ->
-            catalog = ready
-            dependencies.tasks.tasks(tab.scope())
-        }
-    }
-
-    /** Opens the details once the writes asked for before are answered, so they show what the person just changed. */
-    private fun openDetails(taskId: String) {
-        viewModelScope.launch {
-            writes.withLock { }
-            ensureActive()
-            emit(TasksEffect.OpenDetails(taskId))
-        }
-    }
-
-    private fun write(edit: TaskWrite) {
+    private fun write(edit: TaskWrite, gesture: Gesture) {
         val task = edit.task
         if (edit.lingers) lingering.start(task.id)
         replace(edit.optimistic(task))
@@ -214,6 +206,7 @@ class TasksViewModel internal constructor(
                 written
             }
             ensureActive()
+            gesture.settled(edit, stored = result is RepositoryResult.Content)
             when (result) {
                 null -> Unit
                 is RepositoryResult.Failure -> {
@@ -226,42 +219,61 @@ class TasksViewModel internal constructor(
     }
 
     /**
-     * Deletes the task [action] names, or restores the task deleted last while it is still offered back. A delete takes
-     * the task and the loaded tasks below it out of the list at once and moves the task to the trash, which takes the
-     * tasks below it along; the deleted task is then offered back for [UNDO_MILLIS], and a failed delete puts the tasks
-     * back with a notice.
+     * Deletes the task [action] names. A delete takes the task and the loaded tasks below it out of the list at once
+     * and moves the task to the trash, which takes the tasks below it along; the deleted task is then offered back for
+     * [UNDO_MILLIS], and a failed delete puts the tasks back with a notice.
      */
-    private fun trash(action: TasksAction) {
-        if (action is TasksAction.DeleteTask) {
-            val removed = loaded.withDescendantsOf(action.taskId)
-            val task = removed.firstOrNull() ?: return
-            val removedIds = removed.mapTo(mutableSetOf()) { it.id }
-            loaded = loaded.filterNot { it.id in removedIds }
-            deletedOffer.clear()
-            update { shaped(it.copy(deleted = null)) }
-            serverWrite(
-                call = { dependencies.items.delete(task.kind, task.id) },
-                failed = { kind ->
-                    val back = removed.filter { gone -> loaded.none { it.id == gone.id } }
-                    loaded = loaded + back
-                    update { shaped(it.copy(notice = kind)) }
-                },
-                done = {
-                    val deleted = DeletedTask(task.id, task.title)
-                    update { it.copy(deleted = deleted) }
-                    deletedOffer.start(deleted)
-                },
-            )
-        } else {
-            val deleted = state.value.deleted ?: return
-            deletedOffer.clear()
-            update { it.copy(deleted = null) }
-            serverWrite(
-                call = { dependencies.items.restore(deleted.id) },
-                failed = { kind -> update { it.copy(notice = kind) } },
-                done = {},
-            )
-        }
+    private fun trash(action: TasksAction.DeleteTask) {
+        val removed = loaded.withDescendantsOf(action.taskId)
+        val task = removed.firstOrNull() ?: return
+        val removedIds = removed.mapTo(mutableSetOf()) { it.id }
+        loaded = loaded.filterNot { it.id in removedIds }
+        deletedOffer.clear()
+        update { shaped(it.copy(deleted = null)) }
+        serverWrite(
+            call = { dependencies.items.delete(task.kind, task.id) },
+            failed = { kind ->
+                val back = removed.filter { gone -> loaded.none { it.id == gone.id } }
+                loaded = loaded + back
+                update { shaped(it.copy(notice = kind)) }
+            },
+            done = {
+                record(
+                    UndoStep(
+                        UndoKind.DELETE_TASK,
+                        undo = listOf(UndoOp.Restore(task.id)),
+                        redo = listOf(UndoOp.Delete(task.kind, task.id)),
+                    ),
+                )
+                val deleted = DeletedTask(task.id, task.title)
+                update { it.copy(deleted = deleted) }
+                deletedOffer.start(deleted)
+            },
+        )
+    }
+
+    /** Takes back the newest step, or repeats the newest one taken back; a step is kept where it is until stored. */
+    private fun replay(back: Boolean) {
+        val journal = undoing.journal
+        val step = (if (back) journal.takeUndo() else journal.takeRedo()) ?: return
+        deletedOffer.clear()
+        if (state.value.deleted != null) update { it.copy(deleted = null) }
+        serverWrite(
+            call = { undoing.run(if (back) step.undo else step.redo) },
+            failed = { kind ->
+                if (back) journal.putBackUndo(step) else journal.putBackRedo(step)
+                update { it.copy(notice = kind) }
+            },
+            done = { if (back) journal.undone(step) else journal.redone(step) },
+        )
+    }
+
+    /** Stores [step] as the newest, so the offer to bring back the task deleted last ends: it is no longer the newest. */
+    private fun record(step: UndoStep) {
+        undoing.journal.record(step)
+        deletedOffer.clear()
+        if (state.value.deleted != null) update { it.copy(deleted = null) }
+        emit(TasksEffect.UndoRecorded(step.kind))
     }
 
     /**
@@ -326,8 +338,16 @@ class TasksViewModel internal constructor(
             when (result) {
                 is RepositoryResult.Failure -> update { it.copy(notice = result.kind) }
                 is RepositoryResult.Content -> {
+                    val created = result.value
+                    record(
+                        UndoStep(
+                            UndoKind.ADD_TASK,
+                            undo = listOf(UndoOp.Delete(created.kind, created.id)),
+                            redo = listOf(UndoOp.Restore(created.id)),
+                        ),
+                    )
                     load(Load.QUIET)
-                    if (action.openDetails) emit(TasksEffect.OpenDetails(result.value.id))
+                    if (action.openDetails) emit(TasksEffect.OpenDetails(created.id))
                 }
             }
         }
@@ -337,6 +357,48 @@ class TasksViewModel internal constructor(
         loaded = loaded.map { if (it.id == task.id) task else it }
         update { shaped(it) }
     }
+
+    /**
+     * The [edits] one gesture wrote. Once every one of them is stored, and each can be taken back, they are one step
+     * of the journal; a write that failed or cannot be taken back leaves none.
+     */
+    private inner class Gesture(private val edits: List<TaskWrite>) {
+        private var open = edits.size
+        private var recordable = edits.all { it.inverse != null }
+        private val forward = mutableListOf<UndoOp>()
+        private val backward = ArrayDeque<UndoOp>()
+
+        fun write() = edits.forEach { write(it, this) }
+
+        fun settled(edit: TaskWrite, stored: Boolean) {
+            val inverse = edit.inverse
+            if (stored && inverse != null) {
+                forward += UndoOp.Change(edit.task.kind, edit.task.id, edit.change)
+                backward.addFirst(UndoOp.Change(edit.task.kind, edit.task.id, inverse))
+            } else {
+                recordable = false
+            }
+            open -= 1
+            if (open == 0 && recordable && forward.isNotEmpty()) record(UndoStep(kind(), backward.toList(), forward))
+        }
+
+        private fun kind(): UndoKind = edits.mapNotNull { it.undoKind }.distinct().singleOrNull() ?: UndoKind.EDIT_TASK
+    }
+}
+
+/** The projects the tasks are filtered by and the tasks of a tab, as one answer. */
+private class Fetched(val catalog: TasksCatalog, val tasks: List<WorkItem>)
+
+/** Reads the tasks of [tab], and the projects too unless the [known] ones are given. */
+private suspend fun TasksDependencies.fetch(tab: TasksTab, known: TasksCatalog?): RepositoryResult<Fetched> {
+    val prepared = if (known != null) {
+        RepositoryResult.Content(known)
+    } else {
+        catalog.projects().then { projects ->
+            catalog.projectTree().map { tree -> TasksCatalog(projects, tree) }
+        }
+    }
+    return prepared.then { ready -> tasks.tasks(tab.scope()).map { Fetched(ready, it) } }
 }
 
 private const val LINGER_MILLIS = 1_500L

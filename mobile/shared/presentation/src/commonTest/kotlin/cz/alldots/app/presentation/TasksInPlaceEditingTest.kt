@@ -214,7 +214,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
             val vm = tasks()
             runCurrent()
             val received = mutableListOf<TasksEffect>()
-            val collecting = launch { vm.effects.collect { received += it } }
+            val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
 
             vm.onAction(add(openDetails = false))
             runCurrent()
@@ -239,7 +239,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
             runCurrent()
             val loads = fake.scopes.size
             val received = mutableListOf<TasksEffect>()
-            val collecting = launch { vm.effects.collect { received += it } }
+            val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
 
             vm.onAction(add(openDetails = true))
             runCurrent()
@@ -267,7 +267,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
             runCurrent()
             vm.onAction(TasksAction.DeleteTask("a"))
             runCurrent()
-            if (undo) vm.onAction(TasksAction.UndoDelete)
+            if (undo) vm.onAction(TasksAction.Undo)
             runCurrent()
             val before = vm.state.value
             val loads = fake.scopes.size
@@ -334,7 +334,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
         val vm = tasks()
         runCurrent()
         val received = mutableListOf<TasksEffect>()
-        val collecting = launch { vm.effects.collect { received += it } }
+        val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
 
         vm.onAction(TasksAction.Rename("a", "Nový název"))
         vm.onAction(TasksAction.OpenDetails("a"))
@@ -353,7 +353,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
         val vm = tasks()
         runCurrent()
         val received = mutableListOf<TasksEffect>()
-        val collecting = launch { vm.effects.collect { received += it } }
+        val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
 
         vm.onAction(add(openDetails = true))
         runCurrent()

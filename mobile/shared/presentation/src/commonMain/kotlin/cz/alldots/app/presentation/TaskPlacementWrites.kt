@@ -40,7 +40,15 @@ private fun WorkItem.canGoUnder(parent: EntityRef, moving: Set<String>, loaded: 
 private fun placementWrites(loaded: List<WorkItem>, today: IsoDate, drop: TaskDrop): List<TaskWrite> =
     TaskArrangement.place(loaded, today, drop).map { placement ->
         val schedule = placement.schedule
-        TaskWrite(placement.task, ItemChange.Arrange(placement.order, schedule), reload = schedule != null) {
+        val before = placement.task
+        val inverse = before.manualOrder?.let { ItemChange.Arrange(it, before.schedule.takeIf { schedule != null }) }
+        TaskWrite(
+            before,
+            ItemChange.Arrange(placement.order, schedule),
+            reload = schedule != null,
+            inverse = inverse,
+            undoKind = UndoKind.MOVE_TASK,
+        ) {
             when (schedule) {
                 null -> it.copy(manualOrder = placement.order)
                 else -> it.copy(manualOrder = placement.order, schedule = schedule, effectiveDate = null)
@@ -75,5 +83,11 @@ internal fun WorkItem.outdentWrite(loaded: List<WorkItem>): TaskWrite? =
 /** Makes [this] a subtask of [parent], or a task at the top for `null`; `null` when that is where it is. */
 internal fun WorkItem.parentWrite(parent: EntityRef?): TaskWrite? = when {
     parent?.id == this.parent?.id -> null
-    else -> TaskWrite(this, ItemChange.Parent(parent?.id), reload = true) { it.copy(parent = parent) }
+    else -> TaskWrite(
+        this,
+        ItemChange.Parent(parent?.id),
+        reload = true,
+        inverse = ItemChange.Parent(this.parent?.id),
+        undoKind = UndoKind.MOVE_TASK,
+    ) { it.copy(parent = parent) }
 }

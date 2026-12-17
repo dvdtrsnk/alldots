@@ -253,7 +253,7 @@ class TasksSubtasksTest : MainDispatcherTest() {
         runCurrent()
         content(aTask("a"), aTask("b"))
 
-        vm.onAction(TasksAction.UndoDelete)
+        vm.onAction(TasksAction.Undo)
 
         assertNull(vm.state.value.deleted)
         runCurrent()
@@ -286,7 +286,7 @@ class TasksSubtasksTest : MainDispatcherTest() {
         vm.onAction(TasksAction.DeleteTask("a"))
         runCurrent()
 
-        vm.onAction(TasksAction.UndoDelete)
+        vm.onAction(TasksAction.Undo)
         runCurrent()
 
         assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
