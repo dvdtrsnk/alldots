@@ -2097,6 +2097,22 @@
         }
       }
     },
+    "undo.deleteItem" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smazání položky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Item"
+          }
+        }
+      }
+    },
     "undo.deleteTask" : {
       "localizations" : {
         "cs" : {
@@ -2109,6 +2125,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete Task"
+          }
+        }
+      }
+    },
+    "undo.editItem" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úprava položky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Item"
           }
         }
       }

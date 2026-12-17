@@ -75,7 +75,7 @@ class TasksViewModel internal constructor(
     private var pendingCreates = 0
 
     private val written = WrittenTasks()
-    private val itemUndo = ItemUndo(dependencies.items)
+    private val itemUndo = ItemUndo(dependencies.items, dependencies.undo)
 
     /** The [UndoCenter.revision] the delete offered back made; a newer change ends the offer. */
     private var deletedRevision = 0L

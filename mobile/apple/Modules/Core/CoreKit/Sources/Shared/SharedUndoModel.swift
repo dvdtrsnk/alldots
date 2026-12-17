@@ -41,6 +41,8 @@ extension SharedUndoModel {
         case .completeTask: .completeTask
         case .flagTask: .flagTask
         case .moveTask: .moveTask
+        case .editItem: .editItem
+        case .deleteItem: .deleteItem
         }
     }
 }

@@ -9,7 +9,8 @@ final class UndoMappingTests: XCTestCase {
     func testEveryKotlinKindMapsToItsSwiftKind() {
         let kinds: [(SharedSDK.UndoKind, CoreKit.UndoKind)] = [
             (.addTask, .addTask), (.deleteTask, .deleteTask), (.editTask, .editTask),
-            (.completeTask, .completeTask), (.flagTask, .flagTask), (.moveTask, .moveTask)
+            (.completeTask, .completeTask), (.flagTask, .flagTask), (.moveTask, .moveTask),
+            (.editItem, .editItem), (.deleteItem, .deleteItem)
         ]
         for (shared, expected) in kinds {
             XCTAssertEqual(SharedUndoModel.kind(shared), expected)

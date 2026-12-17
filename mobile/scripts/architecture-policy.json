@@ -98,6 +98,8 @@
         "undo.completeTask",
         "undo.flagTask",
         "undo.moveTask",
+        "undo.editItem",
+        "undo.deleteItem",
         "undo.failed.title",
         "undo.failed.message",
         "undo.failed.done",

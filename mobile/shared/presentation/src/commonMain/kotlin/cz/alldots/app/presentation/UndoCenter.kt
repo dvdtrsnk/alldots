@@ -2,9 +2,11 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +23,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** What an undoable change was; native code names it in its own words ("Undo Delete Task"). */
-enum class UndoKind { ADD_TASK, DELETE_TASK, EDIT_TASK, COMPLETE_TASK, FLAG_TASK, MOVE_TASK }
+enum class UndoKind {
+    ADD_TASK,
+    DELETE_TASK,
+    EDIT_TASK,
+    COMPLETE_TASK,
+    FLAG_TASK,
+    MOVE_TASK,
+    EDIT_ITEM,
+    DELETE_ITEM,
+}
 
 /** A write that takes a change back or repeats it. */
 internal typealias UndoWrite = suspend () -> RepositoryResult<Unit>
@@ -106,7 +117,7 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
 }
 
 /** The writes of the changes of tasks and events: each reads the item as it is now, so a change made since is kept. */
-internal class ItemUndo(private val items: ItemRepository) {
+internal class ItemUndo(val items: ItemRepository, private val center: UndoCenter) {
 
     fun change(kind: ItemKind, id: String, change: ItemChange): UndoWrite = {
         when (val read = items.load(kind, id)) {
@@ -118,6 +129,46 @@ internal class ItemUndo(private val items: ItemRepository) {
     fun delete(kind: ItemKind, id: String): UndoWrite = { items.delete(kind, id) }
 
     fun restore(id: String): UndoWrite = { items.restore(id) }
+
+    /** Stores the change of [before] that [written] answered, when it has an inverse and is not part of a series. */
+    fun edited(before: WorkItem, written: WorkItem, change: ItemChange) {
+        if (before.series != null) return
+        val back = before.inverse(change) ?: return
+        center.record(
+            UndoKind.EDIT_ITEM,
+            undo = change(before.kind, written.id, back),
+            redo = change(before.kind, written.id, change),
+        )
+    }
+
+    /** Stores the delete of [item], which a restore takes back. */
+    fun deleted(item: WorkItem) {
+        center.record(UndoKind.DELETE_ITEM, undo = restore(item.id), redo = delete(item.kind, item.id))
+    }
+}
+
+/** The change that puts back what [change] replaces, `null` for a change that cannot be taken back as one write. */
+private fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
+    is ItemChange.Title -> ItemChange.Title(title)
+    is ItemChange.Done -> ItemChange.Done(status == TaskStatus.DONE).takeIf { status != TaskStatus.WONT_DO }
+    is ItemChange.Description -> ItemChange.Description(description)
+    is ItemChange.Place -> ItemChange.Place(place)
+    is ItemChange.Flagged -> ItemChange.Flagged(flagged)
+    is ItemChange.Reminder -> ItemChange.Reminder(reminder)
+    is ItemChange.Reschedule -> ItemChange.Reschedule(schedule)
+    ItemChange.WontDo,
+    is ItemChange.Arrange,
+    is ItemChange.Repeat,
+    is ItemChange.SeriesEnd,
+    ItemChange.SkipOccurrence,
+    is ItemChange.Project,
+    is ItemChange.Parent,
+    is ItemChange.AddPerson,
+    is ItemChange.RemovePerson,
+    is ItemChange.RemoveFile,
+    is ItemChange.Unlink,
+    is ItemChange.Relink,
+    -> null
 }
 
 /** Runs [this] one after the other, up to the first that fails. */
