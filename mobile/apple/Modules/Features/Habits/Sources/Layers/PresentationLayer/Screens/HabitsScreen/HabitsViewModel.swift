@@ -1,6 +1,7 @@
 import Combine
 import CoreKit
 import Foundation
+import SwiftUI
 
 /// Thin adapter between the habits screen and its shared screen model: republishes the state, forwards intents and maps
 /// each effect to the router. It owns the model; releasing it closes the shared ViewModel behind the model.
@@ -13,6 +14,8 @@ final class HabitsViewModel: ObservableObject {
 
     // MARK: - Published Properties
     @Published private(set) var state: HabitsState
+    /// The task whose Podrobnosti the habit sheet shows over itself, or `nil`.
+    @Published var openedTask: String?
 
     // MARK: - Init
     init(model: any HabitsScreenModel, router: any HabitsRouting) {
@@ -42,6 +45,10 @@ final class HabitsViewModel: ObservableObject {
         }
     }
 
+    func taskDetails(_ taskId: String) -> AnyView {
+        router.taskDetails(taskId: taskId)
+    }
+
     /// The habit of `seriesId` as it is now, `nil` once it is gone from the list.
     func habit(_ seriesId: String) -> HabitRow? {
         state.habits.first { $0.id == seriesId }
@@ -53,7 +60,7 @@ private extension HabitsViewModel {
 
     func route(_ effect: HabitsEffect) {
         switch effect {
-        case .showTask(let itemId): router.showTask(taskId: itemId)
+        case .showTask(let itemId): openedTask = itemId
         }
     }
 }

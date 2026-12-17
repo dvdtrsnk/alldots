@@ -5,21 +5,24 @@ import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.TasksTab
 
 /**
- * The narrowing of a task list the person chose: by project, to flagged tasks only. With a [subtree], the project
- * stands for itself and every project below it; without one it is the project alone.
+ * The narrowing of a task list the person chose: by project, to flagged tasks only, to the tasks of the series in
+ * [habitSeries] (`null` for no such narrowing). With a [subtree], the project stands for itself and every project
+ * below it; without one it is the project alone.
  */
 data class TaskFilter(
     val projectId: String? = null,
     val flaggedOnly: Boolean = false,
     val subtree: ProjectTree? = null,
+    val habitSeries: Set<String>? = null,
 ) {
-    val isActive: Boolean get() = projectId != null || flaggedOnly
+    val isActive: Boolean get() = projectId != null || flaggedOnly || habitSeries != null
 
     private val projectIds: Set<String>? = projectId?.let { subtree?.subtreeOf(it) ?: setOf(it) }
 
     fun matches(item: WorkItem): Boolean =
         (projectIds == null || item.project?.id in projectIds) &&
-            (!flaggedOnly || item.flagged)
+            (!flaggedOnly || item.flagged) &&
+            (habitSeries == null || item.series?.seriesId in habitSeries)
 }
 
 /** A group of a task list. */

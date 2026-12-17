@@ -38,6 +38,7 @@ struct HabitDetailScreen: View {
                 }
             }
         }
+        .sheet(item: openedTask) { viewModel.taskDetails($0.id) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(HabitsIdentifiers.detailScreen)
     }
@@ -45,6 +46,14 @@ struct HabitDetailScreen: View {
 
 // MARK: - Subviews
 private extension HabitDetailScreen {
+
+    /// The task shown over this sheet, which the Open task button asks for.
+    var openedTask: Binding<SelectedHabit?> {
+        Binding(
+            get: { viewModel.openedTask.map(SelectedHabit.init) },
+            set: { viewModel.openedTask = $0?.id }
+        )
+    }
 
     func details(of habit: HabitRow) -> some View {
         ScrollView {

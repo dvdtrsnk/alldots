@@ -4,12 +4,15 @@ import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskSectionKind
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.TasksTab
+import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ProjectTree
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskFilter
 import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.foldForSearch
+import kotlinx.coroutines.CancellationException
 
 /** The projects the filter sheet offers, and every project as the tree that says what lies below each. */
 internal class TasksCatalog(val projects: List<ProjectRef> = emptyList(), val tree: ProjectTree? = null)
@@ -19,8 +22,9 @@ internal fun TasksState.after(action: TasksAction): TasksState = when (action) {
     TasksAction.ToggleHideDone -> copy(hideDone = !hideDone)
     is TasksAction.SetProject -> copy(projectId = action.projectId)
     is TasksAction.SetFlaggedOnly -> copy(flaggedOnly = action.flaggedOnly)
+    is TasksAction.SetHabitsOnly -> copy(habitsOnly = action.habitsOnly)
     is TasksAction.SetIncludeSubprojects -> copy(includeSubprojects = action.include)
-    TasksAction.ClearFilters -> copy(projectId = null, flaggedOnly = false)
+    TasksAction.ClearFilters -> copy(projectId = null, flaggedOnly = false, habitsOnly = false)
     is TasksAction.Search -> copy(search = action.text.trim())
     else -> this
 }
@@ -30,7 +34,8 @@ internal fun TasksTab.newTaskDate(today: String): String? = if (this == TasksTab
 
 /**
  * [this] with the groups, counts and options that [loaded], its filter, its search and its tab give on [today]. A task
- * closed a moment ago stays among the shown ones while it is in [lingering]. Nothing is shaped before the tasks loaded,
+ * closed a moment ago stays among the shown ones while it is in [lingering]. [habitSeries] are the series tracked as
+ * habits, which mark their tasks and are what [habitsOnly] narrows to. Nothing is shaped before the tasks loaded,
  * or when [today] is no day.
  */
 internal fun TasksState.shaped(
@@ -38,10 +43,16 @@ internal fun TasksState.shaped(
     catalog: TasksCatalog,
     today: String,
     lingering: Set<String> = emptySet(),
+    habitSeries: Set<String> = emptySet(),
 ): TasksState {
     val day = IsoDate.parse(today)
     if (phase != TasksPhase.CONTENT || day == null) return this
-    val filter = TaskFilter(projectId, flaggedOnly, catalog.tree.takeIf { includeSubprojects })
+    val filter = TaskFilter(
+        projectId,
+        flaggedOnly,
+        catalog.tree.takeIf { includeSubprojects },
+        habitSeries.takeIf { habitsOnly },
+    )
     val needle = foldForSearch(search)
     val matching = loaded.filter(filter::matches).filter { needle.isEmpty() || it.holds(needle) }
     val shown = if (hideDone) matching.filter { !it.isClosed || it.id in lingering } else matching
@@ -53,6 +64,7 @@ internal fun TasksState.shaped(
         .map { section ->
             val rows = section.items.nestedForDisplay().map { (task, depth) ->
                 task.toRow(day, projectId, ownColors).copy(
+                    habit = task.series?.seriesId in habitSeries,
                     depth = depth,
                     parentTrail = if (depth == 0) trailOf(task, byId) else emptyList(),
                     hasSubtasks = task.id in parentIds,
@@ -123,4 +135,20 @@ private fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?, ownColors
         skipped = skipped,
         fromSubproject = filteredProjectId != null && project?.let { it.id != filteredProjectId } == true,
     )
+}
+
+/**
+ * The series tracked as habits that still run, or `null` when they could not be read: a list without the habit marks
+ * is better than none, so the caller keeps what it knew.
+ */
+internal suspend fun HabitsRepository.runningSeries(): Set<String>? {
+    val result = try {
+        load(1)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+    val habits = (result as? RepositoryResult.Content)?.value?.habits
+    return habits?.filter { !it.ended }?.mapTo(mutableSetOf()) { it.seriesId }
 }

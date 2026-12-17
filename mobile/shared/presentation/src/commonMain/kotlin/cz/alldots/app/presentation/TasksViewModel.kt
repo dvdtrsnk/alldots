@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -39,6 +40,7 @@ internal class TasksDependencies(
     val items: ItemRepository,
     val catalog: CatalogRepository,
     val changes: ItemChanges,
+    val habits: HabitsRepository,
 )
 
 /**
@@ -63,6 +65,9 @@ class TasksViewModel internal constructor(
 ) {
     private var loaded: List<WorkItem> = emptyList()
     private var catalog = TasksCatalog()
+
+    /** The series tracked as habits and still running; the last read is kept when a later one fails. */
+    private var habitSeries: Set<String> = emptySet()
     private var loadJob: Job? = null
     private val writes = Mutex()
 
@@ -95,7 +100,8 @@ class TasksViewModel internal constructor(
                 load(Load.TAB)
             }
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
-            is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, is TasksAction.Search,
+            is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters,
+            is TasksAction.Search,
             -> update { shaped(it.after(action)) }
             TasksAction.Retry -> load(Load.SCREEN)
             TasksAction.Refresh -> load(Load.QUIET)
@@ -110,7 +116,8 @@ class TasksViewModel internal constructor(
         }
     }
 
-    private fun shaped(next: TasksState): TasksState = next.shaped(loaded, catalog, today(), lingering.keys)
+    private fun shaped(next: TasksState): TasksState =
+        next.shaped(loaded, catalog, today(), lingering.keys, habitSeries)
 
     private fun publishSaving() {
         val saving = pendingWrites > 0 || pendingCreates > 0
@@ -168,6 +175,7 @@ class TasksViewModel internal constructor(
         }
         return prepared.then { ready ->
             catalog = ready
+            habitSeries = dependencies.habits.runningSeries() ?: habitSeries
             dependencies.tasks.tasks(tab.scope())
         }
     }

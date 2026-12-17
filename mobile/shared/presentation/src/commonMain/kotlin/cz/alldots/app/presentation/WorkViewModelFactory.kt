@@ -28,7 +28,7 @@ class WorkViewModelFactory(
     serverChanges: Flow<Unit>,
     calendarChanges: CalendarChanges = CalendarChanges(),
 ) {
-    private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes)
+    private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes, details.habits)
     private val detailsDependencies =
         ItemDetailsDependencies(items, catalog, changes, details, serverChanges, calendarChanges)
 

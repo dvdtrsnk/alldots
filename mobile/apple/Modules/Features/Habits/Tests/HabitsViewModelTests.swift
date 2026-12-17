@@ -1,4 +1,5 @@
 import CoreKit
+import SwiftUI
 import XCTest
 
 @testable import HabitsFeature
@@ -33,19 +34,27 @@ final class HabitsViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testTheTaskEffectReachesTheRouterOnceAlsoWhenRaisedBeforeObservation() async throws {
-        let router = RouterSpy()
+    func testTheTaskEffectOpensTheTaskOnceAlsoWhenRaisedBeforeObservation() async throws {
         let model = ScriptedHabitsScreenModel(state: HabitsState())
-        let viewModel = HabitsViewModel(model: model, router: router)
+        let viewModel = HabitsViewModel(model: model, router: RouterSpy())
         model.emit(.showTask(itemId: "item-1"))
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
-        try await eventually { router.tasks == ["item-1"] }
+        try await eventually { viewModel.openedTask == "item-1" }
+        viewModel.openedTask = nil
         observer.cancel()
         let second = Task { await viewModel.observe() }
         defer { second.cancel() }
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(router.tasks, ["item-1"])
+        XCTAssertNil(viewModel.openedTask, "The effect is delivered once")
+    }
+
+    @MainActor
+    func testTheDetailsOfATaskComeFromTheRouter() {
+        let router = RouterSpy()
+        let viewModel = HabitsViewModel(model: ScriptedHabitsScreenModel(state: HabitsState()), router: router)
+        _ = viewModel.taskDetails("item-2")
+        XCTAssertEqual(router.tasks, ["item-2"])
     }
 }
 
@@ -55,8 +64,9 @@ private final class RouterSpy: HabitsRouting {
 
     var tasks: [String] = []
 
-    func showTask(taskId: String) {
+    func taskDetails(taskId: String) -> AnyView {
         tasks.append(taskId)
+        return AnyView(EmptyView())
     }
 }
 

@@ -6,7 +6,7 @@ import XCTest
 @testable import Alldots
 
 /// The routes of the habits: the Overview row pushes the screen onto its own stack, and the task of a habit opens as a
-/// sheet over the stack of the tab that showed the habits.
+/// sheet over the sheet of the habit.
 final class HabitsNavigationTests: XCTestCase {
 
     @MainActor

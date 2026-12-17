@@ -32,6 +32,8 @@ data class TaskRow(
     val repeat: TaskRepeat,
     /** The rule of a repeating task, for its label; `null` when it does not repeat. */
     val repeatRule: RepeatRule? = null,
+    /** The series of the task is tracked as a habit. */
+    val habit: Boolean = false,
     val overdue: Boolean,
     val missed: Boolean,
     /** The person decided not to do the task: a cross where a done one has a check. */
@@ -73,7 +75,7 @@ data class TaskFilterOption(
 )
 
 /**
- * The Tasks screen. The filter is [projectId] and [flaggedOnly]; with [includeSubprojects] the project stands for the
+ * The Tasks screen. The filter is [projectId], [flaggedOnly] and [habitsOnly] (the tasks of tracked habits); with [includeSubprojects] the project stands for the
  * projects below it too, which is what the count of each of [projectOptions] follows. [groups] are what the filter
  * leaves, grouped by day, and [matchesNothing] says a filter or the [search] text hid every task. [switching] is a
  * tab whose tasks are still on their way, while the list shows the ones it had. [newTaskDate] is the day a task added
@@ -88,6 +90,7 @@ data class TasksState(
     val hideDone: Boolean = false,
     val projectId: String? = null,
     val flaggedOnly: Boolean = false,
+    val habitsOnly: Boolean = false,
     val includeSubprojects: Boolean = true,
     val search: String = "",
     val switching: Boolean = false,
@@ -102,5 +105,5 @@ data class TasksState(
     /** The task deleted last, offered back for a moment; `null` when there is none. */
     val deleted: DeletedTask? = null,
 ) {
-    val filterActive: Boolean get() = projectId != null || flaggedOnly
+    val filterActive: Boolean get() = projectId != null || flaggedOnly || habitsOnly
 }

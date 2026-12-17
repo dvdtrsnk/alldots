@@ -3,6 +3,7 @@ import CoreKit
 import Dependencies
 import DesignSystem
 import Foundation
+import SwiftUI
 
 /// Everything one app scene shares: the screen model factory over one Kotlin SDK, the navigation of its tabs and
 /// the routers that features use. A scene owns exactly one composition. The scene's root navigator stays out of it:
@@ -107,7 +108,11 @@ final class AppComposition: ObservableObject {
 
     /// The router of the habits screen that sits on the stack of `tab`.
     func habitsRouter(in tab: AppTab) -> AppHabitsRouter {
-        AppHabitsRouter(context: navigation, tab: tab)
+        AppHabitsRouter { [weak self] taskId in
+            guard let self else { return AnyView(EmptyView()) }
+            let target = ItemDetailsTarget(kind: .task, id: taskId, tab: tab)
+            return AnyView(AppScene.detailsView(target, composition: self))
+        }
     }
 
     /// The router of a notes screen that sits on the stack of `tab`.

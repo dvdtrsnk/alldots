@@ -52,6 +52,10 @@ final class SharedTasksMappingTests: XCTestCase {
     @MainActor
     func testTasksTakesFilterActiveFromTheKotlinState() {
         XCTAssertTrue(Tasks.state(tasksState(.content, flaggedOnly: true)).filterActive)
+        let habits = Tasks.state(tasksState(.content, habitsOnly: true))
+        XCTAssertTrue(habits.habitsOnly)
+        XCTAssertTrue(habits.filterActive)
+        XCTAssertFalse(Tasks.state(tasksState(.content)).habitsOnly)
         XCTAssertTrue(Tasks.state(tasksState(.content, projectId: "p1")).filterActive)
         XCTAssertFalse(Tasks.state(tasksState(.content)).filterActive)
     }
@@ -109,6 +113,7 @@ final class SharedTasksMappingTests: XCTestCase {
                 projectId: "p-acc",
                 projectTitle: "Účetnictví",
                 repeats: .daily,
+                habit: true,
                 overdue: true,
                 missed: true,
                 skipped: true,
@@ -140,6 +145,7 @@ final class SharedTasksMappingTests: XCTestCase {
                 projectColor: "#34C759",
                 repeat: .none,
                 repeatRule: nil,
+                habit: false,
                 overdue: false,
                 missed: false,
                 skipped: false,
@@ -221,6 +227,7 @@ private extension SharedTasksMappingTests {
             projectColor: nil,
             repeat: .daily,
             repeatRule: nil,
+            habit: true,
             overdue: true,
             missed: true,
             skipped: true,
@@ -241,6 +248,7 @@ private extension SharedTasksMappingTests {
         hideDone: Bool = false,
         projectId: String? = nil,
         flaggedOnly: Bool = false,
+        habitsOnly: Bool = false,
         includeSubprojects: Bool = true,
         search: String = "",
         switching: Bool = false,
@@ -260,6 +268,7 @@ private extension SharedTasksMappingTests {
             hideDone: hideDone,
             projectId: projectId,
             flaggedOnly: flaggedOnly,
+            habitsOnly: habitsOnly,
             includeSubprojects: includeSubprojects,
             search: search,
             switching: switching,

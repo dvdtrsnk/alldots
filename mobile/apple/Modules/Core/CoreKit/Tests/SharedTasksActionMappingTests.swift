@@ -22,6 +22,8 @@ final class SharedTasksActionMappingTests: XCTestCase {
             Tasks.action(.setFlaggedOnly(true)) as? SharedSDK.TasksActionSetFlaggedOnly
         )
         XCTAssertTrue(flagged.flaggedOnly)
+        let habits = try XCTUnwrap(Tasks.action(.setHabitsOnly(true)) as? SharedSDK.TasksActionSetHabitsOnly)
+        XCTAssertTrue(habits.habitsOnly)
         let withSubprojects = try XCTUnwrap(
             Tasks.action(.setIncludeSubprojects(true)) as? SharedSDK.TasksActionSetIncludeSubprojects
         )

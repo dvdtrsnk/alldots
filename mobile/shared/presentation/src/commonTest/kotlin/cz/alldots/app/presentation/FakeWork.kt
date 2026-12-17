@@ -11,6 +11,8 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendance
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.EventInvitee
+import cz.alldots.app.domain.Habit
+import cz.alldots.app.domain.HabitStats
 import cz.alldots.app.domain.Habits
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
@@ -21,6 +23,7 @@ import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -40,6 +43,7 @@ fun aTask(
     project: ProjectRef? = null,
     flagged: Boolean = false,
     version: String = "v1",
+    seriesId: String? = null,
 ) = WorkItem(
     kind = ItemKind.TASK,
     id = id,
@@ -50,6 +54,7 @@ fun aTask(
     effectiveDate = effective,
     project = project,
     flagged = flagged,
+    series = seriesId?.let { SeriesPlace(it, date.orEmpty()) },
 )
 
 /**
@@ -113,12 +118,18 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     /** The series tracked as habits, and every change made to them as `seriesId to tracked`. */
     val trackedSeries = mutableSetOf<String>()
     val habitChanges = mutableListOf<Pair<String, Boolean>>()
+
+    /** The series whose habit was stopped: the list of habits holds them as ended. */
+    val endedHabitSeries = mutableSetOf<String>()
+    var onLoadHabits: suspend () -> RepositoryResult<Habits> = {
+        val listed = (trackedSeries + endedHabitSeries).map { habit(it, ended = it in endedHabitSeries) }
+        RepositoryResult.Content(Habits("", listed))
+    }
     var onSetTracked: suspend (String, Boolean) -> RepositoryResult<Unit> = { _, _ -> RepositoryResult.Content(Unit) }
     var onIsTracked: suspend (String) -> RepositoryResult<Boolean> = { RepositoryResult.Content(it in trackedSeries) }
 
     private val habitsRepository = object : HabitsRepository {
-        override suspend fun load(days: Int): RepositoryResult<Habits> =
-            RepositoryResult.Content(Habits("", emptyList()))
+        override suspend fun load(days: Int): RepositoryResult<Habits> = onLoadHabits()
 
         override suspend fun complete(seriesId: String, day: String): RepositoryResult<Unit> =
             RepositoryResult.Content(Unit)
@@ -244,4 +255,15 @@ internal fun TasksViewModel.typed(title: String) = TasksAction.Add(
     projectId = state.value.projectId,
     flagged = false,
     openDetails = false,
+)
+
+private fun habit(seriesId: String, ended: Boolean) = Habit(
+    seriesId = seriesId,
+    name = null,
+    ended = ended,
+    enabledOn = "",
+    endedOn = null,
+    currentItemId = null,
+    stats = HabitStats(0, 0, 0, null, null, null, emptyList(), null, null),
+    days = emptyList(),
 )
