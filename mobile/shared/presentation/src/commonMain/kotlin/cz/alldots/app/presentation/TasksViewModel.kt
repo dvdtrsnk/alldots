@@ -18,6 +18,7 @@ import cz.alldots.app.domain.then
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,6 +40,7 @@ internal class TasksDependencies(
     val items: ItemRepository,
     val catalog: CatalogRepository,
     val changes: ItemChanges,
+    val undo: UndoCenter,
 )
 
 /**
@@ -73,14 +75,10 @@ class TasksViewModel internal constructor(
     private var pendingCreates = 0
 
     private val written = WrittenTasks()
-    private val undoing = TaskUndo(
-        dependencies.items,
-        loaded = { loaded },
-        stored = { task, against ->
-            written.record(task.id, against, task)
-            if (loaded.any { it.id == task.id }) replace(task)
-        },
-    )
+    private val itemUndo = ItemUndo(dependencies.items)
+
+    /** The [UndoCenter.revision] the delete offered back made; a newer change ends the offer. */
+    private var deletedRevision = 0L
 
     /** Tasks closed a moment ago that stay in the list for [LINGER_MILLIS] while done tasks are hidden. */
     private val lingering = Momentary<String>(viewModelScope, LINGER_MILLIS) { update { shaped(it) } }
@@ -93,6 +91,15 @@ class TasksViewModel internal constructor(
     init {
         load(Load.SCREEN)
         viewModelScope.launch { dependencies.changes.events.collect { load(Load.QUIET, freshCatalog = true) } }
+        viewModelScope.launch { dependencies.undo.replays.drop(1).collect { load(Load.QUIET, freshCatalog = true) } }
+        viewModelScope.launch {
+            dependencies.undo.revision.collect { revision ->
+                if (revision != deletedRevision && state.value.deleted != null) {
+                    deletedOffer.clear()
+                    update { it.copy(deleted = null) }
+                }
+            }
+        }
     }
 
     override fun onAction(action: TasksAction) {
@@ -113,7 +120,6 @@ class TasksViewModel internal constructor(
             is TasksAction.Batch,
             -> Gesture(action.taskWrites(loaded, catalog.projects, state.value.groups, IsoDate.parse(today()))).write()
             is TasksAction.DeleteTask -> trash(action)
-            TasksAction.Undo, TasksAction.Redo -> replay(back = action == TasksAction.Undo)
             is TasksAction.Add -> add(action)
             is TasksAction.OpenDetails -> viewModelScope.launch {
                 // The details show what the person just changed once the writes asked for before are answered.
@@ -238,42 +244,16 @@ class TasksViewModel internal constructor(
                 update { shaped(it.copy(notice = kind)) }
             },
             done = {
-                record(
-                    UndoStep(
-                        UndoKind.DELETE_TASK,
-                        undo = listOf(UndoOp.Restore(task.id)),
-                        redo = listOf(UndoOp.Delete(task.kind, task.id)),
-                    ),
+                deletedRevision = dependencies.undo.record(
+                    UndoKind.DELETE_TASK,
+                    undo = itemUndo.restore(task.id),
+                    redo = itemUndo.delete(task.kind, task.id),
                 )
                 val deleted = DeletedTask(task.id, task.title)
                 update { it.copy(deleted = deleted) }
                 deletedOffer.start(deleted)
             },
         )
-    }
-
-    /** Takes back the newest step, or repeats the newest one taken back; a step is kept where it is until stored. */
-    private fun replay(back: Boolean) {
-        val journal = undoing.journal
-        val step = (if (back) journal.takeUndo() else journal.takeRedo()) ?: return
-        deletedOffer.clear()
-        if (state.value.deleted != null) update { it.copy(deleted = null) }
-        serverWrite(
-            call = { undoing.run(if (back) step.undo else step.redo) },
-            failed = { kind ->
-                if (back) journal.putBackUndo(step) else journal.putBackRedo(step)
-                update { it.copy(notice = kind) }
-            },
-            done = { if (back) journal.undone(step) else journal.redone(step) },
-        )
-    }
-
-    /** Stores [step] as the newest, so the offer to bring back the task deleted last ends: it is no longer the newest. */
-    private fun record(step: UndoStep) {
-        undoing.journal.record(step)
-        deletedOffer.clear()
-        if (state.value.deleted != null) update { it.copy(deleted = null) }
-        emit(TasksEffect.UndoRecorded(step.kind))
     }
 
     /**
@@ -339,12 +319,10 @@ class TasksViewModel internal constructor(
                 is RepositoryResult.Failure -> update { it.copy(notice = result.kind) }
                 is RepositoryResult.Content -> {
                     val created = result.value
-                    record(
-                        UndoStep(
-                            UndoKind.ADD_TASK,
-                            undo = listOf(UndoOp.Delete(created.kind, created.id)),
-                            redo = listOf(UndoOp.Restore(created.id)),
-                        ),
+                    dependencies.undo.record(
+                        UndoKind.ADD_TASK,
+                        undo = itemUndo.delete(created.kind, created.id),
+                        redo = itemUndo.restore(created.id),
                     )
                     load(Load.QUIET)
                     if (action.openDetails) emit(TasksEffect.OpenDetails(created.id))
@@ -360,26 +338,28 @@ class TasksViewModel internal constructor(
 
     /**
      * The [edits] one gesture wrote. Once every one of them is stored, and each can be taken back, they are one step
-     * of the journal; a write that failed or cannot be taken back leaves none.
+     * of the undo center; a write that failed or cannot be taken back leaves none.
      */
     private inner class Gesture(private val edits: List<TaskWrite>) {
         private var open = edits.size
         private var recordable = edits.all { it.inverse != null }
-        private val forward = mutableListOf<UndoOp>()
-        private val backward = ArrayDeque<UndoOp>()
+        private val forward = mutableListOf<UndoWrite>()
+        private val backward = ArrayDeque<UndoWrite>()
 
         fun write() = edits.forEach { write(it, this) }
 
         fun settled(edit: TaskWrite, stored: Boolean) {
             val inverse = edit.inverse
             if (stored && inverse != null) {
-                forward += UndoOp.Change(edit.task.kind, edit.task.id, edit.change)
-                backward.addFirst(UndoOp.Change(edit.task.kind, edit.task.id, inverse))
+                forward += itemUndo.change(edit.task.kind, edit.task.id, edit.change)
+                backward.addFirst(itemUndo.change(edit.task.kind, edit.task.id, inverse))
             } else {
                 recordable = false
             }
             open -= 1
-            if (open == 0 && recordable && forward.isNotEmpty()) record(UndoStep(kind(), backward.toList(), forward))
+            if (open == 0 && recordable && forward.isNotEmpty()) {
+                dependencies.undo.record(kind(), backward.toList().inOrder(), forward.inOrder())
+            }
         }
 
         private fun kind(): UndoKind = edits.mapNotNull { it.undoKind }.distinct().singleOrNull() ?: UndoKind.EDIT_TASK

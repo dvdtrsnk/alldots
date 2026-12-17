@@ -60,7 +60,7 @@ internal fun TasksAction.taskWrite(
         ?.rows?.indentTarget(taskId)
         ?.let { target -> loaded.named(taskId)?.parentWrite(EntityRef(target.id, target.title)) }
     is TasksAction.OutdentTask -> loaded.named(taskId)?.outdentWrite(loaded)
-    is TasksAction.MoveTask, is TasksAction.DeleteTask, TasksAction.Undo, TasksAction.Redo, is TasksAction.Batch,
+    is TasksAction.MoveTask, is TasksAction.DeleteTask, is TasksAction.Batch,
     is TasksAction.SelectTab, TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
     is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry, TasksAction.Refresh,
     is TasksAction.Search, is TasksAction.Add, is TasksAction.OpenDetails, TasksAction.DismissNotice,

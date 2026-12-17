@@ -70,6 +70,7 @@ import cz.alldots.app.presentation.SleepAlarmSync
 import cz.alldots.app.presentation.SyncStatusViewModelFactory
 import cz.alldots.app.presentation.TasksStart
 import cz.alldots.app.presentation.TasksViewModel
+import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.WakeMissions
 import cz.alldots.app.presentation.WorkViewModelFactory
 import kotlinx.coroutines.CoroutineScope
@@ -202,6 +203,9 @@ class HomeSDK(
 
     // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
     private val work = WorkData(auth.api)
+
+    /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
+    val undo: UndoCenter = UndoCenter()
     private val workViewModels = WorkViewModelFactory(
         work.tasks,
         work.details,
@@ -210,6 +214,7 @@ class HomeSDK(
         work.attendance,
         merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
         calendarChanges,
+        undo,
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */

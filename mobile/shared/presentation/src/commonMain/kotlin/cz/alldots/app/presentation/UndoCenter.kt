@@ -1,0 +1,134 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ItemKind
+import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.map
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** What an undoable change was; native code names it in its own words ("Undo Delete Task"). */
+enum class UndoKind { ADD_TASK, DELETE_TASK, EDIT_TASK, COMPLETE_TASK, FLAG_TASK, MOVE_TASK }
+
+/** A write that takes a change back or repeats it. */
+internal typealias UndoWrite = suspend () -> RepositoryResult<Unit>
+
+/**
+ * The changes of the signed-in session that a shake of the phone (or ⌘Z) takes back, newest last, and the ones taken
+ * back that can be repeated. A screen stores a change once the server has it, with the writes that undo and redo it;
+ * the changes outlive the screen that made them, so they only touch repositories. A new change ends the redo of the
+ * ones taken back.
+ */
+class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
+
+    constructor() : this({ CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) })
+
+    private val scope by lazy(scopeOf)
+
+    private class Step(val kind: UndoKind, val undo: UndoWrite, val redo: UndoWrite)
+
+    private val undoable = ArrayDeque<Step>()
+    private val redoable = ArrayDeque<Step>()
+    private val running = Mutex()
+    private val recordedChannel = Channel<UndoKind>(Channel.UNLIMITED)
+    private val failedChannel = Channel<FailureKind>(Channel.UNLIMITED)
+    private val mutableRevision = MutableStateFlow(0L)
+    private val mutableReplays = MutableStateFlow(0L)
+
+    /** The kind of each change stored, for the native undo manager to list; collect it once. */
+    val recorded: Flow<UndoKind> = recordedChannel.receiveAsFlow()
+
+    /** Why a change could not be taken back or repeated; collect it once. */
+    val failed: Flow<FailureKind> = failedChannel.receiveAsFlow()
+
+    /** Counts every change stored, taken back and repeated, so a screen can tell that its change is no longer newest. */
+    internal val revision: StateFlow<Long> = mutableRevision.asStateFlow()
+
+    /** Counts the undo and redo that finished, so a screen can read what they wrote. */
+    internal val replays: StateFlow<Long> = mutableReplays.asStateFlow()
+
+    /** Stores a change and returns the [revision] it made. */
+    internal fun record(kind: UndoKind, undo: UndoWrite, redo: UndoWrite): Long {
+        undoable.addLast(Step(kind, undo, redo))
+        if (undoable.size > UNDO_LIMIT) undoable.removeFirst()
+        redoable.clear()
+        recordedChannel.trySend(kind)
+        return bump()
+    }
+
+    fun undo() = replay(back = true)
+
+    fun redo() = replay(back = false)
+
+    /** Takes the newest change of one stack and runs it, one at a time; a refused one is dropped, a lost link kept. */
+    private fun replay(back: Boolean) {
+        scope.launch {
+            running.withLock {
+                val step = (if (back) undoable.removeLastOrNull() else redoable.removeLastOrNull()) ?: return@withLock
+                bump()
+                val answer = try {
+                    if (back) step.undo() else step.redo()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                }
+                when (answer) {
+                    is RepositoryResult.Content -> (if (back) redoable else undoable).addLast(step)
+                    is RepositoryResult.Failure -> {
+                        if (answer.kind == FailureKind.UNAVAILABLE) (if (back) undoable else redoable).addLast(step)
+                        failedChannel.trySend(answer.kind)
+                    }
+                }
+                bump()
+                mutableReplays.value += 1
+            }
+        }
+    }
+
+    private fun bump(): Long {
+        mutableRevision.value += 1
+        return mutableRevision.value
+    }
+}
+
+/** The writes of the changes of tasks and events: each reads the item as it is now, so a change made since is kept. */
+internal class ItemUndo(private val items: ItemRepository) {
+
+    fun change(kind: ItemKind, id: String, change: ItemChange): UndoWrite = {
+        when (val read = items.load(kind, id)) {
+            is RepositoryResult.Failure -> read
+            is RepositoryResult.Content -> items.update(read.value, change).map { }
+        }
+    }
+
+    fun delete(kind: ItemKind, id: String): UndoWrite = { items.delete(kind, id) }
+
+    fun restore(id: String): UndoWrite = { items.restore(id) }
+}
+
+/** Runs [this] one after the other, up to the first that fails. */
+internal fun List<UndoWrite>.inOrder(): UndoWrite = {
+    var answer: RepositoryResult<Unit> = RepositoryResult.Content(Unit)
+    for (write in this) {
+        answer = write()
+        if (answer is RepositoryResult.Failure) break
+    }
+    answer
+}
+
+/** The changes kept, as many as the system's undo manager keeps by default on a phone. */
+internal const val UNDO_LIMIT = 50

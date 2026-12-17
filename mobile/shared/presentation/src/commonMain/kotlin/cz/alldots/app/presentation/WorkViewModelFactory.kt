@@ -28,8 +28,9 @@ class WorkViewModelFactory(
     attendance: EventAttendanceRepository,
     serverChanges: Flow<Unit>,
     calendarChanges: CalendarChanges = CalendarChanges(),
+    undo: UndoCenter = UndoCenter(),
 ) {
-    private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes)
+    private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes, undo)
     private val detailsDependencies =
         ItemDetailsDependencies(items, catalog, changes, attendance, serverChanges, calendarChanges)
 

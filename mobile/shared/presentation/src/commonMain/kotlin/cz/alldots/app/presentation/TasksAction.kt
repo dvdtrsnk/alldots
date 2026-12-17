@@ -34,12 +34,6 @@ sealed interface TasksAction {
     /** Moves the task, with every task below it, to the trash; it is offered back for a moment. */
     data class DeleteTask(val taskId: String) : TasksAction
 
-    /** Takes back the last change of a task, as a shake of the phone does. */
-    data object Undo : TasksAction
-
-    /** Repeats the change [Undo] took back. */
-    data object Redo : TasksAction
-
     /**
      * The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back. Only the
      * actions that write a task count.
@@ -100,7 +94,4 @@ sealed interface TasksAction {
 
 sealed interface TasksEffect {
     data class OpenDetails(val taskId: String) : TasksEffect
-
-    /** A change that [TasksAction.Undo] can take back was stored. */
-    data class UndoRecorded(val kind: UndoKind) : TasksEffect
 }

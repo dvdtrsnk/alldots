@@ -1,11 +1,11 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -22,15 +22,17 @@ class TasksUndoTest : MainDispatcherTest() {
 
     private fun tasks() = fake.factory().tasksViewModel({ WORK_TODAY }, TasksStart())
 
-    private fun content(vararg items: cz.alldots.app.domain.WorkItem) {
+    private fun content(vararg items: WorkItem) {
         fake.onTasks = { RepositoryResult.Content(items.toList()) }
+        fake.onLoad = { _, id ->
+            items.firstOrNull { it.id == id }?.let { RepositoryResult.Content(it) }
+                ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
+        }
     }
 
-    private fun TasksViewModel.recordedKinds(scope: CoroutineScope): MutableList<UndoKind> {
+    private fun recordedKinds(scope: CoroutineScope): MutableList<UndoKind> {
         val kinds = mutableListOf<UndoKind>()
-        scope.launch {
-            effects.collect { if (it is TasksEffect.UndoRecorded) kinds += it.kind }
-        }
+        scope.launch { fake.undo.recorded.collect { kinds += it } }
         return kinds
     }
 
@@ -39,14 +41,14 @@ class TasksUndoTest : MainDispatcherTest() {
     @Test fun `a change is taken back by undo and repeated by redo`() = runTest(dispatcher) {
         content(aTask("a"))
         val vm = tasks()
-        val kinds = vm.recordedKinds(backgroundScope)
+        val kinds = recordedKinds(backgroundScope)
         runCurrent()
 
         vm.onAction(TasksAction.FlagTask("a", flagged = true))
         runCurrent()
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
-        vm.onAction(TasksAction.Redo)
+        fake.undo.redo()
         runCurrent()
 
         assertEquals(listOf(UndoKind.FLAG_TASK), kinds)
@@ -66,8 +68,8 @@ class TasksUndoTest : MainDispatcherTest() {
         val vm = tasks()
         runCurrent()
 
-        vm.onAction(TasksAction.Undo)
-        vm.onAction(TasksAction.Redo)
+        fake.undo.undo()
+        fake.undo.redo()
         runCurrent()
 
         assertTrue(fake.updates.isEmpty())
@@ -75,17 +77,31 @@ class TasksUndoTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the change of a closed screen is still taken back`() = runTest(dispatcher) {
+        content(aTask("a"))
+        val vm = tasks()
+        runCurrent()
+        vm.onAction(TasksAction.FlagTask("a", flagged = true))
+        runCurrent()
+        vm.close()
+
+        fake.undo.undo()
+        runCurrent()
+
+        assertEquals(ItemChange.Flagged(false), fake.updates.last().second)
+    }
+
     @Test fun `the fields of one gesture are one step taken back in reverse order`() = runTest(dispatcher) {
         content(aTask("a"))
         val vm = tasks()
-        val kinds = vm.recordedKinds(backgroundScope)
+        val kinds = recordedKinds(backgroundScope)
         runCurrent()
 
         vm.onAction(
             TasksAction.Batch(listOf(TasksAction.Rename("a", "New"), TasksAction.FlagTask("a", flagged = true))),
         )
         runCurrent()
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
 
         assertEquals(listOf(UndoKind.EDIT_TASK), kinds)
@@ -110,14 +126,14 @@ class TasksUndoTest : MainDispatcherTest() {
             }
         }
         val vm = tasks()
-        val kinds = vm.recordedKinds(backgroundScope)
+        val kinds = recordedKinds(backgroundScope)
         runCurrent()
 
         vm.onAction(
             TasksAction.Batch(listOf(TasksAction.Rename("a", "New"), TasksAction.FlagTask("a", flagged = true))),
         )
         runCurrent()
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
 
         assertTrue(kinds.isEmpty())
@@ -128,14 +144,14 @@ class TasksUndoTest : MainDispatcherTest() {
     @Test fun `a delete is taken back by restoring and repeated by deleting again`() = runTest(dispatcher) {
         content(aTask("a"), aTask("b"))
         val vm = tasks()
-        val kinds = vm.recordedKinds(backgroundScope)
+        val kinds = recordedKinds(backgroundScope)
         runCurrent()
 
         vm.onAction(TasksAction.DeleteTask("a"))
         runCurrent()
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
-        vm.onAction(TasksAction.Redo)
+        fake.undo.redo()
         runCurrent()
 
         assertEquals(listOf(UndoKind.DELETE_TASK), kinds)
@@ -148,14 +164,14 @@ class TasksUndoTest : MainDispatcherTest() {
         content(aTask("a"))
         fake.onCreate = { RepositoryResult.Content(aTask("new")) }
         val vm = tasks()
-        val kinds = vm.recordedKinds(backgroundScope)
+        val kinds = recordedKinds(backgroundScope)
         runCurrent()
 
         vm.onAction(vm.typed("Buy milk"))
         runCurrent()
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
-        vm.onAction(TasksAction.Redo)
+        fake.undo.redo()
         runCurrent()
 
         assertEquals(listOf(UndoKind.ADD_TASK), kinds)
@@ -176,9 +192,6 @@ class TasksUndoTest : MainDispatcherTest() {
         runCurrent()
 
         assertNull(vm.state.value.deleted)
-        vm.onAction(TasksAction.Undo)
-        runCurrent()
-        assertTrue(fake.restored.isEmpty())
         vm.close()
     }
 
@@ -188,34 +201,36 @@ class TasksUndoTest : MainDispatcherTest() {
         runCurrent()
         vm.onAction(TasksAction.FlagTask("a", flagged = true))
         runCurrent()
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
         vm.onAction(TasksAction.Rename("a", "New"))
         runCurrent()
         val written = fake.updates.size
 
-        vm.onAction(TasksAction.Redo)
+        fake.undo.redo()
         runCurrent()
 
         assertEquals(written, fake.updates.size)
         vm.close()
     }
 
-    @Test fun `a refused undo is a notice and keeps the step for another try`() = runTest(dispatcher) {
+    @Test fun `an undo lost to the network is reported and kept for another try`() = runTest(dispatcher) {
         content(aTask("a"))
+        val failures = mutableListOf<FailureKind>()
+        backgroundScope.launch { fake.undo.failed.collect { failures += it } }
         val vm = tasks()
         runCurrent()
         vm.onAction(TasksAction.FlagTask("a", flagged = true))
         runCurrent()
         fake.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
 
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
         fake.onUpdate = { item, _ -> RepositoryResult.Content(item) }
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
 
+        assertEquals(listOf(FailureKind.UNAVAILABLE), failures)
         assertEquals(
             listOf(
                 "a" to ItemChange.Flagged(true),
@@ -227,30 +242,30 @@ class TasksUndoTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a task that is not in the list is read from the server before its change is taken back`() =
-        runTest(dispatcher) {
-            val task = aTask("a")
-            content(task)
-            val vm = tasks()
-            runCurrent()
-            vm.onAction(TasksAction.Rename("a", "New"))
-            runCurrent()
-            content()
-            fake.onLoad = { _, _ -> RepositoryResult.Content(task.copy(version = "v9")) }
-            vm.onAction(TasksAction.Refresh)
-            runCurrent()
+    @Test fun `an undo the server refuses is reported and dropped`() = runTest(dispatcher) {
+        content(aTask("a"))
+        val failures = mutableListOf<FailureKind>()
+        backgroundScope.launch { fake.undo.failed.collect { failures += it } }
+        val vm = tasks()
+        runCurrent()
+        vm.onAction(TasksAction.FlagTask("a", flagged = true))
+        runCurrent()
+        fake.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.REJECTED) }
 
-            vm.onAction(TasksAction.Undo)
-            runCurrent()
+        fake.undo.undo()
+        runCurrent()
+        fake.undo.undo()
+        runCurrent()
 
-            assertEquals(listOf("v1", "v9"), fake.updates.map { it.first.version })
-            vm.close()
-        }
+        assertEquals(listOf(FailureKind.REJECTED), failures)
+        assertEquals(2, fake.updates.size)
+        vm.close()
+    }
 
     @Test fun `moves completions and the project are recorded with their own kind`() = runTest(dispatcher) {
         content(aTask("a"), aTask("b"))
         val vm = tasks()
-        val kinds = vm.recordedKinds(backgroundScope)
+        val kinds = recordedKinds(backgroundScope)
         runCurrent()
 
         vm.onAction(TasksAction.ToggleDone("a"))
@@ -267,7 +282,7 @@ class TasksUndoTest : MainDispatcherTest() {
     @Test fun `a repeating task or a skip cannot be taken back`() = runTest(dispatcher) {
         content(aTask("a").copy(repeat = TaskRepeat.DAILY), aTask("b"))
         val vm = tasks()
-        val kinds = vm.recordedKinds(backgroundScope)
+        val kinds = recordedKinds(backgroundScope)
         runCurrent()
 
         vm.onAction(TasksAction.ToggleDone("a"))
@@ -275,7 +290,6 @@ class TasksUndoTest : MainDispatcherTest() {
         runCurrent()
 
         assertTrue(kinds.isEmpty())
-        assertEquals(ItemKind.TASK, fake.updates.first().first.kind)
         vm.close()
     }
 
@@ -286,7 +300,7 @@ class TasksUndoTest : MainDispatcherTest() {
 
         vm.onAction(TasksAction.Reschedule("a", "2026-10-20", null, null))
         runCurrent()
-        vm.onAction(TasksAction.Undo)
+        fake.undo.undo()
         runCurrent()
 
         assertEquals(
