@@ -43,6 +43,12 @@ extension SharedUndoModel {
         case .moveTask: .moveTask
         case .editItem: .editItem
         case .deleteItem: .deleteItem
+        case .addItem: .addItem
+        case .moveItem: .moveItem
+        case .markMail: .markMail
+        case .flagMail: .flagMail
+        case .archiveMail: .archiveMail
+        case .trashMail: .trashMail
         }
     }
 }

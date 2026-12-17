@@ -84,6 +84,12 @@ extension UndoKind {
         case .moveTask: String(localized: "undo.moveTask")
         case .editItem: String(localized: "undo.editItem")
         case .deleteItem: String(localized: "undo.deleteItem")
+        case .addItem: String(localized: "undo.addItem")
+        case .moveItem: String(localized: "undo.moveItem")
+        case .markMail: String(localized: "undo.markMail")
+        case .flagMail: String(localized: "undo.flagMail")
+        case .archiveMail: String(localized: "undo.archiveMail")
+        case .trashMail: String(localized: "undo.trashMail")
         }
     }
 }
