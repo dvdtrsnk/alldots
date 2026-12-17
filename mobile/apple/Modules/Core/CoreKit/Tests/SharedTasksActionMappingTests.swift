@@ -58,7 +58,15 @@ final class SharedTasksActionMappingTests: XCTestCase {
         XCTAssertTrue(flag.flagged)
         let delete = try XCTUnwrap(Tasks.action(.delete(taskId: "t1")) as? SharedSDK.TasksActionDeleteTask)
         XCTAssertEqual(delete.taskId, "t1")
-        XCTAssertTrue(Tasks.action(.undoDelete) is SharedSDK.TasksActionUndoDelete)
+        XCTAssertTrue(Tasks.action(.undo) is SharedSDK.TasksActionUndo)
+        XCTAssertTrue(Tasks.action(.redo) is SharedSDK.TasksActionRedo)
+        let batch = try XCTUnwrap(
+            Tasks.action(.batch([.rename(taskId: "t1", title: "Nový"), .flag(taskId: "t1", flagged: true)]))
+                as? SharedSDK.TasksActionBatch
+        )
+        XCTAssertEqual(batch.actions.count, 2)
+        XCTAssertTrue(batch.actions[0] is SharedSDK.TasksActionRename)
+        XCTAssertTrue(batch.actions[1] is SharedSDK.TasksActionFlagTask)
         let indent = try XCTUnwrap(Tasks.action(.indent(taskId: "t2")) as? SharedSDK.TasksActionIndentTask)
         XCTAssertEqual(indent.taskId, "t2")
         let outdent = try XCTUnwrap(Tasks.action(.outdent(taskId: "t3")) as? SharedSDK.TasksActionOutdentTask)
@@ -154,5 +162,13 @@ final class SharedTasksActionMappingTests: XCTestCase {
             Tasks.effect(SharedSDK.TasksEffectOpenDetails(taskId: "t1")),
             .openDetails(taskId: "t1")
         )
+        let kinds: [(SharedSDK.UndoKind, UndoKind)] = [
+            (.addTask, .addTask), (.deleteTask, .deleteTask), (.editTask, .editTask),
+            (.completeTask, .completeTask), (.flagTask, .flagTask), (.moveTask, .moveTask)
+        ]
+        for (shared, expected) in kinds {
+            XCTAssertEqual(Tasks.effect(SharedSDK.TasksEffectUndoRecorded(kind: shared)), .undoRecorded(expected))
+        }
+        XCTAssertEqual(kinds.count, UndoKind.allCases.count)
     }
 }

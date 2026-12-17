@@ -280,10 +280,14 @@ public enum TasksAction: Equatable, Sendable {
     case rename(taskId: String, title: String)
     case setNotes(taskId: String, notes: String)
     case flag(taskId: String, flagged: Bool)
-    /// Moves the task, with every task below it, to the trash; it is offered back for a moment (`undoDelete`).
+    /// Moves the task, with every task below it, to the trash; it is offered back for a moment.
     case delete(taskId: String)
-    /// Brings back the task deleted last while it is offered.
-    case undoDelete
+    /// Takes back the last change of a task, as a shake of the phone does.
+    case undo
+    /// Repeats the change `undo` took back.
+    case redo
+    /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back.
+    indirect case batch([TasksAction])
     /// Makes the task a subtask of the task shown above it on its level.
     case indent(taskId: String)
     /// Moves a subtask one level up.
@@ -317,9 +321,22 @@ public enum TasksAction: Equatable, Sendable {
     case dismissNotice
 }
 
+/// What an undoable change of a task was, which the screen names in its own words.
+public enum UndoKind: Equatable, Sendable, CaseIterable {
+
+    case addTask
+    case deleteTask
+    case editTask
+    case completeTask
+    case flagTask
+    case moveTask
+}
+
 public enum TasksEffect: Equatable, Sendable {
 
     case openDetails(taskId: String)
+    /// A change that `undo` can take back was stored.
+    case undoRecorded(UndoKind)
 }
 
 public typealias TasksScreenModel = ScreenModel<TasksState, TasksAction, TasksEffect>

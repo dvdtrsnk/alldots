@@ -18,6 +18,8 @@ struct TasksScreen: View {
     @State var isKeyboardVisible = false
     @State var keyboardLift: CGFloat = 0
     @FocusState var searchFocused: Bool
+    @Environment(\.undoManager)
+    private var undoManager
     @Environment(\.accessibilityReduceMotion)
     var reduceMotion
     @State var session: EditSession?
@@ -68,6 +70,7 @@ struct TasksScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(TasksIdentifiers.screen)
             .task { await viewModel.observe() }
+            .onChange(of: undoManager, initial: true) { _, manager in viewModel.undoManager = manager }
             .onDisappear {
                 commit()
                 creations.settle()
@@ -289,7 +292,7 @@ extension TasksScreen {
     /// The task deleted last, offered back for a moment.
     @ViewBuilder var undoBar: some View {
         if let deleted = viewModel.state.deleted {
-            TasksUndoBar(title: deleted.title) { viewModel.send(.undoDelete) }
+            TasksUndoBar(title: deleted.title) { viewModel.undo() }
         }
     }
 

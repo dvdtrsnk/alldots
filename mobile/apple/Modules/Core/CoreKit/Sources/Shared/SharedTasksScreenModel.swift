@@ -75,6 +75,18 @@ extension SharedTasksScreenModel {
     static func effect(_ effect: any SharedSDK.TasksEffect) -> TasksEffect {
         switch onEnum(of: effect) {
         case .openDetails(let openDetails): .openDetails(taskId: openDetails.taskId)
+        case .undoRecorded(let recorded): .undoRecorded(undoKind(recorded.kind))
+        }
+    }
+
+    static func undoKind(_ kind: SharedSDK.UndoKind) -> UndoKind {
+        switch kind {
+        case .addTask: .addTask
+        case .deleteTask: .deleteTask
+        case .editTask: .editTask
+        case .completeTask: .completeTask
+        case .flagTask: .flagTask
+        case .moveTask: .moveTask
         }
     }
 
@@ -150,7 +162,9 @@ extension TasksAction {
         case .setNotes(let id, let notes): SharedSDK.TasksActionSetNotes(taskId: id, notes: notes)
         case .flag(let id, let flagged): SharedSDK.TasksActionFlagTask(taskId: id, flagged: flagged)
         case .delete(let id): SharedSDK.TasksActionDeleteTask(taskId: id)
-        case .undoDelete: SharedSDK.TasksActionUndoDelete.shared
+        case .undo: SharedSDK.TasksActionUndo.shared
+        case .redo: SharedSDK.TasksActionRedo.shared
+        case .batch(let actions): SharedSDK.TasksActionBatch(actions: actions.map(\.shared))
         case .indent(let id): SharedSDK.TasksActionIndentTask(taskId: id)
         case .outdent(let id): SharedSDK.TasksActionOutdentTask(taskId: id)
         case .reschedule(let id, let date, let timeFrom, let timeTo):
