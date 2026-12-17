@@ -44,7 +44,6 @@ struct NoteBlockEditor: View {
             .textInputFormattingControlVisibility(.hidden, for: .all)
             .fixedSize(horizontal: false, vertical: true)
             .focused($isFocused)
-            .withoutOwnTextUndo()
             .overlay(alignment: .topLeading) { placeholderText }
             .onChange(of: text) { old, new in if new != lastRead { read(old: old, new: new) } }
             .onChange(of: selection) { keepAfterSentinel() }

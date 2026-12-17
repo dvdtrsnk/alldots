@@ -41,6 +41,10 @@ struct UndoBridge: ViewModifier {
                     // The keyboard's owner and the screen's responder swap right after the notification.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { followShake() }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { _ in
+                    // After the text view registered the typing itself.
+                    DispatchQueue.main.async { followShake(clearing: true) }
+                }
             #endif
             .task {
                 for await _ in model.failures() { refused = true }
@@ -82,10 +86,15 @@ final class UndoRegistrar {
     }
 
     /// Moves what is registered into `manager`; the redo entries are dropped, as the manager only takes them while it
-    /// undoes.
-    func follow(_ manager: UndoManager) {
-        guard let old = holder, old !== manager else { return }
-        old.removeAllActions(withTarget: self)
+    /// undoes. `clearing` also removes what the manager holds that the registrar did not put there, such as the typing
+    /// a text view registers itself, which would be undone against the text the shared layer lays out.
+    func follow(_ manager: UndoManager, clearing: Bool = false) {
+        if let old = holder, old !== manager {
+            old.removeAllActions(withTarget: self)
+        } else if holder === manager, !clearing {
+            return
+        }
+        if clearing { manager.removeAllActions() }
         redoable = []
         holder = manager
         for kind in undoable { add(kind, back: true, to: manager) }
@@ -93,9 +102,6 @@ final class UndoRegistrar {
 
     // MARK: - Private
     private func add(_ kind: UndoKind, back: Bool, to manager: UndoManager) {
-        let paused = !manager.isUndoRegistrationEnabled
-        if paused { manager.enableUndoRegistration() }
-        defer { if paused { manager.disableUndoRegistration() } }
         manager.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated {
                 target.taken(kind, back: back)
@@ -147,9 +153,9 @@ private extension UndoBridge {
     #endif
 
     /// Moves the registered changes to the manager the next shake reaches.
-    func followShake() {
+    func followShake(clearing: Bool = false) {
         #if os(iOS)
-            if let manager = UIResponder.shakeUndoManager { registrar.follow(manager) }
+            if let manager = UIResponder.shakeUndoManager { registrar.follow(manager, clearing: clearing) }
         #endif
     }
 }
