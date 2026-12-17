@@ -11,6 +11,8 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendance
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.EventInvitee
+import cz.alldots.app.domain.Habits
+import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -108,6 +110,31 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     /** The server's reports that the calendar or the invitations changed. */
     val serverChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
+    /** The series tracked as habits, and every change made to them as `seriesId to tracked`. */
+    val trackedSeries = mutableSetOf<String>()
+    val habitChanges = mutableListOf<Pair<String, Boolean>>()
+    var onSetTracked: suspend (String, Boolean) -> RepositoryResult<Unit> = { _, _ -> RepositoryResult.Content(Unit) }
+    var onIsTracked: suspend (String) -> RepositoryResult<Boolean> = { RepositoryResult.Content(it in trackedSeries) }
+
+    private val habitsRepository = object : HabitsRepository {
+        override suspend fun load(days: Int): RepositoryResult<Habits> =
+            RepositoryResult.Content(Habits("", emptyList()))
+
+        override suspend fun complete(seriesId: String, day: String): RepositoryResult<Unit> =
+            RepositoryResult.Content(Unit)
+
+        override suspend fun setTracked(seriesId: String, tracked: Boolean): RepositoryResult<Unit> {
+            habitChanges += seriesId to tracked
+            val result = onSetTracked(seriesId, tracked)
+            if (result is RepositoryResult.Content) {
+                if (tracked) trackedSeries += seriesId else trackedSeries -= seriesId
+            }
+            return result
+        }
+
+        override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> = onIsTracked(seriesId)
+    }
+
     private val attendanceRepository = object : EventAttendanceRepository {
         override suspend fun attendance(eventId: String): RepositoryResult<EventAttendance> {
             attendanceReads += eventId
@@ -193,7 +220,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         itemRepository,
         catalogRepository,
         changes,
-        attendanceRepository,
+        DetailRepositories(attendanceRepository, habitsRepository),
         serverChanges,
         calendarChanges,
     )

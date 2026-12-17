@@ -47,6 +47,22 @@ internal class EventAttendanceFlow(
     /** The answer sent that no read has returned yet. */
     val sentReply: AttendanceReply? get() = sent?.toReply()
 
+    /** Takes the sheet's action for the attendance; any other action is not its concern. */
+    fun handle(action: ItemDetailsAction) {
+        when (action) {
+            is ItemDetailsAction.AnswerAttendance -> answer(action.reply, action.onlyOccurrence)
+            is ItemDetailsAction.Invite -> change(
+                add = action.invitees.map { it.toEventInvitee() },
+                remove = emptyList(),
+                onlyOccurrence = action.onlyOccurrence,
+                mailboxId = action.mailboxId,
+            )
+            is ItemDetailsAction.RemoveAttendee ->
+                change(emptyList(), listOf(action.address), action.onlyOccurrence, mailboxId = null)
+            else -> Unit
+        }
+    }
+
     fun load() {
         job?.cancel()
         val settled = pending.filter { it.accepted }

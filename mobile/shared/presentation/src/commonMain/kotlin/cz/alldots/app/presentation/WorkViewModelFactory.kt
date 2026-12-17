@@ -3,7 +3,6 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
-import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.TaskRepository
@@ -25,13 +24,13 @@ class WorkViewModelFactory(
     items: ItemRepository,
     catalog: CatalogRepository,
     private val changes: ItemChanges,
-    attendance: EventAttendanceRepository,
+    details: DetailRepositories,
     serverChanges: Flow<Unit>,
     calendarChanges: CalendarChanges = CalendarChanges(),
 ) {
     private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes)
     private val detailsDependencies =
-        ItemDetailsDependencies(items, catalog, changes, attendance, serverChanges, calendarChanges)
+        ItemDetailsDependencies(items, catalog, changes, details, serverChanges, calendarChanges)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =

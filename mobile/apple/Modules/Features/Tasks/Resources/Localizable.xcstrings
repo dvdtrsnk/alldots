@@ -577,6 +577,38 @@
         }
       }
     },
+    "details.habit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zvyk"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habit"
+          }
+        }
+      }
+    },
+    "details.habit.hint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Počítá série ve dnech opakování; úkol bez opakování se začne opakovat každý den."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Counts streaks on the days it repeats; a task that does not repeat starts repeating every day."
+          }
+        }
+      }
+    },
     "details.history" : {
       "localizations" : {
         "cs" : {

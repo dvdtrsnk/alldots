@@ -15,6 +15,7 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.Choices
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -41,10 +42,16 @@ internal class ItemDetailsDependencies(
     val items: ItemRepository,
     val catalog: CatalogRepository,
     val changes: ItemChanges,
-    val attendance: EventAttendanceRepository,
+    details: DetailRepositories,
     val serverChanges: Flow<Unit>,
     val calendar: CalendarChanges,
-)
+) {
+    val attendance: EventAttendanceRepository = details.attendance
+    val habits: HabitsRepository = details.habits
+}
+
+/** The repositories only the Podrobnosti sheet reads: the attendance of an event and the habit of a task. */
+class DetailRepositories(val attendance: EventAttendanceRepository, val habits: HabitsRepository)
 
 /**
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
@@ -93,6 +100,19 @@ class ItemDetailsViewModel internal constructor(
         null
     }
 
+    private val habit: ItemHabitFlow? = if (kind == ItemKind.TASK) {
+        ItemHabitFlow(
+            dependencies.habits,
+            viewModelScope,
+            seriesId = { item?.series?.seriesId },
+            changed = { publish() },
+            failed = { failure -> update { it.copy(notice = failure) } },
+            announce = { dependencies.changes.announce() },
+        )
+    } else {
+        null
+    }
+
     init {
         load(silent = false)
         reloadOnChanges(merge(dependencies.serverChanges, dependencies.changes.elsewhere)) {
@@ -110,16 +130,11 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DeleteFollowing -> delete { dependencies.items.deleteFollowing(it) }
             is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
             ItemDetailsAction.CancelScope -> answerScope(null)
-            is ItemDetailsAction.AnswerAttendance -> meeting?.answer(action.reply, action.onlyOccurrence)
-            is ItemDetailsAction.Invite -> meeting?.change(
-                add = action.invitees.map { it.toEventInvitee() },
-                remove = emptyList(),
-                onlyOccurrence = action.onlyOccurrence,
-                mailboxId = action.mailboxId,
-            )
-            is ItemDetailsAction.RemoveAttendee ->
-                meeting?.change(emptyList(), listOf(action.address), action.onlyOccurrence, mailboxId = null)
+            is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
+                meeting?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
+            is ItemDetailsAction.SetHabit ->
+                habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
             is ItemDetailsAction.SetDescription,
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
@@ -186,6 +201,7 @@ class ItemDetailsViewModel internal constructor(
                     item = result.value
                     publish()
                     meeting?.load()
+                    habit?.refresh()
                 }
             }
         }
@@ -204,6 +220,7 @@ class ItemDetailsViewModel internal constructor(
                     item = result.value
                     publish()
                     meeting?.load()
+                    habit?.refresh()
                 }
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
                     emit(ItemDetailsEffect.Deleted)
@@ -256,6 +273,7 @@ class ItemDetailsViewModel internal constructor(
                     when (result) {
                         is RepositoryResult.Content -> accept(result.value)
                         is RepositoryResult.Failure -> {
+                            habit?.repeatFailed()
                             update { it.copy(notice = result.kind) }
                             load(silent = true)
                         }
@@ -289,6 +307,7 @@ class ItemDetailsViewModel internal constructor(
         }
         publish()
         dependencies.changes.announce()
+        habit?.repeatWritten()
     }
 
     private fun delete(operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
@@ -359,6 +378,8 @@ class ItemDetailsViewModel internal constructor(
                 personChoices = picked?.people.orEmpty(),
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
+                habit = habit?.tracked ?: false,
+                habitSaving = habit?.saving ?: false,
             )
         }
     }
@@ -479,6 +500,7 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         failure = null,
         kind = kind,
         repeating = kind == ItemKind.EVENT && series != null,
+        canTrackHabit = kind == ItemKind.TASK,
         title = title,
         done = status == TaskStatus.DONE,
         skipped = status == TaskStatus.WONT_DO,

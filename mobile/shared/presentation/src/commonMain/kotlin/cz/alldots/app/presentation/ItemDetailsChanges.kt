@@ -36,7 +36,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
         is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, ItemDetailsAction.Delete,
         ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
-        is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
+        is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
         -> null
     }
 
@@ -67,7 +67,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetSeriesEnd, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
         ItemDetailsAction.SkipOccurrence, ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing,
         is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
-        is ItemDetailsAction.OpenPerson,
+        is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
         -> null
     }
 
@@ -93,6 +93,7 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.RemoveFile, is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
             ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance,
             is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
+            is ItemDetailsAction.SetHabit,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }

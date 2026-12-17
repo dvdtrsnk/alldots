@@ -50,6 +50,9 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertEqual([state.date, state.timeFrom, state.timeTo], ["2026-10-16", "14:00", "15:30"])
         XCTAssertEqual(state.lengthMinutes, 90)
         XCTAssertEqual(state.repeats, .weekdays)
+        XCTAssertTrue(state.canTrackHabit)
+        XCTAssertTrue(state.habit)
+        XCTAssertFalse(state.habitSaving)
         XCTAssertEqual(state.project, CoreKit.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93"))
         XCTAssertEqual(state.people, [CoreKit.EntityRef(id: "u1", title: "Karel")])
         XCTAssertEqual(state.files, [CoreKit.EntityRef(id: "f1", title: "Faktura.pdf")])
@@ -187,6 +190,7 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertTrue(Details.action(.toggleDone) is SharedSDK.ItemDetailsActionToggleDone)
         XCTAssertTrue(Details.action(.skip) is SharedSDK.ItemDetailsActionSkip)
         XCTAssertTrue(Details.action(.skipOccurrence) is SharedSDK.ItemDetailsActionSkipOccurrence)
+        XCTAssertEqual((Details.action(.setHabit(true)) as? SharedSDK.ItemDetailsActionSetHabit)?.on, true)
         XCTAssertTrue(Details.action(.delete) is SharedSDK.ItemDetailsActionDelete)
     }
 
@@ -393,7 +397,10 @@ private extension SharedDetailsMappingTests {
             attendance: attendance,
             repeating: repeating,
             askingScope: askingScope,
-            sentAnswer: sentAnswer
+            sentAnswer: sentAnswer,
+            canTrackHabit: true,
+            habit: true,
+            habitSaving: false
         )
     }
 }

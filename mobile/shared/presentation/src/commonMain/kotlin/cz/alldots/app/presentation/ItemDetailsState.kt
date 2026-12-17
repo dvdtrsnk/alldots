@@ -81,4 +81,10 @@ data class ItemDetailsState(
     val repeating: Boolean = false,
     val askingScope: Boolean = false,
     val sentAnswer: AttendanceReply? = null,
+    /** A task can be tracked as a habit; an event cannot. */
+    val canTrackHabit: Boolean = false,
+    /** The repeating task is tracked as a habit, which counts its streaks over the days it is scheduled on. */
+    val habit: Boolean = false,
+    /** The habit switch is being saved. */
+    val habitSaving: Boolean = false,
 )

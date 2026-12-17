@@ -22,6 +22,7 @@ import cz.alldots.app.data.FileMailThreadListCache
 import cz.alldots.app.data.HttpAuthRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
+import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
 import cz.alldots.app.data.HttpOverviewRepository
 import cz.alldots.app.data.HttpPushRepository
@@ -53,6 +54,7 @@ import cz.alldots.app.presentation.DebugAlarmViewModel
 import cz.alldots.app.presentation.DebugAlarmViewModelFactory
 import cz.alldots.app.presentation.DebugAlarms
 import cz.alldots.app.presentation.DebugAlarmsFactory
+import cz.alldots.app.presentation.DetailRepositories
 import cz.alldots.app.presentation.DetailViewModel
 import cz.alldots.app.presentation.HomeViewModel
 import cz.alldots.app.presentation.HomeViewModelFactory
@@ -207,7 +209,7 @@ class HomeSDK(
         work.details,
         work.catalog,
         auth.api.changes,
-        work.attendance,
+        DetailRepositories(work.attendance, HttpHabitsRepository(auth.api)),
         merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
         calendarChanges,
     )

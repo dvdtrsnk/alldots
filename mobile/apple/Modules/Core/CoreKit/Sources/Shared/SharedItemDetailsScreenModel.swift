@@ -69,6 +69,9 @@ extension SharedItemDetailsScreenModel {
             repeatRule: state.repeatRule.map(RepeatRule.init),
             seriesEnd: state.seriesEnd,
             canSkipOccurrence: state.canSkipOccurrence,
+            canTrackHabit: state.canTrackHabit,
+            habit: state.habit,
+            habitSaving: state.habitSaving,
             project: state.project.map(ProjectRef.init),
             people: state.people.map(EntityRef.init),
             files: state.files.map(EntityRef.init),
@@ -142,6 +145,7 @@ extension ItemDetailsAction {
         case .setRepeat(let repeats): SharedSDK.ItemDetailsActionSetRepeat(repeat: repeats.shared)
         case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
         case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
+        case .setHabit(let on): SharedSDK.ItemDetailsActionSetHabit(on: on)
         case .setSeriesEnd(let date): SharedSDK.ItemDetailsActionSetSeriesEnd(date: date)
         case .applyScope(let scope): SharedSDK.ItemDetailsActionApplyScope(scope: scope.shared)
         case .cancelScope: SharedSDK.ItemDetailsActionCancelScope.shared

@@ -706,6 +706,8 @@
         "details.repeat",
         "details.repeat.hint",
         "details.repeat.neverHint",
+        "details.habit",
+        "details.habit.hint",
         "details.start",
         "details.time",
         "details.timeEnd",
