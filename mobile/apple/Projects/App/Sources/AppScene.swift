@@ -3,6 +3,7 @@ import CalendarFeature
 import CollectionsFeature
 import CoreKit
 import DesignSystem
+import HabitsFeature
 import JournalFeature
 import MailFeature
 import NavigatorUI
@@ -191,6 +192,11 @@ private extension AppScene {
             InboxDestination(tab: tab, composition: composition)
         case .recordings, .transcript:
             Self.recordingsDestinationView(destination, composition: composition)
+        case .habits(let tab):
+            HabitsScreenFactory.habits(
+                makeModel: { composition.models.makeHabits() },
+                router: composition.habitsRouter(in: tab)
+            )
         case .collectionItem(let itemId, let databaseKey, let tab):
             CollectionsScreenFactory.item(
                 itemId: itemId,
@@ -231,7 +237,7 @@ private extension AppScene {
             )
         case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
              .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
-             .sempProjectAgent, .sempStatus, .recordings, .transcript:
+             .sempProjectAgent, .sempStatus, .recordings, .transcript, .habits:
             EmptyView()
         }
     }
@@ -271,7 +277,7 @@ private extension AppScene {
             )
         case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
              .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus, .recordings,
-             .transcript, .calendarAgenda:
+             .transcript, .calendarAgenda, .habits:
             AnyView(EmptyView())
         }
     }

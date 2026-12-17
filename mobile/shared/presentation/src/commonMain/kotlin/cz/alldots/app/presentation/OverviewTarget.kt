@@ -9,6 +9,7 @@ sealed interface OverviewTarget {
     data object Mail : OverviewTarget
     data object Recordings : OverviewTarget
     data object Tasks : OverviewTarget
+    data object Habits : OverviewTarget
     data object Finance : OverviewTarget
     data object Profile : OverviewTarget
     data object AllProjects : OverviewTarget

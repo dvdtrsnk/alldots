@@ -48,6 +48,10 @@ public struct OverviewContent: Equatable, Sendable {
     public var inboxPending: Int
     public var mailUnread: Int
     public var problemCount: Int
+    /// How many habits are tracked, running or ended; the Habits row is shown from one on.
+    public var habitCount: Int
+    public var habitsScheduledToday: Int
+    public var habitsDoneToday: Int
     public var projects: [OverviewProject]
     public var collections: [OverviewCollection]
     public var transcriptsEnabled: Bool
@@ -60,6 +64,9 @@ public struct OverviewContent: Equatable, Sendable {
         inboxPending: Int = 0,
         mailUnread: Int = 0,
         problemCount: Int = 0,
+        habitCount: Int = 0,
+        habitsScheduledToday: Int = 0,
+        habitsDoneToday: Int = 0,
         projects: [OverviewProject] = [],
         collections: [OverviewCollection] = [],
         transcriptsEnabled: Bool = false,
@@ -71,6 +78,9 @@ public struct OverviewContent: Equatable, Sendable {
         self.inboxPending = inboxPending
         self.mailUnread = mailUnread
         self.problemCount = problemCount
+        self.habitCount = habitCount
+        self.habitsScheduledToday = habitsScheduledToday
+        self.habitsDoneToday = habitsDoneToday
         self.projects = projects
         self.collections = collections
         self.transcriptsEnabled = transcriptsEnabled
@@ -92,6 +102,7 @@ public enum OverviewTarget: Equatable, Sendable {
     case mail
     case recordings
     case tasks
+    case habits
     case finance
     case profile
     case allProjects

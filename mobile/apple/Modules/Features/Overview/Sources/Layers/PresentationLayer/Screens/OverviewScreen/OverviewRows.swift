@@ -59,7 +59,25 @@ enum OverviewRows {
                 target: .tasks,
                 identifier: OverviewIdentifiers.rowPrefix + "tasks"
             )
-        ] + finance(content)
+        ] + habits(content) + finance(content)
+    }
+
+    /// The Habits row, shown once the person tracks a habit, running or ended. It tells how today stands.
+    private static func habits(_ content: OverviewContent) -> [OverviewRow] {
+        guard content.habitCount > 0 else { return [] }
+        return [
+            OverviewRow(
+                id: "habits",
+                symbol: "flame",
+                tile: .tile("#FF5E3A"),
+                title: Text("overview.row.habits", bundle: .module),
+                trailing: content.habitsScheduledToday > 0
+                    ? .progress(done: content.habitsDoneToday, of: content.habitsScheduledToday)
+                    : .none,
+                target: .habits,
+                identifier: OverviewIdentifiers.rowPrefix + "habits"
+            )
+        ]
     }
 
     /// The Finance row, which belongs to the Finance app module.

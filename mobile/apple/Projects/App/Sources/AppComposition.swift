@@ -105,6 +105,11 @@ final class AppComposition: ObservableObject {
         AppRecordingsRouter(context: navigation, tab: tab)
     }
 
+    /// The router of the habits screen that sits on the stack of `tab`.
+    func habitsRouter(in tab: AppTab) -> AppHabitsRouter {
+        AppHabitsRouter(context: navigation, tab: tab)
+    }
+
     /// The router of a notes screen that sits on the stack of `tab`.
     func notesRouter(in tab: AppTab) -> AppNotesRouter {
         AppNotesRouter(context: navigation, tab: tab)

@@ -5,6 +5,10 @@ data class OverviewSummary(
     val inboxPending: Int,
     val mailUnread: Int,
     val problemCount: Int,
+    /** How many habits the person tracks, running or ended; the overview shows its Habits row from one on. */
+    val habitCount: Int = 0,
+    val habitsScheduledToday: Int = 0,
+    val habitsDoneToday: Int = 0,
 )
 
 /** A project of the overview; [status] is the stored key (`inProgress`, `longTerm`, `done`, `archived`). */

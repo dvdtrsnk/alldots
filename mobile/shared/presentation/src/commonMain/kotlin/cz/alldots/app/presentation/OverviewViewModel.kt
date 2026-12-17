@@ -111,6 +111,9 @@ private fun Overview.toState(
     inboxPending = summary.inboxPending,
     mailUnread = summary.mailUnread,
     problemCount = summary.problemCount,
+    habitCount = summary.habitCount,
+    habitsScheduledToday = summary.habitsScheduledToday,
+    habitsDoneToday = summary.habitsDoneToday,
     projects = projects.map { OverviewProjectItem(it.id, it.name, it.color, it.status) },
     collections = collections.map {
         OverviewCollectionItem(it.databaseId, it.ownerModuleId, it.name, it.icon, it.color)

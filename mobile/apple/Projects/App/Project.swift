@@ -101,6 +101,7 @@ let project = Project(
                 .project(target: "MailFeature", path: "../../Modules/Features/Mail"),
                 .project(target: "OverviewFeature", path: "../../Modules/Features/Overview"),
                 .project(target: "SempFeature", path: "../../Modules/Features/Semp"),
+                .project(target: "HabitsFeature", path: "../../Modules/Features/Habits"),
                 .project(target: "RecordingsFeature", path: "../../Modules/Features/Recordings"),
                 .project(target: "SleepFeature", path: "../../Modules/Features/Sleep"),
                 .project(target: "InboxFeature", path: "../../Modules/Features/Inbox"),

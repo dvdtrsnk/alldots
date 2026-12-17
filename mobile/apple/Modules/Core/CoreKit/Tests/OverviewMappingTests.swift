@@ -65,6 +65,9 @@ final class OverviewMappingTests: XCTestCase {
                     inboxPending: 9,
                     mailUnread: 5,
                     problemCount: 2,
+                    habitCount: 3,
+                    habitsScheduledToday: 2,
+                    habitsDoneToday: 1,
                     projects: [
                         OverviewProject(id: "p", name: "Alldots", color: nil, status: "inProgress")
                     ],
@@ -273,6 +276,9 @@ private extension OverviewMappingTests {
             inboxPending: 9,
             mailUnread: 5,
             problemCount: 2,
+            habitCount: 3,
+            habitsScheduledToday: 2,
+            habitsDoneToday: 1,
             projects: projects,
             collections: collections,
             transcriptsEnabled: transcriptsEnabled,
