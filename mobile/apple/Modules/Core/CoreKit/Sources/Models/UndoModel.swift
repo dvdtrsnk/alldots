@@ -17,6 +17,7 @@ public enum UndoKind: Equatable, Sendable, CaseIterable {
     case flagMail
     case archiveMail
     case trashMail
+    case editNote
 }
 
 /// The changes of a scene that can be taken back and repeated, whichever screen made them.

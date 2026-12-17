@@ -30,6 +30,29 @@ final class UndoRegistrarTests: XCTestCase {
     }
 
     @MainActor
+    func testAChangeFollowsTheManagerThatReceivesTheShake() {
+        let model = ScriptedUndoModel()
+        let registrar = UndoRegistrar(model: model)
+        let window = UndoManager()
+        let field = UndoManager()
+        for manager in [window, field] { manager.groupsByEvent = false }
+
+        window.beginUndoGrouping()
+        registrar.register(.editNote, back: true, in: window)
+        window.endUndoGrouping()
+        field.beginUndoGrouping()
+        registrar.follow(field)
+        field.endUndoGrouping()
+
+        XCTAssertFalse(window.canUndo)
+        XCTAssertTrue(field.canUndo)
+        field.undo()
+        XCTAssertEqual(model.undoCalls, 1)
+        XCTAssertTrue(field.canRedo)
+        XCTAssertFalse(window.canRedo)
+    }
+
+    @MainActor
     func testEveryKindOfChangeHasATranslatedName() {
         for kind in UndoKind.allCases {
             XCTAssertFalse(kind.actionName.isEmpty)

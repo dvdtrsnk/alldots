@@ -1,3 +1,4 @@
+import Combine
 import CoreKit
 import DesignSystem
 import SwiftUI
@@ -30,8 +31,17 @@ struct UndoBridge: ViewModifier {
             .task(id: undoManager.map(ObjectIdentifier.init)) {
                 guard let undoManager else { return }
                 undoManager.levelsOfUndo = UndoRegistrar.levels
-                for await kind in model.recordings() { registrar.register(kind, back: true, in: undoManager) }
+                for await kind in model.recordings() {
+                    registrar.register(kind, back: true, in: undoManager)
+                    followShake()
+                }
             }
+            #if os(iOS)
+                .onReceive(UndoBridge.editingChanges) { _ in
+                    // The keyboard's owner and the screen's responder swap right after the notification.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { followShake() }
+                }
+            #endif
             .task {
                 for await _ in model.failures() { refused = true }
             }
@@ -45,6 +55,9 @@ struct UndoBridge: ViewModifier {
 
 /// Registers a stored change as the newest the undo manager can take back; undone, the handler registers the change
 /// for a redo, and redone, for an undo again.
+///
+/// A shake goes to the undo manager of the first responder, which is a text input's own while it has the keyboard, so
+/// the registrar keeps what it registered and moves it into the manager that receives the shake (`follow`).
 @MainActor
 final class UndoRegistrar {
 
@@ -52,6 +65,9 @@ final class UndoRegistrar {
     /// How many changes the manager keeps, as many as the center does.
     static let levels = 50
     private let model: any UndoModel
+    private weak var holder: UndoManager?
+    private var undoable: [UndoKind] = []
+    private var redoable: [UndoKind] = []
 
     // MARK: - Init
     init(model: any UndoModel) {
@@ -60,13 +76,81 @@ final class UndoRegistrar {
 
     // MARK: - Methods
     func register(_ kind: UndoKind, back: Bool, in manager: UndoManager) {
+        holder = manager
+        if back { undoable.append(kind) } else { redoable.append(kind) }
+        add(kind, back: back, to: manager)
+    }
+
+    /// Moves what is registered into `manager`; the redo entries are dropped, as the manager only takes them while it
+    /// undoes.
+    func follow(_ manager: UndoManager) {
+        guard let old = holder, old !== manager else { return }
+        old.removeAllActions(withTarget: self)
+        redoable = []
+        holder = manager
+        for kind in undoable { add(kind, back: true, to: manager) }
+    }
+
+    // MARK: - Private
+    private func add(_ kind: UndoKind, back: Bool, to manager: UndoManager) {
+        let paused = !manager.isUndoRegistrationEnabled
+        if paused { manager.enableUndoRegistration() }
+        defer { if paused { manager.disableUndoRegistration() } }
         manager.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated {
+                target.taken(kind, back: back)
                 if back { target.model.undo() } else { target.model.redo() }
-                target.register(kind, back: !back, in: manager)
+                target.register(kind, back: !back, in: target.holder ?? manager)
             }
         }
         manager.setActionName(kind.actionName)
+    }
+
+    private func taken(_ kind: UndoKind, back: Bool) {
+        if back, let index = undoable.lastIndex(of: kind) {
+            undoable.remove(at: index)
+        } else if !back, let index = redoable.lastIndex(of: kind) {
+            redoable.remove(at: index)
+        }
+    }
+}
+
+#if os(iOS)
+    extension UIResponder {
+
+        private static weak var captured: UIResponder?
+
+        @objc
+        private func captureAsFirstResponder() { UIResponder.captured = self }
+
+        /// The undo manager of the responder that receives a shake.
+        static var shakeUndoManager: UndoManager? {
+            captured = nil
+            UIApplication.shared.sendAction(#selector(captureAsFirstResponder), to: nil, from: nil, for: nil)
+            return captured?.undoManager
+        }
+    }
+#endif
+
+// MARK: - Shake
+private extension UndoBridge {
+
+    #if os(iOS)
+    /// A text input that starts or ends editing changes who receives the shake.
+    static var editingChanges: AnyPublisher<Notification, Never> {
+        let names = [
+            UITextField.textDidBeginEditingNotification, UITextField.textDidEndEditingNotification,
+            UITextView.textDidBeginEditingNotification, UITextView.textDidEndEditingNotification
+        ]
+        return Publishers.MergeMany(names.map { NotificationCenter.default.publisher(for: $0) }).eraseToAnyPublisher()
+    }
+    #endif
+
+    /// Moves the registered changes to the manager the next shake reaches.
+    func followShake() {
+        #if os(iOS)
+            if let manager = UIResponder.shakeUndoManager { registrar.follow(manager) }
+        #endif
     }
 }
 
@@ -90,6 +174,7 @@ extension UndoKind {
         case .flagMail: String(localized: "undo.flagMail")
         case .archiveMail: String(localized: "undo.archiveMail")
         case .trashMail: String(localized: "undo.trashMail")
+        case .editNote: String(localized: "undo.editNote")
         }
     }
 }

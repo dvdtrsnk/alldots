@@ -2193,6 +2193,22 @@
         }
       }
     },
+    "undo.editNote" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úprava poznámky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Note"
+          }
+        }
+      }
+    },
     "undo.failed.done" : {
       "localizations" : {
         "cs" : {

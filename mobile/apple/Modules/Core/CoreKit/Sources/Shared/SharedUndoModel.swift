@@ -49,6 +49,7 @@ extension SharedUndoModel {
         case .flagMail: .flagMail
         case .archiveMail: .archiveMail
         case .trashMail: .trashMail
+        case .editNote: .editNote
         }
     }
 }
