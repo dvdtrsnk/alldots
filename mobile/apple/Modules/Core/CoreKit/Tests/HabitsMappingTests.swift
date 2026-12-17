@@ -41,7 +41,8 @@ final class HabitsMappingTests: XCTestCase {
             (.done, .done), (.skipped, .skipped), (.missed, .missed), (.pending, .pending)
         ]
         for (shared, expected) in marks {
-            let row = HabitRow(habit(todayMark: shared, days: [SharedSDK.HabitDayItem(date: "2026-10-16", mark: shared)]))
+            let day = SharedSDK.HabitDayItem(date: "2026-10-16", mark: shared)
+            let row = HabitRow(habit(todayMark: shared, days: [day]))
             XCTAssertEqual(row.todayMark, expected)
             XCTAssertEqual(row.days, [HabitDayRow(date: "2026-10-16", mark: expected)])
         }
@@ -64,6 +65,8 @@ final class HabitsMappingTests: XCTestCase {
     @MainActor
     func testHabitsMapsEveryActionAndEffect() {
         XCTAssertTrue(SharedHabitsScreenModel.action(.retry) is SharedSDK.HabitsActionRetry)
+        let tracked = SharedItemDetailsScreenModel.action(.setHabit(true)) as? SharedSDK.ItemDetailsActionSetHabit
+        XCTAssertEqual(tracked?.on, true)
         XCTAssertTrue(SharedHabitsScreenModel.action(.refresh) is SharedSDK.HabitsActionRefresh)
         XCTAssertTrue(SharedHabitsScreenModel.action(.dismissFailure) is SharedSDK.HabitsActionDismissFailure)
         let complete = SharedHabitsScreenModel.action(.complete(seriesId: "s1")) as? SharedSDK.HabitsActionComplete

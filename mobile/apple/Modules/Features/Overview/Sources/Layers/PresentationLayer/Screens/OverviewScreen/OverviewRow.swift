@@ -15,7 +15,7 @@ struct OverviewRow: Identifiable {
         /// A count on a red pill: something that waits for the person.
         case badge(Int)
         /// How many of the items of today are done, as `2/3`.
-        case progress(done: Int, of: Int)
+        case progress(done: Int, total: Int)
     }
 
     // MARK: - Properties
@@ -84,7 +84,14 @@ private struct OverviewRowLabel: View {
         case .count(let count):
             Text(count, format: .number)
         case .progress(let done, let total):
-            Text(String(format: String(localized: "overview.row.habits.progress", bundle: .module), locale: .current, done, total))
+            Text(
+                String(
+                    format: String(localized: "overview.row.habits.progress", bundle: .module),
+                    locale: .current,
+                    done,
+                    total
+                )
+            )
                 .monospacedDigit()
         case .badge(let count):
             Text(count, format: .number)

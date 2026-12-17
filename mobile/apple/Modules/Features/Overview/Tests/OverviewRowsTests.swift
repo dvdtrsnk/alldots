@@ -44,7 +44,7 @@ final class OverviewRowsTests: XCTestCase {
             OverviewContent(habitCount: 2, habitsScheduledToday: 3, habitsDoneToday: 1, habitsEnabled: true)
         )
         XCTAssertEqual(running.map(\.target), [.inbox, .mail, .tasks, .habits])
-        XCTAssertEqual(running.last?.trailing, .progress(done: 1, of: 3))
+        XCTAssertEqual(running.last?.trailing, .progress(done: 1, total: 3))
 
         let idle = OverviewRows.main(OverviewContent(habitCount: 1, habitsEnabled: true))
         XCTAssertEqual(idle.last?.target, .habits)

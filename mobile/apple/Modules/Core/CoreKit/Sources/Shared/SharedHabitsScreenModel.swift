@@ -110,6 +110,7 @@ extension HabitRow {
     }
 }
 
+// MARK: - Marks
 extension HabitMark {
 
     init(_ mark: SharedSDK.HabitMark) {

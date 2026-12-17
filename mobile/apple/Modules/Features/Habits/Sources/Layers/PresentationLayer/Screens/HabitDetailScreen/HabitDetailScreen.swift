@@ -16,7 +16,8 @@ struct HabitDetailScreen: View {
 
     // MARK: - State
     @State private var confirmsStop = false
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismiss)
+    private var dismiss
 
     // MARK: - Body
     var body: some View {
@@ -123,7 +124,8 @@ private extension HabitDetailScreen {
                         .fill(mark.fill)
                         .overlay {
                             if let outline = mark.outline {
-                                RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(outline, lineWidth: 1.5)
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .strokeBorder(outline, lineWidth: 1.5)
                             }
                         }
                         .frame(width: 12, height: 12)

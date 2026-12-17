@@ -73,7 +73,7 @@ enum OverviewRows {
                 tile: .tile("#FF5E3A"),
                 title: Text("overview.row.habits", bundle: .module),
                 trailing: content.habitsScheduledToday > 0
-                    ? .progress(done: content.habitsDoneToday, of: content.habitsScheduledToday)
+                    ? .progress(done: content.habitsDoneToday, total: content.habitsScheduledToday)
                     : .none,
                 target: .habits,
                 identifier: OverviewIdentifiers.rowPrefix + "habits"

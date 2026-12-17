@@ -145,7 +145,7 @@ extension ItemDetailsAction {
         case .setRepeat(let repeats): SharedSDK.ItemDetailsActionSetRepeat(repeat: repeats.shared)
         case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
         case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
-        case .setHabit(let on): SharedSDK.ItemDetailsActionSetHabit(on: on)
+        case .setHabit(let tracked): SharedSDK.ItemDetailsActionSetHabit(on: tracked)
         case .setSeriesEnd(let date): SharedSDK.ItemDetailsActionSetSeriesEnd(date: date)
         case .applyScope(let scope): SharedSDK.ItemDetailsActionApplyScope(scope: scope.shared)
         case .cancelScope: SharedSDK.ItemDetailsActionCancelScope.shared
