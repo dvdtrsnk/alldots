@@ -26,6 +26,7 @@ struct HabitCard: View {
                     marks: HabitCalendar.marks(of: habit.days)
                 ),
                 cellSize: 14,
+                fillsWidth: true,
                 summary: heatmapSummary
             )
             .accessibilityIdentifier(HabitsIdentifiers.heatmapPrefix + habit.id)

@@ -9,7 +9,11 @@ struct HabitHeatmap: View {
     // MARK: - Dependencies
     let columns: [[HabitCalendar.Cell]]
     let cellSize: CGFloat
+    /// When set, the weeks share the width they are given and the squares grow with it, up to `maxCellSize`.
+    var fillsWidth = false
     let summary: String
+
+    private static let maxCellSize: CGFloat = 28
 
     // MARK: - Body
     var body: some View {
@@ -22,6 +26,7 @@ struct HabitHeatmap: View {
                 }
             }
         }
+        .frame(maxWidth: fillsWidth ? Self.maxCellSize * CGFloat(columns.count) : nil, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(summary)
     }
@@ -36,13 +41,21 @@ private extension HabitHeatmap {
     func square(_ cell: HabitCalendar.Cell) -> some View {
         let shape = RoundedRectangle(cornerRadius: cellSize / 4, style: .continuous)
         if cell.isFuture {
-            shape.fill(Color.clear).frame(width: cellSize, height: cellSize)
+            sized(shape.fill(Color.clear))
         } else if let mark = cell.mark {
-            shape.fill(mark.fill)
-                .overlay { if let outline = mark.outline { shape.strokeBorder(outline, lineWidth: 1.5) } }
-                .frame(width: cellSize, height: cellSize)
+            sized(shape.fill(mark.fill)
+                .overlay { if let outline = mark.outline { shape.strokeBorder(outline, lineWidth: 1.5) } })
         } else {
-            shape.fill(Color.secondary.opacity(0.1)).frame(width: cellSize, height: cellSize)
+            sized(shape.fill(Color.secondary.opacity(0.1)))
+        }
+    }
+
+    @ViewBuilder
+    func sized(_ square: some View) -> some View {
+        if fillsWidth {
+            square.aspectRatio(1, contentMode: .fit)
+        } else {
+            square.frame(width: cellSize, height: cellSize)
         }
     }
 }
