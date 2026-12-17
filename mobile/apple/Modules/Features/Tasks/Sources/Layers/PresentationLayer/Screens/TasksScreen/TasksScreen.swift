@@ -12,8 +12,14 @@ struct TasksScreen: View {
     @StateObject var viewModel: TasksViewModel
 
     // MARK: - State
-    @State private var query = ""
-    @State private var searchPresented = false
+    @State var query = ""
+    @State var isSearching = false
+    @State var isClosingSearch = false
+    @State var isKeyboardVisible = false
+    @State private var keyboardLift: CGFloat = 0
+    @FocusState var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion)
+    var reduceMotion
     @State var session: EditSession?
     /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
     @State private var pendingTab: TasksTab?
@@ -94,7 +100,7 @@ extension TasksScreen {
                         Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
                     }
                     if showsNothingMatches { nothingMatches }
-                    if !searching { addRows }
+                    if !searching && !isSearching { addRows }
                 }
                 .listStyle(.plain)
             )
@@ -105,23 +111,31 @@ extension TasksScreen {
                 creations.settle()
                 viewModel.send(.refresh)
             }
-            .searchable(
-                text: $query,
-                isPresented: $searchPresented,
-                placement: .titleDrawer,
-                prompt: Text("tasks.search", bundle: .module)
-            )
-            .textInput(.plain)
-            .onChange(of: query) { _, text in viewModel.send(.search(text)) }
-            .onChange(of: searchPresented) { _, presented in
-                if !presented { query = "" }
+            .overlay {
+                Color.black
+                    .opacity(isDimmed ? Theme.Opacity.selectedFill : 0)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(isDimmed)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isDimmed)
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .onCollectionKeyboardLift { lift, duration in
+                withAnimation(reduceMotion ? nil : .timingCurve(0.17, 0.84, 0.44, 1, duration: duration)) {
+                    keyboardLift = lift
+                }
+            }
+            .collectionSearchNavigationHidden(isSearching)
+            .onCollectionKeyboardVisibilityChange { visible in
+                isKeyboardVisible = visible
+                if !visible && isClosingSearch { finishClosingSearch() }
+            }
+            .onChange(of: query) { _, text in viewModel.send(.search(text)) }
             .onChange(of: viewModel.state.tab) { _, _ in pendingTab = nil }
             .onChange(of: viewModel.state.groups) { _, groups in creations.observe(groups) }
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
             .toolbar { toolbar }
-            .safeAreaInset(edge: .bottom) { undoBar }
+            .safeAreaInset(edge: .bottom) { bottomBar }
             .animation(.default, value: viewModel.state.deleted)
             .onChange(of: cardMoves) { _, _ in scrollToCard(proxy) }
         }
@@ -181,15 +195,6 @@ extension TasksScreen {
         )
     }
 
-    var allDone: some View {
-        Label {
-            Text("tasks.allDone", bundle: .module)
-        } icon: {
-            Image(systemName: "checkmark.seal").foregroundStyle(Theme.Colors.accent)
-        }
-        .foregroundStyle(Theme.Colors.secondaryText)
-    }
-
     func groupHeader(_ kind: TaskSectionKind) -> some View {
         Text(kind.title)
             .font(.title3.bold())
@@ -239,16 +244,18 @@ extension TasksScreen {
     }
 
     @ToolbarContentBuilder var toolbar: some ToolbarContent {
-        if session == nil {
-            PlainToolbarItem(placement: .primaryAction) {
-                TasksFilterMenu(state: viewModel.state, send: viewModel.send)
+        if !isSearching {
+            if session == nil {
+                PlainToolbarItem(placement: .primaryAction) {
+                    TasksFilterMenu(state: viewModel.state, send: viewModel.send)
+                }
             }
-        }
-        PlainToolbarItem(placement: .primaryAction) { moreMenu }
-        if session == nil {
-            PlainToolbarItem(placement: .primaryAction) { searchButton }
-        } else {
-            ToolbarItem(placement: .confirmationAction) { doneButton }
+            PlainToolbarItem(placement: .primaryAction) { moreMenu }
+            if session == nil {
+                PlainToolbarItem(placement: .primaryAction) { searchButton }
+            } else {
+                ToolbarItem(placement: .confirmationAction) { doneButton }
+            }
         }
     }
 
@@ -266,7 +273,7 @@ extension TasksScreen {
     }
 
     var searchButton: some View {
-        Button { searchPresented = true } label: { Image(systemName: "magnifyingglass") }
+        Button(action: openSearch) label: { Image(systemName: "magnifyingglass") }
             .accessibilityLabel(Text("tasks.search", bundle: .module))
             .accessibilityIdentifier(TasksIdentifiers.search)
     }
@@ -276,6 +283,28 @@ extension TasksScreen {
             .buttonStyle(.glassProminent)
             .accessibilityLabel(Text("tasks.editor.done", bundle: .module))
             .accessibilityIdentifier(TasksIdentifiers.doneButton)
+    }
+
+    /// The search field above the keyboard while searching, otherwise the task deleted last, offered back for a moment.
+    @ViewBuilder var bottomBar: some View {
+        if isSearching {
+            FloatingSearchBar(
+                query: $query,
+                focus: $searchFocused,
+                isClosing: isClosingSearch,
+                placeholder: String(localized: "tasks.search", bundle: .module),
+                clearLabel: Text("tasks.search.clear", bundle: .module),
+                closeLabel: Text("tasks.search.close", bundle: .module),
+                fieldIdentifier: TasksIdentifiers.searchField,
+                closeIdentifier: TasksIdentifiers.closeSearch,
+                submit: { viewModel.send(.search(query)) },
+                close: closeSearch
+            )
+            .padding(.bottom, keyboardLift)
+            .transition(.opacity)
+        } else {
+            undoBar
+        }
     }
 
     /// The task deleted last, offered back for a moment.
@@ -326,6 +355,9 @@ extension TasksScreen {
     }
 
     var searching: Bool { !viewModel.state.search.isEmpty }
+
+    /// The list is dimmed under the open search field until something is typed.
+    var isDimmed: Bool { isSearching && query.isEmpty && !isClosingSearch }
 
     var pinnedIds: Set<String> { searching ? [] : Set(creations.pinned) }
 
