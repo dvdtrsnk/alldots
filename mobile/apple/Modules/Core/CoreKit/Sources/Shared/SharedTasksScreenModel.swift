@@ -150,7 +150,7 @@ extension TasksAction {
         case .setNotes(let id, let notes): SharedSDK.TasksActionSetNotes(taskId: id, notes: notes)
         case .flag(let id, let flagged): SharedSDK.TasksActionFlagTask(taskId: id, flagged: flagged)
         case .delete(let id): SharedSDK.TasksActionDeleteTask(taskId: id)
-        case .undoDelete: SharedSDK.TasksActionUndoDelete.shared
+        case .batch(let actions): SharedSDK.TasksActionBatch(actions: actions.map(\.shared))
         case .indent(let id): SharedSDK.TasksActionIndentTask(taskId: id)
         case .outdent(let id): SharedSDK.TasksActionOutdentTask(taskId: id)
         case .reschedule(let id, let date, let timeFrom, let timeTo):

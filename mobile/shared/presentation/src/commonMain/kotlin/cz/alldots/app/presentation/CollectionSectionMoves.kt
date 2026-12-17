@@ -99,6 +99,7 @@ internal class CollectionSectionMoves(
     private val show: (CollectionLoaded) -> Unit,
     private val tree: CollectionTreeFlow,
     private val writing: WritingItems,
+    private val undo: CollectionUndo? = null,
 ) {
     fun move(action: CollectionAction.MoveToSection) {
         val current = loaded() ?: return
@@ -157,7 +158,15 @@ internal class CollectionSectionMoves(
         val saved = answer { writes.update(database, item.id, item.version, mapOf(property.key to value)) }
         currentCoroutineContext().ensureActive()
         when (saved) {
-            is Answer.Done -> replace(item.id) { saved.value }
+            is Answer.Done -> {
+                undo?.edited(
+                    database,
+                    item.id,
+                    mapOf(property.key to item.values[property.key]),
+                    mapOf(property.key to value),
+                )
+                replace(item.id) { saved.value }
+            }
             is Answer.Rejected -> {
                 putBack(item, moved)
                 host.update { it.copy(writeFailure = Failed(saved.kind)) }

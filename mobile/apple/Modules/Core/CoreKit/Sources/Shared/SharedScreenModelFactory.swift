@@ -21,6 +21,7 @@ public final class SharedScreenModelFactory {
 
     // MARK: - Dependencies
     let sdk: SharedSDK.HomeSDK
+    private let undo: SharedUndoModel
 
     // MARK: - Init
     /// `deviceServices` are the process's, which every scene's factory is given by the owner of the process's
@@ -68,6 +69,7 @@ public final class SharedScreenModelFactory {
             serverEnvironments: environments,
             previewServerUrl: previewServerUrl
         )
+        undo = SharedUndoModel(sdk.undo)
     }
 }
 
@@ -84,6 +86,10 @@ extension SharedScreenModelFactory: ScreenModelFactory {
 
     public func makeSyncStatus() -> any SyncStatusScreenModel {
         SharedSyncStatusScreenModel(sdk.sync.statusViewModel())
+    }
+
+    public func makeUndo() -> any UndoModel {
+        undo
     }
 
     public func makeSession() -> any SessionScreenModel {

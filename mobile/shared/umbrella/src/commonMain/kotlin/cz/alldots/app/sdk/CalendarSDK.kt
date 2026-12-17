@@ -9,6 +9,7 @@ import cz.alldots.app.data.HttpMailboxRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSleepRepository
 import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.presentation.CalendarAgendaViewModel
@@ -18,6 +19,7 @@ import cz.alldots.app.presentation.CalendarViewModel
 import cz.alldots.app.presentation.CalendarViewModelFactory
 import cz.alldots.app.presentation.InvitationsViewModel
 import cz.alldots.app.presentation.NewCalendarItemViewModel
+import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.deviceMinutes
 
 /**
@@ -27,7 +29,13 @@ import cz.alldots.app.presentation.deviceMinutes
  * creates a new ViewModel that the caller owns. [changes] are shared with the Podrobnosti sheet of the same window,
  * whose changes the calendar shows at once.
  */
-class CalendarSDK internal constructor(api: AuthenticatedApi, sync: SyncChanges, changes: CalendarChanges) {
+class CalendarSDK internal constructor(
+    api: AuthenticatedApi,
+    sync: SyncChanges,
+    changes: CalendarChanges,
+    items: ItemRepository,
+    undo: UndoCenter,
+) {
     private val viewModels = CalendarViewModelFactory(
         HttpCalendarRepository(api, changes),
         HttpCalendarCatalogRepository(api, changes),
@@ -38,6 +46,8 @@ class CalendarSDK internal constructor(api: AuthenticatedApi, sync: SyncChanges,
         sync,
         HttpSleepRepository(api),
         deviceMinutes(),
+        items,
+        undo,
     )
     private val agenda = CalendarAgendaViewModelFactory(
         HttpCalendarAgendaRepository(api),

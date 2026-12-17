@@ -40,7 +40,8 @@ final class TasksViewModelTests: XCTestCase {
                 title: "Koupit", notes: "", date: nil, timeFrom: nil, projectId: nil, flagged: false,
                 openDetails: false
             ),
-            .openDetails(taskId: "t1"), .dismissNotice
+            .openDetails(taskId: "t1"), .dismissNotice,
+            .batch([.rename(taskId: "t1", title: "Nový"), .flag(taskId: "t1", flagged: true)])
         ]
         actions.forEach(viewModel.send)
         XCTAssertEqual(model.actions, actions)

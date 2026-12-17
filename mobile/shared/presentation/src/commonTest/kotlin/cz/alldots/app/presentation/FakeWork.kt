@@ -148,7 +148,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         }
     }
 
-    private val itemRepository = object : ItemRepository {
+    val itemRepository = object : ItemRepository {
         override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = onLoad(kind, id)
 
         override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
@@ -188,6 +188,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         override suspend fun people(): RepositoryResult<List<EntityRef>> = peopleAnswer
     }
 
+    /** The undo center the ViewModels of [factory] store their changes in. */
+    val undo = UndoCenter()
+
     fun factory() = WorkViewModelFactory(
         taskRepository,
         itemRepository,
@@ -196,6 +199,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         attendanceRepository,
         serverChanges,
         calendarChanges,
+        undo,
     )
 }
 

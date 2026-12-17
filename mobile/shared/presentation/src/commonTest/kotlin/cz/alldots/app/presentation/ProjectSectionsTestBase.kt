@@ -26,7 +26,8 @@ internal const val UNSORTED = "UNSORTED:"
 @OptIn(ExperimentalCoroutinesApi::class)
 abstract class ProjectSectionsTestBase : MainDispatcherTest() {
     protected val fake = FakeCollections()
-    protected val factory = CollectionViewModelFactory(fake, fake)
+    protected val work = FakeWork()
+    protected val factory = CollectionViewModelFactory(fake, fake, items = work.itemRepository, undo = work.undo)
 
     /** The projects the "Parent project" subtree names: a parent, its child, its grandchild (done) and a loner. */
     protected val parentProject = treeProject("p1", "Parent project", tags = listOf("a"))

@@ -4,7 +4,10 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.note.NotePageRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -18,10 +21,26 @@ class NoteEditorViewModelFactory(
     private val pages: NotePageRepository,
     private val journal: JournalRepository,
     private val pageChanges: Flow<String> = emptyFlow(),
-    private val itemChanges: Flow<Unit> = emptyFlow(),
+    itemChanges: Flow<Unit> = emptyFlow(),
     private val switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
+    undo: UndoCenter? = null,
 ) {
+    private val noteUndo = undo?.let { NoteUndo(pages, it) }
+
+    /** The page is read again after an undo or redo too, which writes it without the editor's own store. */
+    private val itemChanges: Flow<Unit> =
+        undo?.let { merge(itemChanges, it.replays.drop(1).map {}) } ?: itemChanges
+
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel =
-        NoteEditorViewModel(source, pages, journal, NoteEditorSettings(), pageChanges, itemChanges, switchedOff)
+        NoteEditorViewModel(
+            source,
+            pages,
+            journal,
+            NoteEditorSettings(),
+            pageChanges,
+            itemChanges,
+            switchedOff,
+            noteUndo,
+        )
 }

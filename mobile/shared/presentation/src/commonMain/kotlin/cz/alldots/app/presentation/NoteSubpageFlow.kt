@@ -17,6 +17,7 @@ internal class NoteSubpageFlow(
     private val store: NotePageStore,
     private val pages: NotePageRepository,
     private val newId: () -> String,
+    private val undo: NoteUndo? = null,
 ) {
     private var job: Job? = null
 
@@ -79,7 +80,10 @@ internal class NoteSubpageFlow(
         working {
             when (val renamed = answer { pages.rename(itemId, title) }) {
                 is Answer.Rejected -> fail(renamed)
-                is Answer.Done -> host.update { it.copy(title = title) }
+                is Answer.Done -> {
+                    undo?.renamed(itemId, host.state.title, title)
+                    host.update { it.copy(title = title) }
+                }
             }
         }
     }

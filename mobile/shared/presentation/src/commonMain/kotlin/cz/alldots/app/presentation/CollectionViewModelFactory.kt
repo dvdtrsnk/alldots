@@ -4,6 +4,7 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FindRelationTargets
+import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.OpenCollection
 import kotlinx.coroutines.flow.Flow
@@ -22,10 +23,22 @@ class CollectionViewModelFactory(
     private val writes: CollectionWrites,
     private val changes: Flow<Unit> = emptyFlow(),
     private val switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
+    items: ItemRepository? = null,
+    undo: UndoCenter? = null,
 ) {
+    private val collectionUndo = if (items != null && undo != null) CollectionUndo(reads, writes, items, undo) else null
+
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun collectionViewModel(target: CollectionTarget): CollectionViewModel =
-        CollectionViewModel(target.toConfig(), OpenCollection(reads), reads, writes, changes, switchedOff)
+        CollectionViewModel(
+            target.toConfig(),
+            OpenCollection(reads),
+            reads,
+            writes,
+            changes,
+            switchedOff,
+            collectionUndo,
+        )
 
     /** One new ViewModel per call; the caller owns it. [databaseKeyHint] is the key of the item's database. */
     fun itemViewModel(itemId: String, databaseKeyHint: String?): ItemViewModel =
@@ -38,5 +51,6 @@ class CollectionViewModelFactory(
             writes,
             changes,
             switchedOff,
+            collectionUndo,
         )
 }

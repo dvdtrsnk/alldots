@@ -58,7 +58,6 @@ final class SharedTasksActionMappingTests: XCTestCase {
         XCTAssertTrue(flag.flagged)
         let delete = try XCTUnwrap(Tasks.action(.delete(taskId: "t1")) as? SharedSDK.TasksActionDeleteTask)
         XCTAssertEqual(delete.taskId, "t1")
-        XCTAssertTrue(Tasks.action(.undoDelete) is SharedSDK.TasksActionUndoDelete)
         let indent = try XCTUnwrap(Tasks.action(.indent(taskId: "t2")) as? SharedSDK.TasksActionIndentTask)
         XCTAssertEqual(indent.taskId, "t2")
         let outdent = try XCTUnwrap(Tasks.action(.outdent(taskId: "t3")) as? SharedSDK.TasksActionOutdentTask)
@@ -84,6 +83,17 @@ final class SharedTasksActionMappingTests: XCTestCase {
             Tasks.action(.moveToProject(taskId: "t1", projectId: nil)) as? SharedSDK.TasksActionMoveToProject
         )
         XCTAssertNil(leave.projectId)
+    }
+
+    @MainActor
+    func testTasksMapsTheActionsOfOneGesture() throws {
+        let batch = try XCTUnwrap(
+            Tasks.action(.batch([.rename(taskId: "t1", title: "Nový"), .flag(taskId: "t1", flagged: true)]))
+                as? SharedSDK.TasksActionBatch
+        )
+        XCTAssertEqual(batch.actions.count, 2)
+        XCTAssertTrue(batch.actions[0] is SharedSDK.TasksActionRename)
+        XCTAssertTrue(batch.actions[1] is SharedSDK.TasksActionFlagTask)
     }
 
     @MainActor

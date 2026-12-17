@@ -10,6 +10,7 @@ import cz.alldots.app.domain.EditCalendars
 import cz.alldots.app.domain.EditSleepNight
 import cz.alldots.app.domain.InternetAccountRepository
 import cz.alldots.app.domain.InvitationRepository
+import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.SleepRepository
 import cz.alldots.app.domain.SyncAccountCalendars
@@ -43,7 +44,10 @@ class CalendarViewModelFactory(
     private val sync: SyncChanges = SyncChanges(),
     private val sleep: SleepRepository? = null,
     private val clock: Flow<Instant> = emptyFlow(),
+    items: ItemRepository? = null,
+    undo: UndoCenter? = null,
 ) {
+    private val calendarUndo = if (items != null && undo != null) CalendarUndo(ItemUndo(items, undo)) else null
     private val syncAccounts = SyncAccountCalendars(accounts)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [initialDay] is `YYYY-MM-DD`. */
@@ -58,6 +62,7 @@ class CalendarViewModelFactory(
             merge(dataChanges, sync.changes(SyncTopic.CALENDAR), sync.changes(SyncTopic.INVITATIONS)),
             sleep?.let(::EditSleepNight),
             clock,
+            calendarUndo,
         )
 
     fun calendarListViewModel(): CalendarListViewModel =
@@ -75,5 +80,5 @@ class CalendarViewModelFactory(
 
     /** [day] is the day the sheet was opened for, `YYYY-MM-DD`. */
     fun newCalendarItemViewModel(day: String): NewCalendarItemViewModel =
-        NewCalendarItemViewModel(day, catalog, CreateCalendarItem(calendar, changes))
+        NewCalendarItemViewModel(day, catalog, CreateCalendarItem(calendar, changes), calendarUndo)
 }

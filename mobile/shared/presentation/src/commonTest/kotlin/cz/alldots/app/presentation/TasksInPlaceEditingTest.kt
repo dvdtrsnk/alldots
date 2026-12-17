@@ -214,7 +214,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
             val vm = tasks()
             runCurrent()
             val received = mutableListOf<TasksEffect>()
-            val collecting = launch { vm.effects.collect { received += it } }
+            val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
 
             vm.onAction(add(openDetails = false))
             runCurrent()
@@ -239,7 +239,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
             runCurrent()
             val loads = fake.scopes.size
             val received = mutableListOf<TasksEffect>()
-            val collecting = launch { vm.effects.collect { received += it } }
+            val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
 
             vm.onAction(add(openDetails = true))
             runCurrent()
@@ -253,34 +253,28 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
             collecting.cancel()
         }
 
-    @Test fun `a delete or an undo answered after the screen closed changes nothing`() = runTest(dispatcher) {
-        for (undo in listOf(false, true)) {
-            val fake = FakeWork()
-            fake.onTasks = { RepositoryResult.Content(listOf(aTask("a"), aTask("b"))) }
-            val gate = CompletableDeferred<Unit>()
-            val late: suspend () -> RepositoryResult<Unit> = {
-                withContext(NonCancellable) { gate.await() }
-                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-            }
-            if (undo) fake.onRestore = { late() } else fake.onDelete = { _, _ -> late() }
-            val vm = fake.factory().tasksViewModel({ WORK_TODAY }, TasksStart())
-            runCurrent()
-            vm.onAction(TasksAction.DeleteTask("a"))
-            runCurrent()
-            if (undo) vm.onAction(TasksAction.UndoDelete)
-            runCurrent()
-            val before = vm.state.value
-            val loads = fake.scopes.size
-
-            vm.close()
-            gate.complete(Unit)
-            runCurrent()
-
-            assertTrue(before.saving, "undo = $undo")
-            assertEquals(before.copy(saving = false), vm.state.value, "undo = $undo")
-            assertNull(vm.state.value.notice, "undo = $undo")
-            assertEquals(loads, fake.scopes.size, "undo = $undo")
+    @Test fun `a delete answered after the screen closed changes nothing`() = runTest(dispatcher) {
+        fake.onTasks = { RepositoryResult.Content(listOf(aTask("a"), aTask("b"))) }
+        val gate = CompletableDeferred<Unit>()
+        fake.onDelete = { _, _ ->
+            withContext(NonCancellable) { gate.await() }
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         }
+        val vm = fake.factory().tasksViewModel({ WORK_TODAY }, TasksStart())
+        runCurrent()
+        vm.onAction(TasksAction.DeleteTask("a"))
+        runCurrent()
+        val before = vm.state.value
+        val loads = fake.scopes.size
+
+        vm.close()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(before.saving)
+        assertEquals(before.copy(saving = false), vm.state.value)
+        assertNull(vm.state.value.notice)
+        assertEquals(loads, fake.scopes.size)
     }
 
     @Test fun `the state says saving from the moment a task is created or changed until the server answers`() =
@@ -334,7 +328,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
         val vm = tasks()
         runCurrent()
         val received = mutableListOf<TasksEffect>()
-        val collecting = launch { vm.effects.collect { received += it } }
+        val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
 
         vm.onAction(TasksAction.Rename("a", "Nový název"))
         vm.onAction(TasksAction.OpenDetails("a"))
@@ -353,7 +347,7 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
         val vm = tasks()
         runCurrent()
         val received = mutableListOf<TasksEffect>()
-        val collecting = launch { vm.effects.collect { received += it } }
+        val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
 
         vm.onAction(add(openDetails = true))
         runCurrent()

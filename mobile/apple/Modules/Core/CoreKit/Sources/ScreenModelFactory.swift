@@ -15,6 +15,9 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     /// Whether the scene is offline and how many of its changes wait to be sent or were refused.
     func makeSyncStatus() -> any SyncStatusScreenModel
 
+    /// The changes of this scene that can be taken back and repeated; every call returns the scene's one list.
+    func makeUndo() -> any UndoModel
+
     func makeSession() -> any SessionScreenModel
     func makeLogin() -> any LoginScreenModel
     /// The debug menu's choice of the deployment the app signs in to.

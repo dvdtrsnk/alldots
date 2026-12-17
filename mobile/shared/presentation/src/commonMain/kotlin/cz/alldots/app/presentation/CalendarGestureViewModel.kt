@@ -34,6 +34,7 @@ abstract class CalendarGestureViewModel internal constructor(
     loadWindow: LoadCalendarWindow,
     changes: CalendarChanges,
     internal val edit: EditCalendarEntry,
+    internal val undo: CalendarUndo? = null,
 ) : CalendarWindowViewModel(initialDay, loadWindow, changes) {
     private var writeJob: Job? = null
     private var dragSchedule: CalendarSchedule? = null
@@ -124,7 +125,7 @@ abstract class CalendarGestureViewModel internal constructor(
                 following -> edit.rescheduleFollowing(item, schedule).map { series ->
                     writesShown.moved(item, series, schedule.date)
                 }
-                else -> edit.reschedule(item, schedule)
+                else -> edit.reschedule(item, schedule).then { undo?.rescheduled(item, schedule) }
             }
         }
     }

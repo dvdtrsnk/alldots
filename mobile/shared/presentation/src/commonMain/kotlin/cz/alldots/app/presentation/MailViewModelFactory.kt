@@ -35,7 +35,10 @@ class MailViewModelFactory(
     private val changes: Flow<Unit> = emptyFlow(),
     private val sync: SyncChanges = SyncChanges(),
     private val threadLists: MailThreadListCache = NoMailThreadListCache(),
+    undo: UndoCenter? = null,
 ) {
+    private val mailUndo = undo?.let { MailUndo(mail, it) }
+
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun threadsViewModel(start: MailListStart): MailThreadsViewModel = MailThreadsViewModel(
         mail,
@@ -46,9 +49,11 @@ class MailViewModelFactory(
         start,
         changes,
         merge(sync.changes(SyncTopic.MAIL_THREADS), sync.changes(SyncTopic.MAIL_ACCOUNTS)),
+        mailUndo,
     )
 
-    fun threadViewModel(threadId: String): MailThreadViewModel = MailThreadViewModel(threadId, mail, drafts, content)
+    fun threadViewModel(threadId: String): MailThreadViewModel =
+        MailThreadViewModel(threadId, mail, drafts, content, mailUndo)
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel =
         MailComposeViewModel(start, drafts, mailboxes)
