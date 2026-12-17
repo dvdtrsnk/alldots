@@ -339,6 +339,7 @@ describe("calendar invitation notification (issue gh-1954)", () => {
 
     it("writes the invitation and no notification when the tenant has no user, and logs a reason code only", async () => {
       const warn = vi.spyOn(logger, "warn");
+      await admin.query("DELETE FROM tenant_memberships WHERE user_id = $1", [userId]);
       await admin.query("DELETE FROM users WHERE id = $1", [userId]);
       const emailItemId = await deliver(world, "<no-user@example.test>");
 

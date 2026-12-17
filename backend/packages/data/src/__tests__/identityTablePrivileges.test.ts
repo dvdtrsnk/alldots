@@ -16,7 +16,7 @@ const TEST_ROLE_PASSWORD = randomUUID();
 const IDENTITY_TABLES = ["users", "sessions", "password_reset_tokens", "login_attempts", "tenants"];
 const SIDE_READABLE_IDENTITY_TABLES = ["tenants"];
 const SIDE_READABLE_USER_COLUMNS = "id, created_at, email, locale, tenant_id, role, display_name";
-const SIDE_UNREADABLE_IDENTITY_TABLES = ["sessions", "password_reset_tokens", "login_attempts"];
+const SIDE_UNREADABLE_IDENTITY_TABLES = ["sessions", "password_reset_tokens", "login_attempts", "tenant_memberships"];
 const SETUP_TOKEN = "setup-token-for-identity-privileges";
 const PASSWORD = "s3cret-password";
 
@@ -81,6 +81,16 @@ describe("identity table privileges (issue #976)", () => {
       );
     });
 
+    it("cannot INSERT, UPDATE or DELETE tenant_memberships", async () => {
+      await expect(sidePool.query("INSERT INTO tenant_memberships DEFAULT VALUES")).rejects.toThrow(
+        /permission denied/,
+      );
+      await expect(sidePool.query("UPDATE tenant_memberships SET role = role WHERE false")).rejects.toThrow(
+        /permission denied/,
+      );
+      await expect(sidePool.query("DELETE FROM tenant_memberships WHERE false")).rejects.toThrow(/permission denied/);
+    });
+
     it.each(IDENTITY_TABLES)("cannot INSERT, UPDATE or DELETE %s", async (table) => {
       // Privilege checks run before row and constraint checks, so the statements need no valid values.
       await expect(sidePool.query(`INSERT INTO ${table} DEFAULT VALUES`)).rejects.toThrow(/permission denied/);
@@ -132,6 +142,20 @@ describe("identity table privileges (issue #976)", () => {
         ip: "203.0.113.7",
       });
       expect(relogin.user.id).toBe(user.id);
+    });
+
+    it("creates the personal membership of a new user as alldots_data", async () => {
+      const user = await bootstrapFirstAccount(dataPool, SETUP_TOKEN, SETUP_TOKEN, {
+        email: "owner@example.test",
+        password: PASSWORD,
+      });
+
+      const { rows } = await adminPool.query<{ role: string; state: string }>(
+        `SELECT m.role, m.state FROM tenant_memberships m JOIN users u ON u.tenant_id = m.tenant_id AND u.id = m.user_id
+          WHERE u.id = $1`,
+        [user.id],
+      );
+      expect(rows).toEqual([{ role: "owner", state: "active" }]);
     });
 
     it("records a failed login attempt, which needs the inherited sequence access", async () => {

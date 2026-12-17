@@ -823,6 +823,7 @@ export { forEachActiveTenant } from "./tenancy/forEachActiveTenant.js";
 export { provisionTenant } from "./tenancy/provisionTenant.js";
 export { acceptInvitation } from "./tenancy/acceptInvitation.js";
 export { getUserTenantBinding } from "./tenancy/tenantsStore.js";
+export { getActiveMembership, lockActiveMembership, listActiveSpaceMemberships } from "./tenancy/membershipsStore.js";
 export * from "./tenancy/accountsAdminStore.js";
 export * from "./tenancy/deleteAccount.js";
 export * from "./tenancy/profileAccountSummary.js";

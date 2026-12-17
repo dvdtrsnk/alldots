@@ -125,7 +125,7 @@ export async function createInvitedAccount(
   client: PoolClient,
   input: { invite: InviteRef; passwordHash: string | null; displayName: string | null },
 ): Promise<InvitedAccount> {
-  const tenantId = await createTenant(client, "provisioning");
+  const tenantId = await createTenant(client, "personal", "provisioning");
   const user = await createInvitedUser(client, {
     email: input.invite.email,
     passwordHash: input.passwordHash,

@@ -5,6 +5,8 @@ import { ChokePointError, NotFoundError } from "../errors.js";
 
 export type TenantStatus = "provisioning" | "active" | "suspended" | "deleting";
 
+export type TenantKind = "personal" | "space";
+
 export const TENANT_STATUSES: readonly TenantStatus[] = ["provisioning", "active", "suspended", "deleting"];
 export const USER_ROLES: readonly UserRole[] = ["admin", "member"];
 
@@ -17,10 +19,11 @@ function isUserRole(value: unknown): value is UserRole {
 }
 
 /** The database generates the id. Invitation acceptance creates `provisioning`; `provisionTenant` activates it. */
-export async function createTenant(client: PoolClient, status: TenantStatus): Promise<string> {
-  const { rows } = await client.query<{ id: string }>("INSERT INTO tenants (status) VALUES ($1) RETURNING id", [
-    status,
-  ]);
+export async function createTenant(client: PoolClient, kind: TenantKind, status: TenantStatus): Promise<string> {
+  const { rows } = await client.query<{ id: string }>(
+    "INSERT INTO tenants (kind, status) VALUES ($1, $2) RETURNING id",
+    [kind, status],
+  );
   return requireSingleRow(rows, "tenants insert").id;
 }
 
