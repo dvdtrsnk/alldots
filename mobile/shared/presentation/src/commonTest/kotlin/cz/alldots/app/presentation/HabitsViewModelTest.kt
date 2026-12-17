@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.Habit
 import cz.alldots.app.domain.HabitDay
@@ -10,6 +11,7 @@ import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -70,6 +72,26 @@ class HabitsViewModelTest : MainDispatcherTest() {
         assertEquals(listOf(HabitMark.DONE, HabitMark.PENDING), state.habits.single().days.map { it.mark })
         vm.close()
     }
+
+    @Test fun `the screen ends when the Habits app module is switched off and not when others are`() =
+        runTest(dispatcher) {
+            val off = MutableStateFlow(emptySet<AppModuleKey>())
+            val vm = HabitsViewModel(FakeHabits(mutableListOf(content(habit()))), switchedOff = off)
+            runCurrent()
+            val effects = mutableListOf<HabitsEffect>()
+            val collecting = launch { vm.effects.toList(effects) }
+            off.value = setOf(AppModuleKey.BOOKS)
+            runCurrent()
+            assertEquals(emptyList(), effects)
+            assertEquals(HabitsPhase.CONTENT, vm.state.value.phase)
+
+            off.value = setOf(AppModuleKey.BOOKS, AppModuleKey.HABITS)
+            runCurrent()
+            assertEquals(listOf<HabitsEffect>(HabitsEffect.Close), effects)
+            assertEquals(HabitsState(), vm.state.value)
+            collecting.cancel()
+            vm.close()
+        }
 
     @Test fun `an ended habit has no day to complete`() = runTest(dispatcher) {
         val vm = HabitsViewModel(FakeHabits(mutableListOf(content(habit(ended = true)))))

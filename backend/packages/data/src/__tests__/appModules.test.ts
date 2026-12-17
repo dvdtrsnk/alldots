@@ -105,13 +105,14 @@ async function databaseIdOf(tenantId: string, moduleId: string): Promise<string>
 }
 
 describe("app modules", () => {
-  it("lists books, movies, recipes, transcripts and finance in that order, each owning the database of the same module id but finance, which owns none", () => {
+  it("lists books, movies, recipes, transcripts, finance and habits in that order, each owning the database of the same module id but finance and habits, which own none", () => {
     expect(APP_MODULES).toEqual([
       { key: "books", databaseModuleIds: ["books"] },
       { key: "movies", databaseModuleIds: ["movies"] },
       { key: "recipes", databaseModuleIds: ["recipes"] },
       { key: "transcripts", databaseModuleIds: ["transcripts"] },
       { key: "finance", databaseModuleIds: [] },
+      { key: "habits", databaseModuleIds: [] },
     ]);
   });
 

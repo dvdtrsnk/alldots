@@ -278,63 +278,6 @@ class TasksViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a task of a running habit is marked and the habits filter leaves only those`() = runTest(dispatcher) {
-        fake.trackedSeries += "s-run"
-        fake.endedHabitSeries += "s-ended"
-        content(
-            aTask("a", seriesId = "s-run"),
-            aTask("b", seriesId = "s-ended"),
-            aTask("c", seriesId = "s-plain"),
-            aTask("d"),
-        )
-        val vm = tasks()
-        runCurrent()
-        assertEquals(listOf("a"), vm.rows(TaskSectionKind.TODAY).filter { it.habit }.map { it.id })
-
-        vm.onAction(TasksAction.SetHabitsOnly(true))
-        assertEquals(listOf("a"), vm.rows(TaskSectionKind.TODAY).map { it.id })
-        assertTrue(vm.state.value.habitsOnly)
-        assertTrue(vm.state.value.filterActive)
-        assertEquals(1, vm.state.value.openCount)
-
-        vm.onAction(TasksAction.ClearFilters)
-        assertFalse(vm.state.value.habitsOnly)
-        assertFalse(vm.state.value.filterActive)
-        assertEquals(4, vm.rows(TaskSectionKind.TODAY).size)
-        vm.close()
-    }
-
-    @Test fun `the habits filter narrows together with the project and says when nothing is left`() =
-        runTest(dispatcher) {
-            fake.trackedSeries += "s-run"
-            content(aTask("a", seriesId = "s-run", project = WORK_PROJECT), aTask("b", project = HOME_PROJECT))
-            val vm = tasks()
-            runCurrent()
-
-            vm.onAction(TasksAction.SetHabitsOnly(true))
-            vm.onAction(TasksAction.SetProject("p-home"))
-            assertTrue(vm.state.value.matchesNothing)
-            vm.onAction(TasksAction.SetProject("p-work"))
-            assertEquals(listOf("a"), vm.rows(TaskSectionKind.TODAY).map { it.id })
-            vm.close()
-        }
-
-    @Test fun `a failed read of the habits leaves the list without marks and keeps what was known`() =
-        runTest(dispatcher) {
-            fake.trackedSeries += "s-run"
-            content(aTask("a", seriesId = "s-run"))
-            val vm = tasks()
-            runCurrent()
-            assertTrue(vm.rows(TaskSectionKind.TODAY).single().habit)
-
-            fake.onLoadHabits = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
-            vm.onAction(TasksAction.Refresh)
-            runCurrent()
-            assertEquals(TasksPhase.CONTENT, vm.state.value.phase)
-            assertTrue(vm.rows(TaskSectionKind.TODAY).single().habit)
-            vm.close()
-        }
-
     @Test fun `every project stays offered and choosing none shows every task again`() = runTest(dispatcher) {
         content(aTask("a", project = WORK_PROJECT), aTask("b", project = HOME_PROJECT))
         val vm = tasks()

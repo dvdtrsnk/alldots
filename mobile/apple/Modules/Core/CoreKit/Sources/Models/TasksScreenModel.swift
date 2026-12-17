@@ -204,6 +204,8 @@ public struct TasksState: Equatable, Sendable {
     public var flaggedOnly: Bool
     /// Only the tasks of tracked habits.
     public var habitsOnly: Bool
+    /// Whether the Habits app module is on: the habit filter is offered, and a row shows its habit mark, only then.
+    public var habitsEnabled: Bool
     /// Whether the chosen project stands for its subprojects too (true) or only itself ("Only this project").
     public var includeSubprojects: Bool
     public var filterActive: Bool
@@ -232,6 +234,7 @@ public struct TasksState: Equatable, Sendable {
         projectId: String? = nil,
         flaggedOnly: Bool = false,
         habitsOnly: Bool = false,
+        habitsEnabled: Bool = false,
         includeSubprojects: Bool = true,
         filterActive: Bool = false,
         search: String = "",
@@ -252,6 +255,7 @@ public struct TasksState: Equatable, Sendable {
         self.projectId = projectId
         self.flaggedOnly = flaggedOnly
         self.habitsOnly = habitsOnly
+        self.habitsEnabled = habitsEnabled
         self.includeSubprojects = includeSubprojects
         self.filterActive = filterActive
         self.search = search

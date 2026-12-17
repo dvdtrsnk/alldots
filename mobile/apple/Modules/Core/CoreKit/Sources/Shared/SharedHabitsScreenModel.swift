@@ -80,6 +80,7 @@ extension SharedHabitsScreenModel {
     static func effect(_ effect: any SharedSDK.HabitsEffect) -> HabitsEffect {
         switch onEnum(of: effect) {
         case .showTask(let show): .showTask(itemId: show.itemId)
+        case .close: .close
         }
     }
 }

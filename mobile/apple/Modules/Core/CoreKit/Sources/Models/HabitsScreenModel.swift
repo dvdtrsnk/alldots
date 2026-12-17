@@ -134,6 +134,9 @@ public enum HabitsEffect: Equatable, Sendable {
 
     /// The task `itemId`, the open occurrence of a habit.
     case showTask(itemId: String)
+
+    /// The Habits app module was switched off: the screen ends.
+    case close
 }
 
 public typealias HabitsScreenModel = ScreenModel<HabitsState, HabitsAction, HabitsEffect>

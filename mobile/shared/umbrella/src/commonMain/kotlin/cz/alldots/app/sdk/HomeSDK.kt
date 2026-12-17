@@ -212,6 +212,7 @@ class HomeSDK(
         DetailRepositories(work.attendance, HttpHabitsRepository(auth.api)),
         merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
         calendarChanges,
+        auth.api.enabledAppModules,
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */

@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
@@ -61,6 +62,25 @@ class ItemDetailsHabitTest : MainDispatcherTest() {
         assertTrue(plain.state.value.canTrackHabit)
         assertFalse(plain.state.value.habit)
         plain.close()
+    }
+
+    @Test fun `while Habits is off the sheet offers no habit switch and reads no habit`() = runTest(dispatcher) {
+        fake.enabledAppModules.value = emptySet()
+        fake.trackedSeries += "series-1"
+        task(invoice.copy(series = series))
+        val vm = sheet()
+        runCurrent()
+        assertFalse(vm.state.value.canTrackHabit)
+        assertFalse(vm.state.value.habit)
+        vm.onAction(ItemDetailsAction.SetHabit(true))
+        runCurrent()
+        assertEquals(emptyList(), fake.habitChanges)
+
+        fake.enabledAppModules.value = setOf(AppModuleKey.HABITS)
+        runCurrent()
+        assertTrue(vm.state.value.canTrackHabit)
+        assertTrue(vm.state.value.habit)
+        vm.close()
     }
 
     @Test fun `the switch tracks and untracks the series of a repeating task`() = runTest(dispatcher) {

@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
@@ -7,6 +8,7 @@ import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.TaskRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -27,10 +29,11 @@ class WorkViewModelFactory(
     details: DetailRepositories,
     serverChanges: Flow<Unit>,
     calendarChanges: CalendarChanges = CalendarChanges(),
+    enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
-    private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes, details.habits)
+    private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes, details.habits, enabledAppModules)
     private val detailsDependencies =
-        ItemDetailsDependencies(items, catalog, changes, details, serverChanges, calendarChanges)
+        ItemDetailsDependencies(items, catalog, changes, details, serverChanges, calendarChanges, enabledAppModules)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =

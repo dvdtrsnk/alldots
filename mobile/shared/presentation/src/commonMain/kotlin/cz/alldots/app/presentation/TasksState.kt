@@ -91,6 +91,8 @@ data class TasksState(
     val projectId: String? = null,
     val flaggedOnly: Boolean = false,
     val habitsOnly: Boolean = false,
+    /** Whether the Habits app module is on, which the habit filter and the habit mark of a row depend on. */
+    val habitsEnabled: Boolean = false,
     val includeSubprojects: Boolean = true,
     val search: String = "",
     val switching: Boolean = false,

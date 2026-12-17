@@ -29,13 +29,18 @@ final class OverviewMappingTests: XCTestCase {
 
     @MainActor
     func testOverviewMapsWhichAppModulesAreSwitchedOnEachApartFromTheOther() {
-        let flags = [(true, true), (true, false), (false, true), (false, false)]
-        for (transcripts, finance) in flags {
+        let flags = [
+            (true, true, true), (true, false, false), (false, true, false), (false, false, true), (false, false, false)
+        ]
+        for (transcripts, finance, habits) in flags {
             guard case .content(let content) = SharedOverviewScreenModel.state(
-                overviewState(.content, transcriptsEnabled: transcripts, financeEnabled: finance)
+                overviewState(
+                    .content, transcriptsEnabled: transcripts, financeEnabled: finance, habitsEnabled: habits
+                )
             ) else { return XCTFail("Content expected") }
             XCTAssertEqual(content.transcriptsEnabled, transcripts)
             XCTAssertEqual(content.financeEnabled, finance)
+            XCTAssertEqual(content.habitsEnabled, habits)
         }
     }
 
@@ -54,7 +59,8 @@ final class OverviewMappingTests: XCTestCase {
                 )
             ],
             transcriptsEnabled: true,
-            financeEnabled: true
+            financeEnabled: true,
+            habitsEnabled: true
         )
         XCTAssertEqual(
             SharedOverviewScreenModel.state(state),
@@ -78,7 +84,8 @@ final class OverviewMappingTests: XCTestCase {
                         )
                     ],
                     transcriptsEnabled: true,
-                    financeEnabled: true
+                    financeEnabled: true,
+                    habitsEnabled: true
                 )
             )
         )
@@ -265,7 +272,8 @@ private extension OverviewMappingTests {
         projects: [SharedSDK.OverviewProjectItem] = [],
         collections: [SharedSDK.OverviewCollectionItem] = [],
         transcriptsEnabled: Bool = false,
-        financeEnabled: Bool = false
+        financeEnabled: Bool = false,
+        habitsEnabled: Bool = false
     ) -> SharedSDK.OverviewState {
         SharedSDK.OverviewState(
             phase: phase,
@@ -282,7 +290,8 @@ private extension OverviewMappingTests {
             projects: projects,
             collections: collections,
             transcriptsEnabled: transcriptsEnabled,
-            financeEnabled: financeEnabled
+            financeEnabled: financeEnabled,
+            habitsEnabled: habitsEnabled
         )
     }
 

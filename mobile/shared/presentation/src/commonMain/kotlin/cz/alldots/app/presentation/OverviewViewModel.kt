@@ -36,6 +36,9 @@ class OverviewViewModel internal constructor(
         followAppModule(enabledAppModules, AppModuleKey.FINANCE) { enabled ->
             update { it.copy(financeEnabled = enabled) }
         }
+        followAppModule(enabledAppModules, AppModuleKey.HABITS) { enabled ->
+            update { it.copy(habitsEnabled = enabled) }
+        }
         load(showWait = true)
     }
 
@@ -59,6 +62,7 @@ class OverviewViewModel internal constructor(
                     accountName = account?.displayName,
                     transcriptsEnabled = it.transcriptsEnabled,
                     financeEnabled = it.financeEnabled,
+                    habitsEnabled = it.habitsEnabled,
                 )
             } else {
                 it.copy(refreshing = true)
@@ -82,7 +86,7 @@ class OverviewViewModel internal constructor(
 
 private fun OverviewState.after(result: RepositoryResult<Overview>?, account: SessionUser?): OverviewState =
     when (result) {
-        is RepositoryResult.Content -> result.value.toState(account, transcriptsEnabled, financeEnabled)
+        is RepositoryResult.Content -> result.value.toState(account, transcriptsEnabled, financeEnabled, habitsEnabled)
         is RepositoryResult.Failure -> failed(result.kind)
         null -> failed(null)
     }
@@ -97,6 +101,7 @@ private fun OverviewState.failed(kind: FailureKind?): OverviewState =
             kind,
             transcriptsEnabled = transcriptsEnabled,
             financeEnabled = financeEnabled,
+            habitsEnabled = habitsEnabled,
         )
     }
 
@@ -104,6 +109,7 @@ private fun Overview.toState(
     account: SessionUser?,
     transcriptsEnabled: Boolean,
     financeEnabled: Boolean,
+    habitsEnabled: Boolean,
 ) = OverviewState(
     phase = OverviewPhase.CONTENT,
     accountEmail = account?.email,
@@ -120,4 +126,5 @@ private fun Overview.toState(
     },
     transcriptsEnabled = transcriptsEnabled,
     financeEnabled = financeEnabled,
+    habitsEnabled = habitsEnabled,
 )

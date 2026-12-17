@@ -29,6 +29,7 @@ private class FollowedApp(val key: AppModuleKey, val shownOn: (OverviewState) ->
 private val FOLLOWED_APPS = listOf(
     FollowedApp(AppModuleKey.TRANSCRIPTS) { it.copy(transcriptsEnabled = true) },
     FollowedApp(AppModuleKey.FINANCE) { it.copy(financeEnabled = true) },
+    FollowedApp(AppModuleKey.HABITS) { it.copy(habitsEnabled = true) },
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)

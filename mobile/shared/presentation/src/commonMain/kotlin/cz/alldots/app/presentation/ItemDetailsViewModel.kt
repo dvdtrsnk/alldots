@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
@@ -28,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -45,6 +47,7 @@ internal class ItemDetailsDependencies(
     details: DetailRepositories,
     val serverChanges: Flow<Unit>,
     val calendar: CalendarChanges,
+    val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
     val attendance: EventAttendanceRepository = details.attendance
     val habits: HabitsRepository = details.habits
@@ -104,7 +107,7 @@ class ItemDetailsViewModel internal constructor(
         ItemHabitFlow(
             dependencies.habits,
             viewModelScope,
-            seriesId = { item?.series?.seriesId },
+            seriesId = { item?.series?.seriesId?.takeIf { habitsEnabled } },
             changed = { publish() },
             failed = { failure -> update { it.copy(notice = failure) } },
             announce = { dependencies.changes.announce() },
@@ -113,7 +116,15 @@ class ItemDetailsViewModel internal constructor(
         null
     }
 
+    /** Whether the Habits app module is on; the habit switch is offered only then. */
+    private var habitsEnabled = false
+
     init {
+        followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
+            habitsEnabled = enabled
+            if (enabled) habit?.refresh()
+            publish()
+        }
         load(silent = false)
         reloadOnChanges(merge(dependencies.serverChanges, dependencies.changes.elsewhere)) {
             if (item != null) reread()
@@ -134,7 +145,7 @@ class ItemDetailsViewModel internal constructor(
                 meeting?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
             is ItemDetailsAction.SetHabit ->
-                habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
+                if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
             is ItemDetailsAction.SetDescription,
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
@@ -378,8 +389,9 @@ class ItemDetailsViewModel internal constructor(
                 personChoices = picked?.people.orEmpty(),
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
-                habit = habit?.tracked ?: false,
+                habit = habitsEnabled && habit?.tracked == true,
                 habitSaving = habit?.saving ?: false,
+                canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
             )
         }
     }

@@ -76,6 +76,7 @@ final class HabitsMappingTests: XCTestCase {
             SharedHabitsScreenModel.effect(SharedSDK.HabitsEffectShowTask(itemId: "item-1")),
             .showTask(itemId: "item-1")
         )
+        XCTAssertEqual(SharedHabitsScreenModel.effect(SharedSDK.HabitsEffectClose.shared), .close)
     }
 
     // MARK: - Overview

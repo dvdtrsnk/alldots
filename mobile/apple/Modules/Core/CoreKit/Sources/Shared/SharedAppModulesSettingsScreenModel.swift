@@ -73,6 +73,7 @@ extension SharedAppModulesSettingsScreenModel {
         case .recipes: .recipes
         case .transcripts: .transcripts
         case .finance: .finance
+        case .habits: .habits
         }
     }
 
@@ -83,6 +84,7 @@ extension SharedAppModulesSettingsScreenModel {
         case .recipes: .recipes
         case .transcripts: .transcripts
         case .finance: .finance
+        case .habits: .habits
         }
     }
 

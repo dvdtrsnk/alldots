@@ -16,6 +16,8 @@ final class HabitsViewModel: ObservableObject {
     @Published private(set) var state: HabitsState
     /// The task whose Podrobnosti the habit sheet shows over itself, or `nil`.
     @Published var openedTask: String?
+    /// The Habits app module was switched off, so the screen leaves.
+    @Published private(set) var isFinished = false
 
     // MARK: - Init
     init(model: any HabitsScreenModel, router: any HabitsRouting) {
@@ -61,6 +63,7 @@ private extension HabitsViewModel {
     func route(_ effect: HabitsEffect) {
         switch effect {
         case .showTask(let itemId): openedTask = itemId
+        case .close: isFinished = true
         }
     }
 }

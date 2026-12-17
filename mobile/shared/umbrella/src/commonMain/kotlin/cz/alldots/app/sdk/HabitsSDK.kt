@@ -7,7 +7,8 @@ import cz.alldots.app.presentation.HabitsViewModelFactory
 
 /** The habits screen; [HomeSDK.habits] hands it out. */
 class HabitsSDK internal constructor(api: AuthenticatedApi) {
-    private val factory = HabitsViewModelFactory(HttpHabitsRepository(api), api.changes.events)
+    private val factory =
+        HabitsViewModelFactory(HttpHabitsRepository(api), api.changes.events, api.switchedOffAppModules)
 
     /** One new ViewModel per call; the caller owns it. */
     fun habitsViewModel(): HabitsViewModel = factory.habitsViewModel()

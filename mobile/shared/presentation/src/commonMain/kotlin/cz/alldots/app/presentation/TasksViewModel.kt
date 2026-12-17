@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.CatalogRepository
@@ -19,6 +20,8 @@ import cz.alldots.app.domain.then
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,6 +44,7 @@ internal class TasksDependencies(
     val catalog: CatalogRepository,
     val changes: ItemChanges,
     val habits: HabitsRepository,
+    val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 )
 
 /**
@@ -89,6 +93,16 @@ class TasksViewModel internal constructor(
 
     init {
         load(Load.SCREEN)
+        followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
+            update { shaped(it.copy(habitsEnabled = enabled)) }
+            if (enabled) {
+                viewModelScope.launch {
+                    val running = dependencies.habits.runningSeries() ?: return@launch
+                    habitSeries = running
+                    update { shaped(it) }
+                }
+            }
+        }
         viewModelScope.launch { dependencies.changes.events.collect { load(Load.QUIET, freshCatalog = true) } }
     }
 
@@ -116,8 +130,12 @@ class TasksViewModel internal constructor(
         }
     }
 
-    private fun shaped(next: TasksState): TasksState =
-        next.shaped(loaded, catalog, today(), lingering.keys, habitSeries)
+    /** While Habits is off no row is marked and the habit filter is off with it, whatever it was set to. */
+    private fun shaped(next: TasksState): TasksState {
+        val habits = if (next.habitsEnabled) habitSeries else emptySet()
+        return next.copy(habitsOnly = next.habitsOnly && next.habitsEnabled)
+            .shaped(loaded, catalog, today(), lingering.keys, habits)
+    }
 
     private fun publishSaving() {
         val saving = pendingWrites > 0 || pendingCreates > 0
@@ -175,7 +193,11 @@ class TasksViewModel internal constructor(
         }
         return prepared.then { ready ->
             catalog = ready
-            habitSeries = dependencies.habits.runningSeries() ?: habitSeries
+            habitSeries = if (state.value.habitsEnabled) {
+                dependencies.habits.runningSeries() ?: habitSeries
+            } else {
+                emptySet()
+            }
             dependencies.tasks.tasks(tab.scope())
         }
     }

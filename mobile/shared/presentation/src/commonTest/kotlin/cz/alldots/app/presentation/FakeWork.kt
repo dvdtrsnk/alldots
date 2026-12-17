@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
@@ -28,6 +29,7 @@ import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 
 const val WORK_TODAY = "2026-10-16"
 
@@ -121,6 +123,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
 
     /** The series whose habit was stopped: the list of habits holds them as ended. */
     val endedHabitSeries = mutableSetOf<String>()
+    /** How many times the habits were read. */
+    var habitReads = 0
+
     var onLoadHabits: suspend () -> RepositoryResult<Habits> = {
         val listed = (trackedSeries + endedHabitSeries).map { habit(it, ended = it in endedHabitSeries) }
         RepositoryResult.Content(Habits("", listed))
@@ -129,7 +134,10 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     var onIsTracked: suspend (String) -> RepositoryResult<Boolean> = { RepositoryResult.Content(it in trackedSeries) }
 
     private val habitsRepository = object : HabitsRepository {
-        override suspend fun load(days: Int): RepositoryResult<Habits> = onLoadHabits()
+        override suspend fun load(days: Int): RepositoryResult<Habits> {
+            habitReads += 1
+            return onLoadHabits()
+        }
 
         override suspend fun complete(seriesId: String, day: String): RepositoryResult<Unit> =
             RepositoryResult.Content(Unit)
@@ -226,6 +234,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         override suspend fun people(): RepositoryResult<List<EntityRef>> = peopleAnswer
     }
 
+    /** The app modules the window reports as on; Habits is on unless a test switches it off. */
+    val enabledAppModules = MutableStateFlow(setOf(AppModuleKey.HABITS))
+
     fun factory() = WorkViewModelFactory(
         taskRepository,
         itemRepository,
@@ -234,6 +245,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         DetailRepositories(attendanceRepository, habitsRepository),
         serverChanges,
         calendarChanges,
+        enabledAppModules,
     )
 }
 

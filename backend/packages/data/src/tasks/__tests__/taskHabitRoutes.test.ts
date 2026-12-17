@@ -7,9 +7,11 @@ import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.j
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../../db/pool.js";
-import { NotFoundError, ValidationError } from "../../errors.js";
+import { getOverviewSummary } from "../../overview/overviewSummary.js";
+import { ForbiddenError, NotFoundError, ValidationError } from "../../errors.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { TASKS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
+import { enableAppModulesForTest, setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { createSeriesOccurrence, startTaskSeries } from "../../testSupport/taskSeriesFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import {
@@ -40,6 +42,7 @@ const TODAY_NOON = "2026-10-16T10:00:00.000Z";
 async function seededTenant(): Promise<SeededTenant> {
   const id = await createTestTenant(admin);
   await runInTenant(id, () => seedSystem(pool, createViewTypeRegistry()));
+  await runInTenant(id, () => enableAppModulesForTest(pool, "habits"));
   return runInTenant(id, () =>
     withTransaction(pool, async (client) => {
       const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
@@ -198,6 +201,44 @@ describe("tracking a series as a habit", () => {
         doneToday: 0,
       }),
     );
+  });
+});
+
+describe("the Habits app module", () => {
+  const switchHabits = (enabled: boolean) =>
+    runInTenant(tenant.id, () => setAppModulesForTest(pool, { habits: enabled }));
+  const summary = () => runInTenant(tenant.id, () => withTransaction(pool, (client) => getHabitSummary(client)));
+
+  it("refuses every habit route with 403 app_module_disabled while it is off", async () => {
+    const seriesId = await dailySeries();
+    await enable(seriesId);
+    await switchHabits(false);
+    for (const call of [() => enable(seriesId), () => disable(seriesId), () => list(), () => detail(seriesId)]) {
+      const refused = await call().catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(ForbiddenError);
+      expect(refused).toMatchObject({ status: 403, code: "app_module_disabled" });
+    }
+  });
+
+  it("empties the habit summary of the Overview while it is off and counts the habits again once it is on", async () => {
+    await enable(await dailySeries());
+    const overviewHabits = () =>
+      runInTenant(tenant.id, async () => (await getOverviewSummary(pool, { ownerUserId: identity.user.id })).habits);
+    expect(await overviewHabits()).toEqual({ total: 1, scheduledToday: 1, doneToday: 0 });
+    await switchHabits(false);
+    expect(await overviewHabits()).toEqual({ total: 0, scheduledToday: 0, doneToday: 0 });
+    await switchHabits(true);
+    expect((await overviewHabits()).total).toBe(1);
+  });
+
+  it("keeps the habits and their history when it is switched off and brings them back when it is switched on", async () => {
+    const seriesId = await dailySeries();
+    await enable(seriesId);
+    const before = (await list()).body;
+    await switchHabits(false);
+    await switchHabits(true);
+    expect((await list()).body).toEqual(before);
+    expect(await summary()).toEqual({ total: 1, scheduledToday: 1, doneToday: 0 });
   });
 });
 

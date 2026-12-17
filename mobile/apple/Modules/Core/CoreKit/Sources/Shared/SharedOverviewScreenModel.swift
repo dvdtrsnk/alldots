@@ -77,7 +77,8 @@ extension SharedOverviewScreenModel {
                 )
             },
             transcriptsEnabled: state.transcriptsEnabled,
-            financeEnabled: state.financeEnabled
+            financeEnabled: state.financeEnabled,
+            habitsEnabled: state.habitsEnabled
         )
     }
 

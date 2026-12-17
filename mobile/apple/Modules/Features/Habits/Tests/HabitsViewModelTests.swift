@@ -34,6 +34,17 @@ final class HabitsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheScreenFinishesWhenTheHabitsAppModuleIsSwitchedOff() async throws {
+        let model = ScriptedHabitsScreenModel(state: HabitsState())
+        let viewModel = HabitsViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        XCTAssertFalse(viewModel.isFinished)
+        model.emit(.close)
+        try await eventually { viewModel.isFinished }
+    }
+
+    @MainActor
     func testTheTaskEffectOpensTheTaskOnceAlsoWhenRaisedBeforeObservation() async throws {
         let model = ScriptedHabitsScreenModel(state: HabitsState())
         let viewModel = HabitsViewModel(model: model, router: RouterSpy())

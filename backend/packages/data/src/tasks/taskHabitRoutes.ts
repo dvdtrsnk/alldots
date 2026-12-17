@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { requireAppModuleOn } from "../appModules/appModulesStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import {
@@ -55,6 +56,7 @@ export function createTaskHabitEnableRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteUser): Promise<CustomRouteResult> => {
     const seriesId = seriesIdOf(ctx.params);
     return withTransaction(pool, async (client) => {
+      await requireAppModuleOn(client, "habits");
       const series = await lockSeries(client, seriesId);
       if (!series || !series.active || !series.anchorDate) throw new NotFoundError(`Series ${seriesId} not found`);
       const today = await tenantToday(client);
@@ -75,6 +77,7 @@ export function createTaskHabitDisableRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteUser): Promise<CustomRouteResult> => {
     const seriesId = seriesIdOf(ctx.params);
     return withTransaction(pool, async (client) => {
+      await requireAppModuleOn(client, "habits");
       await lockSeries(client, seriesId);
       const habit = await getTaskHabit(client, seriesId, true);
       if (!habit) throw new NotFoundError(`Series ${seriesId} is not a habit`);
@@ -88,7 +91,10 @@ export function createTaskHabitDisableRouteHandler(pool: Pool) {
 export function createHabitsListRouteHandler(pool: Pool) {
   return async (ctx: RouteUser & RouteUrl): Promise<CustomRouteResult<{ today: string; habits: HabitView[] }>> => {
     const windowDays = windowDaysOf(ctx.req);
-    const body = await withTransaction(pool, (client) => loadHabits(client, { windowDays }));
+    const body = await withTransaction(pool, async (client) => {
+      await requireAppModuleOn(client, "habits");
+      return loadHabits(client, { windowDays });
+    });
     return { status: 200, body };
   };
 }
@@ -100,7 +106,10 @@ export function createHabitDetailRouteHandler(pool: Pool) {
   ): Promise<CustomRouteResult<{ today: string; habit: HabitView }>> => {
     const seriesId = seriesIdOf(ctx.params);
     const windowDays = windowDaysOf(ctx.req);
-    const { today, habits } = await withTransaction(pool, (client) => loadHabits(client, { windowDays, seriesId }));
+    const { today, habits } = await withTransaction(pool, async (client) => {
+      await requireAppModuleOn(client, "habits");
+      return loadHabits(client, { windowDays, seriesId });
+    });
     const habit = habits[0];
     if (!habit) throw new NotFoundError(`Series ${seriesId} is not a habit`);
     return { status: 200, body: { today, habit } };

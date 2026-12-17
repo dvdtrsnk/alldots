@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.Habit
 import cz.alldots.app.domain.HabitDayState
@@ -24,11 +25,18 @@ private const val HISTORY_DAYS = 365
 class HabitsViewModel internal constructor(
     private val habits: HabitsRepository,
     changes: Flow<Unit> = emptyFlow(),
+    switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<HabitsState, HabitsAction, HabitsEffect>(HabitsState()) {
     private var loadJob: Job? = null
 
     init {
         reloadOnChanges(changes) { onAction(HabitsAction.Refresh) }
+        finishWhenSwitchedOff(
+            switchedOff,
+            module = { AppModuleKey.HABITS },
+            last = HabitsState(),
+            farewell = HabitsEffect.Close,
+        )
         load(showWait = true)
     }
 

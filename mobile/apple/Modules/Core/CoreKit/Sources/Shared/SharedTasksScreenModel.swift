@@ -53,6 +53,7 @@ extension SharedTasksScreenModel {
             projectId: state.projectId,
             flaggedOnly: state.flaggedOnly,
             habitsOnly: state.habitsOnly,
+            habitsEnabled: state.habitsEnabled,
             includeSubprojects: state.includeSubprojects,
             filterActive: state.filterActive,
             search: state.search,

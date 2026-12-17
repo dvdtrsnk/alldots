@@ -62,9 +62,10 @@ enum OverviewRows {
         ] + habits(content) + finance(content)
     }
 
-    /// The Habits row, shown once the person tracks a habit, running or ended. It tells how today stands.
+    /// The Habits row, which belongs to the Habits app module and is shown once the person tracks a habit, running or
+    /// ended. It tells how today stands.
     private static func habits(_ content: OverviewContent) -> [OverviewRow] {
-        guard content.habitCount > 0 else { return [] }
+        guard content.habitsEnabled, content.habitCount > 0 else { return [] }
         return [
             OverviewRow(
                 id: "habits",

@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { getTenantUserId } from "../auth/usersStore.js";
+import { ForbiddenError } from "../errors.js";
 import { getDatabasesByModuleIds } from "../chokePoint/databasesStore.js";
 import { requireAffectedRows, runAfterCommit, type Queryable } from "../db/pool.js";
 import { publishBadgeCountsInvalidation } from "../notifications/notificationInvalidation.js";
@@ -25,6 +26,29 @@ export async function getAppModules(client: Queryable): Promise<AppModuleState[]
   const { rows } = await client.query<AppModuleDbRow>("SELECT module_key, enabled FROM tenant_app_modules");
   const stored = new Map(rows.map((row) => [row.module_key, row.enabled]));
   return APP_MODULES.map(({ key }) => ({ key, enabled: stored.get(key) ?? false }));
+}
+
+/** Whether the app module is on; a key without a row is off. */
+export async function isAppModuleEnabled(client: Queryable, key: AppModuleKey): Promise<boolean> {
+  const { rows } = await client.query<{ enabled: boolean }>(
+    "SELECT enabled FROM tenant_app_modules WHERE module_key = $1",
+    [key],
+  );
+  return rows[0]?.enabled === true;
+}
+
+/**
+ * Refuses with 403 `app_module_disabled` while the app module is off. The switch row is read `FOR SHARE`, so a
+ * `PATCH /api/app-modules` that switches it off waits for the caller's transaction instead of overtaking it.
+ */
+export async function requireAppModuleOn(client: Queryable, key: AppModuleKey): Promise<void> {
+  const { rows } = await client.query<{ enabled: boolean }>(
+    "SELECT enabled FROM tenant_app_modules WHERE module_key = $1 FOR SHARE",
+    [key],
+  );
+  if (rows[0]?.enabled !== true) {
+    throw new ForbiddenError(`App module ${key} is switched off`, { field: "appModule" }, "app_module_disabled");
+  }
 }
 
 /** One row per catalog key, off. An existing row keeps its value. */

@@ -56,6 +56,8 @@ final class SharedTasksMappingTests: XCTestCase {
         XCTAssertTrue(habits.habitsOnly)
         XCTAssertTrue(habits.filterActive)
         XCTAssertFalse(Tasks.state(tasksState(.content)).habitsOnly)
+        XCTAssertFalse(Tasks.state(tasksState(.content)).habitsEnabled)
+        XCTAssertTrue(Tasks.state(tasksState(.content, habitsEnabled: true)).habitsEnabled)
         XCTAssertTrue(Tasks.state(tasksState(.content, projectId: "p1")).filterActive)
         XCTAssertFalse(Tasks.state(tasksState(.content)).filterActive)
     }
@@ -249,6 +251,7 @@ private extension SharedTasksMappingTests {
         projectId: String? = nil,
         flaggedOnly: Bool = false,
         habitsOnly: Bool = false,
+        habitsEnabled: Bool = false,
         includeSubprojects: Bool = true,
         search: String = "",
         switching: Bool = false,
@@ -269,6 +272,7 @@ private extension SharedTasksMappingTests {
             projectId: projectId,
             flaggedOnly: flaggedOnly,
             habitsOnly: habitsOnly,
+            habitsEnabled: habitsEnabled,
             includeSubprojects: includeSubprojects,
             search: search,
             switching: switching,

@@ -38,10 +38,12 @@ struct TasksFilterMenu: View {
                 Label { Text("tasks.filter.flagged", bundle: .module) } icon: { Image(systemName: "flag") }
             }
             .accessibilityIdentifier(TasksIdentifiers.filterFlagged)
-            Toggle(isOn: habits) {
-                Label { Text("tasks.filter.habits", bundle: .module) } icon: { Image(systemName: "flame") }
+            if state.habitsEnabled {
+                Toggle(isOn: habits) {
+                    Label { Text("tasks.filter.habits", bundle: .module) } icon: { Image(systemName: "flame") }
+                }
+                .accessibilityIdentifier(TasksIdentifiers.filterHabits)
             }
-            .accessibilityIdentifier(TasksIdentifiers.filterHabits)
             if state.filterActive {
                 Button(role: .destructive) { send(.clearFilters) } label: {
                     Label { Text("tasks.clearFilters", bundle: .module) } icon: { Image(systemName: "xmark.circle") }

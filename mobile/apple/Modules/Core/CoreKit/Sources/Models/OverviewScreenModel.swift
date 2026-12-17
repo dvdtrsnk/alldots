@@ -39,6 +39,7 @@ public struct OverviewCollection: Equatable, Sendable, Identifiable {
 /// What the overview shows once it is loaded. `refreshing` is true while a pull to refresh reloads it.
 /// `transcriptsEnabled` is whether the Transcripts app module is switched on, which the Recordings row depends on.
 /// `financeEnabled` is whether the Finance app module is switched on, which the Finance row depends on.
+/// `habitsEnabled` is the same for the Habits app module and its row.
 public struct OverviewContent: Equatable, Sendable {
 
     public var refreshing: Bool
@@ -56,6 +57,7 @@ public struct OverviewContent: Equatable, Sendable {
     public var collections: [OverviewCollection]
     public var transcriptsEnabled: Bool
     public var financeEnabled: Bool
+    public var habitsEnabled: Bool
 
     public init(
         refreshing: Bool = false,
@@ -70,7 +72,8 @@ public struct OverviewContent: Equatable, Sendable {
         projects: [OverviewProject] = [],
         collections: [OverviewCollection] = [],
         transcriptsEnabled: Bool = false,
-        financeEnabled: Bool = false
+        financeEnabled: Bool = false,
+        habitsEnabled: Bool = false
     ) {
         self.refreshing = refreshing
         self.accountEmail = accountEmail
@@ -85,6 +88,7 @@ public struct OverviewContent: Equatable, Sendable {
         self.collections = collections
         self.transcriptsEnabled = transcriptsEnabled
         self.financeEnabled = financeEnabled
+        self.habitsEnabled = habitsEnabled
     }
 }
 

@@ -1280,6 +1280,8 @@
         "modules.transcripts.description",
         "modules.finance.name",
         "modules.finance.description",
+        "modules.habits.name",
+        "modules.habits.description",
         "modules.off.title",
         "modules.off.message",
         "modules.off.confirm",

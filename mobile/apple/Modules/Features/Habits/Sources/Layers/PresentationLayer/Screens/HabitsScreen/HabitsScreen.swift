@@ -11,6 +11,8 @@ struct HabitsScreen: View {
 
     // MARK: - State
     @State private var selected: String?
+    @Environment(\.dismiss)
+    private var dismiss
 
     // MARK: - Init
     /// The view model runs once per screen, when SwiftUI creates the state object.
@@ -38,6 +40,7 @@ struct HabitsScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(HabitsIdentifiers.screen)
             .task { await viewModel.observe() }
+            .onChange(of: viewModel.isFinished) { _, finished in if finished { dismiss() } }
     }
 }
 

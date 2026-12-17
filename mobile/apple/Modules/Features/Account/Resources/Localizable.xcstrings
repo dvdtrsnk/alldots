@@ -2133,6 +2133,38 @@
         }
       }
     },
+    "modules.habits.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Track repeating tasks and their streaks"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleduj opakované úkoly a jejich série"
+          }
+        }
+      }
+    },
+    "modules.habits.name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habits"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zvyky"
+          }
+        }
+      }
+    },
     "modules.movies.description" : {
       "localizations" : {
         "en" : {

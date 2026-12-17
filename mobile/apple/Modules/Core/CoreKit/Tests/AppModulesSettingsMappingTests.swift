@@ -24,7 +24,8 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                     SharedSDK.AppModuleSwitch(key: .movies, enabled: false),
                     SharedSDK.AppModuleSwitch(key: .recipes, enabled: true),
                     SharedSDK.AppModuleSwitch(key: .transcripts, enabled: false),
-                    SharedSDK.AppModuleSwitch(key: .finance, enabled: true)
+                    SharedSDK.AppModuleSwitch(key: .finance, enabled: true),
+                    SharedSDK.AppModuleSwitch(key: .habits, enabled: false)
                 ]
             )
         )
@@ -38,7 +39,8 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                     AppModuleSwitch(key: .movies, enabled: false),
                     AppModuleSwitch(key: .recipes, enabled: true),
                     AppModuleSwitch(key: .transcripts, enabled: false),
-                    AppModuleSwitch(key: .finance, enabled: true)
+                    AppModuleSwitch(key: .finance, enabled: true),
+                    AppModuleSwitch(key: .habits, enabled: false)
                 ]
             )
         )
@@ -88,7 +90,10 @@ final class AppModulesSettingsMappingTests: XCTestCase {
 // MARK: - Kotlin values
 /// Every app module key as Swift and as Kotlin, in the order the server lists them.
 private var keyPairs: [(CoreKit.AppModuleKey, SharedSDK.AppModuleKey)] {
-    [(.books, .books), (.movies, .movies), (.recipes, .recipes), (.transcripts, .transcripts), (.finance, .finance)]
+    [
+        (.books, .books), (.movies, .movies), (.recipes, .recipes), (.transcripts, .transcripts),
+        (.finance, .finance), (.habits, .habits)
+    ]
 }
 
 private func sharedState(
