@@ -32,9 +32,7 @@ struct JournalCaptureRow: View {
                     .disabled(viewModel.state.sending)
                     .accessibilityIdentifier(JournalIdentifiers.captureText)
                 attachMenu
-                if viewModel.state.sending {
-                    ProgressView()
-                } else if canSend {
+                if canSend {
                     Button(action: send) {
                         Label { Text("journal.capture.send", bundle: .module) } icon: {
                             Image(systemName: "arrow.up.circle.fill")

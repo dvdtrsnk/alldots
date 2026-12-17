@@ -47,9 +47,7 @@ struct JournalInboxRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if changing {
-                ProgressView().controlSize(.small)
-            } else if item.status == .waiting {
+            if item.status == .waiting {
                 Image(systemName: "clock")
                     .font(.footnote)
                     .foregroundStyle(item.status.color)
@@ -235,11 +233,6 @@ private extension JournalInboxRow {
                 Label(attachmentName(attachment), systemImage: "paperclip")
                     .font(.footnote)
                     .foregroundStyle(Theme.Colors.accent)
-                if opening {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .accessibilityLabel(Text("journal.attachment.opening", bundle: .module))
-                }
             }
             .contentShape(.rect)
         }

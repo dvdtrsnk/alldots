@@ -88,7 +88,7 @@ private extension RecordingsScreen {
             }
         }
         .groupedListStyle()
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
     }
 }
 

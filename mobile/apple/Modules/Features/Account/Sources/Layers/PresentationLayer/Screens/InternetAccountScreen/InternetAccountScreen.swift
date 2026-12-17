@@ -117,9 +117,6 @@ private extension InternetAccountScreen {
                 Button(role: .destructive) { viewModel.send(.requestRemoval) } label: {
                     HStack {
                         Text("internetAccount.remove", bundle: .module)
-                        if viewModel.state.removal == .loadingImpact || viewModel.state.removal == .removing {
-                            ProgressView()
-                        }
                     }
                 }
                 .disabled(viewModel.state.removal != .idle)
@@ -161,7 +158,6 @@ private extension InternetAccountScreen {
                 Button { viewModel.send(.syncNow) } label: {
                     HStack {
                         Text("internetAccount.syncNow", bundle: .module)
-                        if viewModel.state.syncRequested { ProgressView() }
                     }
                 }
                 .disabled(viewModel.state.syncRequested)
@@ -214,7 +210,6 @@ private extension InternetAccountScreen {
         Button(action: action) {
             HStack {
                 Text(title, bundle: .module)
-                if viewModel.state.signingIn { ProgressView() }
             }
         }
         .disabled(viewModel.state.signingIn)

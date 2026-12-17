@@ -32,7 +32,6 @@ private extension ProjectMailSignalsPreviewSection {
         switch state.preview.phase {
         case .loading where state.preview.threads.isEmpty:
             HStack(spacing: Theme.Spacing.small) {
-                ProgressView()
                 Text("mail.signals.preview.loading", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             }
         case .error:
@@ -56,7 +55,6 @@ private extension ProjectMailSignalsPreviewSection {
                     }
                 }
                 Spacer(minLength: 0)
-                if state.preview.phase == .loading { ProgressView() }
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(MailIdentifiers.signalsPreviewCount)
@@ -113,7 +111,6 @@ private extension ProjectMailSignalsPreviewSection {
         Button { send(.assign) } label: {
             HStack(spacing: Theme.Spacing.small) {
                 Text(verbatim: format("mail.signals.assign", state.preview.threads.count))
-                if state.assigning { ProgressView() }
             }
         }
         .disabled(!state.canAssign)

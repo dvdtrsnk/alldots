@@ -119,7 +119,6 @@ private extension LoginScreen {
     var signInButton: some View {
         Button(action: signIn) {
             HStack(spacing: Theme.Spacing.small) {
-                if viewModel.state.isSigningIn { ProgressView() }
                 Text(viewModel.state.isSigningIn ? "login.signingIn" : "login.signIn", bundle: .module)
                     .font(.headline)
             }
@@ -165,11 +164,7 @@ private extension LoginScreen {
             viewModel.signIn(with: provider, providers: providers)
         } label: {
             HStack(spacing: Theme.Spacing.small) {
-                if viewModel.state.signingInProvider == provider {
-                    ProgressView()
-                } else {
-                    ProviderMark(provider: provider)
-                }
+                ProviderMark(provider: provider)
                 Text(String(
                     format: String(localized: "login.provider.continue", bundle: .module),
                     locale: .current,

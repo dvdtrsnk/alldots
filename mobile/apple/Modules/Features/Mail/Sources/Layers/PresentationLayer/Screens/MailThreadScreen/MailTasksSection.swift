@@ -66,7 +66,7 @@ private extension MailTasksSection {
     var addButton: some View {
         Button(action: add) {
             HStack {
-                if creating { ProgressView() } else { Image(systemName: "plus") }
+                Image(systemName: "plus")
                 Text(creating ? "mail.tasks.adding" : "mail.tasks.add", bundle: .module)
                 Spacer(minLength: 0)
             }

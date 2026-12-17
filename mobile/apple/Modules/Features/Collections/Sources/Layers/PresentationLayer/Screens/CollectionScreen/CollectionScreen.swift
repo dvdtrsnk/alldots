@@ -117,7 +117,7 @@ private extension CollectionScreen {
             .onChange(of: query) { _, text in
                 viewModel.send(.search(text))
             }
-            .refreshable { viewModel.send(.refresh) }
+            .refreshesInBackground(every: nil) { viewModel.send(.refresh) }
             .toolbar {
                 if !isSearching { toolbar(state) }
             }
@@ -198,9 +198,6 @@ private extension CollectionScreen {
                 edit: { editedArea = $0 },
                 send: viewModel.send
             )
-            .overlay(alignment: .top) {
-                if state.refreshing { ProgressView().padding(.top, Theme.Spacing.small) }
-            }
         } else {
             systemList(state, appearance)
         }
@@ -220,14 +217,11 @@ private extension CollectionScreen {
                 }
             }
             if state.hasMore {
-                ProgressView()
+                Color.clear.frame(height: 1)
                     .frame(maxWidth: .infinity)
                     .onAppear { viewModel.send(.loadMore) }
                     .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
             }
-        }
-        .overlay(alignment: .top) {
-            if state.refreshing { ProgressView().padding(.top, Theme.Spacing.small) }
         }
     }
 
@@ -294,12 +288,10 @@ private extension CollectionScreen {
         Button {
             if state.canUpload { isImporting = true } else { isNaming = true }
         } label: {
-            Group {
-                if state.creating { ProgressView().tint(.white) } else { Image(systemName: "plus") }
-            }
-            .font(.title.weight(.light))
-            .foregroundStyle(.white)
-            .frame(width: Theme.Layout.buttonHeight, height: Theme.Layout.buttonHeight)
+            Image(systemName: "plus")
+                .font(.title.weight(.light))
+                .foregroundStyle(.white)
+                .frame(width: Theme.Layout.buttonHeight, height: Theme.Layout.buttonHeight)
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.tint(Theme.Colors.appAccent).interactive(), in: .circle)

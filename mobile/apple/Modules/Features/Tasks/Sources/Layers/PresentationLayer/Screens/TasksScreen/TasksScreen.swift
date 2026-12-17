@@ -101,7 +101,7 @@ extension TasksScreen {
             .scrollDismissesKeyboard(.interactively)
             .animation(.default, value: viewModel.state.groups)
             .animation(.default, value: session?.target)
-            .refreshable {
+            .refreshesInBackground {
                 creations.settle()
                 viewModel.send(.refresh)
             }
@@ -137,9 +137,6 @@ extension TasksScreen {
                 Text("tasks.tabs", bundle: .module)
             }
             .pickerStyle(.segmented)
-            if viewModel.state.switching {
-                ProgressView().frame(maxWidth: .infinity)
-            }
         }
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)

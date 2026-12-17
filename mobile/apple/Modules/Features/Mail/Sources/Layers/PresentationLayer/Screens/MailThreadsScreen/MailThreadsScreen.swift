@@ -94,7 +94,7 @@ private extension MailThreadsScreen {
             }
         }
         .groupedListStyle()
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
     }
 
     func row(_ thread: MailThreadItem) -> some View {
@@ -120,12 +120,9 @@ private extension MailThreadsScreen {
     }
 
     var more: some View {
-        HStack {
-            Spacer()
-            ProgressView()
-            Spacer()
-        }
-        .onAppear { viewModel.send(.loadMore) }
+        Color.clear
+            .frame(height: 1)
+            .onAppear { viewModel.send(.loadMore) }
     }
 
     var empty: some View {

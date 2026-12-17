@@ -29,7 +29,7 @@ struct CollectionGalleryView: View {
                     .padding(.horizontal, Theme.Spacing.medium)
                 }
                 if hasMore {
-                    ProgressView()
+                    Color.clear.frame(height: 1)
                         .frame(maxWidth: .infinity)
                         .id(sections.reduce(0) { $0 + $1.rows.count })
                         .onAppear { send(.loadMore) }

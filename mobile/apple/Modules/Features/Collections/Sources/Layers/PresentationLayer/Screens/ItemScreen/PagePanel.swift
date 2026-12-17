@@ -38,7 +38,7 @@ private extension PagePanel {
     @ViewBuilder var content: some View {
         switch page.status {
         case .loading:
-            ProgressView()
+            EmptyView()
         case .error, .conflict:
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 Text(FailureKind.message(for: page.failure)).foregroundStyle(Theme.Colors.secondaryText)

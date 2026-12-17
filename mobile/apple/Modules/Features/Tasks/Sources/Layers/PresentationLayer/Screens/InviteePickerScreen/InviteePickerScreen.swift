@@ -45,13 +45,9 @@ struct InviteePickerScreen: View {
                         .accessibilityIdentifier(TasksIdentifiers.inviteesCancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if state.saving {
-                        ProgressView()
-                    } else {
-                        Button { viewModel.send(.confirm) } label: { Text("invitees.confirm", bundle: .module) }
-                            .disabled(!state.canConfirm)
-                            .accessibilityIdentifier(TasksIdentifiers.inviteesConfirm)
-                    }
+                    Button { viewModel.send(.confirm) } label: { Text("invitees.confirm", bundle: .module) }
+                        .disabled(!state.canConfirm || state.saving)
+                        .accessibilityIdentifier(TasksIdentifiers.inviteesConfirm)
                 }
             }
         }
@@ -145,7 +141,7 @@ private extension InviteePickerScreen {
         case .idle:
             Section { EmptyView() } footer: { Text("invitees.hint", bundle: .module) }
         case .searching:
-            Section { ProgressView().frame(maxWidth: .infinity) }
+            Section { EmptyView() }
         case .failed(let failure):
             Section {
                 StatusView(.failure(

@@ -74,11 +74,7 @@ private extension SempApprovalCard {
             }
         } else if let outcome = item.outcomeLabel {
             HStack(spacing: 8) {
-                if item.decision == .approving || item.decision == .rejecting || item.decision == .queued {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: outcomeSymbol).foregroundStyle(outcomeColor)
-                }
+                Image(systemName: outcomeSymbol).foregroundStyle(outcomeColor)
                 Text(outcome).font(.subheadline).foregroundStyle(outcomeColor)
             }
             .accessibilityElement(children: .combine)

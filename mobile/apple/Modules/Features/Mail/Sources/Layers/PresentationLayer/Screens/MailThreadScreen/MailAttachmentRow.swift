@@ -68,7 +68,6 @@ private extension MailAttachmentRow {
             }
         } else if file.savePhase == .saving {
             HStack(spacing: Theme.Spacing.small / 2) {
-                ProgressView().controlSize(.small)
                 Text("mail.attachment.saving", bundle: .module).font(.caption)
             }
             .accessibilityElement(children: .combine)

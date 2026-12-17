@@ -136,7 +136,7 @@ private extension SempRunScreen {
 
     var retryButton: some View {
         Button { viewModel.send(.retryRun) } label: {
-            if state.retrying { ProgressView() } else { Text("semp.run.retry", bundle: .module) }
+            Text("semp.run.retry", bundle: .module)
         }
         .listRowButton()
         .disabled(state.retrying)
@@ -147,7 +147,7 @@ private extension SempRunScreen {
         Group {
             switch state.stepsPhase {
             case .none, .loading:
-                ProgressView()
+                EmptyView()
             case .error:
                 Text("semp.run.stepsFailed", bundle: .module).foregroundStyle(.secondary)
             case .ready:

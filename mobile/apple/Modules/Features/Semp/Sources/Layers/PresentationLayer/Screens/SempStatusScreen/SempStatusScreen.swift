@@ -149,7 +149,6 @@ private extension SempStatusScreen {
         Button { viewModel.send(.fix(issueId: issue.id)) } label: {
             if issue.busy {
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
                     Text("semp.status.busy", bundle: .module)
                 }
             } else {

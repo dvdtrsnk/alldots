@@ -128,7 +128,6 @@ private extension RecorderPanel {
 
     var progressCard: some View {
         HStack(spacing: Theme.Spacing.small) {
-            ProgressView()
             Text(state.phase == .saving ? "recorder.saving" : "recorder.uploading", bundle: .module)
                 .font(.subheadline)
         }

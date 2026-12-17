@@ -50,7 +50,7 @@ private extension SempApprovalsScreen {
                 ForEach(state.items) { item in card(item) }
                 if state.hasMore {
                     Button { viewModel.send(.loadMore) } label: {
-                        if state.loadingMore { ProgressView() } else { Text("semp.approvals.more", bundle: .module) }
+                        Text("semp.approvals.more", bundle: .module)
                     }
                     .frame(maxWidth: .infinity)
                 }

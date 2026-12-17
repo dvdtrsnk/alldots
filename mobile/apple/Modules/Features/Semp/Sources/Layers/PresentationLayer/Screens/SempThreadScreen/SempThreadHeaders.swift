@@ -123,7 +123,6 @@ struct SempTickHeader: View {
                 Button { send(.runAgain) } label: {
                     if tick.running {
                         HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
                             Text("semp.tick.running", bundle: .module)
                         }
                     } else {

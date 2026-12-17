@@ -107,7 +107,7 @@ private extension CalendarAgendaScreen {
                 }
                 .accessibilityIdentifier(CalendarIdentifiers.agendaMore)
             } else {
-                ProgressView()
+                Color.clear.frame(height: 1)
                     .frame(maxWidth: .infinity)
                     .onAppear(perform: viewModel.loadMore)
                     .accessibilityIdentifier(CalendarIdentifiers.agendaMore)
