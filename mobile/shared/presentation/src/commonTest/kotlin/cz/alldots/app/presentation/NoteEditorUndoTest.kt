@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.PageWrite
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -58,5 +59,37 @@ class NoteEditorUndoTest : NoteEditorTest() {
         runCurrent()
 
         assertEquals(NOTE_PAGE, pages.markdown["p1"])
+    }
+
+    @Test fun `a merged write is taken back as the page it left`() = runTest(dispatcher) {
+        val kinds = mutableListOf<UndoKind>()
+        backgroundScope.launch { undo.recorded.collect { kinds += it } }
+        val vm = noteViewModel().also { runCurrent() }
+        pages.writeAnswer = { _, markdown -> PageWrite.Merged("\"m1\"", "$markdown\n\nFrom the phone") }
+        typed(vm, 1, "First draft")
+        pages.writeAnswer = null
+
+        undo.undo()
+        runCurrent()
+
+        assertEquals(listOf(UndoKind.EDIT_NOTE), kinds)
+        assertEquals(NOTE_PAGE, pages.markdown["p1"])
+        vm.close()
+    }
+
+    @Test fun `a renamed page is given its title back by undo`() = runTest(dispatcher) {
+        val vm = noteViewModel().also { runCurrent() }
+        val original = vm.state.value.title
+        vm.onAction(NoteEditorAction.SetTitle("Renamed"))
+        runCurrent()
+
+        undo.undo()
+        runCurrent()
+        assertEquals("rename p1 $original", pages.calls.last { it.startsWith("rename") })
+        undo.redo()
+        runCurrent()
+
+        assertEquals("rename p1 Renamed", pages.calls.last { it.startsWith("rename") })
+        vm.close()
     }
 }

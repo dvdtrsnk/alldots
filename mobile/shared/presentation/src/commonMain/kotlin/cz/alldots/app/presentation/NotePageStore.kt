@@ -235,6 +235,7 @@ internal class NotePageStore(
                     blocks = read.blocks
                     origin = read.source
                     host.update { it.copy(blocks = blocks.toEditor(), wordCount = NoteDocument.wordCount(blocks)) }
+                    undo?.written(id, before, written.markdown)
                     written.markdown
                 }
             }

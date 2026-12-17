@@ -65,6 +65,7 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
     private val failedChannel = Channel<FailureKind>(Channel.UNLIMITED)
     private val mutableRevision = MutableStateFlow(0L)
     private val mutableReplays = MutableStateFlow(0L)
+    private var storedChanges = 0L
 
     /** The kind of each change stored, for the native undo manager to list; collect it once. */
     val recorded: Flow<UndoKind> = recordedChannel.receiveAsFlow()
@@ -83,6 +84,7 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
         undoable.addLast(Step(kind, undo, redo))
         if (undoable.size > UNDO_LIMIT) undoable.removeFirst()
         redoable.clear()
+        storedChanges += 1
         recordedChannel.trySend(kind)
         return bump()
     }
@@ -97,6 +99,7 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
             running.withLock {
                 val step = (if (back) undoable.removeLastOrNull() else redoable.removeLastOrNull()) ?: return@withLock
                 bump()
+                val storedBefore = storedChanges
                 val answer = try {
                     if (back) step.undo() else step.redo()
                 } catch (cancelled: CancellationException) {
@@ -105,14 +108,17 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
                     RepositoryResult.Failure(FailureKind.UNAVAILABLE)
                 }
                 when (answer) {
-                    is RepositoryResult.Content -> (if (back) redoable else undoable).addLast(step)
+                    // A change stored while an undo ran ends the redo of that undo.
+                    is RepositoryResult.Content -> {
+                        if (!back) undoable.addLast(step) else if (storedChanges == storedBefore) redoable.addLast(step)
+                    }
                     is RepositoryResult.Failure -> {
                         if (answer.kind == FailureKind.UNAVAILABLE) (if (back) undoable else redoable).addLast(step)
                         failedChannel.trySend(answer.kind)
                     }
                 }
                 bump()
-                mutableReplays.value += 1
+                if (answer is RepositoryResult.Content) mutableReplays.value += 1
             }
         }
     }
