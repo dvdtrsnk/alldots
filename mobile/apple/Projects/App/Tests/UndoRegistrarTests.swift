@@ -1,0 +1,39 @@
+import CoreKit
+import XCTest
+
+@testable import Alldots
+
+/// The changes of a scene reach the window's undo manager, which takes them back and repeats them through the model.
+final class UndoRegistrarTests: XCTestCase {
+
+    // MARK: - Tests
+    @MainActor
+    func testARegisteredChangeIsUndoneAndRedoneThroughTheModel() {
+        let model = ScriptedUndoModel()
+        let registrar = UndoRegistrar(model: model)
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+
+        manager.beginUndoGrouping()
+        registrar.register(.deleteTask, back: true, in: manager)
+        manager.endUndoGrouping()
+        XCTAssertEqual(manager.undoActionName, UndoKind.deleteTask.actionName)
+
+        manager.undo()
+        XCTAssertEqual(model.undoCalls, 1)
+        XCTAssertTrue(manager.canRedo)
+        XCTAssertEqual(manager.redoActionName, UndoKind.deleteTask.actionName)
+
+        manager.redo()
+        XCTAssertEqual(model.redoCalls, 1)
+        XCTAssertTrue(manager.canUndo)
+    }
+
+    @MainActor
+    func testEveryKindOfChangeHasATranslatedName() {
+        for kind in UndoKind.allCases {
+            XCTAssertFalse(kind.actionName.isEmpty)
+            XCTAssertFalse(kind.actionName.hasPrefix("undo."), "\(kind) has no translation")
+        }
+    }
+}

@@ -40,7 +40,7 @@ final class TasksViewModelTests: XCTestCase {
                 title: "Koupit", notes: "", date: nil, timeFrom: nil, projectId: nil, flagged: false,
                 openDetails: false
             ),
-            .openDetails(taskId: "t1"), .dismissNotice, .undo, .redo,
+            .openDetails(taskId: "t1"), .dismissNotice,
             .batch([.rename(taskId: "t1", title: "Nový"), .flag(taskId: "t1", flagged: true)])
         ]
         actions.forEach(viewModel.send)
@@ -71,55 +71,6 @@ final class TasksViewModelTests: XCTestCase {
         defer { observer.cancel() }
         try await eventually { router.shown.count == 2 }
         XCTAssertEqual(router.shown, ["t1", "t2"])
-    }
-
-    @MainActor
-    func testARecordedChangeIsUndoneAndRedoneThroughTheUndoManager() async throws {
-        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
-        let viewModel = TasksViewModel(model: model, router: RouterSpy())
-        let undoManager = UndoManager()
-        viewModel.undoManager = undoManager
-        let observer = Task { await viewModel.observe() }
-        defer { observer.cancel() }
-
-        model.emit(.undoRecorded(.deleteTask))
-        try await eventually { undoManager.canUndo }
-        XCTAssertEqual(undoManager.undoActionName, UndoKind.deleteTask.actionName)
-
-        undoManager.undo()
-        XCTAssertEqual(model.actions, [.undo])
-        XCTAssertTrue(undoManager.canRedo)
-        XCTAssertEqual(undoManager.redoActionName, UndoKind.deleteTask.actionName)
-
-        undoManager.redo()
-        XCTAssertEqual(model.actions, [.undo, .redo])
-        XCTAssertTrue(undoManager.canUndo)
-    }
-
-    @MainActor
-    func testTheBarUndoesThroughTheUndoManagerOrDirectlyWithoutOne() async throws {
-        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
-        let viewModel = TasksViewModel(model: model, router: RouterSpy())
-        viewModel.undo()
-        XCTAssertEqual(model.actions, [.undo])
-
-        let undoManager = UndoManager()
-        viewModel.undoManager = undoManager
-        let observer = Task { await viewModel.observe() }
-        defer { observer.cancel() }
-        model.emit(.undoRecorded(.editTask))
-        try await eventually { undoManager.canUndo }
-        viewModel.undo()
-        XCTAssertEqual(model.actions, [.undo, .undo])
-        XCTAssertTrue(undoManager.canRedo)
-    }
-
-    @MainActor
-    func testEveryKindOfChangeHasAName() {
-        for kind in UndoKind.allCases {
-            XCTAssertFalse(kind.actionName.isEmpty)
-            XCTAssertFalse(kind.actionName.hasPrefix("tasks.undo."), "\(kind) has no translation")
-        }
     }
 
     @MainActor

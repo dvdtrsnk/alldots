@@ -69,9 +69,7 @@ struct TasksScreen: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(TasksIdentifiers.screen)
-            .shakesToUndo()
             .task { await viewModel.observe() }
-            .onChange(of: undoManager, initial: true) { _, manager in viewModel.undoManager = manager }
             .onDisappear {
                 commit()
                 creations.settle()
@@ -293,7 +291,7 @@ extension TasksScreen {
     /// The task deleted last, offered back for a moment.
     @ViewBuilder var undoBar: some View {
         if let deleted = viewModel.state.deleted {
-            TasksUndoBar(title: deleted.title) { viewModel.undo() }
+            TasksUndoBar(title: deleted.title) { undoManager?.undo() }
         }
     }
 

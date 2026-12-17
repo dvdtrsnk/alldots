@@ -58,6 +58,8 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeSyncStatus() -> any SyncStatusScreenModel { real.makeSyncStatus() }
 
+    func makeUndo() -> any UndoModel { real.makeUndo() }
+
     func makeLogin() -> any LoginScreenModel { scriptedLogin ?? real.makeLogin() }
 
     func makeServerEnvironment() -> any ServerEnvironmentScreenModel {

@@ -86,9 +86,7 @@ final class SharedTasksActionMappingTests: XCTestCase {
     }
 
     @MainActor
-    func testTasksMapsUndoRedoAndTheActionsOfOneGesture() throws {
-        XCTAssertTrue(Tasks.action(.undo) is SharedSDK.TasksActionUndo)
-        XCTAssertTrue(Tasks.action(.redo) is SharedSDK.TasksActionRedo)
+    func testTasksMapsTheActionsOfOneGesture() throws {
         let batch = try XCTUnwrap(
             Tasks.action(.batch([.rename(taskId: "t1", title: "Nový"), .flag(taskId: "t1", flagged: true)]))
                 as? SharedSDK.TasksActionBatch
@@ -166,13 +164,5 @@ final class SharedTasksActionMappingTests: XCTestCase {
             Tasks.effect(SharedSDK.TasksEffectOpenDetails(taskId: "t1")),
             .openDetails(taskId: "t1")
         )
-        let kinds: [(SharedSDK.UndoKind, CoreKit.UndoKind)] = [
-            (.addTask, .addTask), (.deleteTask, .deleteTask), (.editTask, .editTask),
-            (.completeTask, .completeTask), (.flagTask, .flagTask), (.moveTask, .moveTask)
-        ]
-        for (shared, expected) in kinds {
-            XCTAssertEqual(Tasks.effect(SharedSDK.TasksEffectUndoRecorded(kind: shared)), .undoRecorded(expected))
-        }
-        XCTAssertEqual(kinds.count, CoreKit.UndoKind.allCases.count)
     }
 }

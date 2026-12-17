@@ -14,13 +14,6 @@ final class TasksViewModel: ObservableObject {
     // MARK: - Published Properties
     @Published private(set) var state: TasksState
 
-    // MARK: - Properties
-    /// The undo manager of the window that shows the screen. The changes the shared ViewModel stores are registered in
-    /// it, so a shake of the phone, ⌘Z and the Edit menu take them back and repeat them.
-    var undoManager: UndoManager? {
-        didSet { undoManager?.levelsOfUndo = Self.undoLevels }
-    }
-
     // MARK: - Init
     init(model: any TasksScreenModel, router: any TasksRouting) {
         self.model = model
@@ -41,12 +34,6 @@ final class TasksViewModel: ObservableObject {
         model.send(action)
     }
 
-    /// Takes back the newest change through the undo manager, which keeps its list of what can be repeated.
-    func undo() {
-        guard let undoManager, undoManager.canUndo else { return send(.undo) }
-        undoManager.undo()
-    }
-
     /// For a screen that is going away: keeps the model, and with it the shared ViewModel, until the server has
     /// answered what was just sent, because releasing the model cancels the requests that are still on their way.
     func finishSaving() {
@@ -65,20 +52,6 @@ final class TasksViewModel: ObservableObject {
 
     // MARK: - Private
     private static let savingLimit = Duration.seconds(60)
-    private static let undoLevels = 50
-
-    /// Registers a stored change as the newest the undo manager can take back; undone, the handler registers the
-    /// change for a redo, and redone, for an undo again.
-    private func register(_ kind: UndoKind, back: Bool) {
-        guard let undoManager else { return }
-        undoManager.registerUndo(withTarget: self) { target in
-            MainActor.assumeIsolated {
-                target.send(back ? .undo : .redo)
-                target.register(kind, back: !back)
-            }
-        }
-        undoManager.setActionName(kind.actionName)
-    }
 }
 
 // MARK: - Routing
@@ -87,7 +60,6 @@ private extension TasksViewModel {
     func route(_ effect: TasksEffect) {
         switch effect {
         case .openDetails(let taskId): router.showDetails(taskId: taskId)
-        case .undoRecorded(let kind): register(kind, back: true)
         }
     }
 }
