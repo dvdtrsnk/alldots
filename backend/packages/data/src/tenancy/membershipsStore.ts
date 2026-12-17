@@ -19,6 +19,7 @@ async function readActiveMembership(
   userId: string,
   lock: "" | " FOR SHARE",
 ): Promise<{ role: MembershipRole } | null> {
+  // `lock` is one of the two constants of the type, never caller input, so the interpolation is safe.
   const { rows } = await client.query<{ role: unknown }>(
     `SELECT role FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'${lock}`,
     [tenantId, userId],

@@ -743,11 +743,12 @@ tenant by earliest, first or `LIMIT 1`.
     order fails a delete or the final check, and the tenant is retried on the next run.
   - Finalisation, in one transaction:
     1. assert that no tenant row remains;
-    2. delete the user and its identity rows;
-    3. insert the tombstone `tenant_deletions(tenant_id, requested_at, completed_at)`, which holds no
+    2. delete the tenant's `tenant_memberships` rows;
+    3. delete the user and its identity rows;
+    4. insert the tombstone `tenant_deletions(tenant_id, requested_at, completed_at)`, which holds no
        email or user id;
-    4. delete the `tenants` row;
-    5. under `LOCK TABLE graphile_worker._private_jobs IN SHARE ROW EXCLUSIVE MODE` with a 2 s lock
+    5. delete the `tenants` row;
+    6. under `LOCK TABLE graphile_worker._private_jobs IN SHARE ROW EXCLUSIVE MODE` with a 2 s lock
        timeout, delete the tenant's idle `_private_job_queues` rows and check that none remain.
 
     The purge is the only writer of that queue table outside graphile-worker.
