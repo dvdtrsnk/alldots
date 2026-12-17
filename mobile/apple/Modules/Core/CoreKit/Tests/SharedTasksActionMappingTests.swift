@@ -166,13 +166,13 @@ final class SharedTasksActionMappingTests: XCTestCase {
             Tasks.effect(SharedSDK.TasksEffectOpenDetails(taskId: "t1")),
             .openDetails(taskId: "t1")
         )
-        let kinds: [(SharedSDK.UndoKind, UndoKind)] = [
+        let kinds: [(SharedSDK.UndoKind, CoreKit.UndoKind)] = [
             (.addTask, .addTask), (.deleteTask, .deleteTask), (.editTask, .editTask),
             (.completeTask, .completeTask), (.flagTask, .flagTask), (.moveTask, .moveTask)
         ]
         for (shared, expected) in kinds {
             XCTAssertEqual(Tasks.effect(SharedSDK.TasksEffectUndoRecorded(kind: shared)), .undoRecorded(expected))
         }
-        XCTAssertEqual(kinds.count, UndoKind.allCases.count)
+        XCTAssertEqual(kinds.count, CoreKit.UndoKind.allCases.count)
     }
 }
