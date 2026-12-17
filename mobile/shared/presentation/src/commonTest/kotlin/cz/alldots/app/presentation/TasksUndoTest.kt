@@ -247,7 +247,7 @@ class TasksUndoTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `moves, completions and the project are recorded with their own kind`() = runTest(dispatcher) {
+    @Test fun `moves completions and the project are recorded with their own kind`() = runTest(dispatcher) {
         content(aTask("a"), aTask("b"))
         val vm = tasks()
         val kinds = vm.recordedKinds(backgroundScope)
