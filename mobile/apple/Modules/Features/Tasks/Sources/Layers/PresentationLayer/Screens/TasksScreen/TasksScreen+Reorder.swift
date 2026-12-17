@@ -15,7 +15,13 @@ extension TasksScreen {
             item: { id, kind in
                 if let row = row(id) { rowView(row, in: kind) }
             },
-            placeholder: { _ in Color.clear.frame(height: 1).listRowSeparator(.hidden) }
+            placeholder: { _ in
+                Color.clear
+                    .frame(height: 1)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .accessibilityHidden(true)
+            }
         )
     }
 

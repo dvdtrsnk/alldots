@@ -103,6 +103,7 @@ extension TasksScreen {
                     if !searching && !isSearching { addRows }
                 }
                 .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 1)
             )
             .scrollDismissesKeyboard(.interactively)
             .animation(.default, value: viewModel.state.groups)
