@@ -32,6 +32,8 @@ enum class UndoKind {
     MOVE_TASK,
     EDIT_ITEM,
     DELETE_ITEM,
+    ADD_ITEM,
+    MOVE_ITEM,
 }
 
 /** A write that takes a change back or repeats it. */
@@ -129,6 +131,10 @@ internal class ItemUndo(val items: ItemRepository, private val center: UndoCente
     fun delete(kind: ItemKind, id: String): UndoWrite = { items.delete(kind, id) }
 
     fun restore(id: String): UndoWrite = { items.restore(id) }
+
+    fun record(kind: UndoKind, undo: UndoWrite, redo: UndoWrite) {
+        center.record(kind, undo, redo)
+    }
 
     /** Stores the change of [before] that [written] answered, when it has an inverse and is not part of a series. */
     fun edited(before: WorkItem, written: WorkItem, change: ItemChange) {

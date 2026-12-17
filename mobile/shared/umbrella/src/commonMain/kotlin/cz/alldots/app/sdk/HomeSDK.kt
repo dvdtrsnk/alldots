@@ -276,7 +276,7 @@ class HomeSDK(
     fun debugAlarmViewModel(): DebugAlarmViewModel = debugViewModels.debugAlarmViewModel()
 
     /** The calendar, its calendars list, its invitations and the new item form. */
-    val calendar: CalendarSDK = CalendarSDK(auth.api, syncChanges, calendarChanges)
+    val calendar: CalendarSDK = CalendarSDK(auth.api, syncChanges, calendarChanges, work.details, undo)
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
     val semp: SempSDK = SempSDK(auth.api)

@@ -148,7 +148,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         }
     }
 
-    private val itemRepository = object : ItemRepository {
+    val itemRepository = object : ItemRepository {
         override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = onLoad(kind, id)
 
         override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
