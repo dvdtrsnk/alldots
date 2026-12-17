@@ -268,6 +268,7 @@ class HabitsViewModelTest : MainDispatcherTest() {
         repository.gates.add(gate)
         val vm = HabitsViewModel(repository)
         runCurrent()
+        assertEquals(1, repository.loads)
         vm.close()
         gate.complete(Unit)
         runCurrent()
