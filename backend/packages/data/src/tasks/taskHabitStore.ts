@@ -104,10 +104,11 @@ export async function enableTaskHabit(
       rule: input.rule,
       anchorDate: input.anchorDate,
     });
-    await client.query(
+    const reopened = await client.query(
       "UPDATE task_habits SET ended_on = NULL, schedule_epochs = $2::jsonb WHERE series_id = $1::uuid",
       [input.seriesId, JSON.stringify(epochs)],
     );
+    requireAffectedRows(reopened, "task_habits row");
     return { ...existing, endedOn: null, epochs };
   }
   const epochs: HabitScheduleEpoch[] = [
