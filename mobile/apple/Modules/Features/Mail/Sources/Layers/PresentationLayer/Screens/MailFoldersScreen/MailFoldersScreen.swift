@@ -74,7 +74,7 @@ private extension MailFoldersScreen {
             }
         }
         .groupedListStyle()
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
     }
 
     func smart(

@@ -37,7 +37,6 @@ private extension SubprojectsSection {
     var header: some View {
         HStack {
             Text("project.subprojects", bundle: .module)
-            if project.closing { ProgressView().controlSize(.small) }
         }
         .accessibilityIdentifier(CollectionsIdentifiers.projectSubprojects)
     }

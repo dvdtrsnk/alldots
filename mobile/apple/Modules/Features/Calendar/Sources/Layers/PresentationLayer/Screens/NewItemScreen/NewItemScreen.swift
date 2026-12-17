@@ -113,19 +113,15 @@ private extension NewItemScreen {
             .accessibilityIdentifier(CalendarSheetIdentifiers.newItemKind)
         }
         ToolbarItem(placement: .confirmationAction) {
-            if saving {
-                ProgressView()
-            } else {
-                Button { viewModel.create(form) } label: {
-                    Label {
-                        Text("newItem.add", tableName: "Sheets", bundle: .module)
-                    } icon: {
-                        Image(systemName: "checkmark")
-                    }
+            Button { viewModel.create(form) } label: {
+                Label {
+                    Text("newItem.add", tableName: "Sheets", bundle: .module)
+                } icon: {
+                    Image(systemName: "checkmark")
                 }
-                .disabled(!form.canSubmit)
-                .accessibilityIdentifier(CalendarSheetIdentifiers.newItemAdd)
             }
+            .disabled(!form.canSubmit || saving)
+            .accessibilityIdentifier(CalendarSheetIdentifiers.newItemAdd)
         }
     }
 }

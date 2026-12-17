@@ -104,11 +104,7 @@ private extension SempThreadScreen {
 
     var loadOlder: some View {
         Button { viewModel.send(.loadOlder) } label: {
-            if state.loadingOlder {
-                ProgressView().controlSize(.small)
-            } else {
-                Text("semp.thread.loadOlder", bundle: .module)
-            }
+            Text("semp.thread.loadOlder", bundle: .module)
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.Colors.accent)

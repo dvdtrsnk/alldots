@@ -91,13 +91,6 @@ private extension InvitationRow {
         }
         .frame(minHeight: Theme.Layout.rowHeight - Theme.Spacing.medium)
         .disabled(answering != nil)
-        .overlay {
-            if answering == item.id {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.regularMaterial, in: .rect(cornerRadius: Theme.Spacing.small))
-            }
-        }
     }
 
     func answer(

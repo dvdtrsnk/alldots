@@ -61,9 +61,7 @@ private extension SempChatsScreen {
             }
             if state.hasMore {
                 Button { viewModel.send(.loadMore) } label: {
-                    Group {
-                        if state.loadingMore { ProgressView() } else { Text("semp.chats.more", bundle: .module) }
-                    }
+                    Text("semp.chats.more", bundle: .module)
                     .frame(maxWidth: .infinity)
                 }
                 .listRowButton()

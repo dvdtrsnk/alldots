@@ -35,7 +35,7 @@ struct CollectionSectionedListView: View {
                     sectionView(section)
                 }
                 if hasMore {
-                    ProgressView()
+                    Color.clear.frame(height: 1)
                         .frame(maxWidth: .infinity)
                         .onAppear { send(.loadMore) }
                         .accessibilityIdentifier(CollectionsIdentifiers.loadMore)

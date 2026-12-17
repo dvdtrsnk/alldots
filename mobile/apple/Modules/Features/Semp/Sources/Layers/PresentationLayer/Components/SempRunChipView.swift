@@ -57,7 +57,7 @@ private extension SempRunChipView {
         VStack(alignment: .leading, spacing: 8) {
             switch chip.stepsPhase {
             case .none, .loading:
-                ProgressView().controlSize(.small)
+                EmptyView()
             case .error:
                 Text("semp.run.stepsFailed", bundle: .module).font(.footnote).foregroundStyle(.secondary)
             case .ready:

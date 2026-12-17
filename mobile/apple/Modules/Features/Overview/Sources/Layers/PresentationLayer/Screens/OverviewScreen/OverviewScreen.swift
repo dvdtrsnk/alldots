@@ -111,7 +111,7 @@ private extension OverviewScreen {
         .groupedListStyle()
         .scrollContentBackground(.hidden)
         .paperScroll(paperScroll)
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
         .accessibilityIdentifier(OverviewIdentifiers.content)
     }
 

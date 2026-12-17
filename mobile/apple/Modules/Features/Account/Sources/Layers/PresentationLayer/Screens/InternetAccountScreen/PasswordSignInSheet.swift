@@ -44,11 +44,7 @@ struct PasswordSignInSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button { send(.submit(password: password, username: username)) } label: {
-                        if signIn.submitting {
-                            ProgressView()
-                        } else {
-                            Text("internetAccounts.add.signIn.submit", bundle: .module)
-                        }
+                        Text("internetAccounts.add.signIn.submit", bundle: .module)
                     }
                     .disabled(signIn.submitting)
                     .accessibilityIdentifier(AccountIdentifiers.passwordSignInSubmit)

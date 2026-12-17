@@ -169,7 +169,6 @@ extension MeetingScreen {
                 Text(recordingDetails(row)).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText)
                 if row.processing {
                     HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
                         Text("meeting.recording.processing", bundle: .module)
                             .font(.footnote)
                             .foregroundStyle(Theme.Colors.secondaryText)

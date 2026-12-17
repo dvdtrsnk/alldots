@@ -91,11 +91,7 @@ private extension PasswordResetScreen {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button(action: submit) {
-                    if viewModel.state.isSending {
-                        ProgressView()
-                    } else {
-                        Text("passwordReset.submit", bundle: .module)
-                    }
+                    Text("passwordReset.submit", bundle: .module)
                 }
                 .disabled(!viewModel.state.canSubmit)
                 .accessibilityIdentifier(AuthIdentifiers.passwordResetSubmit)

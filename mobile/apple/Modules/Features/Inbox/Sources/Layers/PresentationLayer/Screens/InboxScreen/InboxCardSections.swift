@@ -88,11 +88,6 @@ private extension InboxSourceView {
                 )
                 .font(.subheadline)
                 .foregroundStyle(Theme.Colors.accent)
-                if opening {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .accessibilityLabel(Text("inbox.attachment.opening", bundle: .module))
-                }
             }
             .contentShape(.rect)
         }
@@ -124,7 +119,6 @@ struct InboxNoticeView: View {
             switch card.approvable {
             case .computing:
                 HStack(spacing: Theme.Spacing.small) {
-                    ProgressView()
                     Text("inbox.computing", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
                 }
             case .computeFailed:

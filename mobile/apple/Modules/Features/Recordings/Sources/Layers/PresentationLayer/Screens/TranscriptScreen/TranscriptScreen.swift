@@ -96,14 +96,13 @@ extension TranscriptScreen {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.Colors.destructive)
                     }
                 } else {
-                    ProgressView()
                     Text("transcript.processing", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
                 }
             }
             .frame(maxWidth: .infinity)
             .padding(Theme.Spacing.large)
         }
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
     }
 
     var transcriptList: some View {
@@ -117,7 +116,7 @@ extension TranscriptScreen {
             }
         }
         .groupedListStyle()
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
     }
 
     var header: some View {

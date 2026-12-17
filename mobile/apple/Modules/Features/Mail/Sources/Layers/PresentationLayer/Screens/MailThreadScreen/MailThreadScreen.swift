@@ -79,7 +79,7 @@ private extension MailThreadScreen {
             .padding(.bottom, Theme.Spacing.large)
         }
         .background(Theme.Colors.groupedBackground)
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
         .safeAreaInset(edge: .bottom) { if viewModel.state.canReply { replyBar } }
     }
 

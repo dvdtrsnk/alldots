@@ -71,7 +71,6 @@ private extension MailMessageCard {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 preview
                 HStack(spacing: Theme.Spacing.small) {
-                    ProgressView().controlSize(.small)
                     Text("mail.message.loading", bundle: .module)
                         .font(.footnote)
                         .foregroundStyle(Theme.Colors.secondaryText)

@@ -48,7 +48,7 @@ private extension Viewfinder {
         } else if let frame {
             Image(decorative: frame, scale: 1).resizable().scaledToFill()
         } else {
-            ProgressView().tint(.white)
+            Color.clear
         }
     }
 }

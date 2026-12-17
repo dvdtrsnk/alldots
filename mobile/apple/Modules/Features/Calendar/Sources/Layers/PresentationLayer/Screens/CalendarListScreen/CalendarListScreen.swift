@@ -106,7 +106,7 @@ private extension CalendarListScreen {
                 Text("calendars.footer", tableName: "Sheets", bundle: .module)
             }
         }
-        .refreshable { send(.refresh) }
+        .refreshesInBackground { send(.refresh) }
         .clearsFloatingControls()
     }
 

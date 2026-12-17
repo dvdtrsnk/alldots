@@ -54,7 +54,6 @@ struct DeletionAlert: ViewModifier {
     // MARK: - Body
     func body(content: Content) -> some View {
         content
-            .overlay { if deletion?.loading == true || deletion?.deleting == true { ProgressView() } }
             .alert(
                 Text("delete.title", bundle: .module),
                 isPresented: Binding(

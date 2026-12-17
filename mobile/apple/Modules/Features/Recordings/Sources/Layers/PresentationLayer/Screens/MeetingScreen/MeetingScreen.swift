@@ -89,7 +89,7 @@ extension MeetingScreen {
                 contextSection
             }
             .groupedListStyle()
-            .refreshable { await viewModel.refresh() }
+            .refreshesInBackground { await viewModel.refresh() }
         }
     }
 

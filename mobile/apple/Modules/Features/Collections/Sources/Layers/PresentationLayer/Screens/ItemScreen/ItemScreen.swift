@@ -62,8 +62,7 @@ private extension ItemScreen {
                 ItemContent(state: state, header: header, send: viewModel.send)
             }
         }
-        .refreshable { viewModel.send(.refresh) }
-        .overlay(alignment: .top) { if state.saving { ProgressView().padding(.top, Theme.Spacing.small) } }
+        .refreshesInBackground { viewModel.send(.refresh) }
         .sheet(isPresented: pickerBinding) {
             if let picker = state.picker { RelationPickerSheet(picker: picker, send: viewModel.send) }
         }

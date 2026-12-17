@@ -98,7 +98,6 @@ private extension SempEntryView {
 
     func progress(_ text: String) -> some View {
         HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
             Text(text).font(.footnote).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)

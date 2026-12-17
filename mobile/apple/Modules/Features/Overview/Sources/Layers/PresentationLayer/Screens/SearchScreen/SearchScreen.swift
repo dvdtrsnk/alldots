@@ -119,9 +119,7 @@ private extension SearchScreen {
         case .recents:
             recents(state.recents)
         case .searching where state.groups.isEmpty:
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .padding(.top, Theme.Spacing.large)
+            EmptyView()
         case .searching, .results:
             groups(state.groups)
         case .empty:

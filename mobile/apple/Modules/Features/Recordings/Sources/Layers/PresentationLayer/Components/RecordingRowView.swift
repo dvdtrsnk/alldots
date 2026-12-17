@@ -38,7 +38,6 @@ private extension RecordingRowView {
 
     var chip: some View {
         HStack(spacing: 5) {
-            if row.processing { ProgressView().controlSize(.mini) }
             chipText
         }
         .font(.caption)

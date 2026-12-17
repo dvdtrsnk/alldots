@@ -71,11 +71,7 @@ private extension ServerEnvironmentRows {
                 Text(environment.title, bundle: .module).foregroundStyle(.primary)
                 Spacer()
                 if selected {
-                    if viewModel.state.isSwitching {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "checkmark").foregroundStyle(Theme.Colors.brand)
-                    }
+                    Image(systemName: "checkmark").foregroundStyle(Theme.Colors.brand)
                 }
             }
             .contentShape(Rectangle())
