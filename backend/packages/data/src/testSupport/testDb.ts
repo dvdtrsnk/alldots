@@ -102,7 +102,7 @@ export async function resetDatabase(pool: Pool): Promise<void> {
       EXECUTE 'TRUNCATE ' || tables || ' RESTART IDENTITY CASCADE';
     END $$;
   `);
-  await pool.query("INSERT INTO tenants (id, status) VALUES ($1, 'active')", [getTenantZeroId()]);
+  await pool.query("INSERT INTO tenants (id, kind, status) VALUES ($1, 'personal', 'active')", [getTenantZeroId()]);
   await pool.query(`TRUNCATE graphile_worker._private_jobs RESTART IDENTITY CASCADE`);
 }
 

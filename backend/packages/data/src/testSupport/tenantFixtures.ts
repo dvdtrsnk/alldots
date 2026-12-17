@@ -16,6 +16,7 @@ import { createPool, withTransaction, type CreatePoolOptions } from "../db/pool.
  */
 
 type TenantStatus = "provisioning" | "active" | "suspended" | "deleting";
+type TenantKind = "personal" | "space";
 type RuntimeRole = "alldots_data" | "alldots_side";
 
 /**
@@ -73,8 +74,12 @@ export function bindToTenantZero<T extends object>(target: T): T {
   });
 }
 
-export async function createTestTenant(pool: Pool, options: { status?: TenantStatus } = {}): Promise<string> {
-  const { rows } = await pool.query<{ id: string }>("INSERT INTO tenants (status) VALUES ($1) RETURNING id", [
+export async function createTestTenant(
+  pool: Pool,
+  options: { status?: TenantStatus; kind?: TenantKind } = {},
+): Promise<string> {
+  const { rows } = await pool.query<{ id: string }>("INSERT INTO tenants (kind, status) VALUES ($1, $2) RETURNING id", [
+    options.kind ?? "personal",
     options.status ?? "active",
   ]);
   const row = rows[0];

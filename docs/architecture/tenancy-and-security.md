@@ -1,8 +1,9 @@
 # Tenancy and security
 
-A tenant is one user's complete Alldots environment, 1:1 with that user. Tenants share nothing. All
-tenants live in one database and one schema. Postgres row-level security (RLS) isolates them, and a
-tenant scope that every process carries in memory selects the tenant.
+A tenant is a complete, isolated Alldots environment. It is either a user's personal tenant, 1:1 with that
+user, or a space that several users share through memberships. Tenants share nothing. All tenants live in one
+database and one schema. Postgres row-level security (RLS) isolates them, and a tenant scope that every
+process carries in memory selects the tenant.
 
 Related documents:
 
@@ -18,8 +19,9 @@ Related documents:
 
 ### Row-level security
 
-- `tenants(id, status ∈ provisioning|active|suspended|deleting, created_at, status_changed_at)` is
-  global. `users.tenant_id` is `NOT NULL UNIQUE`, and `users.role ∈ admin|member`.
+- `tenants(id, kind ∈ personal|space, status ∈ provisioning|active|suspended|deleting, created_at,
+  status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names the user's personal
+  tenant, and `users.role ∈ admin|member`.
 - `app_current_tenant()` is `NULLIF(current_setting('app.tenant_id', true), '')::uuid`. The `NULLIF`
   is required: once a transaction-local `set_config` ends, the setting reads `''`, not NULL.
 - `app_tenant_default()` returns `app_current_tenant()` and nothing else. It does not fall back to a
@@ -55,13 +57,36 @@ Related documents:
 - Keys that stay global on purpose: `users.email`, token hashes, `graph_subscription_id`, push
   endpoints and device tokens, process and check keys.
 
+### Tenant kinds and memberships
+
+- `tenants.kind` is `personal` or `space`. A personal tenant belongs to exactly one user, through
+  `users.tenant_id`. A space has no row in `users`: a trigger on `users` refuses a user bound to a tenant of
+  another kind, on insert and on a change of `tenant_id`.
+- `tenant_memberships(tenant_id, user_id, role, state, created_at, state_changed_at)` is global, with the
+  primary key `(tenant_id, user_id)`. `role` is `owner`, `editor` or `viewer`; `state` is `active`, `left` or
+  `removed`. A row stays after the member leaves or is removed, so a reference to that member stays valid.
+- A tenant has at most one `active` `owner`, held by a partial unique index. An owner row in state `left` or
+  `removed` does not count, so a new owner can be added next to it.
+- A personal tenant has exactly one membership: its user, `owner`, `active`. A trigger on `users` inserts it
+  in the statement that inserts the user, so no user exists without it. The tenant purge deletes the
+  tenant's membership rows before its users.
+- A reference from a tenant table to a user is `(tenant_id, <user column>) REFERENCES
+  tenant_memberships (tenant_id, user_id)`, next to the single-column key to `users (id)`. It accepts a member
+  of the row's tenant in any state and refuses everyone else.
+- `space_profiles` is a tenant table keyed by `tenant_id` that holds a space's name, locale, color and icon.
+  A trigger refuses a row whose tenant is not of kind `space`.
+- `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a
+  tenant (`getActiveMembership`, and `lockActiveMembership`, which holds the row `FOR SHARE`) and the
+  user's active memberships in `active` spaces (`listActiveSpaceMemberships`).
+
 ### Deploy-time verification
 
 `backend/packages/data/src/db/tenancyInvariants.ts` (`verifyTenancyCli.ts`, run by every deploy)
 refuses a catalog that breaks any of these: table classification, `tenant_id` column shape, RLS and
 both policies, the strict `app_tenant_default()`, runtime role attributes, foreign keys to `items` over
-`(tenant_id, id)`, `SECURITY DEFINER` function shape, and validated tenant foreign keys. The verifier checks the
-declared shapes. It does not prove arbitrary policy expressions or function bodies correct.
+`(tenant_id, id)`, `SECURITY DEFINER` function shape, validated tenant foreign keys, and personal tenants (no
+user bound to a tenant that is not personal, and every personal tenant with a user holds that user's `active`
+`owner` membership). The verifier checks the declared shapes. It does not prove arbitrary policy expressions or function bodies correct.
 
 ## Database roles
 

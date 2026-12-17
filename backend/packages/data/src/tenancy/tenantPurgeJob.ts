@@ -13,6 +13,7 @@ import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { assertAnotherActiveAdminRemains, LastAdminError, lockAdminMembership } from "./accountsAdminStore.js";
 import { beginTenantDeletion } from "./deleteAccount.js";
 import { logger } from "./logger.js";
+import { deleteTenantMemberships } from "./membershipsStore.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
 
 /** Erases `deleting` tenants outside the choke point: bytes before rows, under per-tenant try-locks. */
@@ -246,6 +247,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
       "SELECT id, email FROM users WHERE tenant_id = $1",
       [ctx.tenantId],
     );
+    await deleteTenantMemberships(client, ctx.tenantId);
     for (const user of users) {
       const email = normalizeEmail(user.email);
       // Zero rows is valid: a user may have no sessions, tokens, attempts or invites. Each count is read where it is

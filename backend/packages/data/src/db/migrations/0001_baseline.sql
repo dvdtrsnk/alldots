@@ -134,6 +134,37 @@ CREATE FUNCTION public.app_tenant_default() RETURNS uuid
 
 COMMENT ON FUNCTION public.app_tenant_default() IS 'Strict: the tenant of the current scope (app.tenant_id), or NULL outside one.';
 
+CREATE FUNCTION public.create_personal_membership() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  INSERT INTO public.tenant_memberships (tenant_id, user_id, role, state) VALUES (NEW.tenant_id, NEW.id, 'owner', 'active');
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION public.enforce_personal_user_tenant() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.tenants WHERE id = NEW.tenant_id AND kind <> 'personal') THEN
+    RAISE EXCEPTION 'a user can only be bound to a personal tenant' USING ERRCODE = 'check_violation', TABLE = 'users';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION public.enforce_space_profile_tenant() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.tenants WHERE id = NEW.tenant_id AND kind = 'space') THEN
+    RAISE EXCEPTION 'a space profile can only belong to a space tenant' USING ERRCODE = 'check_violation', TABLE = 'space_profiles';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION public.enforce_relation_cardinality() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -3174,6 +3205,33 @@ CREATE INDEX sessions_user_id_idx ON public.sessions USING btree (user_id);
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.sessions TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- space_profiles
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.space_profiles (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    name text NOT NULL,
+    locale text NOT NULL,
+    color text,
+    icon text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT space_profiles_color_format CHECK (((color IS NULL) OR (color ~ '^#[0-9A-F]{6}$'::text))),
+    CONSTRAINT space_profiles_icon_format CHECK (((icon IS NULL) OR (icon ~ '^[a-z][a-z0-9-]{0,63}$'::text))),
+    CONSTRAINT space_profiles_locale_check CHECK ((locale = ANY (ARRAY['cs'::text, 'en'::text]))),
+    CONSTRAINT space_profiles_name_check CHECK (((btrim(name) <> ''::text) AND (char_length(name) <= 120)))
+);
+
+COMMENT ON TABLE public.space_profiles IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.space_profiles
+    ADD CONSTRAINT space_profiles_pkey PRIMARY KEY (tenant_id);
+
+CREATE TRIGGER space_profiles_space_tenant_trigger BEFORE INSERT OR UPDATE OF tenant_id ON public.space_profiles FOR EACH ROW EXECUTE FUNCTION public.enforce_space_profile_tenant();
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_profiles TO alldots_data;
+GRANT SELECT ON TABLE public.space_profiles TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- sync_changes
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3362,6 +3420,32 @@ ALTER TABLE ONLY public.tenant_keys
 GRANT SELECT,INSERT,DELETE ON TABLE public.tenant_keys TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- tenant_memberships
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.tenant_memberships (
+    tenant_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    role text NOT NULL,
+    state text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    state_changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_memberships_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'editor'::text, 'viewer'::text]))),
+    CONSTRAINT tenant_memberships_state_check CHECK ((state = ANY (ARRAY['active'::text, 'left'::text, 'removed'::text])))
+);
+
+COMMENT ON TABLE public.tenant_memberships IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.tenant_memberships
+    ADD CONSTRAINT tenant_memberships_pkey PRIMARY KEY (tenant_id, user_id);
+
+CREATE UNIQUE INDEX tenant_memberships_active_owner_uq ON public.tenant_memberships USING btree (tenant_id) WHERE ((role = 'owner'::text) AND (state = 'active'::text));
+
+CREATE INDEX tenant_memberships_user_id_idx ON public.tenant_memberships USING btree (user_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.tenant_memberships TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- tenant_observability_checks
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3396,6 +3480,8 @@ CREATE TABLE public.tenants (
     status text DEFAULT 'provisioning'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     status_changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text DEFAULT 'personal'::text NOT NULL,
+    CONSTRAINT tenants_kind_check CHECK ((kind = ANY (ARRAY['personal'::text, 'space'::text]))),
     CONSTRAINT tenants_status_check CHECK ((status = ANY (ARRAY['provisioning'::text, 'active'::text, 'suspended'::text, 'deleting'::text])))
 );
 
@@ -3489,9 +3575,11 @@ ALTER TABLE ONLY public.users
 
 CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email);
 
-CREATE UNIQUE INDEX users_tenant_id_id_uq ON public.users USING btree (tenant_id, id);
-
 CREATE UNIQUE INDEX users_tenant_id_key ON public.users USING btree (tenant_id);
+
+CREATE TRIGGER users_personal_tenant_trigger BEFORE INSERT OR UPDATE OF tenant_id ON public.users FOR EACH ROW EXECUTE FUNCTION public.enforce_personal_user_tenant();
+
+CREATE TRIGGER users_personal_membership_trigger AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.create_personal_membership();
 
 GRANT SELECT (id, created_at, email, locale, tenant_id, role, display_name) ON TABLE public.users TO alldots_side;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.users TO alldots_data;
@@ -3627,7 +3715,7 @@ ALTER TABLE ONLY public.agent_guidance_drift_findings
     ADD CONSTRAINT agent_guidance_drift_findings_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.agent_guidance_drift_findings
-    ADD CONSTRAINT agent_guidance_drift_findings_resolved_by_tenant_fkey FOREIGN KEY (tenant_id, resolved_by) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT agent_guidance_drift_findings_resolved_by_tenant_fkey FOREIGN KEY (tenant_id, resolved_by) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.agent_guidance_drift_findings
     ADD CONSTRAINT agent_guidance_drift_findings_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -3660,7 +3748,7 @@ ALTER TABLE ONLY public.agent_runs
     ADD CONSTRAINT agent_runs_actor_user_id_fkey FOREIGN KEY (actor_user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.agent_runs
-    ADD CONSTRAINT agent_runs_actor_user_id_tenant_fkey FOREIGN KEY (tenant_id, actor_user_id) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT agent_runs_actor_user_id_tenant_fkey FOREIGN KEY (tenant_id, actor_user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.agent_runs
     ADD CONSTRAINT agent_runs_heartbeat_id_fkey FOREIGN KEY (heartbeat_id) REFERENCES public.project_heartbeats(id);
@@ -3711,13 +3799,13 @@ ALTER TABLE ONLY public.app_preferences
     ADD CONSTRAINT app_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.app_preferences
-    ADD CONSTRAINT app_preferences_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT app_preferences_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.approval_requests
     ADD CONSTRAINT approval_requests_decided_by_fkey FOREIGN KEY (decided_by) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.approval_requests
-    ADD CONSTRAINT approval_requests_decided_by_tenant_fkey FOREIGN KEY (tenant_id, decided_by) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT approval_requests_decided_by_tenant_fkey FOREIGN KEY (tenant_id, decided_by) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.approval_requests
     ADD CONSTRAINT approval_requests_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -3930,7 +4018,7 @@ ALTER TABLE ONLY public.mail_oauth_states
     ADD CONSTRAINT mail_oauth_states_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.mail_oauth_states
-    ADD CONSTRAINT mail_oauth_states_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.users(tenant_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT mail_oauth_states_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.mail_sent_copies
     ADD CONSTRAINT mail_sent_copies_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -3966,7 +4054,7 @@ ALTER TABLE ONLY public.notification_preferences
     ADD CONSTRAINT notification_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.notification_preferences
-    ADD CONSTRAINT notification_preferences_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT notification_preferences_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.notifications
     ADD CONSTRAINT notifications_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -3975,7 +4063,7 @@ ALTER TABLE ONLY public.notifications
     ADD CONSTRAINT notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.notifications
-    ADD CONSTRAINT notifications_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT notifications_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.password_reset_tokens
     ADD CONSTRAINT password_reset_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
@@ -3987,7 +4075,7 @@ ALTER TABLE ONLY public.project_agent_guidance
     ADD CONSTRAINT project_agent_guidance_owner_user_id_fkey FOREIGN KEY (owner_user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.project_agent_guidance
-    ADD CONSTRAINT project_agent_guidance_owner_user_id_tenant_fkey FOREIGN KEY (tenant_id, owner_user_id) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT project_agent_guidance_owner_user_id_tenant_fkey FOREIGN KEY (tenant_id, owner_user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.project_agent_guidance
     ADD CONSTRAINT project_agent_guidance_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -4119,7 +4207,7 @@ ALTER TABLE ONLY public.semp_problems
     ADD CONSTRAINT semp_problems_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.semp_problems
-    ADD CONSTRAINT semp_problems_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT semp_problems_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.semp_threads
     ADD CONSTRAINT semp_threads_heartbeat_fkey FOREIGN KEY (tenant_id, heartbeat_id) REFERENCES public.project_heartbeats(tenant_id, id) ON DELETE RESTRICT;
@@ -4129,6 +4217,9 @@ ALTER TABLE ONLY public.semp_threads
 
 ALTER TABLE ONLY public.sessions
     ADD CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.space_profiles
+    ADD CONSTRAINT space_profiles_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.sync_changes
     ADD CONSTRAINT sync_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -4152,13 +4243,19 @@ ALTER TABLE ONLY public.tenant_exports
     ADD CONSTRAINT tenant_exports_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.tenant_exports
-    ADD CONSTRAINT tenant_exports_requested_by_tenant_fkey FOREIGN KEY (tenant_id, requested_by) REFERENCES public.users(tenant_id, id);
+    ADD CONSTRAINT tenant_exports_requested_by_tenant_fkey FOREIGN KEY (tenant_id, requested_by) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.tenant_exports
     ADD CONSTRAINT tenant_exports_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.tenant_keys
     ADD CONSTRAINT tenant_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.tenant_memberships
+    ADD CONSTRAINT tenant_memberships_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.tenant_memberships
+    ADD CONSTRAINT tenant_memberships_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.tenant_observability_checks
     ADD CONSTRAINT tenant_observability_checks_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -4791,6 +4888,12 @@ ALTER TABLE public.semp_threads ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.semp_threads AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.semp_threads USING (true) WITH CHECK (true);
+
+ALTER TABLE public.space_profiles ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.space_profiles AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.space_profiles USING (true) WITH CHECK (true);
 
 ALTER TABLE public.sync_changes ENABLE ROW LEVEL SECURITY;
 

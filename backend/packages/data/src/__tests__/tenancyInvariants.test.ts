@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
+import { requireSingleRow } from "../db/pool.js";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { findTenancyViolations, verifyTenancy, type TenancyViolation } from "../db/tenancyInvariants.js";
@@ -144,6 +145,79 @@ describe("findTenancyViolations", () => {
           invariant: "foreignKey",
           object: "views.views_database_id_tenant_fkey",
           detail: "foreign key over tenant_id is not validated",
+        },
+      ]);
+    });
+  });
+
+  describe("personalTenant", () => {
+    const INSERT_USER =
+      "INSERT INTO users (email, password_hash, tenant_id) SELECT $1, 'unused', id FROM tenants WHERE id = $2";
+
+    async function violationsWith(setup: (client: PoolClient) => Promise<void>): Promise<TenancyViolation[]> {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        try {
+          await setup(client);
+          return only(await findTenancyViolations(client), "personalTenant");
+        } finally {
+          await client.query("ROLLBACK");
+        }
+      } finally {
+        client.release();
+      }
+    }
+
+    async function insertTenant(client: PoolClient, kind: "personal" | "space"): Promise<string> {
+      const { rows } = await client.query<{ id: string }>(
+        "INSERT INTO tenants (kind, status) VALUES ($1, 'active') RETURNING id",
+        [kind],
+      );
+      return requireSingleRow(rows, "tenant insert").id;
+    }
+
+    it("passes on a personal tenant whose user is its active owner", async () => {
+      expect(
+        await violationsWith(async (client) => {
+          await client.query(INSERT_USER, ["owner@example.test", await insertTenant(client, "personal")]);
+        }),
+      ).toEqual([]);
+    });
+
+    it("reports a user bound to a space tenant", async () => {
+      expect(
+        await violationsWith(async (client) => {
+          const spaceId = await insertTenant(client, "space");
+          await client.query("ALTER TABLE users DISABLE TRIGGER users_personal_tenant_trigger");
+          await client.query(INSERT_USER, ["bound@example.test", spaceId]);
+        }),
+      ).toEqual([
+        {
+          invariant: "personalTenant",
+          object: "users",
+          detail: "1 user(s) are bound to a tenant that is not personal",
+        },
+      ]);
+    });
+
+    it.each([
+      ["has no membership", "DELETE FROM tenant_memberships"],
+      ["is only an editor", "UPDATE tenant_memberships SET role = 'editor'"],
+      ["has left", "UPDATE tenant_memberships SET state = 'left'"],
+    ])("reports a personal tenant whose user %s", async (_name, statement) => {
+      expect(
+        await violationsWith(async (client) => {
+          await client.query(INSERT_USER, ["lacking@example.test", await insertTenant(client, "personal")]);
+          await client.query(
+            `${statement} WHERE user_id = (SELECT id FROM users WHERE email = 'lacking@example.test')`,
+          );
+        }),
+      ).toEqual([
+        {
+          invariant: "personalTenant",
+          object: "tenant_memberships",
+          detail: "1 personal tenant(s) lack their user's active owner membership",
         },
       ]);
     });

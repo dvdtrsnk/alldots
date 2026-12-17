@@ -20,6 +20,7 @@ const GLOBAL_TABLES = [
   "observability_checks",
   "schema_migrations",
   "tenants",
+  "tenant_memberships",
 ];
 
 const TENANT_TABLES = [
@@ -58,6 +59,7 @@ const TENANT_TABLES = [
   "project_agent_guidance",
   "project_agent_guidance_versions",
   "agent_guidance_drift_findings",
+  "space_profiles",
   "manifest_drift_findings",
   "notifications",
   "push_deliveries",
@@ -344,11 +346,16 @@ async function listUniquenessViolations(db: Queryable): Promise<string[]> {
  */
 const COMPOSITE_FK_EXCEPTIONS: { table: string; columns: string[]; reason: string }[] = [
   { table: "tenant_ai_budgets", columns: ["updated_by"], reason: "written by an admin of any tenant (#1039)" },
+  {
+    table: "tenant_memberships",
+    columns: ["user_id"],
+    reason: "the membership is the row that user references of tenant tables point at",
+  },
 ];
 
 interface ForeignKeyRow {
   table_name: string;
-  parent_oid: number;
+  parent_name: string;
   columns: string[];
   parent_columns: string[];
   validated: boolean;
@@ -357,11 +364,11 @@ interface ForeignKeyRow {
 /**
  * Every foreign key from a tenant table to a tenant table or users that neither maps tenant_id itself nor has a
  * validated (tenant_id, <same columns>) twin. FK checks ignore RLS, so without the twin another tenant's parent
- * satisfies the key.
+ * satisfies the key. The twin of a key to users points at tenant_memberships (tenant_id, user_id).
  */
 async function listCompositeForeignKeyViolations(db: Queryable): Promise<string[]> {
   const { rows } = await db.query<ForeignKeyRow>(
-    `SELECT c.relname::text AS table_name, k.confrelid::int AS parent_oid,
+    `SELECT c.relname::text AS table_name, p.relname::text AS parent_name,
             ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(attnum, ord)
                     JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.attnum
                    ORDER BY u.ord) AS columns,
@@ -379,7 +386,7 @@ async function listCompositeForeignKeyViolations(db: Queryable): Promise<string[
              OR EXISTS (SELECT 1 FROM pg_attribute ta
                          WHERE ta.attrelid = c.oid AND ta.attname = 'tenant_id' AND NOT ta.attisdropped))
         AND p.relnamespace = 'public'::regnamespace
-        AND (obj_description(p.oid, 'pg_class') = 'alldots:tenancy=tenant' OR p.relname = 'users')
+        AND (obj_description(p.oid, 'pg_class') = 'alldots:tenancy=tenant' OR p.relname IN ('users', 'tenant_memberships'))
       ORDER BY c.relname, k.conname`,
   );
   const mapsTenantId = (row: ForeignKeyRow): boolean =>
@@ -393,9 +400,10 @@ async function listCompositeForeignKeyViolations(db: Queryable): Promise<string[
         (twin) =>
           twin.validated &&
           twin.table_name === row.table_name &&
-          twin.parent_oid === row.parent_oid &&
+          twin.parent_name === (row.parent_name === "users" ? "tenant_memberships" : row.parent_name) &&
           twin.columns.join(",") === ["tenant_id", ...row.columns].join(",") &&
-          twin.parent_columns.join(",") === ["tenant_id", ...row.parent_columns].join(","),
+          twin.parent_columns.join(",") ===
+            (row.parent_name === "users" ? ["tenant_id", "user_id"] : ["tenant_id", ...row.parent_columns]).join(","),
       );
     })
     .map((row) => `${row.table_name}.${row.columns.join(",")}`);
