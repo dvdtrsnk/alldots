@@ -1,4 +1,5 @@
 // Assembles the Overview summary from each owner's counting function; counts nothing itself.
+import { getHabitSummary, type HabitSummary } from "../tasks/taskHabitReads.js";
 import type { Pool } from "pg";
 import { currentTenantScope } from "@alldots/shared";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
@@ -22,6 +23,8 @@ export interface OverviewSummary {
   /** The client-visible system databases that are not closed, in `listAllDatabases` order. */
   collections: OverviewCollection[];
   problemCount: number;
+  /** The habits the person tracks and how today stands; the Overview shows its row once `total` is above zero. */
+  habits: HabitSummary;
 }
 
 export interface OverviewSummaryInput {
@@ -64,6 +67,7 @@ export async function getOverviewSummary(pool: Pool, input: OverviewSummaryInput
     const inboxPending = await countOpenInboxCards(client, { ownerUserId: input.ownerUserId });
     const mailUnread = await countUnreadInboxThreads(client);
     const problemCount = (await readSempStatusSummary(client)).activeCount;
-    return { inboxPending, mailUnread, collections, problemCount };
+    const habits = await getHabitSummary(client);
+    return { inboxPending, mailUnread, collections, problemCount, habits };
   });
 }

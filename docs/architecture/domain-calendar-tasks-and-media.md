@@ -634,6 +634,26 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 - `registerItemDeleteImpactReader` lets Tasks report `seriesInstanceCount`, `attachmentCount`, `hostEventCount` in the
   delete preview and the `item.delete` approval snapshot, counting only what the reader may read.
 
+### Habits
+
+- A habit is a recurring series the person tracks, stored in `task_habits` (one row per `series_id`: `enabled_on`,
+  `ended_on`, `schedule_epochs`), not as an item property: restarting a series gives it a new `series_id`, and a rule
+  edit overwrites the rule in `task_recurrence`, so the habit keeps its own record. Only the Tasks module writes it
+  (`tasks/taskHabitStore.ts`), directly like `task_recurrence`, holding the series row lock after the current
+  occurrence item.
+- `schedule_epochs` lists the schedules the series followed, each from a day on. The first starts on the series'
+  `anchor_date`, so a series turned into a habit has its history from its start under the schedule it has then.
+  `replaceTaskRecurrenceRule` starts a new epoch on today (tenant zone) while the habit runs, and
+  `deactivateTaskRecurrenceSeries` sets `ended_on`.
+- Days are derived on read (`tasks/habitStats.ts`), never stored: a day is scheduled when its epoch's rule gives it
+  and the series did not skip it (`skipped_dates`), or when a stored occurrence holds it. A day that is not scheduled
+  is absent and counts for nothing. Of a scheduled day: `done` is done, `wontDo` is skipped (neither extends nor
+  breaks a streak), a past day with no completion is `missed` whether or not a `missed` occurrence was stored (the
+  nightly close stores only the latest), and the latest scheduled day stays `pending` while its occurrence is open.
+  A floating series is scheduled only by its stored occurrences.
+- A habit is listed while one of its occurrences is not trashed or its series row is active. `GET /api/habits` and
+  `GET /api/habits/:seriesId` return `days` for the last 1 to 400 requested days and stats over at most 3660 days.
+
 ### The task tree
 
 - A task sits under at most one parent task through the self relation `Tasks.subtasks` (side A, the parent) /

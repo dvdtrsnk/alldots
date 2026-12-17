@@ -3925,6 +3925,56 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(await seriesOccurrenceState(a, foreign)).toEqual(before);
     expect(await seriesOccurrenceState(b, foreign)).toEqual({ items: [], series: [] });
   },
+  "task habit enable": async () => {
+    const seriesOf = async (tenant: TenantFixture): Promise<string> => {
+      const task = await datedTask(tenant);
+      const answer = await sendOk(tenant.member, PUT(`/api/tasks/${task}/recurrence`, { preset: "daily" }));
+      return readString(answer, "properties", "seriesId");
+    };
+    const [own, foreign] = [await seriesOf(b), await seriesOf(a)];
+    const request = (id: string) => PUT(`/api/tasks/series/${id}/habit`);
+    expect(JSON.parse(await sendOk(b.member, request(own)))).toEqual({ seriesId: own, habit: true });
+    await expectForeign404(b.member, [foreign], ([id]) => request(id!));
+    expect(JSON.parse(await sendOk(a.member, GET("/api/habits"))).habits).toEqual([]);
+  },
+  "task habit disable": async () => {
+    const seriesOf = async (tenant: TenantFixture): Promise<string> => {
+      const task = await datedTask(tenant);
+      const answer = await sendOk(tenant.member, PUT(`/api/tasks/${task}/recurrence`, { preset: "daily" }));
+      return readString(answer, "properties", "seriesId");
+    };
+    const [own, foreign] = [await seriesOf(b), await seriesOf(a)];
+    await sendOk(b.member, PUT(`/api/tasks/series/${own}/habit`));
+    await sendOk(a.member, PUT(`/api/tasks/series/${foreign}/habit`));
+    const request = (id: string) => DELETE(`/api/tasks/series/${id}/habit`);
+    expect(JSON.parse(await sendOk(b.member, request(own)))).toEqual({ seriesId: own, habit: false });
+    await expectForeign404(b.member, [foreign], ([id]) => request(id!));
+    const habits: { status: string }[] = JSON.parse(await sendOk(a.member, GET("/api/habits"))).habits;
+    expect(habits.map((habit) => habit.status)).toEqual(["active"]);
+  },
+  "habits list": async () => {
+    const seriesOf = async (tenant: TenantFixture): Promise<string> => {
+      const task = await datedTask(tenant);
+      const answer = await sendOk(tenant.member, PUT(`/api/tasks/${task}/recurrence`, { preset: "daily" }));
+      return readString(answer, "properties", "seriesId");
+    };
+    const [own, foreign] = [await seriesOf(b), await seriesOf(a)];
+    await sendOk(b.member, PUT(`/api/tasks/series/${own}/habit`));
+    await sendOk(a.member, PUT(`/api/tasks/series/${foreign}/habit`));
+    await expectExcludesA(b.member, GET("/api/habits"), [own], [foreign]);
+  },
+  "habit detail": async () => {
+    const seriesOf = async (tenant: TenantFixture): Promise<string> => {
+      const task = await datedTask(tenant);
+      const answer = await sendOk(tenant.member, PUT(`/api/tasks/${task}/recurrence`, { preset: "daily" }));
+      return readString(answer, "properties", "seriesId");
+    };
+    const [own, foreign] = [await seriesOf(b), await seriesOf(a)];
+    await sendOk(b.member, PUT(`/api/tasks/series/${own}/habit`));
+    await sendOk(a.member, PUT(`/api/tasks/series/${foreign}/habit`));
+    expect(readString(await sendOk(b.member, GET(`/api/habits/${own}`)), "habit", "seriesId")).toBe(own);
+    await expectForeign404(b.member, [foreign], ([id]) => GET(`/api/habits/${id}`));
+  },
   "task host event put": async () => {
     const [own, foreign] = [await taskAndEvent(b), await taskAndEvent(a)];
     const placed = await sendOk(b.member, PUT(hostEventPath(own.taskId, own.eventId)));
