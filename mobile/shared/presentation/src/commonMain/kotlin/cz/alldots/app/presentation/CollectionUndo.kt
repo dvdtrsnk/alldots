@@ -1,11 +1,16 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.ProjectMoveOutcome
+import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.UpdatePropertyOption
 import cz.alldots.app.domain.map
 
 /** Stores the creates, edits and deletes of the items of a collection in the undo center once the server has them. */
@@ -30,12 +35,42 @@ internal class CollectionUndo(
         )
     }
 
+    /** A project put under [after], or at the top for `null`, from under [before]. */
+    fun moved(projectId: String, before: String?, after: String?) {
+        center.record(UndoKind.MOVE_ITEM, undo = move(projectId, before), redo = move(projectId, after))
+    }
+
+    /** A choice of a property written as [after] over [before]; the schema is read again after either. */
+    fun choiceEdited(property: CollectionProperty, key: String, label: String?, color: String?, icon: String?) {
+        val before = property.options.firstOrNull { it.key == key } ?: return
+        val after = before.copy(
+            label = label ?: before.label,
+            color = color ?: before.color,
+            icon = icon ?: before.icon,
+        )
+        center.record(UndoKind.EDIT_ITEM, undo = option(property, before), redo = option(property, after))
+    }
+
     fun deleted(itemId: String) {
         center.record(UndoKind.DELETE_ITEM, undo = { items.restore(itemId) }, redo = { writes.delete(itemId) })
     }
 
     fun created(itemId: String) {
         center.record(UndoKind.ADD_ITEM, undo = { writes.delete(itemId) }, redo = { items.restore(itemId) })
+    }
+
+    private fun move(projectId: String, parentId: String?): UndoWrite = {
+        when (val moved = writes.moveProject(projectId, parentId)) {
+            is RepositoryResult.Failure -> moved
+            is RepositoryResult.Content -> when (moved.value) {
+                ProjectMoveOutcome.Moved -> RepositoryResult.Content(Unit)
+                is ProjectMoveOutcome.Refused -> RepositoryResult.Failure(FailureKind.REJECTED)
+            }
+        }
+    }
+
+    private fun option(property: CollectionProperty, value: PropertyOption): UndoWrite = {
+        UpdatePropertyOption(reads, writes)(property, value.key, value.label, value.color, value.icon).map { }
     }
 
     /** Reads the item as it is now, so the write names its version and a change made since is kept. */

@@ -72,10 +72,10 @@ class CollectionViewModel internal constructor(
     private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query, undo)
     private val reader = CollectionReader(reads, config)
     private val writing = WritingItems()
-    private val tree = CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing)
+    private val tree = CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing, undo)
     private val sections = CollectionSectionChanges(
         tree,
-        CollectionSectionMoves(host, writes, { loaded }, ::show, tree, writing),
+        CollectionSectionMoves(host, writes, { loaded }, ::show, tree, writing, undo),
         CollectionSectionEdits(
             host,
             { openCollection(config.databaseKey, config.databaseId) },
@@ -83,6 +83,7 @@ class CollectionViewModel internal constructor(
             writes,
             { loaded },
             ::show,
+            undo,
         ),
     )
 

@@ -26,6 +26,7 @@ internal class CollectionTreeFlow(
     private val show: (CollectionLoaded) -> Unit,
     private val refresh: () -> Unit,
     private val writing: WritingItems,
+    private val undo: CollectionUndo? = null,
 ) {
     private val moveProject = MoveProject(writes)
     private var expanded: Set<String> = emptySet()
@@ -124,6 +125,7 @@ internal class CollectionTreeFlow(
                 when (answered) {
                     is Answer.Done -> when (val outcome = answered.value) {
                         ProjectMoveOutcome.Moved -> {
+                            undo?.moved(id, context.tree.parentOf(id), null)
                             afterwards()
                             refresh()
                         }
@@ -173,7 +175,10 @@ internal class CollectionTreeFlow(
                 ensureActive()
                 when (answered) {
                     is Answer.Done -> when (val outcome = answered.value) {
-                        ProjectMoveOutcome.Moved -> refresh()
+                        ProjectMoveOutcome.Moved -> {
+                            undo?.moved(projectId, context.tree.parentOf(projectId), parentId)
+                            refresh()
+                        }
                         is ProjectMoveOutcome.Refused -> {
                             undo(projectId, item, moved)
                             refusal = outcome.refusal
