@@ -532,8 +532,7 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
     }
     const { tenantId, message: parsed } = envelope;
 
-    // A message that follows a membership change is delivered by the spaces that change leaves.
-    whenSpacesSettled(() =>
+    const handle = () =>
       runInTenant(tenantId, () => {
         switch (parsed.type) {
           case "session_revoked": {
@@ -699,8 +698,9 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
           default:
             return;
         }
-      }),
-    );
+      });
+    // A message that follows a membership change is delivered by the spaces that change leaves.
+    whenSpacesSettled(handle);
   };
   function detachListenClient(): void {
     if (!listenClientActive) return;

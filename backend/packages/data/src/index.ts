@@ -830,7 +830,6 @@ export * from "./tenancy/profileAccountSummary.js";
 export * from "./tenancy/invites.js";
 export * from "./tenancy/inviteMail.js";
 export * from "./tenancy/tenantStatusSignal.js";
-export * from "./tenancy/membershipSignal.js";
 export {
   raiseProblem,
   resolveProblem,
