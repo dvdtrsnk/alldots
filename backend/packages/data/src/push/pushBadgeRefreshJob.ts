@@ -21,7 +21,9 @@ const defaultPushBadgeSenders: PushBadgeSenders = {
 };
 
 /**
- * APNs only. Writes no `push_deliveries` row: a badge update is not a notification delivery.
+ * APNs only. Writes no `push_deliveries` row: a badge update is not a notification delivery. Runs in the tenant it
+ * was enqueued in, which must be the user's personal tenant or a space they are an active member of; the badge it sends
+ * sums all of the user's tenants.
  * Failure handling mirrors the fanout job; resending on retry is harmless because a badge sets a
  * value.
  */

@@ -200,9 +200,9 @@ export interface NotificationFanoutDependencies extends PushSenders {
  * Preferences are read when the job runs, so later changes are honored; a filtered notification
  * stays in the in-app list. The policy is the recipient's own whichever tenant the notification lives in: preferences
  * and sleep data come from their personal tenant, and the badge sums their personal tenant and their spaces. A push of
- * a space's notification names the space, and goes to a recipient who is still an active member of it. Non-approval pushes inside the sleep window are re-enqueued for the
- * wake time, which re-checks (a wake time moved earlier does not send earlier). A notification of a
- * disabled app module (`getNotificationById` answers `null`) sends nothing when the job handles it,
+ * a space's notification names the space, and goes to a recipient who is still an active member of it. Non-approval
+ * pushes inside the sleep window are re-enqueued for the wake time, which re-checks (a wake time moved earlier does
+ * not send earlier). A notification of a disabled app module (`getNotificationById` answers `null`) sends nothing when the job handles it,
  * whether first or re-checked after a hold; enabling the app module later queues no new job for it.
  *
  * `push_deliveries` is the durable per-(notification, registration) dedup key, so a retried job
