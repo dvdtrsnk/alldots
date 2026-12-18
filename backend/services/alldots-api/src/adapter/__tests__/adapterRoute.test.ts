@@ -385,7 +385,7 @@ describe("adapter route (issue #238)", () => {
         body: JSON.stringify({}),
       });
       expect(res.status).toBe(200);
-      expect(scopes).toEqual([{ kind: "tenant", tenantId: getTenantZeroId() }]);
+      expect(scopes).toEqual([{ kind: "tenant", tenantId: getTenantZeroId(), actingUserId: expect.any(String) }]);
     } finally {
       await new Promise<void>((resolve) => scopedServer.close(() => resolve()));
     }

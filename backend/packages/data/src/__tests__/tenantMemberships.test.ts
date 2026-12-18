@@ -211,11 +211,14 @@ describe("user references of tenant tables", () => {
     ["agent_guidance_drift_findings", "resolved_by"],
     ["agent_runs", "actor_user_id"],
     ["approval_requests", "decided_by"],
+    ["docs", "last_edited_by_user"],
+    ["items", "created_by"],
+    ["items", "last_edited_by"],
     ["project_agent_guidance", "owner_user_id"],
     ["space_invitations", "invited_by"],
   ];
 
-  it("names tenant_memberships (tenant_id, user_id) in all eleven keys, with the delete behavior they had", async () => {
+  it("names tenant_memberships (tenant_id, user_id) in all fourteen keys, with the delete behavior they had", async () => {
     const { rows } = await adminPool.query<{ table_name: string; column_name: string; delete_rule: string }>(
       `SELECT c.relname::text AS table_name, a.attname::text AS column_name, k.confdeltype::text AS delete_rule
          FROM pg_constraint k
@@ -224,12 +227,12 @@ describe("user references of tenant tables", () => {
         WHERE k.contype = 'f' AND k.confrelid = 'tenant_memberships'::regclass
           AND (SELECT a2.attname FROM pg_attribute a2 WHERE a2.attrelid = k.conrelid AND a2.attnum = k.conkey[1]) = 'tenant_id'
           AND c.relname <> 'tenant_memberships'
-        ORDER BY 1`,
+        ORDER BY 1, 2`,
     );
     const expected = [
       ...CASES.map((c) => [c.table, c.column, c.deleteRule]),
       ...UNEXERCISED_TABLES.map(([table, column]) => [table, column, "a"]),
-    ].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    ].sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1])));
     expect(rows.map((r) => [r.table_name, r.column_name, r.delete_rule])).toEqual(expected);
     const users = await adminPool.query(
       "SELECT 1 FROM pg_constraint WHERE confrelid = 'users'::regclass AND array_length(conkey, 1) = 2",

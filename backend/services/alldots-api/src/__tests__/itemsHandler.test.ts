@@ -1558,8 +1558,10 @@ describe("item routes", () => {
         databaseId: db.id,
         properties: { title: "Dune (2021)", year: 2021 },
         computed: item.computed,
-        // The patch leaves the creation time unchanged.
+        // The patch leaves the creation time and the creator unchanged and names its user as the last editor.
         createdAt: item.createdAt,
+        createdBy: item.createdBy,
+        lastEditedBy: expect.any(String),
         updatedAt: expect.any(String),
         deletedAt: null,
         version: String(Number(item.version) + 1),
