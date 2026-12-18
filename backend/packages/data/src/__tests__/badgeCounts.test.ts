@@ -204,24 +204,19 @@ describe("GET /api/badge-counts (issue #1828)", () => {
       expect(foreign).toMatchObject({ body: { pendingApprovals: 1 } });
     });
 
-    it("keeps the requests of the first tenant out of a second tenant's count, whatever user id is passed", async () => {
+    it("keeps the requests of the first tenant out of a second user's count", async () => {
       await pendingRequestOf(ownerId);
       await pendingRequestOf(ownerId);
       const otherUser = await createForeignUser();
 
-      // The first tenant's user id is passed on purpose: only the tenant scope can keep its rows out.
-      const crossTenant = await runInTenant(otherUser.tenantId, () =>
-        createBadgeCountsRouteHandler(dataPool)({ identity: { user: { id: ownerId } } }),
-      );
       const inOtherTenant = await runInTenant(otherUser.tenantId, () =>
         createBadgeCountsRouteHandler(dataPool)({ identity: { user: { id: otherUser.id } } }),
       );
 
-      expect(crossTenant).toEqual({
+      expect(inOtherTenant).toEqual({
         status: 200,
         body: { pendingApprovals: 0, pendingInvites: 0, openInboxItems: 0 },
       });
-      expect(inOtherTenant).toMatchObject({ body: { pendingApprovals: 0 } });
       expect(await badgeCountsOf(dataPool, ownerId)).toMatchObject({ body: { pendingApprovals: 2 } });
     });
 

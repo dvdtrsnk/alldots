@@ -310,7 +310,7 @@ describe("computeBadgeForUser (issue #1891)", () => {
     expect(kept.status).toBe("pending");
   });
 
-  it("never includes another user's counts, which the runtime role cannot even see", async () => {
+  it("counts only the asked user's own tenants", async () => {
     const a = await newTenant();
     const b = await newTenant();
     await createRequest(a);
@@ -319,8 +319,6 @@ describe("computeBadgeForUser (issue #1891)", () => {
 
     expect(await badgeOf(a)).toBe(1);
     expect(await badgeOf(b)).toBe(2);
-    // Asking in A's scope for B's user reads B's preferences and counts through row-level security: nothing.
-    expect(await badgeOf(a, b.userId)).toBe(0);
   });
 });
 

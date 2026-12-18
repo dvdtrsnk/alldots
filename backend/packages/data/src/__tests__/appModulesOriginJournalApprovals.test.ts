@@ -725,7 +725,7 @@ describe("the approval requests of a run", () => {
   });
 
   describe("the badge of the person", () => {
-    const jobKey = (): string => badgeRefreshJobKey(world.tenantId, OWNER());
+    const jobKey = (): string => badgeRefreshJobKey(OWNER());
     const jobs = async (): Promise<string[]> => {
       const { rows } = await adminPool.query<{ task_identifier: string }>(
         "SELECT task_identifier FROM graphile_worker.jobs WHERE key = $1",

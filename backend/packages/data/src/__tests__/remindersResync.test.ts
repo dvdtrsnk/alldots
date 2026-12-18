@@ -844,7 +844,7 @@ describe("the reminders resync in a space", () => {
     await clearJobs();
   });
 
-  it("completes a member's own notifications and alarm of a Task, and the enqueued resync sends nothing to the owner's device", async () => {
+  it("completes a member's own notifications and alarm of a Task, and the enqueued resync wakes the owner's device", async () => {
     await runInTenant(space.tenantId, () =>
       upsertApnsSubscription(dataPool, {
         userId: space.userId,
@@ -873,6 +873,6 @@ describe("the reminders resync in a space", () => {
     expect((await resyncJobs()).map((job) => job.key)).toEqual([resyncKey(space)]);
     const send = vi.fn<RemindersResyncSender>(async () => ({ outcome: "delivered" }));
     await runInTenant(space.tenantId, () => handleRemindersResyncTask(dataPool, { tenantId: space.tenantId }, send));
-    expect(send).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

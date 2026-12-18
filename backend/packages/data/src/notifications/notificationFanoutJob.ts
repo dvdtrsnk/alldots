@@ -222,8 +222,8 @@ export async function handleNotificationFanoutTask(
 
   // A recipient who is no longer an active member of the space gets no push.
   const space = await withTransaction(pool, async (client) => {
-    if (!(await belongsToCurrentTenant(client, notification.userId))) return undefined;
     if ((await getTenantKind(client)) !== "space") return null;
+    if (!(await belongsToCurrentTenant(client, notification.userId))) return undefined;
     const profile = await getSpaceProfile(client);
     const scope = currentTenantScope();
     if (scope?.kind !== "tenant" || !profile) throw new Error("A space notification has no space in scope");

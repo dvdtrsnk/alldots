@@ -119,6 +119,14 @@ async function readCalendarNotify(client: PoolClient, calendarIds: string[]): Pr
   return new Map(calendars.map((calendar) => [calendar.id, calendar.properties.notify !== false]));
 }
 
+async function projectStoredRows(client: PoolClient, databaseId: string, rows: StoredRow[]): Promise<StoredRow[]> {
+  const projected = await projectPersonalValues(
+    client,
+    rows.map((row) => ({ id: row.id, databaseId, properties: row.properties })),
+  );
+  return rows.map((row, index) => ({ ...row, properties: projected[index]?.properties ?? row.properties }));
+}
+
 /** An unreadable row is logged and left out, so it does not fail the feed. */
 async function readReminders(
   client: PoolClient,
@@ -128,13 +136,15 @@ async function readReminders(
   clock: CalendarClock,
   lookups: CalendarTimelineLookups,
 ): Promise<UpcomingReminder[]> {
-  const { rows: candidates } = await client.query<StoredRow>(CANDIDATES_SQL, [
+  const { rows: stored } = await client.query<StoredRow>(CANDIDATES_SQL, [
     databaseId,
     window.firstDay,
     window.lastDay,
     shiftDays(window.firstDay, -1),
     shiftDays(window.lastDay, 1),
   ]);
+  // In a space the alert, travel, notifications and alarm values are the reading member's own.
+  const candidates = await projectStoredRows(client, databaseId, stored);
   // A series row is also its first occurrence, which may have been moved or cancelled as its own occurrence row, so
   // it is left out as `readEventTimelineItems` does. A Task series lives in `task_recurrence`, not in a row.
   const rows = kind === "event" ? candidates.filter((row) => !isEventSeriesRow(row.properties)) : candidates;
