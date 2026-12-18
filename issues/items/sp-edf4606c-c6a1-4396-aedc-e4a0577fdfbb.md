@@ -10,13 +10,13 @@ parent: "sp-416ed98c-6052-4797-abf9-a53ffd41450a"
 assignees: []
 milestone: null
 createdAt: "2026-12-18T10:11:46.639Z"
-updatedAt: "2026-12-18T10:28:03.210Z"
+updatedAt: "2026-12-18T10:55:08.108Z"
 closedAt: null
 source: null
-approval: {"specSha256":"af36510c5d082058336a9e51775b7f58f7b25bc628e49924e82a0e1a3672df19","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-18T10:28:03.210Z"}
+approval: {"specSha256":"90d0f7f1abde7e7901e285ec2f0a7bfceca7fb9bbf2fc8da865f1461f5a181fd","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-18T10:55:08.108Z"}
 resolution: null
 ---
-**Blocked by:** none
+**Blocked by:** sp-4a577834-4e66-4eb2-99eb-264d289cf18f
 
 ## Context
 

@@ -30,17 +30,19 @@ Epic 2, "Working inside a space": **sp-416ed98c-6052-4797-abf9-a53ffd41450a**, a
 | # | Issue | Blocked by |
 | --- | --- | --- |
 | 01 | sp-4a577834-4e66-4eb2-99eb-264d289cf18f Open the remaining content routes to spaces | none |
-| 02 | sp-edf4606c-c6a1-4396-aedc-e4a0577fdfbb Notify users about space invitations and membership changes | none |
-| 03 | sp-7e88216a-df6f-4a4c-abc5-9f6dd8595539 Attribute changes to members and assign tasks to members | 01 |
+| 02 | sp-edf4606c-c6a1-4396-aedc-e4a0577fdfbb Notify users about space invitations and membership changes | 01 |
+| 03 | sp-7e88216a-df6f-4a4c-abc5-9f6dd8595539 Attribute changes to members and assign tasks to members | 01, 02 |
 | 04 | sp-ad908dd5-3fcc-4cb0-a6ba-f0239797d674 Keep each member's personal values on shared objects | 03 |
 | 05 | sp-9f78d827-df7e-4684-a384-5af1a06d2dd2 Let realtime sockets follow memberships | 01, 03, 04 |
 | 06 | sp-9828a42a-b2e0-4c0a-95da-7eda6b38d3d9 Deliver notifications, pushes and reminders to space members | 01–05 |
 | 07 | sp-33f5ceb4-ed1c-4de6-b223-1ba6cb1c5ca9 Check the epic's exit criteria and plan the next epic (planning) | 01–06 |
 
-The first ready issues are **01** (sp-4a577834-4e66-4eb2-99eb-264d289cf18f) and **02**
-(sp-edf4606c-c6a1-4396-aedc-e4a0577fdfbb); their `## Touches` are disjoint, so both can run at once. The rest is a chain:
-`tenantIsolationRoutes.test.ts` (`SPACE_CASES`), `itemWrites.ts`, `spaceMemberErasure.ts` and the key list of
-`spaceDeletion.test.ts` are shared by 01, 03, 04, 05 and 06, so they cannot overlap.
+The first ready issue is **01** (sp-4a577834-4e66-4eb2-99eb-264d289cf18f). The epic is one chain, 01 → 02 → 03 → 04 →
+05 → 06, because no two of its issues may be eligible at once with overlapping `## Touches`: 02 shares
+`docs/architecture/tenancy-and-security.md` with 01, 03 and 04 and `0001_baseline.sql` with 03 and 04, and 01, 03, 04, 05
+and 06 share `tenantIsolationRoutes.test.ts` (`SPACE_CASES`), `itemWrites.ts`, `spaceMemberErasure.ts` and the key list
+of `spaceDeletion.test.ts`. The review of the first pull request found the 01/02 overlap; the edges 02 → 01 and
+03 → 02 were added and both issues approved again.
 
 ## Roadmap changes
 
