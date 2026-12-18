@@ -37,8 +37,8 @@ struct JournalScreen: View {
     @State private var screenHeight: CGFloat = 0
     /// The height of the page's scroll view between the axis and the tab bar, which the pager fills at least.
     @State private var pageViewport: CGFloat = 0
-    /// Where the axis stands, shared by its three rows.
-    @State private var axisMotion = JournalAxisMotion()
+    /// Whether the axis is moving, by hand or to a period.
+    @State private var axisMoving = false
     /// The state the page's cards keep while the axis moves, and whether a turn of the page is under way.
     @State private var hold = JournalPageHold()
     /// The turn of the page a period of the selected kind picked on the axis asks for.
@@ -101,7 +101,7 @@ struct JournalScreen: View {
             // A turn ends once its period is shown, unless the axis still moves to it (then it ends when the axis
             // rests): a period picked that the axis already shows moves nothing.
             .onChange(of: viewModel.state.shown) { _, _ in
-                hold.periodShown(axisMoving: axisMotion.driver != nil)
+                hold.periodShown(axisMoving: axisMoving)
             }
             .onChange(of: viewModel.state.selection) { _, selection in
                 if selection == todayBrings { todayBrings = nil } else { selectionTicks += 1 }
@@ -169,7 +169,7 @@ private extension JournalScreen {
             let state = viewModel.state
             let today = JournalSelection(kind: .day, start: state.today)
             todayBrings = today
-            changeLevel(to: .day)
+            if changeLevel(to: .day) { hold.turnStarted() }
             // From another day the page turns to today from its side, as a swipe or a day picked on the axis turns
             // it; from a week, a month or a year it comes up from below.
             if let request = JournalPageTurnRequest(
@@ -196,7 +196,8 @@ private extension JournalScreen {
     /// A period picked on the axis. One of the selected kind turns the page to its side, as a swipe does; one of
     /// another kind moves the page up or down.
     func pick(_ cell: JournalAxisCell) {
-        changeLevel(to: cell.kind)
+        // A period of another kind brings its page up or down at once, with the axis, and shows it once it is read.
+        if changeLevel(to: cell.kind) { hold.turnStarted() }
         if let request = JournalPageTurnRequest(
             picking: cell,
             from: viewModel.state.selection,
@@ -211,17 +212,20 @@ private extension JournalScreen {
 
     /// Readies the move of the page to a period of kind `kind`, when that is another kind than the page shows. The
     /// pager that comes is a new one, so it must not take up a turn the one before asked for.
-    func changeLevel(to kind: JournalPeriodKind) {
-        guard let change = JournalLevelChange(from: pageKind, to: kind) else { return }
+    @discardableResult
+    func changeLevel(to kind: JournalPeriodKind) -> Bool {
+        guard let change = JournalLevelChange(from: pageKind, to: kind) else { return false }
         levelChange = change
         turnRequest = nil
+        return true
     }
 
     /// The kind of the period the page shows.
-    var pageKind: JournalPeriodKind { (pageState.shown ?? pageState.selection).kind }
+    var pageKind: JournalPeriodKind { pageState.selection.kind }
 
     /// The axis started or stopped moving: the page's cards wait for it to rest, unless the page turns.
     func axisMoved(_ moving: Bool) {
+        axisMoving = moving
         hold.axisMoved(moving, showing: viewModel.state)
     }
 
@@ -243,8 +247,7 @@ private extension JournalScreen {
             selectionKind: viewModel.state.selection.kind,
             onSelect: pick,
             onMove: viewModel.showAxis(around:),
-            onMoving: axisMoved,
-            motion: $axisMotion
+            onMoving: axisMoved
         )
     }
 
@@ -261,6 +264,7 @@ private extension JournalScreen {
                 ZStack(alignment: .top) {
                     JournalPager(
                         current: pageState,
+                        kind: pageKind,
                         isEnabled: !noteFocus.isActive,
                         request: turnRequest,
                         onTurn: turn,
