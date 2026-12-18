@@ -95,7 +95,9 @@ final class JournalAxisCellView: UIView {
         } else {
             label.textColor = .label
         }
-        pill.backgroundColor = UIColor(Theme.Colors.selection).resolvedColor(with: traitCollection).cgColor
+        // As the calendar's week strip: the selected period is in gold when it holds today, in the accent otherwise.
+        let fill = cell.today ? Theme.Colors.today : Theme.Colors.selection
+        pill.backgroundColor = UIColor(fill).resolvedColor(with: traitCollection).cgColor
         setNeedsLayout()
     }
 
