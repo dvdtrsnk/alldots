@@ -4,7 +4,7 @@ import { enqueueSempMessage } from "../semp/sempMessageQueue.js";
 import { allocateSempMessageTimestamp } from "../semp/sempMessageOrder.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import type { SempThreadDetail, SempThreadMessage, SempTickThreadHeartbeat } from "@alldots/shared";
-import { SpaceTenantUserLookupError } from "../auth/usersStore.js";
+import { SpaceTenantUserLookupError, assertPersonalTenant } from "../auth/usersStore.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { isOnItemEventRule, parseHeartbeatRule, type HeartbeatRuleKindRegistry } from "../scheduler/rule.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -371,7 +371,9 @@ export async function listSempThreadMessages(
        ORDER BY m.created_at DESC, m.id DESC LIMIT $4`,
     [threadId, before?.createdAt ?? null, before?.id ?? null, limit + 1],
   );
-  if (rows[0]?.tenant_kind === "space") throw new SpaceTenantUserLookupError("listSempThreadMessages");
+  // The statement reads the tenant kind on every row, so an empty page has none to check.
+  if (rows.length === 0) await assertPersonalTenant(client, "listSempThreadMessages");
+  else if (rows[0]?.tenant_kind === "space") throw new SpaceTenantUserLookupError("listSempThreadMessages");
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);
   const contexts = await resolveSempHistoryContexts(

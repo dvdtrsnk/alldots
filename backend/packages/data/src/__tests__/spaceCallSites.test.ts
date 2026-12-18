@@ -114,19 +114,27 @@ describe("a heartbeat failure in a space", () => {
 });
 
 describe("the Semp message history of a space", () => {
-  it("fails with SpaceTenantUserLookupError instead of rendering in a default locale", async () => {
-    const space = await seededSpace("en");
-    const threadId = await runInTenant(space.tenantId, () => withTransaction(dataPool, createSempChatThread));
-    // A space has no production writer of Semp messages.
-    await adminPool.query(
-      "INSERT INTO semp_messages (tenant_id, thread_id, role, text) VALUES ($1, $2, 'user', 'hello')",
-      [space.tenantId, threadId],
-    );
+  it.each([
+    { title: "a page with messages", withMessage: true },
+    { title: "an empty page", withMessage: false },
+  ])(
+    "fails $title with SpaceTenantUserLookupError instead of rendering in a default locale",
+    async ({ withMessage }) => {
+      const space = await seededSpace("en");
+      const threadId = await runInTenant(space.tenantId, () => withTransaction(dataPool, createSempChatThread));
+      if (withMessage) {
+        // A space has no production writer of Semp messages.
+        await adminPool.query(
+          "INSERT INTO semp_messages (tenant_id, thread_id, role, text) VALUES ($1, $2, 'user', 'hello')",
+          [space.tenantId, threadId],
+        );
+      }
 
-    const error: unknown = await runInTenant(space.tenantId, () =>
-      withTransaction(dataPool, (client) => listSempThreadMessages(client, threadId, 10, null)),
-    ).catch((caught: unknown) => caught);
+      const error: unknown = await runInTenant(space.tenantId, () =>
+        withTransaction(dataPool, (client) => listSempThreadMessages(client, threadId, 10, null)),
+      ).catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(SpaceTenantUserLookupError);
-  });
+      expect(error).toBeInstanceOf(SpaceTenantUserLookupError);
+    },
+  );
 });
