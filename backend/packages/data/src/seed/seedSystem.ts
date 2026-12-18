@@ -1,7 +1,9 @@
 import { createRelationPropertyWithClient } from "../chokePoint/relationPropertyWrites.js";
 import type { Pool, PoolClient } from "pg";
 import { ModuleRegistry } from "@alldots/module-registry";
-import { withTransaction } from "../db/pool.js";
+import { getTenantKind } from "../auth/usersStore.js";
+import { requireAffectedRows, withTransaction } from "../db/pool.js";
+import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -91,10 +93,15 @@ async function lockTenantSeedInTransaction(client: PoolClient, caller: string): 
   return tenantId;
 }
 
+export interface SeedSystemOptions {
+  /** The System settings time zone of a space; a personal tenant always starts with `DEFAULT_TIMEZONE`. */
+  spaceTimezone?: string;
+}
+
 /**
  * Seeds every system database of the caller's tenant through the raw stores (the choke point refuses
- * locked/system databases). Idempotent and concurrency-safe under the per-tenant advisory lock: exactly one
- * of two concurrent calls resolves `"created"`.
+ * locked/system databases). A space gets the smaller seed of `seedSpaceInTransaction`. Idempotent and
+ * concurrency-safe under the per-tenant advisory lock: exactly one of two concurrent calls resolves `"created"`.
  *
  * A server should pass its shared registries so the types and keys registered here reach its choke point.
  */
@@ -102,10 +109,11 @@ export async function seedSystem(
   pool: Pool,
   viewTypeRegistry: ViewTypeRegistry = createViewTypeRegistry(),
   computedKeyRegistry: ComputedKeyRegistry = createComputedKeyRegistry(),
+  options: SeedSystemOptions = {},
 ): Promise<"created" | "already-seeded"> {
   const moduleRegistry = await prepareSeedRegistries(viewTypeRegistry, computedKeyRegistry);
   return withTransaction(pool, (client) =>
-    seedSystemInTransaction(client, viewTypeRegistry, computedKeyRegistry, moduleRegistry),
+    seedSystemInTransaction(client, viewTypeRegistry, computedKeyRegistry, moduleRegistry, options),
   );
 }
 
@@ -145,6 +153,7 @@ async function seedSystemInTransaction(
   viewTypeRegistry: ViewTypeRegistry,
   computedKeyRegistry: ComputedKeyRegistry,
   moduleRegistry: ModuleRegistry,
+  options: SeedSystemOptions,
 ): Promise<"created" | "already-seeded"> {
   // Before the guard, so a concurrent seed waits here and then sees this one's rows.
   await lockTenantSeedInTransaction(client, "seedSystem");
@@ -153,11 +162,17 @@ async function seedSystemInTransaction(
   ]);
   if ((existingSettings.rowCount ?? 0) > 0) return "already-seeded";
 
+  if ((await getTenantKind(client)) === "space") {
+    await seedSpaceInTransaction(client, viewTypeRegistry, computedKeyRegistry, moduleRegistry, options);
+    return "created";
+  }
+
   const tenDatabases = await seedTenDatabasesInTransaction(
     client,
     viewTypeRegistry,
     computedKeyRegistry,
     moduleRegistry,
+    "personal",
   );
   const projectsDb = tenDatabases.projects;
 
@@ -322,7 +337,7 @@ async function seedSystemInTransaction(
   await seedMcpModuleInTransaction(client, projectsDb.id);
 
   // Edits the Events database created above.
-  const { calendars } = await seedCalendarsInTransaction(client, projectsDb.id, tenDatabases.events.id);
+  const { calendars } = await seedCalendarsInTransaction(client, projectsDb.id, tenDatabases.events.id, "personal");
 
   // After Calendars (whose project owns it) and the email module (Emails, Mailboxes).
   await seedInvitationsDatabaseInTransaction(client, calendars);
@@ -335,4 +350,106 @@ async function seedSystemInTransaction(
   // Every app module starts off.
   await seedAppModules(client);
   return "created";
+}
+
+/**
+ * What a space contains: the core databases without Health records and Journal, System settings with the given time
+ * zone, the one calendar, the heartbeats of the task, transcription and drift-check modules on the Calendars project,
+ * and the app module rows with only `transcripts` on. Everything else of a personal tenant is absent.
+ */
+async function seedSpaceInTransaction(
+  client: PoolClient,
+  viewTypeRegistry: ViewTypeRegistry,
+  computedKeyRegistry: ComputedKeyRegistry,
+  moduleRegistry: ModuleRegistry,
+  options: SeedSystemOptions,
+): Promise<void> {
+  // The calendar names come from the profile's locale; a space whose profile was never written is not seeded.
+  if ((await getSpaceProfile(client)) === null) {
+    throw new Error("seedSystem: the space has no profile; refusing to seed it");
+  }
+  const databases = await seedTenDatabasesInTransaction(
+    client,
+    viewTypeRegistry,
+    computedKeyRegistry,
+    moduleRegistry,
+    "space",
+  );
+
+  // The settings come before the calendar seed: a heartbeat computes its first fire time in this time zone.
+  const settingsDb = await databasesStore.createDatabase(client, {
+    name: "System settings",
+    system: true,
+    ownerModuleId: SYSTEM_SETTINGS_MODULE_ID,
+  });
+  await propertiesStore.createProperty(client, {
+    databaseId: settingsDb.id,
+    key: "name",
+    name: "Name",
+    type: "text",
+    locked: true,
+    owner: "user",
+  });
+  await propertiesStore.createProperty(client, {
+    databaseId: settingsDb.id,
+    key: "timezone",
+    name: "Timezone",
+    type: "text",
+    locked: true,
+    owner: "user",
+  });
+  await itemsStore.insertItem(client, {
+    databaseId: settingsDb.id,
+    properties: { name: "Semp", timezone: options.spaceTimezone ?? DEFAULT_TIMEZONE },
+  });
+  requireAffectedRows(
+    await client.query(`UPDATE databases SET schema_locked = true WHERE id = $1`, [settingsDb.id]),
+    "System settings schema lock",
+  );
+
+  const { projectItemId } = await seedCalendarsInTransaction(
+    client,
+    databases.projects.id,
+    databases.events.id,
+    "space",
+  );
+
+  await createHeartbeat(client, {
+    projectItemId,
+    name: "Manifest drift check",
+    rule: { kind: "dailyTime", at: "03:00" },
+    actionId: DRIFT_CHECK_ACTION_ID,
+  });
+  await createHeartbeat(client, {
+    projectItemId,
+    name: "Module registry drift check",
+    rule: { kind: "dailyTime", at: "03:05" },
+    actionId: MODULE_REGISTRY_CHECK_DRIFT_ACTION_ID,
+  });
+  const eventsProperty = await propertiesStore.getPropertyByKey(client, databases.files.id, "events");
+  if (!eventsProperty) {
+    throw new Error("Files.events property not found after seedTenDatabasesInTransaction");
+  }
+  // No Emails, so no attachments relation for the trigger to skip.
+  await createHeartbeat(client, {
+    projectItemId,
+    name: "Files transcription trigger",
+    rule: { kind: "onItemEvent", databaseId: databases.files.id, event: "create" },
+    actionId: FILES_TRANSCRIPTION_TRIGGER_ACTION_ID,
+    actionConfig: { filesDatabaseId: databases.files.id, eventsRelationPropertyId: eventsProperty.id },
+  });
+  await createHeartbeat(client, {
+    projectItemId,
+    ...TRANSCRIPTION_REQUEUE_HEARTBEAT,
+    actionId: TRANSCRIPTION_REQUEUE_SWEEP_ACTION_ID,
+    actionConfig: { transcriptsDatabaseId: databases.transcripts.id },
+  });
+  await createHeartbeat(client, {
+    projectItemId,
+    ...TASKS_DAY_ROLLOVER_HEARTBEAT,
+    actionId: TASKS_DAY_ROLLOVER_ACTION_ID,
+    actionConfig: { tasksDatabaseId: databases.tasks.id },
+  });
+
+  await seedAppModules(client, ["transcripts"]);
 }

@@ -1,10 +1,11 @@
 import type { Pool } from "pg";
 import { errorName, runInTenant } from "@alldots/shared";
+import { getTenantKind } from "../auth/usersStore.js";
 import { createComputedKeyRegistry } from "../chokePoint/computedKeyRegistry.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { requireAffectedRows, withTransaction, type Queryable } from "../db/pool.js";
 import { seedDefaultInboxItemTypes } from "../inbox/defaultInboxTypes.js";
-import { seedSystem } from "../seed/seedSystem.js";
+import { seedSystem, type SeedSystemOptions } from "../seed/seedSystem.js";
 import { logger } from "./logger.js";
 
 /**
@@ -23,22 +24,29 @@ export async function assertRowSecurityActive(queryable: Queryable): Promise<voi
 }
 
 /**
- * Seeds the tenant's system databases and default Inbox item types, then moves `provisioning` to
- * `active`. A `suspended` tenant is seeded and stays suspended; `deleting` or unknown rejects. Runs in
- * the tenant's scope on a role RLS applies to.
+ * Seeds the tenant's system databases, then moves `provisioning` to `active`; a personal tenant also gets the default
+ * Inbox item types, which a space never has. A `suspended` tenant is seeded and stays suspended; `deleting` or
+ * unknown rejects. Runs in the tenant's scope on a role RLS applies to. `options.spaceTimezone` is the time zone of a
+ * space created now; a space provisioned without it starts in the default one.
  *
  * Resolves `"created"` exactly when this call wrote the structural seed, so of two concurrent calls
  * exactly one reports it.
  */
-export async function provisionTenant(pool: Pool, tenantId: string): Promise<"created" | "already-provisioned"> {
+export async function provisionTenant(
+  pool: Pool,
+  tenantId: string,
+  options: SeedSystemOptions = {},
+): Promise<"created" | "already-provisioned"> {
   return runInTenant(tenantId, async () => {
     await assertRowSecurityActive(pool);
-    const seeded = await seedSystem(pool, createViewTypeRegistry(), createComputedKeyRegistry());
+    const seeded = await seedSystem(pool, createViewTypeRegistry(), createComputedKeyRegistry(), options);
     // After the system seed, whose databases the defaults target. Only defaults the tenant's marker does not
     // list are created, so a repeated provisioning adds none.
-    await withTransaction(pool, async (client) => {
-      await seedDefaultInboxItemTypes(client);
-    });
+    if ((await getTenantKind(pool)) === "personal") {
+      await withTransaction(pool, async (client) => {
+        await seedDefaultInboxItemTypes(client);
+      });
+    }
     await withTransaction(pool, async (client) => {
       const { rows } = await client.query<{ status: string }>("SELECT status FROM tenants WHERE id = $1 FOR UPDATE", [
         tenantId,

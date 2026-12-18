@@ -74,7 +74,8 @@ import {
 } from "./calendarWebhookHandlers.js";
 import { createMailOauthCallbackRequestListener, MAIL_OAUTH_CALLBACK_PATH } from "./mailOauthCallbackHandler.js";
 import { sendJson } from "./adapter/http.js";
-import { createClientIpThrottle } from "./clientIpThrottle.js";
+import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
+import { createSpaceRoutes } from "./spacesHandler.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
 import { isAllowedOrigin, isAppleSignInFormPost } from "./originCheck.js";
 import { logger } from "./logger.js";
@@ -128,9 +129,11 @@ export function createResourceRouteDefinitions(
   heartbeatRuleKinds: () => Promise<HeartbeatRuleKindRegistry>,
   genericApplicationService: GenericApplicationPort,
   collectionMetadataResolver: CollectionMetadataResolver,
+  throttle: ClientIpThrottle = createClientIpThrottle(),
 ): RouteDefinition[] {
   return [
     ...createAccountRoutes(pool, options),
+    ...createSpaceRoutes(pool, throttle),
     ...createSempThreadRoutes(pool, heartbeatRuleKinds),
     ...createAdminRoutes(pool, options),
     ...createDatabaseRoutes(genericApplicationService, options.moduleRegistry, pool),
@@ -211,6 +214,7 @@ export async function createDispatcher(
       heartbeatRuleKinds,
       genericApplicationService,
       collectionMetadataResolver,
+      routeDependencies.throttle,
     ),
   );
   // A separate `GenericOperationGateway` for MCP over the same pool, sharing no state with the REST

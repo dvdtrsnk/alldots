@@ -6720,6 +6720,20 @@ const ROUTE_CASES: Record<string, RouteCase> = {
   "list account exports": async () => {
     await expectExcludesA(b.member, GET("/api/account/exports"), [b.exportId]);
   },
+  // A's space is the name B's answers must lack: B lists only the space it created, and B's creation adds no member
+  // to A's.
+  "create space": () =>
+    leavesAUnchanged(async () => {
+      const answer = await expectExcludesA(b.member, POST("/api/spaces", { name: "B's space" }));
+      expect(JSON.parse(answer.text)).toMatchObject({ space: { name: "B's space", role: "owner" } });
+    }),
+  "list spaces": async () => {
+    const created = (name: string, caller: Caller) => sendOk(caller, POST("/api/spaces", { name }));
+    const spaceOfA = readString(await created("A's space", a.member), "space", "id");
+    const spaceOfB = readString(await created("B's space for the list", b.member), "space", "id");
+    const answer = await expectExcludesA(b.member, GET("/api/spaces"), [spaceOfB], [spaceOfA]);
+    expect(answer.text).not.toContain("A's space");
+  },
   // What A gains leaves every figure of B's summary where it was; the same rows in B raise B's
   // figures by exactly one each (the spend by its cost), so B's unchanged answers are isolation and
   // not an empty fixture.

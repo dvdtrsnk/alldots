@@ -16,6 +16,11 @@ export interface RouteDefinition {
    * `/api/admin/` path.
    */
   admin?: true;
+  /**
+   * The handler runs in system scope for any signed-in caller and enters the tenants it reads itself, as `/api/spaces`
+   * reads one tenant per space.
+   */
+  crossTenant?: true;
   /** The largest request body read, in bytes; `createAdapterRequestListener`'s default without it. */
   maxBodyBytes?: number;
 }
@@ -66,6 +71,7 @@ export function mountRoutes(
     const { matcher, paramNames } = compilePath(route.path);
     const listener = createAdapterRequestListener(pool, route.handler, {
       admin: route.admin === true,
+      crossTenant: route.crossTenant === true,
       ...(route.maxBodyBytes !== undefined ? { maxBodyBytes: route.maxBodyBytes } : {}),
       extractParams: (req) => {
         // dispatchRoute already tested this pattern.

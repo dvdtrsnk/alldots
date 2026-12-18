@@ -80,6 +80,11 @@ export interface AdapterRequestListenerOptions {
    * read, and the handler runs in system scope instead of the caller's tenant.
    */
   admin?: boolean;
+  /**
+   * The handler runs in system scope for a caller of any role, and enters the tenants it reads itself. The caller is
+   * authenticated, and the handler takes the user from the session only.
+   */
+  crossTenant?: boolean;
   /** The largest body read before the handler runs; a larger one is 413 `payload_too_large`. */
   maxBodyBytes?: number;
 }
@@ -131,9 +136,13 @@ export function createAdapterRequestListener(
             }
           : handled;
       };
-      // The tenant comes from the authenticated session only. An admin route runs in system scope
-      // and never enters a tenant.
-      const result = options.admin ? await runAsSystem("adminRoute", run) : await runInTenant(identity.tenantId, run);
+      // The tenant comes from the authenticated session only. An admin or cross-tenant route runs in system
+      // scope and enters a tenant only itself.
+      const result = options.admin
+        ? await runAsSystem("adminRoute", run)
+        : options.crossTenant
+          ? await runAsSystem("crossTenantRoute", run)
+          : await runInTenant(identity.tenantId, run);
       sendJson(res, result.status, result.body);
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {

@@ -27,10 +27,13 @@ export const TRANSCRIPTION_REQUEUE_HEARTBEAT = {
 
 const logger = createLogger("transcription");
 
-/** Relation property ids are stored by the seed, not re-resolved on every fire. */
+/**
+ * Relation property ids are stored by the seed, not re-resolved on every fire. A tenant without Emails has no
+ * attachments relation, so its trigger omits `attachmentsRelationPropertyId`.
+ */
 const filesTranscriptionTriggerConfigSchema = z.object({
   filesDatabaseId: z.string().uuid(),
-  attachmentsRelationPropertyId: z.string().uuid(),
+  attachmentsRelationPropertyId: z.string().uuid().optional(),
   eventsRelationPropertyId: z.string().uuid(),
 });
 
@@ -67,10 +70,10 @@ export function createFilesTranscriptionTriggerAction(pool: Pool): ActionHandler
       const blob = await blobsStore.getBlob(client, blobId);
       if (!blob || !blob.mimeType.startsWith("audio/")) return;
 
-      const attachmentsDefinition = await relationsStore.getRelationDefinitionByPropertyId(
-        client,
-        config.attachmentsRelationPropertyId,
-      );
+      const attachmentsDefinition =
+        config.attachmentsRelationPropertyId === undefined
+          ? null
+          : await relationsStore.getRelationDefinitionByPropertyId(client, config.attachmentsRelationPropertyId);
       if (attachmentsDefinition) {
         const attachmentEdges = await relationsStore.listRelationsForItem(
           client,
