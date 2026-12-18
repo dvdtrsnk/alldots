@@ -199,6 +199,13 @@ struct JournalPager<Page: View>: View {
             return
         }
         turnSteps = turn.steps
+        #if os(iOS)
+        // A page that never comes (an error, no answer) shows what there is after 3 seconds, never a blank one.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            if slots.awaiting == turn.target { slots.awaiting = nil }
+        }
+        #endif
         // The finger's speed carries on into the turn, in shares of the way left a second.
         let target = -CGFloat(turn.steps) * width
         #if os(macOS)

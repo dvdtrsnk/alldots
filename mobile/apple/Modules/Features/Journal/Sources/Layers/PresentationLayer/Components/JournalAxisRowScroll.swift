@@ -78,10 +78,10 @@ final class JournalAxisRowScroll: UIScrollView {
         let first = max(0, Int(((position - half) / width).rounded(.down)) - Self.margin)
         let last = min(cells.count - 1, Int(((position + bounds.width - half) / width).rounded(.up)) + Self.margin)
         guard first <= last else { return recycleAll() }
-        for (index, view) in shown where index < first || index > last {
+        for index in shown.keys.filter({ $0 < first || $0 > last }) {
+            guard let view = shown.removeValue(forKey: index) else { continue }
             view.removeFromSuperview()
             spare.append(view)
-            shown[index] = nil
         }
         for index in first...last {
             let view = shown[index] ?? makeView(at: index)
