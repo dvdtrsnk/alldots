@@ -1,5 +1,5 @@
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { isDeepStrictEqual } from "node:util";
 import { DateTime } from "luxon";
@@ -242,7 +242,7 @@ export async function projectRecurrenceApproval(client: PoolClient, task: ItemRo
   const to = request ? resolveRule(request, date) : null;
   if (request && series.mode === request.mode && isDeepStrictEqual(series.rule, to))
     throw new ValidationError("Series changed before approval", { field: "recurrence" });
-  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await loadModuleCatalogs(new URL("../seed/systemDatabasesModuleManifest.js", import.meta.url).href);
   const end = resolveCatalogLabel(null, catalogs[locale], catalogs.en, "approval.recurrence.end");
   return {

@@ -12,7 +12,7 @@ import {
   transcriptSpeakerCardContextSchema,
   type TranscriptSpeakerCardContext,
 } from "./transcriptSpeakerCardContext.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { getSelfPersonId } from "../selfPerson.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -154,7 +154,7 @@ export async function readSpeakerSuggestionContext(
     candidates,
     details,
     source: { transcriptName: properties.name ?? null, date: properties.date ?? null },
-    locale: (await getTenantUserLocale(client)) ?? "cs",
+    locale: (await getTenantLocale(client)) ?? "cs",
   };
 }
 

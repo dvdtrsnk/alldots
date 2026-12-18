@@ -10,7 +10,7 @@ import { isDatabaseAppModuleClosed } from "../chokePoint/databaseGuards.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { ForbiddenError } from "../errors.js";
 import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { readTranscriptDetail } from "./transcriptDetail.js";
@@ -147,7 +147,7 @@ async function readForRun(pool: Pool, runId: string, transcriptId: string) {
         throw err;
       }
     }
-    const locale = (await getTenantUserLocale(client)) ?? "cs";
+    const locale = (await getTenantLocale(client)) ?? "cs";
     return { detail: detailSchema.parse(await readTranscriptDetail(client, transcriptId, locale)), sensitive: linked };
   });
 }

@@ -27,7 +27,7 @@ import {
   getAgentRun,
   getApprovalRequest,
   getApprovalRequestSourceKind,
-  getTenantUserId,
+  getTenantOwnerUserId,
   isGenericOperationApprovalRequestPayload,
   itemDeleteWithClient,
   markApprovalRequestExecutionSucceeded,
@@ -423,7 +423,7 @@ async function preflightDestructiveApproval(
       description,
     });
 
-    const userId = await getTenantUserId(client);
+    const userId = await getTenantOwnerUserId(client);
     if (userId) {
       await writeNotification(client, {
         userId,

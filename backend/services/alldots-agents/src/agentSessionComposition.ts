@@ -16,7 +16,7 @@ import {
 } from "@alldots/agent-runtime";
 import {
   createPoolClientTransactionRunner,
-  getTenantUserLocale,
+  getTenantLocale,
   getSempThread,
   getSempMessageTurn,
   generateSchemaProjection,
@@ -332,7 +332,7 @@ export async function createAgentSessionFactoryForRun(
   if (!ITEM_THREAD_OPERATIONS.every((name) => GENERIC_OPERATION_NAMES.includes(name)))
     throw new Error("Unknown item-thread generic operation");
   const allGenericTools = await createGenericOperationTools(pool, moduleRegistry, run.id);
-  const locale = await getTenantUserLocale(pool);
+  const locale = await getTenantLocale(pool);
   const threadId = run.threadId;
   const threadContext = threadId
     ? await withTransaction(pool, async (client) => {

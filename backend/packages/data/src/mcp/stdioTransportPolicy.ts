@@ -1,5 +1,6 @@
 // Who may store a `stdio` MCP server config: a human admin of the current tenant.
 import type { Queryable } from "../db/pool.js";
+import { assertPersonalTenant } from "../auth/usersStore.js";
 import { requireSingleRow } from "../db/pool.js";
 
 /**
@@ -8,6 +9,7 @@ import { requireSingleRow } from "../db/pool.js";
  * allows `stdio` at all.
  */
 export async function tenantAllowsStdio(client: Queryable, userId?: string): Promise<boolean> {
+  await assertPersonalTenant(client, "tenantAllowsStdio");
   const result = await client.query<{ allowed: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM users

@@ -3,6 +3,7 @@ import { finished } from "node:stream/promises";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
 import yazl from "yazl";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
+import { assertPersonalTenant } from "../auth/usersStore.js";
 import { tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { openBlobFromRoots } from "../blobs/openBlobFromRoots.js";
 import { requireSingleRow, withTransaction } from "../db/pool.js";
@@ -133,6 +134,7 @@ function lazySource(produce: () => AsyncGenerator<Buffer>): Readable {
 }
 
 async function* accountEntry(client: PoolClient): AsyncGenerator<Buffer> {
+  await assertPersonalTenant(client, "tenantExportJob");
   const { rows } = await client.query<{
     email: string;
     display_name: string | null;

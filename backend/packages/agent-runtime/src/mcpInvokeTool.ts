@@ -11,7 +11,7 @@ import {
   withTransaction,
   executeMcpInvocation,
   getApprovalRequestSourceKind,
-  getTenantUserId,
+  getTenantOwnerUserId,
   writeNotification,
   type McpToolInvocationTarget,
   type McpInvokeResult,
@@ -248,7 +248,7 @@ export function createApprovalGatedMcpInvokeTool(
             target.toolName,
           ),
         });
-        const userId = await getTenantUserId(client);
+        const userId = await getTenantOwnerUserId(client);
         if (userId) {
           await writeNotification(client, {
             userId,

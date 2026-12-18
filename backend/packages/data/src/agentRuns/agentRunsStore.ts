@@ -1,6 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import { assertKnownValue } from "../dbRowValidation.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { withTransaction, requireSingleRow } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
@@ -126,7 +126,7 @@ export interface CreateAgentRunInput {
   unit?: AgentRunUnit;
   task: string;
   /**
-   * The session user creating a root run; when omitted, the tenant's user. Ignored for a delegated run, which
+   * The session user creating a root run; when omitted, the tenant's owner. Ignored for a delegated run, which
    * inherits its parent's actor.
    */
   userId?: string;
@@ -140,7 +140,7 @@ async function resolveActorUserId(
 ): Promise<string> {
   if (parent) return parent.actorUserId;
   if (userId) return userId;
-  const tenantUserId = await getTenantUserId(client);
+  const tenantUserId = await getTenantOwnerUserId(client);
   if (!tenantUserId) throw new Error("Cannot create an agent run: the current tenant has no user");
   return tenantUserId;
 }
@@ -302,7 +302,7 @@ export async function finishAgentRun(
  * the run's `agents` problem land in the same transaction as the close.
  *
  * `transitionInstance` is the run id: a run leaves `running` once, so a replayed close is the same transition.
- * A lost close (`false`) writes nothing. Skips notification and problem when the tenant has no user.
+ * A lost close (`false`) writes nothing. Skips notification and problem when the tenant has no owner.
  */
 export async function finishAgentRunWithErrorNotification(
   client: Pool | PoolClient,
@@ -317,7 +317,7 @@ export async function finishAgentRunWithErrorNotification(
   }
   const closed = await finishAgentRun(client, agentRunId, "error", errorCode, errorDetail);
   if (!closed) return false;
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) return true;
   await writeNotification(client, {
     userId,

@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { getTenantUserId } from "../../auth/usersStore.js";
+import { getTenantKind, getTenantUserId } from "../../auth/usersStore.js";
 import { normalizeEmailAddress } from "../../mail/personEmailIndexStore.js";
 import { writeNotification } from "../../notifications/notify.js";
 import { logger } from "../logger.js";
@@ -133,6 +133,8 @@ export async function notifyCalendarChanges(
   );
   for (const notice of input.notices) byCalendar.get(notice.calendarItemId)?.push(notice);
   if (![...byCalendar.values()].some((notices) => notices.length > 0)) return;
+  // A space notifies no one of calendar changes.
+  if ((await getTenantKind(client)) === "space") return;
   const userId = await getTenantUserId(client);
   if (userId === null) {
     logger.warn({ accountItemId: input.accountItemId, reason: "no_tenant_user" }, "calendar changes not notified");

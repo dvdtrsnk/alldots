@@ -4,6 +4,7 @@ import { enqueueSempMessage } from "../semp/sempMessageQueue.js";
 import { allocateSempMessageTimestamp } from "../semp/sempMessageOrder.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import type { SempThreadDetail, SempThreadMessage, SempTickThreadHeartbeat } from "@alldots/shared";
+import { SpaceTenantUserLookupError, assertPersonalTenant } from "../auth/usersStore.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { isOnItemEventRule, parseHeartbeatRule, type HeartbeatRuleKindRegistry } from "../scheduler/rule.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -55,6 +56,7 @@ interface MessageRow {
   run_status: string | null;
   /** `users.locale`, read by the same statement as the page. */
   user_locale: string | null;
+  tenant_kind: string | null;
 }
 
 export async function createSempChatThread(client: PoolClient): Promise<string> {
@@ -361,13 +363,17 @@ export async function listSempThreadMessages(
     `SELECT m.id, m.role, m.text, m.system_key, m.system_params, m.context, m.changes, m.reply_to_message_id, m.attempt, m.replaced_by_message_id, m.agent_run_id,
             m.event_from_id, m.status, m.steps, m.error_code, m.error_params, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
             r.started_at AS run_started_at, r.finished_at AS run_finished_at, r.status AS run_status,
-            (SELECT u.locale FROM users u WHERE u.tenant_id = (SELECT app_tenant_default())) AS user_locale
+            (SELECT u.locale FROM users u WHERE u.tenant_id = (SELECT app_tenant_default())) AS user_locale,
+            (SELECT t.kind FROM tenants t WHERE t.id = (SELECT app_tenant_default())) AS tenant_kind
        FROM semp_messages m LEFT JOIN agent_runs r ON r.tenant_id = m.tenant_id AND r.id = m.agent_run_id
        WHERE m.thread_id = $1
          AND ($2::timestamptz IS NULL OR (m.created_at, m.id) < ($2::timestamptz, $3::uuid))
        ORDER BY m.created_at DESC, m.id DESC LIMIT $4`,
     [threadId, before?.createdAt ?? null, before?.id ?? null, limit + 1],
   );
+  // The statement reads the tenant kind on every row, so an empty page has none to check.
+  if (rows.length === 0) await assertPersonalTenant(client, "listSempThreadMessages");
+  else if (rows[0]?.tenant_kind === "space") throw new SpaceTenantUserLookupError("listSempThreadMessages");
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);
   const contexts = await resolveSempHistoryContexts(
