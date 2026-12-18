@@ -550,3 +550,149 @@ not a deliberate Alldots feature is a defect. Results of each run are kept in `c
 | U06 | release the task beside the event | it becomes a timed task at that time, not a task of the event |
 | U07 | drag an all-day task over an event | the same as U01 and U02 |
 | U08 | drop a task on an event that cannot be edited | the task is not accepted |
+
+## V. Day view: indications before and after the day is turned
+
+The defect under test: after the day pager was swiped sideways, the day view's indications stop working. The sheet still
+opens, but a long press on an empty place shows no block of the new event, and a tap on the sleep plan does not
+highlight its card. Every row below is performed on a day reached **without** a swipe (the baseline) and again on a day
+reached **by** the stated way of turning; a row passes only when both look the same.
+
+Dataset for this section: a day with a timed event, an overlapping pair, a task, an all-day event, a night of sleep
+that crosses midnight (its evening band on day D, its morning band on day D+1) and a bedtime reminder; the days D-1 and
+D+2 are empty; the hour height is the standard one unless a row says otherwise.
+
+### V1. Baseline on a day that was not swiped to
+
+| ID | Scenario | Expected |
+|----|----------|----------|
+| V01 | long press (0.5 s) on an empty place, finger kept down | a one-hour block "New event" lifts under the finger at the hour it rests in, one medium haptic |
+| V02 | keep holding and slide down 1 h slowly | the block follows by quarter hours, a selection haptic on each quarter |
+| V03 | keep holding and slide up to 00:00 and down to 23:xx | the block stops at 00:00 and at the latest start, never leaves the day |
+| V04 | release the held block | the new-event sheet opens at the block's time; the block stays drawn until the sheet closes |
+| V05 | close the sheet without saving | the block is gone |
+| V06 | long press on an empty place, then drag up into the header | the block is taken away, nothing opens |
+| V07 | long press on an event | no new event; the event is selected, handles and menu show |
+| V08 | long press on a sleep band | no new event; the night is selected, its handle shows |
+| V09 | long press on an empty place while an item is selected | no new event; the item is let go of |
+| V10 | long press on an empty place while something is cut or copied | the clipboard is pasted there, no new-event block |
+| V11 | tap on a timed event | the event shows its full colour for about 0.12 s, then its sheet grows out of it |
+| V12 | tap on the sleep band (evening) | the card gets the fuller fill and the outline for about 0.12 s, then the sleep sheet opens |
+| V13 | tap on the sleep band (morning) | same as V12 on D+1 |
+| V14 | tap on the bedtime reminder | same as V12 |
+| V15 | tap on a task row, on an all-day chip | its highlight shows, then its details open |
+| V16 | tap the sleep band again while its night is selected | the selection is dropped, no sheet |
+| V17 | close the sleep sheet | the card is no longer highlighted, nothing stays selected |
+
+### V2. The same indications after turning the day
+
+| ID | Scenario | Expected |
+|----|----------|----------|
+| V20 | swipe to the next day, then V01 | as V01 |
+| V21 | swipe to the next day, then V02 and V03 | as V02 and V03 |
+| V22 | swipe to the next day, then V04 and V05 | as V04 and V05: sheet at the block's time, block removed on close |
+| V23 | swipe to the previous day, then V01 to V05 | as the baseline |
+| V24 | swipe to the next day, then V12 / V13 / V14 | the card is highlighted before the sheet, as in the baseline |
+| V25 | swipe to the next day, then V11 | the event shows its full colour, then its sheet |
+| V26 | swipe to the next day, then V07 and V08 | the event or night is selected, handles and menu show |
+| V27 | swipe to the next day, then V15 | the highlight of the task row or chip shows |
+| V28 | swipe next, then back to the day the screen opened on, then V01, V12 and V11 | everything as in the baseline: the original day does not stay broken |
+| V29 | swipe next and previous three times each way ending on D, then V01, V12 and V11 | as the baseline |
+| V30 | swipe 10 days in a row, then V01, V12 and V11 | as the baseline |
+| V31 | swipe 30 days in a row quickly, then V01, V12 and V11 | as the baseline, no hitch, no stuck highlight |
+| V32 | swipe so that the next page is a day without any item, then V01 | the new-event block shows on an empty day |
+| V33 | swipe to a day with the night's morning band, then tap it | highlighted, then the sleep sheet of that night |
+| V34 | swipe to a day with the night's evening band, then tap it | highlighted, then the sleep sheet of that night |
+| V35 | the day on which the first long press after the swipe happens: do it within 0.3 s of the swipe settling | the block shows, nothing waits for another gesture |
+| V36 | do the first long press after the swipe while the pages are still settling (finger catches the move) | the pages stop under the finger; after the lift the day settles and a second long press shows the block |
+| V37 | swipe next, then immediately tap the sleep band | highlight and sheet, as V24 |
+| V38 | swipe next, wait 10 s, then V01 and V12 | as the baseline: the defect does not depend on how soon the gesture follows |
+
+### V3. Every way of turning or leaving the day
+
+| ID | Scenario | Expected |
+|----|----------|----------|
+| V40 | a slow drag past half a page and a lift | turns one day; indications as V20 to V27 |
+| V41 | a short fast flick | turns one day only; indications as V20 to V27 |
+| V42 | a hard fast flick | turns one day only, overshoots and settles; indications as V20 to V27 |
+| V43 | a drag short of half a page, then a lift | springs back to the same day; indications as the baseline |
+| V44 | a drag that goes sideways, then back to the start without lifting | same day; indications as the baseline |
+| V45 | a diagonal swipe (mostly vertical) | the day scrolls vertically and does not turn |
+| V46 | a swipe during vertical scroll inertia | no accidental turn, or a single clean turn |
+| V47 | a second swipe started while the first settles | the pages are caught and go on one day at a time; indications work after the last one settles |
+| V48 | a tap on a day of the week strip, next to the shown one | the timeline slides to it; indications as V20 to V27 |
+| V49 | a tap on a day of the week strip, in another week | the timeline slides in by one page (stand-in); indications as V20 to V27 |
+| V50 | a swipe of the week strip to the next week | the same weekday of the next week shows; indications as V20 to V27 |
+| V51 | Today while on another day | the timeline slides back, returns to the current time; indications as V20 to V27 |
+| V52 | Today while on today | the timeline scrolls to the current time, nothing turns |
+| V53 | a swipe far enough that the pager recentres (many days away) | no jump, indications as V20 to V27 |
+| V54 | from the month view tap a day, then V01 and V12 | as the baseline |
+| V55 | from the month view tap a day, swipe once, then V01 and V12 | as V20 and V24 |
+| V56 | from the year view go into a month, a day, then swipe | as V55 |
+| V57 | the day opened from the agenda list, then swipe | as V55 |
+| V58 | the day shown again after the new-item or the sleep sheet closed, then swipe | as V20 and V24 |
+| V59 | the day shown again after the sleep sheet was closed by swiping it down | the card is not left highlighted; as V17 |
+| V60 | the app sent to the background and brought back on the swiped-to day | indications as V20 to V27 |
+| V61 | a swipe, then the screen locked and unlocked | indications as V20 to V27 |
+| V62 | a swipe with the iPhone in landscape (if the app allows it) | indications as V20 to V27 |
+| V63 | a swipe on iPad, full screen and in a narrow window | indications as V20 to V27 |
+
+### V4. What a swipe must not do while something is held
+
+| ID | Scenario | Expected |
+|----|----------|----------|
+| V70 | swipe sideways while an event is selected | the day does not turn; a held item is let go of or stays, no stuck state |
+| V71 | swipe sideways while a night is selected | the day does not turn |
+| V72 | swipe sideways while the new-event block is held | the day does not turn under the finger |
+| V73 | hold a block and carry it to the left or right edge for 0.75 s | the day turns, a haptic ticks, the block follows onto the new day; it turns again every 0.75 s while it rests there |
+| V74 | carry a block to an edge, then back to the middle | no further turn |
+| V75 | after the block was carried onto another day and dropped, V01 and V12 | as the baseline |
+| V76 | cancel a carry by lifting over the header | the block goes back to its place, then V01 and V12 work |
+| V77 | swipe sideways with two fingers | no crash, no stuck selection |
+| V78 | pinch to zoom the timeline, then swipe, then V01 | the block is drawn at the zoomed hour height at the right place |
+| V79 | swipe, then pinch, then V01 | as V78 |
+| V80 | swipe the day next to the one with a menu open | the menu closes or follows the item; nothing stays on the wrong day |
+
+### V5. Geometry: where the indication is drawn
+
+| ID | Scenario | Expected |
+|----|----------|----------|
+| V90 | after a swipe, scroll the timeline to the top, then V01 near 00:00 | the block is under the finger, below the header, not hidden by it |
+| V91 | after a swipe, scroll to the bottom, then V01 near 23:00 | the block is under the finger and stays inside the day |
+| V92 | after a swipe, scroll to the middle, then V01 | the block is at the hour the finger rests on, not shifted by the scroll |
+| V93 | after a swipe to a day with an all-day event (taller header), then V01 | the block is under the finger; the long press just below the header works |
+| V94 | after a swipe to a day with no all-day event (shorter header), then V01 | same |
+| V95 | after a swipe, long press on the line between the header and the first hour | no new event inside the header; just below it works |
+| V96 | after a swipe, long press next to the hour labels (the gutter) | the block spans the day width, not the gutter |
+| V97 | after a swipe, long press in the leftmost and rightmost 28 pt | the block shows and the day does not turn |
+| V98 | after a swipe, long press on today's now line | the block shows at the hour; the now line stays on top of or under it as in the baseline |
+| V99 | the hour height at the minimum (32 pt) and at the maximum (112 pt), after a swipe | V01 and V12 work |
+| V100 | after a swipe, V12 on a band that a timed event partly covers | the card highlights; its label gives way to the event as in the baseline |
+| V101 | after a swipe, V12 on a band of a night that was moved from its plan | the card highlights and shows its plan note |
+| V102 | after a swipe, a held night is moved by 30 min | its card follows the finger and shows the new times; on release it stays selected |
+| V103 | after a swipe, select a night and drag its handle | the night stretches; the card keeps the selected look |
+
+### V6. Appearance, settings and accessibility
+
+| ID | Scenario | Expected |
+|----|----------|----------|
+| V110 | V20 and V24 in dark mode | block, highlight and outline are visible against the dark background |
+| V111 | V20 and V24 in light mode with a bright wallpaper-like paper haze | same |
+| V112 | V20 and V24 with the largest text size the header allows | same |
+| V113 | V20 and V24 with Reduce Motion on | the highlight and the block show without the scale animation |
+| V114 | V24 with VoiceOver on | the sleep card reads its label and value; activating it opens the sheet |
+| V115 | V01 with VoiceOver on | the long press is reachable by the alternative the app offers, or is NOT IMPLEMENTED (record which) |
+| V116 | V20 and V24 on a Czech and on an English device | the label of the new event and the card text are translated |
+| V117 | V20 and V24 with a 24-hour and a 12-hour clock | hour labels and the block's time follow the setting |
+
+### V7. Repeatability and stuck state
+
+| ID | Scenario | Expected |
+|----|----------|----------|
+| V120 | repeat swipe, V01, V05 twenty times | the block shows every time, nothing is left selected or held |
+| V121 | repeat swipe, V12, close sheet twenty times | the card highlights every time, no highlight left over |
+| V122 | tap the sleep band, and before the sheet opens (0.12 s) swipe | the highlight goes away with the cancelled open or the sheet opens once; no stuck highlight |
+| V123 | start V01, then take the touch away (a system gesture, notification pull-down) | the block is dropped, nothing opens, the next long press works |
+| V124 | open the new-event sheet from the held block, swipe the sheet down, swipe the day | the block is gone and indications work |
+| V125 | memory and responsiveness after V31 and V120 | no growing lag, no leaked pages |
+| V126 | after every row in V2 and V3, check that the week strip, the title and the haptics (one per turn) were right | strip marks the new day at the decision, one haptic per turn, title matches the page |
