@@ -1,8 +1,9 @@
 import type { Pool, PoolClient } from "pg";
-import { runInTenant } from "@alldots/shared";
+import { errorName, runInTenant } from "@alldots/shared";
 import { isSupportedLocale, type SupportedLocale } from "../auth/locales.js";
 import { requireSingleRow, withTransaction } from "../db/pool.js";
 import { getSystemTimezone } from "../systemSettings.js";
+import { logger } from "./logger.js";
 import { listActiveSpaceMemberships, type MembershipRole } from "./membershipsStore.js";
 
 export interface SpaceProfile {
@@ -59,13 +60,18 @@ export async function readSpaceSummary(pool: Pool, spaceId: string, role: Member
 
 /**
  * The active spaces the user is an active member of, ordered by name. Each profile is read in that space's own scope,
- * so no query reads two tenants. The caller runs in a system scope.
+ * so no query reads two tenants. A space that cannot be read is logged by id and error class and left out, so it
+ * does not hide the user's other spaces. The caller runs in a system scope.
  */
 export async function listUserSpaces(pool: Pool, userId: string): Promise<SpaceSummary[]> {
   const memberships = await listActiveSpaceMemberships(pool, userId);
   const spaces: SpaceSummary[] = [];
   for (const membership of memberships) {
-    spaces.push(await readSpaceSummary(pool, membership.tenantId, membership.role));
+    try {
+      spaces.push(await readSpaceSummary(pool, membership.tenantId, membership.role));
+    } catch (err) {
+      logger.error({ errorName: errorName(err), spaceId: membership.tenantId }, "Space summary unreadable");
+    }
   }
   return spaces.sort(
     (a, b) =>

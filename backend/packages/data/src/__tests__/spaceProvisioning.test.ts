@@ -285,6 +285,20 @@ describe("space provisioning", () => {
     });
   });
 
+  describe("listUserSpaces", () => {
+    it("leaves out a space whose profile cannot be read and lists the others", async () => {
+      const owner = await newOwner("en");
+      const readable = await createSpace(dataPool, { ownerUserId: owner.userId, name: "Readable" });
+      const broken = await createSpace(dataPool, { ownerUserId: owner.userId, name: "Broken" });
+      // A profile cannot be removed through the API; a raw delete stands in for a damaged space.
+      await adminPool.query("DELETE FROM space_profiles WHERE tenant_id = $1", [broken]);
+
+      const spaces = await runAsSystem("test", () => listUserSpaces(dataPool, owner.userId));
+
+      expect(spaces.map((space) => space.id)).toEqual([readable]);
+    });
+  });
+
   describe("the deploy seed", () => {
     it("completes a space left in provisioning with the default time zone, then changes nothing", async () => {
       const owner = await newOwner("en");
