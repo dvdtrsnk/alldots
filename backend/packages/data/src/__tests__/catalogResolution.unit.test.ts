@@ -14,6 +14,7 @@ function property(type: PropertyType, config: Record<string, unknown>): Property
     ownerProcess: null,
     locked: false,
     migrationStatus: "stable",
+    personal: false,
   };
 }
 

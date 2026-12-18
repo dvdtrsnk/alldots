@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from "zod";
 import { CORE_TASK_NAMES, registerTask, runOnce } from "@alldots/queue";
 import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -844,7 +844,7 @@ describe("the reminders resync in a space", () => {
     await clearJobs();
   });
 
-  it("completes a Task write with notifications and an alarm, and the enqueued resync sends nothing to the owner's device", async () => {
+  it("completes a member's own notifications and alarm of a Task, and the enqueued resync sends nothing to the owner's device", async () => {
     await runInTenant(space.tenantId, () =>
       upsertApnsSubscription(dataPool, {
         userId: space.userId,
@@ -855,13 +855,20 @@ describe("the reminders resync in a space", () => {
       }),
     );
 
-    await chokePoint(space).create(TASKS_MODULE_ID, {
+    const task = await chokePoint(space).create(TASKS_MODULE_ID, {
       name: "Call",
       date: "2027-11-20",
       timeFrom: "10:00",
-      notifications: true,
-      alarm: true,
     });
+    await clearJobs();
+    await runInSpace(space.tenantId, { userId: space.userId, role: "owner" }, () =>
+      createChokePoint(dataPool).setPersonalValues(
+        { itemId: task.id, values: { notifications: true, alarm: true } },
+        space.userId,
+        space.userId,
+        USER,
+      ),
+    );
 
     expect((await resyncJobs()).map((job) => job.key)).toEqual([resyncKey(space)]);
     const send = vi.fn<RemindersResyncSender>(async () => ({ outcome: "delivered" }));

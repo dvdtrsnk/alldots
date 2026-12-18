@@ -4,6 +4,7 @@ import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { eraseUserFromItems } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { clearDocEditorUser } from "../docs/docsStore.js";
+import { deleteUserMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { logger } from "./logger.js";
 import { listSpacesOfUsers } from "./membershipsStore.js";
 import { reassignSpaceInvitations } from "./spaceInvitations.js";
@@ -28,7 +29,7 @@ async function affected(client: PoolClient, sql: string, params: readonly unknow
 /**
  * Frees every key a user's membership of a space holds, so that the purge of the user's own tenant can delete the
  * membership rows, and keeps the content the user wrote:
- * - rows that exist for the user alone (notifications with their push deliveries, notification and app preferences)
+ * - rows that exist for the user alone (notifications with their push deliveries, notification and app preferences, personal property values)
  *   are deleted;
  * - the user's attribution of items and pages (`created_by`, `last_edited_by`, `last_edited_by_user`) is cleared and
  *   their id is removed from every `member` value, so the content stays;
@@ -62,6 +63,7 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
               userId,
             ]),
             appPreferences: await affected(client, "DELETE FROM app_preferences WHERE user_id = $1", [userId]),
+            memberPropertyValues: await deleteUserMemberValues(client, userId),
             agentRuns: await affected(client, "UPDATE agent_runs SET actor_user_id = $2 WHERE actor_user_id = $1", [
               userId,
               ownerUserId,

@@ -1227,6 +1227,7 @@ const EXPECTED_CHOKE_POINT_METHODS = [
   "reorderViewItem",
   "restoreDatabase",
   "restoreItem",
+  "setPersonalValues",
   "setRelation",
   "softDeleteItem",
   "unlinkValue",

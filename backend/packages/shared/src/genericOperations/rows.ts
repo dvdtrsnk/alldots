@@ -62,6 +62,7 @@ export interface Property {
   owner: PropertyOwner;
   ownerProcess: string | null;
   migrationStatus: MigrationStatus;
+  personal: boolean;
 }
 
 export interface View {

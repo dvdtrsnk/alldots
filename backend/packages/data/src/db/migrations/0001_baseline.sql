@@ -2515,6 +2515,33 @@ CREATE UNIQUE INDEX mcp_tool_registrations_tenant_id_id_uq ON public.mcp_tool_re
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mcp_tool_registrations TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- member_property_values
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.member_property_values (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    user_id uuid NOT NULL,
+    item_id uuid NOT NULL,
+    property_id uuid NOT NULL,
+    value jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.member_property_values IS 'alldots:tenancy=tenant';
+
+COMMENT ON COLUMN public.member_property_values.value IS 'One member''s value of a personal property of a space item; a member who set none has no row and reads the property''s default.';
+
+ALTER TABLE ONLY public.member_property_values
+    ADD CONSTRAINT member_property_values_pkey PRIMARY KEY (tenant_id, user_id, item_id, property_id);
+
+CREATE INDEX member_property_values_item_idx ON public.member_property_values USING btree (tenant_id, item_id);
+
+CREATE INDEX member_property_values_property_idx ON public.member_property_values USING btree (tenant_id, property_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.member_property_values TO alldots_data;
+GRANT SELECT ON TABLE public.member_property_values TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- notification_preferences
 -- ----------------------------------------------------------------------------------------------------
 
@@ -2828,12 +2855,15 @@ CREATE TABLE public.properties (
     migration_dropped_values boolean DEFAULT false NOT NULL,
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     initial_position integer,
+    personal boolean DEFAULT false NOT NULL,
     CONSTRAINT properties_initial_position_check CHECK (((initial_position IS NULL) OR (initial_position >= 0))),
     CONSTRAINT properties_migration_status_check CHECK ((migration_status = ANY (ARRAY['stable'::text, 'pending'::text, 'running'::text, 'done'::text, 'partial'::text]))),
     CONSTRAINT properties_owner_check CHECK ((owner = ANY (ARRAY['user'::text, 'system'::text])))
 );
 
 COMMENT ON TABLE public.properties IS 'alldots:tenancy=tenant';
+
+COMMENT ON COLUMN public.properties.personal IS 'Set by the seed only. In a space each member keeps their own value of the property (member_property_values); in a personal tenant it is an ordinary item value.';
 
 ALTER TABLE ONLY public.properties
     ADD CONSTRAINT properties_database_id_key_key UNIQUE (database_id, key);
@@ -4083,6 +4113,15 @@ ALTER TABLE ONLY public.mcp_server_connection_state
 ALTER TABLE ONLY public.mcp_tool_registrations
     ADD CONSTRAINT mcp_tool_registrations_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.member_property_values
+    ADD CONSTRAINT member_property_values_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.member_property_values
+    ADD CONSTRAINT member_property_values_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.member_property_values
+    ADD CONSTRAINT member_property_values_property_id_fkey FOREIGN KEY (property_id) REFERENCES public.properties(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.notification_preferences
     ADD CONSTRAINT notification_preferences_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4397,6 +4436,15 @@ ALTER TABLE ONLY public.items
 
 ALTER TABLE ONLY public.items
     ADD CONSTRAINT items_last_edited_by_tenant_fkey FOREIGN KEY (tenant_id, last_edited_by) REFERENCES public.tenant_memberships(tenant_id, user_id);
+
+ALTER TABLE ONLY public.member_property_values
+    ADD CONSTRAINT member_property_values_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
+
+ALTER TABLE ONLY public.member_property_values
+    ADD CONSTRAINT member_property_values_item_id_tenant_fkey FOREIGN KEY (tenant_id, item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.member_property_values
+    ADD CONSTRAINT member_property_values_property_id_tenant_fkey FOREIGN KEY (tenant_id, property_id) REFERENCES public.properties(tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.docs
     ADD CONSTRAINT docs_item_id_tenant_fkey FOREIGN KEY (tenant_id, item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
@@ -4837,6 +4885,12 @@ ALTER TABLE public.mcp_tool_registrations ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.mcp_tool_registrations AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.mcp_tool_registrations USING (true) WITH CHECK (true);
+
+ALTER TABLE public.member_property_values ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.member_property_values AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.member_property_values USING (true) WITH CHECK (true);
 
 ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 

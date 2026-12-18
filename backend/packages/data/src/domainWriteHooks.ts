@@ -11,6 +11,7 @@ import {
 import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxTypeLockHook.js";
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
+import { projectPersonalPinHook } from "./projects/projectPersonalPinHook.js";
 import { projectTreeEdgeDeleteHook, projectTreeEdgeWriteHook } from "./projects/projectTreeGuard.js";
 import { taskTreeEdgeDeleteHook, taskTreeEdgeWriteHook } from "./tasks/taskTreeGuard.js";
 import {
@@ -55,6 +56,7 @@ import {
   type ItemRestorePreLockHook,
   type ItemPurgePreLockHook,
   type ItemUpdateHook,
+  type PersonalValueWriteHook,
   type ItemUpdatePreLockHook,
   type RelationEdgeBeforeLinkBreakHook,
   type RelationEdgeChangedHook,
@@ -65,6 +67,7 @@ import {
   registerItemUpdateCommand,
   registerItemPatchApprovalContribution,
   registerItemUpdateHook,
+  registerPersonalValueWriteHook,
   registerItemUpdatePreLockHook,
   registerItemDeletePreLockHook,
   registerItemRestorePreLockHook,
@@ -144,6 +147,7 @@ import {
 import {
   eventReminderValuesItemCreateHook,
   eventReminderValuesItemUpdateHook,
+  eventReminderValuesPersonalWriteHook,
 } from "./calendar/eventReminderValuesHook.js";
 import { eventParticipantEdgeWriteHook } from "./calendar/eventParticipantEdgeHook.js";
 import { defaultCalendarCreateHook } from "./calendar/defaultCalendarCreateHook.js";
@@ -175,6 +179,7 @@ import {
   remindersResyncDeleteHook,
   remindersResyncRestoreHook,
   remindersResyncUpdateHook,
+  remindersResyncPersonalWriteHook,
 } from "./calendar/remindersResyncHooks.js";
 import {
   calendarSubscriptionUrlTransform,
@@ -591,6 +596,13 @@ const relationEdgeBeforeLinkBreakHooks: readonly RelationEdgeBeforeLinkBreakHook
   linkRuleEdgeLockHook,
 ];
 
+/** After the member's rows are written; the validating hooks first, so a refused write enqueues nothing. */
+const personalValueWriteHooks: readonly PersonalValueWriteHook[] = [
+  eventReminderValuesPersonalWriteHook,
+  projectPersonalPinHook,
+  remindersResyncPersonalWriteHook,
+];
+
 for (const [moduleId, transform, prepare] of itemPreWriteTransforms) {
   registerItemPreWriteTransform(moduleId, transform, prepare);
 }
@@ -600,6 +612,7 @@ for (const [moduleId, hook] of itemRestorePreLockHooks) registerItemRestorePreLo
 for (const [moduleId, hook] of itemPurgePreLockHooks) registerItemPurgePreLockHook(moduleId, hook);
 for (const hook of itemCreateHooks) registerItemCreateHook(hook);
 for (const hook of itemUpdateHooks) registerItemUpdateHook(hook);
+for (const hook of personalValueWriteHooks) registerPersonalValueWriteHook(hook);
 for (const hook of itemDeleteHooks) registerItemDeleteHook(hook);
 for (const hook of itemRestoreHooks) registerItemRestoreHook(hook);
 for (const hook of itemPurgeHooks) registerItemPurgeHook(hook);

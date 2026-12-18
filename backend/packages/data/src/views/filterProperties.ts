@@ -7,6 +7,7 @@ import { PROJECT_SUBPROJECTS_KEY } from "../projects/projectTree.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { sortKeyCast } from "./sortCompiler.js";
 import type { FilterProperties } from "./filterCompiler.js";
+import { personalValueSources } from "../personalValues/personalValueSql.js";
 
 /**
  * At most three batched queries (relation definitions, one level of target relations, rollup sources). Relation
@@ -101,9 +102,11 @@ export async function buildFilterProperties(client: PoolClient, properties: Prop
     ]),
   );
 
+  const personalSources = personalValueSources(properties);
   const filterProperties: FilterProperties = new Map();
   for (const property of properties) {
     if (property.type !== "relation") {
+      const personalSource = personalSources.get(property.key);
       filterProperties.set(
         property.key,
         property.type === "rollup"
@@ -112,7 +115,7 @@ export async function buildFilterProperties(client: PoolClient, properties: Prop
               numericRollup: sortKeyCast(property) === "::numeric",
               sourceDatabaseId: rollupSources.get(`${property.databaseId}:${property.key}`),
             }
-          : { type: property.type },
+          : { type: property.type, ...(personalSource === undefined ? {} : { personalSource }) },
       );
       continue;
     }

@@ -1,0 +1,137 @@
+import type { PoolClient } from "pg";
+import { requireSingleRow, type Queryable } from "../db/pool.js";
+import { assertKnownValue } from "../dbRowValidation.js";
+import { PROPERTY_TYPES, type PropertyType } from "../types.js";
+
+/** A personal property of a database: what a read or a write needs to place a member's value. */
+export interface PersonalProperty {
+  id: string;
+  databaseId: string;
+  key: string;
+  type: PropertyType;
+  config: Record<string, unknown>;
+}
+
+export interface MemberPropertyValue {
+  itemId: string;
+  propertyId: string;
+  value: unknown;
+}
+
+type PersonalPropertyDbRow = {
+  id: string;
+  database_id: string;
+  key: string;
+  type: string;
+  config: Record<string, unknown>;
+};
+
+export async function listPersonalProperties(
+  client: Queryable,
+  databaseIds: readonly string[],
+): Promise<PersonalProperty[]> {
+  if (databaseIds.length === 0) return [];
+  const { rows } = await client.query<PersonalPropertyDbRow>(
+    `SELECT id, database_id, key, type, config
+       FROM properties
+      WHERE database_id = ANY($1::uuid[]) AND personal
+      ORDER BY database_id, key`,
+    [[...databaseIds]],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    databaseId: row.database_id,
+    key: row.key,
+    type: assertKnownValue(PROPERTY_TYPES, row.type, "property type"),
+    config: row.config,
+  }));
+}
+
+type MemberValueDbRow = { item_id: string; property_id: string; value: unknown };
+
+export async function listMemberValues(
+  client: Queryable,
+  userId: string,
+  itemIds: readonly string[],
+  propertyIds: readonly string[],
+): Promise<MemberPropertyValue[]> {
+  if (itemIds.length === 0 || propertyIds.length === 0) return [];
+  const { rows } = await client.query<MemberValueDbRow>(
+    `SELECT item_id, property_id, value
+       FROM member_property_values
+      WHERE user_id = $1 AND item_id = ANY($2::uuid[]) AND property_id = ANY($3::uuid[])`,
+    [userId, [...itemIds], [...propertyIds]],
+  );
+  return rows.map((row) => ({ itemId: row.item_id, propertyId: row.property_id, value: row.value }));
+}
+
+export async function upsertMemberValue(
+  client: PoolClient,
+  input: { userId: string; itemId: string; propertyId: string; value: unknown },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO member_property_values (user_id, item_id, property_id, value)
+     VALUES ($1, $2, $3, $4::jsonb)
+     ON CONFLICT (tenant_id, user_id, item_id, property_id)
+     DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [input.userId, input.itemId, input.propertyId, JSON.stringify(input.value)],
+  );
+}
+
+/** Whether the member had a row to delete. */
+export async function deleteMemberValue(
+  client: PoolClient,
+  input: { userId: string; itemId: string; propertyId: string },
+): Promise<boolean> {
+  const result = await client.query(
+    "DELETE FROM member_property_values WHERE user_id = $1 AND item_id = $2 AND property_id = $3",
+    [input.userId, input.itemId, input.propertyId],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+/** Every member's rows of the item for the personal properties of its database with these keys; returns how many. */
+export async function deleteItemMemberValuesByKeys(
+  client: PoolClient,
+  input: { databaseId: string; itemId: string; keys: readonly string[] },
+): Promise<number> {
+  const result = await client.query(
+    `DELETE FROM member_property_values m
+      USING properties p
+      WHERE m.item_id = $2 AND m.property_id = p.id AND p.database_id = $1 AND p.personal AND p.key = ANY($3::text[])`,
+    [input.databaseId, input.itemId, [...input.keys]],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** Every row of the user in the tenant in scope; returns how many were deleted. */
+export async function deleteUserMemberValues(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query("DELETE FROM member_property_values WHERE user_id = $1", [userId]);
+  return result.rowCount ?? 0;
+}
+
+/**
+ * The next `pinnedOrder` among the member's own pins of one database: the highest order of the pins whose item is
+ * live, plus one. The member's pins of the database are serialized by an advisory lock held until the transaction
+ * ends, so two pins by one member never take the same order.
+ */
+export async function nextMemberPinnedOrder(
+  client: PoolClient,
+  input: { userId: string; databaseId: string; pinnedPropertyId: string; pinnedOrderPropertyId: string },
+): Promise<number> {
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('member-pinned-order:' || $1::text || ':' || $2::text, 0))",
+    [input.databaseId, input.userId],
+  );
+  const { rows } = await client.query<{ next_order: number }>(
+    `SELECT COALESCE(MAX(CASE WHEN jsonb_typeof(o.value) = 'number' THEN (o.value #>> '{}')::double precision END), 0) + 1
+              AS next_order
+       FROM member_property_values pin
+       JOIN items i ON i.id = pin.item_id AND i.database_id = $2 AND i.deleted_at IS NULL
+       LEFT JOIN member_property_values o
+         ON o.user_id = pin.user_id AND o.item_id = pin.item_id AND o.property_id = $4
+      WHERE pin.user_id = $1 AND pin.property_id = $3 AND pin.value = 'true'::jsonb`,
+    [input.userId, input.databaseId, input.pinnedPropertyId, input.pinnedOrderPropertyId],
+  );
+  return requireSingleRow(rows, "next member pinned order").next_order;
+}

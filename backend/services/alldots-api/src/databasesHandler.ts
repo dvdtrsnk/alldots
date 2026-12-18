@@ -35,6 +35,7 @@ interface PropertyCatalogEntry {
   owner: "user" | "system";
   ownerProcess: string | null;
   migrationStatus: string;
+  personal: boolean;
 }
 
 function toPropertyCatalogEntry(
@@ -53,6 +54,7 @@ function toPropertyCatalogEntry(
     owner: property.owner,
     ownerProcess: property.ownerProcess,
     migrationStatus: property.migrationStatus,
+    personal: property.personal,
   };
 }
 

@@ -52,8 +52,8 @@ const SPACE_CALENDAR_ROW: CalendarRow = { catalogKey: "space", color: "#5856D6",
 const CALENDAR_PROPERTIES: readonly PropSpec[] = [
   { key: "name", type: "title", owner: "user" },
   { key: "color", type: "color", owner: "user" },
-  { key: "notify", type: "checkbox", owner: "user" },
-  { key: "hidden", type: "checkbox", owner: "user" },
+  { key: "notify", type: "checkbox", owner: "user", personal: true },
+  { key: "hidden", type: "checkbox", owner: "user", personal: true },
   { key: "isDefault", type: "checkbox", owner: "user" },
   {
     key: "kind",
@@ -186,7 +186,14 @@ export async function seedCalendarsInTransaction(
     ownerModuleId: CALENDARS_MODULE_ID,
     ownerProjectItemId: project.id,
   });
-  await createProps(client, calendars.id, CALENDAR_PROPERTIES);
+  // In a space `notify` and `hidden` are each member's own: a member who set none reads `notify` on and `hidden` off.
+  await createProps(
+    client,
+    calendars.id,
+    kind === "personal"
+      ? CALENDAR_PROPERTIES
+      : CALENDAR_PROPERTIES.map((spec) => (spec.key === "notify" ? { ...spec, config: { default: true } } : spec)),
+  );
   const relationDefinitionId = await createCalendarEventsRelation(client, calendars.id, eventsDatabaseId);
   if (kind === "personal") {
     const mailboxes = await databasesStore.getDatabaseByModuleId(client, MAILBOXES_MODULE_ID);
@@ -205,8 +212,7 @@ export async function seedCalendarsInTransaction(
       properties: {
         name: label(`seed.calendars.${row.catalogKey}.name`),
         color: row.color,
-        notify: row.notify,
-        hidden: false,
+        ...(kind === "personal" ? { notify: row.notify, hidden: false } : {}),
         isDefault: row.isDefault === true,
         kind: row.systemKey === undefined ? "own" : "system",
         ...(row.systemKey === undefined ? {} : { systemKey: row.systemKey }),

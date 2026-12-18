@@ -98,6 +98,13 @@
   "property.tasks.notifications.name": "Oznámení",
   "property.tasks.alarm.name": "Budík",
   "property.tasks.assignees.name": "Přiřazení",
+  "property.projects.privateNote.name": "Soukromá poznámka",
+  "property.tasks.privateNote.name": "Soukromá poznámka",
+  "property.events.privateNote.name": "Soukromá poznámka",
+  "property.events.response.name": "Odpověď",
+  "property.events.response.option.accepted": "Přijato",
+  "property.events.response.option.tentative": "Možná",
+  "property.events.response.option.declined": "Odmítnuto",
   "property.tasks.project.name": "Projekt",
   "property.tasks.healthRecords.name": "Zdravotní záznamy",
 

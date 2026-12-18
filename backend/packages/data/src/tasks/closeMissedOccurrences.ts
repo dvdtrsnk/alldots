@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createItemWithClient, rolloverTaskWithClient } from "../chokePoint/itemWrites.js";
 import { lockItemByIdNowait } from "../chokePoint/itemsStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { firstOccurrenceAfter, firstStartOnOrAfter, latestOccurrenceOnOrBefore } from "./nextDueDate.js";
 import { getTaskRecurrenceBySeriesId, moveTaskRecurrenceToItem } from "./taskRecurrenceStore.js";
 
@@ -108,7 +109,7 @@ export async function closeMissedOccurrence(
     client,
     {
       databaseId,
-      properties: {
+      properties: await withoutSpacePersonalValues(client, databaseId, {
         ...(template.name === null ? {} : { name: template.name }),
         timeFrom: template.timeFrom,
         timeTo: template.timeTo,
@@ -121,7 +122,7 @@ export async function closeMissedOccurrence(
         seriesId: properties.seriesId,
         occurrenceDate: latest,
         recurrence: { preset, mode: series.mode, rule: series.rule },
-      },
+      }),
     },
     { allowedSystemKeys: ["seriesId", "occurrenceDate", "recurrence"], systemOwnerProcess: TASKS_MODULE_ID },
   );

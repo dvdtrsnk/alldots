@@ -12,6 +12,7 @@ export interface PropSpec {
   ownerProcess?: string;
   locked?: boolean;
   config?: Record<string, unknown>;
+  personal?: boolean;
 }
 
 /**
@@ -33,6 +34,7 @@ export async function createProps(client: PoolClient, databaseId: string, specs:
       ownerProcess: spec.ownerProcess,
       locked: spec.locked,
       config: spec.config,
+      personal: spec.personal,
     });
   }
 }

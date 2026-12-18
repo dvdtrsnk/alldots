@@ -80,6 +80,8 @@ export interface PropertyRow {
   owner: PropertyOwner;
   ownerProcess: string | null;
   migrationStatus: MigrationStatus;
+  /** Set by the seed only. In a space each member keeps their own value; in a personal tenant it is an ordinary value. */
+  personal: boolean;
 }
 
 export interface RelationDefinitionRow {

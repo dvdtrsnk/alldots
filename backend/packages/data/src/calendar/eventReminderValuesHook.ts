@@ -1,4 +1,4 @@
-import type { ItemCreateHook, ItemUpdateHook } from "../chokePoint/hooks.js";
+import type { ItemCreateHook, ItemUpdateHook, PersonalValueWriteHook } from "../chokePoint/hooks.js";
 import type { DatabaseRow } from "../types.js";
 import { ValidationError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -47,4 +47,10 @@ export const eventReminderValuesItemCreateHook: ItemCreateHook = async ({ databa
 export const eventReminderValuesItemUpdateHook: ItemUpdateHook = async ({ database, propertiesPatch }) => {
   if (!isEventsDatabase(database)) return;
   assertReminderValues(propertiesPatch);
+};
+
+/** A member's own reminder values face the same ranges as the shared ones of a personal tenant. */
+export const eventReminderValuesPersonalWriteHook: PersonalValueWriteHook = async ({ database, values }) => {
+  if (!isEventsDatabase(database)) return;
+  assertReminderValues(values);
 };

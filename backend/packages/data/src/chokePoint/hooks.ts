@@ -64,6 +64,25 @@ export interface ItemUpdateHookContext {
 
 export type ItemUpdateHook = (context: ItemUpdateHookContext) => Promise<void>;
 
+export interface PersonalValueWriteHookContext {
+  client: PoolClient;
+  database: DatabaseRow;
+  /** The shared item as stored; it holds none of the personal values. */
+  item: ItemRow;
+  /** The member who writes, and whose rows these are. */
+  userId: string;
+  /** The values the request names after their type checks; `null` clears the member's own value. */
+  values: Readonly<Record<string, unknown>>;
+  /** For every key of `values`, the value the member read before this write (`null` when none). */
+  previous: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * A domain's judgement and side effects of a member's write of personal values in a space, run in the write's
+ * transaction after the member's rows are written; a throw rolls the write back.
+ */
+export type PersonalValueWriteHook = (context: PersonalValueWriteHookContext) => Promise<void>;
+
 /** One update about to start, before it has locked or changed any row; `patch` is as the caller sent it. */
 export interface ItemUpdatePreLockHookContext {
   client: PoolClient;
@@ -237,6 +256,7 @@ export type ItemPreWritePreparation = (context: ItemPreWritePreparationContext) 
 
 const itemCreateHooks = new Set<ItemCreateHook>();
 const itemUpdateHooks = new Set<ItemUpdateHook>();
+const personalValueWriteHooks = new Set<PersonalValueWriteHook>();
 const itemDeleteHooks = new Set<ItemDeleteHook>();
 const itemRestoreHooks = new Set<ItemRestoreHook>();
 const itemPurgeHooks = new Set<ItemPurgeHook>();
@@ -438,6 +458,11 @@ export function registerItemUpdateHook(hook: ItemUpdateHook): void {
 }
 
 /** Re-registering the same function is a no-op. */
+export function registerPersonalValueWriteHook(hook: PersonalValueWriteHook): void {
+  personalValueWriteHooks.add(hook);
+}
+
+/** Re-registering the same function is a no-op. */
 export function registerItemDeleteHook(hook: ItemDeleteHook): void {
   itemDeleteHooks.add(hook);
 }
@@ -518,6 +543,12 @@ export async function runItemCreateHooks(context: ItemCreateHookContext): Promis
 /** Sequentially in registration order in the caller's transaction; the first rejection rolls the write back. */
 export async function runItemUpdateHooks(context: ItemUpdateHookContext): Promise<void> {
   for (const hook of itemUpdateHooks) {
+    await hook(context);
+  }
+}
+
+export async function runPersonalValueWriteHooks(context: PersonalValueWriteHookContext): Promise<void> {
+  for (const hook of personalValueWriteHooks) {
     await hook(context);
   }
 }

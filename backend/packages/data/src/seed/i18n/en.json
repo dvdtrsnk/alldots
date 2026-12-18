@@ -98,6 +98,13 @@
   "property.tasks.notifications.name": "Notifications",
   "property.tasks.alarm.name": "Alarm",
   "property.tasks.assignees.name": "Assignees",
+  "property.projects.privateNote.name": "Private note",
+  "property.tasks.privateNote.name": "Private note",
+  "property.events.privateNote.name": "Private note",
+  "property.events.response.name": "Response",
+  "property.events.response.option.accepted": "Accepted",
+  "property.events.response.option.tentative": "Maybe",
+  "property.events.response.option.declined": "Declined",
   "property.tasks.project.name": "Project",
   "property.tasks.healthRecords.name": "Health records",
 

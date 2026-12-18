@@ -203,6 +203,26 @@ export function createItemRoutes(
       },
     },
     {
+      // The member's own values of personal properties. Any member may write them, a viewer included: they change no
+      // shared content.
+      method: "PUT",
+      path: "/api/items/:id/personal",
+      space: "read",
+      handler: async (ctx) => {
+        const id = requireUuidParam(ctx.params, "id");
+        const body = requireJsonObjectBody(ctx.body);
+        const { values } = body;
+        if (typeof values !== "object" || values === null || Array.isArray(values)) {
+          throw new ValidationError("'values' must be an object", { field: "values" });
+        }
+        const userId = ctx.identity.user.id;
+        const item = await chokePoint.setPersonalValues({ itemId: id, values: { ...values } }, userId, userId, {
+          writerKind: "user",
+        });
+        return { status: 200, body: await toItemEnvelopeWithBlobs(pool, item) };
+      },
+    },
+    {
       method: "DELETE",
       path: "/api/items/:id",
       space: "write",
