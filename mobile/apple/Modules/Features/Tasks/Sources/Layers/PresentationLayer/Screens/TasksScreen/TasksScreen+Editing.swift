@@ -12,14 +12,12 @@ extension TasksScreen {
         commit()
         session = EditSession(target: .new, draft: preset)
         focus = .title
-        cardMoves += 1
     }
 
     func beginEditing(_ row: TaskRow) {
         commit()
         session = EditSession(target: .existing(row), draft: TaskDraft(row: row))
         focus = .title
-        cardMoves += 1
     }
 
     /// Ends the open card: a new task with a title is created, an existing one is changed by what differs.
@@ -44,7 +42,6 @@ extension TasksScreen {
         create(add, from: open.draft)
         session = EditSession(target: .new, draft: preset)
         focus = .title
-        cardMoves += 1
     }
 
     /// Sends a new task and keeps it where it was written until the list is settled.
@@ -78,10 +75,13 @@ extension TasksScreen {
         if session == nil { beginNew() } else { commit() }
     }
 
-    func scrollToCard(_ proxy: ScrollViewProxy) {
-        Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            withAnimation { proxy.scrollTo(Self.cardId, anchor: .bottom) }
+    /// Scrolls the open card above the keyboard when its bottom is under it, and does nothing otherwise, so a card
+    /// that is in view stays where it is.
+    func revealCard(_ proxy: ScrollViewProxy) {
+        guard session != nil, keyboardLift > 0, listHeight > 0 else { return }
+        guard cardFrame.maxY > listHeight - keyboardLift + 1 else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+            proxy.scrollTo(Self.cardId, anchor: .bottom)
         }
     }
 }
