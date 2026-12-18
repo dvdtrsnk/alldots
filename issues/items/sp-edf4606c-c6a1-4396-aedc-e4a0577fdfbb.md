@@ -1,7 +1,7 @@
 ---
 schemaVersion: 1
 id: "sp-edf4606c-c6a1-4396-aedc-e4a0577fdfbb"
-title: "[shared-spaces-2 02/07] Open the remaining content routes to spaces"
+title: "[shared-spaces-2 02/07] Notify users about space invitations and membership changes"
 kind: "implementation"
 state: "open"
 stateReason: null
@@ -52,7 +52,8 @@ safe.
    titles and bodies in English and Czech, naming the space (and the inviter for an invitation).
 2. **Invitation.** After an invitation commits and only when an account has the address, write `space_invitation`
    to that user in their personal tenant (source `space_invitations`, the invitation id), linking to
-   `?page=space-invitations`. A renewal of a pending invitation is a new transition of the same source. The
+   `?page=space-invitations`. A renewal of a pending invitation is a new transition of the same source and resolves
+   the invitee's previous `space_invitation` of that invitation before writing the new one. The
    inviter's answer, its status and its timing class stay the same whether an account exists; a failure to write the
    notification is logged with the invitation id and never changes the answer. Accepting, declining or revoking the
    invitation resolves the invitee's notification in their personal tenant.
