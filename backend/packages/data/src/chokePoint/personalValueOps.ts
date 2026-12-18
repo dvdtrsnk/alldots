@@ -8,7 +8,6 @@ import { notifyInvalidation } from "../realtimeHook.js";
 import type { ItemRow, PropertyRow } from "../types.js";
 import { personalDefault, scopeMemberUserId } from "../personalValues/personalContext.js";
 import { deleteMemberValue, listMemberValues, upsertMemberValue } from "../personalValues/memberPropertyValuesStore.js";
-import { projectPersonalValues } from "../personalValues/personalReads.js";
 import { assertPersonalValueType } from "./personalValueChecks.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
 import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived, assertItemAppModuleOpen } from "./databaseGuards.js";
@@ -130,7 +129,7 @@ export async function setPersonalValuesWithClient(
       userId,
     }),
   );
-  return (await projectPersonalValues(client, [item]))[0]!;
+  return (await projectItemsForRead(client, [item]))[0]!;
 }
 
 export function createPersonalValueOps(deps: Pick<ChokePointDeps, "pool" | "queueAffinity">) {
