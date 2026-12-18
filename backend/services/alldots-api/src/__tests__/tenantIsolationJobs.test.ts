@@ -37,13 +37,17 @@ import {
   claimSempMessage,
   createAgentRun,
   createApiCoreTaskList,
+  createBlob,
   createChokePoint,
   createDocStore,
+  createFilesTranscriptionTriggerAction,
   createHeartbeat,
   createItemWithClient,
   createPendingApprovalRequest,
   createRelationWithClient,
+  createSpace,
   createTaskHostEventPutRouteHandler,
+  createTasksDayRolloverAction,
   createUser,
   decideAndEnqueueApprovalRequest,
   ensureItemAutomation,
@@ -99,6 +103,7 @@ import {
   getTestPool,
   ingestEmailMessage,
   resetDatabase,
+  setAppModulesForTest,
   storeCredential,
   upsertMailMessageMeta,
   writePageTextBlocks,
@@ -399,14 +404,16 @@ const NO_EFFECTS = {
   effects: { rowCountDeltas: {}, changedTables: [], notificationKinds: [], queuedJobs: [] },
 };
 
-async function runInBObserved(name: string, payload: Payload) {
-  const before = await sideEffectSnapshot(tenantB);
-  const jobKey = await runJobIn(tenantB, name, payload);
+async function runObservedIn(tenant: Tenant, name: string, payload: Payload) {
+  const before = await sideEffectSnapshot(tenant);
+  const jobKey = await runJobIn(tenant, name, payload);
   const outcome = await jobOutcome(jobKey);
-  const effects = await sideEffectsSince(tenantB, before, jobKey);
+  const effects = await sideEffectsSince(tenant, before, jobKey);
   await removeJob(jobKey);
   return { outcome, effects };
 }
+
+const runInBObserved = (name: string, payload: Payload) => runObservedIn(tenantB, name, payload);
 
 async function runJobIn(tenant: Tenant, name: string, payload: Payload): Promise<string> {
   const jobKey = randomUUID();
@@ -2828,6 +2835,207 @@ describe("background task isolation across two tenants: api runtime", () => {
       },
       () => listener.release(true),
     );
+  });
+
+  describe("space tenants", () => {
+    /** The jobs a space runs that read or write rows: search indexing and value links. */
+    const SPACE_JOB_NAMES = [
+      CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL,
+      CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS,
+      CORE_TASK_NAMES.ITEM_SEARCH_PAGE_TEXT,
+      CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE,
+    ] as const;
+
+    let spaceOfA: Tenant;
+    let spaceOfB: Tenant;
+
+    /** A space is seeded like a tenant and owned by `owner`, whose personal tenant is the one a leak would reach. */
+    async function spaceOwnedBy(owner: Tenant): Promise<Tenant> {
+      const tenantId = await createSpace(pool, { ownerUserId: owner.userId, name: `Space ${randomUUID()}` });
+      return { tenantId, userId: owner.userId };
+    }
+
+    beforeAll(async () => {
+      spaceOfA = await spaceOwnedBy(tenantA);
+      spaceOfB = await spaceOwnedBy(tenantB);
+    });
+
+    function tenantCaseOf(name: string): TenantTaskCase {
+      const found = cases[name];
+      if (found?.tenancy !== "tenant") throw new Error(`no tenant case for '${name}'`);
+      return found;
+    }
+
+    it.each(SPACE_JOB_NAMES)(
+      "%s (a): a job of a space naming the space's rows runs and changes nothing of its owner's personal tenant, another space or tenant zero",
+      async (name) => {
+        const c = tenantCaseOf(name);
+        const payload = await c.seed(spaceOfA);
+        await discardQueuedJobs();
+        const bystanders = [tenantA, tenantB, tenantZero, spaceOfB];
+        const before = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+        const spaceBefore = name === CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE ? await fingerprint(spaceOfA) : undefined;
+
+        const jobKey = await runJobIn(spaceOfA, name, payload);
+
+        const outcome = await jobOutcome(jobKey);
+        await removeJob(jobKey);
+        if (c.expectedError) expect(outcome.lastError).toMatch(c.expectedError);
+        else expect(outcome).toEqual(COMPLETED);
+        await c.expectDone(spaceOfA, payload);
+        if (spaceBefore) expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
+        expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(before);
+      },
+    );
+
+    it.each(SPACE_JOB_NAMES)(
+      "%s (b): a job of another space naming the space's rows ends, and adds there, like one naming random ids",
+      async (name) => {
+        const c = tenantCaseOf(name);
+        const payload = await c.seed(spaceOfA);
+        await discardQueuedJobs();
+        const spaceBefore = await fingerprint(spaceOfA);
+
+        const foreign = await runObservedIn(spaceOfB, name, payload);
+        const random = await runObservedIn(spaceOfB, name, randomizedPayload(payload));
+
+        expect(foreign).toEqual(random);
+        expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
+      },
+    );
+
+    describe("heartbeat actions", () => {
+      /** An action run in `scope`'s tenant against the ids `seed` made in the tenant it names. */
+      interface ActionCase {
+        seed(tenant: Tenant): Promise<Payload>;
+        run(payload: Payload): Promise<void>;
+        expectDone(tenant: Tenant, payload: Payload): Promise<void>;
+        expectNotDone(tenant: Tenant, payload: Payload): Promise<void>;
+      }
+
+      const todayIn = async (tenant: Tenant): Promise<string> =>
+        inTenant(tenant, async () => {
+          const zone = await getSystemTimezone(pool);
+          return new Date().toLocaleDateString("en-CA", { timeZone: zone });
+        });
+
+      const actionCases: Record<string, ActionCase> = {
+        "tasks day rollover": {
+          async seed(tenant) {
+            const tasksDatabaseId = await moduleDatabaseId(tenant, "tasks");
+            const task = await inTenant(tenant, () =>
+              chokePoint.createItem({
+                databaseId: tasksDatabaseId,
+                properties: { name: "Left over", date: "2020-01-01", status: "notDone" },
+              }),
+            );
+            return { tasksDatabaseId, taskId: task.id };
+          },
+          async run(payload) {
+            await createTasksDayRolloverAction(pool)(
+              { tasksDatabaseId: str(payload, "tasksDatabaseId") },
+              { heartbeatId: randomUUID(), projectItemId: randomUUID() },
+            );
+          },
+          async expectDone(tenant, payload) {
+            await expectRows(
+              tenant,
+              "SELECT properties->>'date' AS date FROM items WHERE id = $1",
+              [str(payload, "taskId")],
+              [{ date: await todayIn(tenant) }],
+            );
+          },
+          async expectNotDone(tenant, payload) {
+            await expectRows(
+              tenant,
+              "SELECT properties->>'date' AS date FROM items WHERE id = $1",
+              [str(payload, "taskId")],
+              [{ date: "2020-01-01" }],
+            );
+          },
+        },
+        "files transcription trigger": {
+          async seed(tenant) {
+            await inTenant(tenant, () => setAppModulesForTest(pool, tenant.tenantId, { transcripts: true }));
+            const filesDatabaseId = await moduleDatabaseId(tenant, "files");
+            const eventsProperty = await inTenant(tenant, () => propertyId(filesDatabaseId, "events"));
+            const fileItemId = await inTenant(tenant, async () => {
+              const blob = await withTransaction(pool, (client) =>
+                createBlob(client, {
+                  mimeType: "audio/mpeg",
+                  byteSize: 1024,
+                  storageKey: `space/${randomUUID()}`,
+                }),
+              );
+              return (
+                await chokePoint.createItem({
+                  databaseId: filesDatabaseId,
+                  properties: { name: "recording", file: { blobId: blob.id } },
+                })
+              ).id;
+            });
+            return { filesDatabaseId, eventsRelationPropertyId: eventsProperty, fileItemId };
+          },
+          async run(payload) {
+            await createFilesTranscriptionTriggerAction(pool)(
+              {
+                filesDatabaseId: str(payload, "filesDatabaseId"),
+                eventsRelationPropertyId: str(payload, "eventsRelationPropertyId"),
+              },
+              { heartbeatId: randomUUID(), projectItemId: randomUUID(), itemId: str(payload, "fileItemId") },
+            );
+          },
+          async expectDone(tenant, payload) {
+            expect(await queuesOfJobsFor(str(payload, "fileItemId"))).toEqual([
+              `transcription-create:${tenant.tenantId}`,
+              `transcription:${tenant.tenantId}`,
+            ]);
+          },
+          async expectNotDone(_tenant, payload) {
+            expect(await queuesOfJobsFor(str(payload, "fileItemId"))).toEqual([]);
+          },
+        },
+      };
+
+      /** The queues of the jobs the trigger enqueues for the file, whose names carry the tenant that ran it. */
+      async function queuesOfJobsFor(fileItemId: string): Promise<Array<string | null>> {
+        const { rows } = await adminPool.query<{ queue_name: string | null }>(
+          "SELECT queue_name FROM graphile_worker.jobs WHERE key = ANY($1::text[]) ORDER BY key",
+          [[`transcription-create:${fileItemId}`, `transcription-job:${fileItemId}`]],
+        );
+        return rows.map((row) => row.queue_name);
+      }
+
+      const names = Object.keys(actionCases);
+
+      it.each(names)(
+        "%s (a): run in a space it works on the space's rows and changes nothing of its owner's personal tenant, another space or tenant zero",
+        async (name) => {
+          const c = actionCases[name]!;
+          const payload = await c.seed(spaceOfA);
+          await discardQueuedJobs();
+          const bystanders = [tenantA, tenantB, tenantZero, spaceOfB];
+          const before = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+
+          await inTenant(spaceOfA, () => c.run(payload));
+
+          await c.expectDone(spaceOfA, payload);
+          expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(before);
+        },
+      );
+
+      it.each(names)("%s (b): run in another space against the ids of a space it leaves them alone", async (name) => {
+        const c = actionCases[name]!;
+        const payload = await c.seed(spaceOfA);
+        await discardQueuedJobs();
+        const before = await fingerprint(spaceOfA);
+
+        await inTenant(spaceOfB, () => c.run(payload));
+
+        await c.expectNotDone(spaceOfA, payload);
+        expect(await fingerprint(spaceOfA)).toEqual(before);
+      });
+    });
   });
 
   describe("system tasks", () => {

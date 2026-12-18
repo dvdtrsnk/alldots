@@ -7,7 +7,7 @@ import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
-import { ChokePointError, NotFoundError } from "../errors.js";
+import { NotFoundError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
@@ -291,9 +291,10 @@ describe("a viewer scope", () => {
     scope: Member,
     name: keyof typeof WRITES,
     ids: Ids,
-  ): Promise<ChokePointError | Error | undefined> {
+  ): Promise<Error | undefined> {
+    const write: (cp: ChokePoint, ids: Ids) => Promise<unknown> = WRITES[name];
     try {
-      await inScope(space, scope, () => WRITES[name](chokePoint, ids));
+      await inScope(space, scope, () => write(chokePoint, ids));
       return undefined;
     } catch (error) {
       if (error instanceof Error) return error;
