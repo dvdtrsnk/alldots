@@ -72,11 +72,11 @@ final class JournalAxisRowScroll: UIScrollView {
     /// `nil`), and takes the views of the ones that are not.
     func refreshCells(offset: CGFloat? = nil, animated: Bool = false) {
         guard !cells.isEmpty, bounds.width > 0 else { return recycleAll() }
-        let x = offset ?? contentOffset.x
+        let position = offset ?? contentOffset.x
         let width = cellWidth
         let half = bounds.width / 2
-        let first = max(0, Int(((x - half) / width).rounded(.down)) - Self.margin)
-        let last = min(cells.count - 1, Int(((x + bounds.width - half) / width).rounded(.up)) + Self.margin)
+        let first = max(0, Int(((position - half) / width).rounded(.down)) - Self.margin)
+        let last = min(cells.count - 1, Int(((position + bounds.width - half) / width).rounded(.up)) + Self.margin)
         guard first <= last else { return recycleAll() }
         for (index, view) in shown where index < first || index > last {
             view.removeFromSuperview()
@@ -112,8 +112,8 @@ final class JournalAxisRowScroll: UIScrollView {
     // MARK: - Touches
     @objc
     private func tapped(_ recognizer: UITapGestureRecognizer) {
-        let x = recognizer.location(in: self).x - bounds.width / 2
-        let index = Int((x / cellWidth).rounded(.down))
+        let touched = recognizer.location(in: self).x - bounds.width / 2
+        let index = Int((touched / cellWidth).rounded(.down))
         guard cells.indices.contains(index) else { return }
         onTap?(index)
     }

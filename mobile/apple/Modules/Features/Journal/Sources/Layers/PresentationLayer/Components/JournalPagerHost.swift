@@ -135,8 +135,13 @@ struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
         layer.flush()
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController controller: Controller, context: Context) -> CGSize? {
-        controller.host.sizeThatFits(in: CGSize(width: proposal.width ?? 0, height: UIView.layoutFittingExpandedSize.height))
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiViewController controller: Controller,
+        context: Context
+    ) -> CGSize? {
+        let fitting = CGSize(width: proposal.width ?? 0, height: UIView.layoutFittingExpandedSize.height)
+        return controller.host.sizeThatFits(in: fitting)
     }
 
     // MARK: - Types

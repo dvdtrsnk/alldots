@@ -30,9 +30,8 @@ final class JournalAxisCellView: UIView {
         addSubview(label)
         isAccessibilityElement = true
         accessibilityTraits = .button
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
-            (view: Self, _) in view.refreshStyle()
-        }
+        let traits: [UITrait] = [UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]
+        registerForTraitChanges(traits, action: #selector(traitsChanged))
     }
 
     @available(*, unavailable)
@@ -53,6 +52,11 @@ final class JournalAxisCellView: UIView {
         refreshStyle()
         setSelected(cell.current, animated: animated && isSame && wasSelected != cell.current)
         setNeedsLayout()
+    }
+
+    @objc
+    private func traitsChanged() {
+        refreshStyle()
     }
 
     override func accessibilityActivate() -> Bool {
@@ -85,7 +89,8 @@ final class JournalAxisCellView: UIView {
             forTextStyle: cell.kind == .year ? .title3 : .subheadline,
             compatibleWith: UITraitCollection(preferredContentSizeCategory: capped)
         )
-        label.font = .systemFont(ofSize: base.pointSize, weight: cell.current || cell.today ? .semibold : .regular)
+        let isEmphasized = cell.current || cell.today
+        label.font = .systemFont(ofSize: base.pointSize, weight: isEmphasized ? .semibold : .regular)
         if cell.current {
             label.textColor = .white
         } else if cell.today {
@@ -107,8 +112,11 @@ final class JournalAxisCellView: UIView {
     private func setSelected(_ isSelected: Bool, animated: Bool) {
         let scale = isSelected ? 1 : Self.shrunk
         let opacity: Float = isSelected ? 1 : 0
-        let fromScale = (pill.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat) ?? (isSelected ? Self.shrunk : 1)
-        let fromOpacity = pill.presentation()?.opacity ?? (isSelected ? 0 : 1)
+        let restScale: CGFloat = isSelected ? Self.shrunk : 1
+        let restOpacity: Float = isSelected ? 0 : 1
+        let drawnScale = pill.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat
+        let fromScale = drawnScale ?? restScale
+        let fromOpacity = pill.presentation()?.opacity ?? restOpacity
         pill.removeAnimation(forKey: Self.scaleKey)
         pill.removeAnimation(forKey: Self.opacityKey)
         CATransaction.begin()
