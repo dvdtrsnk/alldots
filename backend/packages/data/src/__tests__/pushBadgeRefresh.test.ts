@@ -320,6 +320,20 @@ describe("computeBadgeForUser (issue #1891)", () => {
     expect(await badgeOf(a)).toBe(1);
     expect(await badgeOf(b)).toBe(2);
   });
+
+  it("counts the tenants of the asked user whichever tenant scope the call runs in", async () => {
+    const a = await newTenant();
+    const b = await newTenant();
+    await createRequest(a);
+    await createRequest(b);
+    await createRequest(b);
+
+    const askedInA = await inTenant(a.tenantId, () => computeBadgeForUser(dataPool, b.userId));
+    const askedForAInB = await inTenant(b.tenantId, () => computeBadgeForUser(dataPool, a.userId));
+
+    expect(askedInA).toBe(2);
+    expect(askedForAInB).toBe(1);
+  });
 });
 
 describe("a visible push carries the badge (issue #1891)", () => {

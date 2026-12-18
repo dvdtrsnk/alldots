@@ -179,8 +179,8 @@ written by `tenancy/spaceNotifications.ts` through `writeNotification`:
 | `space_role_changed`   | the member                  | the owner changes their role, or a transfer makes them the owner       | no   |
 | `space_deleted`        | every other `active` member | the owner deletes the space                                            | yes  |
 
-Every one is written in the personal tenant of its recipient, never in a space, because the recipient is not (yet, or
-any longer) an active member of it, and the only space content that leaves the space is its name. Each runs after the
+Every one is written in the personal tenant of its recipient, never in a space, because the recipient may not be (yet,
+or any longer) an active member of it, and the only space content that leaves the space is its name. Each runs after the
 commit of the change in a transaction of its own, in the recipient's scope, in sequence after the space's
 transaction; a failure is logged with the invitation id, or with the space and user ids, and never changes the answer of
 the change. A space is named by the name it has in its own scope when the notification is written, and for a deleted space

@@ -204,6 +204,19 @@ describe("GET /api/badge-counts (issue #1828)", () => {
       expect(foreign).toMatchObject({ body: { pendingApprovals: 1 } });
     });
 
+    it("counts the tenants of the user the session names, whichever tenant scope the call runs in", async () => {
+      await pendingRequestOf(ownerId);
+      await pendingRequestOf(ownerId);
+      const otherUser = await createForeignUser();
+
+      const ownerAskedInOtherTenant = await runInTenant(otherUser.tenantId, () =>
+        createBadgeCountsRouteHandler(dataPool)({ identity: { user: { id: ownerId } } }),
+      );
+
+      expect(ownerAskedInOtherTenant).toMatchObject({ body: { pendingApprovals: 2 } });
+      expect(await badgeCountsOf(dataPool, otherUser.id)).toMatchObject({ body: { pendingApprovals: 0 } });
+    });
+
     it("keeps the requests of the first tenant out of a second user's count", async () => {
       await pendingRequestOf(ownerId);
       await pendingRequestOf(ownerId);
