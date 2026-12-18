@@ -386,13 +386,9 @@ describe("requests in a space", () => {
 
   describe("a space-scoped path to a route that does not serve spaces", () => {
     const personalOnly: [string, string, string][] = [
-      ["a schema write", "POST", "/databases"],
-      ["a property write", "PATCH", `/properties/${randomUUID()}`],
-      ["a view write", "DELETE", `/views/${randomUUID()}`],
       ["the account profile", "GET", "/account/profile"],
       ["the space list", "GET", "/spaces"],
-      ["a page read", "GET", `/items/${randomUUID()}/page`],
-      ["the files listener", "POST", "/files"],
+      ["the recordings listener", "POST", "/recordings"],
       ["the notifications listener", "GET", "/notifications"],
       ["an unknown path", "GET", "/nothing-here"],
     ];

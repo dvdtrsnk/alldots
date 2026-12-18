@@ -286,14 +286,27 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
 
 - **Path.** The dispatcher strips `/api/spaces/<id>`, keeps the query string and offers the inner path to the custom
   and resource routes that declare `space` (`read` or `write`; absent means personal only; `mountRoutes` refuses a route
-  that declares `space` together with `admin`). Every other path in the space form, bespoke listeners and personal-only
+  that declares `space` together with `admin`), then to the content listeners. The routes that serve a space are the
+  ones whose `routeMatrix/` entry declares `space`: items, relations, value links, pages (read, ensure, subpages,
+  duplicate, title, convert, version restore, changes), databases, properties and options, views and curated view
+  items, queries, search, the trash lists and restore. The content listeners are the page Markdown read (`read`),
+  replace and insert (`write`), `POST /api/files` and `POST /api/blobs` (`write`), `GET /api/blobs/:id` and
+  `GET /api/schema` (`read`). Every other path in the space form, the remaining bespoke listeners and personal-only
   routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
+- **Session only.** A space-scoped path accepts a session. An MCP run credential presented as the bearer token, which
+  the page Markdown insert and replace listeners accept in the personal form, answers the same 404 on every space-scoped
+  path.
 - **Edge check.** After authentication and before the body is read, `resolveSpaceIdentity` reads the session user's
   `active` membership in the named tenant, which must be an `active` tenant of kind `space`. A user without one (not a
   member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body. A `viewer` on a
   `write` route is refused 403 `space_read_only`. The handler then runs in `runInSpace`, whose scope carries the acting
   member (user id and the role the edge read), with an identity whose `tenantId` is the space, `role` is `member` and
-  `spaceRole` is the member's role. Nothing in a space-scoped request reads the personal tenant from the identity.
+  `spaceRole` is the member's role. Nothing in a space-scoped request reads the personal tenant from the identity. The
+  content listeners, which read their own body or answer non-JSON, make the same check: each enters its tenant through
+  `openRequestScope` (`adapter/requestScope.ts`), which in the personal form authenticates and runs in the session's
+  tenant, and in the space form authenticates, calls `resolveSpaceIdentity` with the listener's `read` or `write` and
+  runs in `runInSpace`. A blob written in a space's scope lands under the space, because its storage key is prefixed with
+  the tenant of the scope.
 - **Every transaction.** Each transaction opened in a scope with a member (`withTransaction`, `pool.query`, and the
   session of `pool.connect()`) re-reads the membership with `lockActiveMembership` (`FOR SHARE`) right after setting
   the tenant and before its first statement. A membership that is no longer `active`, or in a space that is no longer
@@ -302,9 +315,10 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   member (personal requests, system work, queue jobs) opens transactions as before.
 - **Viewers.** A `viewer` is refused twice: at the route (`write` routes, before the body) and in the choke point,
   where the entry points of item create, update, trash, restore and purge, relation writes, value-link changes, document
-  updates and every database, property, option and view write throw 403 `space_read_only` when the scope's member is a
-  `viewer` or the enclosing transaction found the role to be `viewer`, whatever route or path reached them. A role that became `viewer` while a request holds an
-  editor scope thus fails that request's next write and leaves its reads working.
+  updates and creation, blob row writes and every database, property, option and view write throw 403
+  `space_read_only` when the scope's member is a `viewer` or the enclosing transaction found the role to be `viewer`,
+  whatever route or path reached them. A role that became `viewer` while a request holds an editor scope thus fails
+  that request's next write and leaves its reads working.
 
 ### System work fans out per tenant
 

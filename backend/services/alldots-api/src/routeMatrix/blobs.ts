@@ -9,6 +9,7 @@ export const BLOBS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "download blob",
@@ -17,5 +18,6 @@ export const BLOBS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
 ];

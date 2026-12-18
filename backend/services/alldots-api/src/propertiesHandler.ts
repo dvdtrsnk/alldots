@@ -51,6 +51,7 @@ export function createPropertyRoutes(
     {
       method: "PATCH",
       path: "/api/properties/:id",
+      space: "write",
       handler: async (ctx) => {
         const propertyId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
@@ -78,6 +79,7 @@ export function createPropertyRoutes(
     {
       method: "DELETE",
       path: "/api/properties/:id",
+      space: "write",
       handler: async (ctx) => {
         const propertyId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
@@ -97,6 +99,7 @@ export function createPropertyRoutes(
     {
       method: "POST",
       path: "/api/properties/:id/options",
+      space: "write",
       handler: async (ctx) => {
         const propertyId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -112,6 +115,7 @@ export function createPropertyRoutes(
     {
       method: "PATCH",
       path: "/api/properties/:id/options/:key",
+      space: "write",
       handler: async (ctx) => {
         const propertyId = requireUuidParam(ctx.params, "id");
         // An option key is any non-empty string, so the segment is decoded before comparison.
@@ -129,6 +133,7 @@ export function createPropertyRoutes(
     {
       method: "DELETE",
       path: "/api/properties/:id/options/:key",
+      space: "write",
       handler: async (ctx) => {
         const propertyId = requireUuidParam(ctx.params, "id");
         const key = requireDecodedStringParam(ctx.params, "key");

@@ -1,6 +1,6 @@
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import type { Queryable } from "../db/pool.js";
-import { requireManagedTransaction, requireSingleRow } from "../db/pool.js";
+import { assertMemberMayWrite, requireManagedTransaction, requireSingleRow } from "../db/pool.js";
 import type { PoolClient } from "pg";
 import type { BlobRow } from "../types.js";
 import { ValidationError } from "../errors.js";
@@ -57,6 +57,7 @@ export async function tenantBlobStorageKey(client: Queryable, key: string): Prom
 
 /** Not item state, so written directly rather than through the choke point. Does not dedupe. */
 export async function createBlob(client: Queryable, input: CreateBlobInput): Promise<BlobRow> {
+  assertMemberMayWrite();
   const { rows } = await client.query<BlobDbRow>(
     `INSERT INTO blobs (mime_type, byte_size, storage_key, source_url, content_hash)
      VALUES ($1, $2, $3, $4, $5)
@@ -120,6 +121,7 @@ export async function getDetectedBlobMimeType(client: Queryable, id: string): Pr
 
 /** Called after the upload owner has locked a visible blob and detected freshly streamed bytes. */
 export async function recordDetectedBlobMimeType(client: PoolClient, id: string, mimeType: string): Promise<void> {
+  assertMemberMayWrite();
   requireManagedTransaction(client);
   const result = await client.query(
     "UPDATE blobs SET detected_mime_type = $2 WHERE tenant_id = app_tenant_default() AND id = $1 AND detected_mime_type IS NULL",
@@ -138,6 +140,7 @@ export async function getBlobByContentHash(client: Queryable, contentHash: strin
 
 /** The one entry point that dedupes by content hash (per tenant); without a hash it is a plain insert. */
 export async function findOrCreateBlob(client: Queryable, input: CreateBlobInput): Promise<BlobRow> {
+  assertMemberMayWrite();
   if (!input.contentHash) return createBlob(client, input);
 
   const inserted = await client.query<BlobDbRow>(
@@ -162,6 +165,7 @@ export async function findOrCreateBlob(client: Queryable, input: CreateBlobInput
  * `storage_key` so the caller removes the bytes after commit; null when still referenced or absent.
  */
 export async function deleteBlobIfUnreferenced(client: Queryable, id: string): Promise<string | null> {
+  assertMemberMayWrite();
   const locked = await client.query<{ id: string }>(
     "SELECT id FROM blobs WHERE tenant_id = app_tenant_default() AND id = $1::uuid FOR UPDATE",
     [id],
@@ -239,6 +243,7 @@ export async function listStandaloneBlobIdsCreatedBefore(
  * audio). A blob dedup may share goes through `deleteBlobIfUnreferenced`.
  */
 export async function deleteDerivedBlob(client: Queryable, id: string): Promise<string | null> {
+  assertMemberMayWrite();
   const { rows } = await client.query<{ storage_key: string }>(
     "DELETE FROM blobs WHERE id = $1 RETURNING storage_key",
     [id],

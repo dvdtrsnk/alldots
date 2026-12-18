@@ -9,10 +9,9 @@ import {
 } from "@alldots/data";
 import type { ModuleDatabaseProjection } from "@alldots/module-registry";
 import type { Pool } from "pg";
-import { toPublicErrorBody } from "./adapter/errorContract.js";
+import { toErrorResponseBody, toPublicErrorBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope } from "./adapter/requestScope.js";
 import { logger } from "./logger.js";
 
 /**
@@ -57,7 +56,7 @@ export function createSchemaRequestListener(
   pool: Pool,
   moduleRegistry: Parameters<typeof generateSchemaProjection>[1],
 ) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
 
     try {
@@ -66,9 +65,9 @@ export function createSchemaRequestListener(
         return;
       }
 
-      const identity = await authenticateRequest(pool, req);
+      const { identity, run } = await openRequestScope(pool, req, spaceId, "read");
 
-      await runInTenant(identity.tenantId, async () => {
+      await run(async () => {
         if (req.method !== "GET") {
           // RFC 7231 §6.5.5: a 405 response must include an Allow header.
           res.setHeader("Allow", "GET");
@@ -94,7 +93,8 @@ export function createSchemaRequestListener(
       });
     } catch (err) {
       if (err instanceof ChokePointError) {
-        sendJson(res, err.status, toPublicErrorBody(err));
+        // A refusal in a space has the body every other route of the space form answers.
+        sendJson(res, err.status, spaceId === undefined ? toPublicErrorBody(err) : toErrorResponseBody(err));
         return;
       }
       logger.error(
@@ -109,8 +109,8 @@ export function createSchemaRequestListener(
    * `http.createServer` discards the listener's return value, so an async rejection would exit the
    * process over one bad request.
    */
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the schema request listener");
       if (res.headersSent) {
         res.end();

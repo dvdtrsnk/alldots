@@ -19,6 +19,7 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "property list",
@@ -45,6 +46,7 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "delete property",
@@ -53,6 +55,7 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "add property option",
@@ -61,6 +64,7 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "update property option",
@@ -69,6 +73,7 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "remove property option",
@@ -77,5 +82,6 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
 ];

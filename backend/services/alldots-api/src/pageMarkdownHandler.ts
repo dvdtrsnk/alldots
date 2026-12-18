@@ -9,7 +9,7 @@ import {
 } from "@alldots/data";
 import type { GenericOperationGateway } from "@alldots/application";
 import { runInTenant, type CapabilityId, type GenericApplicationPort } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope, type RequestScope } from "./adapter/requestScope.js";
 import { dispatchGenericOperation, restActor } from "./adapter/genericBinding.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import {
@@ -39,11 +39,11 @@ export function isPageMarkdownPath(pathname: string): boolean {
  * branch exists to tell them apart.
  */
 export function createPageMarkdownRequestListener(pool: Pool, service: GenericApplicationPort) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const identity = await authenticateRequest(pool, req);
-      const page = await runInTenant(identity.tenantId, async () => {
+      const { identity, run } = await openRequestScope(pool, req, spaceId, "read");
+      const page = await run(async () => {
         const match = PAGE_MARKDOWN_PATH.exec(url.pathname);
         // Group 1 of PAGE_MARKDOWN_PATH is not optional.
         const itemId = assertUuid(match?.[1] ?? "", "id");
@@ -73,8 +73,8 @@ export function createPageMarkdownRequestListener(pool: Pool, service: GenericAp
     }
   }
 
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
@@ -85,30 +85,38 @@ export function createPageMarkdownRequestListener(pool: Pool, service: GenericAp
   };
 }
 
-/** `userId` is the user the request acts for. */
+/** `userId` is the user the request acts for; `run` enters the tenant its work runs in. */
 interface PageWriteCaller {
-  tenantId: string;
   credentialCaller: RunCredentialCaller | null;
   userId: string;
+  run: RequestScope["run"];
 }
 
 /**
- * An MCP run credential presented as a bearer token, else the session. The tenant comes from the
- * credential or the session only.
+ * In the personal form an MCP run credential presented as a bearer token, else the session; the tenant comes from the
+ * credential or the session only. The space form takes the session only, so a run credential there never reaches a
+ * space (it answers the unknown-space 404).
  */
 async function resolvePageWriteCaller(
   pool: Pool,
   req: IncomingMessage,
   grantedCapabilities: ReadonlySet<CapabilityId>,
+  spaceId: string | undefined,
 ): Promise<PageWriteCaller> {
-  const bearerToken = extractBearerToken(req);
-  const credentialCaller =
-    bearerToken === null ? null : await resolveRunCredentialCaller(pool, bearerToken, grantedCapabilities);
-  if (credentialCaller !== null) {
-    return { tenantId: credentialCaller.tenantId, credentialCaller, userId: credentialCaller.actor.userId };
+  if (spaceId === undefined) {
+    const bearerToken = extractBearerToken(req);
+    const credentialCaller =
+      bearerToken === null ? null : await resolveRunCredentialCaller(pool, bearerToken, grantedCapabilities);
+    if (credentialCaller !== null) {
+      return {
+        credentialCaller,
+        userId: credentialCaller.actor.userId,
+        run: (work) => runInTenant(credentialCaller.tenantId, work),
+      };
+    }
   }
-  const identity = await authenticateRequest(pool, req);
-  return { tenantId: identity.tenantId, credentialCaller: null, userId: identity.user.id };
+  const { identity, run } = await openRequestScope(pool, req, spaceId, "write");
+  return { credentialCaller: null, userId: identity.user.id, run };
 }
 
 const PAGE_INSERT_PATH = /^\/api\/items\/([^/]+)\/page\/insert$/;
@@ -136,11 +144,11 @@ export function createPageInsertRequestListener(
   gateway: GenericOperationGateway,
   grantedCapabilities: ReadonlySet<CapabilityId>,
 ) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const { credentialCaller, userId, tenantId } = await resolvePageWriteCaller(pool, req, grantedCapabilities);
-      const inserted = await runInTenant(tenantId, async () => {
+      const { credentialCaller, userId, run } = await resolvePageWriteCaller(pool, req, grantedCapabilities, spaceId);
+      const inserted = await run(async () => {
         const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_INSERT_BODY_BYTES }));
         const unexpected = Object.keys(body).find((key) => !["placement", "markdown", "blockIds"].includes(key));
         if (unexpected !== undefined) throw new ValidationError("Unexpected insert field", { field: unexpected });
@@ -171,8 +179,8 @@ export function createPageInsertRequestListener(
     }
   }
 
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
@@ -234,16 +242,16 @@ export function createPageReplaceRequestListener(
   gateway: GenericOperationGateway,
   grantedCapabilities: ReadonlySet<CapabilityId>,
 ) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const { credentialCaller, userId, tenantId } = await resolvePageWriteCaller(pool, req, grantedCapabilities);
+      const { credentialCaller, userId, run } = await resolvePageWriteCaller(pool, req, grantedCapabilities, spaceId);
       const expectedEtag = ifMatchEtag(req);
       if (expectedEtag === null) {
         sendJson(res, 428, { error: { code: "precondition_required" } });
         return;
       }
-      const replaced = await runInTenant(tenantId, async () => {
+      const replaced = await run(async () => {
         // Group 1 of PAGE_MARKDOWN_PATH is not optional.
         const itemId = assertUuid(PAGE_MARKDOWN_PATH.exec(url.pathname)?.[1] ?? "", "id");
         const input = { itemId, markdown: await readMarkdownBody(req), expectedEtag };
@@ -287,8 +295,8 @@ export function createPageReplaceRequestListener(
     }
   }
 
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

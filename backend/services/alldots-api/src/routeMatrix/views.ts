@@ -28,6 +28,7 @@ export const VIEWS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "patch view",
@@ -36,6 +37,7 @@ export const VIEWS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "delete view",
@@ -44,6 +46,7 @@ export const VIEWS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "add/reposition curated view item",
@@ -52,6 +55,7 @@ export const VIEWS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "reorder curated view item",
@@ -60,6 +64,7 @@ export const VIEWS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "remove curated view item",
@@ -68,5 +73,6 @@ export const VIEWS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
 ];

@@ -17,8 +17,7 @@ import {
   type BlobRow,
   type BlobStorageWriter,
 } from "@alldots/data";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope } from "./adapter/requestScope.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { NO_STORE, sendJson } from "./adapter/http.js";
 import { assertUuid } from "./adapter/requestValidation.js";
@@ -127,12 +126,12 @@ export interface BlobsRequestListenerOptions {
  * an unknown one.
  */
 export function createBlobsRequestListener(pool: Pool, options: BlobsRequestListenerOptions) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const identity = await authenticateRequest(pool, req);
+      const { run } = await openRequestScope(pool, req, spaceId, "read");
 
-      await runInTenant(identity.tenantId, async () => {
+      await run(async () => {
         const match = BLOB_PATH.exec(url.pathname);
         if (!match) {
           sendJson(res, 404, { error: { code: "not_found" } });
@@ -221,8 +220,8 @@ export function createBlobsRequestListener(pool: Pool, options: BlobsRequestList
     }
   }
 
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

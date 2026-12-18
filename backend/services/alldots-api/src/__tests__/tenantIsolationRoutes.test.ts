@@ -51,6 +51,7 @@ import {
   CALENDAR_MODULE_ID,
   createChokePoint,
   createCoreTaskList,
+  createDocStore,
   createEventInCalendar,
   createHeartbeat,
   createInvite,
@@ -79,6 +80,7 @@ import {
   ensureJournalPeriodDoc,
   getDecryptedCredential,
   hashPassword,
+  ingestUploadedFile,
   handleObservabilityCheckSystemTask,
   handleAgentRunEventsRetentionTask,
   insertAgentRunEvent,
@@ -7644,20 +7646,44 @@ function mcpProbe(caller: Caller, operation: GenericOperationName): McpProbe {
 // The space form of the routes
 // ---------------------------------------------------------------------------------------------
 
-/** What a request in the space form names. The fresh part is created again for every request that consumes it. */
-interface SpaceRowIds {
+/** What a tenant keeps for every request of the space cases: created once. */
+interface StableSpaceRows {
   databaseId: string;
   targetDatabaseId: string;
   propertyId: string;
   viewId: string;
+  /** A manual view; `itemId` of every request is one of its items. */
+  curatedViewId: string;
+  /** An item of `databaseId` whose `note` follows another item, for the link routes. */
+  linkedItemId: string;
+  blobId: string;
+}
+
+/** What a request in the space form names. The fresh part is created again for every request that consumes it. */
+interface SpaceRowIds extends StableSpaceRows {
   itemId: string;
   targetItemId: string;
   trashedItemId: string;
+  /** A view of `databaseId` that nothing else names, for the case that deletes it. */
+  disposableViewId: string;
+  /** An empty database that nothing else names, for the cases that archive it. */
+  disposableDatabaseId: string;
+  /** A property of `disposableDatabaseId` that nothing else names, for the case that deletes it. */
+  disposablePropertyId: string;
+  /** A multi-select property of `disposableDatabaseId` holding the option `one`. */
+  optionPropertyId: string;
+  archivedDatabaseId: string;
+  /** The page `itemId` holds as a subpage. */
+  subpageItemId: string;
+  /** Not named by a request as an id: the block of `itemId`'s page that holds the subpage. */
+  pageBlockId: string;
+  /** Not named by a request as an id: the version token of `itemId`'s page. */
+  pageEtag: string;
   /** Not named by a request as an id: the `ifVersion` of `itemId`. */
   itemVersion: string;
 }
 
-type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion">;
+type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion" | "pageBlockId" | "pageEtag">;
 
 interface SpaceWorld {
   spaceAId: string;
@@ -7672,10 +7698,7 @@ interface SpaceWorld {
 }
 
 let spaceWorld: SpaceWorld;
-const stableSpaceRows = new Map<
-  string,
-  Omit<SpaceRowIds, "itemId" | "targetItemId" | "trashedItemId" | "itemVersion">
->();
+const stableSpaceRows = new Map<string, StableSpaceRows>();
 
 const SPACE_PROPERTY_KEY = "note";
 const SPACE_RELATION_KEY = "link";
@@ -7702,7 +7725,42 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
         cardinality: "one_to_one",
       });
       const view = await chokePoint.createView({ databaseId: database.id, type: "table", name: "All rows" });
-      stable = { databaseId: database.id, targetDatabaseId: target.id, propertyId: property.id, viewId: view.id };
+      const curatedView = await chokePoint.createView({
+        type: "list",
+        name: "Collection",
+        config: { membership: "manual" },
+      });
+      const linkSource = await chokePoint.createItem({ databaseId: database.id, properties: { note: "source" } });
+      const linked = await chokePoint.createItem({ databaseId: database.id, properties: { note: "target" } });
+      await withTransaction(pool, (client) =>
+        insertValueLink(client, {
+          itemId: linked.id,
+          propertyKey: SPACE_PROPERTY_KEY,
+          ruleKey: "test",
+          sources: [{ kind: "item", sourceItemId: linkSource.id, sourcePropertyKey: SPACE_PROPERTY_KEY }],
+        }),
+      );
+      const files = (await chokePoint.listDatabases()).find((candidate) => candidate.ownerModuleId === "files");
+      if (!files) throw new Error("The tenant has no Files database");
+      const upload = await ingestUploadedFile(pool, {
+        filesDatabaseId: files.id,
+        filename: "probe.mp3",
+        contentType: "audio/mpeg",
+        // Starts with an ID3 tag so content detection treats the upload as audio.
+        source: Readable.from([Buffer.from(`ID3 audio of ${randomUUID()}`)]),
+        storageKeyPrefix: "files",
+        maxBytes: 1024,
+        storage: filesStorage,
+      });
+      stable = {
+        databaseId: database.id,
+        targetDatabaseId: target.id,
+        propertyId: property.id,
+        viewId: view.id,
+        curatedViewId: curatedView.id,
+        linkedItemId: linked.id,
+        blobId: upload.blob.id,
+      };
       stableSpaceRows.set(tenantId, stable);
     }
     const item = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
@@ -7718,7 +7776,34 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       callerItemId: item.id,
       targetItemId: targetItem.id,
     });
-    // Read after the relation write, which may have bumped the version.
+    await chokePoint.addViewItem({ viewId: stable.curatedViewId, itemId: item.id, actor: { type: "user" } });
+    const disposableView = await chokePoint.createView({
+      databaseId: stable.databaseId,
+      type: "table",
+      name: "Disposable",
+    });
+    const disposable = await chokePoint.createDatabase({ name: "Space disposable" });
+    const disposableProperty = await chokePoint.createProperty({
+      databaseId: disposable.id,
+      key: "scratch",
+      name: "Scratch",
+      type: "text",
+    });
+    const optionProperty = await chokePoint.createProperty({
+      databaseId: disposable.id,
+      key: "choice",
+      name: "Choice",
+      type: "multi_select",
+      config: { options: [{ key: "one", label: "One" }] },
+    });
+    const archived = await chokePoint.createDatabase({ name: "Space archived" });
+    await chokePoint.archiveDatabase(archived.id);
+    const docs = createDocStore(pool);
+    const subpage = await docs.createSubpage({ parent: { itemId: item.id }, title: "Space page" }, "user");
+    const created = subpage.pages[0];
+    if (!created) throw new Error("The probe item has no subpage");
+    const page = await docs.readPageMarkdown(item.id);
+    // Read after the relation and page writes, which may have bumped the version.
     const current = await chokePoint.findItem(item.id);
     if (!current) throw new Error("The probe item disappeared");
     return {
@@ -7726,19 +7811,41 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       itemId: item.id,
       targetItemId: targetItem.id,
       trashedItemId: trashed.id,
+      disposableViewId: disposableView.id,
+      disposableDatabaseId: disposable.id,
+      disposablePropertyId: disposableProperty.id,
+      optionPropertyId: optionProperty.id,
+      archivedDatabaseId: archived.id,
+      subpageItemId: created.pageItemId,
+      pageBlockId: created.blockId,
+      pageEtag: page.etag,
       itemVersion: current.version,
     };
   });
 }
 
-/** Items and relations of the tenant as the superuser reads them, which a refused request must leave alone. */
+/** What the cases create or change in the tenant, as the superuser reads it; a refused request must leave it alone. */
 async function spaceFootprint(tenantId: string): Promise<string> {
-  const items = await adminPool.query(
-    "SELECT id, updated_at, deleted_at, properties FROM items WHERE tenant_id = $1 ORDER BY id",
-    [tenantId],
-  );
-  const relations = await adminPool.query("SELECT * FROM item_relations WHERE tenant_id = $1 ORDER BY id", [tenantId]);
-  return JSON.stringify([items.rows, relations.rows]);
+  const tables = [
+    "items",
+    "item_relations",
+    "databases",
+    "properties",
+    "views",
+    "view_items",
+    "docs",
+    "doc_updates",
+    "blobs",
+  ];
+  const rows: unknown[] = [];
+  for (const table of tables) {
+    const { rows: stored } = await adminPool.query<{ row: unknown }>(
+      `SELECT to_jsonb(t) AS row FROM ${table} t WHERE tenant_id = $1 ORDER BY to_jsonb(t)::text`,
+      [tenantId],
+    );
+    rows.push(stored);
+  }
+  return JSON.stringify(rows);
 }
 
 interface SpaceCase {
@@ -7746,6 +7853,8 @@ interface SpaceCase {
   success: number;
   /** The ids the request names; each is tried with an id of another tenant. */
   slots: readonly SpaceIdSlot[];
+  /** The status a foreign id gets when it is not a 4xx: a bulk route answers 200 with a refusal per id. */
+  foreignStatus?: number;
   build: (ids: SpaceRowIds) => Request;
 }
 
@@ -7832,6 +7941,173 @@ const SPACE_CASES: Record<string, SpaceCase> = {
   "global search": { success: 200, slots: [], build: () => GET("/api/search?q=invoice") },
   "list views": { success: 200, slots: [], build: () => GET("/api/views?limit=200") },
   "view detail": { success: 200, slots: ["viewId"], build: (ids) => GET(`/api/views/${ids.viewId}`) },
+  "create database": { success: 201, slots: [], build: () => POST("/api/databases", { name: "Space created" }) },
+  "rename database": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => PATCH(`/api/databases/${ids.databaseId}`, { name: "Space probe" }),
+  },
+  "archive database": {
+    success: 200,
+    slots: ["disposableDatabaseId"],
+    build: (ids) => DELETE(`/api/databases/${ids.disposableDatabaseId}`),
+  },
+  "restore database": {
+    success: 200,
+    slots: ["archivedDatabaseId"],
+    build: (ids) => POST(`/api/databases/${ids.archivedDatabaseId}/restore`, {}),
+  },
+  "create property": {
+    success: 201,
+    slots: ["disposableDatabaseId"],
+    build: (ids) =>
+      POST(`/api/databases/${ids.disposableDatabaseId}/properties`, { key: "extra", name: "Extra", type: "text" }),
+  },
+  "update property": {
+    success: 200,
+    slots: ["propertyId"],
+    build: (ids) => PATCH(`/api/properties/${ids.propertyId}`, { name: "Note" }),
+  },
+  "delete property": {
+    success: 200,
+    slots: ["disposablePropertyId"],
+    build: (ids) => DELETE(`/api/properties/${ids.disposablePropertyId}`),
+  },
+  "add property option": {
+    success: 201,
+    slots: ["optionPropertyId"],
+    build: (ids) => POST(`/api/properties/${ids.optionPropertyId}/options`, { label: "Two" }),
+  },
+  "update property option": {
+    success: 200,
+    slots: ["optionPropertyId"],
+    build: (ids) => PATCH(`/api/properties/${ids.optionPropertyId}/options/one`, { label: "Uno" }),
+  },
+  "remove property option": {
+    success: 204,
+    slots: ["optionPropertyId"],
+    build: (ids) => DELETE(`/api/properties/${ids.optionPropertyId}/options/one`),
+  },
+  "create view": {
+    success: 201,
+    slots: ["databaseId"],
+    build: (ids) => POST(`/api/databases/${ids.databaseId}/views`, { type: "table", name: "Another view" }),
+  },
+  "patch view": {
+    success: 200,
+    slots: ["viewId"],
+    build: (ids) => PATCH(`/api/views/${ids.viewId}`, { name: "All rows" }),
+  },
+  "delete view": {
+    success: 200,
+    slots: ["disposableViewId"],
+    build: (ids) => DELETE(`/api/views/${ids.disposableViewId}`),
+  },
+  "add/reposition curated view item": {
+    success: 200,
+    slots: ["curatedViewId", "itemId"],
+    build: (ids) => PUT(`/api/views/${ids.curatedViewId}/items/${ids.itemId}`, { position: 0 }),
+  },
+  "reorder curated view item": {
+    success: 200,
+    slots: ["curatedViewId", "itemId"],
+    build: (ids) => PATCH(`/api/views/${ids.curatedViewId}/items/${ids.itemId}`, { position: 0 }),
+  },
+  "remove curated view item": {
+    success: 200,
+    slots: ["curatedViewId", "itemId"],
+    build: (ids) => DELETE(`/api/views/${ids.curatedViewId}/items/${ids.itemId}`),
+  },
+  "unlink value": {
+    success: 200,
+    slots: ["linkedItemId"],
+    build: (ids) => POST(`/api/items/${ids.linkedItemId}/links/${SPACE_PROPERTY_KEY}/unlink`),
+  },
+  "relink value": {
+    success: 200,
+    slots: ["linkedItemId"],
+    build: (ids) => POST(`/api/items/${ids.linkedItemId}/links/${SPACE_PROPERTY_KEY}/relink`),
+  },
+  "ensure page": { success: 200, slots: ["itemId"], build: (ids) => PUT(`/api/items/${ids.itemId}/page`) },
+  "get page": { success: 200, slots: ["itemId"], build: (ids) => GET(`/api/items/${ids.itemId}/page`) },
+  "read page markdown": { success: 200, slots: ["itemId"], build: (ids) => GET(`/api/items/${ids.itemId}/page.md`) },
+  "replace page markdown": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => ({
+      method: "PUT",
+      path: `/api/items/${ids.itemId}/page.md`,
+      headers: { "Content-Type": "text/markdown", "If-Match": `"${ids.pageEtag}"` },
+      body: "Replaced in a space",
+    }),
+  },
+  "insert page markdown": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => POST(`/api/items/${ids.itemId}/page/insert`, { placement: "end", markdown: "Inserted in a space" }),
+  },
+  "list page changes": {
+    success: 200,
+    slots: ["itemId"],
+    // Not before the page document exists, whose history starts when it is created.
+    build: (ids) => GET(`/api/items/${ids.itemId}/page/changes?since=${encodeURIComponent(new Date().toISOString())}`),
+  },
+  "create subpage": {
+    success: 201,
+    slots: ["itemId"],
+    build: (ids) => POST(`/api/items/${ids.itemId}/page/subpages`, { title: "Space subpage" }),
+  },
+  "restore page version": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => POST(`/api/items/${ids.itemId}/page/restore`, { at: new Date().toISOString() }),
+  },
+  "duplicate page": {
+    success: 201,
+    slots: ["subpageItemId"],
+    build: (ids) => POST(`/api/items/${ids.subpageItemId}/page/duplicate`),
+  },
+  "rename page": {
+    success: 200,
+    slots: ["subpageItemId"],
+    build: (ids) => PATCH(`/api/items/${ids.subpageItemId}/page/title`, { title: "Renamed in a space" }),
+  },
+  "convert page block": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) =>
+      POST(`/api/items/${ids.itemId}/page/convert`, { blockId: ids.pageBlockId, type: "text", confirmedPageCount: 1 }),
+  },
+  "list trash items": { success: 200, slots: [], build: () => GET("/api/trash/items?limit=200") },
+  "list trash databases": { success: 200, slots: [], build: () => GET("/api/trash/databases") },
+  "restore trash": {
+    success: 200,
+    slots: ["trashedItemId", "archivedDatabaseId"],
+    foreignStatus: 200,
+    build: (ids) => POST("/api/trash/restore", { itemIds: [ids.trashedItemId], databaseIds: [ids.archivedDatabaseId] }),
+  },
+  "upload file": {
+    success: 201,
+    slots: [],
+    build: () => ({
+      method: "POST",
+      path: "/api/files",
+      body: `ID3 audio of ${randomUUID()}`,
+      headers: { "Content-Type": "audio/mpeg", "X-Filename": "space.mp3" },
+    }),
+  },
+  "upload blob": {
+    success: 201,
+    slots: [],
+    build: () => ({
+      method: "POST",
+      path: "/api/blobs",
+      body: pngBytesOf(`space blob ${randomUUID()}`),
+      headers: { "Content-Type": "image/png" },
+    }),
+  },
+  "download blob": { success: 200, slots: ["blobId"], build: (ids) => GET(`/api/blobs/${ids.blobId}`) },
+  "schema projection": { success: 200, slots: [], build: () => GET("/api/schema") },
 };
 
 /** `request` as the space form of `spaceId` names it, the path being the personal one. */
@@ -9217,8 +9493,12 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
             const answer = await expectForeignLikeRandom(spaceWorld.owner, [foreign[slot]], ([value]) =>
               inSpaceForm(spaceWorld.spaceAId, run.build({ ...own, [slot]: value! })),
             );
-            expect(answer.status, `${slot}: ${answer.text}`).toBeGreaterThanOrEqual(400);
-            expect(answer.status).toBeLessThan(500);
+            if (run.foreignStatus !== undefined) {
+              expect(answer.status, `${slot}: ${answer.text}`).toBe(run.foreignStatus);
+            } else {
+              expect(answer.status, `${slot}: ${answer.text}`).toBeGreaterThanOrEqual(400);
+              expect(answer.status).toBeLessThan(500);
+            }
           }
         }
       });

@@ -45,6 +45,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "POST",
       path: "/api/databases/:id/views",
+      space: "write",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -61,6 +62,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "PATCH",
       path: "/api/views/:id",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -78,6 +80,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "DELETE",
       path: "/api/views/:id",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
@@ -90,6 +93,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "PUT",
       path: "/api/views/:id/items/:itemId",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const itemId = requireUuidParam(ctx.params, "itemId");
@@ -105,6 +109,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "PATCH",
       path: "/api/views/:id/items/:itemId",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const itemId = requireUuidParam(ctx.params, "itemId");
@@ -120,6 +125,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "DELETE",
       path: "/api/views/:id/items/:itemId",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const itemId = requireUuidParam(ctx.params, "itemId");

@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import type { Queryable } from "../db/pool.js";
+import { assertMemberMayWrite, type Queryable } from "../db/pool.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { ConflictError, NotFoundError } from "../errors.js";
 import { assertKnownValue } from "../dbRowValidation.js";
@@ -49,6 +49,7 @@ export async function getDocById(client: Queryable, docId: string): Promise<DocR
  * Creation requires a live item here (a trashed one fails like a missing one; the foreign key alone would accept
  * it). An existing doc is returned whatever the item's state, so a trashed page stays restorable. `ON CONFLICT DO NOTHING`
  * without a target makes every unique index an arbiter, so concurrent first writes converge on the winner's row.
+ * Creating the document is a write, so a viewer's scope is refused before it; returning an existing one is not.
  */
 export async function getOrCreateDoc(client: Queryable, itemId: string, kind: DocKind): Promise<DocRow> {
   const existing = await getDocByItemId(client, itemId);
@@ -62,6 +63,7 @@ export async function getOrCreateDoc(client: Queryable, itemId: string, kind: Do
     return existing;
   }
 
+  assertMemberMayWrite();
   const [item] = await getItemsByIds(client, [itemId]);
   if (!item) throw new NotFoundError(`Item ${itemId} not found`, { itemId });
 
