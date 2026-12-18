@@ -78,8 +78,9 @@ extension TasksScreen {
     /// Scrolls the open card above the keyboard when its bottom is under it, and does nothing otherwise, so a card
     /// that is in view stays where it is.
     func revealCard(_ proxy: ScrollViewProxy) {
-        guard session != nil, keyboardLift > 0, listHeight > 0 else { return }
-        guard cardFrame.maxY > listHeight - keyboardLift + 1 else { return }
+        guard session != nil,
+            CardReveal.isCovered(cardBottom: cardFrame.maxY, listHeight: listHeight, keyboardLift: keyboardLift)
+        else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
             proxy.scrollTo(Self.cardId, anchor: .bottom)
         }
