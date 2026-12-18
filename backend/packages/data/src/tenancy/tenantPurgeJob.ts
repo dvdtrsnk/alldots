@@ -450,10 +450,10 @@ export interface TenantDeletionReplayResult {
   marked: string[];
   alreadyDeleting: string[];
   absent: string[];
-  refused: { tenantId: string; reason: "lastAdmin" | "unexpectedStatus" }[];
+  refused: { tenantId: string; reason: "lastAdmin" | "unexpectedStatus" | "spaceOwned" }[];
 }
 
-type ReplayOutcome = "marked" | "alreadyDeleting" | "absent" | "lastAdmin" | "unexpectedStatus";
+type ReplayOutcome = "marked" | "alreadyDeleting" | "absent" | "lastAdmin" | "unexpectedStatus" | "spaceOwned";
 
 /** Decides, and for an `active`/`suspended` tenant starts, one tenant's deletion in its scope. */
 async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutcome> {
@@ -484,12 +484,17 @@ async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutc
         }
       }
     }
-    // The spaces the user owns follow with their own ledger entries; their other memberships end as in a live deletion.
+    // The user's other memberships end as in a live deletion. A space the user still owns and that is not yet being
+    // deleted needs its own ledger entry replayed first, so the tenant is refused until then.
     const { rows: users } = await client.query<{ id: string }>(
       "SELECT id FROM users WHERE tenant_id = $1 ORDER BY id",
       [tenantId],
     );
-    for (const user of users) await removeUserFromSpaces(client, user.id);
+    let ownsActiveSpace = false;
+    for (const user of users) {
+      if ((await removeUserFromSpaces(client, user.id)).length > 0) ownsActiveSpace = true;
+    }
+    if (ownsActiveSpace) return "spaceOwned";
     await beginTenantDeletion(client, tenantId);
     return "marked";
   });
@@ -497,8 +502,8 @@ async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutc
 
 /**
  * Re-applies a backup ledger's deletions to a restored database, one transaction per tenant, in order.
- * `deleting`/absent tenants are left alone; the last active admin's tenant and other statuses are `refused`.
- * Other failures stop the loop; a rerun skips marked tenants. A `lastAdmin` refusal needs an operator.
+ * `deleting`/absent tenants are left alone; the last active admin's tenant, other statuses and a tenant whose user still owns an active space are `refused`.
+ * Other failures stop the loop; a rerun skips marked tenants. A refusal needs an operator.
  */
 export async function replayTenantDeletions(
   pool: Pool,
@@ -507,7 +512,8 @@ export async function replayTenantDeletions(
   const result: TenantDeletionReplayResult = { marked: [], alreadyDeleting: [], absent: [], refused: [] };
   for (const tenantId of tenantIds) {
     const outcome = await runInTenant(tenantId, () => replayOneTenant(pool, tenantId));
-    if (outcome === "lastAdmin" || outcome === "unexpectedStatus") result.refused.push({ tenantId, reason: outcome });
+    if (outcome === "lastAdmin" || outcome === "unexpectedStatus" || outcome === "spaceOwned")
+      result.refused.push({ tenantId, reason: outcome });
     else result[outcome].push(tenantId);
   }
   return result;

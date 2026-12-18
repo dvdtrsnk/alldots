@@ -171,6 +171,10 @@ async function attemptAccountDeletion(pool: Pool, deletion: AccountDeletion): Pr
  * Every refusal passes in the first attempt, which begins nothing while the user owns a space alone. Each such space
  * then begins its deletion in its own transaction, in sequence, and a second attempt begins the deletion of the personal
  * tenant. Every step is repeatable. The caller runs in a system scope or none, never inside the personal tenant.
+ *
+ * Each attempt runs `confirm` again, so a confirmation that lapses between them (a session that stops being recently
+ * re-authenticated, a changed password) fails the second attempt after the spaces owned alone have begun deleting; the
+ * account stays active, and the repeated request finds those spaces already deleting and completes.
  */
 async function beginAccountDeletion(pool: Pool, deletion: AccountDeletion): Promise<void> {
   const ownedAlone = await attemptAccountDeletion(pool, deletion);

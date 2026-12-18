@@ -914,8 +914,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
 
 - `replayTenantDeletions` (backup restore, below) treats a space like any tenant: it has no user, so no admin
   guard applies. For a personal tenant it also ends the user's `active` memberships in other spaces the way the
-  account deletion does, except an owner's, which the space's own ledger entry deletes; the purge of the personal
-  tenant waits for it.
+  account deletion does. An owner's membership is left to the space's own ledger entry: the personal tenant is
+  `refused` as `spaceOwned` while the user still owns an active space, and replaying the space first lets the
+  rerun mark it; the purge of the personal tenant waits for the space.
 
 ### Backup restore
 

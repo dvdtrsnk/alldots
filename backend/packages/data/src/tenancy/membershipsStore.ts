@@ -345,15 +345,20 @@ export async function countMembershipsBlockingPurge(client: PoolClient, userIds:
   return Number(rows[0]?.n ?? 0);
 }
 
-/** The spaces other than the ones being deleted in which the users hold a membership in any state, by space id. */
-export async function listSpacesOfUsers(client: Pool | PoolClient, userIds: readonly string[]): Promise<string[]> {
-  const { rows } = await client.query<{ tenant_id: string }>(
-    `SELECT DISTINCT m.tenant_id
+/** The spaces other than the ones being deleted in which the users hold a membership in any state, with the users that hold one, by space id. */
+export async function listSpacesOfUsers(
+  client: Pool | PoolClient,
+  userIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const { rows } = await client.query<{ tenant_id: string; user_id: string }>(
+    `SELECT m.tenant_id, m.user_id
        FROM tenant_memberships m
        JOIN tenants t ON t.id = m.tenant_id
       WHERE m.user_id = ANY($1::uuid[]) AND t.kind = 'space' AND t.status <> 'deleting'
-      ORDER BY m.tenant_id`,
+      ORDER BY m.tenant_id, m.user_id`,
     [[...userIds]],
   );
-  return rows.map((row) => row.tenant_id);
+  const spaces = new Map<string, string[]>();
+  for (const row of rows) spaces.set(row.tenant_id, [...(spaces.get(row.tenant_id) ?? []), row.user_id]);
+  return spaces;
 }

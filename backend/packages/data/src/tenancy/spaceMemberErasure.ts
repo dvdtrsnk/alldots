@@ -24,7 +24,7 @@ async function affected(client: PoolClient, sql: string, params: readonly unknow
  * is left to its own purge.
  */
 export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string[]): Promise<void> {
-  for (const spaceId of await listSpacesOfUsers(pool, userIds)) {
+  for (const [spaceId, memberUserIds] of await listSpacesOfUsers(pool, userIds)) {
     await runInTenant(spaceId, () =>
       withTransaction(pool, async (client) => {
         const { rowCount } = await client.query(
@@ -34,7 +34,7 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
         if (rowCount === 0) return;
         const ownerUserId = await getTenantOwnerUserId(client);
         if (ownerUserId === null) throw new Error("A space of a purged user has no active owner");
-        for (const userId of userIds) {
+        for (const userId of memberUserIds) {
           const counts = {
             pushDeliveries: await affected(
               client,

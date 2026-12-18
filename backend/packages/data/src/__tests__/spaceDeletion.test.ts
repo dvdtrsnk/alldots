@@ -460,6 +460,26 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(await userExists(owner)).toBe(true);
     });
 
+    it("refuses a replayed account that still owns an active space until the space is replayed", async () => {
+      const owner = await newMember();
+      const spaceId = await newSpace(owner, "Family");
+
+      const refused = await replayTenantDeletions(pool, [owner.tenantId]);
+
+      expect(refused).toEqual({
+        marked: [],
+        alreadyDeleting: [],
+        absent: [],
+        refused: [{ tenantId: owner.tenantId, reason: "spaceOwned" }],
+      });
+      expect(await statusOf(owner.tenantId)).toBe("active");
+      expect(await statusOf(spaceId)).toBe("active");
+
+      const replayed = await replayTenantDeletions(pool, [spaceId, owner.tenantId]);
+
+      expect(replayed).toEqual({ marked: [spaceId, owner.tenantId], alreadyDeleting: [], absent: [], refused: [] });
+    });
+
     it("ends the memberships of a replayed member of a space that stays", async () => {
       const owner = await newMember();
       const member = await newMember();
