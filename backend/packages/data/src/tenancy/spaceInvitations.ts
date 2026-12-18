@@ -297,10 +297,9 @@ export async function reassignSpaceInvitations(
   fromUserId: string,
   toUserId: string,
 ): Promise<number> {
-  const result = await client.query("UPDATE space_invitations SET invited_by = $3 WHERE tenant_id = $1 AND invited_by = $2", [
-    spaceId,
-    fromUserId,
-    toUserId,
-  ]);
+  const result = await client.query(
+    "UPDATE space_invitations SET invited_by = $3 WHERE tenant_id = $1 AND invited_by = $2",
+    [spaceId, fromUserId, toUserId],
+  );
   return result.rowCount ?? 0;
 }

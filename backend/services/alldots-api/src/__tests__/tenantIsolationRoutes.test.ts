@@ -6826,6 +6826,12 @@ const ROUTE_CASES: Record<string, RouteCase> = {
         POST(`/api/spaces/${id}/ownership`, { userId }),
       );
     }),
+  "delete space": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id], ([id]) =>
+        DELETE(`/api/spaces/${id}`, { name: "A's members space" }),
+      );
+    }),
   "leave space": () =>
     leavesSpaceOfAUnchanged(async (space) => {
       await expectForeign404(b.member, [space.id], ([id]) => POST(`/api/spaces/${id}/leave`));

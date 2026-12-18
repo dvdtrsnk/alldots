@@ -485,9 +485,10 @@ async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutc
       }
     }
     // The spaces the user owns follow with their own ledger entries; their other memberships end as in a live deletion.
-    const { rows: users } = await client.query<{ id: string }>("SELECT id FROM users WHERE tenant_id = $1 ORDER BY id", [
-      tenantId,
-    ]);
+    const { rows: users } = await client.query<{ id: string }>(
+      "SELECT id FROM users WHERE tenant_id = $1 ORDER BY id",
+      [tenantId],
+    );
     for (const user of users) await removeUserFromSpaces(client, user.id);
     await beginTenantDeletion(client, tenantId);
     return "marked";

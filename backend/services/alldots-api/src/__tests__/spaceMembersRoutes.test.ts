@@ -87,7 +87,7 @@ interface Caller {
   headers: Record<string, string>;
 }
 
-type Method = "GET" | "POST" | "PATCH";
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
 describe("space membership routes", () => {
   let adminPool: Pool;
@@ -135,7 +135,9 @@ describe("space membership routes", () => {
   });
 
   /** A signed-in user of a provisioned personal tenant. */
-  async function newCaller(options: { locale?: "cs" | "en"; displayName?: string } = {}): Promise<Caller> {
+  async function newCaller(
+    options: { locale?: "cs" | "en"; displayName?: string; role?: "admin" | "member" } = {},
+  ): Promise<Caller> {
     const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
     const email = `${randomUUID()}@example.test`;
     const user = await createUser(adminPool, {
@@ -143,6 +145,7 @@ describe("space membership routes", () => {
       email,
       passwordHash: await hashPassword(PASSWORD),
       locale: options.locale ?? "en",
+      ...(options.role === undefined ? {} : { role: options.role }),
       ...(options.displayName === undefined ? {} : { displayName: options.displayName }),
     });
     await provisionTenant(runtimePool, tenantId);
@@ -877,6 +880,138 @@ describe("space membership routes", () => {
         404,
         "not_found",
       ]);
+    });
+  });
+
+  describe("DELETE /api/spaces/:spaceId", () => {
+    const listed = async (caller: Caller): Promise<string[]> =>
+      spaceList.parse(await (await call(caller, "GET", "/api/spaces")).json()).spaces.map((space) => space.id);
+
+    it("lets the owner delete the space with its name, and every member then gets 404 and no listing", async () => {
+      const owner = await newCaller();
+      const editor = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+      await joinSpace(owner, spaceId, editor, "editor");
+      expect(await listed(editor)).toEqual([spaceId]);
+
+      expect(await outcome(await call(owner, "DELETE", `/api/spaces/${spaceId}`, { name: "Family" }))).toEqual([
+        200,
+        null,
+      ]);
+
+      for (const caller of [owner, editor]) {
+        expect(await outcome(await call(caller, "GET", `/api/spaces/${spaceId}/api/databases`))).toEqual([
+          404,
+          "not_found",
+        ]);
+        expect(await outcome(await call(caller, "GET", `/api/spaces/${spaceId}/members`))).toEqual([404, "not_found"]);
+        expect(await listed(caller)).toEqual([]);
+      }
+      expect(
+        (await adminPool.query<{ status: string }>("SELECT status FROM tenants WHERE id = $1", [spaceId])).rows,
+      ).toEqual([{ status: "deleting" }]);
+    });
+
+    it.each([
+      ["a wrong name", { name: "Other" }],
+      ["no name", {}],
+      ["a name that is no string", { name: 7 }],
+    ])("answers 400 for %s and deletes nothing", async (_label, body) => {
+      const owner = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+
+      expect(await outcome(await call(owner, "DELETE", `/api/spaces/${spaceId}`, body))).toEqual([
+        400,
+        "validation_failed",
+      ]);
+      expect(await outcome(await call(owner, "DELETE", `/api/spaces/${spaceId}`))).toEqual([400, "validation_failed"]);
+
+      expect(await listed(owner)).toEqual([spaceId]);
+      expect((await call(owner, "GET", `/api/spaces/${spaceId}/api/databases`)).status).toBe(200);
+    });
+
+    it("answers 403 to an editor and 404 to a non-member, and deletes nothing", async () => {
+      const owner = await newCaller();
+      const editor = await newCaller();
+      const stranger = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+      await joinSpace(owner, spaceId, editor, "editor");
+
+      for (const [caller, expected] of [
+        [editor, [403, "space_owner_required"]],
+        [stranger, [404, "not_found"]],
+      ] as const) {
+        for (const name of ["Family", "Other"]) {
+          expect(await outcome(await call(caller, "DELETE", `/api/spaces/${spaceId}`, { name }))).toEqual(expected);
+        }
+      }
+
+      expect(await listed(owner)).toEqual([spaceId]);
+    });
+  });
+
+  describe("account deletion with spaces", () => {
+    const deleteAccount = (caller: Caller): Promise<Response> =>
+      call(caller, "POST", "/api/account/delete", { password: PASSWORD });
+
+    const statusOf = async (tenantId: string): Promise<string | undefined> =>
+      (await adminPool.query<{ status: string }>("SELECT status FROM tenants WHERE id = $1", [tenantId])).rows[0]
+        ?.status;
+
+    it("answers 409 with the spaces to hand over to an owner of a space with other members, and changes nothing", async () => {
+      const owner = await newCaller();
+      const editor = await newCaller();
+      const admin = await newCaller({ role: "admin" });
+      const sharedId = await newSpace(owner, "Shared");
+      const aloneId = await newSpace(owner, "Alone");
+      await joinSpace(owner, sharedId, editor, "editor");
+
+      const own = await deleteAccount(owner);
+      const asAdmin = await call(admin, "POST", `/api/admin/accounts/${owner.userId}/delete`);
+
+      for (const response of [own, asAdmin]) {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toEqual({
+          error: { code: "space_ownership_pending", details: { spaceIds: [sharedId] } },
+        });
+      }
+      expect(await statusOf(owner.tenantId)).toBe("active");
+      expect(await statusOf(sharedId)).toBe("active");
+      expect(await statusOf(aloneId)).toBe("active");
+    });
+
+    it("deletes the spaces an owner has alone with the account", async () => {
+      const owner = await newCaller();
+      const alone = await newSpace(owner, "Alone");
+
+      expect((await deleteAccount(owner)).status).toBe(202);
+
+      expect(await statusOf(owner.tenantId)).toBe("deleting");
+      expect(await statusOf(alone)).toBe("deleting");
+    });
+
+    it("removes a member from every space and leaves the spaces", async () => {
+      const owner = await newCaller();
+      const member = await newCaller();
+      const spaceId = await newSpace(owner, "Shared");
+      await joinSpace(owner, spaceId, member, "editor");
+
+      expect((await deleteAccount(member)).status).toBe(202);
+
+      expect(await roleOf(spaceId, member)).toEqual({ role: "editor", state: "removed" });
+      expect(await statusOf(spaceId)).toBe("active");
+      expect((await call(owner, "GET", `/api/spaces/${spaceId}/api/databases`)).status).toBe(200);
+    });
+
+    it("an admin deletes an owner whose spaces have no other active member", async () => {
+      const owner = await newCaller();
+      const admin = await newCaller({ role: "admin" });
+      const alone = await newSpace(owner, "Alone");
+
+      expect((await call(admin, "POST", `/api/admin/accounts/${owner.userId}/delete`)).status).toBe(202);
+
+      expect(await statusOf(owner.tenantId)).toBe("deleting");
+      expect(await statusOf(alone)).toBe("deleting");
     });
   });
 

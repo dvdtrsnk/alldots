@@ -78,7 +78,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a
   tenant (`getActiveMembership`, and `lockActiveMembership`, which holds the row `FOR SHARE`) and the
   user's active memberships in `active` spaces (`listActiveSpaceMemberships`). It also writes them: a role change, `left` or `removed`, and the activation of a
-  new or former member. The invitation, role, removal, leave and transfer actions delete no row.
+  new or former member. The invitation, role, removal, leave and transfer actions delete no row; the purge of a
+  space and of a user's personal tenant delete them.
 - `space_invitations` is a global table (`id`, `tenant_id`, `email`, `role`, `invited_by`, `created_at`,
   `expires_at`, `accepted_at`, `declined_at`, `revoked_at`). `email` is normalized as `users.email` is, `role` is
   `editor` or `viewer`, and a partial unique index allows one invitation per `(tenant_id, email)` that is neither
@@ -94,8 +95,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - Accepting makes the user an `active` member with the invitation's role, or reactivates the `left` or `removed`
   row with that role; a row that is already `active` is left as it is. A member may leave, except the owner,
   who first hands the space over (409 `space_owner_cannot_leave`).
-- The owner routes (`PATCH /api/spaces/:spaceId`, the invitation routes, role change, removal and ownership
-  transfer) answer 404 to a caller who is not an active member and 403 `space_owner_required` to another member.
+- The owner routes (`PATCH` and `DELETE /api/spaces/:spaceId`, the invitation routes, role change, removal and
+  ownership transfer) answer 404 to a caller who is not an active member and 403 `space_owner_required` to another member.
   Every one of these routes, and the member routes, is `crossTenant`: it runs in system scope and takes the user
   from the session, and the data layer decides from the membership or invitation rows it reads itself, under the
   locks below wherever it writes. Changing the profile
@@ -811,7 +812,33 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
 - `beginTenantDeletion` moves the tenant to `deleting`, revokes its sessions and push subscriptions,
   deletes its `tenant_keys` row and publishes deactivation. A tenant whose users' identities hold an
   Apple refresh token keeps its key until the purge has revoked them (below); the check runs after
-  the status change, which waits for a link holding the tenant row `FOR SHARE`.
+  the status change, which waits for a link holding the tenant row `FOR SHARE`. A space has no users, so it
+  revokes nothing and deletes the key at once. From the status change every space-scoped request answers 404 and
+  the space is no longer listed.
+- Deleting a space: `DELETE /api/spaces/:spaceId` (`crossTenant`) takes `{ name }`, the space's name, as the
+  confirmation. In one transaction in the space's scope it takes the membership-change locks, requires the
+  caller to be the owner (404 for a non-member, 403 `space_owner_required` for another member), then checks the
+  name (400 `validation_failed`, so an editor is refused before the name is looked at) and calls
+  `beginTenantDeletion`.
+- Account deletion (`deleteOwnAccount`, `deleteAccountAsAdmin`; the account route is `crossTenant` and the admin
+  route runs in system scope, since a space is entered from no tenant scope) first runs one transaction in the
+  personal tenant's scope that takes the admin membership lock and the user row `FOR UPDATE`, then refuses in
+  turn the last active admin, a stale password hash or missing re-authentication, and an owner of an `active`
+  space with another `active` member (409 `space_ownership_pending`, `details.spaceIds` listing those spaces).
+  Nothing is begun while any of these refuses.
+  - A user who owns spaces alone (no other `active` member; members that left or were removed do not count)
+    leaves that transaction with the spaces' ids and nothing changed. Each such space then begins its deletion in
+    its own transaction in its scope, one after another: the space row `FOR NO KEY UPDATE`, every membership row
+    `FOR UPDATE`, a re-check that the user is still the owner and still alone (a member who joined meanwhile is
+    409 `space_ownership_pending`), then `beginTenantDeletion`. A space that is no longer `active` is skipped, so
+    every step may be repeated.
+  - A second transaction in the personal tenant's scope repeats the refusals, sets the user's `active`
+    memberships in the other `active` spaces to `removed` (taking each space row and membership row in the order of
+    the membership changes) and begins the deletion of the personal tenant. A user who is still an owner of an
+    `active` space at that point is 409 `space_ownership_pending`, so the personal tenant is never begun while a
+    space would lose its owner. Without spaces owned alone, the first transaction does this itself.
+  - The membership rows stay in state `removed` until the purge, so a reference from the space's content to the
+    member stays valid and the content stays in the space.
 - Apple refresh tokens defer the shred. Apple requires an app that offers Sign in with Apple and
   account deletion to revoke the person's Apple tokens when the account is deleted, and revoking
   needs the refresh token, which is sealed under the tenant data key like every other tenant secret.
@@ -855,20 +882,40 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
     key a later table still holds. Deletes run in chunks of 1000, one transaction per chunk, each with
     an explicit `tenant_id = $1` predicate on top of RLS. A row a running writer adds behind the
     order fails a delete or the final check, and the tenant is retried on the next run.
+  - Spaces are purged before personal tenants, so the personal tenant of a member does not wait for a space
+    being deleted. A space is purged like a personal tenant (its `space_profiles` row is a tenant row), deletes
+    no user and ends like one.
+  - Before a personal tenant's own steps, in system scope, the purge detaches its users from the spaces they hold
+    a membership in and that are not `deleting`, one transaction per space in that space's scope, with the
+    space row `FOR NO KEY UPDATE` (`tenancy/spaceMemberErasure.ts`). It deletes what exists for the user alone:
+    their notifications with the push deliveries of those, notification preferences and app preferences
+    (`mail_oauth_states` cascades with the membership). A row that names the user as the actor or owner of
+    content (`agent_runs.actor_user_id`, `project_agent_guidance.owner_user_id`,
+    `space_invitations.invited_by`) names the space's `active` owner instead, and a decision or resolution by
+    the user (`approval_requests.decided_by`, `agent_guidance_drift_findings.resolved_by`) is cleared. Content
+    items carry no user key and stay. `semp_problems` and `tenant_exports` are written only in a personal tenant.
+    `spaceDeletion.test.ts` lists every key to `tenant_memberships` and fails when a new one needs a decision.
   - Finalisation, in one transaction:
     1. assert that no tenant row remains;
-    2. delete the tenant's `tenant_memberships` rows;
-    3. delete the user and its identity rows;
-    4. insert the tombstone `tenant_deletions(tenant_id, requested_at, completed_at)`, which holds no
+    2. refuse to go on while one of the users has an `active` membership, or any membership in a space that is
+       `deleting` (the purge of that space deletes its rows); the failure is logged and retried;
+    3. delete the tenant's `space_invitations` rows, then its `tenant_memberships` rows;
+    4. delete the user's memberships in other tenants, the user and its identity rows;
+    5. insert the tombstone `tenant_deletions(tenant_id, requested_at, completed_at)`, which holds no
        email or user id;
-    5. delete the `tenants` row;
-    6. under `LOCK TABLE graphile_worker._private_jobs IN SHARE ROW EXCLUSIVE MODE` with a 2 s lock
+    6. delete the `tenants` row;
+    7. under `LOCK TABLE graphile_worker._private_jobs IN SHARE ROW EXCLUSIVE MODE` with a 2 s lock
        timeout, delete the tenant's idle `_private_job_queues` rows and check that none remain.
 
     The purge is the only writer of that queue table outside graphile-worker.
 
   - It checks `helpers.abortSignal` between chunks. When one tenant fails, the purge goes on with the
     others and rethrows the failures together.
+
+- `replayTenantDeletions` (backup restore, below) treats a space like any tenant: it has no user, so no admin
+  guard applies. For a personal tenant it also ends the user's `active` memberships in other spaces the way the
+  account deletion does, except an owner's, which the space's own ledger entry deletes; the purge of the personal
+  tenant waits for it.
 
 ### Backup restore
 

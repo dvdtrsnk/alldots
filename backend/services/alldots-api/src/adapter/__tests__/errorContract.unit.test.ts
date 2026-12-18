@@ -16,6 +16,7 @@ import {
   PropertyLockedError,
   RetryPendingError,
   SchemaLockedError,
+  SpaceOwnershipPendingError,
   UnsupportedAttachmentTypeError,
   UnsupportedMediaTypeError,
   ValidationError,
@@ -187,6 +188,13 @@ describe("error contract (issue #238)", () => {
   it("carries unsupported_attachment_type's blob id and mime type in details", () => {
     const details = { blobId: "66666666-6666-6666-6666-666666666666", mimeType: "image/heic" };
     expect(toErrorResponseBody(new UnsupportedAttachmentTypeError(details)).error.details).toEqual(details);
+  });
+
+  it("serves the space ids of space_ownership_pending as a list", () => {
+    const spaceIds = ["66666666-6666-6666-6666-666666666666", "77777777-7777-7777-7777-777777777777"];
+    const body = toErrorResponseBody(new SpaceOwnershipPendingError(spaceIds));
+    expect(statusForError(new SpaceOwnershipPendingError(spaceIds))).toBe(409);
+    expect(body).toEqual({ error: { code: "space_ownership_pending", details: { spaceIds } } });
   });
 
   it("projects version_conflict's details.current onto the full item envelope as details.currentItem", () => {

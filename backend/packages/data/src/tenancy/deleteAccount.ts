@@ -17,7 +17,12 @@ import {
   type AdminAccountSummary,
 } from "./accountsAdminStore.js";
 import { logger } from "./logger.js";
-import { lockActiveSpaceRow, lockAllSpaceMemberships, listOwnedSpaces, removeUserFromSpaces } from "./membershipsStore.js";
+import {
+  lockActiveSpaceRow,
+  lockAllSpaceMemberships,
+  listOwnedSpaces,
+  removeUserFromSpaces,
+} from "./membershipsStore.js";
 import { transitionTenantStatus } from "./tenantsStore.js";
 import { publishTenantDeactivated } from "./tenantStatusSignal.js";
 
@@ -51,7 +56,7 @@ export class SelfDeletionRequiresReauthenticationError extends ChokePointError {
   }
 }
 
-/** The account is the active owner of a space with another active member, or of a space that appeared during the deletion. */
+/** The account owns an `active` space that has another `active` member, or one that appeared during the deletion. */
 export class SpaceOwnershipPendingError extends ChokePointError {
   declare readonly details: { spaceIds: string[] };
 
@@ -65,8 +70,8 @@ export class SpaceOwnershipPendingError extends ChokePointError {
 
 /**
  * Starts a tenant's deletion in the caller's transaction: `deleting`, sessions and push registrations
- * revoked (a space has no users, so none), `tenant_keys` deleted (crypto-shred of tenant-sealed credentials), deactivation published. Must
- * run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`. A tenant whose users' identities
+ * revoked (a space has no users, so none), `tenant_keys` deleted (crypto-shred of tenant-sealed credentials),
+ * deactivation published. Must run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`. A tenant whose users' identities
  * hold Apple refresh tokens keeps its key until the purge has revoked them
  * (docs/architecture/tenancy-and-security.md, "Account deletion and purge"); the check runs after the
  * status change, which waited for any link holding the tenant row.
@@ -182,9 +187,9 @@ export type DeleteOwnAccountInput = { userId: string; tenantId: string } & (
 
 /**
  * With a password: re-entry with `login`'s lockout and timing-safe check; a failure records an auto-committed attempt.
- * Then one transaction refuses the last active admin, rejects a hash changed since, and begins deletion.
+ * Then the transaction refuses the last active admin, rejects a hash changed since, and begins deletion.
  *
- * Without one: one transaction locks the user and refuses the last active admin, then requires the calling session to
+ * Without one: the transaction locks the user and refuses the last active admin, then requires the calling session to
  * be recently re-authenticated (`ReauthenticationRequiredError`), and begins deletion.
  *
  * An owner of a space with another active member is refused (`SpaceOwnershipPendingError`); the spaces the user owns

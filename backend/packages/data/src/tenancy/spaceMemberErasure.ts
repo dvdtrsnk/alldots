@@ -14,7 +14,8 @@ async function affected(client: PoolClient, sql: string, params: readonly unknow
 /**
  * Frees every key a user's membership of a space holds, so that the purge of the user's own tenant can delete the
  * membership rows, and keeps the content the user wrote:
- * - rows that exist for the user alone (notifications, notification and app preferences) are deleted;
+ * - rows that exist for the user alone (notifications with their push deliveries, notification and app preferences)
+ *   are deleted;
  * - rows that name the user as the actor or owner of content (agent runs, agent guidance, space invitations) name the
  *   space's active owner instead, and a decision or resolution by the user (approvals, drift findings) names nobody.
  * `mail_oauth_states` cascades with the membership.
@@ -35,6 +36,11 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
         if (ownerUserId === null) throw new Error("A space of a purged user has no active owner");
         for (const userId of userIds) {
           const counts = {
+            pushDeliveries: await affected(
+              client,
+              "DELETE FROM push_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE user_id = $1)",
+              [userId],
+            ),
             notifications: await affected(client, "DELETE FROM notifications WHERE user_id = $1", [userId]),
             notificationPreferences: await affected(client, "DELETE FROM notification_preferences WHERE user_id = $1", [
               userId,

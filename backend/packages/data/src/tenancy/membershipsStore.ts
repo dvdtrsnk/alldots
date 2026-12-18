@@ -304,7 +304,7 @@ export async function listOwnedSpaces(client: Pool | PoolClient, userId: string)
 }
 
 /**
- * Ends every `active` membership of the user in an `active` space, `removed`, locking each space and the user's row
+ * Ends every `active` membership of the user in an `active` space, `removed`, locking each space row and the user's membership row
  * in the order of the membership changes; a space that is being deleted is left to its own purge. A membership of the
  * `owner` is not ended: the spaces it belongs to are returned, and a caller that cannot leave them owned rolls back.
  */
