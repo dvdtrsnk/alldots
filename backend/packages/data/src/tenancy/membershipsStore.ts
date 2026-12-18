@@ -97,7 +97,10 @@ export async function insertSpaceOwnerMembership(client: PoolClient, tenantId: s
   );
 }
 
-/** Erases every membership row of the tenant; the purge calls it before it deletes the users and the tenant. */
+/**
+ * Erases every membership row of the tenant; the purge calls it before it deletes the users and the tenant, after
+ * the tenant's invitations.
+ */
 export async function deleteTenantMemberships(client: PoolClient, tenantId: string): Promise<number> {
   const result = await client.query("DELETE FROM tenant_memberships WHERE tenant_id = $1", [tenantId]);
   return result.rowCount ?? 0;
@@ -115,25 +118,30 @@ export interface SpaceMembership {
  * an unknown id and a space that is not `active` are the same `NotFoundError`.
  */
 export async function lockSpaceForMembershipChange(client: PoolClient, spaceId: string): Promise<void> {
+  if (!(await lockActiveSpaceRow(client, spaceId))) throw new NotFoundError("Not found");
+}
+
+/** `lockSpaceForMembershipChange` for a caller that skips a space that is not `active` instead of refusing it. */
+export async function lockActiveSpaceRow(client: PoolClient, spaceId: string): Promise<boolean> {
   const { rowCount } = await client.query(
     "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status = 'active' FOR NO KEY UPDATE",
     [spaceId],
   );
-  if (rowCount === 0) throw new NotFoundError("Not found");
+  return rowCount !== 0;
 }
 
 async function readSpaceMemberships(
   client: Pool | PoolClient,
   spaceId: string,
-  userIds: readonly string[],
+  userIds: readonly string[] | null,
   lock: "" | " FOR UPDATE",
 ): Promise<Map<string, SpaceMembership>> {
   // `lock` is one of the two constants of the type, never caller input, so the interpolation is safe.
   const { rows } = await client.query<{ user_id: string; role: unknown; state: string }>(
     `SELECT user_id, role, state FROM tenant_memberships
-      WHERE tenant_id = $1 AND user_id = ANY($2::uuid[])
+      WHERE tenant_id = $1 AND ($2::uuid[] IS NULL OR user_id = ANY($2::uuid[]))
       ORDER BY user_id${lock}`,
-    [spaceId, [...new Set(userIds)]],
+    [spaceId, userIds === null ? null : [...new Set(userIds)]],
   );
   return new Map(
     rows.map((row) => [
@@ -156,6 +164,11 @@ export function lockSpaceMemberships(
   userIds: readonly string[],
 ): Promise<Map<string, SpaceMembership>> {
   return readSpaceMemberships(client, spaceId, userIds, " FOR UPDATE");
+}
+
+/** Every membership row of the space, in every state, locked `FOR UPDATE` in `user_id` order. */
+export function lockAllSpaceMemberships(client: PoolClient, spaceId: string): Promise<Map<string, SpaceMembership>> {
+  return readSpaceMemberships(client, spaceId, null, " FOR UPDATE");
 }
 
 function assertOwnerRole(role: MembershipRole): void {
@@ -265,4 +278,87 @@ export async function listSpaceMembers(client: Pool | PoolClient, spaceId: strin
     role: checkedRole(row.role),
     state: assertKnownValue(MEMBERSHIP_STATES, row.state, "tenant_memberships.state"),
   }));
+}
+
+/** A space the user is the `active` owner of, and whether another `active` member remains. */
+export interface OwnedSpace {
+  spaceId: string;
+  hasOtherActiveMembers: boolean;
+}
+
+/** The `active` spaces the user is the `active` owner of, by space id. A read that locks nothing. */
+export async function listOwnedSpaces(client: Pool | PoolClient, userId: string): Promise<OwnedSpace[]> {
+  const { rows } = await client.query<{ tenant_id: string; has_others: boolean }>(
+    `SELECT m.tenant_id,
+            EXISTS (
+              SELECT 1 FROM tenant_memberships o
+               WHERE o.tenant_id = m.tenant_id AND o.user_id <> m.user_id AND o.state = 'active'
+            ) AS has_others
+       FROM tenant_memberships m
+       JOIN tenants t ON t.id = m.tenant_id
+      WHERE m.user_id = $1 AND m.role = 'owner' AND m.state = 'active' AND t.kind = 'space' AND t.status = 'active'
+      ORDER BY m.tenant_id`,
+    [userId],
+  );
+  return rows.map((row) => ({ spaceId: row.tenant_id, hasOtherActiveMembers: row.has_others }));
+}
+
+/**
+ * Ends every `active` membership of the user in an `active` space, `removed`, locking each space row and the user's membership row
+ * in the order of the membership changes; a space that is being deleted is left to its own purge. A membership of the
+ * `owner` is not ended: the spaces it belongs to are returned, and a caller that cannot leave them owned rolls back.
+ */
+export async function removeUserFromSpaces(client: PoolClient, userId: string): Promise<string[]> {
+  const { rows } = await client.query<{ tenant_id: string }>(
+    "SELECT tenant_id FROM tenant_memberships WHERE user_id = $1 AND state = 'active' ORDER BY tenant_id",
+    [userId],
+  );
+  const ownedSpaceIds: string[] = [];
+  for (const { tenant_id: spaceId } of rows) {
+    if (!(await lockActiveSpaceRow(client, spaceId))) continue;
+    const membership = (await lockSpaceMemberships(client, spaceId, [userId])).get(userId);
+    if (membership?.state !== "active") continue;
+    if (membership.role === "owner") ownedSpaceIds.push(spaceId);
+    else await endMembership(client, spaceId, userId, "removed");
+  }
+  return ownedSpaceIds;
+}
+
+/** Erases the user's membership rows in every tenant; the rows that reference them must be gone. */
+export async function deleteUserMemberships(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query("DELETE FROM tenant_memberships WHERE user_id = $1", [userId]);
+  return result.rowCount ?? 0;
+}
+
+/**
+ * The memberships of the users that the purge of their tenant must wait for: `active` ones, and any in a space that is
+ * being deleted, whose rows that space's own purge erases.
+ */
+export async function countMembershipsBlockingPurge(client: PoolClient, userIds: readonly string[]): Promise<number> {
+  const { rows } = await client.query<{ n: string }>(
+    `SELECT count(*) AS n
+       FROM tenant_memberships m
+       JOIN tenants t ON t.id = m.tenant_id
+      WHERE m.user_id = ANY($1::uuid[]) AND t.kind = 'space' AND (m.state = 'active' OR t.status = 'deleting')`,
+    [[...userIds]],
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
+/** The spaces other than the ones being deleted in which the users hold a membership in any state, with the users that hold one, by space id. */
+export async function listSpacesOfUsers(
+  client: Pool | PoolClient,
+  userIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const { rows } = await client.query<{ tenant_id: string; user_id: string }>(
+    `SELECT m.tenant_id, m.user_id
+       FROM tenant_memberships m
+       JOIN tenants t ON t.id = m.tenant_id
+      WHERE m.user_id = ANY($1::uuid[]) AND t.kind = 'space' AND t.status <> 'deleting'
+      ORDER BY m.tenant_id, m.user_id`,
+    [[...userIds]],
+  );
+  const spaces = new Map<string, string[]>();
+  for (const row of rows) spaces.set(row.tenant_id, [...(spaces.get(row.tenant_id) ?? []), row.user_id]);
+  return spaces;
 }

@@ -206,6 +206,16 @@ function isHeartbeatRunningDetails(details: unknown): details is HeartbeatRunnin
   return details.activeRun === null || isActiveRunSummary(details.activeRun);
 }
 
+function isSpaceIdsDetails(details: unknown): details is { spaceIds: string[] } {
+  return (
+    typeof details === "object" &&
+    details !== null &&
+    "spaceIds" in details &&
+    Array.isArray(details.spaceIds) &&
+    details.spaceIds.every((id) => typeof id === "string")
+  );
+}
+
 /**
  * `details` is `unknown`, so a call site could pass a raw row, a foreign key or a file path. Only a
  * flat record of primitives (the shape every documented `details` payload has) is served; anything
@@ -224,7 +234,8 @@ export function publicErrorDetails(details: unknown): Record<string, string | nu
 /**
  * `version_conflict` projects its `{ current }` row onto the public item envelope, and
  * `heartbeat_running` projects its nested `activeRun` field by field (`publicErrorDetails` would
- * drop it). Every other code's `details` passes through `publicErrorDetails`.
+ * drop it), and `space_ownership_pending` serves its `spaceIds` list. Every other code's `details` passes through
+ * `publicErrorDetails`.
  */
 export function toErrorResponseBody(err: ChokePointError): ErrorResponseBody {
   if (err.code === "version_conflict" && isVersionConflictDetails(err.details)) {
@@ -246,6 +257,9 @@ export function toErrorResponseBody(err: ChokePointError): ErrorResponseBody {
             },
     };
     return { error: { code: err.code, details } };
+  }
+  if (err.code === "space_ownership_pending" && isSpaceIdsDetails(err.details)) {
+    return { error: { code: err.code, details: { spaceIds: [...err.details.spaceIds] } } };
   }
   return { error: { code: err.code, details: publicErrorDetails(err.details) } };
 }

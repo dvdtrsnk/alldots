@@ -65,8 +65,11 @@ export function createAccountRoutes(pool: Pool, options: AppOptions): RouteDefin
       }),
     },
     {
+      // `crossTenant`: the deletion of the spaces the account owns alone runs in each space's scope, which a request
+      // inside the personal tenant cannot enter. The account is the session's.
       method: "POST",
       path: "/api/account/delete",
+      crossTenant: true,
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const password = body.password;

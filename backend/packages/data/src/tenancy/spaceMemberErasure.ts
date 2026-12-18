@@ -1,0 +1,73 @@
+import type { Pool, PoolClient } from "pg";
+import { runInTenant } from "@alldots/shared";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
+import { withTransaction } from "../db/pool.js";
+import { logger } from "./logger.js";
+import { listSpacesOfUsers } from "./membershipsStore.js";
+import { reassignSpaceInvitations } from "./spaceInvitations.js";
+
+async function affected(client: PoolClient, sql: string, params: readonly unknown[]): Promise<number> {
+  const result = await client.query(sql, [...params]);
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Frees every key a user's membership of a space holds, so that the purge of the user's own tenant can delete the
+ * membership rows, and keeps the content the user wrote:
+ * - rows that exist for the user alone (notifications with their push deliveries, notification and app preferences)
+ *   are deleted;
+ * - rows that name the user as the actor or owner of content (agent runs, agent guidance, space invitations) name the
+ *   space's active owner instead, and a decision or resolution by the user (approvals, drift findings) names nobody.
+ * `mail_oauth_states` cascades with the membership.
+ *
+ * Runs from the purge, in system scope, one transaction per space in that space's scope. A space that is being deleted
+ * is left to its own purge.
+ */
+export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string[]): Promise<void> {
+  for (const [spaceId, memberUserIds] of await listSpacesOfUsers(pool, userIds)) {
+    await runInTenant(spaceId, () =>
+      withTransaction(pool, async (client) => {
+        const { rowCount } = await client.query(
+          "SELECT 1 FROM tenants WHERE id = $1 AND status <> 'deleting' FOR NO KEY UPDATE",
+          [spaceId],
+        );
+        if (rowCount === 0) return;
+        const ownerUserId = await getTenantOwnerUserId(client);
+        if (ownerUserId === null) throw new Error("A space of a purged user has no active owner");
+        for (const userId of memberUserIds) {
+          const counts = {
+            pushDeliveries: await affected(
+              client,
+              "DELETE FROM push_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE user_id = $1)",
+              [userId],
+            ),
+            notifications: await affected(client, "DELETE FROM notifications WHERE user_id = $1", [userId]),
+            notificationPreferences: await affected(client, "DELETE FROM notification_preferences WHERE user_id = $1", [
+              userId,
+            ]),
+            appPreferences: await affected(client, "DELETE FROM app_preferences WHERE user_id = $1", [userId]),
+            agentRuns: await affected(client, "UPDATE agent_runs SET actor_user_id = $2 WHERE actor_user_id = $1", [
+              userId,
+              ownerUserId,
+            ]),
+            agentGuidance: await affected(
+              client,
+              "UPDATE project_agent_guidance SET owner_user_id = $2 WHERE owner_user_id = $1",
+              [userId, ownerUserId],
+            ),
+            approvals: await affected(client, "UPDATE approval_requests SET decided_by = NULL WHERE decided_by = $1", [
+              userId,
+            ]),
+            driftFindings: await affected(
+              client,
+              "UPDATE agent_guidance_drift_findings SET resolved_by = NULL WHERE resolved_by = $1",
+              [userId],
+            ),
+            invitations: await reassignSpaceInvitations(client, spaceId, userId, ownerUserId),
+          };
+          logger.info({ spaceId, step: "spaceMember", counts }, "tenant_purge_step");
+        }
+      }),
+    );
+  }
+}

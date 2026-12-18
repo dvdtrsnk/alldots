@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-9b9c046d-aaec-4b7f-8460-dbdfd3dd31e8"
 title: "[shared-spaces-1 06/08] Delete spaces and handle account deletion of members and owners"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-ab49645e-ba49-4b6e-a363-5e819e1bb13a"
 assignees: []
 milestone: null
 createdAt: "2026-12-17T22:00:06.754Z"
-updatedAt: "2026-12-17T22:12:37.945Z"
-closedAt: null
+updatedAt: "2026-12-18T06:55:55.463Z"
+closedAt: "2026-12-18T06:55:55.463Z"
 source: null
 approval: {"specSha256":"d74300eef0958ce42dc04e2679838d284687d9665e6327717b6263aa10c2626f","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-17T22:12:37.945Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"b6b8f0ec422062b4eb15208b955d22695e1c2f61","at":"2026-12-18T06:55:55.463Z"}
 ---
 **Blocked by:** sp-0b63add0-1a5e-42d2-bcba-8fbfa93ed464
 
