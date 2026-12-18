@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import "../domainWriteHooks.js";
+import { randomUUID } from "node:crypto";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import { hashPassword } from "../auth/passwordHash.js";
+import { createUser } from "../auth/usersStore.js";
+import { createSpace } from "../tenancy/createSpace.js";
 import { CORE_TASK_NAMES, enqueueJob, runOnce } from "@alldots/queue";
 import { installQueueSchema } from "../db/queueSchema.js";
 import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
@@ -166,6 +170,23 @@ describe("mail sweeps run per tenant (issue #989)", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]!.message).toBe(MISSING_MODULES_MESSAGE);
     expect(await indexRows(zero.itemId)).toEqual([{ tenant_id: tenantZero, database_id: zero.emailsId }]);
+  });
+
+  it("skips a space, which has no mail databases, instead of failing its pass", async () => {
+    await createMailDatabasesInTenantB();
+    const zero = await createUnindexedEmail(tenantZero);
+    const b = await createUnindexedEmail(tenantB);
+    const owner = await createUser(adminPool, {
+      email: `${randomUUID()}@example.test`,
+      passwordHash: await hashPassword("s3cret-password"),
+      tenantId: tenantB,
+    });
+    await createSpace(pool, { ownerUserId: owner.id, name: "Shared" });
+
+    await runAsSystem("test", () => handleMailSearchReindexSweepTask(pool));
+
+    expect(await indexRows(zero.itemId)).toEqual([{ tenant_id: tenantZero, database_id: zero.emailsId }]);
+    expect(await indexRows(b.itemId)).toEqual([{ tenant_id: tenantB, database_id: b.emailsId }]);
   });
 
   it("resolves mail module ids per job: tenant B fails on the missing modules, tenant zero reaches the adapter", async () => {

@@ -362,6 +362,20 @@ describe("membershipsStore", () => {
     ).toBeNull();
   });
 
+  it.each(["provisioning", "suspended", "deleting"] as const)(
+    "reads an active membership in a %s space as no membership",
+    async (status) => {
+      const spaceId = await createTestTenant(adminPool, { kind: "space", status });
+      const user = await newUser();
+      await addMembership(spaceId, user.id, "editor");
+
+      expect(await getActiveMembership(adminPool, spaceId, user.id)).toBeNull();
+      expect(
+        await inSystem(() => withTransaction(adminPool, (client) => lockActiveMembership(client, spaceId, user.id))),
+      ).toBeNull();
+    },
+  );
+
   it("reads the personal owner membership", async () => {
     const user = await newUser();
     expect(await getActiveMembership(adminPool, user.tenantId, user.id)).toEqual({ role: "owner" });

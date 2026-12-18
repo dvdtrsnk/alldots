@@ -3,7 +3,7 @@
 // `propertyDeleteWithClient` for the approved-operation executor. Relation-definition writes are not
 // here.
 import type { PoolClient } from "pg";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { ForbiddenError, NotFoundError, OptionLabelExistsError, ValidationError } from "../errors.js";
 import type { DatabaseRow, PropertyRow, PropertyType } from "../types.js";
@@ -310,6 +310,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       assertNoComputedKeyCollision(computedKeyRegistry, input.key);
       if (input.type === "rollup") {
         return withTransaction(pool, async (client) => {
+          assertMemberMayWrite();
           if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, input.databaseId);
           const property = await propertiesStore.createProperty(client, input);
           await applyRollupConfig(client, property);
@@ -327,6 +328,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         });
       }
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, input.databaseId);
         const property = await propertiesStore.createProperty(client, input);
         await enqueuePropertySearchReindex(client, [property.databaseId]);
@@ -339,6 +341,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
 
     async renameProperty(id: string, name: string, actingUserId?: string): Promise<PropertyRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         const property = await propertiesStore.renameProperty(client, id, name);
         await enqueuePropertySearchReindex(client, [property.databaseId]);
         runAfterCommit(client, () =>
@@ -354,6 +357,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       actingUserId?: string,
     ): Promise<PropertyRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         const property = await updatePropertyConfigWithClient(client, id, config);
         await enqueuePropertySearchReindex(client, [property.databaseId]);
         runAfterCommit(client, () =>
@@ -365,6 +369,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
 
     async changePropertyType(id: string, newType: PropertyType, actingUserId?: string): Promise<PropertyRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         const property = await changePropertyTypeWithClient(client, id, newType);
         await enqueuePropertySearchReindex(client, [property.databaseId]);
         runAfterCommit(client, () =>
@@ -385,6 +390,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<{ property: PropertyRow; typeChanged: boolean }> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderPropertyWrite(client, reader, id);
         const result = await updatePropertyWithClient(client, id, input);
         await enqueuePropertySearchReindex(client, [result.property.databaseId]);
@@ -413,6 +419,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<{ property: PropertyRow; typeChanged: boolean; database: DatabaseRow }> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderPropertyWrite(client, reader, id);
         const result = await updatePropertyWithClient(client, id, input);
         await enqueuePropertySearchReindex(client, [result.property.databaseId]);
@@ -445,6 +452,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     ): Promise<ResolvedOption> {
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
         const written = await writeOptionRefusingHiddenLabelConflict(client, reader, propertyId, () =>
           propertiesStore.addPropertyOption(client, propertyId, input, catalogResolver),
@@ -467,6 +475,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     ): Promise<ResolvedOption> {
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderPropertyOptionWrite(client, reader, propertyId, optionKey);
         const written = await writeOptionRefusingHiddenLabelConflict(client, reader, propertyId, () =>
           propertiesStore.updatePropertyOption(client, propertyId, optionKey, patch, catalogResolver),
@@ -481,6 +490,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
      */
     async deleteProperty(id: string, actingUserId?: string, reader?: DatabaseReader): Promise<PropertyRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderPropertyWrite(client, reader, id);
         return propertyDeleteWithClient(client, id, actingUserId);
       });
@@ -496,6 +506,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<{ property: PropertyRow; database: DatabaseRow }> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderPropertyWrite(client, reader, id);
         const property = await propertyDeleteWithClient(client, id, actingUserId);
         const database = await databasesStore.getDatabase(client, property.databaseId);

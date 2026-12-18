@@ -2,7 +2,7 @@
 // transaction-scoped `databaseArchiveWithClient`/`databaseRestoreWithClient` for the approved-operation
 // executor.
 import type { PoolClient } from "pg";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import type { DatabaseRow, PropertyType } from "../types.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
@@ -93,6 +93,7 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.parentItemId !== undefined) await assertItemHostAppModuleOpen(client, input.parentItemId);
         if (reader !== undefined) {
           for (const property of properties) {
@@ -161,6 +162,7 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.parentItemId) await assertItemHostAppModuleOpen(client, input.parentItemId);
         if (reader !== undefined && input.parentItemId) {
           await assertReaderItemPathAccess(client, reader, input.parentItemId, "write");
@@ -175,12 +177,14 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     /** A `reader` needs `write` on the database and is refused 403 `app_module_disabled` on a closed one, checked first in this transaction. */
     async archiveDatabase(id: string, actingUserId?: string, reader?: DatabaseReader): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, id);
         return databaseArchiveWithClient(client, id, actingUserId);
       });
     },
     async restoreDatabase(id: string, actingUserId?: string, reader?: DatabaseReader): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, id);
         return databaseRestoreWithClient(client, id, actingUserId);
       });
@@ -198,6 +202,7 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, id);
         const database = await databasesStore.patchDatabase(client, id, patch, resolver);
         runAfterCommit(client, () =>
@@ -208,6 +213,7 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     },
     async renameDatabase(id: string, name: string, actingUserId?: string): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         const database = await databasesStore.renameDatabase(client, id, name);
         runAfterCommit(client, () =>
           notifyInvalidation({ scope: "schema", databaseId: database.id, userId: actingUserId }),
@@ -246,6 +252,7 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       actingUserId?: string,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         const database = await databasesStore.createDatabase(client, { ...input, system: false });
         runAfterCommit(client, () =>
           notifyInvalidation({ scope: "schema", databaseId: database.id, userId: actingUserId }),

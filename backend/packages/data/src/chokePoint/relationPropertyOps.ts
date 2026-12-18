@@ -1,5 +1,5 @@
 // The public `createRelationProperty` facade over relationPropertyWrites.ts, re-exported from here.
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import type { PropertyRow } from "../types.js";
 import {
@@ -27,6 +27,7 @@ export function createRelationPropertyOps(deps: Pick<ChokePointDeps, "pool" | "c
       reader?: DatabaseReader,
     ): Promise<{ property: PropertyRow; inverseProperty: PropertyRow | null }> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) {
           await assertReaderDatabaseWrite(client, reader, input.sourceDatabaseId);
           await assertReaderDatabaseWrite(client, reader, input.targetDatabaseId);

@@ -10,7 +10,7 @@ import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { getDecryptedCredential } from "../credentials/externalCredentialsStore.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantUserId } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { parseAddressListProperty } from "./addressListParsing.js";
 import {
@@ -136,6 +136,8 @@ export async function handleMailAccountSyncSweepTask(pool: Pool): Promise<void> 
 export async function handleMailSearchReindexSweepTask(pool: Pool): Promise<void> {
   await forEachActiveTenant(pool, () =>
     withTransaction(pool, async (client) => {
+      // A space has no mail databases, so its pass would only fail.
+      if ((await getTenantKind(client)) === "space") return;
       // Resolved per tenant pass: a tenant without mail databases fails only its own pass.
       const { emailsDatabaseId } = await resolveMailModuleIds(client);
       const missing = await findEmailsMissingSearchIndex(client, emailsDatabaseId);

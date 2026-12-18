@@ -8,8 +8,12 @@ import type { Pool, PoolClient } from "pg";
 import { WebSocket, type RawData } from "ws";
 import * as Y from "yjs";
 import {
+  acceptSpaceInvitation,
   createAgentRun,
+  createSpace,
   finishAgentRun,
+  inviteToSpace,
+  listSpaceInvitationOffers,
   raiseProblem,
   setProjectMcpGrantForAgentPage,
   upsertMcpToolRegistration,
@@ -1955,6 +1959,161 @@ describe("realtime isolation across two tenants", () => {
   describe("inbound frames from B1 naming A's ids", () => {
     it.each(scenariosOf(inboundCases))("%s: %s", async (_caseName, _scenarioName, run) => {
       await run();
+    });
+  });
+
+  describe("writes in a space", () => {
+    interface SpaceFixture {
+      spaceId: string;
+      databaseId: string;
+      itemId: string;
+      docId: string;
+    }
+
+    /** A's user owns the space; B's user is an editor of it when `withB`. */
+    async function newSpace(withB: boolean): Promise<SpaceFixture> {
+      const spaceId = await createSpace(pool, { ownerUserId: tenantA.userId, name: "Realtime space" });
+      if (withB) {
+        await runAsSystem("test:join-space", async () => {
+          await inviteToSpace(pool, {
+            spaceId,
+            inviterUserId: tenantA.userId,
+            email: tenantB.email,
+            role: "editor",
+            appBaseUrl: "http://localhost",
+            mailer: null,
+          });
+          const offer = (await listSpaceInvitationOffers(pool, tenantB.userId))[0];
+          if (!offer) throw new Error("The invitation was not offered to B's user");
+          await acceptSpaceInvitation(pool, offer.id, tenantB.userId);
+        });
+      }
+      return runInTenant(spaceId, async () => {
+        const database = await chokePoint.createDatabase({ name: "Space fixtures" });
+        const item = await chokePoint.createItem({ databaseId: database.id, properties: {} });
+        await docStore.putBlock(item.id, { id: "root", flavour: "page" }, "user");
+        const doc = await docStore.getDoc(item.id);
+        if (!doc) throw new Error("expected the space item to have a doc");
+        return { spaceId, databaseId: database.id, itemId: item.id, docId: doc.id };
+      });
+    }
+
+    function rest(method: string, cookie: string, path: string, body?: unknown): Promise<Response> {
+      return fetch(`${baseUrl}${path}`, {
+        method,
+        headers: {
+          Cookie: cookie,
+          Origin: baseUrl,
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    }
+
+    /** Collects the envelopes of `alldots_events` for `spaceId`, so a silent socket is not silent for want of a write. */
+    async function listenForSpace(spaceId: string): Promise<{ announced: () => boolean; stop: () => Promise<void> }> {
+      const listener = await adminPool.connect();
+      let announced = false;
+      const onNotification = (message: { payload?: string | undefined }): void => {
+        try {
+          const envelope: unknown = JSON.parse(message.payload ?? "");
+          if (isRecord(envelope) && envelope.tenantId === spaceId) announced = true;
+        } catch {
+          // Not an envelope of this suite.
+        }
+      };
+      listener.on("notification", onNotification);
+      await listener.query("LISTEN alldots_events");
+      return {
+        announced: () => announced,
+        stop: async () => {
+          listener.removeListener("notification", onNotification);
+          try {
+            await listener.query("UNLISTEN alldots_events");
+          } finally {
+            listener.release();
+          }
+        },
+      };
+    }
+
+    async function afterFrame(socket: TestSocket, fixture: TenantFixture, frame: InboundFrame): Promise<string[]> {
+      socket.sendJson(frame);
+      await openDoc(socket, fixture.docId);
+      const rest = await socket.drainUntil(isSentinel(await publishSentinel(fixture.tenantId)));
+      return rest.map((received) => received.kind);
+    }
+
+    it.each([
+      { label: "A's user owns it and B's user has no part in it", withB: false },
+      { label: "A's user owns it and B's user is an editor of it", withB: true },
+    ])("announces a write to no socket when $label", async ({ withB }) => {
+      const space = await newSpace(withB);
+      const listening = await listenForSpace(space.spaceId);
+      await withCleanup(
+        async () => {
+          // Through the space form as the member, and through the choke point and the doc store in the space's scope.
+          const created = await rest(
+            "POST",
+            a1Cookie,
+            `/api/spaces/${space.spaceId}/api/databases/${space.databaseId}/items`,
+            {
+              properties: {},
+            },
+          );
+          expect(created.status).toBe(201);
+          const item: unknown = await created.json();
+          if (!isRecord(item) || typeof item.id !== "string" || typeof item.version !== "string") {
+            throw new Error("expected the created item");
+          }
+          const patched = await rest("PATCH", a1Cookie, `/api/spaces/${space.spaceId}/api/items/${item.id}`, {
+            properties: {},
+            ifVersion: item.version,
+          });
+          expect(patched.status).toBe(200);
+          expect((await rest("DELETE", a1Cookie, `/api/spaces/${space.spaceId}/api/items/${item.id}`)).status).toBe(
+            200,
+          );
+          await runInTenant(space.spaceId, async () => {
+            await chokePoint.createItem({ databaseId: space.databaseId, properties: {} });
+            await docStore.putBlock(space.itemId, { id: randomUUID(), flavour: "page" }, "user");
+          });
+
+          // The writes were announced for the space, so what the sockets did not receive was not for want of one.
+          await waitUntil(async () => listening.announced(), "the write in the space is announced");
+          await expectSilence([a1, a2], tenantA);
+          await expectNothingReceived(b1, tenantB);
+        },
+        () => listening.stop(),
+      );
+    });
+
+    it.each([
+      { label: "A's user owns it and B's user has no part in it", withB: false },
+      { label: "A's user owns it and B's user is an editor of it", withB: true },
+    ])("opens no doc of the space for a socket and stores no update from one when $label", async ({ withB }) => {
+      const space = await newSpace(withB);
+      const before = await countDocUpdates({ ...tenantA, tenantId: space.spaceId }, space.docId);
+      const sockets: Array<[TestSocket, TenantFixture]> = withB
+        ? [
+            [a1, tenantA],
+            [b1, tenantB],
+          ]
+        : [[a1, tenantA]];
+
+      for (const [socket, own] of sockets) {
+        const foreign = await afterFrame(socket, own, { type: "doc:open", docId: space.docId });
+        const random = await afterFrame(socket, own, { type: "doc:open", docId: randomUUID() });
+        expect(foreign).toEqual(random);
+        socket.sendBinary(buildBinaryFrame(space.docId, yjsUpdateMessage(`member-${randomUUID()}`)));
+        // The frame above is decided at dispatch, so once this control update is stored it has been handled.
+        await openDoc(socket, own.docId);
+        const stored = await countDocUpdates(own, own.docId);
+        socket.sendBinary(buildBinaryFrame(own.docId, yjsUpdateMessage("control")));
+        await waitUntil(async () => (await countDocUpdates(own, own.docId)) > stored, "the control update is stored");
+        await expectSilence([socket], own, isDocFrame(space.docId));
+      }
+      expect(await countDocUpdates({ ...tenantA, tenantId: space.spaceId }, space.docId)).toBe(before);
     });
   });
 

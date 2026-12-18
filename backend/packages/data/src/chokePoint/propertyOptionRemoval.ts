@@ -1,6 +1,6 @@
 // Coordinator of `property.option.remove`, which spans two write owners: the property's options
 // (`propertiesStore`) and the item values holding the option (`itemWrites`), on one client.
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import type { PropertyType } from "../types.js";
@@ -40,6 +40,7 @@ export function createPropertyOptionRemovalOps(deps: Pick<ChokePointDeps, "pool"
       reader?: DatabaseReader,
     ): Promise<void> {
       await withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined) await assertReaderPropertyOptionWrite(client, reader, propertyId, optionKey);
         const { property } = await propertiesStore.removePropertyOption(client, propertyId, optionKey);
         const holders = await itemsStore.lockItemsHoldingOption(client, property.databaseId, property.key, optionKey);

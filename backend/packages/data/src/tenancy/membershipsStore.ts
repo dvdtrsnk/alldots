@@ -24,18 +24,22 @@ async function readActiveMembership(
   client: Pool | PoolClient,
   tenantId: string,
   userId: string,
-  lock: "" | " FOR SHARE",
+  lock: "" | " FOR SHARE OF m",
 ): Promise<{ role: MembershipRole } | null> {
-  // `lock` is one of the two constants of the type, never caller input, so the interpolation is safe.
+  // `lock` is one of the two constants of the type, never caller input, so the interpolation is safe. The tenant is
+  // read without a lock: only the membership row is held.
   const { rows } = await client.query<{ role: unknown }>(
-    `SELECT role FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'${lock}`,
+    `SELECT m.role
+       FROM tenant_memberships m
+       JOIN tenants t ON t.id = m.tenant_id
+      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.state = 'active' AND t.status = 'active'${lock}`,
     [tenantId, userId],
   );
   const row = rows[0];
   return row ? { role: checkedRole(row.role) } : null;
 }
 
-/** The user's role in the tenant, `null` unless the membership is `active`. */
+/** The user's role in the tenant, `null` unless the membership is `active` and so is the tenant. */
 export function getActiveMembership(
   client: Pool | PoolClient,
   tenantId: string,
@@ -44,13 +48,16 @@ export function getActiveMembership(
   return readActiveMembership(client, tenantId, userId, "");
 }
 
-/** `getActiveMembership` that keeps the row from changing until the caller's transaction ends. */
+/**
+ * `getActiveMembership` that keeps the membership row from changing until the caller's transaction ends. The tenant row
+ * is not held, so a transaction that already passed this read still commits when its space starts deleting.
+ */
 export function lockActiveMembership(
   client: PoolClient,
   tenantId: string,
   userId: string,
 ): Promise<{ role: MembershipRole } | null> {
-  return readActiveMembership(client, tenantId, userId, " FOR SHARE");
+  return readActiveMembership(client, tenantId, userId, " FOR SHARE OF m");
 }
 
 /**
