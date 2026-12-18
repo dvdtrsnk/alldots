@@ -4,6 +4,7 @@ import { toManifestLocale } from "../manifest/catalogResolution.js";
 export type AuthMailKind =
   | "passwordReset"
   | "invite"
+  | "spaceInvitation"
   | "externalIdentityLinked"
   | "externalIdentityUnlinked"
   | "emailChangeConfirm"

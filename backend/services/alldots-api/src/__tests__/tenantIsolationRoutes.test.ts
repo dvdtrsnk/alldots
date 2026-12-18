@@ -756,6 +756,54 @@ async function leavesAUnchanged(body: () => Promise<void>): Promise<void> {
   expect(await readAState()).toEqual(before);
 }
 
+interface SpaceOfA {
+  id: string;
+  invitationId: string;
+}
+
+let spaceOfAFixture: SpaceOfA | undefined;
+
+/** A's space with its owner membership and one pending invitation of an address nobody in this test holds. */
+async function spaceOwnedByA(): Promise<SpaceOfA> {
+  if (spaceOfAFixture) return spaceOfAFixture;
+  const id = readString(await sendOk(a.member, POST("/api/spaces", { name: "A's members space" })), "space", "id");
+  await sendOk(
+    a.member,
+    POST(`/api/spaces/${id}/invitations`, { email: `${randomUUID()}@example.test`, role: "viewer" }),
+  );
+  const listed = z
+    .object({ invitations: z.array(z.object({ id: z.string() })) })
+    .parse(JSON.parse(await sendOk(a.member, GET(`/api/spaces/${id}/invitations`))));
+  const invitationId = listed.invitations[0]?.id;
+  if (invitationId === undefined) throw new Error("A's invitation was not listed");
+  spaceOfAFixture = { id, invitationId };
+  return spaceOfAFixture;
+}
+
+/** The membership, invitation and profile rows of a space, read as the superuser. */
+async function spaceStateOf(spaceId: string): Promise<string> {
+  const members = await adminPool.query(
+    "SELECT user_id, role, state FROM tenant_memberships WHERE tenant_id = $1 ORDER BY user_id",
+    [spaceId],
+  );
+  const invitations = await adminPool.query(
+    "SELECT id, email, role, accepted_at, declined_at, revoked_at FROM space_invitations WHERE tenant_id = $1 ORDER BY id",
+    [spaceId],
+  );
+  const profile = await adminPool.query("SELECT name, locale, color, icon FROM space_profiles WHERE tenant_id = $1", [
+    spaceId,
+  ]);
+  return JSON.stringify({ members: members.rows, invitations: invitations.rows, profile: profile.rows });
+}
+
+/** B's request must also leave the membership and invitation rows of A's space as they were. */
+async function leavesSpaceOfAUnchanged(body: (space: SpaceOfA) => Promise<void>): Promise<void> {
+  const space = await spaceOwnedByA();
+  const before = await spaceStateOf(space.id);
+  await body(space);
+  expect(await spaceStateOf(space.id)).toEqual(before);
+}
+
 /**
  * So a case that sends an invitation does not depend on whether "set self person" ran before it.
  */
@@ -6734,6 +6782,85 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const answer = await expectExcludesA(b.member, GET("/api/spaces"), [spaceOfB], [spaceOfA]);
     expect(answer.text).not.toContain("A's space");
   },
+  // B names A's space, A's member and A's invitation: every answer is the 404 of an unknown id, and the space's
+  // membership, invitation and profile rows stay as they were.
+  "update space": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id], ([id]) => PATCH(`/api/spaces/${id}`, { name: "B renames it" }));
+    }),
+  "invite to space": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id], ([id]) =>
+        POST(`/api/spaces/${id}/invitations`, { email: `${randomUUID()}@example.test`, role: "editor" }),
+      );
+    }),
+  "list space invitations": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id], ([id]) => GET(`/api/spaces/${id}/invitations`));
+    }),
+  "revoke space invitation": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id, space.invitationId], ([id, invitationId]) =>
+        POST(`/api/spaces/${id}/invitations/${invitationId}/revoke`),
+      );
+    }),
+  "list space members": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id], ([id]) => GET(`/api/spaces/${id}/members`));
+    }),
+  "change space member role": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id, a.member.userId], ([id, userId]) =>
+        PATCH(`/api/spaces/${id}/members/${userId}`, { role: "viewer" }),
+      );
+    }),
+  "remove space member": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id, a.member.userId], ([id, userId]) =>
+        POST(`/api/spaces/${id}/members/${userId}/remove`),
+      );
+    }),
+  "transfer space ownership": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id, a.member.userId], ([id, userId]) =>
+        POST(`/api/spaces/${id}/ownership`, { userId }),
+      );
+    }),
+  "leave space": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.id], ([id]) => POST(`/api/spaces/${id}/leave`));
+    }),
+  // The invitation B is offered comes from a user of a third tenant; A's invitation, to an address B does not hold, is
+  // not in the list, and neither is the name of A's space.
+  "list own space invitations": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      const inviter = await signUp(await createTestTenant(adminPool), "member");
+      const inviterSpace = readString(
+        await sendOk(inviter, POST("/api/spaces", { name: "The third tenant's space" })),
+        "space",
+        "id",
+      );
+      await sendOk(inviter, POST(`/api/spaces/${inviterSpace}/invitations`, { email: b.member.email, role: "editor" }));
+      const own = await adminPool.query<{ id: string }>(
+        "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2",
+        [inviterSpace, b.member.email],
+      );
+      const answer = await expectExcludesA(
+        b.member,
+        GET("/api/space-invitations"),
+        [own.rows[0]?.id ?? ""],
+        [space.id, space.invitationId],
+      );
+      expect(answer.text).not.toContain("A's members space");
+    }),
+  "accept space invitation": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.invitationId], ([id]) => POST(`/api/space-invitations/${id}/accept`));
+    }),
+  "decline space invitation": () =>
+    leavesSpaceOfAUnchanged(async (space) => {
+      await expectForeign404(b.member, [space.invitationId], ([id]) => POST(`/api/space-invitations/${id}/decline`));
+    }),
   // What A gains leaves every figure of B's summary where it was; the same rows in B raise B's
   // figures by exactly one each (the spend by its cost), so B's unchanged answers are isolation and
   // not an empty fixture.

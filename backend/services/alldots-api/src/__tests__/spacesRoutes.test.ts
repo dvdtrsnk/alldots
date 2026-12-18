@@ -124,7 +124,7 @@ describe("space routes", () => {
   describe("POST /api/spaces", () => {
     it("creates an active space whose only member is the caller as owner, in their locale and time zone", async () => {
       const caller = await newCaller("en");
-      // The time zone has no writer yet; a raw write stands in for the owner having changed it.
+      // A raw write stands in for the owner having changed the time zone.
       await adminPool.query(
         `UPDATE items SET properties = jsonb_set(properties, '{timezone}', '"Asia/Tokyo"')
           WHERE tenant_id = $1 AND database_id = (SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'systemSettings')`,

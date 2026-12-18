@@ -1,8 +1,15 @@
 import type { Pool, PoolClient } from "pg";
+import { requireAffectedRows } from "../db/pool.js";
+import { assertKnownValue } from "../dbRowValidation.js";
+import { ForbiddenError, NotFoundError } from "../errors.js";
 
 export type MembershipRole = "owner" | "editor" | "viewer";
 
-const MEMBERSHIP_ROLES: readonly MembershipRole[] = ["owner", "editor", "viewer"];
+const MEMBERSHIP_ROLES = ["owner", "editor", "viewer"] as const;
+
+const MEMBERSHIP_STATES = ["active", "left", "removed"] as const;
+
+export type MembershipState = (typeof MEMBERSHIP_STATES)[number];
 
 function isMembershipRole(value: unknown): value is MembershipRole {
   return typeof value === "string" && (MEMBERSHIP_ROLES as readonly string[]).includes(value);
@@ -94,4 +101,168 @@ export async function insertSpaceOwnerMembership(client: PoolClient, tenantId: s
 export async function deleteTenantMemberships(client: PoolClient, tenantId: string): Promise<number> {
   const result = await client.query("DELETE FROM tenant_memberships WHERE tenant_id = $1", [tenantId]);
   return result.rowCount ?? 0;
+}
+
+export interface SpaceMembership {
+  role: MembershipRole;
+  state: MembershipState;
+}
+
+/**
+ * First lock of every membership change: the `tenants` row of an `active` space, `FOR NO KEY UPDATE`. That mode
+ * serializes the membership changes of one space and, unlike `FOR UPDATE`, does not conflict with the
+ * `FOR KEY SHARE` the foreign key to `tenants` takes on every row a request writes in the space. A personal tenant,
+ * an unknown id and a space that is not `active` are the same `NotFoundError`.
+ */
+export async function lockSpaceForMembershipChange(client: PoolClient, spaceId: string): Promise<void> {
+  const { rowCount } = await client.query(
+    "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status = 'active' FOR NO KEY UPDATE",
+    [spaceId],
+  );
+  if (rowCount === 0) throw new NotFoundError("Not found");
+}
+
+async function readSpaceMemberships(
+  client: Pool | PoolClient,
+  spaceId: string,
+  userIds: readonly string[],
+  lock: "" | " FOR UPDATE",
+): Promise<Map<string, SpaceMembership>> {
+  // `lock` is one of the two constants of the type, never caller input, so the interpolation is safe.
+  const { rows } = await client.query<{ user_id: string; role: unknown; state: string }>(
+    `SELECT user_id, role, state FROM tenant_memberships
+      WHERE tenant_id = $1 AND user_id = ANY($2::uuid[])
+      ORDER BY user_id${lock}`,
+    [spaceId, [...new Set(userIds)]],
+  );
+  return new Map(
+    rows.map((row) => [
+      row.user_id,
+      {
+        role: checkedRole(row.role),
+        state: assertKnownValue(MEMBERSHIP_STATES, row.state, "tenant_memberships.state"),
+      },
+    ]),
+  );
+}
+
+/**
+ * Second lock: the users' membership rows of the space, taken `FOR UPDATE` in `user_id` order. A user without a row
+ * is absent from the map.
+ */
+export function lockSpaceMemberships(
+  client: PoolClient,
+  spaceId: string,
+  userIds: readonly string[],
+): Promise<Map<string, SpaceMembership>> {
+  return readSpaceMemberships(client, spaceId, userIds, " FOR UPDATE");
+}
+
+function assertOwnerRole(role: MembershipRole): void {
+  if (role !== "owner") {
+    throw new ForbiddenError("Only the owner of the space may do this", undefined, "space_owner_required");
+  }
+}
+
+/** The caller of an owner action: not an active member is 404, an active member who is not the owner is 403. */
+export function requireSpaceOwner(memberships: ReadonlyMap<string, SpaceMembership>, userId: string): void {
+  const membership = memberships.get(userId);
+  if (membership?.state !== "active") throw new NotFoundError("Not found");
+  assertOwnerRole(membership.role);
+}
+
+/** `requireSpaceOwner` for a read that decides no write: no lock, and the tenant must be an `active` space. */
+export async function requireActiveSpaceOwner(
+  client: Pool | PoolClient,
+  spaceId: string,
+  userId: string,
+): Promise<void> {
+  const membership = await getActiveSpaceMembership(client, spaceId, userId);
+  if (!membership) throw new NotFoundError("Not found");
+  assertOwnerRole(membership.role);
+}
+
+/** Changes the role of a membership whose row the caller holds locked. */
+export async function setMembershipRole(
+  client: PoolClient,
+  spaceId: string,
+  userId: string,
+  role: MembershipRole,
+): Promise<void> {
+  requireAffectedRows(
+    await client.query("UPDATE tenant_memberships SET role = $3 WHERE tenant_id = $1 AND user_id = $2", [
+      spaceId,
+      userId,
+      role,
+    ]),
+    "membership role change",
+  );
+}
+
+/** Moves a membership whose row the caller holds locked to `left` or `removed`; the row stays. */
+export async function endMembership(
+  client: PoolClient,
+  spaceId: string,
+  userId: string,
+  state: "left" | "removed",
+): Promise<void> {
+  requireAffectedRows(
+    await client.query(
+      "UPDATE tenant_memberships SET state = $3, state_changed_at = now() WHERE tenant_id = $1 AND user_id = $2",
+      [spaceId, userId, state],
+    ),
+    "membership end",
+  );
+}
+
+/**
+ * Makes the user an `active` member with `role`: a new row, or the `left` or `removed` row of a former member
+ * reactivated. A row that is already `active` is left as it is.
+ */
+export async function activateMembership(
+  client: PoolClient,
+  spaceId: string,
+  userId: string,
+  role: Exclude<MembershipRole, "owner">,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, $3, 'active')
+     ON CONFLICT (tenant_id, user_id) DO UPDATE
+        SET role = EXCLUDED.role, state = 'active', state_changed_at = now()
+      WHERE tenant_memberships.state <> 'active'`,
+    [spaceId, userId, role],
+  );
+}
+
+/** Every membership of the space, in every state, with the member's account name and address. */
+export interface SpaceMemberRow {
+  userId: string;
+  displayName: string | null;
+  email: string;
+  role: MembershipRole;
+  state: MembershipState;
+}
+
+export async function listSpaceMembers(client: Pool | PoolClient, spaceId: string): Promise<SpaceMemberRow[]> {
+  const { rows } = await client.query<{
+    user_id: string;
+    display_name: string | null;
+    email: string;
+    role: unknown;
+    state: string;
+  }>(
+    `SELECT m.user_id, u.display_name, u.email, m.role, m.state
+       FROM tenant_memberships m
+       JOIN users u ON u.id = m.user_id
+      WHERE m.tenant_id = $1
+      ORDER BY m.created_at, m.user_id`,
+    [spaceId],
+  );
+  return rows.map((row) => ({
+    userId: row.user_id,
+    displayName: row.display_name,
+    email: row.email,
+    role: checkedRole(row.role),
+    state: assertKnownValue(MEMBERSHIP_STATES, row.state, "tenant_memberships.state"),
+  }));
 }

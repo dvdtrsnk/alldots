@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-0b63add0-1a5e-42d2-bcba-8fbfa93ed464"
 title: "[shared-spaces-1 05/08] Invite, accept, change and remove space members"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-ab49645e-ba49-4b6e-a363-5e819e1bb13a"
 assignees: []
 milestone: null
 createdAt: "2026-12-17T22:00:06.618Z"
-updatedAt: "2026-12-17T22:12:37.865Z"
-closedAt: null
+updatedAt: "2026-12-18T05:26:01.889Z"
+closedAt: "2026-12-18T05:26:01.889Z"
 source: null
 approval: {"specSha256":"c0ced9fd49d28c3d7c15a337928a80208c372122eef69dedd152128d86d1d063","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-17T22:12:37.865Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"f401e3d7b57dc44f054491f8bcfc590136d2305d","at":"2026-12-18T05:26:01.889Z"}
 ---
 **Blocked by:** sp-069dc49b-4a7e-4bc5-8109-30861db7842f
 

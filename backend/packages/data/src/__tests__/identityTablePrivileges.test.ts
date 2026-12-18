@@ -16,7 +16,13 @@ const TEST_ROLE_PASSWORD = randomUUID();
 const IDENTITY_TABLES = ["users", "sessions", "password_reset_tokens", "login_attempts", "tenants"];
 const SIDE_READABLE_IDENTITY_TABLES = ["tenants"];
 const SIDE_READABLE_USER_COLUMNS = "id, created_at, email, locale, tenant_id, role, display_name";
-const SIDE_UNREADABLE_IDENTITY_TABLES = ["sessions", "password_reset_tokens", "login_attempts", "tenant_memberships"];
+const SIDE_UNREADABLE_IDENTITY_TABLES = [
+  "sessions",
+  "password_reset_tokens",
+  "login_attempts",
+  "tenant_memberships",
+  "space_invitations",
+];
 const SETUP_TOKEN = "setup-token-for-identity-privileges";
 const PASSWORD = "s3cret-password";
 

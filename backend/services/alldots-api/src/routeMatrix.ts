@@ -53,6 +53,7 @@ import { INBOX_ITEMS_ROUTES } from "./routeMatrix/inboxItems.js";
 import { MCP_SERVERS_ROUTES } from "./routeMatrix/mcpServers.js";
 import { APP_MODULES_ROUTES } from "./routeMatrix/appModules.js";
 import { SPACES_ROUTES } from "./routeMatrix/spaces.js";
+import { SPACE_MEMBERS_ROUTES } from "./routeMatrix/spaceMembers.js";
 
 /**
  * Every route (HTTP, WS or client-side view) and whether it is reachable without a session.
@@ -161,4 +162,5 @@ export const ROUTE_MATRIX: RouteMatrixEntry[] = [
   ...MCP_SERVERS_ROUTES,
   ...APP_MODULES_ROUTES,
   ...SPACES_ROUTES,
+  ...SPACE_MEMBERS_ROUTES,
 ];

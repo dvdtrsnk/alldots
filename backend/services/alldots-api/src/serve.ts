@@ -13,6 +13,7 @@ import {
   readMaxFileSizeBytes,
   resolveBlobStorageDir,
   NodemailerInviteMailer,
+  NodemailerSpaceInvitationMailer,
   NodemailerPasswordResetMailer,
   noopPasswordResetMailer,
   resolveDocHistoryRetentionDays,
@@ -24,6 +25,7 @@ import {
   verifyMailCredentials,
   type AppleSignInClient,
   type InviteMailer,
+  type SpaceInvitationMailer,
   type EmailChangeMailer,
   type ExternalIdentityNoticeMailer,
   type PasswordResetMailer,
@@ -177,6 +179,10 @@ const passwordResetMailer: PasswordResetMailer & ExternalIdentityNoticeMailer & 
 const inviteMailer: InviteMailer | undefined = smtp
   ? new NodemailerInviteMailer(smtp.transporter, smtp.from)
   : undefined;
+// Absent means no space invitation mail is sent; the invitation is still recorded.
+const spaceInvitationMailer: SpaceInvitationMailer | undefined = smtp
+  ? new NodemailerSpaceInvitationMailer(smtp.transporter, smtp.from)
+  : undefined;
 
 // Required outside tests. The agent mail forward reads the same limit through
 // `readMaxFileSizeBytes`.
@@ -220,6 +226,7 @@ const dispatch = await createDispatcher(pool, {
   externalIdentityNoticeMailer: passwordResetMailer,
   emailChangeMailer: passwordResetMailer,
   inviteMailer,
+  spaceInvitationMailer,
   appBaseUrl,
   setupToken,
   moduleRegistry,

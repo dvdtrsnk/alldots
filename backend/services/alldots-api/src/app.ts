@@ -16,6 +16,7 @@ import type {
   BlobStorageWriter,
   ExternalIdentityProviderRegistry,
   InviteMailer,
+  SpaceInvitationMailer,
   PasswordResetMailer,
   ExternalIdentityNoticeMailer,
   EmailChangeMailer,
@@ -77,6 +78,7 @@ import { createMailOauthCallbackRequestListener, MAIL_OAUTH_CALLBACK_PATH } from
 import { sendJson } from "./adapter/http.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
 import { createSpaceRoutes } from "./spacesHandler.js";
+import { createSpaceMembersRoutes } from "./spaceMembersHandler.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
 import { isAllowedOrigin, isAppleSignInFormPost } from "./originCheck.js";
 import { logger } from "./logger.js";
@@ -98,6 +100,8 @@ export interface AppOptions {
   emailChangeMailer?: EmailChangeMailer;
   /** Absent when SMTP is not configured: invitations are still issued, but no mail is sent. */
   inviteMailer?: InviteMailer;
+  /** Absent when SMTP is not configured: space invitations are recorded, but no mail is sent. */
+  spaceInvitationMailer?: SpaceInvitationMailer;
   appBaseUrl: string;
   setupToken: string;
   /** Every active module's manifest, loaded once at startup. */
@@ -135,6 +139,7 @@ export function createResourceRouteDefinitions(
   return [
     ...createAccountRoutes(pool, options),
     ...createSpaceRoutes(pool, throttle),
+    ...createSpaceMembersRoutes(pool, options, throttle),
     ...createSempThreadRoutes(pool, heartbeatRuleKinds),
     ...createAdminRoutes(pool, options),
     ...createDatabaseRoutes(genericApplicationService, options.moduleRegistry, pool),
