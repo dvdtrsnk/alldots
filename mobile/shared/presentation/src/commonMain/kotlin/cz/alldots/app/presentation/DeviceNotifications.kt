@@ -62,6 +62,9 @@ sealed interface NotificationTarget {
     data class Task(val taskId: String) : NotificationTarget
 
     data object Invitations : NotificationTarget
+
+    /** The spaces the person belongs to and the invitations to them. */
+    data object Spaces : NotificationTarget
 }
 
 /**
@@ -134,7 +137,8 @@ class DeviceNotifications internal constructor(
 
     /**
      * Where a notification with [payload] (its custom keys with their string values) leads: an invitation opens
-     * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task.
+     * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task, and
+     * a notification whose link (`link_href`) is the page of the space invitations or of the spaces opens the spaces.
      * `null` for a notification that leads nowhere in particular.
      */
     fun target(payload: Map<String, String>): NotificationTarget? {
@@ -145,6 +149,7 @@ class DeviceNotifications internal constructor(
             named(INVITATION_ID) != null -> NotificationTarget.Invitations
             eventId != null -> NotificationTarget.Event(eventId)
             taskId != null -> NotificationTarget.Task(taskId)
+            linkedPage(named(LINK_HREF)) in SPACES_PAGES -> NotificationTarget.Spaces
             else -> null
         }
     }
@@ -167,11 +172,19 @@ class DeviceNotifications internal constructor(
         const val INVITATION_ID = "invitation_id"
         const val EVENT_ID = "event_id"
         const val TASK_ID = "task_id"
+        const val LINK_HREF = "link_href"
         const val KIND = "kind"
         const val REMINDERS_RESYNC = "remindersResync"
         const val SLEEP_RESYNC = "sleepResync"
+
+        /** The `page` of the links of the notifications about membership of a space. */
+        val SPACES_PAGES = setOf("space-invitations", "spaces")
     }
 }
+
+/** The value of the `page` parameter in the query of [href], or `null` when it has none. */
+private fun linkedPage(href: String?): String? =
+    href?.substringAfter('?', "")?.split('&')?.firstOrNull { it.startsWith("page=") }?.removePrefix("page=")
 
 private fun UpcomingReminder.toDeviceReminder() = DeviceReminder(
     identifier = key,

@@ -1,0 +1,36 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.core.SpaceRefusal
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceOutcome
+import cz.alldots.app.domain.map
+
+/** The error codes the space routes refuse with, as the server names them. */
+private val SPACE_REFUSALS = mapOf(
+    "not_found" to SpaceRefusal.NOT_FOUND,
+    "space_owner_required" to SpaceRefusal.OWNER_REQUIRED,
+    "space_owner_cannot_leave" to SpaceRefusal.OWNER_CANNOT_LEAVE,
+    "space_member_is_owner" to SpaceRefusal.MEMBER_IS_OWNER,
+    "rate_limited" to SpaceRefusal.RATE_LIMITED,
+    "validation_failed" to SpaceRefusal.VALIDATION_FAILED,
+)
+
+private const val NOT_FOUND_STATUS = 404
+
+/**
+ * The answer of a request about a space: a success decoded as [T] by [decodeSuccess] is [SpaceOutcome.Done], an error
+ * answer with a known code is [SpaceOutcome.Refused] (so is any `404`, which the server answers `not_found`), and any
+ * other failure stays its [cz.alldots.app.core.FailureKind].
+ */
+internal fun <T> ApiResponse.spaceOutcome(
+    decodeSuccess: ApiResponse.() -> RepositoryResult<T>,
+): RepositoryResult<SpaceOutcome<T>> {
+    val failure = this as? ApiResponse.Failure
+    val refusal = failure?.errorCode()?.let(SPACE_REFUSALS::get)
+        ?: SpaceRefusal.NOT_FOUND.takeIf { failure?.status == NOT_FOUND_STATUS }
+    return if (refusal == null) {
+        decodeSuccess().map { SpaceOutcome.Done(it) }
+    } else {
+        RepositoryResult.Content(SpaceOutcome.Refused(refusal))
+    }
+}

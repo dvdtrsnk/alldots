@@ -40,6 +40,9 @@ internal object OfflineRoutes {
         "/api/approval-requests/[^/]+",
         "/api/semp-status/summary",
         "/api/ai-usage/summary",
+        "/api/spaces",
+        "/api/spaces/[^/]+/members",
+        "/api/space-invitations",
     ).map(::route)
 
     private val keptPosts: List<Regex> = listOf(

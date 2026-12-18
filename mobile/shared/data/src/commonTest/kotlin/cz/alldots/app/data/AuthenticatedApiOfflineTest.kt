@@ -78,6 +78,9 @@ class AuthenticatedApiOfflineTest {
             HttpMethod.Get to "/api/inbox/cards",
             HttpMethod.Get to "/api/inbox/cards/count",
             HttpMethod.Get to "/api/inbox-types",
+            HttpMethod.Get to "/api/spaces",
+            HttpMethod.Get to "/api/spaces/s1/members",
+            HttpMethod.Get to "/api/space-invitations",
             HttpMethod.Post to "/api/databases/d1/query",
             HttpMethod.Post to "/api/databases/d1/facets",
         )

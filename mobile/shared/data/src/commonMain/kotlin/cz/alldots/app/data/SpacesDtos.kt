@@ -1,0 +1,60 @@
+package cz.alldots.app.data
+
+import kotlinx.serialization.Serializable
+
+/** `GET /api/spaces`. */
+@Serializable
+internal data class SpacesDto(val spaces: List<SpaceDto>)
+
+/** `POST` and `PATCH` of a space answer `{ space }`. */
+@Serializable
+internal data class SpaceAnswerDto(val space: SpaceDto)
+
+@Serializable
+internal data class SpaceDto(
+    val id: String,
+    val role: String,
+    val timezone: String,
+    val name: String,
+    val locale: String,
+)
+
+/** `GET /api/spaces/:spaceId/members`. */
+@Serializable
+internal data class SpaceMembersDto(val members: List<SpaceMemberDto>)
+
+@Serializable
+internal data class SpaceMemberDto(
+    val userId: String,
+    val displayName: String? = null,
+    val email: String,
+    val role: String,
+    val state: String,
+)
+
+/** `GET /api/spaces/:spaceId/invitations`. */
+@Serializable
+internal data class SpaceInvitationsDto(val invitations: List<SpaceInvitationDto>)
+
+@Serializable
+internal data class SpaceInvitationDto(
+    val id: String,
+    val email: String,
+    val role: String,
+    val createdAt: String,
+    val expiresAt: String,
+)
+
+/** `GET /api/space-invitations`. */
+@Serializable
+internal data class SpaceInvitationOffersDto(val invitations: List<SpaceInvitationOfferDto>)
+
+@Serializable
+internal data class SpaceInvitationOfferDto(
+    val id: String,
+    val spaceName: String,
+    val inviterName: String,
+    val role: String,
+    val createdAt: String,
+    val expiresAt: String,
+)
