@@ -153,6 +153,7 @@ type PropertyDbRow = {
   owner: string;
   owner_process: string | null;
   migration_status: string;
+  personal: boolean;
 };
 
 function mapPropertyRow(row: PropertyDbRow): PropertyRow {
@@ -167,10 +168,12 @@ function mapPropertyRow(row: PropertyDbRow): PropertyRow {
     owner: assertKnownValue(PROPERTY_OWNERS, row.owner, "property owner"),
     ownerProcess: row.owner_process,
     migrationStatus: assertKnownValue(MIGRATION_STATUSES, row.migration_status, "migration status"),
+    personal: row.personal,
   };
 }
 
-const PROPERTY_COLUMNS = "id, database_id, key, name, type, config, locked, owner, owner_process, migration_status";
+const PROPERTY_COLUMNS =
+  "id, database_id, key, name, type, config, locked, owner, owner_process, migration_status, personal";
 
 export async function getProperty(client: PoolClient, propertyId: string): Promise<PropertyRow | null> {
   const { rows } = await client.query<PropertyDbRow>(`SELECT ${PROPERTY_COLUMNS} FROM properties WHERE id = $1`, [
@@ -287,6 +290,8 @@ export interface CreatePropertyInput {
   locked?: boolean;
   owner?: PropertyOwner;
   ownerProcess?: string;
+  /** Only the seed sets it; no request creates a personal property. */
+  personal?: boolean;
 }
 
 export async function createProperty(client: PoolClient, input: CreatePropertyInput): Promise<PropertyRow> {
@@ -301,8 +306,8 @@ export async function createProperty(client: PoolClient, input: CreatePropertyIn
 
   try {
     const { rows } = await client.query<PropertyDbRow>(
-      `INSERT INTO properties (database_id, key, name, type, config, locked, owner, owner_process)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
+      `INSERT INTO properties (database_id, key, name, type, config, locked, owner, owner_process, personal)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)
        RETURNING ${PROPERTY_COLUMNS}`,
       [
         input.databaseId,
@@ -313,6 +318,7 @@ export async function createProperty(client: PoolClient, input: CreatePropertyIn
         input.locked ?? false,
         input.owner ?? "user",
         input.ownerProcess ?? null,
+        input.personal ?? false,
       ],
     );
     return mapPropertyRow(requireSingleRow(rows, "properties row"));

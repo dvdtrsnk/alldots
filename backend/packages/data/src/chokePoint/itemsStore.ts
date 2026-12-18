@@ -599,7 +599,7 @@ export interface ListItemsOptions {
    */
   keyset?: {
     buildAfterSql: (params: unknown[]) => string | undefined;
-    encodeCursor: (last: ItemRow, exact: ExactItemTimestamps) => string;
+    encodeCursor: (last: ItemRow, exact: ExactItemTimestamps) => string | Promise<string>;
   };
 }
 
@@ -642,7 +642,7 @@ export async function listItems(
   if (hasMore && last) {
     if (options.keyset) {
       const exact = exactTimestampsRow.parse(page[page.length - 1]);
-      nextCursor = options.keyset.encodeCursor(last, {
+      nextCursor = await options.keyset.encodeCursor(last, {
         createdAt: exact.created_at_exact,
         updatedAt: exact.updated_at_exact,
       });

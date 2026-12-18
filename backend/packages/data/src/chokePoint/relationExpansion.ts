@@ -12,6 +12,7 @@ import { ValidationError } from "../errors.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listPropertiesByDatabases } from "./propertiesStore.js";
 import { projectItemForRead } from "./hooks.js";
+import { projectPersonalValues } from "../personalValues/personalReads.js";
 import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
 import {
@@ -196,21 +197,24 @@ export async function expandItemRelations(
      WHERE i.id=ANY($1::uuid[]) AND i.database_id=ANY($2::uuid[]) AND i.deleted_at IS NULL`,
     [[...new Set(edgeRows.map((e) => e.target_id))], targetDbIds],
   );
-  const targets = targetRows.rows.map((row) =>
-    projectItemForRead(
-      {
-        id: row.id,
-        databaseId: row.database_id,
-        properties: jsonObject.parse(row.properties),
-        computed: jsonObject.parse(row.computed),
-        createdAt: row.created_at.toISOString(),
-        updatedAt: row.updated_at.toISOString(),
-        deletedAt: null,
-        version: row.version,
-        createdBy: row.created_by,
-        lastEditedBy: row.last_edited_by,
-      },
-      dbs.get(row.database_id)?.owner_module_id ?? null,
+  const targets = await projectPersonalValues(
+    client,
+    targetRows.rows.map((row) =>
+      projectItemForRead(
+        {
+          id: row.id,
+          databaseId: row.database_id,
+          properties: jsonObject.parse(row.properties),
+          computed: jsonObject.parse(row.computed),
+          createdAt: row.created_at.toISOString(),
+          updatedAt: row.updated_at.toISOString(),
+          deletedAt: null,
+          version: row.version,
+          createdBy: row.created_by,
+          lastEditedBy: row.last_edited_by,
+        },
+        dbs.get(row.database_id)?.owner_module_id ?? null,
+      ),
     ),
   );
   const byId = new Map(targets.map((item) => [item.id, item]));

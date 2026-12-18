@@ -34,6 +34,15 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     space: "write",
   },
   {
+    name: "set personal values",
+    method: "PUT",
+    path: `/api/items/${EXAMPLE_ID}/personal`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
+  {
     name: "delete item",
     method: "DELETE",
     path: `/api/items/${EXAMPLE_ID}`,

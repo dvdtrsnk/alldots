@@ -6325,6 +6325,12 @@ const ROUTE_CASES: Record<string, RouteCase> = {
         PATCH(`/api/items/${id}`, { properties: { [a.propertyKey]: "written by B" }, ifVersion: a.itemVersion }),
       );
     }),
+  "set personal values": () =>
+    leavesAUnchanged(async () => {
+      await expectForeignLikeRandom(b.member, [a.itemId], ([id]) =>
+        PUT(`/api/items/${id}/personal`, { values: { [a.propertyKey]: "written by B" } }),
+      );
+    }),
   "delete item": () =>
     leavesAUnchanged(async () => {
       await expectForeignLikeRandom(b.member, [a.itemId], ([id]) => DELETE(`/api/items/${id}`));
@@ -7244,6 +7250,9 @@ function ownerProbes(): OwnerProbe[] {
     probe("reorder curated view item", [a.curatedViewId, a.itemId], { status: 200 }, ([view, item]) =>
       PATCH(`/api/views/${view}/items/${item}`, { position: 0 }),
     ),
+    probe("set personal values", [a.itemId], { status: 400 }, ([id]) =>
+      PUT(`/api/items/${id}/personal`, { values: { [a.propertyKey]: "written by A" } }),
+    ),
     probe("patch item", [a.itemId], { status: 200 }, ([id]) =>
       PATCH(`/api/items/${id}`, { properties: {}, ifVersion: a.itemVersion }),
     ),
@@ -7662,6 +7671,8 @@ interface StableSpaceRows {
 /** What a request in the space form names. The fresh part is created again for every request that consumes it. */
 interface SpaceRowIds extends StableSpaceRows {
   itemId: string;
+  /** An item of the Projects database, whose `pinned` is personal. */
+  projectItemId: string;
   targetItemId: string;
   trashedItemId: string;
   /** A view of `databaseId` that nothing else names, for the case that deletes it. */
@@ -7765,6 +7776,9 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     }
     const item = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
     const targetItem = await chokePoint.createItem({ databaseId: stable.targetDatabaseId, properties: {} });
+    const projects = (await chokePoint.listDatabases()).find((candidate) => candidate.ownerModuleId === "projects");
+    if (!projects) throw new Error("The tenant has no Projects database");
+    const project = await chokePoint.createItem({ databaseId: projects.id, properties: { name: "Space project" } });
     const trashed = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
     await chokePoint.softDeleteItem(stable.databaseId, trashed.id);
     const relation = (await chokePoint.listProperties(stable.databaseId)).find(
@@ -7809,6 +7823,7 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     return {
       ...stable,
       itemId: item.id,
+      projectItemId: project.id,
       targetItemId: targetItem.id,
       trashedItemId: trashed.id,
       disposableViewId: disposableView.id,
@@ -7836,6 +7851,7 @@ async function spaceFootprint(tenantId: string): Promise<string> {
     "docs",
     "doc_updates",
     "blobs",
+    "member_property_values",
   ];
   const rows: unknown[] = [];
   for (const table of tables) {
@@ -7879,6 +7895,11 @@ const SPACE_CASES: Record<string, SpaceCase> = {
         properties: { [SPACE_PROPERTY_KEY]: "written" },
         ifVersion: ids.itemVersion,
       }),
+  },
+  "set personal values": {
+    success: 200,
+    slots: ["projectItemId"],
+    build: (ids) => PUT(`/api/items/${ids.projectItemId}/personal`, { values: { pinned: true } }),
   },
   "delete item": { success: 200, slots: ["itemId"], build: (ids) => DELETE(`/api/items/${ids.itemId}`) },
   "restore item": {

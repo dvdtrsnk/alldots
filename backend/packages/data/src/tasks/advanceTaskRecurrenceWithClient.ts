@@ -19,6 +19,7 @@ import {
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 
 const TASKS_RELATION_CONTEXT: SystemRelationWriteContext = { ownerProcess: TASKS_MODULE_ID };
 
@@ -130,7 +131,7 @@ export async function advanceTaskRecurrenceWithClient(
     client,
     {
       databaseId: input.databaseId,
-      properties: {
+      properties: await withoutSpacePersonalValues(client, input.databaseId, {
         ...templateProperties(series.template),
         ...completedOccurrenceProperties(current.properties),
         status: "notDone",
@@ -138,7 +139,7 @@ export async function advanceTaskRecurrenceWithClient(
         seriesId,
         occurrenceDate: nextDate,
         recurrence: current.properties.recurrence ?? null,
-      },
+      }),
     },
     { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID },
   );

@@ -19,6 +19,7 @@ import * as databasesStore from "./databasesStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as itemsStore from "./itemsStore.js";
 import { lockActiveMemberUserIds } from "../tenancy/membershipsStore.js";
+import { assertNoPersonalValueWrite, spacePersonalKeys } from "../personalValues/personalWriteGuard.js";
 import * as relationsStore from "./relationsStore.js";
 import { findDependenciesBySources } from "../rollup/dependencies.js";
 import { enqueueRollupRecompute } from "../rollup/recompute.js";
@@ -468,6 +469,8 @@ export async function createItemReportingReplay(
   }
   const properties = await propertiesStore.listPropertiesByDatabase(client, input.databaseId);
   assertWritableProperties(properties, Object.keys(input.properties ?? {}), options);
+  const personalKeys = await spacePersonalKeys(client, properties);
+  assertNoPersonalValueWrite(personalKeys, Object.keys(input.properties ?? {}));
   assertCallerMayWriteDatabase(database, properties, writer, options);
   assertColorValues(properties, input.properties ?? {});
   assertMarkdownValues(properties, input.properties ?? {});
@@ -496,8 +499,14 @@ export async function createItemReportingReplay(
       itemProperties = { ...itemProperties };
       let today: string | undefined;
       for (const property of properties) {
-        // Only a key absent after the caller and transforms takes its default.
-        if (Object.hasOwn(itemProperties, property.key) || !Object.hasOwn(property.config, "default")) continue;
+        // Only a key absent after the caller and transforms takes its default; a personal one is read as its default.
+        if (
+          Object.hasOwn(itemProperties, property.key) ||
+          !Object.hasOwn(property.config, "default") ||
+          personalKeys.has(property.key)
+        ) {
+          continue;
+        }
         const value = property.config.default;
         defaultedKeys.add(property.key);
         if (property.type === "date" && value === "today") {
@@ -511,6 +520,7 @@ export async function createItemReportingReplay(
           itemProperties[property.key] = value;
         }
       }
+      assertNoPersonalValueWrite(personalKeys, Object.keys(itemProperties));
       assertColorValues(properties, itemProperties);
       assertMarkdownValues(properties, itemProperties);
       await assertMemberValuesActive(client, properties, itemProperties);
@@ -641,6 +651,8 @@ export async function updateItemWithClient(
       ? { ...options, allowedSystemKeys: [...(options.allowedSystemKeys ?? []), command.key] }
       : options;
   assertWritableProperties(properties, patchKeys, writeOptions);
+  const personalKeys = await spacePersonalKeys(client, properties);
+  assertNoPersonalValueWrite(personalKeys, patchKeys);
   assertCallerMayWriteDatabase(database, properties, writer, writeOptions);
   assertColorValues(properties, input.propertiesPatch);
   assertMarkdownValues(properties, input.propertiesPatch);
@@ -708,6 +720,7 @@ export async function updateItemWithClient(
   // Every key written, transform-added included, counts for value links, rollup dependencies and the
   // timezone check; `patchKeys` (the caller's) stays the basis of `previous`.
   const writtenKeys = Object.keys(propertiesPatch);
+  assertNoPersonalValueWrite(personalKeys, writtenKeys);
   if (valueLinksHandoff) {
     const userKeys = new Set(
       properties.filter((property) => property.owner === "user").map((property) => property.key),

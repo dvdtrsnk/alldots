@@ -73,6 +73,12 @@ status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names 
 - A reference from a tenant table to a user is `(tenant_id, <user column>) REFERENCES
 tenant_memberships (tenant_id, user_id)`, next to the single-column key to `users (id)`. It accepts a member
   of the row's tenant in any state and refuses everyone else.
+- `member_property_values(tenant_id, user_id, item_id, property_id, value, updated_at)` holds one member's value of a
+  personal property of a space item. It is a tenant table with both row-level policies; `alldots_data` writes it and
+  `alldots_side` only reads. Its keys are `(tenant_id, user_id)` to `tenant_memberships`, `(tenant_id, item_id)` to
+  `items` and `(tenant_id, property_id)` to `properties`, the last two deleting the row with the item or property.
+  Every read and write of it is keyed by the member in the request's scope; the table's row-level security isolates
+  tenants only. The purge of a user deletes their rows before it deletes their membership.
 - `space_profiles` is a tenant table keyed by `tenant_id` that holds a space's name, locale, color and icon.
   A trigger refuses a row whose tenant is not of kind `space`.
 - `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a

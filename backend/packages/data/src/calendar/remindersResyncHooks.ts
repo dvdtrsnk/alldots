@@ -2,7 +2,13 @@
 // leaves no job. Registered after the validating hooks, so a refused write throws before it enqueues.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
-import type { ItemCreateHook, ItemDeleteHook, ItemRestoreHook, ItemUpdateHook } from "../chokePoint/hooks.js";
+import type {
+  ItemCreateHook,
+  ItemDeleteHook,
+  ItemRestoreHook,
+  ItemUpdateHook,
+  PersonalValueWriteHook,
+} from "../chokePoint/hooks.js";
 import { requireSingleRow } from "../db/pool.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -67,17 +73,32 @@ export const remindersResyncCreateHook: ItemCreateHook = async ({ client, databa
   }
 };
 
-/** The tenant `timezone` counts because it decides the instant of every reminder. */
-export const remindersResyncUpdateHook: ItemUpdateHook = async ({ client, database, propertiesPatch, previous }) => {
-  const moduleId = database.ownerModuleId;
+function writeChangesReminders(
+  moduleId: string | null,
+  propertiesPatch: Record<string, unknown>,
+  previous: Readonly<Record<string, unknown>> | undefined,
+): boolean {
   const changes = (key: string): boolean => changesKey(propertiesPatch, previous, key);
-  if (
+  return (
     (REMINDER_ITEM_MODULE_IDS.includes(moduleId) && FIRE_TIME_KEYS.some(changes)) ||
     (moduleId === CALENDARS_MODULE_ID && changes(CALENDAR_NOTIFY_KEY)) ||
     (moduleId === SYSTEM_SETTINGS_MODULE_ID && changes("timezone"))
-  ) {
-    await enqueueResyncForWrite(client);
-  }
+  );
+}
+
+/** The tenant `timezone` counts because it decides the instant of every reminder. */
+export const remindersResyncUpdateHook: ItemUpdateHook = async ({ client, database, propertiesPatch, previous }) => {
+  if (writeChangesReminders(database.ownerModuleId, propertiesPatch, previous)) await enqueueResyncForWrite(client);
+};
+
+/** A member's own alert, travel time, notification or calendar switch moves the reminders of the space. */
+export const remindersResyncPersonalWriteHook: PersonalValueWriteHook = async ({
+  client,
+  database,
+  values,
+  previous,
+}) => {
+  if (writeChangesReminders(database.ownerModuleId, { ...values }, previous)) await enqueueResyncForWrite(client);
 };
 
 /** A calendar's trash also trashes its Events; their enqueues collapse onto the tenant's one pending job. */

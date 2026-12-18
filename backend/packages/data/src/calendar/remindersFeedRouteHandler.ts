@@ -1,5 +1,6 @@
 // The upcoming reminders feed for the phone's local scheduler. The server keeps no reminder state; every entry is
 // computed on read.
+import { projectPersonalValues } from "../personalValues/personalReads.js";
 import { DateTime } from "luxon";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -113,7 +114,7 @@ function readWindow({ fromMillis, toMillis }: FeedInterval, clock: CalendarClock
 }
 
 async function readCalendarNotify(client: PoolClient, calendarIds: string[]): Promise<Map<string, boolean>> {
-  const calendars = await getItemsByIds(client, calendarIds);
+  const calendars = await projectPersonalValues(client, await getItemsByIds(client, calendarIds));
   // An absent `notify` is no switch set; only a calendar that says `false` mutes its Events.
   return new Map(calendars.map((calendar) => [calendar.id, calendar.properties.notify !== false]));
 }

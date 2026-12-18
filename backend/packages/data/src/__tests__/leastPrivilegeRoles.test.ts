@@ -208,13 +208,14 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
     // raise its own caps, and no row is deleted (it goes with its tenant).
     // transcript_action_item_states: alldots_side reads it, alldots_data runs DML.
     // agent_runs and approval_requests: the AI gateway reads agent_runs to attribute a call, alldots_data runs
-    // the DML. space_profiles: alldots_data runs the DML.
+    // the DML. space_profiles and member_property_values: alldots_data runs the DML.
     const READ_ONLY_FOR_SIDE_TABLES = new Set([
       "tenant_ai_budgets",
       "transcript_action_item_states",
       "agent_runs",
       "approval_requests",
       "space_profiles",
+      "member_property_values",
     ]);
     // Bearer credentials, session secrets, delivery endpoints and admin-plane rows: alldots_side holds no
     // privilege, alldots_data holds DML. admin_audit_log is append-only and tenant_deletions is the purge

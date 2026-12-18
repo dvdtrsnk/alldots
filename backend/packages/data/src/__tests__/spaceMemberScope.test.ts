@@ -307,8 +307,11 @@ describe("a viewer scope", () => {
 
   const NAMES = Object.keys(WRITES).sort() as Array<keyof typeof WRITES>;
 
+  // Writes a viewer may make: they change only the member's own rows (personalValues.test.ts covers them).
+  const MEMBER_OWN_WRITES = ["setPersonalValues"];
+
   it("lists every entry of the choke point as a write or a read, so a new entry has to be classified", () => {
-    expect([...NAMES, ...READS].sort()).toEqual(Object.keys(chokePoint).sort());
+    expect([...NAMES, ...READS, ...MEMBER_OWN_WRITES].sort()).toEqual(Object.keys(chokePoint).sort());
   });
 
   // The scope's role is what the edge read; the row's role is what the transaction's re-read finds. The user holds a

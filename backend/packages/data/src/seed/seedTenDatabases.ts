@@ -64,6 +64,15 @@ function createBuiltInProps(
   );
 }
 
+/** A member's private note on a shared object, in a space only. */
+const PRIVATE_NOTE_PROP: PropSpec & { name: string | null } = {
+  key: "privateNote",
+  name: null,
+  type: "longText",
+  owner: "user",
+  personal: true,
+};
+
 /** `key` is both `databases.key` and `owner_module_id`; the `name` of a system database is null (labels come from the catalog). */
 async function createDb(client: PoolClient, key: CoreDatabaseModuleId): Promise<DatabaseRow> {
   return databasesStore.createDatabase(client, {
@@ -112,8 +121,8 @@ export async function seedTenDatabasesInTransaction(
   const projects = await createDb(client, PROJECTS_MODULE_ID);
   await createBuiltInProps(client, projects.id, [
     { key: "name", name: "Name", type: "title", owner: "user" },
-    { key: "pinned", name: "Pinned", type: "checkbox", owner: "user" },
-    { key: "pinnedOrder", name: null, type: "number", owner: "user" },
+    { key: "pinned", name: "Pinned", type: "checkbox", owner: "user", personal: true },
+    { key: "pinnedOrder", name: null, type: "number", owner: "user", personal: true },
     {
       key: "status",
       name: "Status",
@@ -147,6 +156,8 @@ export async function seedTenDatabasesInTransaction(
     // Only set for system-module projects, which can be deactivated but never deleted.
     { key: "systemActive", name: "System active", type: "checkbox", owner: "user", locked: true },
   ]);
+  // Only a space has other members whose view of a shared object differs.
+  if (!personal) await createBuiltInProps(client, projects.id, [PRIVATE_NOTE_PROP]);
 
   const tasks = await createDb(client, TASKS_MODULE_ID);
   await createBuiltInProps(client, tasks.id, [
@@ -165,7 +176,7 @@ export async function seedTenDatabasesInTransaction(
     { key: "time", name: "Time", type: "time", owner: "system", ownerProcess: TASKS_MODULE_ID, locked: true },
     { key: "flagged", name: null, type: "checkbox", owner: "user" },
     // The place of the task among the tasks of its day, lower first; written by a client's drag.
-    { key: "manualOrder", name: null, type: "number", owner: "user" },
+    { key: "manualOrder", name: null, type: "number", owner: "user", personal: true },
     { key: "description", name: null, type: "longText", owner: "user" },
     { key: "since", name: null, type: "date", owner: "system", ownerProcess: TASKS_MODULE_ID },
     { key: "sinceTime", name: null, type: "json", owner: "system", ownerProcess: TASKS_MODULE_ID },
@@ -190,14 +201,15 @@ export async function seedTenDatabasesInTransaction(
     { key: "seriesId", name: null, type: "text", owner: "system", ownerProcess: TASKS_MODULE_ID },
     { key: "occurrenceDate", name: null, type: "date", owner: "system", ownerProcess: TASKS_MODULE_ID },
     { key: "recurrence", name: null, type: "json", owner: "system", ownerProcess: TASKS_MODULE_ID },
-    { key: "notifications", name: "Notifications", type: "checkbox", owner: "user" },
+    { key: "notifications", name: "Notifications", type: "checkbox", owner: "user", personal: true },
     // With `notifications` on, the phone rings the reminder as a system alarm (`timelineRead.ts` `reminderInputs`).
-    { key: "alarm", name: "Alarm", type: "checkbox", owner: "user" },
+    { key: "alarm", name: "Alarm", type: "checkbox", owner: "user", personal: true },
   ]);
   // Only a space has members to assign to.
   if (!personal) {
     await createBuiltInProps(client, tasks.id, [
       { key: "assignees", name: "Assignees", type: "member", owner: "user" },
+      PRIVATE_NOTE_PROP,
     ]);
   }
 
@@ -279,8 +291,8 @@ export async function seedTenDatabasesInTransaction(
     { key: "place", name: "Place", type: "text", owner: "user" },
     { key: "url", name: "URL", type: "url", owner: "user" },
     { key: "description", name: "Description", type: "longText", owner: "user" },
-    { key: "alertMinutes", name: "Alert minutes", type: "number", owner: "user" },
-    { key: "travelMinutes", name: "Travel minutes", type: "number", owner: "user" },
+    { key: "alertMinutes", name: "Alert minutes", type: "number", owner: "user", personal: true },
+    { key: "travelMinutes", name: "Travel minutes", type: "number", owner: "user", personal: true },
     // Computed by `calendar/eventIcalIdentityTransform.ts`.
     { key: "icalUid", name: "iCalendar UID", type: "text", owner: "system", locked: true },
     { key: "icalSequence", name: "iCalendar sequence", type: "number", owner: "system", locked: true },
@@ -328,6 +340,23 @@ export async function seedTenDatabasesInTransaction(
       ownerProcess: CALENDAR_MODULE_ID,
     },
   ]);
+  if (!personal) {
+    await createBuiltInProps(client, events.id, [
+      PRIVATE_NOTE_PROP,
+      {
+        key: "response",
+        name: null,
+        type: "select",
+        owner: "user",
+        personal: true,
+        config: selectConfig(["accepted", "tentative", "declined"], {
+          accepted: "#34C759",
+          tentative: "#FF9500",
+          declined: "#FF3B30",
+        }),
+      },
+    ]);
+  }
 
   const healthRecords = personal ? await createDb(client, HEALTH_RECORDS_MODULE_ID) : null;
   if (healthRecords) {

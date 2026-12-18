@@ -38,6 +38,7 @@ interface Shared {
   relationDefinitionId: string;
   blobId: string;
   userId: string;
+  personalPropertyId: string;
 }
 
 interface ItemKey {
@@ -271,6 +272,16 @@ const KEYS: ItemKey[] = [
       c.query(
         "INSERT INTO mail_message_flag_sync_state (message_item_id, property_key, desired_state) VALUES ($1, 'read', true)",
         [id],
+      ),
+  },
+  {
+    table: "member_property_values",
+    column: "item_id",
+    behaviour: "cascade",
+    insert: (c, id, s) =>
+      c.query(
+        "INSERT INTO member_property_values (user_id, item_id, property_id, value) VALUES ($1, $2, $3, 'true'::jsonb)",
+        [s.userId, id, s.personalPropertyId],
       ),
   },
   {
@@ -528,6 +539,13 @@ async function seedShared(tenantId: string): Promise<Shared> {
       name: "Related",
       type: "relation",
     });
+    const personalProperty = await createProperty(client, {
+      databaseId: database.id,
+      key: "personalProbe",
+      name: "Personal probe",
+      type: "checkbox",
+      personal: true,
+    });
     const definition = await createRelationDefinition(client, { propertyIdA: relationProperty.id });
     const registry = createViewTypeRegistry();
     const view = await createView(client, { databaseId: database.id, type: "table", name: "Table" }, registry);
@@ -544,6 +562,7 @@ async function seedShared(tenantId: string): Promise<Shared> {
       relationDefinitionId: definition.id,
       blobId: blob.id,
       userId: user.id,
+      personalPropertyId: personalProperty.id,
     };
   });
 }

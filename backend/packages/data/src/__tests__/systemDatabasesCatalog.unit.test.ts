@@ -65,6 +65,7 @@ describe("systemDatabases reference i18n catalog (issue #236)", () => {
       ownerProcess: null,
       locked: false,
       migrationStatus: "stable",
+      personal: false,
     };
   }
 

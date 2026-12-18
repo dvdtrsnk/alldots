@@ -503,7 +503,8 @@ function emptyNumberCondition(propertyKey: string, matchZero: boolean): FilterNo
  * Computes the requested facets in the caller's transaction, one statement per facet, each counted under the
  * caller's filter minus its own conditions. Selects list held options (every option for `GROUP_SELECT_KEYS`), text
  * the top 20 values, checkbox `true`/`false` (false includes no value), date the matching relative presets, number
- * its stored presets, and a relation or path the top 20 reached items. Unresolvable keys are refused on `facets`.
+ * its stored presets, and a relation or path the top 20 reached items. A personal property of a space is left out of
+ * the answer. Unresolvable keys are refused on `facets`.
  */
 export async function computeDatabaseFacets(
   client: PoolClient,
@@ -547,6 +548,8 @@ export async function computeDatabaseFacets(
 
   const facets: DatabaseFacet[] = [];
   for (const facet of requested) {
+    // A personal property of a space has one value per member, so no count over the items describes it.
+    if (facet.kind === "property" && filterProperties.get(facet.key)?.personalSource !== undefined) continue;
     const scope: FacetScope = {
       databaseId: database.id,
       filterProperties,

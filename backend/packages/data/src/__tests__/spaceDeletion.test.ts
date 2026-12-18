@@ -563,7 +563,8 @@ describe("deleting spaces and the accounts of their members", () => {
         WHERE con.contype = 'f' AND con.confrelid = 'public.tenant_memberships'::regclass
         ORDER BY 1`,
     );
-    // Deleted with the member: notifications, notification_preferences, app_preferences, mail_oauth_states (cascade).
+    // Deleted with the member: notifications, notification_preferences, app_preferences, member_property_values,
+    // mail_oauth_states (cascade).
     // Named after the space's owner: agent_runs.actor_user_id, project_agent_guidance.owner_user_id,
     // space_invitations.invited_by. Cleared: approval_requests.decided_by, agent_guidance_drift_findings.resolved_by.
     // Cleared: docs.last_edited_by_user, items.created_by, items.last_edited_by.
@@ -577,6 +578,7 @@ describe("deleting spaces and the accounts of their members", () => {
       "items.created_by",
       "items.last_edited_by",
       "mail_oauth_states.user_id",
+      "member_property_values.user_id",
       "notification_preferences.user_id",
       "notifications.user_id",
       "project_agent_guidance.owner_user_id",

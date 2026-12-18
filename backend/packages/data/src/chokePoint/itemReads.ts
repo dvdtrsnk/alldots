@@ -117,8 +117,8 @@ export interface ItemCountEntry extends itemsStore.GroupedItemCount {
 }
 
 /**
- * A relation property groups by reached target items, a select by stored option. Unknown keys, other
- * types and relations without a resolvable definition or target are refused on `groupBy`.
+ * A relation property groups by reached target items, a select by stored option. Unknown keys, a personal property
+ * of a space, other types and relations without a resolvable definition or target are refused on `groupBy`.
  */
 function resolveItemCountGrouping(
   properties: PropertyRow[],
@@ -127,6 +127,9 @@ function resolveItemCountGrouping(
 ): itemsStore.ItemCountGrouping {
   const property = properties.find((candidate) => candidate.key === groupBy);
   if (!property) throw new ValidationError("'groupBy' names no property of the database", { field: "groupBy" });
+  if (filterProperties.get(groupBy)?.personalSource !== undefined) {
+    throw new ValidationError("A personal property of a space cannot group a count", { field: "groupBy" });
+  }
   const optionKeys = selectOptionKeys(property);
   if (optionKeys) return { kind: "select", propertyKey: property.key, optionKeys };
   if (property.type !== "relation") {

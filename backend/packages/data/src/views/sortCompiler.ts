@@ -3,8 +3,12 @@ import type { PropertyRow } from "../types.js";
 import { parseRollupConfig } from "../rollup/config.js";
 import type { SortSpec, SystemSortField } from "./sortSpec.js";
 import { guardedDateTime, guardedNumeric } from "./storedValueGuards.js";
+import { jsonSqlAsText, personalJsonSql, type PersonalValueSource } from "../personalValues/personalValueSql.js";
 
-export type SortProperties = Map<string, Pick<PropertyRow, "type" | "config">>;
+/** `personalSource` is set for a personal property of a space, whose value is the reading member's row. */
+export type SortProperty = Pick<PropertyRow, "type" | "config"> & { personalSource?: PersonalValueSource };
+
+export type SortProperties = Map<string, SortProperty>;
 
 /** A rollup is typed by its aggregation: `earliest`/`latest` produce a timestamp, every other a number. */
 export function sortKeyCast(property: Pick<PropertyRow, "type" | "config">): "::numeric" | "::timestamptz" | "" {
@@ -57,8 +61,7 @@ function systemSortExpression(field: SystemSortField): string {
 }
 
 type ResolvedSortKey =
-  | { kind: "system"; field: SystemSortField }
-  | { kind: "property"; key: string; property: Pick<PropertyRow, "type" | "config"> };
+  { kind: "system"; field: SystemSortField } | { kind: "property"; key: string; property: SortProperty };
 
 function resolveSortKey(sort: SortSpec, properties: SortProperties): ResolvedSortKey {
   if (sort.system !== undefined) return { kind: "system", field: sort.system };
@@ -84,10 +87,17 @@ function sortKeyExpression(key: ResolvedSortKey, params: unknown[], collation: S
   const optionKeys = selectOptionKeys(property);
   if (optionKeys) params.push(optionKeys);
   const keysIndex = params.length;
-  params.push(key.key);
-  if (optionKeys) return optionPosition(keysIndex, `properties ->> $${params.length}`);
+  const text = propertyTextSql(key.key, property, params);
+  if (optionKeys) return optionPosition(keysIndex, text);
+  return `${castSortKey(text, sortKeyCast(property))}${collateClause(property, collation)}`;
+}
+
+/** The property's value as text: the member's row for a personal property of a space, `items` otherwise. */
+function propertyTextSql(key: string, property: SortProperty, params: unknown[]): string {
+  if (property.personalSource !== undefined) return jsonSqlAsText(personalJsonSql(property.personalSource, params));
+  params.push(key);
   const column = property.type === "rollup" ? "computed" : "properties";
-  return `${castSortKey(`${column} ->> $${params.length}`, sortKeyCast(property))}${collateClause(property, collation)}`;
+  return `${column} ->> $${params.length}`;
 }
 
 /** A select sorts by its stored value's position in `config.options`, not by text. `undefined` for other types. */
