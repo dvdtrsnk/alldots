@@ -19,23 +19,58 @@ struct TaskEditorCard: View {
     let finish: () -> Void
     let openDetails: () -> Void
 
+    // MARK: - State
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
+    /// False for a moment after a new card appears: its surface and everything but the circle and the title fade in.
+    @State private var revealed: Bool
+
+    // MARK: - Init
+    init(
+        draft: Binding<TaskDraft>,
+        isNew: Bool,
+        projects: [TaskFilterOption],
+        canOpenDetails: Bool,
+        focus: FocusState<TasksScreen.EditorField?>.Binding,
+        submit: @escaping () -> Void,
+        finish: @escaping () -> Void,
+        openDetails: @escaping () -> Void
+    ) {
+        _draft = draft
+        self.isNew = isNew
+        self.projects = projects
+        self.canOpenDetails = canOpenDetails
+        self.focus = focus
+        self.submit = submit
+        self.finish = finish
+        self.openDetails = openDetails
+        _revealed = State(initialValue: !isNew)
+    }
+
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             HStack(alignment: .top, spacing: Theme.Spacing.small + 4) {
                 ring
                 titleField
-                detailsButton
+                detailsButton.opacity(revealed ? 1 : 0)
             }
-            notesField.padding(.leading, Self.inset)
-            properties
+            notesField.padding(.leading, Self.inset).opacity(revealed ? 1 : 0)
+            properties.opacity(revealed ? 1 : 0)
         }
-        .padding(Theme.Spacing.small + 4)
-        .background(
-            Theme.Colors.card,
-            in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-        )
-        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        .padding(Self.padding)
+        .background {
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .fill(Theme.Colors.card)
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+                .opacity(revealed ? 1 : 0)
+        }
+        .padding(.horizontal, isNew ? -Self.padding : 0)
+        .padding(.top, isNew ? -Self.newRingLift : 0)
+        .onAppear {
+            guard isNew, !revealed else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { revealed = true }
+        }
         .onKeyPress(.escape) {
             finish()
             return .handled
@@ -45,6 +80,18 @@ struct TaskEditorCard: View {
     }
 
     private static let inset: CGFloat = 28 + Theme.Spacing.small + 4
+    private static let padding: CGFloat = Theme.Spacing.small + 4
+    private static let ringTopPadding: CGFloat = 1
+
+    /// The size of the circle, the same as that of the dashed circle of the row that opens a new card.
+    static let ringSize: CGFloat = 26
+
+    /// The height of the row with the dashed circle, which holds the circle in its middle.
+    static let addRowHeight: CGFloat = 40
+
+    /// How far the new card reaches above its row so that its circle stands exactly where the dashed circle of the
+    /// row stood, with the card's surface growing out around it.
+    private static let newRingLift: CGFloat = padding + ringTopPadding - (addRowHeight - ringSize) / 2
 }
 
 // MARK: - Subviews
@@ -56,8 +103,8 @@ private extension TaskEditorCard {
                 Theme.Colors.secondaryText,
                 style: StrokeStyle(lineWidth: 1.5, dash: isNew ? [2, 3] : [])
             )
-            .frame(width: 26, height: 26)
-            .padding(.top, 1)
+            .frame(width: Self.ringSize, height: Self.ringSize)
+            .padding(.top, Self.ringTopPadding)
             .accessibilityHidden(true)
     }
 

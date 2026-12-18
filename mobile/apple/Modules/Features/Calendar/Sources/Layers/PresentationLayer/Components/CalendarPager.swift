@@ -46,6 +46,10 @@ struct CalendarPager<Page: View>: View {
     @State private var isPlaced = false
     /// The slide to a `current` set from outside, while it runs.
     @State private var slide: Slide?
+    /// Counts the slides through a stand-in that ended. The page that stood in for the slide's target outlives it when
+    /// the pages are laid out around another anchor, and was seen to keep the state of an earlier pass: no highlight,
+    /// no frames. Every page is therefore made again with the next count.
+    @State private var generation = 0
     /// The wait that follows the lift of a finger that caught a move; a later lift replaces it.
     @State private var releaseTask: Task<Void, Never>?
 
@@ -167,7 +171,7 @@ private extension CalendarPager {
         } else {
             let shown = shownKey(at: key)
             page(shown)
-                .id(shown)
+                .id(PageIdentity(key: shown, generation: generation))
         }
     }
 
@@ -324,6 +328,7 @@ private extension CalendarPager {
         // The target takes the stand-in's place, the pages laid out around it so, and the scroll stays where it is: a
         // jump of the scroll as the target's page moves would leave the scroll reporting the place it jumped from.
         if let standIn = ended.standIn, let index = keys.firstIndex(of: standIn) {
+            generation += 1
             anchor = neighbour(ended.target, Self.pagesAround - index)
         }
     }
@@ -381,4 +386,11 @@ private struct Slide {
     let target: String
     let standIn: String?
     let count: Int
+}
+
+/// What a page is known by: its key, and the slide it was made after.
+private struct PageIdentity: Hashable {
+
+    let key: String
+    let generation: Int
 }
