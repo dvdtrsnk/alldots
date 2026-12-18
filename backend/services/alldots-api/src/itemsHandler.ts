@@ -284,6 +284,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/:id/links/:propertyKey/unlink",
+      space: "write",
       handler: async (ctx) => {
         const input = {
           itemId: requireUuidParam(ctx.params, "id"),
@@ -298,6 +299,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/:id/links/:propertyKey/relink",
+      space: "write",
       handler: async (ctx) => {
         const input = {
           itemId: requireUuidParam(ctx.params, "id"),
@@ -446,6 +448,7 @@ export function createItemRoutes(
     {
       method: "PUT",
       path: "/api/items/:id/page",
+      space: "write",
       handler: async (ctx) => ({
         status: 200,
         body: await dispatchGenericOperation(service, "page.ensure", restActor(ctx.identity.user.id), {
@@ -456,6 +459,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id/page",
+      space: "read",
       handler: async (ctx) => {
         const params = requestUrl(ctx.req.url).searchParams;
         const rawLimit = params.get("limit");
@@ -475,6 +479,7 @@ export function createItemRoutes(
       // (MCP, agent tools), because a period without an entry has no item id to name.
       method: "POST",
       path: "/api/items/:id/page/subpages",
+      space: "write",
       handler: async (ctx) => {
         const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
         const unexpected = Object.keys(body).find(
@@ -496,6 +501,7 @@ export function createItemRoutes(
       // `Idempotency-Key` answers the first copy.
       method: "POST",
       path: "/api/items/:id/page/duplicate",
+      space: "write",
       handler: async (ctx) => ({
         status: 201,
         body: await dispatchGenericOperation(service, "page.duplicate", restActor(ctx.identity.user.id), {
@@ -508,6 +514,7 @@ export function createItemRoutes(
       // The path item is the subpage to rename; the body carries only `title`.
       method: "PATCH",
       path: "/api/items/:id/page/title",
+      space: "write",
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const unexpected = Object.keys(body).find((key) => key !== "title");
@@ -524,6 +531,7 @@ export function createItemRoutes(
       // `blockId`, `type` and `confirmedPageCount`.
       method: "POST",
       path: "/api/items/:id/page/convert",
+      space: "write",
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const unexpected = Object.keys(body).find(
@@ -547,6 +555,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/:id/page/restore",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);

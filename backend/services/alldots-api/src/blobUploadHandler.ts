@@ -8,8 +8,7 @@ import {
   ingestUploadedBlob,
 } from "@alldots/data";
 import type { BlobStorageWriter } from "@alldots/data";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope } from "./adapter/requestScope.js";
 import { requireHeader } from "./adapter/requestValidation.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
@@ -40,11 +39,11 @@ function requireMediaType(contentType: string): string {
  * request leaves nothing in storage.
  */
 export function createBlobUploadRequestListener(pool: Pool, options: BlobUploadRequestListenerOptions) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     try {
-      const identity = await authenticateRequest(pool, req);
+      const { run } = await openRequestScope(pool, req, spaceId, "write");
 
-      await runInTenant(identity.tenantId, async () => {
+      await run(async () => {
         const contentLengthHeader = req.headers["content-length"];
         if (typeof contentLengthHeader === "string") {
           const contentLength = Number(contentLengthHeader);
@@ -88,8 +87,8 @@ export function createBlobUploadRequestListener(pool: Pool, options: BlobUploadR
     }
   }
 
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

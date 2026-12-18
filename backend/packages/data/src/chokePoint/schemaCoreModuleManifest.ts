@@ -302,6 +302,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/trash/items",
       handlerExport: "createTrashItemsRouteHandler",
+      space: "read",
       // The "Recently deleted" screen's trashed cascade roots across the tenant with their purge day; the
       // generic query reads one database at a time and knows neither cascade roots nor retention.
       justification: "single-consumer-read",
@@ -311,6 +312,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/trash/databases",
       handlerExport: "createTrashDatabasesRouteHandler",
+      space: "read",
       // The "Recently deleted" Databases tab: archived user databases with live item counts, which no
       // generic read lists.
       justification: "single-consumer-read",
@@ -320,6 +322,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/trash/restore",
       handlerExport: "createTrashRestoreRouteHandler",
+      space: "write",
       // Each selected id restores in its own savepoint of one transaction, so a refused id rolls back
       // (announcements dropped) while the rest still restore.
       justification: "transactional-semantics",

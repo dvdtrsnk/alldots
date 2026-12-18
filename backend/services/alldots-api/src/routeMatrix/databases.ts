@@ -15,7 +15,15 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
     space: "read",
   },
-  { name: "create database", method: "POST", path: "/api/databases", surface: "api", public: false, tenancy: "tenant" },
+  {
+    name: "create database",
+    method: "POST",
+    path: "/api/databases",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "write",
+  },
   {
     name: "database detail",
     method: "GET",
@@ -32,6 +40,7 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "archive database",
@@ -40,6 +49,7 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "restore database",
@@ -48,5 +58,6 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
 ];

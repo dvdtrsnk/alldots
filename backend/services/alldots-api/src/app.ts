@@ -83,6 +83,15 @@ import { createMailContentProviders } from "./mailSyncAdapters.js";
 import { isAllowedOrigin, isAppleSignInFormPost } from "./originCheck.js";
 import { logger } from "./logger.js";
 
+/** A listener that streams its own body or answers non-JSON; with `spaceId` it serves that space's form. */
+type ContentListener = (req: IncomingMessage, res: ServerResponse, spaceId?: string) => void;
+
+interface ContentListenerRoute {
+  method: string;
+  matches: (pathname: string) => boolean;
+  listener: ContentListener;
+}
+
 /** Methods a browser sends without a same-origin check: they cannot change state. */
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -157,8 +166,8 @@ export function createResourceRouteDefinitions(
  *
  * Module custom routes are tried first, then the generic resource routes through `mountRoutes`;
  * `mcpAgentPageListener` answers 404 for anything left unmatched. A request in the form
- * `/api/spaces/<id>/api/<rest>` is `/api/<rest>` in that space: only a custom or resource route that declares `space`
- * serves it, and anything else answers 404.
+ * `/api/spaces/<id>/api/<rest>` is `/api/<rest>` in that space: only a custom or resource route that declares `space`,
+ * and the content listeners (page Markdown, files, blobs, schema), serve it; anything else answers 404.
  */
 export async function createDispatcher(
   pool: Pool,
@@ -335,13 +344,35 @@ export async function createDispatcher(
     withTraceContext({}, () => dispatchTraced(req, res));
   }
 
-  // Only the custom and resource routes that declare `space` serve a space; every other path, bespoke listeners
-  // included, is a 404 in its space form.
+  // Each listener chooses `read` or `write` for its own space form, so the table carries no access of its own.
+  const contentListenerRoutes: readonly ContentListenerRoute[] = [
+    { method: "GET", matches: isPageMarkdownPath, listener: pageMarkdownListener },
+    { method: "PUT", matches: isPageMarkdownPath, listener: pageReplaceListener },
+    { method: "POST", matches: isPageInsertPath, listener: pageInsertListener },
+    { method: "GET", matches: (pathname) => pathname === "/api/schema", listener: schemaListener },
+    { method: "POST", matches: (pathname) => pathname === "/api/files", listener: filesListener },
+    { method: "POST", matches: (pathname) => pathname === "/api/blobs", listener: blobUploadListener },
+    { method: "GET", matches: (pathname) => pathname.startsWith("/api/blobs/"), listener: blobsListener },
+  ];
+
+  function dispatchContentListener(req: IncomingMessage, res: ServerResponse, spaceId?: string): boolean {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    const route = contentListenerRoutes.find(
+      (candidate) => candidate.method === req.method && candidate.matches(pathname),
+    );
+    if (!route) return false;
+    route.listener(req, res, spaceId);
+    return true;
+  }
+
+  // Only the custom and resource routes that declare `space` and the content listeners serve a space; every other
+  // path, bespoke listeners included, is a 404 in its space form.
   function dispatchInSpace(req: IncomingMessage, res: ServerResponse, spaceId: string | null, target: string): void {
     if (spaceId !== null) {
       req.url = target;
       if (dispatchCustomRoute(req, res, spaceId)) return;
       if (dispatchResourceRoute(req, res, spaceId)) return;
+      if (dispatchContentListener(req, res, spaceId)) return;
     }
     sendJson(res, 404, { error: { code: "not_found" } });
   }
@@ -360,18 +391,7 @@ export async function createDispatcher(
       speechListener(req, res);
       return;
     }
-    if (req.method === "GET" && isPageMarkdownPath(pathname)) {
-      pageMarkdownListener(req, res);
-      return;
-    }
-    if (req.method === "PUT" && isPageMarkdownPath(pathname)) {
-      pageReplaceListener(req, res);
-      return;
-    }
-    if (req.method === "POST" && isPageInsertPath(pathname)) {
-      pageInsertListener(req, res);
-      return;
-    }
+    if (dispatchContentListener(req, res)) return;
     if (pathname === "/healthz") {
       void healthzListener(req, res);
       return;
@@ -380,8 +400,9 @@ export async function createDispatcher(
       serverInfoListener(req, res);
       return;
     }
+    // A method other than `GET` is the listener's 405.
     if (pathname === "/api/schema") {
-      void schemaListener(req, res);
+      schemaListener(req, res);
       return;
     }
     if (pathname === "/mcp") {
@@ -414,18 +435,6 @@ export async function createDispatcher(
     }
     if (pathname === "/api/recordings" && req.method === "POST") {
       recordingsListener(req, res);
-      return;
-    }
-    if (pathname === "/api/files" && req.method === "POST") {
-      void filesListener(req, res);
-      return;
-    }
-    if (pathname === "/api/blobs" && req.method === "POST") {
-      void blobUploadListener(req, res);
-      return;
-    }
-    if (pathname.startsWith("/api/blobs/") && req.method === "GET") {
-      void blobsListener(req, res);
       return;
     }
     if (pathname === EMAIL_CHANGE_REQUEST_PATH || pathname === EMAIL_CHANGE_CONFIRM_PATH) {

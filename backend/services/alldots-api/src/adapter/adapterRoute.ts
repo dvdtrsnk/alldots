@@ -13,6 +13,7 @@ import {
   type ItemRow,
 } from "@alldots/data";
 import { authenticateRequest } from "../authHandler.js";
+import { authenticateSpaceSession } from "./requestScope.js";
 import { databaseErrorResponse, toErrorResponseBody, statusForError } from "./errorContract.js";
 import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
 import { logger } from "../logger.js";
@@ -35,8 +36,12 @@ export { PayloadTooLargeError };
 const DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024;
 
 /** Session cookie or `Authorization: Bearer`, before the handler runs. */
-async function requireAuthenticatedIdentity(pool: Pool, req: IncomingMessage): Promise<AuthenticatedIdentity> {
-  return authenticateRequest(pool, req);
+async function requireAuthenticatedIdentity(
+  pool: Pool,
+  req: IncomingMessage,
+  spaceId: string | undefined,
+): Promise<AuthenticatedIdentity> {
+  return spaceId === undefined ? authenticateRequest(pool, req) : authenticateSpaceSession(pool, req);
 }
 
 /**
@@ -119,7 +124,7 @@ export function createAdapterRequestListener(
 ): (req: IncomingMessage, res: ServerResponse, spaceId?: string) => Promise<void> {
   async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId?: string): Promise<void> {
     try {
-      const sessionIdentity = await requireAuthenticatedIdentity(pool, req);
+      const sessionIdentity = await requireAuthenticatedIdentity(pool, req, spaceId);
       if (options.admin && sessionIdentity.role !== "admin") {
         throw new ForbiddenError("Admin role required", undefined, "admin_required");
       }

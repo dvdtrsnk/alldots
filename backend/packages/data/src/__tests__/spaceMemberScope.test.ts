@@ -6,7 +6,10 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import type { PoolClient } from "pg";
+import * as blobsStore from "../blobs/blobsStore.js";
 import { withTransaction } from "../db/pool.js";
+import { getOrCreateDoc } from "../docs/docsStore.js";
 import { NotFoundError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
@@ -361,5 +364,91 @@ describe("a viewer scope", () => {
         chokePoint.createItem({ databaseId: ids.tasksDatabaseId, properties: { name: "Viewer task" } }),
       ),
     ).rejects.toMatchObject({ code: "space_read_only" });
+  });
+});
+
+describe("the writes beside the choke point that a viewer's scope refuses", () => {
+  interface Rows {
+    blobId: string;
+    itemId: string;
+  }
+
+  /** Every blob row write of `blobsStore`, with arguments that reach its first statement. */
+  const BLOB_WRITES = {
+    createBlob: (client, _rows) =>
+      blobsStore.createBlob(client, { mimeType: "image/png", byteSize: 1, storageKey: `x/blobs/${randomUUID()}` }),
+    deleteBlobIfUnreferenced: (client, rows) => blobsStore.deleteBlobIfUnreferenced(client, rows.blobId),
+    deleteDerivedBlob: (client, rows) => blobsStore.deleteDerivedBlob(client, rows.blobId),
+    findOrCreateBlob: (client, _rows) =>
+      blobsStore.findOrCreateBlob(client, {
+        mimeType: "image/png",
+        byteSize: 1,
+        storageKey: `x/blobs/${randomUUID()}`,
+        contentHash: randomUUID(),
+      }),
+    recordDetectedBlobMimeType: (client, rows) =>
+      blobsStore.recordDetectedBlobMimeType(client, rows.blobId, "image/png"),
+  } satisfies Record<string, (client: PoolClient, rows: Rows) => Promise<unknown>>;
+
+  const BLOB_READS = [
+    "CLOSED_PROPOSAL_STATUSES",
+    "effectiveBlobMimeTypeSql",
+    "getBlob",
+    "getBlobByContentHash",
+    "getDetectedBlobMimeType",
+    "listStandaloneBlobIdsCreatedBefore",
+    "lockBlobById",
+    "lockBlobsForReference",
+    "tenantBlobStorageKey",
+  ] as const;
+
+  const NAMES = Object.keys(BLOB_WRITES).sort() as Array<keyof typeof BLOB_WRITES>;
+
+  async function rowsOf(space: Space): Promise<Rows> {
+    return runInTenant(space.id, async () => {
+      const first = await chokePoint.createItem({ databaseId: space.tasksDatabaseId, properties: { name: "One" } });
+      const blob = await withTransaction(pool, (client) =>
+        blobsStore.createBlob(client, { mimeType: "image/png", byteSize: 1, storageKey: `${space.id}/blobs/probe` }),
+      );
+      return { blobId: blob.id, itemId: first.id };
+    });
+  }
+
+  it("lists every export of the blob store as a write or a read, so a new entry has to be classified", async () => {
+    expect([...NAMES, ...BLOB_READS].sort()).toEqual(Object.keys(blobsStore).sort());
+  });
+
+  it.each(NAMES)("%s is refused a viewer with 403 space_read_only and writes nothing", async (name) => {
+    const space = await newSpace();
+    const rows = await rowsOf(space);
+    const write: (client: PoolClient, rows: Rows) => Promise<unknown> = BLOB_WRITES[name];
+    const blobCount = async (): Promise<string> =>
+      (
+        await adminPool.query<{ count: string }>("SELECT count(*)::text AS count FROM blobs WHERE tenant_id = $1", [
+          space.id,
+        ])
+      ).rows[0]!.count;
+    const before = await blobCount();
+
+    await expect(
+      inScope(space, space.viewer, () => withTransaction(pool, (client) => write(client, rows))),
+    ).rejects.toMatchObject({ status: 403, code: "space_read_only" });
+    expect(await blobCount()).toBe(before);
+
+    await expect(
+      inScope(space, space.editor, () => withTransaction(pool, (client) => write(client, rows))),
+    ).resolves.not.toThrow();
+  });
+
+  it("refuses a viewer the creation of a page document and serves it the existing one", async () => {
+    const space = await newSpace();
+    const rows = await rowsOf(space);
+    const create = (member: Member, itemId: string) =>
+      inScope(space, member, () => withTransaction(pool, (client) => getOrCreateDoc(client, itemId, "page")));
+
+    await expect(create(space.viewer, rows.itemId)).rejects.toMatchObject({ status: 403, code: "space_read_only" });
+    const created = await create(space.editor, rows.itemId);
+    expect(created.itemId).toBe(rows.itemId);
+    await expect(create(space.viewer, rows.itemId)).resolves.toMatchObject({ id: created.id });
   });
 });
