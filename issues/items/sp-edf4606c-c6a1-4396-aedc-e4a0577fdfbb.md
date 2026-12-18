@@ -5,15 +5,15 @@ title: "[shared-spaces-2 02/07] Notify users about space invitations and members
 kind: "implementation"
 state: "open"
 stateReason: null
-labels: ["spec:proposed"]
+labels: ["spec:approved"]
 parent: "sp-416ed98c-6052-4797-abf9-a53ffd41450a"
 assignees: []
 milestone: null
 createdAt: "2026-12-18T10:11:46.639Z"
-updatedAt: "2026-12-18T10:11:46.639Z"
+updatedAt: "2026-12-18T10:28:03.210Z"
 closedAt: null
 source: null
-approval: null
+approval: {"specSha256":"af36510c5d082058336a9e51775b7f58f7b25bc628e49924e82a0e1a3672df19","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-18T10:28:03.210Z"}
 resolution: null
 ---
 **Blocked by:** none
