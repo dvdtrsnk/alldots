@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-33f5ceb4-ed1c-4de6-b223-1ba6cb1c5ca9"
 title: "[shared-spaces-2 07/07] Check the epic's exit criteria and plan the next epic"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-416ed98c-6052-4797-abf9-a53ffd41450a"
 assignees: []
 milestone: null
 createdAt: "2026-12-18T10:11:57.896Z"
-updatedAt: "2026-12-18T10:28:03.969Z"
-closedAt: null
+updatedAt: "2026-12-18T22:04:25.625Z"
+closedAt: "2026-12-18T22:04:25.625Z"
 source: null
 approval: {"specSha256":"fa52e9b246510322b17f007534967acec8bffd9664fd431d45bea1af51f000ee","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-18T10:28:03.969Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"eb63af47b5677e8b8991098d1b4e9b769cc88d50","at":"2026-12-18T22:04:25.625Z"}
 ---
 **Blocked by:** sp-4a577834-4e66-4eb2-99eb-264d289cf18f, sp-edf4606c-c6a1-4396-aedc-e4a0577fdfbb, sp-7e88216a-df6f-4a4c-abc5-9f6dd8595539, sp-ad908dd5-3fcc-4cb0-a6ba-f0239797d674, sp-9f78d827-df7e-4684-a384-5af1a06d2dd2, sp-9828a42a-b2e0-4c0a-95da-7eda6b38d3d9
 
