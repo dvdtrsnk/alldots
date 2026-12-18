@@ -81,10 +81,10 @@ DesignSystem      -> (nothing)
 Dependencies      -> CoreKit, FactoryKit
 NoteEditor        -> CoreKit, DesignSystem
 <X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Collections, Mail, Overview,
-                                              Recordings, Semp, Sleep)
+                                              Recordings, Semp, Sleep, Spaces)
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
-Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the thirteen feature modules, NavigatorUI
+Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the fifteen feature modules, NavigatorUI
 
 CoreKitTests          -> CoreKit (its import of SharedSDK links the framework through autolinking)
 DesignSystemTests     -> DesignSystem

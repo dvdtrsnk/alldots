@@ -104,6 +104,7 @@ let project = Project(
                 .project(target: "HabitsFeature", path: "../../Modules/Features/Habits"),
                 .project(target: "RecordingsFeature", path: "../../Modules/Features/Recordings"),
                 .project(target: "SleepFeature", path: "../../Modules/Features/Sleep"),
+                .project(target: "SpacesFeature", path: "../../Modules/Features/Spaces"),
                 .project(target: "InboxFeature", path: "../../Modules/Features/Inbox"),
                 .project(target: "TasksFeature", path: "../../Modules/Features/Tasks"),
                 .external(name: "NavigatorUI"),

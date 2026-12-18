@@ -74,6 +74,12 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     func makeInternetAccounts() -> any InternetAccountsScreenModel
     func makeInternetAccount(accountId: String) -> any InternetAccountScreenModel
 
+    // MARK: - Spaces
+    /// The shared spaces of the person and the invitations waiting for an answer.
+    func makeSpaces() -> any SpacesScreenModel
+    /// One space: its profile, members and invitations; `spaceId` is the id of the space.
+    func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel
+
     // MARK: - Inbox
     func makeInbox() -> any InboxScreenModel
     // MARK: - Mail

@@ -1,0 +1,31 @@
+/// Accessibility identifiers of the Spaces feature's elements; Apple-only until Android builds the screens.
+enum SpacesIdentifiers {
+
+    static let spacesScreen = "spaces.screen"
+    static let spacesRowPrefix = "spaces.row."
+    static let spacesCreate = "spaces.create"
+    static let spacesCreateName = "spaces.create.name"
+    static let spacesCreateConfirm = "spaces.create.confirm"
+    static let spacesInvitationPrefix = "spaces.invitation."
+    static let spacesAcceptPrefix = "spaces.accept."
+    static let spacesDeclinePrefix = "spaces.decline."
+
+    static let settingsScreen = "spaceSettings.screen"
+    static let settingsName = "spaceSettings.name"
+    static let settingsTimezone = "spaceSettings.timezone"
+    static let settingsLocale = "spaceSettings.locale"
+    static let settingsSave = "spaceSettings.save"
+    static let settingsMemberPrefix = "spaceSettings.member."
+    static let settingsInvitationPrefix = "spaceSettings.invitation."
+    static let settingsRevokePrefix = "spaceSettings.revoke."
+    static let settingsInviteEmail = "spaceSettings.invite.email"
+    static let settingsInviteRole = "spaceSettings.invite.role"
+    static let settingsInviteSend = "spaceSettings.invite.send"
+    static let settingsInviteSent = "spaceSettings.invite.sent"
+    static let settingsLeave = "spaceSettings.leave"
+    static let settingsLeaveConfirm = "spaceSettings.leave.confirm"
+    static let settingsDelete = "spaceSettings.delete"
+    static let settingsDeleteName = "spaceSettings.delete.name"
+    static let settingsDeleteConfirm = "spaceSettings.delete.confirm"
+    static let settingsConfirmAction = "spaceSettings.confirm.action"
+}

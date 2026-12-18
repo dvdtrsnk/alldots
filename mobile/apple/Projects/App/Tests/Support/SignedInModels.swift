@@ -150,6 +150,12 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeInternetAccounts() -> any InternetAccountsScreenModel { real.makeInternetAccounts() }
 
+    func makeSpaces() -> any SpacesScreenModel { real.makeSpaces() }
+
+    func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel {
+        real.makeSpaceSettings(spaceId: spaceId)
+    }
+
     func makeInternetAccount(accountId: String) -> any InternetAccountScreenModel {
         real.makeInternetAccount(accountId: accountId)
     }

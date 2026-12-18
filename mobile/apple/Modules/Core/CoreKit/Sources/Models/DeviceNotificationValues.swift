@@ -88,4 +88,6 @@ public enum NotificationTarget: Equatable, Sendable {
     case event(id: String)
     case task(id: String)
     case invitations
+    /// The spaces page of the profile: an invitation to a space or another change of one.
+    case spaces
 }

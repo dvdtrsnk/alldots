@@ -57,7 +57,7 @@
       "Alldots": {
         "project": "Projects/App",
         "sources": "Sources",
-        "allowed": ["AccountFeature", "AuthFeature", "CalendarFeature", "CollectionsFeature", "CoreKit", "Dependencies", "DesignSystem", "HabitsFeature", "InboxFeature", "JournalFeature", "MailFeature", "NavigatorUI", "NotesFeature", "OverviewFeature", "RecordingsFeature", "SempFeature", "SleepFeature", "TasksFeature"]
+        "allowed": ["AccountFeature", "AuthFeature", "CalendarFeature", "CollectionsFeature", "CoreKit", "Dependencies", "DesignSystem", "HabitsFeature", "InboxFeature", "JournalFeature", "MailFeature", "NavigatorUI", "NotesFeature", "OverviewFeature", "RecordingsFeature", "SempFeature", "SleepFeature", "SpacesFeature", "TasksFeature"]
       },
       "AlldotsTests": { "project": "Projects/App", "sources": "Tests", "allowed": ["Alldots", "CoreKit", "DesignSystem", "OverviewFeature", "SempFeature", "NavigatorUI"] },
       "AlldotsUITests": { "project": "Projects/App", "sources": "UITests", "allowed": [], "appUnderTest": "Alldots" },
@@ -67,6 +67,8 @@
       "JournalFeatureTests": { "project": "Modules/Features/Journal", "sources": "Tests", "allowed": ["JournalFeature", "CoreKit"] },
       "SleepFeature": { "project": "Modules/Features/Sleep", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "SleepFeatureTests": { "project": "Modules/Features/Sleep", "sources": "Tests", "allowed": ["SleepFeature", "CoreKit"] },
+      "SpacesFeature": { "project": "Modules/Features/Spaces", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
+      "SpacesFeatureTests": { "project": "Modules/Features/Spaces", "sources": "Tests", "allowed": ["SpacesFeature", "CoreKit"] },
       "SempFeature": { "project": "Modules/Features/Semp", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] }
     }
@@ -75,7 +77,7 @@
     "module": ":shared:presentation",
     "baseClass": "ScreenViewModel",
     "leaseType": "SharedViewModelLease",
-    "appleOnly": ["LoginViewModel", "ServerEnvironmentViewModel", "PasswordResetViewModel", "SessionViewModel", "TasksViewModel", "ItemDetailsViewModel", "InviteePickerViewModel", "OverviewViewModel", "SearchViewModel", "CollectionViewModel", "ItemViewModel", "JournalViewModel", "SleepViewModel", "SempThreadViewModel", "SempChatsViewModel", "SempStatusViewModel", "SempRunViewModel", "SempApprovalsViewModel", "SempProjectAgentViewModel", "SempBubbleViewModel", "CalendarViewModel", "CalendarListViewModel", "InvitationsViewModel", "NewCalendarItemViewModel", "ProfileViewModel", "DevicesViewModel", "NotificationSettingsViewModel", "AppModulesSettingsViewModel", "AiUsageViewModel", "TrashViewModel", "InboxViewModel", "MailThreadsViewModel", "MailThreadViewModel", "MailComposeViewModel", "MailFoldersViewModel", "InternetAccountsViewModel", "InternetAccountViewModel", "HabitsViewModel", "RecordingsViewModel", "RecorderViewModel", "TranscriptViewModel", "MeetingViewModel", "InboxCaptureViewModel", "CalendarAgendaViewModel", "NoteEditorViewModel", "ProjectMailSignalsViewModel", "SyncStatusViewModel", "WakeSettingsViewModel", "WakeGuardViewModel", "DebugAlarmViewModel"],
+    "appleOnly": ["LoginViewModel", "ServerEnvironmentViewModel", "PasswordResetViewModel", "SessionViewModel", "TasksViewModel", "ItemDetailsViewModel", "InviteePickerViewModel", "OverviewViewModel", "SearchViewModel", "CollectionViewModel", "ItemViewModel", "JournalViewModel", "SleepViewModel", "SempThreadViewModel", "SempChatsViewModel", "SempStatusViewModel", "SempRunViewModel", "SempApprovalsViewModel", "SempProjectAgentViewModel", "SempBubbleViewModel", "CalendarViewModel", "CalendarListViewModel", "InvitationsViewModel", "NewCalendarItemViewModel", "ProfileViewModel", "DevicesViewModel", "NotificationSettingsViewModel", "AppModulesSettingsViewModel", "AiUsageViewModel", "TrashViewModel", "InboxViewModel", "MailThreadsViewModel", "MailThreadViewModel", "MailComposeViewModel", "MailFoldersViewModel", "InternetAccountsViewModel", "InternetAccountViewModel", "HabitsViewModel", "RecordingsViewModel", "RecorderViewModel", "TranscriptViewModel", "MeetingViewModel", "InboxCaptureViewModel", "CalendarAgendaViewModel", "NoteEditorViewModel", "ProjectMailSignalsViewModel", "SyncStatusViewModel", "WakeSettingsViewModel", "WakeGuardViewModel", "DebugAlarmViewModel", "SpacesViewModel", "SpaceSettingsViewModel"],
     "androidOnly": ["HomeViewModel", "DetailViewModel", "SettingsViewModel"]
   },
   "navigation": {
@@ -1175,7 +1177,8 @@
     {
       "android": ":android:core:ui",
       "apple": "DesignSystem",
-      "keys": ["state.loading", "state.retry"]
+      "keys": ["state.retry"],
+      "appleOnly": ["state.loading"]
     },
     {
       "android": null,
@@ -1439,6 +1442,7 @@
         "internetAccount.remove.impact",
         "internetAccount.failure",
         "profile.row.internetAccounts",
+        "profile.row.spaces",
         "profile.internetAccounts.reauth"
       ]
     },
@@ -2211,6 +2215,71 @@
         "sleep.wake.row.sub",
         "sleep.wake.row.title",
         "sleep.wake.title"
+      ]
+    },
+    {
+      "android": null,
+      "apple": "SpacesFeature",
+      "keys": [],
+      "appleOnly": [
+        "common.cancel",
+        "common.ok",
+        "failure.invalidData",
+        "failure.notFound",
+        "failure.rejected",
+        "failure.unauthorized",
+        "failure.unavailable",
+        "failure.unexpected",
+        "spaceSettings.delete",
+        "spaceSettings.delete.confirm",
+        "spaceSettings.delete.message",
+        "spaceSettings.delete.name",
+        "spaceSettings.delete.title",
+        "spaceSettings.failed",
+        "spaceSettings.invitations",
+        "spaceSettings.invite",
+        "spaceSettings.invite.email",
+        "spaceSettings.invite.role",
+        "spaceSettings.invite.send",
+        "spaceSettings.invite.sent",
+        "spaceSettings.leave",
+        "spaceSettings.leave.confirm",
+        "spaceSettings.locale",
+        "spaceSettings.makeRole",
+        "spaceSettings.memberActions",
+        "spaceSettings.members",
+        "spaceSettings.name",
+        "spaceSettings.noInvitations",
+        "spaceSettings.profile",
+        "spaceSettings.remove",
+        "spaceSettings.remove.confirm",
+        "spaceSettings.revoke",
+        "spaceSettings.save",
+        "spaceSettings.timezone",
+        "spaceSettings.transfer",
+        "spaceSettings.transfer.confirm",
+        "spaces.accept",
+        "spaces.create",
+        "spaces.create.confirm",
+        "spaces.create.message",
+        "spaces.create.name",
+        "spaces.create.title",
+        "spaces.decline",
+        "spaces.failed",
+        "spaces.invitations",
+        "spaces.invitedBy",
+        "spaces.none",
+        "spaces.refusal.memberIsOwner",
+        "spaces.refusal.notFound",
+        "spaces.refusal.ownerCannotLeave",
+        "spaces.refusal.ownerRequired",
+        "spaces.refusal.rateLimited",
+        "spaces.refusal.validationFailed",
+        "spaces.role.editor",
+        "spaces.role.owner",
+        "spaces.role.viewer",
+        "spaces.title",
+        "spaces.yours"
       ]
     },
     {

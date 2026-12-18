@@ -7,6 +7,8 @@ enum ProfileSheetPage: Hashable {
     case page(AccountPage)
     /// `accountId` is the id of the account's Mailboxes item.
     case internetAccount(accountId: String)
+    /// The settings of one space, which the spaces page opens; `spaceId` is the id of the space.
+    case spaceSettings(spaceId: String)
     /// The debug menu, the tools for trying platform features on this device.
     case debug
     /// The debug tool of system alarms, a row of the debug menu.

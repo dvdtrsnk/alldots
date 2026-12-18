@@ -24,6 +24,7 @@ let workspace = Workspace(
         "Modules/Features/Habits",
         "Modules/Features/Recordings",
         "Modules/Features/Sleep",
+        "Modules/Features/Spaces",
         "Modules/Features/Tasks",
     ],
     schemes: [
@@ -49,6 +50,7 @@ let workspace = Workspace(
                     .testableTarget(target: .project(path: "Modules/Features/Habits", target: "HabitsFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Recordings", target: "RecordingsFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Sleep", target: "SleepFeatureTests")),
+                    .testableTarget(target: .project(path: "Modules/Features/Spaces", target: "SpacesFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Tasks", target: "TasksFeatureTests")),
                     .testableTarget(target: .project(path: "Projects/App", target: "\(app)Tests")),
                 ],

@@ -3013,6 +3013,22 @@
         }
       }
     },
+    "profile.row.spaces" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spaces"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prostory"
+          }
+        }
+      }
+    },
     "profile.row.trash" : {
       "localizations" : {
         "cs" : {
