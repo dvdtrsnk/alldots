@@ -225,16 +225,17 @@ extension TasksScreen {
     /// The end of the list: the card of a new task, or the row with the dashed circle, and the empty area under it.
     @ViewBuilder var addRows: some View {
         if case .new? = session?.target {
-            editorCard.id(Self.cardId)
+            editorCard.id(Self.cardId).transition(.identity)
         } else {
             Button(action: beginNew) {
                 Circle()
                     .strokeBorder(Theme.Colors.secondaryText, style: StrokeStyle(lineWidth: 1.5, dash: [2, 3]))
-                    .frame(width: 26, height: 26)
-                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .frame(width: TaskEditorCard.ringSize, height: TaskEditorCard.ringSize)
+                    .frame(maxWidth: .infinity, minHeight: TaskEditorCard.addRowHeight, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .transition(.identity)
             .accessibilityLabel(Text("tasks.add", bundle: .module))
             .accessibilityIdentifier(TasksIdentifiers.addRow)
         }
