@@ -139,6 +139,9 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
   const subscribersByDoc = new Map<string, Set<WebSocket>>();
   // The tenant of each document the socket has subscribed to, and `null` for one whose open is still being checked.
   const openDocsByClient = new WeakMap<WebSocket, Map<string, string | null>>();
+  // The space of each document in a space whose open is still being checked. `closeSpaceDocs` removes the entries of a
+  // space the socket lost, so an open that finishes afterwards does not subscribe.
+  const openingSpaceDocsByClient = new WeakMap<WebSocket, Map<string, string>>();
   const updateRateByClient = new WeakMap<WebSocket, { count: number; windowStart: number }>();
 
   function isRateLimited(ws: WebSocket): boolean {
@@ -184,6 +187,7 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       }
     }
     openDocs?.delete(docId);
+    openingSpaceDocsByClient.get(ws)?.delete(docId);
   }
 
   /** The tenant of a document the socket has subscribed to, not merely reserved. */
@@ -240,6 +244,14 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       }
       const scope: DocScope =
         member === undefined ? { kind: "personal", tenantId } : { kind: "space", tenantId, member };
+      if (scope.kind === "space") {
+        let opening = openingSpaceDocsByClient.get(ws);
+        if (!opening) {
+          opening = new Map();
+          openingSpaceDocsByClient.set(ws, opening);
+        }
+        opening.set(docId, scope.tenantId);
+      }
       let accessible: boolean;
       try {
         accessible = await runInDocScope(scope, () =>
@@ -261,6 +273,13 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
         return;
       }
 
+      // The socket lost the space while the check ran: its reservation is released without a subscription.
+      if (scope.kind === "space" && openingSpaceDocsByClient.get(ws)?.get(docId) !== scope.tenantId) {
+        const openDocs = openDocsByClient.get(ws);
+        if (openDocs?.get(docId) === null) openDocs.delete(docId);
+        return;
+      }
+
       subscribe(ws, scope.tenantId, docId);
 
       // As y-websocket's reference server: send our SyncStep1 immediately on open, so a client with offline edits
@@ -273,6 +292,7 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
         unsubscribe(ws, docId);
         return;
       }
+      if (subscribedTenant(ws, docId) !== scope.tenantId) return;
       const encoder = encoding.createEncoder();
       syncProtocol.writeSyncStep1(encoder, ydoc);
       sendFrame(ws, docId, encoding.toUint8Array(encoder));
@@ -293,9 +313,10 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
     },
 
     closeSpaceDocs(ws, spaceId) {
-      const openDocs = openDocsByClient.get(ws);
-      if (!openDocs) return;
-      for (const [docId, tenantId] of [...openDocs]) {
+      for (const [docId, tenantId] of [...(openingSpaceDocsByClient.get(ws) ?? [])]) {
+        if (tenantId === spaceId) openingSpaceDocsByClient.get(ws)?.delete(docId);
+      }
+      for (const [docId, tenantId] of [...(openDocsByClient.get(ws) ?? [])]) {
         if (tenantId === spaceId) unsubscribe(ws, docId);
       }
     },

@@ -2102,10 +2102,15 @@ describe("realtime isolation across two tenants", () => {
       });
       // What the fixtures announced reaches the members before this sentinel of the space does.
       const sentinel = await publishSentinel(spaceId);
+      const memberSockets = [owner.socket, ownerSecond.socket, editor.socket, viewer.socket];
+      const drained = await settleAll(memberSockets.map((socket) => socket.drainUntil(isSentinel(sentinel))));
+      // A frame about an item is held back to coalesce, so it may follow the sentinel: every member has it before a
+      // test looks for the frames of a later change of that item.
+      const created = isItemFrame(spaceId, fixtures.projectItemId);
       await settleAll(
-        [owner.socket, ownerSecond.socket, editor.socket, viewer.socket].map((socket) =>
-          socket.drainUntil(isSentinel(sentinel)),
-        ),
+        memberSockets.map(async (socket, index) => {
+          if (!drained[index]?.some(created)) await socket.nextMatching(created);
+        }),
       );
       return {
         spaceId,

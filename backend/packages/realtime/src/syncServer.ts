@@ -256,7 +256,11 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
     while (refreshesInFlight === 0) {
       const handle = heldMessages.shift();
       if (handle === undefined) return;
-      handle();
+      try {
+        handle();
+      } catch (err) {
+        logger.error({ err }, "Sync server failed to handle a held realtime message");
+      }
     }
   }
 

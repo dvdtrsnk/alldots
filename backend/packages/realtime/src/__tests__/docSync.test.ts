@@ -7,6 +7,7 @@ import type { Pool, PoolClient } from "pg";
 import {
   createChokePoint,
   createDocStore,
+  createSpace,
   loadYDoc,
   withTransaction,
   type ChokePoint,
@@ -20,7 +21,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "@alldots/data/testSupport";
-import { runInTenant } from "@alldots/shared";
+import { runInTenant, type SpaceMember } from "@alldots/shared";
 import { createDocSyncRegistry, type DocSyncRegistry } from "../docSync.js";
 import { appendClientUpdateId, decodeDocId, parseBinaryFrame } from "../protocolV1.js";
 
@@ -873,5 +874,57 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
       throw error;
     }
     if (failure) throw failure.error;
+  });
+});
+
+describe("createDocSyncRegistry in a space", () => {
+  let runtimePool: Pool;
+  let registry: DocSyncRegistry;
+  let spaceId: string;
+  let docId: string;
+  let member: SpaceMember;
+
+  beforeEach(async () => {
+    pool ??= getTestPool();
+    await resetDatabase(pool);
+    // RLS applies only to a runtime role, which also provisions the space.
+    runtimePool = await createRuntimeRolePool(pool, "alldots_data");
+    registry = createDocSyncRegistry(runtimePool);
+    const owner = await createTenantZeroUser(pool);
+    spaceId = await createSpace(runtimePool, { ownerUserId: owner.id, name: "Docs space" });
+    member = { userId: owner.id, role: "owner" };
+    docId = await runInTenant(spaceId, async () => {
+      const db = await createChokePoint(runtimePool).createDatabase({ name: "Pages" });
+      const item = await createChokePoint(runtimePool).createItem({ databaseId: db.id, properties: {} });
+      const store = createDocStore(runtimePool);
+      await store.putBlock(item.id, { id: "root", flavour: "page" }, "user");
+      const doc = await store.getDoc(item.id);
+      return doc!.id;
+    });
+  });
+
+  afterEach(async () => {
+    await runtimePool.end();
+  });
+
+  it("subscribes a socket whose open finishes while the member still holds the space", async () => {
+    const socket = new FakeSocket();
+    await registry.handleOpen(socket as unknown as never, spaceId, docId, member);
+    expect(socket.sent).toHaveLength(1);
+  });
+
+  it("does not subscribe a socket that loses the space while its open is still being checked", async () => {
+    const socket = new FakeSocket();
+    const opening = registry.handleOpen(socket as unknown as never, spaceId, docId, member);
+    registry.closeSpaceDocs(socket as unknown as never, spaceId);
+    await opening;
+    expect(socket.sent).toHaveLength(0);
+
+    // Nothing is subscribed or reserved: the socket receives no update of the document and may open it again.
+    const { rows } = await pool.query<{ id: string }>(`SELECT id FROM doc_updates WHERE doc_id = $1 LIMIT 1`, [docId]);
+    if (rows[0]) await registry.fanOutDocUpdate(spaceId, docId, rows[0].id);
+    expect(socket.sent).toHaveLength(0);
+    await registry.handleOpen(socket as unknown as never, spaceId, docId, member);
+    expect(socket.sent).toHaveLength(1);
   });
 });
