@@ -91,7 +91,7 @@ export async function createTestTenant(
 
 /**
  * An `active` space with a profile and an active owner, an existing user of a personal tenant unless `ownerUserId`
- * names one. Raw SQL on the admin pool: no production writer of space profiles or memberships exists yet.
+ * names one. Raw SQL on the admin pool, and not seeded: it holds only the rows named here, unlike `createSpace`'s.
  */
 export async function createTestSpace(
   pool: Pool,

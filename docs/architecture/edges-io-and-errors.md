@@ -44,7 +44,8 @@ Every route is mounted through `createAdapterRequestListener` (`adapter/adapterR
 provides these, so no route reimplements them:
 
 - authentication by the session cookie or `Authorization: Bearer`, before the handler runs, and the
-  admin gate for `admin: true` routes;
+  admin gate for `admin: true` routes; a `crossTenant: true` route runs its handler in system scope for any
+  signed-in caller;
 - a body cap on every read (`readRawBody`/`readJsonBody` with an explicit `maxBytes` per caller, `PayloadTooLargeError`
   mapped to 413). `readRawBody` has no default; a mounted route reads at most 1 MiB unless it declares its own
   `maxBodyBytes` (a custom route in its manifest entry);
@@ -223,8 +224,8 @@ same generic catalog.
   `approval_pending` whose approval request names data a disabled app module hides (an item, a database, a property, a
   view, a heartbeat or a rule of it), a `heartbeat_error`, `agent_run_error`, `agent_guidance_drift` or
   `agent_guidance_drift_resolved` of a heartbeat or project that a disabled app module owns, and a `semp_problem`
-  about any of them, a failed reply in the tick thread of such a heartbeat included (the *Problems and notifications*
-  and *Approval requests and their notifications* bullets of
+  about any of them, a failed reply in the tick thread of such a heartbeat included (the _Problems and notifications_
+  and _Approval requests and their notifications_ bullets of
   [data-model-and-writes.md](data-model-and-writes.md#app-modules)). That check reads the switches without a lock, so
   a frame decided just before a `PATCH` closes the database can still arrive after it.
 - The gate decides the messages of a tenant in arrival order, in one read per batch that arrived while the

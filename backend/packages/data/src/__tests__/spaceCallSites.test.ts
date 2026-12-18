@@ -82,7 +82,7 @@ describe("a heartbeat failure in a space", () => {
     const heartbeat = await runInTenant(space.tenantId, async () => {
       const { rows } = await dataPool.query<{ id: string }>(
         `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id
-          WHERE d.owner_module_id = 'projects' AND i.properties->>'name' = 'Alldots'`,
+          WHERE d.owner_module_id = 'projects' AND (i.properties->>'systemActive')::boolean`,
       );
       const projectItemId = rows[0]?.id;
       if (!projectItemId) throw new Error("The space has no seeded project");

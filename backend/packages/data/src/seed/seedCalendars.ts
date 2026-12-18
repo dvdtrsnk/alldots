@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
 import { getTenantLocale } from "../auth/usersStore.js";
+import type { TenantKind } from "../tenancy/tenantsStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
@@ -44,6 +45,9 @@ const CALENDAR_ROWS: readonly CalendarRow[] = [
   { catalogKey: "sleep", color: "#5856D6", notify: false, systemKey: "sleep" },
   { catalogKey: "holidaysCz", color: "#34C759", notify: false, systemKey: "holidaysCz" },
 ];
+
+/** The only calendar of a space. */
+const SPACE_CALENDAR_ROW: CalendarRow = { catalogKey: "space", color: "#5856D6", notify: true, isDefault: true };
 
 const CALENDAR_PROPERTIES: readonly PropSpec[] = [
   { key: "name", type: "title", owner: "user" },
@@ -146,6 +150,8 @@ async function createAccountCalendarsRelation(
 }
 
 export interface CalendarsSeedResult {
+  /** The Calendars system project, which owns the database. */
+  projectItemId: string;
   calendars: DatabaseRow;
   relationDefinitionId: string;
   defaultCalendarId: string;
@@ -154,9 +160,9 @@ export interface CalendarsSeedResult {
 /**
  * Seeds the calendar module into the caller's transaction: a system project, the `calendars` database
  * (`kind`, `systemKey` and the account calendar fields system-owned), the events relation, the account relation to
- * Mailboxes, the eight default calendars, and the daily `calendar.refreshNextOccurrence` heartbeat. Names come from
- * the module catalog in the tenant user's language (`cs` without a user). The schema is locked once complete;
- * `subscribedEvents` is created last.
+ * Mailboxes, the eight default calendars, and the daily `calendar.refreshNextOccurrence` heartbeat. A space has no
+ * Mailboxes, so it gets no account relation and one calendar, the default. Names come from the module catalog in the
+ * tenant's language (`cs` without one). The schema is locked once complete; `subscribedEvents` is created last.
  *
  * Not idempotent: `seedSystem` calls it once per new tenant.
  */
@@ -164,6 +170,7 @@ export async function seedCalendarsInTransaction(
   client: PoolClient,
   projectsDatabaseId: string,
   eventsDatabaseId: string,
+  kind: TenantKind,
 ): Promise<CalendarsSeedResult> {
   const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await loadModuleCatalogs(new URL("../calendar/calendarModuleManifest.js", import.meta.url).href);
@@ -181,16 +188,18 @@ export async function seedCalendarsInTransaction(
   });
   await createProps(client, calendars.id, CALENDAR_PROPERTIES);
   const relationDefinitionId = await createCalendarEventsRelation(client, calendars.id, eventsDatabaseId);
-  const mailboxes = await databasesStore.getDatabaseByModuleId(client, MAILBOXES_MODULE_ID);
-  if (!mailboxes) throw new Error("The calendar seed needs the Mailboxes database");
-  await createAccountCalendarsRelation(client, mailboxes.id, calendars.id);
+  if (kind === "personal") {
+    const mailboxes = await databasesStore.getDatabaseByModuleId(client, MAILBOXES_MODULE_ID);
+    if (!mailboxes) throw new Error("The calendar seed needs the Mailboxes database");
+    await createAccountCalendarsRelation(client, mailboxes.id, calendars.id);
+  }
   requireAffectedRows(
     await client.query("UPDATE databases SET schema_locked = true WHERE id = $1", [calendars.id]),
     "calendars schema lock",
   );
 
   let defaultCalendarId: string | undefined;
-  for (const row of CALENDAR_ROWS) {
+  for (const row of kind === "personal" ? CALENDAR_ROWS : [SPACE_CALENDAR_ROW]) {
     const item = await itemsStore.insertItem(client, {
       databaseId: calendars.id,
       properties: {
@@ -213,5 +222,5 @@ export async function seedCalendarsInTransaction(
     actionId: NEXT_OCCURRENCE_REFRESH_ACTION_ID,
     actionConfig: { eventsDatabaseId },
   });
-  return { calendars, relationDefinitionId, defaultCalendarId };
+  return { projectItemId: project.id, calendars, relationDefinitionId, defaultCalendarId };
 }

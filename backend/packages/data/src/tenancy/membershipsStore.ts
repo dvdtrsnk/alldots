@@ -62,6 +62,14 @@ export async function listActiveSpaceMemberships(
   return rows.map((row) => ({ tenantId: row.tenant_id, role: checkedRole(row.role) }));
 }
 
+/** The first membership of a new space: its owner, `active`. */
+export async function insertSpaceOwnerMembership(client: PoolClient, tenantId: string, userId: string): Promise<void> {
+  await client.query(
+    "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'owner', 'active')",
+    [tenantId, userId],
+  );
+}
+
 /** Erases every membership row of the tenant; the purge calls it before it deletes the users and the tenant. */
 export async function deleteTenantMemberships(client: PoolClient, tenantId: string): Promise<number> {
   const result = await client.query("DELETE FROM tenant_memberships WHERE tenant_id = $1", [tenantId]);

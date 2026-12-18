@@ -1,0 +1,65 @@
+import type { Pool } from "pg";
+import { runAsSystem, runInTenant } from "@alldots/shared";
+import { isSupportedLocale } from "../auth/locales.js";
+import { getUserById } from "../auth/usersStore.js";
+import { withTransaction } from "../db/pool.js";
+import { NotFoundError, ValidationError } from "../errors.js";
+import { getSystemTimezone } from "../systemSettings.js";
+import { insertSpaceOwnerMembership } from "./membershipsStore.js";
+import { provisionTenant } from "./provisionTenant.js";
+import { insertSpaceProfile } from "./spaceProfilesStore.js";
+import { createTenant, getUserTenantBinding } from "./tenantsStore.js";
+
+export const SPACE_NAME_MAX_LENGTH = 120;
+
+export interface CreateSpaceInput {
+  ownerUserId: string;
+  /** Checked here, before anything is written. */
+  name: unknown;
+}
+
+/** The trimmed name of a space: a non-blank string of at most `SPACE_NAME_MAX_LENGTH` characters. */
+export function normalizeSpaceName(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ValidationError("'name' must be a non-blank string", { field: "name" });
+  }
+  const name = value.trim();
+  if ([...name].length > SPACE_NAME_MAX_LENGTH) {
+    throw new ValidationError(`'name' must be at most ${SPACE_NAME_MAX_LENGTH} characters`, { field: "name" });
+  }
+  return name;
+}
+
+/**
+ * Creates a space owned by `ownerUserId` and returns its id. The owner's locale and time zone are read in the owner's
+ * personal tenant. One system-scope transaction creates the tenant (`provisioning`) and the owner's active
+ * membership; then, in the space's scope, the profile is written and the space is provisioned and activated.
+ *
+ * A failure after the first transaction leaves a `provisioning` space that `listActiveSpaceMemberships` does not list
+ * and that the deploy seed completes, with the profile written and the default time zone.
+ */
+export async function createSpace(pool: Pool, input: CreateSpaceInput): Promise<string> {
+  const name = normalizeSpaceName(input.name);
+  return runAsSystem("createSpace", async () => {
+    const binding = await getUserTenantBinding(pool, input.ownerUserId);
+    if (!binding) throw new NotFoundError("Not found");
+    const owner = await runInTenant(binding.tenantId, async () => {
+      const user = await getUserById(pool, input.ownerUserId);
+      if (!user) throw new NotFoundError("Not found");
+      if (!isSupportedLocale(user.locale)) throw new Error("Unknown value in column users.locale");
+      return { locale: user.locale, timezone: await getSystemTimezone(pool) };
+    });
+
+    const spaceId = await withTransaction(pool, async (client) => {
+      const id = await createTenant(client, "space", "provisioning");
+      await insertSpaceOwnerMembership(client, id, input.ownerUserId);
+      return id;
+    });
+
+    await runInTenant(spaceId, async () => {
+      await withTransaction(pool, (client) => insertSpaceProfile(client, { name, locale: owner.locale }));
+      await provisionTenant(pool, spaceId, { spaceTimezone: owner.timezone });
+    });
+    return spaceId;
+  });
+}

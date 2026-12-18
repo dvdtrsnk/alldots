@@ -98,6 +98,11 @@ creates, for one tenant, the records the rest of the system assumes exist:
 
 A `provisioning` tenant becomes `active` only after all of it succeeded.
 
+What the seed creates depends on the tenant kind. The list above is a personal tenant's; a space gets the smaller
+seed described in [tenancy-and-security.md](tenancy-and-security.md#space-provisioning) and no default Inbox
+types. `provisionTenant` and `seedSystem` take the System settings time zone of a new space as an option, and a
+space the deploy seed completes starts in the default time zone.
+
 ### How it runs
 
 - `runSeedCli.ts` → `runSeed(pool)` (`backend/packages/data/src/db/runSeed.ts`) visits every

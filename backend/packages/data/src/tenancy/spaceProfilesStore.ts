@@ -1,0 +1,84 @@
+import type { Pool, PoolClient } from "pg";
+import { errorName, runInTenant } from "@alldots/shared";
+import { isSupportedLocale, type SupportedLocale } from "../auth/locales.js";
+import { requireSingleRow, withTransaction } from "../db/pool.js";
+import { getSystemTimezone } from "../systemSettings.js";
+import { logger } from "./logger.js";
+import { listActiveSpaceMemberships, type MembershipRole } from "./membershipsStore.js";
+
+export interface SpaceProfile {
+  name: string;
+  locale: SupportedLocale;
+  color: string | null;
+  icon: string | null;
+}
+
+/** A space as its members see it: the profile, the System settings time zone and the caller's role. */
+export interface SpaceSummary extends SpaceProfile {
+  id: string;
+  role: MembershipRole;
+  timezone: string;
+}
+
+interface SpaceProfileDbRow {
+  name: string;
+  locale: unknown;
+  color: string | null;
+  icon: string | null;
+}
+
+function toProfile(row: SpaceProfileDbRow): SpaceProfile {
+  if (!isSupportedLocale(row.locale)) throw new Error("Unknown value in column space_profiles.locale");
+  return { name: row.name, locale: row.locale, color: row.color, icon: row.icon };
+}
+
+/** The profile of the space in scope; `null` while none was written. */
+export async function getSpaceProfile(client: Pool | PoolClient): Promise<SpaceProfile | null> {
+  const { rows } = await client.query<SpaceProfileDbRow>("SELECT name, locale, color, icon FROM space_profiles");
+  const row = rows[0];
+  return row ? toProfile(row) : null;
+}
+
+/** Writes the profile of the space in scope; a space has exactly one. */
+export async function insertSpaceProfile(
+  client: PoolClient,
+  profile: { name: string; locale: SupportedLocale },
+): Promise<void> {
+  await client.query("INSERT INTO space_profiles (name, locale) VALUES ($1, $2)", [profile.name, profile.locale]);
+}
+
+/** Reads the space in its own scope; the caller may be in a system scope or none. */
+export async function readSpaceSummary(pool: Pool, spaceId: string, role: MembershipRole): Promise<SpaceSummary> {
+  return runInTenant(spaceId, async () => {
+    const profile = await withTransaction(pool, async (client) => {
+      const { rows } = await client.query<SpaceProfileDbRow>("SELECT name, locale, color, icon FROM space_profiles");
+      return toProfile(requireSingleRow(rows, "space_profiles row"));
+    });
+    return { id: spaceId, role, timezone: await getSystemTimezone(pool), ...profile };
+  });
+}
+
+/**
+ * The active spaces the user is an active member of, ordered by name. Each profile is read in that space's own scope,
+ * so no query reads two tenants. A space that cannot be read is logged by id and error class and left out, so it
+ * does not hide the user's other spaces. The caller runs in a system scope.
+ */
+export async function listUserSpaces(pool: Pool, userId: string): Promise<SpaceSummary[]> {
+  const memberships = await listActiveSpaceMemberships(pool, userId);
+  const spaces: SpaceSummary[] = [];
+  for (const membership of memberships) {
+    try {
+      spaces.push(await readSpaceSummary(pool, membership.tenantId, membership.role));
+    } catch (err) {
+      logger.error({ errorName: errorName(err), spaceId: membership.tenantId }, "Space summary unreadable");
+    }
+  }
+  return spaces.sort(
+    (a, b) =>
+      compareText(a.name.toLowerCase(), b.name.toLowerCase()) || compareText(a.name, b.name) || compareText(a.id, b.id),
+  );
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

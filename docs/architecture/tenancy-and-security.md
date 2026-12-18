@@ -20,7 +20,7 @@ Related documents:
 ### Row-level security
 
 - `tenants(id, kind ∈ personal|space, status ∈ provisioning|active|suspended|deleting, created_at,
-  status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names the user's personal
+status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names the user's personal
   tenant, and `users.role ∈ admin|member`.
 - `app_current_tenant()` is `NULLIF(current_setting('app.tenant_id', true), '')::uuid`. The `NULLIF`
   is required: once a transaction-local `set_config` ends, the setting reads `''`, not NULL.
@@ -71,7 +71,7 @@ Related documents:
   in the statement that inserts the user, so no user exists without it. The tenant purge deletes the
   tenant's membership rows before its users.
 - A reference from a tenant table to a user is `(tenant_id, <user column>) REFERENCES
-  tenant_memberships (tenant_id, user_id)`, next to the single-column key to `users (id)`. It accepts a member
+tenant_memberships (tenant_id, user_id)`, next to the single-column key to `users (id)`. It accepts a member
   of the row's tenant in any state and refuses everyone else.
 - `space_profiles` is a tenant table keyed by `tenant_id` that holds a space's name, locale, color and icon.
   A trigger refuses a row whose tenant is not of kind `space`.
@@ -96,7 +96,38 @@ Related documents:
     `getTenantUserLocale`, which throw `SpaceTenantUserLookupError` (a plain `Error`, so a 500) in a space;
     statements that read `users` directly call `assertPersonalTenant` first or read the tenant kind in the
     same statement and throw it.
-  A new caller picks its class; no helper returns a guessed user for a space.
+    A new caller picks its class; no helper returns a guessed user for a space.
+
+### Space provisioning
+
+A space holds Projects, Tasks, People, Files, Events, Companies and Transcripts with every relation among them
+and none that reaches Journal or Health records; the System settings database and its one item with a `timezone`
+and no `selfPerson` relation; the Calendars database with its default calendar only (no relation to
+Mailboxes) and its Subscribed events database; the heartbeats of task day rollover, file transcription trigger,
+transcription requeue, next-occurrence refresh and the two drift checks, all attached to the Calendars project;
+and the app module rows, `transcripts` on and every other one off. The transcription trigger omits
+`attachmentsRelationPropertyId`, since a space has no Emails. A space never has the "Alldots" project, system
+project guidance, Library, Email, the Inbox pipeline and its default types, MCP, the Invitations database,
+Recipes, Sleep, Journal or Health records. `seedSystem` chooses between this seed and the personal one by
+`getTenantKind` (`seed/seedSystem.ts`), under the same per-tenant advisory lock and tenant admission rule.
+
+`createSpace(pool, { ownerUserId, name })` (`tenancy/createSpace.ts`) creates a space in this order:
+
+1. The name is validated (non-blank, at most 120 characters, trimmed); a refused name writes nothing.
+2. In the owner's personal tenant scope it reads the owner's `locale` and the System settings time zone.
+3. One system-scope transaction inserts the tenant (`space`, `provisioning`) and the owner's `owner`/`active`
+   membership.
+4. In the space's scope one transaction writes the `space_profiles` row (the name and the owner's locale); then
+   `provisionTenant` seeds the space with that time zone and moves it to `active`.
+
+A failure after step 3 leaves a `provisioning` space. `listActiveSpaceMemberships` lists only `active` spaces, so
+nobody sees it, and the deploy seed completes it, with the profile written in step 4 and the default time zone
+(the one the failed call read is not stored anywhere). A space whose profile was never written is refused by
+the seed with an error that names no content, and stays `provisioning`.
+
+`POST /api/spaces` and `GET /api/spaces` are mounted with `crossTenant: true`: the handler runs in system scope
+for any signed-in caller, takes the user from the session only and enters one space's scope at a time, so no
+query reads two tenants. A creation is counted per user under the `spaceCreate` throttle (20 a day).
 
 ### Deploy-time verification
 
@@ -375,6 +406,7 @@ tenant by earliest, first or `LIMIT 1`.
   Every unusable token (unknown, used, superseded, expired, or of an inactive tenant) is 400
   `email_change_token_invalid`. A refusal rolls everything back, the token included. After the commit
   the previous address gets a notice. Sessions stay signed in.
+
 - Both paths lock the user row before any `email_change_tokens` row: the request supersedes token
   rows while it holds the user row, so a confirmation that consumed its token first and then waited
   for the user row would deadlock with it.
