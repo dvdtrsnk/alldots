@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { errorName, runInTenant } from "@alldots/shared";
 import { isSupportedLocale, type SupportedLocale } from "../auth/locales.js";
-import { requireSingleRow, withTransaction } from "../db/pool.js";
+import { requireAffectedRows, requireSingleRow, withTransaction } from "../db/pool.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { logger } from "./logger.js";
 import { listActiveSpaceMemberships, type MembershipRole } from "./membershipsStore.js";
@@ -45,6 +45,32 @@ export async function insertSpaceProfile(
   profile: { name: string; locale: SupportedLocale },
 ): Promise<void> {
   await client.query("INSERT INTO space_profiles (name, locale) VALUES ($1, $2)", [profile.name, profile.locale]);
+}
+
+/** Rewrites the profile of the space in scope with the fields of `update` that are present. */
+export async function updateSpaceProfile(
+  client: PoolClient,
+  update: { name?: string; locale?: SupportedLocale; color?: string | null; icon?: string | null },
+): Promise<void> {
+  const { rows } = await client.query<SpaceProfileDbRow>(
+    "SELECT name, locale, color, icon FROM space_profiles FOR UPDATE",
+  );
+  const current = toProfile(requireSingleRow(rows, "space_profiles row"));
+  const next = {
+    name: update.name ?? current.name,
+    locale: update.locale ?? current.locale,
+    color: update.color === undefined ? current.color : update.color,
+    icon: update.icon === undefined ? current.icon : update.icon,
+  };
+  requireAffectedRows(
+    await client.query("UPDATE space_profiles SET name = $1, locale = $2, color = $3, icon = $4, updated_at = now()", [
+      next.name,
+      next.locale,
+      next.color,
+      next.icon,
+    ]),
+    "space profile update",
+  );
 }
 
 /** Reads the space in its own scope; the caller may be in a system scope or none. */

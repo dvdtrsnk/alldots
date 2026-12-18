@@ -77,7 +77,38 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   A trigger refuses a row whose tenant is not of kind `space`.
 - `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a
   tenant (`getActiveMembership`, and `lockActiveMembership`, which holds the row `FOR SHARE`) and the
-  user's active memberships in `active` spaces (`listActiveSpaceMemberships`).
+  user's active memberships in `active` spaces (`listActiveSpaceMemberships`). It also writes them: a role change, `left` or `removed`, and the activation of a
+  new or former member. The invitation, role, removal, leave and transfer actions delete no row.
+- `space_invitations` is a global table (`id`, `tenant_id`, `email`, `role`, `invited_by`, `created_at`,
+  `expires_at`, `accepted_at`, `declined_at`, `revoked_at`). `email` is normalized as `users.email` is, `role` is
+  `editor` or `viewer`, and a partial unique index allows one invitation per `(tenant_id, email)` that is neither
+  accepted, declined nor revoked. An invitation is open for 14 days. A new invitation of an address renews the
+  one it had, expired or not, with the new role and a new term. Only `alldots_data` holds a privilege on the table.
+- Invitations go to addresses, and an address that has no account gets the same answer as one that has: the
+  inviting route answers 202 `{ ok: true }` for every valid input, records the invitation in both cases, and mails
+  the address after the commit only when an account has it. An address that is already an active member, the
+  owner's own included, is answered the same and changes nothing. The send is not awaited; a failure is logged with
+  the invitation id and `describeMailFailure` and never changes the answer. A user sees only the pending,
+  unexpired invitations of their current address, and answers one only while signed in with that address; an
+  invitation that is unknown, resolved, expired or addressed to another address is the same 404.
+- Accepting makes the user an `active` member with the invitation's role, or reactivates the `left` or `removed`
+  row with that role; a row that is already `active` is left as it is. A member may leave, except the owner,
+  who first hands the space over (409 `space_owner_cannot_leave`).
+- The owner routes (`PATCH /api/spaces/:spaceId`, the invitation routes, role change, removal and ownership
+  transfer) answer 404 to a caller who is not an active member and 403 `space_owner_required` to another member.
+  Every one of these routes, and the member routes, is `crossTenant`: it runs in system scope and takes the user
+  from the session, and the data layer decides from the membership or invitation rows it reads itself, under the
+  locks below wherever it writes. Changing the profile
+  and the time zone runs in the space's scope; the time zone is written to the System settings item through the
+  choke point. The owner's own row is changed only by a transfer, which makes the chosen active member the owner
+  and the previous owner an `editor` in one transaction (409 `space_member_is_owner` for any other change that
+  names the owner).
+- Every write of these actions takes its locks in one order: the space's `tenants` row `FOR NO KEY UPDATE`, then
+  the membership rows involved `FOR UPDATE` in `user_id` order, then invitation rows. `FOR NO KEY UPDATE` serializes
+  the membership changes of a space without waiting for the foreign-key checks of rows that requests write in the
+  space, which a `FOR UPDATE` would; a request holds its own membership `FOR SHARE` from its first statement, so a
+  `FOR UPDATE` on `tenants` could deadlock with it. A request's transaction and a change of the same member's
+  membership wait for each other on that row.
 - A space has no single tenant user: no row of `users` is bound to it, and its members are only
   memberships. Code that asks for "the user of this tenant" belongs to one of four classes, each with its own
   lookup in `backend/packages/data/src/auth/usersStore.ts`:

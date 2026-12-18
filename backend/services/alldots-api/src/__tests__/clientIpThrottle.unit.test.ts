@@ -27,6 +27,7 @@ const SMALL_LIMITS = {
   mailHistoryUpload: { maxEvents: 2, windowSeconds: 100 },
   mailSignalPreview: { maxEvents: 2, windowSeconds: 100 },
   spaceCreate: { maxEvents: 2, windowSeconds: 100 },
+  spaceInvite: { maxEvents: 2, windowSeconds: 100 },
   emailChangeRequest: { maxEvents: 2, windowSeconds: 100 },
   emailChangeConfirm: { maxEvents: 2, windowSeconds: 100 },
 };
@@ -49,6 +50,7 @@ describe("CLIENT_IP_THROTTLE_LIMITS", () => {
       mailHistoryUpload: { maxEvents: 600, windowSeconds: 900 },
       mailSignalPreview: { maxEvents: 120, windowSeconds: 900 },
       spaceCreate: { maxEvents: 20, windowSeconds: 86_400 },
+      spaceInvite: { maxEvents: 50, windowSeconds: 86_400 },
       mailOauthCallback: { maxEvents: 30, windowSeconds: 900 },
       calendarWebhook: { maxEvents: 300, windowSeconds: 60 },
       mailWebhook: { maxEvents: 300, windowSeconds: 60 },
@@ -337,6 +339,23 @@ describe("spaceCreate", () => {
     expect(throttle.tryAcquire("spaceCreate", OTHER_USER).granted).toBe(true);
     clock.advanceSeconds(86_400);
     expect(throttle.tryAcquire("spaceCreate", USER).granted).toBe(true);
+  });
+});
+
+describe("spaceInvite", () => {
+  const USER = "0b0e0c4e-6f0e-4d53-9d0b-6f3c5a2f1a11";
+  const OTHER_USER = "7c1d2a90-3b54-4e0f-8a55-1f2e3d4c5b66";
+
+  it("grants a user 50 in a day, refuses the next and counts each user apart", () => {
+    const clock = makeClock();
+    const throttle = createClientIpThrottle({ now: clock.now });
+    for (let attempt = 0; attempt < 50; attempt++) {
+      expect(throttle.tryAcquire("spaceInvite", USER).granted).toBe(true);
+    }
+    expect(throttle.tryAcquire("spaceInvite", USER)).toEqual({ granted: false, retryAfterSeconds: 86_400 });
+    expect(throttle.tryAcquire("spaceInvite", OTHER_USER).granted).toBe(true);
+    clock.advanceSeconds(86_400);
+    expect(throttle.tryAcquire("spaceInvite", USER).granted).toBe(true);
   });
 });
 

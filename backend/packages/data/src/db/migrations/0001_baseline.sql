@@ -3205,6 +3205,35 @@ CREATE INDEX sessions_user_id_idx ON public.sessions USING btree (user_id);
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.sessions TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- space_invitations
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.space_invitations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    email text NOT NULL,
+    role text NOT NULL,
+    invited_by uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    accepted_at timestamp with time zone,
+    declined_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    CONSTRAINT space_invitations_role_check CHECK ((role = ANY (ARRAY['editor'::text, 'viewer'::text])))
+);
+
+COMMENT ON TABLE public.space_invitations IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.space_invitations
+    ADD CONSTRAINT space_invitations_pkey PRIMARY KEY (id);
+
+CREATE INDEX space_invitations_email_idx ON public.space_invitations USING btree (email);
+
+CREATE UNIQUE INDEX space_invitations_pending_uq ON public.space_invitations USING btree (tenant_id, email) WHERE ((accepted_at IS NULL) AND (declined_at IS NULL) AND (revoked_at IS NULL));
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_invitations TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- space_profiles
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4217,6 +4246,15 @@ ALTER TABLE ONLY public.semp_threads
 
 ALTER TABLE ONLY public.sessions
     ADD CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.space_invitations
+    ADD CONSTRAINT space_invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.space_invitations
+    ADD CONSTRAINT space_invitations_invited_by_tenant_fkey FOREIGN KEY (tenant_id, invited_by) REFERENCES public.tenant_memberships(tenant_id, user_id);
+
+ALTER TABLE ONLY public.space_invitations
+    ADD CONSTRAINT space_invitations_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.space_profiles
     ADD CONSTRAINT space_profiles_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
