@@ -230,6 +230,46 @@ describe("space membership routes", () => {
     await vi.waitFor(() => expect(mails.length).toBeGreaterThan(before));
   }
 
+  interface Notice {
+    kind: string;
+    title: string;
+    body: string | null;
+    link_href: string | null;
+    source_table: string;
+    source_id: string;
+    tenant_id: string;
+    resolved_at: Date | null;
+  }
+
+  /** The notifications of the user about spaces, in the order they were written; read as the superuser. */
+  const noticesOf = async (caller: Caller): Promise<Notice[]> =>
+    (
+      await adminPool.query<Notice>(
+        `SELECT kind, title, body, link_href, source_table, source_id, tenant_id, resolved_at
+           FROM notifications WHERE user_id = $1 AND kind LIKE 'space\\_%' ORDER BY created_at, id`,
+        [caller.userId],
+      )
+    ).rows;
+
+  /** The notifications of the user about changes of their membership; the invitation ones are left out. */
+  const membershipNoticesOf = async (caller: Caller): Promise<Notice[]> =>
+    (await noticesOf(caller)).filter((notice) => notice.kind !== "space_invitation");
+
+  /** The invitation notifications are written after the commit and not awaited; wait for the user's `count`th. */
+  async function waitForNotices(caller: Caller, count: number): Promise<Notice[]> {
+    await vi.waitFor(async () => expect(await noticesOf(caller)).toHaveLength(count));
+    return noticesOf(caller);
+  }
+
+  const noticesInSpaces = async (): Promise<number> =>
+    Number(
+      (
+        await adminPool.query<{ n: string }>(
+          "SELECT count(*) AS n FROM notifications n JOIN tenants t ON t.id = n.tenant_id WHERE t.kind = 'space'",
+        )
+      ).rows[0]?.n,
+    );
+
   describe("inviting", () => {
     it("answers an address with an account and one without in the same way, mails and offers only the first", async () => {
       const owner = await newCaller({ displayName: "Olga" });
@@ -947,6 +987,275 @@ describe("space membership routes", () => {
       }
 
       expect(await listed(owner)).toEqual([spaceId]);
+    });
+  });
+
+  describe("membership notifications", () => {
+    it("notifies an invitee with an account in their personal tenant and nobody else, answering both addresses alike", async () => {
+      const owner = await newCaller({ displayName: "Olga" });
+      const invitee = await newCaller({ locale: "cs" });
+      const spaceId = await newSpace(owner, "Family");
+      const nobody = `${randomUUID()}@example.test`;
+
+      const known = await invite(owner, spaceId, invitee.email, "editor");
+      const unknown = await invite(owner, spaceId, nobody, "editor");
+
+      expect([known.status, await known.json()]).toEqual([unknown.status, await unknown.json()]);
+      const [notice] = await waitForNotices(invitee, 1);
+      expect(notice).toMatchObject({
+        kind: "space_invitation",
+        title: "Olga vás pozval(a) do prostoru „Family“",
+        body: "Připojit se můžete jako editor.",
+        link_href: "?page=space-invitations",
+        source_table: "space_invitations",
+        source_id: await pendingId(spaceId, invitee.email),
+        tenant_id: invitee.tenantId,
+        resolved_at: null,
+      });
+      await settleMails(owner, spaceId);
+      expect(
+        (await adminPool.query("SELECT 1 FROM notifications WHERE source_id = $1", [await pendingId(spaceId, nobody)]))
+          .rowCount,
+      ).toBe(0);
+      expect(await noticesInSpaces()).toBe(0);
+    });
+
+    it("writes the invitation notification without a mailer", async () => {
+      const owner = await newCaller();
+      const invitee = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+      const sentBefore = mails.length;
+      const dispatch = await createDispatcher(runtimePool, {
+        passwordResetMailer: noopMailer,
+        appBaseUrl: "https://alldots.example.test",
+        setupToken: "unused-setup-token",
+        moduleRegistry,
+        blobStorage: new LocalFsBlobStorageWriter(join(tmpdir(), `alldots-test-blobs-${randomUUID()}`)),
+        maxFileSizeBytes: 10 * 1024 * 1024,
+        customRouteDependencies: { throttle },
+      });
+      const unmailed = createServer(dispatch);
+      await new Promise<void>((resolve) => unmailed.listen(0, "127.0.0.1", resolve));
+      try {
+        const address = unmailed.address();
+        if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
+        const response = await fetch(`http://127.0.0.1:${address.port}/api/spaces/${spaceId}/invitations`, {
+          method: "POST",
+          headers: owner.headers,
+          body: JSON.stringify({ email: invitee.email, role: "viewer" }),
+        });
+        expect(response.status).toBe(202);
+      } finally {
+        await new Promise<void>((resolve) => unmailed.close(() => resolve()));
+      }
+
+      expect(await waitForNotices(invitee, 1)).toEqual([expect.objectContaining({ kind: "space_invitation" })]);
+      expect(mails).toHaveLength(sentBefore);
+    });
+
+    it("leaves the invitee one unresolved notification when the invitation is renewed", async () => {
+      const owner = await newCaller();
+      const invitee = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+
+      await invite(owner, spaceId, invitee.email, "viewer");
+      await waitForNotices(invitee, 1);
+      await invite(owner, spaceId, invitee.email, "editor");
+
+      const notices = await waitForNotices(invitee, 2);
+      expect(notices.map((notice) => [notice.kind, notice.resolved_at === null])).toEqual([
+        ["space_invitation", false],
+        ["space_invitation", true],
+      ]);
+      expect(notices.filter((notice) => notice.resolved_at === null)).toEqual([
+        expect.objectContaining({ body: "You can join as editor." }),
+      ]);
+    });
+
+    it.each([
+      [
+        "accepting",
+        (invitee: Caller, _owner: Caller, _spaceId: string, id: string) =>
+          call(invitee, "POST", `/api/space-invitations/${id}/accept`),
+      ],
+      [
+        "declining",
+        (invitee: Caller, _owner: Caller, _spaceId: string, id: string) =>
+          call(invitee, "POST", `/api/space-invitations/${id}/decline`),
+      ],
+      [
+        "revoking",
+        (_invitee: Caller, owner: Caller, spaceId: string, id: string) =>
+          call(owner, "POST", `/api/spaces/${spaceId}/invitations/${id}/revoke`),
+      ],
+    ])("resolves the invitee's notification when %s the invitation", async (_label, answer) => {
+      const owner = await newCaller();
+      const invitee = await newCaller();
+      const bystander = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+      await invite(owner, spaceId, invitee.email, "viewer");
+      await invite(owner, spaceId, bystander.email, "viewer");
+      await waitForNotices(invitee, 1);
+      await waitForNotices(bystander, 1);
+
+      expect((await answer(invitee, owner, spaceId, await pendingId(spaceId, invitee.email))).status).toBe(200);
+
+      await vi.waitFor(async () =>
+        expect((await noticesOf(invitee)).map((notice) => notice.resolved_at !== null)).toEqual([true]),
+      );
+      expect((await noticesOf(bystander)).map((notice) => notice.resolved_at)).toEqual([null]);
+    });
+
+    it("leaves no unresolved notification when the invitation is answered before it is written", async () => {
+      const owner = await newCaller();
+      const invitee = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+
+      await joinSpace(owner, spaceId, invitee, "viewer");
+      await settleMails(owner, spaceId);
+      await vi.waitFor(async () => expect((await noticesOf(invitee)).every((notice) => notice.resolved_at)).toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect((await noticesOf(invitee)).filter((notice) => notice.resolved_at === null)).toEqual([]);
+    });
+
+    it("keeps the invitation and the answer 202 when the notification cannot be written", async () => {
+      const owner = await newCaller();
+      const invitee = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+      mails = [];
+      // A state the API cannot produce: every insert of a space invitation notification is refused.
+      await adminPool.query(
+        `CREATE FUNCTION refuse_space_invitation_notice() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$`,
+      );
+      await adminPool.query(
+        `CREATE TRIGGER refuse_space_invitation_notice BEFORE INSERT ON notifications
+           FOR EACH ROW WHEN (NEW.kind = 'space_invitation') EXECUTE FUNCTION refuse_space_invitation_notice()`,
+      );
+      try {
+        const response = await invite(owner, spaceId, invitee.email, "viewer");
+        expect([response.status, okBody.parse(await response.json())]).toEqual([202, { ok: true }]);
+        await vi.waitFor(() => expect(mails).toHaveLength(1));
+      } finally {
+        await adminPool.query("DROP TRIGGER refuse_space_invitation_notice ON notifications");
+        await adminPool.query("DROP FUNCTION refuse_space_invitation_notice()");
+      }
+
+      expect(await invitationRows(spaceId, invitee.email)).toHaveLength(1);
+      expect(await offersOf(invitee)).toHaveLength(1);
+      expect(await noticesOf(invitee)).toEqual([]);
+    });
+
+    it("tells a removed member, a member whose role changed and a new owner, each in their own tenant and locale", async () => {
+      const owner = await newCaller();
+      const removed = await newCaller({ locale: "cs" });
+      const demoted = await newCaller();
+      const successor = await newCaller({ locale: "cs" });
+      const spaceId = await newSpace(owner, "Family");
+      await joinSpace(owner, spaceId, removed, "editor");
+      await joinSpace(owner, spaceId, demoted, "editor");
+      await joinSpace(owner, spaceId, successor, "viewer");
+      const noticesBefore = await noticesInSpaces();
+
+      expect((await call(owner, "POST", `/api/spaces/${spaceId}/members/${removed.userId}/remove`)).status).toBe(200);
+      expect(
+        (await call(owner, "PATCH", `/api/spaces/${spaceId}/members/${demoted.userId}`, { role: "viewer" })).status,
+      ).toBe(200);
+      expect((await call(owner, "POST", `/api/spaces/${spaceId}/ownership`, { userId: successor.userId })).status).toBe(
+        200,
+      );
+
+      expect(await membershipNoticesOf(removed)).toEqual([
+        expect.objectContaining({
+          kind: "space_member_removed",
+          title: "Byli jste odebráni z prostoru „Family“",
+          link_href: "?page=spaces",
+          source_table: "tenants",
+          source_id: spaceId,
+          tenant_id: removed.tenantId,
+        }),
+      ]);
+      expect(await membershipNoticesOf(demoted)).toEqual([
+        expect.objectContaining({
+          kind: "space_role_changed",
+          title: 'Your role in the space "Family" changed',
+          body: 'Your role in "Family" is now viewer.',
+          link_href: "?page=spaces",
+          tenant_id: demoted.tenantId,
+        }),
+      ]);
+      const successorNotices = await membershipNoticesOf(successor);
+      expect(successorNotices).toEqual([
+        expect.objectContaining({
+          kind: "space_role_changed",
+          body: "Vaše role v prostoru „Family“ je nyní vlastník.",
+          tenant_id: successor.tenantId,
+        }),
+      ]);
+      expect(await membershipNoticesOf(owner)).toEqual([]);
+      expect(await noticesInSpaces()).toBe(noticesBefore);
+    });
+
+    it("tells nobody when a member leaves, and the owner nothing about their own action", async () => {
+      const owner = await newCaller();
+      const member = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+      await joinSpace(owner, spaceId, member, "editor");
+
+      expect((await call(member, "POST", `/api/spaces/${spaceId}/leave`)).status).toBe(200);
+
+      expect(await membershipNoticesOf(member)).toEqual([]);
+      expect(await membershipNoticesOf(owner)).toEqual([]);
+    });
+
+    it("tells every other active member that the space was deleted, by the name it had, and nobody else", async () => {
+      const owner = await newCaller();
+      const editor = await newCaller({ locale: "cs" });
+      const viewer = await newCaller();
+      const left = await newCaller();
+      const removed = await newCaller();
+      const invited = await newCaller();
+      const spaceId = await newSpace(owner, "Family");
+      for (const [member, role] of [
+        [editor, "editor"],
+        [viewer, "viewer"],
+        [left, "editor"],
+        [removed, "editor"],
+      ] as const) {
+        await joinSpace(owner, spaceId, member, role);
+      }
+      await call(left, "POST", `/api/spaces/${spaceId}/leave`);
+      await call(owner, "POST", `/api/spaces/${spaceId}/members/${removed.userId}/remove`);
+      await invite(owner, spaceId, invited.email, "viewer");
+      await waitForNotices(invited, 1);
+      const removedBefore = await membershipNoticesOf(removed);
+
+      expect(await outcome(await call(owner, "DELETE", `/api/spaces/${spaceId}`, { name: "Family" }))).toEqual([
+        200,
+        null,
+      ]);
+
+      expect(await membershipNoticesOf(editor)).toEqual([
+        expect.objectContaining({
+          kind: "space_deleted",
+          title: "Prostor „Family“ byl smazán",
+          link_href: "?page=spaces",
+          tenant_id: editor.tenantId,
+        }),
+      ]);
+      expect(await membershipNoticesOf(viewer)).toEqual([
+        expect.objectContaining({
+          kind: "space_deleted",
+          title: 'The space "Family" was deleted',
+          tenant_id: viewer.tenantId,
+        }),
+      ]);
+      expect(await membershipNoticesOf(owner)).toEqual([]);
+      expect(await membershipNoticesOf(left)).toEqual([]);
+      expect(await membershipNoticesOf(removed)).toEqual(removedBefore);
+      expect((await noticesOf(invited)).map((notice) => notice.kind)).toEqual(["space_invitation"]);
+      expect(await noticesInSpaces()).toBe(0);
     });
   });
 

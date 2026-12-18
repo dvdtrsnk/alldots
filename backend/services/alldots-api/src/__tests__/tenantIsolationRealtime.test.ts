@@ -1974,19 +1974,40 @@ describe("realtime isolation across two tenants", () => {
     async function newSpace(withB: boolean): Promise<SpaceFixture> {
       const spaceId = await createSpace(pool, { ownerUserId: tenantA.userId, name: "Realtime space" });
       if (withB) {
-        await runAsSystem("test:join-space", async () => {
-          await inviteToSpace(pool, {
+        // The invitation's notification is written after the commit and not awaited, and B's socket is told of its
+        // creation and of its resolution; wait for each and discard it, so the tests below see only what they cause.
+        const notificationOfB = async (resolved: boolean): Promise<void> => {
+          await waitUntil(
+            async () =>
+              (
+                await adminPool.query(
+                  `SELECT 1 FROM notifications
+                    WHERE user_id = $1 AND kind = 'space_invitation' AND (resolved_at IS NOT NULL) = $3
+                      AND source_id IN (SELECT id::text FROM space_invitations WHERE tenant_id = $2)`,
+                  [tenantB.userId, spaceId, resolved],
+                )
+              ).rowCount === 1,
+            `the invitation notification of B's user is ${resolved ? "resolved" : "written"}`,
+          );
+          await b1.drainUntil((frame) => frame.kind === "text" && frame.type === "notification");
+        };
+        await runAsSystem("test:join-space", () =>
+          inviteToSpace(pool, {
             spaceId,
             inviterUserId: tenantA.userId,
             email: tenantB.email,
             role: "editor",
             appBaseUrl: "http://localhost",
             mailer: null,
-          });
+          }),
+        );
+        await notificationOfB(false);
+        await runAsSystem("test:join-space", async () => {
           const offer = (await listSpaceInvitationOffers(pool, tenantB.userId))[0];
           if (!offer) throw new Error("The invitation was not offered to B's user");
           await acceptSpaceInvitation(pool, offer.id, tenantB.userId);
         });
+        await notificationOfB(true);
       }
       return runInTenant(spaceId, async () => {
         const database = await chokePoint.createDatabase({ name: "Space fixtures" });

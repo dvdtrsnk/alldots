@@ -29,7 +29,7 @@ describe("notification kind policy", () => {
     }
   });
 
-  it("never pushes info kinds, and pushes only approvals, Semp problems, calendar invitations and calendar changes", () => {
+  it("never pushes info kinds, and pushes only approvals, Semp problems, calendar invitations, calendar changes and the space notices that need no wait", () => {
     for (const kind of NOTIFICATION_KINDS) {
       const policy = policyForKind(kind);
       const isInfo = policy.category === "problems" && policy.severity === "info";
@@ -44,6 +44,9 @@ describe("notification kind policy", () => {
       "calendar_event_changed",
       "calendar_invitation",
       "semp_problem",
+      "space_deleted",
+      "space_invitation",
+      "space_member_removed",
     ]);
   });
 
@@ -56,6 +59,10 @@ describe("notification kind policy", () => {
       calendar_event_changed: "calendarChanges",
       calendar_event_cancelled: "calendarChanges",
       calendar_change_overwritten: "calendarChanges",
+      space_invitation: "invites",
+      space_member_removed: "invites",
+      space_role_changed: "invites",
+      space_deleted: "invites",
       mail_sync_error: "problems/critical",
       mail_sync_stalled: "problems/critical",
       backup_restore_failed: "problems/critical",

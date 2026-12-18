@@ -14,6 +14,11 @@ import {
   requireActiveSpaceOwner,
   requireSpaceOwner,
 } from "./membershipsStore.js";
+import {
+  resolveAnsweredInvitationNotification,
+  resolveRevokedInvitationNotification,
+  writeSpaceInvitationNotification,
+} from "./spaceNotifications.js";
 import { buildSpaceInvitationsUrl, type SpaceInvitationMailer } from "./spaceInvitationMail.js";
 import { GRANTABLE_SPACE_ROLES, parseGrantableSpaceRole, type GrantableSpaceRole } from "./spaceMembers.js";
 import { getSpaceProfile } from "./spaceProfilesStore.js";
@@ -26,6 +31,15 @@ const PENDING = "accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS N
 
 /** Not accepted, declined or revoked; an expired invitation still holds the one pending slot of its address. */
 const UNRESOLVED = "accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL";
+
+/** Locks the invitation `FOR SHARE` when the term that began at `term` (`created_at` as text) is still pending. */
+async function lockPendingTerm(client: PoolClient, invitationId: string, term: string): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `SELECT 1 FROM space_invitations WHERE id = $1 AND created_at::text = $2 AND ${PENDING} FOR SHARE`,
+    [invitationId, term],
+  );
+  return rowCount === 1;
+}
 
 /** The trimmed, lower-cased address; the same normalization `users.email` has. */
 export function parseInvitationEmail(value: unknown): string {
@@ -76,8 +90,8 @@ async function sendInvitationMail(
 /**
  * Records a pending invitation of the address, or renews the one it had with the new role and a new term; the caller
  * is the space's owner. The answer is the same whether or not an account has the address, and an address that is
- * already an active member (the owner's included) changes nothing. Only an address with an account is mailed, after
- * the commit; the send is not awaited, so a failure is logged and never changes the answer.
+ * already an active member (the owner's included) changes nothing. Only an address with an account is mailed and
+ * notified, after the commit; neither is awaited, so a failure is logged and never changes the answer.
  */
 export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Promise<void> {
   const email = parseInvitationEmail(input.email);
@@ -97,22 +111,44 @@ export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Prom
     requireSpaceOwner(memberships, input.inviterUserId);
     if (invitee && memberships.get(invitee.id)?.state === "active") return;
 
-    const { rows } = await client.query<{ id: string }>(
+    const { rows } = await client.query<{ id: string; term: string }>(
       `INSERT INTO space_invitations (tenant_id, email, role, invited_by, expires_at)
        VALUES ($1, $2, $3, $4, now() + ($5::int * interval '1 day'))
        ON CONFLICT (tenant_id, email) WHERE ${UNRESOLVED}
        DO UPDATE SET role = EXCLUDED.role, invited_by = EXCLUDED.invited_by, created_at = now(),
                      expires_at = EXCLUDED.expires_at
-       RETURNING id`,
+       RETURNING id, created_at::text AS term`,
       [input.spaceId, email, role, input.inviterUserId, SPACE_INVITATION_TTL_DAYS],
     );
-    const invitationId = requireSingleRow(rows, "space invitation").id;
+    const { id: invitationId, term } = requireSingleRow(rows, "space invitation");
 
     const { rows: inviters } = await client.query<{ display_name: string | null; email: string }>(
       "SELECT display_name, email FROM users WHERE id = $1",
       [input.inviterUserId],
     );
     const inviter = requireSingleRow(inviters, "inviter user");
+    const inviterName = inviter.display_name ?? inviter.email;
+    if (invitee) {
+      runAfterCommit(client, () => {
+        void writeSpaceInvitationNotification(
+          pool,
+          {
+            invitationId,
+            spaceId: input.spaceId,
+            inviteeUserId: invitee.id,
+            inviterName,
+            role,
+            transitionInstance: term,
+          },
+          (notificationClient) => lockPendingTerm(notificationClient, invitationId, term),
+        ).catch((err: unknown) => {
+          logger.error(
+            { invitationId, errorName: errorName(err) },
+            "inviteToSpace: failed to write the space invitation notification",
+          );
+        });
+      });
+    }
     const mailer = input.mailer;
     if (invitee && mailer) {
       const invitation: MailedInvitation = {
@@ -120,7 +156,7 @@ export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Prom
         spaceId: input.spaceId,
         to: email,
         locale: invitee.locale,
-        inviterName: inviter.display_name ?? inviter.email,
+        inviterName,
         url: buildSpaceInvitationsUrl(input.appBaseUrl),
       };
       runAfterCommit(client, () => {
@@ -165,7 +201,10 @@ export async function listPendingSpaceInvitations(
   }));
 }
 
-/** A pending invitation that is not the space's is the same `NotFoundError` as an unknown id. */
+/**
+ * A pending invitation that is not the space's is the same `NotFoundError` as an unknown id. The invitee's
+ * notification is resolved in the background, so the answer is the same whether or not an account has the address.
+ */
 export async function revokeSpaceInvitation(
   pool: Pool,
   action: { spaceId: string; actorUserId: string; invitationId: string },
@@ -173,11 +212,14 @@ export async function revokeSpaceInvitation(
   await withTransaction(pool, async (client) => {
     await lockSpaceForMembershipChange(client, action.spaceId);
     requireSpaceOwner(await lockSpaceMemberships(client, action.spaceId, [action.actorUserId]), action.actorUserId);
-    const result = await client.query(
-      `UPDATE space_invitations SET revoked_at = now() WHERE id = $1 AND tenant_id = $2 AND ${PENDING}`,
+    const result = await client.query<{ email: string }>(
+      `UPDATE space_invitations SET revoked_at = now() WHERE id = $1 AND tenant_id = $2 AND ${PENDING}
+       RETURNING email`,
       [action.invitationId, action.spaceId],
     );
     if (result.rowCount === 0) throw new NotFoundError("Not found");
+    const revoked = requireSingleRow(result.rows, "revoked space invitation");
+    runAfterCommit(client, () => resolveRevokedInvitationNotification(pool, action.invitationId, revoked.email));
   });
 }
 
@@ -272,6 +314,7 @@ export async function acceptSpaceInvitation(pool: Pool, invitationId: string, us
     );
     await activateMembership(client, invitation.tenantId, userId, invitation.role);
   });
+  await resolveAnsweredInvitationNotification(pool, invitationId, userId);
 }
 
 export async function declineSpaceInvitation(pool: Pool, invitationId: string, userId: string): Promise<void> {
@@ -282,6 +325,7 @@ export async function declineSpaceInvitation(pool: Pool, invitationId: string, u
       "space invitation decline",
     );
   });
+  await resolveAnsweredInvitationNotification(pool, invitationId, userId);
 }
 
 /** Erases every invitation of the space in any state; the purge calls it before it deletes the space's memberships. */

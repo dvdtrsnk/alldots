@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-edf4606c-c6a1-4396-aedc-e4a0577fdfbb"
 title: "[shared-spaces-2 02/07] Notify users about space invitations and membership changes"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-416ed98c-6052-4797-abf9-a53ffd41450a"
 assignees: []
 milestone: null
 createdAt: "2026-12-18T10:11:46.639Z"
-updatedAt: "2026-12-18T10:55:08.108Z"
-closedAt: null
+updatedAt: "2026-12-18T12:48:09.595Z"
+closedAt: "2026-12-18T12:48:09.595Z"
 source: null
 approval: {"specSha256":"90d0f7f1abde7e7901e285ec2f0a7bfceca7fb9bbf2fc8da865f1461f5a181fd","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-18T10:55:08.108Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"129b0c62b6909f95510b71770c7c639e182553eb","at":"2026-12-18T12:48:09.595Z"}
 ---
 **Blocked by:** sp-4a577834-4e66-4eb2-99eb-264d289cf18f
 
