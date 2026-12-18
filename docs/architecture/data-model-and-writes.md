@@ -217,6 +217,8 @@ empties the write registries.
   was. Relation edges, schema rows, views and document history rows carry no attribution. They reach clients as
   `createdBy` and `lastEditedBy` on the item envelope and `lastEditedByUserId` on a page summary. The purge of a user's
   account clears the columns that name them (`detachUsersFromSpaces`) and never moves them to another member.
+- A value of a `member` property is stored in `items.properties` as a JSON array of user ids (see Properties for the
+  checks on a write).
 - Every foreign key to an item is `(tenant_id, <column>) REFERENCES items (tenant_id, id)`: FK checks
   ignore RLS, so another tenant's item id fails exactly like a random one, and the deploy-time verifier
   refuses any other shape (`itemForeignKey`). An FK violation (23503) reaches an HTTP caller as 409
@@ -291,6 +293,8 @@ empties the write registries.
   (`detachUsersFromSpaces`). The type has no conversion to or from another type, cannot be sorted by and has no facet; a
   filter on it takes `in` (any of the given ids), `is_empty` and `is_not_empty` and refuses every other condition with 400.
   A space's Tasks have the user-owned `assignees` of this type; a personal tenant's do not.
+- An item create or property update made under an acting user records it as the item's attribution, whatever properties
+  it writes; none of the property types takes it from a value (see Storage).
 - Property read order is `initial_position ASC NULLS LAST, key`. `createDatabaseWithProperties`
   stores positions (title 0, then input order); every later property has a null position.
 
