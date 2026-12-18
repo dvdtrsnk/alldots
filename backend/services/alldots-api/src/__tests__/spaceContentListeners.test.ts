@@ -185,7 +185,12 @@ describe("the content listeners in a space", () => {
     });
   }
 
-  const rowTenant = async (table: string, column: string, id: string): Promise<string | undefined> =>
+  // `table` and `column` are members of the literal unions, never caller input.
+  const rowTenant = async (
+    table: "items" | "blobs" | "docs",
+    column: "id" | "item_id",
+    id: string,
+  ): Promise<string | undefined> =>
     (await adminPool.query<{ tenant_id: string }>(`SELECT tenant_id FROM ${table} WHERE ${column} = $1`, [id])).rows[0]
       ?.tenant_id;
 
