@@ -4,7 +4,13 @@ import { useLocale, useTranslate } from "../../i18n/index.js";
 import type { Locale, MessageKey } from "../../i18n/messages.js";
 import { formatDateTime } from "../../i18n/format.js";
 import { OperationError, toOperationError } from "../../api/genericOperations.js";
-import type { AccountOperations, TenantExport, TenantExportStatus } from "../../api/accountOperations.js";
+import {
+  SpaceOwnershipPendingError,
+  type AccountOperations,
+  type TenantExport,
+  type TenantExportStatus,
+} from "../../api/accountOperations.js";
+import type { SpaceOperations } from "../../api/spaceOperations.js";
 import { useAsyncResource } from "../mailbox/useAsyncResource.js";
 
 const EXPORT_STATUS_KEYS: Record<TenantExportStatus, MessageKey> = {
@@ -18,19 +24,22 @@ const EXPORT_STATUS_KEYS: Record<TenantExportStatus, MessageKey> = {
  * The caller's own account page (issue #1083): the data export and self-deletion. Export requests
  * and the download links go through `operations`; deleting the account re-checks the password on
  * the server, and a success hands control to `onAccountDeleted`, which ends the session. The page
- * never touches `window.location` itself.
+ * never touches `window.location` itself. A deletion refused because the account still owns spaces
+ * with other members names those spaces through `spaceOperations`.
  */
 export function AccountPage({
   operations,
+  spaceOperations,
   onAccountDeleted,
 }: {
   operations: AccountOperations;
+  spaceOperations: SpaceOperations;
   onAccountDeleted: () => void;
 }) {
   return (
     <section className="account-page">
       <ExportSection operations={operations} />
-      <DeleteSection operations={operations} onAccountDeleted={onAccountDeleted} />
+      <DeleteSection operations={operations} spaceOperations={spaceOperations} onAccountDeleted={onAccountDeleted} />
     </section>
   );
 }
@@ -113,26 +122,34 @@ function ExportRow({
 
 function DeleteSection({
   operations,
+  spaceOperations,
   onAccountDeleted,
 }: {
   operations: AccountOperations;
+  spaceOperations: SpaceOperations;
   onAccountDeleted: () => void;
 }) {
   const t = useTranslate();
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [ownedSpaceIds, setOwnedSpaceIds] = useState<readonly string[] | null>(null);
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPending(true);
     setMessage(null);
+    setOwnedSpaceIds(null);
     try {
       await operations.deleteAccount(password);
     } catch (error) {
       setPending(false);
       setPassword("");
-      setMessage(deleteFailureMessage(error, t));
+      if (error instanceof SpaceOwnershipPendingError) {
+        setOwnedSpaceIds(error.spaceIds);
+      } else {
+        setMessage(deleteFailureMessage(error, t));
+      }
       return;
     }
     // The session ends with this call; the page is not shown again, so the pending flag is left set.
@@ -159,7 +176,32 @@ function DeleteSection({
         </button>
       </form>
       {message ? <p role="alert">{message}</p> : null}
+      {ownedSpaceIds ? <OwnedSpaces spaceIds={ownedSpaceIds} operations={spaceOperations} /> : null}
     </section>
+  );
+}
+
+/** The refusal of a deletion while spaces with other members are still owned: each space by name, and the way to manage them. */
+function OwnedSpaces({ spaceIds, operations }: { spaceIds: readonly string[]; operations: SpaceOperations }) {
+  const t = useTranslate();
+  const { resource, reload } = useAsyncResource(() => operations.listSpaces(), [operations]);
+
+  return (
+    <div role="alert">
+      <p>{t("account.delete.spacesPending")}</p>
+      {resource.status === "loading" ? <LoadingState /> : null}
+      {resource.status === "failed" ? <ErrorState error={resource.error} onRetry={reload} /> : null}
+      {resource.status === "ready" ? (
+        <ul>
+          {resource.value
+            .filter((space) => spaceIds.includes(space.id))
+            .map((space) => (
+              <li key={space.id}>{space.name}</li>
+            ))}
+        </ul>
+      ) : null}
+      <a href="?page=spaces">{t("account.delete.spacesPending.open")}</a>
+    </div>
   );
 }
 

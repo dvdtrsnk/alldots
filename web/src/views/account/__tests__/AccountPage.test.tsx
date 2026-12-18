@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../../i18n/index.js";
 import { OperationError } from "../../../api/genericOperations.js";
-import type { AccountOperations, TenantExport } from "../../../api/accountOperations.js";
+import {
+  SpaceOwnershipPendingError,
+  type AccountOperations,
+  type TenantExport,
+} from "../../../api/accountOperations.js";
+import type { SpaceOperations } from "../../../api/spaceOperations.js";
+import { makeSpace, makeSpaceOperations } from "../../../test/fakeSpaceOperations.js";
 import { AccountPage } from "../AccountPage.js";
 
 function makeExport(overrides: Partial<TenantExport> = {}): TenantExport {
@@ -28,10 +34,14 @@ function makeOperations(overrides: Partial<AccountOperations> = {}): AccountOper
   };
 }
 
-function renderPage(operations: AccountOperations, onAccountDeleted = vi.fn()) {
+function renderPage(
+  operations: AccountOperations,
+  onAccountDeleted = vi.fn(),
+  spaceOperations: SpaceOperations = makeSpaceOperations(),
+) {
   render(
     <I18nProvider locale="en">
-      <AccountPage operations={operations} onAccountDeleted={onAccountDeleted} />
+      <AccountPage operations={operations} spaceOperations={spaceOperations} onAccountDeleted={onAccountDeleted} />
     </I18nProvider>,
   );
   return { onAccountDeleted };
@@ -169,5 +179,46 @@ describe("AccountPage deletion", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The account could not be deleted: boom");
     expect(onAccountDeleted).not.toHaveBeenCalled();
+  });
+
+  it("names the owned spaces and links to the spaces page when the deletion is refused for ownership", async () => {
+    const home = makeSpace({ id: "0d0b2f55-8f7f-4a6f-9c2e-0a5a1d7f3c11", name: "Home" });
+    const trip = makeSpace({ id: "5b6e8a54-1a52-4f5b-8d7a-6a2d3c9e4f22", name: "Trip" });
+    const solo = makeSpace({ id: "7e9f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b", name: "Solo" });
+    const operations = makeOperations({
+      deleteAccount: vi.fn(async () => {
+        throw new SpaceOwnershipPendingError([home.id, trip.id], 409);
+      }),
+    });
+    const spaceOperations = makeSpaceOperations({ listSpaces: vi.fn(async () => [home, solo, trip]) });
+    const { onAccountDeleted } = renderPage(operations, vi.fn(), spaceOperations);
+
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your account still owns spaces with other members.");
+    expect(await within(alert).findByText("Home")).toBeInTheDocument();
+    expect(within(alert).getByText("Trip")).toBeInTheDocument();
+    expect(within(alert).queryByText("Solo")).not.toBeInTheDocument();
+    expect(within(alert).getByRole("link", { name: "Open spaces" })).toHaveAttribute("href", "?page=spaces");
+    expect(onAccountDeleted).not.toHaveBeenCalled();
+  });
+
+  it("drops the ownership refusal when the next deletion attempt fails differently", async () => {
+    const deleteAccount = vi
+      .fn<AccountOperations["deleteAccount"]>()
+      .mockRejectedValueOnce(new SpaceOwnershipPendingError(["0d0b2f55-8f7f-4a6f-9c2e-0a5a1d7f3c11"], 409))
+      .mockRejectedValueOnce(new OperationError("retryable", "boom", 500));
+    renderPage(makeOperations({ deleteAccount }));
+
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    await screen.findByRole("link", { name: "Open spaces" });
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The account could not be deleted: boom");
+    expect(screen.queryByRole("link", { name: "Open spaces" })).not.toBeInTheDocument();
   });
 });

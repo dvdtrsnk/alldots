@@ -1,0 +1,512 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { I18nProvider } from "../../../i18n/index.js";
+import { cs, en, type Locale } from "../../../i18n/messages.js";
+import { OperationError } from "../../../api/genericOperations.js";
+import {
+  SPACE_FAILURE_CODES,
+  SpaceOperationError,
+  type PendingSpaceInvitation,
+  type Space,
+  type SpaceMember,
+  type SpaceOperations,
+} from "../../../api/spaceOperations.js";
+import {
+  makeMember,
+  makePendingInvitation,
+  makeSpace,
+  makeSpaceOperations,
+} from "../../../test/fakeSpaceOperations.js";
+import { SpacesPage } from "../SpacesPage.js";
+
+const HOME = makeSpace({ id: "s-home", name: "Home", role: "owner" });
+const CLUB = makeSpace({ id: "s-club", name: "Club", role: "editor" });
+const SAM = makeMember({ userId: "u-sam", displayName: "Sam Owner", email: "sam@example.test", role: "owner" });
+const ALEX = makeMember({ userId: "u-alex", displayName: "Alex Example", email: "alex@example.test", role: "editor" });
+const BO = makeMember({ userId: "u-bo", displayName: null, email: "bo@example.test", role: "viewer" });
+const LEE = makeMember({ userId: "u-lee", displayName: "Lee Left", email: "lee@example.test", state: "left" });
+const RAY = makeMember({ userId: "u-ray", displayName: "Ray Removed", email: "ray@example.test", state: "removed" });
+const PENDING = makePendingInvitation({ id: "inv-1", email: "new@example.test", role: "viewer" });
+
+function renderPage(operations: SpaceOperations, locale: Locale = "en") {
+  render(
+    <I18nProvider locale={locale}>
+      <SpacesPage operations={operations} />
+    </I18nProvider>,
+  );
+}
+
+/** An owner of HOME whose members and pending invitations are the given lists, read from the objects so a test can change them. */
+function ownerOperations(
+  world: { spaces: Space[]; members: SpaceMember[]; invitations: PendingSpaceInvitation[] },
+  overrides: Partial<SpaceOperations> = {},
+) {
+  return makeSpaceOperations({
+    listSpaces: vi.fn(async () => world.spaces),
+    listMembers: vi.fn(async () => world.members),
+    listInvitations: vi.fn(async () => world.invitations),
+    ...overrides,
+  });
+}
+
+async function openSpace(name: string) {
+  await userEvent.click(await screen.findByRole("button", { name }));
+  return screen.findByRole("region", { name });
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("SpacesPage list and view by role", () => {
+  it("lists the spaces with the caller's role in each", async () => {
+    renderPage(makeSpaceOperations({ listSpaces: vi.fn(async () => [CLUB, HOME]) }));
+
+    const list = (await screen.findByRole("heading", { name: "Your spaces" })).closest("section")!;
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Club");
+    expect(rows[0]).toHaveTextContent("Editor");
+    expect(rows[1]).toHaveTextContent("Home");
+    expect(rows[1]).toHaveTextContent("Owner");
+  });
+
+  it("says so when the caller has no space", async () => {
+    renderPage(makeSpaceOperations());
+
+    expect(await screen.findByText("You are not a member of any space yet")).toBeInTheDocument();
+  });
+
+  it("shows the owner an editable profile, the active members, the pending invitations and the owner actions", async () => {
+    const operations = ownerOperations({
+      spaces: [HOME],
+      members: [SAM, ALEX, BO, LEE, RAY],
+      invitations: [PENDING],
+    });
+    renderPage(operations);
+
+    const detail = await openSpace("Home");
+
+    expect(within(detail).getByLabelText("Name")).toHaveValue("Home");
+    expect(within(detail).getByLabelText("Time zone")).toHaveValue("Europe/Prague");
+    expect(within(detail).getByLabelText("Language")).toHaveValue("en");
+    expect(await within(detail).findByText("Sam Owner")).toBeInTheDocument();
+    expect(within(detail).getByText("Alex Example")).toBeInTheDocument();
+    expect(within(detail).getByText("bo@example.test")).toBeInTheDocument();
+    expect(within(detail).queryByText("Lee Left")).not.toBeInTheDocument();
+    expect(within(detail).queryByText("Ray Removed")).not.toBeInTheDocument();
+    expect(within(detail).getByLabelText("Role of Alex Example")).toHaveValue("editor");
+    expect(within(detail).getByLabelText("Role of bo@example.test")).toHaveValue("viewer");
+    expect(within(detail).queryByLabelText("Role of Sam Owner")).not.toBeInTheDocument();
+    expect(await within(detail).findByText(/new@example\.test, Viewer, expires/)).toBeInTheDocument();
+    expect(within(detail).getByRole("heading", { name: "Delete space" })).toBeInTheDocument();
+    expect(within(detail).queryByRole("button", { name: "Leave space" })).not.toBeInTheDocument();
+  });
+
+  it.each(["editor", "viewer"] as const)(
+    "shows %s the profile read-only, the members, and only leave as an action",
+    async (role) => {
+      const space = makeSpace({ id: "s-club", name: "Club", role, timezone: "Europe/Berlin", locale: "cs" });
+      const operations = makeSpaceOperations({
+        listSpaces: vi.fn(async () => [space]),
+        listMembers: vi.fn(async () => [SAM, ALEX, LEE]),
+      });
+      renderPage(operations);
+
+      const detail = await openSpace("Club");
+
+      expect(await within(detail).findByText("Sam Owner")).toBeInTheDocument();
+      expect(within(detail).queryByText("Lee Left")).not.toBeInTheDocument();
+      expect(within(detail).getByText("Europe/Berlin")).toBeInTheDocument();
+      expect(within(detail).getByText("Czech")).toBeInTheDocument();
+      expect(within(detail).queryByRole("textbox")).not.toBeInTheDocument();
+      expect(within(detail).queryByRole("combobox")).not.toBeInTheDocument();
+      expect(within(detail).queryByRole("heading", { name: "Invite someone" })).not.toBeInTheDocument();
+      expect(within(detail).queryByRole("heading", { name: "Pending invitations" })).not.toBeInTheDocument();
+      expect(within(detail).queryByRole("heading", { name: "Delete space" })).not.toBeInTheDocument();
+      expect(within(detail).queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
+      expect(within(detail).queryByRole("button", { name: /owner$/ })).not.toBeInTheDocument();
+      expect(within(detail).getByRole("button", { name: "Leave space" })).toBeInTheDocument();
+      expect(operations.listInvitations).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("SpacesPage writes of the owner", () => {
+  it("creates a space by its trimmed name and lists it as the caller's own", async () => {
+    const world = { spaces: [] as Space[], members: [] as SpaceMember[], invitations: [] as PendingSpaceInvitation[] };
+    const trip = makeSpace({ id: "s-trip", name: "Trip", role: "owner" });
+    const operations = ownerOperations(world, {
+      createSpace: vi.fn(async () => {
+        world.spaces = [trip];
+        return trip;
+      }),
+    });
+    renderPage(operations);
+    await screen.findByText("You are not a member of any space yet");
+
+    await userEvent.type(screen.getByLabelText("Name"), "  Trip  ");
+    await userEvent.click(screen.getByRole("button", { name: "Create space" }));
+
+    expect(operations.createSpace).toHaveBeenCalledExactlyOnceWith("Trip");
+    const list = screen.getByRole("heading", { name: "Your spaces" }).closest("section")!;
+    await waitFor(() => expect(within(list).getByRole("listitem")).toHaveTextContent("Owner"));
+    expect(within(list).getByRole("listitem")).toHaveTextContent("Trip");
+    expect(await screen.findByRole("region", { name: "Trip" })).toBeInTheDocument();
+    expect(operations.listSpaces).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a refused creation and keeps the typed name", async () => {
+    const operations = makeSpaceOperations({
+      createSpace: vi.fn(async () => {
+        throw new SpaceOperationError("rate_limited", 429);
+      }),
+    });
+    renderPage(operations);
+    await screen.findByText("You are not a member of any space yet");
+
+    await userEvent.type(screen.getByLabelText("Name"), "Trip");
+    await userEvent.click(screen.getByRole("button", { name: "Create space" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests. Try again later.");
+    expect(screen.getByLabelText("Name")).toHaveValue("Trip");
+  });
+
+  it("saves only the changed profile fields and reads the space, its members and invitations again", async () => {
+    const world = { spaces: [HOME], members: [SAM], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      updateSpace: vi.fn(async () => {
+        world.spaces = [{ ...HOME, name: "Houses", timezone: "Europe/Berlin", locale: "cs" }];
+        return world.spaces[0]!;
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+    await within(detail).findByText("Sam Owner");
+    expect(within(detail).getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+    await userEvent.clear(within(detail).getByLabelText("Name"));
+    await userEvent.type(within(detail).getByLabelText("Name"), "Houses");
+    await userEvent.clear(within(detail).getByLabelText("Time zone"));
+    await userEvent.type(within(detail).getByLabelText("Time zone"), "Europe/Berlin");
+    await userEvent.selectOptions(within(detail).getByLabelText("Language"), "cs");
+    await userEvent.click(within(detail).getByRole("button", { name: "Save changes" }));
+
+    expect(operations.updateSpace).toHaveBeenCalledExactlyOnceWith("s-home", {
+      name: "Houses",
+      timezone: "Europe/Berlin",
+      locale: "cs",
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("The changes were saved.");
+    expect(await screen.findByRole("button", { name: "Houses" })).toBeInTheDocument();
+    expect(operations.listSpaces).toHaveBeenCalledTimes(2);
+    expect(operations.listMembers).toHaveBeenCalledTimes(2);
+    expect(operations.listInvitations).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends only the name when only the name changed", async () => {
+    const operations = ownerOperations({ spaces: [HOME], members: [SAM], invitations: [] });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+
+    await userEvent.clear(within(detail).getByLabelText("Name"));
+    await userEvent.type(within(detail).getByLabelText("Name"), "Houses");
+    await userEvent.click(within(detail).getByRole("button", { name: "Save changes" }));
+
+    expect(operations.updateSpace).toHaveBeenCalledExactlyOnceWith("s-home", { name: "Houses" });
+  });
+
+  it("confirms an invitation with the same text whether or not the address has an account, and lists it as pending", async () => {
+    const world = { spaces: [HOME], members: [SAM], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      inviteMember: vi.fn(async (_spaceId, email) => {
+        world.invitations = [makePendingInvitation({ id: "inv-9", email, role: "viewer" })];
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+    await within(detail).findByText("Sam Owner");
+
+    const confirmations: string[] = [];
+    for (const email of ["has-account@example.test", "stranger@example.test"]) {
+      await userEvent.type(within(detail).getByLabelText("Email address"), email);
+      await userEvent.selectOptions(within(detail).getByLabelText("Role"), "viewer");
+      await userEvent.click(within(detail).getByRole("button", { name: "Send invitation" }));
+      const status = await within(detail).findByText(`Invitation sent to ${email}.`);
+      confirmations.push(status.textContent!.replace(email, "ADDRESS"));
+      expect(within(detail).getByLabelText("Email address")).toHaveValue("");
+    }
+
+    expect(confirmations).toEqual(["Invitation sent to ADDRESS.", "Invitation sent to ADDRESS."]);
+    expect(operations.inviteMember).toHaveBeenNthCalledWith(1, "s-home", "has-account@example.test", "viewer");
+    expect(operations.inviteMember).toHaveBeenNthCalledWith(2, "s-home", "stranger@example.test", "viewer");
+    expect(await within(detail).findByText(/stranger@example\.test, Viewer, expires/)).toBeInTheDocument();
+  });
+
+  it("keeps the typed address and shows the refusal when the invitation is refused", async () => {
+    const operations = ownerOperations(
+      { spaces: [HOME], members: [SAM], invitations: [] },
+      {
+        inviteMember: vi.fn(async () => {
+          throw new SpaceOperationError("rate_limited", 429);
+        }),
+      },
+    );
+    renderPage(operations);
+    const detail = await openSpace("Home");
+    await within(detail).findByText("Sam Owner");
+
+    await userEvent.type(within(detail).getByLabelText("Email address"), "new@example.test");
+    await userEvent.click(within(detail).getByRole("button", { name: "Send invitation" }));
+
+    expect(await within(detail).findByRole("alert")).toHaveTextContent("Too many requests. Try again later.");
+    expect(within(detail).getByLabelText("Email address")).toHaveValue("new@example.test");
+    expect(within(detail).queryByText(/Invitation sent/)).not.toBeInTheDocument();
+  });
+
+  it("revokes a pending invitation and reads the invitations again", async () => {
+    const world = { spaces: [HOME], members: [SAM], invitations: [PENDING] };
+    const operations = ownerOperations(world, {
+      revokeInvitation: vi.fn(async () => {
+        world.invitations = [];
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+
+    await userEvent.click(
+      await within(detail).findByRole("button", { name: "Revoke the invitation for new@example.test" }),
+    );
+
+    expect(operations.revokeInvitation).toHaveBeenCalledExactlyOnceWith("s-home", "inv-1");
+    expect(await within(detail).findByText("No pending invitations")).toBeInTheDocument();
+  });
+
+  it("changes a member's role", async () => {
+    const world = { spaces: [HOME], members: [SAM, ALEX], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      changeMemberRole: vi.fn(async () => {
+        world.members = [SAM, { ...ALEX, role: "viewer" }];
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+
+    await userEvent.selectOptions(await within(detail).findByLabelText("Role of Alex Example"), "viewer");
+
+    expect(operations.changeMemberRole).toHaveBeenCalledExactlyOnceWith("s-home", "u-alex", "viewer");
+    await waitFor(() => expect(within(detail).getByLabelText("Role of Alex Example")).toHaveValue("viewer"));
+  });
+
+  it("removes a member", async () => {
+    const world = { spaces: [HOME], members: [SAM, ALEX], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      removeMember: vi.fn(async () => {
+        world.members = [SAM, { ...ALEX, state: "removed" }];
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+
+    await userEvent.click(await within(detail).findByRole("button", { name: "Remove Alex Example" }));
+
+    expect(operations.removeMember).toHaveBeenCalledExactlyOnceWith("s-home", "u-alex");
+    await waitFor(() => expect(within(detail).queryByText("Alex Example")).not.toBeInTheDocument());
+  });
+
+  it("transfers ownership only after the confirmation, after which the former owner is an editor without owner actions", async () => {
+    const world = { spaces: [HOME], members: [SAM, ALEX], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      transferOwnership: vi.fn(async () => {
+        world.spaces = [{ ...HOME, role: "editor" }];
+        world.members = [
+          { ...SAM, role: "editor" },
+          { ...ALEX, role: "owner" },
+        ];
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+
+    await userEvent.click(await within(detail).findByRole("button", { name: "Make Alex Example the owner" }));
+    expect(
+      within(detail).getByText("Make Alex Example the owner of this space? You will become an editor."),
+    ).toBeInTheDocument();
+    await userEvent.click(within(detail).getByRole("button", { name: "Cancel" }));
+    expect(operations.transferOwnership).not.toHaveBeenCalled();
+
+    await userEvent.click(within(detail).getByRole("button", { name: "Make Alex Example the owner" }));
+    await userEvent.click(within(detail).getByRole("button", { name: "Transfer ownership" }));
+
+    expect(operations.transferOwnership).toHaveBeenCalledExactlyOnceWith("s-home", "u-alex");
+    expect(await within(detail).findByRole("button", { name: "Leave space" })).toBeInTheDocument();
+    const samRow = within(detail).getByText("Sam Owner").closest("li")!;
+    expect(samRow).toHaveTextContent("Editor");
+    expect(within(detail).queryByRole("heading", { name: "Delete space" })).not.toBeInTheDocument();
+    expect(within(detail).queryByRole("heading", { name: "Invite someone" })).not.toBeInTheDocument();
+    expect(within(detail).queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
+  it("deletes the space only once the typed name equals its name, then returns to the list", async () => {
+    const world = { spaces: [HOME], members: [SAM], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      deleteSpace: vi.fn(async () => {
+        world.spaces = [];
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+    const submit = within(detail).getByRole("button", { name: "Delete space" });
+    const typed = within(detail).getByLabelText("Type Home to confirm");
+
+    await userEvent.type(typed, "Hom");
+    expect(submit).toBeDisabled();
+    await userEvent.type(typed, "e");
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+
+    expect(operations.deleteSpace).toHaveBeenCalledExactlyOnceWith("s-home", "Home");
+    expect(await screen.findByText("You are not a member of any space yet")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Home" })).not.toBeInTheDocument();
+  });
+});
+
+describe("SpacesPage leaving", () => {
+  it("leaves only after the confirmation and returns to the list without the space", async () => {
+    const world = { spaces: [CLUB], members: [SAM, ALEX], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      leaveSpace: vi.fn(async () => {
+        world.spaces = [];
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Club");
+
+    await userEvent.click(within(detail).getByRole("button", { name: "Leave space" }));
+    await userEvent.click(within(detail).getByRole("button", { name: "Cancel" }));
+    expect(operations.leaveSpace).not.toHaveBeenCalled();
+
+    await userEvent.click(within(detail).getByRole("button", { name: "Leave space" }));
+    expect(within(detail).getByText(/^Leave Club\?/)).toBeInTheDocument();
+    await userEvent.click(within(detail).getByRole("button", { name: "Leave" }));
+
+    expect(operations.leaveSpace).toHaveBeenCalledExactlyOnceWith("s-club");
+    expect(await screen.findByText("You are not a member of any space yet")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Club" })).not.toBeInTheDocument();
+  });
+});
+
+describe("SpacesPage refusals", () => {
+  const MESSAGES = [
+    ["space_owner_required", "spaces.failure.ownerRequired", "Only the owner of the space can do this."],
+    [
+      "space_owner_cannot_leave",
+      "spaces.failure.ownerCannotLeave",
+      "The owner cannot leave the space. Transfer ownership or delete the space instead.",
+    ],
+    [
+      "space_member_is_owner",
+      "spaces.failure.memberIsOwner",
+      "The owner of the space cannot be changed or removed. Transfer ownership instead.",
+    ],
+    ["rate_limited", "spaces.failure.rateLimited", "Too many requests. Try again later."],
+    [
+      "validation_failed",
+      "spaces.failure.validationFailed",
+      "The entered values are not valid. Check them and try again.",
+    ],
+  ] as const;
+
+  const CASES = MESSAGES.flatMap(
+    ([code, key, english]) =>
+      [
+        [code, "en", english],
+        [code, "cs", cs[key]],
+      ] as const,
+  );
+
+  it.each(CASES)("shows the %s refusal in %s", async (code, locale, expected) => {
+    const operations = ownerOperations(
+      { spaces: [HOME], members: [SAM, ALEX], invitations: [] },
+      {
+        removeMember: vi.fn(async () => {
+          throw new SpaceOperationError(code, 409);
+        }),
+      },
+    );
+    renderPage(operations, locale);
+    const detail = await screen.findByRole("button", { name: "Home" }).then((button) => {
+      return userEvent.click(button).then(() => screen.findByRole("region", { name: "Home" }));
+    });
+
+    await userEvent.click(
+      await within(detail).findByRole("button", {
+        name: locale === "en" ? "Remove Alex Example" : "Odebrat člena Alex Example",
+      }),
+    );
+
+    expect(await within(detail).findByRole("alert")).toHaveTextContent(expected);
+  });
+
+  it("names every refusal code in both languages with a text of its own", () => {
+    expect(MESSAGES.map(([code]) => code)).toEqual(SPACE_FAILURE_CODES.filter((code) => code !== "not_found"));
+    expect(en["spaces.failure.notFound"]).toBe("This space or invitation is no longer available.");
+    for (const [, key, english] of MESSAGES) {
+      expect(en[key]).toBe(english);
+      expect(cs[key]).not.toBe(english);
+    }
+    expect(cs["spaces.failure.notFound"]).not.toBe(en["spaces.failure.notFound"]);
+  });
+
+  it("shows any other failure with its message and leaves the page as it was", async () => {
+    const operations = ownerOperations(
+      { spaces: [HOME], members: [SAM, ALEX], invitations: [] },
+      {
+        removeMember: vi.fn(async () => {
+          throw new OperationError("retryable", "internal_error", 500);
+        }),
+      },
+    );
+    renderPage(operations);
+    const detail = await openSpace("Home");
+
+    await userEvent.click(await within(detail).findByRole("button", { name: "Remove Alex Example" }));
+
+    expect(await within(detail).findByRole("alert")).toHaveTextContent("The action failed: internal_error");
+    expect(within(detail).getByText("Alex Example")).toBeInTheDocument();
+  });
+
+  it("returns to the list with the not-found message when a write answers 404", async () => {
+    const world = { spaces: [HOME], members: [SAM, ALEX], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      removeMember: vi.fn(async () => {
+        world.spaces = [];
+        throw new SpaceOperationError("not_found", 404);
+      }),
+    });
+    renderPage(operations);
+    const detail = await openSpace("Home");
+
+    await userEvent.click(await within(detail).findByRole("button", { name: "Remove Alex Example" }));
+
+    expect(await screen.findByText("This space or invitation is no longer available.")).toBeInTheDocument();
+    expect(await screen.findByText("You are not a member of any space yet")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Home" })).not.toBeInTheDocument();
+  });
+
+  it("returns to the list when the members of the open space are no longer readable", async () => {
+    const world = { spaces: [HOME], members: [SAM], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      listMembers: vi.fn(async () => {
+        world.spaces = [];
+        throw new SpaceOperationError("not_found", 404);
+      }),
+    });
+    renderPage(operations);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Home" }));
+
+    expect(await screen.findByText("You are not a member of any space yet")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Home" })).not.toBeInTheDocument();
+  });
+});

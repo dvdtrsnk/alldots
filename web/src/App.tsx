@@ -24,6 +24,9 @@ import type { SetupOperations } from "./api/setupOperations.js";
 import type { AccountOperations } from "./api/accountOperations.js";
 import { AccountPage } from "./views/account/AccountPage.js";
 import type { InvitationOperations } from "./api/invitationOperations.js";
+import type { SpaceOperations } from "./api/spaceOperations.js";
+import { SpacesPage } from "./views/spaces/SpacesPage.js";
+import { SpaceInvitationsPage } from "./views/spaces/SpaceInvitationsPage.js";
 import { InvitationAcceptPage } from "./views/invite/InvitationAcceptPage.js";
 import "./styles/tokens.css";
 import "./styles/app.css";
@@ -48,9 +51,16 @@ export interface AdminRoute {
   operations: AdminOperations;
 }
 
-/** Present only when the composition root routed to the caller's account page (issue #1083). */
+/** Present only when the composition root routed to the caller's account page (issue #1083). `spaceOperations` names the spaces a refused deletion still owns. */
 export interface AccountRoute {
   operations: AccountOperations;
+  spaceOperations: SpaceOperations;
+}
+
+/** Present only when the composition root routed to `?page=spaces` or `?page=space-invitations`. */
+export interface SpacesRoute {
+  page: "spaces" | "space-invitations";
+  operations: SpaceOperations;
 }
 
 export interface SetupRoute {
@@ -89,6 +99,7 @@ export function App({
   passwordReset,
   admin,
   account,
+  spaces,
   invite,
   auth,
   sessionEvents,
@@ -117,6 +128,8 @@ export function App({
   admin?: AdminRoute;
   /** Present only when the composition root routed to the caller's account page (issue #1083). */
   account?: AccountRoute;
+  /** Present only when the composition root routed to the spaces page or the space invitations page. */
+  spaces?: SpacesRoute;
   /** Present only when the composition root routed to the invitation acceptance page (issue #1088). */
   invite?: InviteRoute;
   auth: AuthOperations;
@@ -155,6 +168,7 @@ export function App({
             agentRun={agentRun}
             admin={admin}
             account={account}
+            spaces={spaces}
             onAccountDeleted={() => setSession({ status: "ending" })}
             user={session.status === "authenticated" ? session.user : null}
           />
@@ -274,6 +288,7 @@ function SessionGate({
           <header className="app-header">
             <span className="app-header__user">{t("login.signedInAs", { email: session.user.email })}</span>
             {session.user.role === "admin" ? <a href="?page=admin">{t("admin.link")}</a> : null}
+            <a href="?page=spaces">{t("spaces.link")}</a>
             <a href="?page=account">{t("account.link")}</a>
             {logoutError ? (
               <span className="app-header__error" role="alert">
@@ -301,6 +316,7 @@ function RoutedContent({
   agentRun,
   admin,
   account,
+  spaces,
   onAccountDeleted,
   user,
 }: {
@@ -314,6 +330,7 @@ function RoutedContent({
   agentRun?: AgentRunRoute;
   admin?: AdminRoute;
   account?: AccountRoute;
+  spaces?: SpacesRoute;
   /** Ends the session after the account is deleted; the App's session state owns the reload. */
   onAccountDeleted: () => void;
   user: SessionUser | null;
@@ -349,7 +366,20 @@ function RoutedContent({
         <EmptyState message={t("admin.notAvailable")} />
       );
   } else if (account) {
-    content = <AccountPage operations={account.operations} onAccountDeleted={onAccountDeleted} />;
+    content = (
+      <AccountPage
+        operations={account.operations}
+        spaceOperations={account.spaceOperations}
+        onAccountDeleted={onAccountDeleted}
+      />
+    );
+  } else if (spaces) {
+    content =
+      spaces.page === "spaces" ? (
+        <SpacesPage operations={spaces.operations} />
+      ) : (
+        <SpaceInvitationsPage operations={spaces.operations} />
+      );
   } else {
     content = <ViewHost viewId={viewId} operations={operations} registry={registry} />;
   }

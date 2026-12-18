@@ -7,6 +7,8 @@ import type { SetupOperations } from "../api/setupOperations.js";
 import type { AdminOperations } from "../api/adminOperations.js";
 import type { AccountOperations } from "../api/accountOperations.js";
 import type { InvitationOperations } from "../api/invitationOperations.js";
+import type { SpaceOperations } from "../api/spaceOperations.js";
+import { makeOwnInvitation, makeSpace, makeSpaceOperations } from "../test/fakeSpaceOperations.js";
 import { createFakeOperations } from "../test/fakeOperations.js";
 import { createViewRegistry } from "../views/viewRegistry.js";
 import { App } from "../App.js";
@@ -49,6 +51,7 @@ function renderApp({
   passwordReset,
   admin,
   account,
+  spaces,
   invite,
   login,
   languages = ["en"],
@@ -59,7 +62,8 @@ function renderApp({
   setup?: { token: string; operations: SetupOperations };
   passwordReset?: { token: string | null };
   admin?: { operations: AdminOperations };
-  account?: { operations: AccountOperations };
+  account?: { operations: AccountOperations; spaceOperations: SpaceOperations };
+  spaces?: { page: "spaces" | "space-invitations"; operations: SpaceOperations };
   invite?: { token: string | null; operations: InvitationOperations };
   login?: true;
   languages?: readonly string[];
@@ -75,6 +79,7 @@ function renderApp({
       passwordReset={passwordReset}
       admin={admin}
       account={account}
+      spaces={spaces}
       invite={invite}
       login={login}
       languages={languages}
@@ -383,7 +388,7 @@ describe("App account page", () => {
 
   it("renders the account page when routed to it", async () => {
     const account = stubAccount();
-    renderApp({ auth: stubAuth(), account: { operations: account } });
+    renderApp({ auth: stubAuth(), account: { operations: account, spaceOperations: makeSpaceOperations() } });
 
     expect(await screen.findByRole("heading", { name: "Data export" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Delete account" })).toBeInTheDocument();
@@ -394,7 +399,7 @@ describe("App account page", () => {
     const replace = vi.fn();
     vi.stubGlobal("location", { ...window.location, replace });
     const account = stubAccount();
-    renderApp({ auth: stubAuth(), account: { operations: account } });
+    renderApp({ auth: stubAuth(), account: { operations: account, spaceOperations: makeSpaceOperations() } });
 
     await userEvent.type(await screen.findByLabelText("Password"), "correct horse");
     await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
@@ -403,5 +408,32 @@ describe("App account page", () => {
     expect(replace).toHaveBeenCalledWith("/");
     expect(account.deleteAccount).toHaveBeenCalledWith("correct horse");
     expect(screen.queryByRole("heading", { name: "Delete account" })).not.toBeInTheDocument();
+  });
+});
+
+describe("App spaces pages", () => {
+  it("shows the spaces link in the header of a member session", async () => {
+    renderApp({ auth: stubAuth() });
+
+    expect(await screen.findByRole("link", { name: "Spaces" })).toHaveAttribute("href", "?page=spaces");
+  });
+
+  it("renders the spaces page when routed to it", async () => {
+    const spaces = makeSpaceOperations({ listSpaces: vi.fn(async () => [makeSpace({ name: "Home" })]) });
+    renderApp({ auth: stubAuth(), spaces: { page: "spaces", operations: spaces } });
+
+    expect(await screen.findByRole("heading", { name: "Your spaces" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Home" })).toBeInTheDocument();
+    expect(screen.queryByText(CONTENT_MARKER)).not.toBeInTheDocument();
+  });
+
+  it("renders the space invitations page when routed to it", async () => {
+    const spaces = makeSpaceOperations({
+      listOwnInvitations: vi.fn(async () => [makeOwnInvitation({ spaceName: "Family" })]),
+    });
+    renderApp({ auth: stubAuth(), spaces: { page: "space-invitations", operations: spaces } });
+
+    expect(await screen.findByRole("heading", { name: "Space invitations" })).toBeInTheDocument();
+    expect(await screen.findByText(/invites you to Family/)).toBeInTheDocument();
   });
 });
