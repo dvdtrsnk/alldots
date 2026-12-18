@@ -127,6 +127,7 @@ export async function setPersonalValuesWithClient(
       op: "update",
       updatedAt: new Date().toISOString(),
       userId,
+      memberOnly: true,
     }),
   );
   return (await projectItemsForRead(client, [item]))[0]!;

@@ -16,7 +16,7 @@ export function isAgentRunEventId(value: unknown): value is string {
 
 /** The closed catalog of inbound (client -> server) text frames; handlers trust this one validation boundary. */
 export type InboundFrame =
-  | { type: "doc:open"; docId: string }
+  | { type: "doc:open"; docId: string; spaceId?: string }
   | { type: "doc:close"; docId: string }
   | { type: "agent:watch"; runId: string; afterEventId: string }
   | { type: "agent:unwatch"; runId: string };
@@ -33,7 +33,12 @@ export function parseInboundFrame(raw: string): InboundFrame | null {
 
   const { type } = parsed as { type?: unknown };
   switch (type) {
-    case "doc:open":
+    case "doc:open": {
+      const { docId, spaceId } = parsed as { docId?: unknown; spaceId?: unknown };
+      if (!isUuid(docId)) return null;
+      if (spaceId === undefined) return { type, docId };
+      return isUuid(spaceId) ? { type, docId, spaceId: spaceId.toLowerCase() } : null;
+    }
     case "doc:close": {
       const { docId } = parsed as { docId?: unknown };
       return isUuid(docId) ? { type, docId } : null;
@@ -65,8 +70,15 @@ export function parseInboundFrame(raw: string): InboundFrame | null {
  * enforcement layer. `agent:event` carries the durable row; `agent:delta` is an ephemeral typing update
  * (`MailDraftBodyDelta` while a run writes a mail draft). `doc:ack` goes only to the sender of a doc update with a
  * client update id, once durable.
+ *
+ * A frame about a space the user is a member of carries that space's `spaceId`; a frame of the user's personal tenant
+ * carries none. A binary document frame has no room for one: the client opened that document with its `spaceId`.
  */
-export type OutboundFrame =
+export type OutboundFrame = WithSpace<OutboundFrameBody>;
+
+type WithSpace<Frame> = Frame extends unknown ? Frame & { spaceId?: string } : never;
+
+type OutboundFrameBody =
   | {
       type: "invalidate";
       scope: "item";

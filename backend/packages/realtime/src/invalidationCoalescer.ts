@@ -21,6 +21,8 @@ export interface InvalidationCoalescer {
   enqueue(client: WebSocket, frame: CoalescedFrame): void;
   /** Called from the socket's `close` handler. */
   discard(client: WebSocket): void;
+  /** Drops the frames still queued for the socket that name `spaceId`. */
+  discardSpace(client: WebSocket, spaceId: string): void;
 }
 
 export function createInvalidationCoalescer(
@@ -82,6 +84,11 @@ export function createInvalidationCoalescer(
     discard(client) {
       pendingByClient.delete(client);
       stopPoll(client);
+    },
+    discardSpace(client, spaceId) {
+      const pending = pendingByClient.get(client);
+      if (!pending) return;
+      for (const [key, frame] of pending) if (frame.spaceId === spaceId) pending.delete(key);
     },
   };
 }

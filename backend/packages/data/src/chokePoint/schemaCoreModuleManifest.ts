@@ -268,6 +268,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/sync/changes",
       handlerExport: "createSyncChangesRouteHandler",
+      space: "read",
       // What a reconnecting sync socket missed: the tenant's change log read for the caller, not item state.
       justification: "single-consumer-read",
     },

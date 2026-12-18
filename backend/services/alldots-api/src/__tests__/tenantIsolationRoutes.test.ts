@@ -7880,6 +7880,7 @@ interface SpaceCase {
  */
 const SPACE_CASES: Record<string, SpaceCase> = {
   "list databases": { success: 200, slots: [], build: () => GET("/api/databases?limit=200") },
+  "sync changes since a cursor": { success: 200, slots: [], build: () => GET("/api/sync/changes") },
   "database detail": { success: 200, slots: ["databaseId"], build: (ids) => GET(`/api/databases/${ids.databaseId}`) },
   "create item": {
     success: 201,

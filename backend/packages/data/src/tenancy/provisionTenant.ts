@@ -7,6 +7,7 @@ import { requireAffectedRows, withTransaction, type Queryable } from "../db/pool
 import { seedDefaultInboxItemTypes } from "../inbox/defaultInboxTypes.js";
 import { seedSystem, type SeedSystemOptions } from "../seed/seedSystem.js";
 import { logger } from "./logger.js";
+import { publishSpaceActivated } from "./membershipSignal.js";
 
 /**
  * Throws unless RLS applies to the connection's role: provisioning reads "already seeded?", which a
@@ -58,6 +59,7 @@ export async function provisionTenant(
           [tenantId],
         );
         requireAffectedRows(result, "activating the provisioned tenant");
+        await publishSpaceActivated(client, tenantId);
       } else if (status !== "active" && status !== "suspended") {
         throw new Error(`provisionTenant: tenant ${tenantId} is ${status ?? "missing"}`);
       }
