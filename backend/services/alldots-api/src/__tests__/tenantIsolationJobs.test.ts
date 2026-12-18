@@ -2904,6 +2904,161 @@ describe("background task isolation across two tenants: api runtime", () => {
       },
     );
 
+    /**
+     * The push jobs of a space act on the registrations in the personal tenant of the member they name, so
+     * their seeds and their outcomes sit in the owner's personal tenant, not in the space.
+     */
+    interface SpacePushCase {
+      seed(): Promise<Payload>;
+      expectDone(payload: Payload): Promise<void>;
+      expectForeignUntouched(payload: Payload): Promise<void>;
+    }
+
+    const spacePushCases: Record<string, SpacePushCase> = {
+      [CORE_TASK_NAMES.NOTIFICATION_FANOUT]: {
+        async seed() {
+          await switchSleepMuteOff(tenantA);
+          await inTenant(tenantA, async () => {
+            await revokeAllPushSubscriptionsForUser(pool, tenantA.userId);
+            await upsertWebPushSubscription(pool, {
+              userId: tenantA.userId,
+              sessionId: null,
+              endpoint: `https://push.example/${randomUUID()}`,
+              p256dh: "k",
+              authSecret: "s",
+            });
+          });
+          const notificationId = await inTenant(spaceOfA, () =>
+            withTransaction(pool, (client) =>
+              writeNotification(client, {
+                userId: tenantA.userId,
+                kind: "semp_problem",
+                linkHref: null,
+                sourceTable: "semp_problems",
+                sourceId: randomUUID(),
+                transitionInstance: randomUUID(),
+                payload: { severity: "critical" },
+              }),
+            ),
+          );
+          await discardQueuedJobs();
+          return { notificationId };
+        },
+        async expectDone(payload) {
+          await expectRows(
+            spaceOfA,
+            `SELECT (delivered_at IS NOT NULL OR failed_permanently_at IS NOT NULL) AS settled
+               FROM push_deliveries WHERE notification_id = $1`,
+            [str(payload, "notificationId")],
+            [{ settled: true }],
+          );
+        },
+        async expectForeignUntouched(payload) {
+          await expectRows(
+            spaceOfA,
+            "SELECT 1 FROM push_deliveries WHERE notification_id = $1",
+            [str(payload, "notificationId")],
+            [],
+          );
+        },
+      },
+      [CORE_TASK_NAMES.PUSH_DISMISS]: {
+        async seed() {
+          useVapidConfiguration();
+          await inTenant(tenantA, async () => {
+            await revokeAllPushSubscriptionsForUser(pool, tenantA.userId);
+            await upsertWebPushSubscription(pool, {
+              userId: tenantA.userId,
+              sessionId: null,
+              endpoint: `https://127.0.0.1:9/${randomUUID()}`,
+              p256dh: createECDH("prime256v1").generateKeys().toString("base64url"),
+              authSecret: randomBytes(16).toString("base64url"),
+            });
+          });
+          return { userId: tenantA.userId, notificationIds: [randomUUID()] };
+        },
+        async expectDone() {
+          expect(await pushRegistrationRevoked(tenantA)).toBe(true);
+        },
+        async expectForeignUntouched() {
+          expect(await pushRegistrationRevoked(tenantA)).toBe(false);
+        },
+      },
+      [CORE_TASK_NAMES.PUSH_BADGE_REFRESH]: {
+        async seed() {
+          useUnconfiguredApns();
+          await inTenant(tenantA, async () => {
+            await revokeAllPushSubscriptionsForUser(pool, tenantA.userId);
+            await upsertApnsSubscription(pool, {
+              userId: tenantA.userId,
+              sessionId: null,
+              platform: "ios",
+              deviceToken: randomUUID(),
+              apnsEnvironment: "sandbox",
+            });
+          });
+          return { userId: tenantA.userId };
+        },
+        async expectDone() {
+          expect(await activeApnsTokens(tenantA)).toHaveLength(1);
+        },
+        async expectForeignUntouched() {
+          expect(await activeApnsTokens(tenantA)).toHaveLength(1);
+        },
+      },
+      [CORE_TASK_NAMES.REMINDERS_RESYNC]: {
+        async seed() {
+          return resyncCase("remindersResync").seed(spaceOfA);
+        },
+        async expectDone() {
+          const tokens = await activeApnsTokens(tenantA);
+          expect(tokens).toHaveLength(1);
+          expect(backgroundPushes.sent).toEqual([{ deviceToken: tokens[0], data: { kind: "remindersResync" } }]);
+        },
+        async expectForeignUntouched() {
+          expect(backgroundPushes.sent).toEqual([]);
+        },
+      },
+    };
+
+    it.each(Object.keys(spacePushCases))(
+      "%s (a): a job of a space naming a member runs through the member's own registrations and changes nothing of another tenant",
+      async (name) => {
+        const c = spacePushCases[name];
+        if (!c) throw new Error(`no space push case for '${name}'`);
+        const payload = await c.seed();
+        backgroundPushes.sent.length = 0;
+        const bystanders = [tenantB, tenantZero, spaceOfB];
+        const before = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+
+        const jobKey = await runJobIn(spaceOfA, name, payload);
+
+        expect(await jobOutcome(jobKey)).toEqual(COMPLETED);
+        await removeJob(jobKey);
+        await c.expectDone(payload);
+        expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(before);
+      },
+    );
+
+    it.each(Object.keys(spacePushCases))(
+      "%s (b): a job of another space naming the member ends, and adds there, like one naming random ids",
+      async (name) => {
+        const c = spacePushCases[name];
+        if (!c) throw new Error(`no space push case for '${name}'`);
+        const payload = await c.seed();
+        const spaceBefore = await fingerprint(spaceOfA);
+
+        backgroundPushes.sent.length = 0;
+        const foreign = await runObservedIn(spaceOfB, name, payload);
+        await c.expectForeignUntouched(payload);
+        const random = await runObservedIn(spaceOfB, name, randomizedPayload(payload));
+
+        expect(foreign).toEqual(random);
+        expect(backgroundPushes.sent).toEqual([]);
+        expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
+      },
+    );
+
     describe("heartbeat actions", () => {
       /** An action run in `scope`'s tenant against the ids `seed` made in the tenant it names. */
       interface ActionCase {
