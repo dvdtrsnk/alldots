@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { currentTenantScope } from "@alldots/shared";
 import { runAfterCommit } from "./db/pool.js";
 import type { CreatedBy } from "./types.js";
 
@@ -16,6 +17,10 @@ import type { CreatedBy } from "./types.js";
  * NOTIFY envelope carries the tenant Postgres computed from the publisher's scope. `appModules` can name no user, so
  * it always reaches the whole tenant.
  *
+ * In a space the `userId` of an `item`, `relation` or `schema` invalidation is dropped, because there it would only name
+ * the writer and hide the change from the other members: shared content reaches every member. One that names a
+ * member because that member's personal values changed (`memberOnly`) keeps it and reaches that member alone.
+ *
  * `item`, `relation` and `schema` invalidations are withheld while a database they name is closed because its app
  * module is off; a `relation` one names both ends of its edge (`databaseId` and `counterpartDatabaseId`). A `schema`
  * invalidation with `appModuleSwitch` is the announcement of that switch itself, so it is delivered either way: it
@@ -29,6 +34,8 @@ export type InvalidationEvent =
       op: "create" | "update" | "delete";
       updatedAt: string;
       userId?: string;
+      /** `userId` is the member whose personal values changed, not the writer: only that member is told. */
+      memberOnly?: true;
     }
   | {
       scope: "relation";
@@ -61,8 +68,26 @@ export function setInvalidationHook(next: InvalidationHook): void {
   hook = next;
 }
 
+/** The event as the sockets are told of it: in a space the writer of shared content is not a recipient. */
+function toRecipients(event: InvalidationEvent): InvalidationEvent {
+  if (event.scope === "item") {
+    const { memberOnly, ...wire } = event;
+    if (memberOnly === true) return wire;
+    return isMemberScope() ? { ...wire, userId: undefined } : wire;
+  }
+  if ((event.scope === "relation" || event.scope === "schema") && isMemberScope()) {
+    return { ...event, userId: undefined };
+  }
+  return event;
+}
+
+function isMemberScope(): boolean {
+  const scope = currentTenantScope();
+  return scope?.kind === "tenant" && scope.member !== undefined;
+}
+
 export function notifyInvalidation(event: InvalidationEvent): void {
-  hook(event);
+  hook(toRecipients(event));
 }
 
 /**
@@ -74,7 +99,7 @@ export type InvalidationPublisher = (event: InvalidationEvent) => Promise<void>;
 
 /** Until a process wires a publisher, events go to the fire-and-forget hook. */
 let publisher: InvalidationPublisher = async (event) => {
-  hook(event);
+  hook(toRecipients(event));
 };
 
 export function setInvalidationPublisher(next: InvalidationPublisher): void {
@@ -82,7 +107,7 @@ export function setInvalidationPublisher(next: InvalidationPublisher): void {
 }
 
 export function publishInvalidation(event: InvalidationEvent): Promise<void> {
-  return publisher(event);
+  return publisher(toRecipients(event));
 }
 
 /**

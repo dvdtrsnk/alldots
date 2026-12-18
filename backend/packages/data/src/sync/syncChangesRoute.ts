@@ -10,8 +10,9 @@ const CURSOR_PATTERN = /^[1-9][0-9]{0,17}$/;
 /**
  * `GET /api/sync/changes?since=<cursor>`: what the caller's sync socket would have been told since `since`, so a
  * client that reconnects reads again only what changed (`readSyncChangesSince`). Without `since` it answers only the
- * current cursor, with `reset`. Tenant and user come only from the session, and a cursor is only a time, so the cursor
- * a caller sends never reaches another tenant's changes.
+ * current cursor, with `reset`. In a space's form it reads the space's log: the changes for every member and those
+ * addressed to the caller. Tenant and user come only from the session, and a cursor is only a time, so the cursor a
+ * caller sends never reaches another tenant's changes.
  */
 export function createSyncChangesRouteHandler(pool: Pool) {
   return async (ctx: RouteUser & RouteUrl): Promise<CustomRouteResult<SyncChangesAnswer>> => {

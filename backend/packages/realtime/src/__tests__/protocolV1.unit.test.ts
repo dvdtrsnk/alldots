@@ -29,6 +29,21 @@ describe("parseInboundFrame (issue #160)", () => {
     });
   });
 
+  it("accepts a doc:open frame that names a space, lowercased", () => {
+    const spaceId = "33333333-3333-4333-8333-333333333333";
+    expect(
+      parseInboundFrame(JSON.stringify({ type: "doc:open", docId: DOC_ID, spaceId: spaceId.toUpperCase() })),
+    ).toEqual({
+      type: "doc:open",
+      docId: DOC_ID,
+      spaceId,
+    });
+  });
+
+  it.each([null, 7, "space", ""])("rejects a doc:open frame whose spaceId is %j", (spaceId) => {
+    expect(parseInboundFrame(JSON.stringify({ type: "doc:open", docId: DOC_ID, spaceId }))).toBeNull();
+  });
+
   it("accepts a well-formed doc:close frame", () => {
     expect(parseInboundFrame(JSON.stringify({ type: "doc:close", docId: DOC_ID }))).toEqual({
       type: "doc:close",

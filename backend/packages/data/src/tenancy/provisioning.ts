@@ -23,3 +23,4 @@ export {
   type SpaceInvitationMailer,
 } from "./spaceInvitationMail.js";
 export { deleteSpace } from "./spaceDeletion.js";
+export { MEMBERSHIP_CHANNEL, parseMembershipSignal } from "./membershipSignal.js";

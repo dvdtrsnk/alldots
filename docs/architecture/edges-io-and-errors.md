@@ -167,12 +167,38 @@ same generic catalog.
   under `runInTenant(envelope.tenantId)`. An envelope that fails validation is dropped with one
   `realtime_message_without_tenant` warning, which names the channel and type and never the content.
 - Delivery goes only to the sockets that `isRecipient(client, tenantId, userId?)` in `syncServer.ts`
-  chooses: open sockets of that tenant, optionally narrowed to one user. `sendToTenant` sends to them
-  at once; `sendUnlessClosed` sends the `item`, `relation`, `schema` and `inboxCards` invalidations to them once
-  the closed database gate has let the message through. There is no broadcast.
+  chooses: open sockets that receive that tenant, optionally narrowed to one user. A socket receives its user's
+  personal tenant, which is the tenant it authenticated with, and every space in which its user holds an `active`
+  membership of an `active` space. `sendToTenant` sends to them at once; `sendUnlessClosed` sends the `item`,
+  `relation`, `schema` and `inboxCards` invalidations to them once the closed database gate has let the message
+  through. There is no broadcast.
+- A socket stays bound to its session. Its spaces are read in system scope (`listActiveSpaceMemberships`) when it
+  connects, before the upgrade completes, and again for each socket of a user whenever `alldots_membership` names that
+  user. Every write of `tenant_memberships` (`membershipsStore.ts`) publishes `{ "spaceId", "userId" }` on that channel
+  in the writing statement, so Postgres delivers it on commit and never on rollback, and a space that becomes `active`
+  publishes it for its active members (`membershipSignal.ts`). The sync server treats the signal as a hint: it
+  validates the two uuids, reads the user's spaces again, and applies the result at once, so what a payload claims
+  grants nothing. A message that arrives while a read is running waits for it, in arrival order, and is delivered by
+  the spaces the read found. A space the user no longer has loses its queued frames and the socket's documents of it;
+  a space that was added starts delivery without a reconnect. A read that fails closes that user's sockets with 1012.
+  The tenant deactivation signal (`alldots_tenant_status`) of a space, which `serve.ts` hands to
+  `syncServer.closeTenant`, ends that space's delivery to every socket the same way and closes no socket.
+- A frame of a space carries `spaceId`; a frame of the personal tenant carries none. The binary document frames
+  have no room for one, and the client opened the document with its `spaceId`. In a space an `item`, `relation` or
+  `schema` invalidation of shared content reaches every member's sockets whatever member wrote it: the realtime hook
+  drops the writer's `userId` from it in a space scope (`realtimeHook.ts`), where in a personal tenant it narrows the
+  frame to the writer's sockets. An invalidation that names a member because their personal values changed
+  (`memberOnly` on the event) keeps the user and reaches that member alone, and so do the user-addressed scopes
+  (`approvalRequest`, `agentRuns`, `notificationPreferences`, `badgeCounts`, `account`) and the notification frames.
 - Inbound frames resolve inside the socket's tenant. `doc:open` looks up the document under RLS,
   doc-sync subscriptions are keyed by `tenantId:docId`, and agent watchers and deltas are matched on
-  tenant. `forwardNotification` re-checks the fetched row's `userId` against the payload.
+  tenant (agent run watching is personal). `forwardNotification` re-checks the fetched row's `userId` against the
+  payload. `doc:open` takes an optional `spaceId`: with one, the socket's user must hold an active membership in that
+  active space, else the open is dropped exactly like an unknown document, and the document's reads and writes run
+  in `runInSpace` as that member, so every transaction re-reads the membership and the write is attributed to them.
+  A viewer's update (SyncStep2 or Update) is refused like an update to a closed document, without a write, a fan-out
+  or an acknowledgement, and the viewer keeps receiving the other members' updates. A membership that has ended, a
+  role that has changed and a space that has left `active` apply to the next frame and the next update.
 - Every use of a document asks whether a disabled app module closes it, not only `doc:open`: the app module
   can be switched off while a socket has the document open. The question is the person's page access check of
   the page operations (`isPageOpenToPerson`, `assertAgentPageAccess` for the person), so a page is closed when
@@ -196,6 +222,9 @@ same generic catalog.
 - Frames are thin: identifiers, `op` and `updatedAt`, never a row's content. A client heals by
   refetching over REST. The server never buffers or replays a missed frame; a reconnecting client asks the
   change log what it missed instead ([Catch-up after a reconnect](#catch-up-after-a-reconnect)).
+- `OutboundFrame` carries an optional `spaceId` on every text frame, set by the sync server when the frame is about a
+  space (`labelled` in `syncServer.ts`) and never read from a message. `doc:ack` of an update to a space's document
+  carries it too. `doc:open` of a space is `{ "type": "doc:open", "docId", "spaceId" }`.
 - There are two exceptions. The `notification` frame carries the resolved row, and doc-sync frames
   (`docSync.ts`) carry Yjs bytes. When a referenced `doc_updates` row is gone, doc sync falls back to
   a full SyncStep2 from `doc_snapshots`. Doc-sync writes are rate-limited per socket
@@ -248,7 +277,7 @@ same generic catalog.
   with RLS, by the same statement that sends the `NOTIFY` (`publishWithChangeLog` in
   `backend/packages/data/src/sync/syncChangeLog.ts`, called by `publishRealtimeMessage`): the row and the
   notification go out together or not at all. A row names the one user the message is delivered to, or none
-  for every user of the tenant, by the same rules `isRecipient` applies (`changeLogOf` in `pgNotifyPublisher.ts`);
+  for every user of the tenant or space, by the same rules `isRecipient` applies (`changeLogOf` in `pgNotifyPublisher.ts`);
   a message dropped for want of its user is not logged either. Document updates, agent stream deltas and
   `session_revoked` are not logged: pages are read from `docs.last_edited_at` instead, and the others are
   not state a client keeps. A message published outside a tenant scope is sent and not logged.
@@ -260,6 +289,11 @@ same generic catalog.
   is a time in microseconds since the epoch, taken when the read began, so it tells a caller nothing about other
   tenants. The read starts 30 s before the cursor, because a change is stamped when it is logged and its
   transaction can commit later; a change handed out twice only costs a second read.
+- The route serves a space (`space: "read"`): `GET /api/spaces/<id>/api/sync/changes` reads that space's log in its
+  scope for a member of any role, and a caller who is no member gets the unknown-space 404. A space's log holds the
+  changes for every member and the changes addressed to one member, so a member reads the shared changes of the
+  space and their own personal-value changes, and nothing of another member's. A client keeps one cursor per tenant
+  it reads, because a cursor is a time in that tenant's log.
 - What the closed database gate drops is left out by the same decision (`withheldInvalidations` in
   `backend/packages/data/src/appModules/withheldInvalidations.ts`, which the gate calls too); a page is left out
   as an `item` invalidation of its item would be.

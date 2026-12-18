@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { requireAffectedRows } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
+import { PUBLISH_MEMBERSHIP_SIGNAL_SQL } from "./membershipSignal.js";
 
 export type MembershipRole = "owner" | "editor" | "viewer";
 
@@ -115,7 +116,11 @@ export async function listActiveSpaceMemberships(
 /** The first membership of a new space: its owner, `active`. */
 export async function insertSpaceOwnerMembership(client: PoolClient, tenantId: string, userId: string): Promise<void> {
   await client.query(
-    "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'owner', 'active')",
+    `WITH changed AS (
+       INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'owner', 'active')
+       RETURNING tenant_id, user_id
+     )
+     SELECT ${PUBLISH_MEMBERSHIP_SIGNAL_SQL} FROM changed`,
     [tenantId, userId],
   );
 }
@@ -125,7 +130,11 @@ export async function insertSpaceOwnerMembership(client: PoolClient, tenantId: s
  * the tenant's invitations.
  */
 export async function deleteTenantMemberships(client: PoolClient, tenantId: string): Promise<number> {
-  const result = await client.query("DELETE FROM tenant_memberships WHERE tenant_id = $1", [tenantId]);
+  const result = await client.query(
+    `WITH changed AS (DELETE FROM tenant_memberships WHERE tenant_id = $1 RETURNING tenant_id, user_id)
+     SELECT ${PUBLISH_MEMBERSHIP_SIGNAL_SQL} FROM changed`,
+    [tenantId],
+  );
   return result.rowCount ?? 0;
 }
 
@@ -226,11 +235,13 @@ export async function setMembershipRole(
   role: MembershipRole,
 ): Promise<void> {
   requireAffectedRows(
-    await client.query("UPDATE tenant_memberships SET role = $3 WHERE tenant_id = $1 AND user_id = $2", [
-      spaceId,
-      userId,
-      role,
-    ]),
+    await client.query(
+      `WITH changed AS (
+         UPDATE tenant_memberships SET role = $3 WHERE tenant_id = $1 AND user_id = $2 RETURNING tenant_id, user_id
+       )
+       SELECT ${PUBLISH_MEMBERSHIP_SIGNAL_SQL} FROM changed`,
+      [spaceId, userId, role],
+    ),
     "membership role change",
   );
 }
@@ -244,7 +255,11 @@ export async function endMembership(
 ): Promise<void> {
   requireAffectedRows(
     await client.query(
-      "UPDATE tenant_memberships SET state = $3, state_changed_at = now() WHERE tenant_id = $1 AND user_id = $2",
+      `WITH changed AS (
+         UPDATE tenant_memberships SET state = $3, state_changed_at = now() WHERE tenant_id = $1 AND user_id = $2
+         RETURNING tenant_id, user_id
+       )
+       SELECT ${PUBLISH_MEMBERSHIP_SIGNAL_SQL} FROM changed`,
       [spaceId, userId, state],
     ),
     "membership end",
@@ -262,10 +277,14 @@ export async function activateMembership(
   role: Exclude<MembershipRole, "owner">,
 ): Promise<void> {
   await client.query(
-    `INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, $3, 'active')
-     ON CONFLICT (tenant_id, user_id) DO UPDATE
-        SET role = EXCLUDED.role, state = 'active', state_changed_at = now()
-      WHERE tenant_memberships.state <> 'active'`,
+    `WITH changed AS (
+       INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, $3, 'active')
+       ON CONFLICT (tenant_id, user_id) DO UPDATE
+          SET role = EXCLUDED.role, state = 'active', state_changed_at = now()
+        WHERE tenant_memberships.state <> 'active'
+       RETURNING tenant_id, user_id
+     )
+     SELECT ${PUBLISH_MEMBERSHIP_SIGNAL_SQL} FROM changed`,
     [spaceId, userId, role],
   );
 }
@@ -349,7 +368,11 @@ export async function removeUserFromSpaces(client: PoolClient, userId: string): 
 
 /** Erases the user's membership rows in every tenant; the rows that reference them must be gone. */
 export async function deleteUserMemberships(client: PoolClient, userId: string): Promise<number> {
-  const result = await client.query("DELETE FROM tenant_memberships WHERE user_id = $1", [userId]);
+  const result = await client.query(
+    `WITH changed AS (DELETE FROM tenant_memberships WHERE user_id = $1 RETURNING tenant_id, user_id)
+     SELECT ${PUBLISH_MEMBERSHIP_SIGNAL_SQL} FROM changed`,
+    [userId],
+  );
   return result.rowCount ?? 0;
 }
 
