@@ -46,7 +46,14 @@ export interface DocSyncRegistry {
   handleOpen(ws: WebSocket, tenantId: string, docId: string): Promise<void>;
   handleClose(ws: WebSocket, docId: string): void;
   handleSocketClosed(ws: WebSocket): void;
-  handleBinaryFrame(ws: WebSocket, tenantId: string, docId: string, payload: Buffer): Promise<void>;
+  /** `actingUserId` is the socket's verified user; the document writes of the frame are attributed to it. */
+  handleBinaryFrame(
+    ws: WebSocket,
+    tenantId: string,
+    docId: string,
+    payload: Buffer,
+    actingUserId?: string,
+  ): Promise<void>;
   fanOutDocUpdate(tenantId: string, docId: string, updateId: string): Promise<void>;
 }
 
@@ -91,12 +98,16 @@ function withAccessibleDoc<T>(
   tenantId: string,
   docId: string,
   use: (client: PoolClient) => Promise<T>,
+  actingUserId?: string,
 ): Promise<{ value: T } | null> {
-  return runInTenant(tenantId, () =>
-    withTransaction(pool, async (client) => {
-      if (!(await isDocAccessible(client, docId))) return null;
-      return { value: await use(client) };
-    }),
+  return runInTenant(
+    tenantId,
+    () =>
+      withTransaction(pool, async (client) => {
+        if (!(await isDocAccessible(client, docId))) return null;
+        return { value: await use(client) };
+      }),
+    actingUserId,
   );
 }
 
@@ -219,7 +230,7 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       openDocsByClient.delete(ws);
     },
 
-    async handleBinaryFrame(ws, tenantId, docId, payload) {
+    async handleBinaryFrame(ws, tenantId, docId, payload, actingUserId) {
       // Binary frames are accepted only for a document subscribed under `tenantId`, not merely reserved: a reservation
       // is taken before the tenant-scoped `getDocById` resolves, so a frame sent meanwhile could target a doc the
       // tenant cannot see. The dropped frame's content reaches the server through the client's reply to the later
@@ -275,10 +286,15 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           // `fanOutDocUpdate` reacts to. A known or no-op update writes no row and no NOTIFY, so duplicates are
           // idempotent. The update is a write the person requested, so it is refused, unacknowledged, when its
           // database is closed, and a write that passed the check holds the app module's switch until it commits.
-          const written = await withAccessibleDoc(pool, tenantId, docId, (client) =>
-            mutateYDocWithClient(client, docId, DOC_SYNC_CREATED_BY, (ydoc) => {
-              Y.applyUpdate(ydoc, update, DOC_SYNC_CREATED_BY);
-            }),
+          const written = await withAccessibleDoc(
+            pool,
+            tenantId,
+            docId,
+            (client) =>
+              mutateYDocWithClient(client, docId, DOC_SYNC_CREATED_BY, (ydoc) => {
+                Y.applyUpdate(ydoc, update, DOC_SYNC_CREATED_BY);
+              }),
+            actingUserId,
           );
           if (!written) {
             unsubscribe(ws, docId);

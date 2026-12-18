@@ -222,6 +222,16 @@ async function createTestUser(): Promise<string> {
   return user.id;
 }
 
+/** A user who is an active member of `tenantId`, so that the document writes of its socket can be attributed to it. */
+async function createTestMember(tenantId: string): Promise<string> {
+  const userId = await createTestUser();
+  await pool.query(
+    "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'editor', 'active') ON CONFLICT DO NOTHING",
+    [tenantId, userId],
+  );
+  return userId;
+}
+
 async function createTestDoc(target: Pool = pool): Promise<string> {
   const chokePoint = createChokePoint(target);
   const store = createDocStore(target);
@@ -398,7 +408,8 @@ class TestDocClient {
 /** Connects one socket per token, opens `docId` on each and waits until every handshake has started. */
 async function openDocClients(h: Harness, docId: string, tokens: string[], tenantId?: string) {
   const clients: TestDocClient[] = [];
-  for (const token of tokens) clients.push(new TestDocClient(await h.connectAs(token, tenantId), docId));
+  const member = await createTestMember(tenantId ?? getTenantZeroId());
+  for (const token of tokens) clients.push(new TestDocClient(await h.connectAs(token, tenantId, member), docId));
   for (const client of clients) client.open();
   await waitUntil(() => clients.every((client) => client.received.length > 0));
   return clients;
@@ -2249,7 +2260,10 @@ describe("createSyncServer heartbeat, limits, LISTEN outage and backpressure", (
     wireRealtimeHooks(pool);
     const docId = await createTestDoc();
     h = await startHarness(pool);
-    const producer = new TestDocClient(await h.connectAs("producer", undefined, undefined, { maxPayload: 0 }), docId);
+    const producer = new TestDocClient(
+      await h.connectAs("producer", undefined, await createTestMember(getTenantZeroId()), { maxPayload: 0 }),
+      docId,
+    );
     const subscriber = new TestDocClient(
       await h.connectAs("subscriber", undefined, undefined, { maxPayload: 0 }),
       docId,

@@ -188,8 +188,10 @@ export async function expandItemRelations(
     created_at: Date;
     updated_at: Date;
     version: string;
+    created_by: string | null;
+    last_edited_by: string | null;
   }>(
-    `SELECT i.id,i.database_id,i.properties,i.computed,i.created_at,i.updated_at,i.version FROM items i
+    `SELECT i.id,i.database_id,i.properties,i.computed,i.created_at,i.updated_at,i.version,i.created_by,i.last_edited_by FROM items i
      JOIN databases db ON db.id=i.database_id AND db.archived_at IS NULL
      WHERE i.id=ANY($1::uuid[]) AND i.database_id=ANY($2::uuid[]) AND i.deleted_at IS NULL`,
     [[...new Set(edgeRows.map((e) => e.target_id))], targetDbIds],
@@ -205,6 +207,8 @@ export async function expandItemRelations(
         updatedAt: row.updated_at.toISOString(),
         deletedAt: null,
         version: row.version,
+        createdBy: row.created_by,
+        lastEditedBy: row.last_edited_by,
       },
       dbs.get(row.database_id)?.owner_module_id ?? null,
     ),

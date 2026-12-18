@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
+import { currentActingUserId } from "@alldots/shared";
 import {
   assertMemberMayWrite,
   requireAffectedRows,
@@ -153,8 +154,10 @@ async function appendDocUpdateWithClient(
   const { id, created_at } = rows[0]!;
   // Uses the insert's own created_at so the docs row and the update agree on the last edit.
   const docResult = await client.query<{ item_id: string; kind: DocKind }>(
-    `UPDATE docs SET last_edited_at = $2::timestamptz, last_edited_by = $3 WHERE id = $1 RETURNING item_id, kind`,
-    [docId, created_at, createdBy],
+    `UPDATE docs SET last_edited_at = $2::timestamptz, last_edited_by = $3,
+       last_edited_by_user = COALESCE($4::uuid, last_edited_by_user)
+     WHERE id = $1 RETURNING item_id, kind`,
+    [docId, created_at, createdBy, currentActingUserId()],
   );
   requireAffectedRows(docResult, `docs row ${docId} for last-edited tracking`);
   const doc = docResult.rows[0]!;

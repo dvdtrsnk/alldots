@@ -274,6 +274,17 @@ The rules:
   `warn` is an operator escape hatch that only logs `tenant_scope_missing`, and production must not
   set it.
 
+### Acting user
+
+A scope also carries the user whose write the work is, read with `currentActingUserId()`: the member of a space scope
+(`runInSpace`), or the session user a personal request enters its tenant with (`runInTenant(T, fn, userId)`, which
+adds no membership read). `createAdapterRequestListener`, `openRequestScope` and the realtime document sync, which
+writes a socket's document updates as the socket's user, set it; a listener that enters its tenant on its own enters
+without one. Entering the same tenant again
+with `runInTenant(T, fn)` keeps the scope's acting user; entering it for another acting user throws
+`TenantScopeConflictError`. System scopes, queue jobs, heartbeats and agent runs enter without one, and what they write
+records no user. Item and page attribution (`data-model-and-writes.md`, Storage) reads it.
+
 ### Pool paths
 
 In `backend/packages/data/src/db/pool.ts`, an active scope sets the GUC `app.tenant_id` (`''` for

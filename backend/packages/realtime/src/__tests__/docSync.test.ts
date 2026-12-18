@@ -14,6 +14,7 @@ import {
 } from "@alldots/data";
 import {
   createRuntimeRolePool,
+  createTenantZeroUser,
   createTestTenant,
   getTenantZeroId,
   getTestPool,
@@ -582,6 +583,36 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
     const decoder = decoding.createDecoder(lastFramePayload(peer, docId));
     expect(decoding.readVarUint(decoder)).toBe(syncProtocol.messageYjsUpdate);
     expect(acks(peer)).toEqual([]);
+  });
+
+  it("names the socket's user as the last editor of the page, and leaves the editor as it was without one", async () => {
+    const user = await createTenantZeroUser(pool);
+    const writer = new AckSocket();
+    await registry.handleOpen(writer as unknown as never, tenantA, docId);
+    const editor = async () =>
+      (
+        await pool.query<{ last_edited_by_user: string | null }>(`SELECT last_edited_by_user FROM docs WHERE id = $1`, [
+          docId,
+        ])
+      ).rows[0]?.last_edited_by_user;
+    expect(await editor()).toBeNull();
+
+    await registry.handleBinaryFrame(
+      writer as unknown as never,
+      tenantA,
+      docId,
+      frame(updateBytes("by a user"), "edit-user"),
+      user.id,
+    );
+    expect(await editor()).toBe(user.id);
+
+    await registry.handleBinaryFrame(
+      writer as unknown as never,
+      tenantA,
+      docId,
+      frame(updateBytes("by none"), "edit-none"),
+    );
+    expect(await editor()).toBe(user.id);
   });
 
   it("does not acknowledge before the update transaction commits", async () => {

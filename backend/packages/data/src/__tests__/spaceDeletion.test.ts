@@ -4,15 +4,18 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { escapeIdentifier, type Pool } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { patchAppPreferences } from "../appPreferences/appPreferencesStore.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createSession } from "../auth/sessionsStore.js";
 import { createUser } from "../auth/usersStore.js";
-import { createDatabase } from "../chokePoint/databasesStore.js";
-import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
+import { mutateDocWithClient } from "../docs/docPersistence.js";
+import { getOrCreateDoc } from "../docs/docsStore.js";
+import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
 import { patchNotificationPreferences } from "../notifications/notificationPreferencesStore.js";
@@ -425,6 +428,63 @@ describe("deleting spaces and the accounts of their members", () => {
       });
     });
 
+    it("clears the attribution and assignments of the purged member and keeps the content", async () => {
+      const owner = await newMember();
+      const member = await newMember();
+      const spaceId = await newSpace(owner, "Family");
+      await join_(spaceId, member);
+      const asMember = <T>(fn: () => Promise<T>): Promise<T> =>
+        runInSpace(spaceId, { userId: member.userId, role: "editor" }, fn);
+      const asOwner = <T>(fn: () => Promise<T>): Promise<T> =>
+        runInSpace(spaceId, { userId: owner.userId, role: "owner" }, fn);
+      const tasks = await runInTenant(spaceId, () =>
+        withTransaction(pool, (client) => getDatabaseByModuleId(client, TASKS_MODULE_ID)),
+      );
+      const databaseId = tasks!.id;
+      const create = (assignees: string[]) =>
+        withTransaction(pool, (client) =>
+          createItemWithClient(client, { databaseId, properties: { name: "Task", assignees } }),
+        );
+      const memberTask = await asMember(() => create([member.userId, owner.userId]));
+      const ownerTask = await asOwner(() => create([member.userId]));
+      const untouched = await asOwner(() => create([owner.userId]));
+      await asMember(() =>
+        withTransaction(pool, async (client) => {
+          await updateItemWithClient(client, { databaseId, itemId: ownerTask.id, propertiesPatch: { name: "Edited" } });
+          const doc = await getOrCreateDoc(client, memberTask.id, "page");
+          await mutateDocWithClient(client, doc.id, "user", (ydoc) => ydoc.getText("probe").insert(0, "text"));
+        }),
+      );
+      const itemsBefore = await spaceItemCount(spaceId);
+      const rowOf = async (itemId: string) =>
+        (
+          await adminPool.query<{ created_by: string | null; last_edited_by: string | null; assignees: unknown }>(
+            "SELECT created_by, last_edited_by, properties -> 'assignees' AS assignees FROM items WHERE id = $1",
+            [itemId],
+          )
+        ).rows[0];
+      expect(await rowOf(memberTask.id)).toMatchObject({ created_by: member.userId, last_edited_by: member.userId });
+      expect(await rowOf(ownerTask.id)).toMatchObject({ created_by: owner.userId, last_edited_by: member.userId });
+
+      await deleteWithPassword(member);
+      await purge();
+
+      expect(await userExists(member)).toBe(false);
+      expect(await spaceItemCount(spaceId)).toBe(itemsBefore);
+      expect(await rowOf(memberTask.id)).toEqual({ created_by: null, last_edited_by: null, assignees: [owner.userId] });
+      expect(await rowOf(ownerTask.id)).toEqual({ created_by: owner.userId, last_edited_by: null, assignees: [] });
+      expect(await rowOf(untouched.id)).toEqual({
+        created_by: owner.userId,
+        last_edited_by: owner.userId,
+        assignees: [owner.userId],
+      });
+      const { rows: docs } = await adminPool.query<{ last_edited_by: string; last_edited_by_user: string | null }>(
+        "SELECT last_edited_by, last_edited_by_user FROM docs WHERE item_id = $1",
+        [memberTask.id],
+      );
+      expect(docs).toEqual([{ last_edited_by: "user", last_edited_by_user: null }]);
+    });
+
     it("purges the space being deleted before the personal tenant of its member", async () => {
       const owner = await newMember();
       const member = await newMember();
@@ -506,12 +566,16 @@ describe("deleting spaces and the accounts of their members", () => {
     // Deleted with the member: notifications, notification_preferences, app_preferences, mail_oauth_states (cascade).
     // Named after the space's owner: agent_runs.actor_user_id, project_agent_guidance.owner_user_id,
     // space_invitations.invited_by. Cleared: approval_requests.decided_by, agent_guidance_drift_findings.resolved_by.
+    // Cleared: docs.last_edited_by_user, items.created_by, items.last_edited_by.
     // Written only in a personal tenant: semp_problems.user_id, tenant_exports.requested_by.
     expect(rows.map((row) => row.key)).toEqual([
       "agent_guidance_drift_findings.resolved_by",
       "agent_runs.actor_user_id",
       "app_preferences.user_id",
       "approval_requests.decided_by",
+      "docs.last_edited_by_user",
+      "items.created_by",
+      "items.last_edited_by",
       "mail_oauth_states.user_id",
       "notification_preferences.user_id",
       "notifications.user_id",

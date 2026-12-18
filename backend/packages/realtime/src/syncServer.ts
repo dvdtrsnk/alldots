@@ -161,9 +161,11 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
         if (!frame) return;
         const docId = decodeDocId(frame.docId);
         if (!docId) return;
-        docSync.handleBinaryFrame(ws, identity.tenantId, docId, frame.payload).catch((err: unknown) => {
-          logger.error({ err }, "Sync server failed to handle a doc binary frame");
-        });
+        docSync
+          .handleBinaryFrame(ws, identity.tenantId, docId, frame.payload, identity.userId)
+          .catch((err: unknown) => {
+            logger.error({ err }, "Sync server failed to handle a doc binary frame");
+          });
         return;
       }
       const frame = parseInboundFrame(rawDataToBuffer(data).toString("utf8"));

@@ -1319,6 +1319,7 @@ CREATE TABLE public.docs (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     last_edited_at timestamp with time zone,
     last_edited_by text,
+    last_edited_by_user uuid,
     CONSTRAINT docs_kind_check CHECK ((kind = ANY (ARRAY['page'::text, 'canvas'::text]))),
     CONSTRAINT docs_last_edited_by_check CHECK ((last_edited_by = ANY (ARRAY['user'::text, 'ai_agent'::text, 'system'::text])))
 );
@@ -1792,10 +1793,16 @@ CREATE TABLE public.items (
     deleted_at timestamp with time zone,
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    version bigint DEFAULT 1 NOT NULL
+    version bigint DEFAULT 1 NOT NULL,
+    created_by uuid,
+    last_edited_by uuid
 );
 
 COMMENT ON TABLE public.items IS 'alldots:tenancy=tenant';
+
+COMMENT ON COLUMN public.items.created_by IS 'The member who created the item; NULL for a write with no acting member.';
+
+COMMENT ON COLUMN public.items.last_edited_by IS 'The member whose write last changed the item''s properties; NULL when none did or the last such write had no acting member.';
 
 COMMENT ON COLUMN public.items.version IS 'Optimistic-concurrency token (ifVersion): incremented by every write that advances updated_at.';
 
@@ -4372,6 +4379,24 @@ ALTER TABLE ONLY public.event_remote_state
 
 ALTER TABLE ONLY public.event_remote_state
     ADD CONSTRAINT event_remote_state_calendar_item_id_tenant_fkey FOREIGN KEY (tenant_id, calendar_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.docs
+    ADD CONSTRAINT docs_last_edited_by_user_fkey FOREIGN KEY (last_edited_by_user) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.items
+    ADD CONSTRAINT items_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.items
+    ADD CONSTRAINT items_last_edited_by_fkey FOREIGN KEY (last_edited_by) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.docs
+    ADD CONSTRAINT docs_last_edited_by_user_tenant_fkey FOREIGN KEY (tenant_id, last_edited_by_user) REFERENCES public.tenant_memberships(tenant_id, user_id);
+
+ALTER TABLE ONLY public.items
+    ADD CONSTRAINT items_created_by_tenant_fkey FOREIGN KEY (tenant_id, created_by) REFERENCES public.tenant_memberships(tenant_id, user_id);
+
+ALTER TABLE ONLY public.items
+    ADD CONSTRAINT items_last_edited_by_tenant_fkey FOREIGN KEY (tenant_id, last_edited_by) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.docs
     ADD CONSTRAINT docs_item_id_tenant_fkey FOREIGN KEY (tenant_id, item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;

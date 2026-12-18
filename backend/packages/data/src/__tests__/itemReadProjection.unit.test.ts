@@ -10,6 +10,8 @@ const item: ItemRow = {
   updatedAt: "now",
   deletedAt: null,
   version: "1",
+  createdBy: null,
+  lastEditedBy: null,
 };
 afterEach(() => clearHooksForTests());
 describe("item read projection registry", () => {

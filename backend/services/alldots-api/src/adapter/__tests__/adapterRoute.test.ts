@@ -48,6 +48,8 @@ const SAMPLE_ITEM: ItemRow = {
   updatedAt: "2026-09-11T00:00:00.000Z",
   deletedAt: null,
   version: "1",
+  createdBy: null,
+  lastEditedBy: null,
 };
 
 async function tokenFor(email: string, role?: "admin" | "member", tenantId?: string): Promise<string> {
@@ -383,7 +385,7 @@ describe("adapter route (issue #238)", () => {
         body: JSON.stringify({}),
       });
       expect(res.status).toBe(200);
-      expect(scopes).toEqual([{ kind: "tenant", tenantId: getTenantZeroId() }]);
+      expect(scopes).toEqual([{ kind: "tenant", tenantId: getTenantZeroId(), actingUserId: expect.any(String) }]);
     } finally {
       await new Promise<void>((resolve) => scopedServer.close(() => resolve()));
     }

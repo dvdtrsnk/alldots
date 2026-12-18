@@ -194,6 +194,12 @@ export async function seedTenDatabasesInTransaction(
     // With `notifications` on, the phone rings the reminder as a system alarm (`timelineRead.ts` `reminderInputs`).
     { key: "alarm", name: "Alarm", type: "checkbox", owner: "user" },
   ]);
+  // Only a space has members to assign to.
+  if (!personal) {
+    await createBuiltInProps(client, tasks.id, [
+      { key: "assignees", name: "Assignees", type: "member", owner: "user" },
+    ]);
+  }
 
   const people = await createDb(client, PEOPLE_MODULE_ID);
   await createBuiltInProps(client, people.id, [

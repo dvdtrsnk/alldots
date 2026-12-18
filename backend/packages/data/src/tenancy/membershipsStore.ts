@@ -61,6 +61,22 @@ export function lockActiveMembership(
 }
 
 /**
+ * Which of `userIds` hold an `active` membership of the current tenant, their rows held (`FOR SHARE`, so a state
+ * change waits) until the caller's transaction ends. Locks in user id order.
+ */
+export async function lockActiveMemberUserIds(client: PoolClient, userIds: readonly string[]): Promise<Set<string>> {
+  const { rows } = await client.query<{ user_id: string }>(
+    `SELECT m.user_id
+       FROM tenant_memberships m
+      WHERE m.tenant_id = app_tenant_default() AND m.user_id = ANY($1::uuid[]) AND m.state = 'active'
+      ORDER BY m.user_id
+        FOR SHARE OF m`,
+    [[...userIds]],
+  );
+  return new Set(rows.map((row) => row.user_id));
+}
+
+/**
  * The user's role in the tenant, `null` unless the tenant is an `active` space and the membership is `active`. A
  * personal tenant, an unknown id and a user without a membership are the same `null`.
  */
