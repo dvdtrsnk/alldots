@@ -136,7 +136,7 @@ describe("the calendar timeline of one week", () => {
     const count = (pattern: RegExp): number => statements.filter((sql) => pattern.test(sql)).length;
     expect(count(/\bschema_locked\b[\s\S]*\bFROM databases\b/)).toBe(1);
     expect(count(/\bAS is_default\b/)).toBe(1);
-    expect(count(/\bFROM users\b/)).toBe(1);
+    expect(count(/\bLEFT JOIN users\b/)).toBe(1);
     expect(count(/\bFROM relation_definitions\s+WHERE property_id_a = \$1/)).toBe(2);
     expect(statements.length, statements.join("\n----\n")).toBeLessThanOrEqual(MAX_STATEMENTS);
   });
