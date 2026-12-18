@@ -19,6 +19,7 @@ export function createSearchRoutes(service: GenericApplicationPort): RouteDefini
     {
       method: "GET",
       path: "/api/search",
+      space: "read",
       handler: async (ctx) => {
         const query = new URL(ctx.req.url ?? "/", "http://localhost").searchParams;
         const scope = query.getAll("scope").flatMap((value) => value.split(","));

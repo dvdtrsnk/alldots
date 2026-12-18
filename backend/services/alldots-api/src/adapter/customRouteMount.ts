@@ -1,4 +1,3 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
 import type {
   CalDavVerification,
@@ -12,7 +11,7 @@ import type {
 import type { ModuleCustomRouteDefinition } from "@alldots/module-registry";
 import type { AiGatewayClientPort } from "@alldots/shared";
 import type { ClientIpThrottle } from "../clientIpThrottle.js";
-import { mountRoutes, type RouteDefinition } from "./routeTable.js";
+import { mountRoutes, type RouteDefinition, type RouteDispatcher } from "./routeTable.js";
 import type { AdapterHandler } from "./adapterRoute.js";
 
 export interface CustomRouteOAuthClient {
@@ -132,12 +131,13 @@ export function mountCustomRoutes(
   pool: Pool,
   definitions: readonly ModuleCustomRouteDefinition[],
   dependencies: CustomRouteDependencies,
-): (req: IncomingMessage, res: ServerResponse) => boolean {
+): RouteDispatcher {
   const routes: RouteDefinition[] = definitions.map((definition) => ({
     method: definition.method,
     path: definition.path,
     handler: (definition.handler as CustomRouteHandlerFactory)(pool, dependencies),
     ...(definition.maxBodyBytes !== undefined ? { maxBodyBytes: definition.maxBodyBytes } : {}),
+    ...(definition.space !== undefined ? { space: definition.space } : {}),
   }));
   return mountRoutes(pool, routes);
 }

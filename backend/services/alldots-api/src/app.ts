@@ -28,6 +28,7 @@ import {
   type CustomRouteDependencies,
 } from "./adapter/customRouteMount.js";
 import { mountRoutes, type RouteDefinition } from "./adapter/routeTable.js";
+import { parseSpaceScopedTarget } from "./adapter/spacePath.js";
 import { createSempThreadRoutes } from "./sempThreadsHandler.js";
 import { createSempSpeechRequestListener, isMessageSpeechPath } from "./sempSpeechHandler.js";
 import type { HttpAiGatewayClientConfig } from "@alldots/ai-gateway-client";
@@ -150,7 +151,9 @@ export function createResourceRouteDefinitions(
  * in-process.
  *
  * Module custom routes are tried first, then the generic resource routes through `mountRoutes`;
- * `mcpAgentPageListener` answers 404 for anything left unmatched.
+ * `mcpAgentPageListener` answers 404 for anything left unmatched. A request in the form
+ * `/api/spaces/<id>/api/<rest>` is `/api/<rest>` in that space: only a custom or resource route that declares `space`
+ * serves it, and anything else answers 404.
  */
 export async function createDispatcher(
   pool: Pool,
@@ -327,7 +330,23 @@ export async function createDispatcher(
     withTraceContext({}, () => dispatchTraced(req, res));
   }
 
+  // Only the custom and resource routes that declare `space` serve a space; every other path, bespoke listeners
+  // included, is a 404 in its space form.
+  function dispatchInSpace(req: IncomingMessage, res: ServerResponse, spaceId: string | null, target: string): void {
+    if (spaceId !== null) {
+      req.url = target;
+      if (dispatchCustomRoute(req, res, spaceId)) return;
+      if (dispatchResourceRoute(req, res, spaceId)) return;
+    }
+    sendJson(res, 404, { error: { code: "not_found" } });
+  }
+
   function dispatchTraced(req: IncomingMessage, res: ServerResponse): void {
+    const spaceScoped = parseSpaceScopedTarget(req);
+    if (spaceScoped !== null) {
+      dispatchInSpace(req, res, spaceScoped.spaceId, spaceScoped.target);
+      return;
+    }
     if (dispatchCustomRoute(req, res)) return;
     if (dispatchResourceRoute(req, res)) return;
 

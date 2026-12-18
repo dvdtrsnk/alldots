@@ -1,7 +1,13 @@
 import * as Y from "yjs";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
-import { requireAffectedRows, runAfterCommit, withTransaction, type Queryable } from "../db/pool.js";
+import {
+  assertMemberMayWrite,
+  requireAffectedRows,
+  runAfterCommit,
+  withTransaction,
+  type Queryable,
+} from "../db/pool.js";
 import type { CreatedBy, DocKind } from "../types.js";
 import { notifyDocUpdate } from "../realtimeHook.js";
 import { resolveDocHistoryRetentionDays, retentionHours } from "./docHistoryConfig.js";
@@ -138,6 +144,7 @@ async function appendDocUpdateWithClient(
   createdBy: CreatedBy,
   retentionDays: number,
 ): Promise<void> {
+  assertMemberMayWrite();
   const updateBuffer = Buffer.from(update);
   const { rows } = await client.query<{ id: string; created_at: Date }>(
     `INSERT INTO doc_updates (doc_id, update, created_by) VALUES ($1, $2, $3) RETURNING id, created_at`,

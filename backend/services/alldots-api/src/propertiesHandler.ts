@@ -38,6 +38,7 @@ export function createPropertyRoutes(
     {
       method: "GET",
       path: "/api/properties",
+      space: "read",
       handler: async (ctx) => {
         const query = requestUrl(ctx.req.url).searchParams;
         const databaseId = requireStringQueryParam(query, "databaseId");
@@ -141,6 +142,7 @@ export function createPropertyRoutes(
     {
       method: "GET",
       path: "/api/properties/:id",
+      space: "read",
       handler: async (ctx) => {
         const propertyId = requireUuidParam(ctx.params, "id");
         const property = await dispatchGenericOperation(service, "property.get", restActor(ctx.identity.user.id), {

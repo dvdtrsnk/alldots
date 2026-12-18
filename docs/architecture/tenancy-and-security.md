@@ -223,6 +223,8 @@ system):
 - `pool.connect()` sets the GUC for the session, and `release` resets it. A failed reset destroys the
   connection.
 
+In a scope with a member each of these also re-reads the membership (see [Requests in a space](#requests-in-a-space)).
+
 Physical connections open inside `runDetachedAsSystem`. A socket's callbacks run in the async context
 that opened it, so a connection first opened inside a request would otherwise deliver its `LISTEN`
 notifications in that request's tenant for its whole life.
@@ -232,15 +234,45 @@ notifications in that request's tenant for its whole life.
 Only these sources may supply a tenant identity:
 
 - the authenticated session;
+- a space named by the request path, once the session user's active membership in it has been read (see
+  [Requests in a space](#requests-in-a-space));
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
 - an MCP run credential;
 - a router function that resolves an external identifier.
 
-A tenant id from a request body, query string, path segment, caller-settable header, job payload
-field or model output is a claim by the caller and is never trusted. Code never picks "the" user or
+A tenant id from a request body, query string, caller-settable header, job payload
+field or model output is a claim by the caller and is never trusted, and so is a path segment other than the
+space id of a space-scoped path. Code never picks "the" user or
 tenant by earliest, first or `LIMIT 1`.
+
+### Requests in a space
+
+A request names a space through the space-scoped path `/api/spaces/<id>/api/<rest>`, the space form of
+`/api/<rest>` (`createDispatcher`, `app.ts`). The space id is a claim until the membership is checked.
+
+- **Path.** The dispatcher strips `/api/spaces/<id>`, keeps the query string and offers the inner path to the custom
+  and resource routes that declare `space` (`read` or `write`; absent means personal only; `mountRoutes` refuses a route
+  that declares `space` together with `admin`). Every other path in the space form, bespoke listeners and personal-only
+  routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
+- **Edge check.** After authentication and before the body is read, `resolveSpaceIdentity` reads the session user's
+  `active` membership in the named tenant, which must be an `active` tenant of kind `space`. A user without one (not a
+  member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body. A `viewer` on a
+  `write` route is refused 403 `space_read_only`. The handler then runs in `runInSpace`, whose scope carries the acting
+  member (user id and the role the edge read), with an identity whose `tenantId` is the space, `role` is `member` and
+  `spaceRole` is the member's role. Nothing in a space-scoped request reads the personal tenant from the identity.
+- **Every transaction.** Each transaction opened in a scope with a member (`withTransaction`, `pool.query`, and the
+  session of `pool.connect()`) re-reads the membership with `lockActiveMembership` (`FOR SHARE`) right after setting
+  the tenant and before its first statement. A membership that is no longer `active` fails it with the same 404, and a
+  change of state or role waits for a `withTransaction` or `pool.query` transaction that holds the row. The session of
+  `pool.connect()` runs no transaction of its own, so its read holds the row for one statement only. A scope without a
+  member (personal requests, system work, queue jobs) opens transactions as before.
+- **Viewers.** A `viewer` is refused twice: at the route (`write` routes, before the body) and in the choke point,
+  where the entry points of item create, update, trash, restore and purge, relation writes, value-link changes and
+  document updates throw 403 `space_read_only` when the scope's member is a `viewer` or the enclosing transaction found
+  the role to be `viewer`, whatever route or path reached them. A role that became `viewer` while a request holds an
+  editor scope thus fails that request's next write and leaves its reads working.
 
 ### System work fans out per tenant
 

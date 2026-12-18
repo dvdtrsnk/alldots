@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
-import { withTransaction } from "../db/pool.js";
+import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
 import { hashPassword, verifyPassword } from "./passwordHash.js";
 import { hashToken, secureCompare } from "./token.js";
 import { anyUserExists, createUser, getUserById } from "./usersStore.js";
@@ -17,6 +17,8 @@ import { recordLoginAttempt, getFailureStreak } from "./loginAttemptsStore.js";
 import { normalizeEmail } from "./emailNormalization.js";
 import { isLockedOut } from "./loginLockout.js";
 import type { SessionPlatform, SessionRow, UserRole, UserRow } from "./types.js";
+import { runAsSystem, type SpaceMember } from "@alldots/shared";
+import { getActiveSpaceMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { getSoleTenantId, getUserByEmailWithTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { revokePushSubscriptionsForSession } from "../push/pushSubscriptionsStore.js";
 import { seedAccountSystemProjectGuidance } from "../projectAgentGuidance/seedSystemProjectAgentGuidance.js";
@@ -216,6 +218,8 @@ export interface AuthenticatedIdentity {
   user: PublicUser;
   tenantId: string;
   role: UserRole;
+  /** Set only on the identity a space-scoped request hands its handler: `tenantId` is then the space. */
+  spaceRole?: MembershipRole;
 }
 
 /**
@@ -239,6 +243,31 @@ export async function verifySessionToken(client: Pool | PoolClient, token: strin
     maxLifetimeSeconds: SESSION_MAX_LIFETIME_SECONDS,
   });
   return { session, user: toPublicUser(user), tenantId: binding.tenantId, role: binding.role };
+}
+
+/**
+ * The membership a request names a space by, read before the request body: a user without an active membership in an
+ * active space, a personal tenant and an unknown id are the same `NotFoundError`, and a viewer on a `write` route is
+ * refused `space_read_only`. `access` is the route's `space` attribute; a route without one serves no space. The
+ * returned identity has the space as `tenantId`, the role `member` (the account's role says nothing about a space)
+ * and the member's role as `spaceRole`.
+ */
+export async function resolveSpaceIdentity(
+  pool: Pool,
+  identity: AuthenticatedIdentity,
+  spaceId: string,
+  access: "read" | "write" | undefined,
+): Promise<{ identity: AuthenticatedIdentity; member: SpaceMember }> {
+  if (access === undefined) throw new NotFoundError("Not found");
+  const membership = await runAsSystem("spaceMembership", () =>
+    getActiveSpaceMembership(pool, spaceId, identity.user.id),
+  );
+  if (!membership) throw new NotFoundError("Not found");
+  if (access === "write" && membership.role === "viewer") throw spaceReadOnlyError();
+  return {
+    identity: { ...identity, tenantId: spaceId, role: "member", spaceRole: membership.role },
+    member: { userId: identity.user.id, role: membership.role },
+  };
 }
 
 /** Runs in the caller's transaction so the push-registration cascade commits with the revocation. */

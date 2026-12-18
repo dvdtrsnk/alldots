@@ -11,7 +11,7 @@ import { z } from "zod";
 // `read`/`flagged`.
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
@@ -420,6 +420,7 @@ export async function createItemReportingReplay(
   options: CreateItemWithClientOptions,
   initialRelations?: readonly ItemCreateInitialRelation[],
 ): Promise<{ item: ItemRow; created: boolean }> {
+  assertMemberMayWrite();
   const writer = options.writer ?? SYSTEM_WRITER;
   // Both checks also apply to an idempotent replay.
   if (writer.writerKind !== "system") await assertDatabaseAppModuleOpen(client, input.databaseId);
@@ -577,6 +578,7 @@ export async function updateItemWithClient(
   input: UpdateItemInput,
   options: UpdateItemWithClientOptions = {},
 ): Promise<itemsStore.UpdateItemResult> {
+  assertMemberMayWrite();
   const writer = options.writer ?? SYSTEM_WRITER;
   if (writer.writerKind !== "system") {
     await assertDatabaseAppModuleOpen(client, input.databaseId);

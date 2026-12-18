@@ -8,6 +8,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
 import {
+  assertMemberMayWrite,
   markManagedTransactionRollbackOnly,
   requireManagedTransaction,
   runAfterCommitKeyed,
@@ -377,6 +378,7 @@ export async function createRelationWithClient(
   actingUserId?: string,
   options: CreateRelationOptions = {},
 ): Promise<RelationEdge> {
+  assertMemberMayWrite();
   const edgeContext = await loadCreatableRelationEdgeContext(client, input, context, true, writer);
   const hooks = (lockMode?: "nowait") =>
     runRelationEdgeWriteHooks({
@@ -442,6 +444,7 @@ export async function createRelationIfAbsentWithClient(
   writer: WriterIdentity = SYSTEM_WRITER,
   actingUserId?: string,
 ): Promise<{ edge: RelationEdge; inserted: boolean }> {
+  assertMemberMayWrite();
   const edgeContext = await loadCreatableRelationEdgeContext(client, input, context, true, writer);
   const hooks = (lockMode?: "nowait") =>
     runRelationEdgeWriteHooks({
@@ -504,6 +507,7 @@ export async function updateRelationWithClient(
   writer: WriterIdentity = SYSTEM_WRITER,
   actingUserId?: string,
 ): Promise<RelationEdge> {
+  assertMemberMayWrite();
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
   if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext, input);
   await assertWriterRelationAccess(client, writer, edgeContext, input);
@@ -574,6 +578,7 @@ export async function transferMailThreadRelationsWithClient(
   winnerId: string,
   loserValueWins: ReadonlySet<string> = new Set(),
 ): Promise<void> {
+  assertMemberMayWrite();
   requireManagedTransaction(client);
   try {
     const scope = currentTenantScope();
@@ -721,6 +726,7 @@ export async function setRelationWithClient(
   writer: WriterIdentity = SYSTEM_WRITER,
   actingUserId?: string,
 ): Promise<RelationEdge | null> {
+  assertMemberMayWrite();
   requireManagedTransaction(client);
   input = {
     relationPropertyId: input.relationPropertyId.toLowerCase(),
@@ -825,6 +831,7 @@ async function deleteRelationEdge(
   actingUserId: string | undefined,
   requested: RelationEndpointItems,
 ): Promise<RelationEdge | null> {
+  assertMemberMayWrite();
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
   if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext, requested);
   await assertWriterRelationAccess(client, writer, edgeContext, input);
@@ -949,6 +956,7 @@ export async function moveRelationEdgesWithClient(
   input: MoveRelationEdgesInput,
   context?: SystemRelationWriteContext,
 ): Promise<MoveRelationEdgesResult> {
+  assertMemberMayWrite();
   const { reldef } = await loadRelationEdgeContext(client, input.relationPropertyId);
   const edges = await relationsStore.listRelationsForItem(client, reldef.id, input.fromItemId);
   const edgeOf = (itemId: string, otherItemId: string) => ({

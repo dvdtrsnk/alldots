@@ -4,7 +4,7 @@
 import type { PoolClient } from "pg";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { listItemIdsInClosedScope } from "../appModules/closedItemPaths.js";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { ForbiddenError } from "../errors.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
@@ -88,6 +88,7 @@ export async function itemDeleteWithClient(
     deletedAtExact?: string;
   },
 ): Promise<ItemRow | null> {
+  assertMemberMayWrite();
   if (options.deletedAtExact !== undefined && !EXACT_TRASH_EPOCH_RE.test(options.deletedAtExact)) {
     throw new Error("deletedAtExact must be UTC text with six fraction digits (YYYY-MM-DDTHH:MI:SS.ffffffZ)");
   }
@@ -197,6 +198,8 @@ export async function restoreItemWithClient(
   /** `system` when absent. */
   writer?: WriterIdentity,
 ): Promise<ItemRow | null> {
+  assertMemberMayWrite();
+  assertMemberMayWrite();
   if ((writer ?? SYSTEM_WRITER).writerKind !== "system") {
     await assertDatabaseAppModuleOpen(client, databaseId);
     await assertItemAppModuleOpen(client, itemId);
@@ -400,6 +403,7 @@ export function createItemTrashOps(deps: Pick<ChokePointDeps, "pool" | "queueAff
       cutoff: Date,
     ): Promise<{ purgedItemIds: string[]; blobStorageKeys: string[] }> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         const scope = await client.query<{ tenant_id: string | null }>(
           "SELECT app_tenant_default()::text AS tenant_id",
         );

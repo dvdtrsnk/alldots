@@ -22,6 +22,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "GET",
       path: "/api/views",
+      space: "read",
       handler: async (ctx) => {
         const query = requestUrl(ctx.req.url).searchParams;
         const page = await dispatchGenericOperation(service, "view.list", restActor(ctx.identity.user.id), {
@@ -34,6 +35,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "GET",
       path: "/api/views/:id",
+      space: "read",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const view = await dispatchGenericOperation(service, "view.get", restActor(ctx.identity.user.id), { viewId });
@@ -131,6 +133,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "POST",
       path: "/api/views/:id/query",
+      space: "read",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);

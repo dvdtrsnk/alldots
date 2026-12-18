@@ -97,6 +97,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/databases/:id/items",
+      space: "write",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const idempotencyKey = optionalHeader(ctx.req, "Idempotency-Key");
@@ -114,6 +115,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id",
+      space: "read",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         // A comma-separated list; unknown tokens are ignored.
@@ -186,6 +188,7 @@ export function createItemRoutes(
     {
       method: "PATCH",
       path: "/api/items/:id",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -202,6 +205,7 @@ export function createItemRoutes(
     {
       method: "DELETE",
       path: "/api/items/:id",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
@@ -215,6 +219,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/:id/restore",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const item = await dispatchGenericOperation(service, "item.restore", restActor(ctx.identity.user.id), {
@@ -226,6 +231,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/databases/:id/query",
+      space: "read",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
@@ -246,6 +252,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/databases/:id/facets",
+      space: "read",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -263,6 +270,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/count",
+      space: "read",
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const unexpected = Object.keys(body).find((key) => key !== "items");
@@ -304,6 +312,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id/relations",
+      space: "read",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
@@ -334,6 +343,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id/related",
+      space: "read",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         // Read before the item is looked up, so a malformed value is refused whatever the item is. A project's
@@ -349,6 +359,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id/delete-impact",
+      space: "read",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         // Same permission as `GET /api/items/:id`; an unknown, trashed and other-tenant id answer
@@ -368,6 +379,7 @@ export function createItemRoutes(
     {
       method: "PUT",
       path: "/api/items/:id/relations/:propertyKey",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
@@ -394,6 +406,7 @@ export function createItemRoutes(
     {
       method: "PUT",
       path: "/api/items/:id/relations/:propertyKey/:targetItemId",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
@@ -414,6 +427,7 @@ export function createItemRoutes(
     {
       method: "DELETE",
       path: "/api/items/:id/relations/:propertyKey/:targetItemId",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const propertyKey = requireStringParam(ctx.params, "propertyKey");

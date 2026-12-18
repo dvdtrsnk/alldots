@@ -46,6 +46,26 @@ export function lockActiveMembership(
   return readActiveMembership(client, tenantId, userId, " FOR SHARE");
 }
 
+/**
+ * The user's role in the tenant, `null` unless the tenant is an `active` space and the membership is `active`. A
+ * personal tenant, an unknown id and a user without a membership are the same `null`.
+ */
+export async function getActiveSpaceMembership(
+  client: Pool | PoolClient,
+  tenantId: string,
+  userId: string,
+): Promise<{ role: MembershipRole } | null> {
+  const { rows } = await client.query<{ role: unknown }>(
+    `SELECT m.role
+       FROM tenant_memberships m
+       JOIN tenants t ON t.id = m.tenant_id
+      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.state = 'active' AND t.kind = 'space' AND t.status = 'active'`,
+    [tenantId, userId],
+  );
+  const row = rows[0];
+  return row ? { role: checkedRole(row.role) } : null;
+}
+
 /** The user's active memberships in spaces whose tenant is `active`; personal tenants are not listed. */
 export async function listActiveSpaceMemberships(
   client: Pool | PoolClient,

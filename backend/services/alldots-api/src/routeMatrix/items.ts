@@ -13,6 +13,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "item detail",
@@ -21,6 +22,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "patch item",
@@ -29,6 +31,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "delete item",
@@ -37,6 +40,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "restore item",
@@ -45,6 +49,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "query database",
@@ -53,6 +58,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "query view",
@@ -61,6 +67,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   ...(["unlink", "relink"] as const).map((action): RouteMatrixEntry => ({
     name: `${action} value`,
@@ -77,6 +84,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "create/replace relation",
@@ -85,6 +93,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "delete relation",
@@ -93,6 +102,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "list relations",
@@ -101,6 +111,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "list related collections",
@@ -109,6 +120,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "item delete impact",
@@ -117,6 +129,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   // prettier-ignore
   { name: "ensure page", method: "PUT", path: `/api/items/${EXAMPLE_ID}/page`, surface: "api", public: false, tenancy: "tenant" },
@@ -134,7 +147,15 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
   { name: "create subpage", method: "POST", path: `/api/items/${EXAMPLE_ID}/page/subpages`, surface: "api", public: false, tenancy: "tenant" },
   // prettier-ignore
   { name: "restore page version", method: "POST", path: `/api/items/${EXAMPLE_ID}/page/restore`, surface: "api", public: false, tenancy: "tenant" },
-  { name: "count items", method: "POST", path: "/api/items/count", surface: "api", public: false, tenancy: "tenant" },
+  {
+    name: "count items",
+    method: "POST",
+    path: "/api/items/count",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
   // prettier-ignore
   { name: "duplicate page", method: "POST", path: `/api/items/${EXAMPLE_ID}/page/duplicate`, surface: "api", public: false, tenancy: "tenant" },
   // prettier-ignore
@@ -142,7 +163,7 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
   // prettier-ignore
   { name: "convert page block", method: "POST", path: `/api/items/${EXAMPLE_ID}/page/convert`, surface: "api", public: false, tenancy: "tenant" },
   // prettier-ignore
-  { name: "database facets", method: "POST", path: `/api/databases/${EXAMPLE_ID}/facets`, surface: "api", public: false, tenancy: "tenant" },
+  { name: "database facets", method: "POST", path: `/api/databases/${EXAMPLE_ID}/facets`, surface: "api", public: false, tenancy: "tenant", space: "read" },
   {
     name: "item origin",
     method: "GET",

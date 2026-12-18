@@ -108,6 +108,7 @@ export interface ModuleCustomRouteDefinition {
   path: string;
   handler: unknown;
   maxBodyBytes?: number;
+  space?: "read" | "write";
 }
 
 export interface ModuleMigrationProjection {
@@ -731,6 +732,7 @@ export class ModuleRegistry {
         path: route.path,
         handler: loaded.exports[route.handlerExport],
         ...(route.maxBodyBytes !== undefined ? { maxBodyBytes: route.maxBodyBytes } : {}),
+        ...(route.space !== undefined ? { space: route.space } : {}),
       })),
     );
   }
