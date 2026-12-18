@@ -4,6 +4,7 @@ import { enqueueSempMessage } from "../semp/sempMessageQueue.js";
 import { allocateSempMessageTimestamp } from "../semp/sempMessageOrder.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import type { SempThreadDetail, SempThreadMessage, SempTickThreadHeartbeat } from "@alldots/shared";
+import { getTenantUserLocale } from "../auth/usersStore.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { isOnItemEventRule, parseHeartbeatRule, type HeartbeatRuleKindRegistry } from "../scheduler/rule.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -53,8 +54,6 @@ interface MessageRow {
   run_started_at: Date | null;
   run_finished_at: Date | null;
   run_status: string | null;
-  /** `users.locale`, read by the same statement as the page. */
-  user_locale: string | null;
 }
 
 export async function createSempChatThread(client: PoolClient): Promise<string> {
@@ -340,13 +339,16 @@ function replyOutcomeFields(
 }
 
 /** `{ code, message }` for failed messages, rendered in the tenant user's locale (Czech without one). */
-async function renderedErrors(rows: readonly MessageRow[]): Promise<(SempThreadMessage["error"] | undefined)[]> {
+async function renderedErrors(
+  rows: readonly MessageRow[],
+  userLocale: string | null,
+): Promise<(SempThreadMessage["error"] | undefined)[]> {
   return Promise.all(
     rows.map(async (row) => {
       if (row.status !== "error") return undefined;
       const code = parseSempReplyErrorCode(row.error_code);
       const params = parseSempReplyErrorParams(row.error_params);
-      return { code, message: await renderSempReplyFailure(code, params, row.user_locale ?? "cs") };
+      return { code, message: await renderSempReplyFailure(code, params, userLocale ?? "cs") };
     }),
   );
 }
@@ -357,11 +359,11 @@ export async function listSempThreadMessages(
   limit: number,
   before: { createdAt: string; id: string } | null,
 ) {
+  const userLocale = await getTenantUserLocale(client);
   const { rows } = await client.query<MessageRow>(
     `SELECT m.id, m.role, m.text, m.system_key, m.system_params, m.context, m.changes, m.reply_to_message_id, m.attempt, m.replaced_by_message_id, m.agent_run_id,
             m.event_from_id, m.status, m.steps, m.error_code, m.error_params, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
-            r.started_at AS run_started_at, r.finished_at AS run_finished_at, r.status AS run_status,
-            (SELECT u.locale FROM users u WHERE u.tenant_id = (SELECT app_tenant_default())) AS user_locale
+            r.started_at AS run_started_at, r.finished_at AS run_finished_at, r.status AS run_status
        FROM semp_messages m LEFT JOIN agent_runs r ON r.tenant_id = m.tenant_id AND r.id = m.agent_run_id
        WHERE m.thread_id = $1
          AND ($2::timestamptz IS NULL OR (m.created_at, m.id) < ($2::timestamptz, $3::uuid))
@@ -380,7 +382,7 @@ export async function listSempThreadMessages(
     client,
     page.map((row) => row.changes),
   );
-  const errors = await renderedErrors(page);
+  const errors = await renderedErrors(page, userLocale);
   const last = page.at(-1);
   return {
     rows: page.map((row, index): SempThreadHistoryMessage => {

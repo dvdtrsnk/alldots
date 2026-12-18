@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { withTransaction } from "../db/pool.js";
 import type { ActionContext, ActionHandler } from "../scheduler/actions.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { generatePermissionManifest, type ManifestLocale } from "./permissionManifest.js";
 import { toManifestLocale } from "./catalogResolution.js";
 import { publishFinding, resolveFindingsNotIn } from "../notifications/findings.js";
@@ -150,7 +150,7 @@ export function createDriftCheckAction(pool: Pool, options: CreateDriftCheckActi
       // Read fresh each run so a locale change applies on the next tick; only when it will be used.
       const locale =
         options.locale ??
-        (options.moduleRegistry ? toManifestLocale((await getTenantUserLocale(client)) ?? "en") : undefined);
+        (options.moduleRegistry ? toManifestLocale((await getTenantLocale(client)) ?? "en") : undefined);
 
       // Only confirms the schema is resolvable; the manifest content itself is not consumed yet.
       await generatePermissionManifest(client, context.projectItemId, {

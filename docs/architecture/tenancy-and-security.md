@@ -78,6 +78,24 @@ Related documents:
 - `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a
   tenant (`getActiveMembership`, and `lockActiveMembership`, which holds the row `FOR SHARE`) and the
   user's active memberships in `active` spaces (`listActiveSpaceMemberships`).
+- A space has no single tenant user: no row of `users` is bound to it, and its members are only
+  memberships. Code that asks for "the user of this tenant" belongs to one of four classes, each with its own
+  lookup in `backend/packages/data/src/auth/usersStore.ts`:
+  - **Tenant language**: text stored in the tenant (seed names, search documents, generated titles of tenant
+    content, labels of an approval description) uses `getTenantLocale`, the user's `locale` in a personal tenant
+    and `space_profiles.locale` in a space.
+  - **Responsible person**: a problem, a heartbeat or observability failure, an approval waiting for a decision,
+    a badge of pending approvals and the actor of a run that names no user use `getTenantOwnerUserId`, the user
+    of a personal tenant and the active `owner` of a space. In a space it reads `tenant_memberships`, which
+    `alldots_side` cannot read, so it runs on an `alldots_data` connection.
+  - **Per-member delivery**: reminders, the push badge and dismissal and calendar change notifications are
+    addressed to one member. They branch on `getTenantKind` and do nothing in a space.
+  - **Personal-only path**: mail, sleep, library, Semp, internet calendar accounts, the Inbox, the Journal's
+    duplicate check, the MCP stdio policy, the AI usage report's account start and the tenant export's account
+    entry belong to the one user of a personal tenant. They keep calling `getTenantUserId` and
+    `getTenantUserLocale`, which throw `SpaceTenantUserLookupError` (a plain `Error`, so a 500) in a space;
+    statements that read `users` directly call `assertPersonalTenant` first.
+  A new caller picks its class; no helper returns a guessed user for a space.
 
 ### Deploy-time verification
 

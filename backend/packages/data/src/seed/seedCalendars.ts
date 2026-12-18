@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
@@ -165,7 +165,7 @@ export async function seedCalendarsInTransaction(
   projectsDatabaseId: string,
   eventsDatabaseId: string,
 ): Promise<CalendarsSeedResult> {
-  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await loadModuleCatalogs(new URL("../calendar/calendarModuleManifest.js", import.meta.url).href);
   const label = (key: string) => resolveCatalogLabel(null, catalogs[locale], catalogs.en, key);
   const project = await itemsStore.insertItem(client, {

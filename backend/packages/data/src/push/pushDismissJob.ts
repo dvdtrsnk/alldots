@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { createLogger } from "@alldots/shared";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantUserId } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { sendApnsBackgroundPush } from "./apnsAdapter.js";
 import type { PushDismissSenders, PushSendResult } from "./pushSenders.js";
@@ -63,6 +63,8 @@ export async function handlePushDismissTask(
 ): Promise<void> {
   const input = pushDismissPayloadSchema.parse(payload);
   const registrations = await withTransaction(pool, async (client) => {
+    // A space sends no dismissal.
+    if ((await getTenantKind(client)) === "space") return [];
     // `push_subscriptions` has no RLS, so the job's tenant is enforced here.
     if ((await getTenantUserId(client)) !== input.userId) return [];
     return listPushSubscriptionsForUser(client, input.userId);

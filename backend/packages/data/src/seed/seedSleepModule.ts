@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as viewsStore from "../chokePoint/viewsStore.js";
@@ -108,7 +108,7 @@ export async function seedSleepModuleInTransaction(
   projectsDatabaseId: string,
   viewTypeRegistry: ViewTypeRegistry,
 ): Promise<void> {
-  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await loadModuleCatalogs(new URL("../sleep/sleepModuleManifest.js", import.meta.url).href);
 
   const project = await itemsStore.insertItem(client, {

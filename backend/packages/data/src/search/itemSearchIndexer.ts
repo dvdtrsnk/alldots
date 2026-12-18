@@ -4,7 +4,7 @@ import type { ModuleRegistry } from "@alldots/module-registry";
 import type { ItemCreateHook, ItemUpdateHook } from "../chokePoint/hooks.js";
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { requireAffectedRows } from "../db/pool.js";
 import { createCatalogResolver, toManifestLocale, type CatalogResolver } from "../manifest/catalogResolution.js";
 import { loadFullModuleRegistry } from "../manifest/fullModuleRegistry.js";
@@ -114,7 +114,7 @@ export async function indexItem(
   const { registry, catalogResolver } = await getSearchRegistry();
   const descriptor = (await registry.getDatabases()).find((db) => db.key === item.owner_module_id);
   const properties = await listPropertiesByDatabase(client, item.database_id);
-  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await catalogResolver.getCatalogsForDbKey(item.owner_module_id);
   const linked = await relatedTitles(client, [itemId], databaseIds, descriptor?.searchFields ?? [], [
     PROJECTS_MODULE_ID,

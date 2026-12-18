@@ -16,6 +16,7 @@ export {
   bindToTenantZero,
   createRuntimeRolePool,
   createTenantZeroUser,
+  createTestSpace,
   createTestTenant,
   getTenantZeroId,
   inTenantZero,

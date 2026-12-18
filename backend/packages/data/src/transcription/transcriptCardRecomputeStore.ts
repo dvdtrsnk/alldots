@@ -7,7 +7,7 @@ import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { publishInboxCardChange } from "../inbox/inboxCardsRealtime.js";
 import { isFinalInvalid } from "../inbox/inboxTickAction.js";
@@ -259,7 +259,7 @@ export async function readTranscriptCardRecomputeSnapshot(
   const transcriptsDatabaseId = await requireDatabaseId(client, TRANSCRIPTS_MODULE_ID);
   const transcript = await itemsStore.getItemById(client, transcriptsDatabaseId, transcriptId);
   if (!transcript || transcript.deletedAt) throw new NotFoundError(`Transcripts item '${transcriptId}' not found`);
-  const locale = (await getTenantUserLocale(client)) ?? "cs";
+  const locale = (await getTenantLocale(client)) ?? "cs";
   const notes = parseStoredMeetingNotes(transcript.computed[TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY]);
   const rendered = notes
     ? await renderMeetingNotes(notes, await listTranscriptSpeakers(client, transcriptId, transcript), locale)

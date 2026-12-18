@@ -4,7 +4,7 @@ import type { ModuleRegistry } from "@alldots/module-registry";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { raiseAgentHeartbeatProblem, resolveAgentHeartbeatProblem } from "../semp/agentProblems.js";
 import {
@@ -29,14 +29,14 @@ import { logger } from "./logger.js";
 
 /**
  * `transitionInstance` is the queue job id: stable across its retries, new for every later fire. Also
- * raises the `agents` problem; both are skipped when the tenant has no user.
+ * raises the `agents` problem; both go to the tenant owner and are skipped when the tenant has none.
  */
 async function notifyHeartbeatError(
   client: Parameters<typeof writeNotification>[0],
   heartbeat: { id: string; name: string },
   jobId: string,
 ): Promise<void> {
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) return;
   await writeNotification(client, {
     userId,

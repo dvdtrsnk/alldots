@@ -2,7 +2,7 @@
 // the user's language, the Tasks' `hostEvents` relation and the databases an item may be read from. Each is read at most once per lookups object, which lives
 // for one read in one transaction and is never shared between reads.
 import type { PoolClient } from "pg";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { getDatabasesByModuleIds } from "../chokePoint/databasesStore.js";
 import { getItemsByIdsAmong, visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { toManifestLocale, type ManifestLocale } from "../manifest/catalogResolution.js";
@@ -121,7 +121,7 @@ export function createCalendarTimelineLookups(client: PoolClient): CalendarTimel
   return {
     database,
     calendarIds: () => (calendarIds ??= database(CALENDARS_MODULE_ID).then((row) => readCalendarIds(client, row))),
-    locale: () => (locale ??= getTenantUserLocale(client).then((stored) => toManifestLocale(stored ?? "cs"))),
+    locale: () => (locale ??= getTenantLocale(client).then((stored) => toManifestLocale(stored ?? "cs"))),
     hostEventsRelation: () =>
       (hostEventsRelation ??= database(TASKS_MODULE_ID).then((tasks) =>
         tasks === null ? null : loadHostEventsRelationIn(client, tasks.id),

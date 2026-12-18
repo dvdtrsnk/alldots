@@ -10,7 +10,7 @@ import { requireSingleRow, withTransaction } from "./db/pool.js";
 import { NotFoundError } from "./errors.js";
 import { getDatabaseByModuleId } from "./chokePoint/databasesStore.js";
 import { getItemById } from "./chokePoint/itemsStore.js";
-import { getTenantUserId, getUserById } from "./auth/usersStore.js";
+import { getTenantOwnerUserId, getUserById } from "./auth/usersStore.js";
 import { PROJECTS_MODULE_ID } from "./seed/tenDatabaseKeys.js";
 import { projectAgentGuidanceVersionStore } from "./projectAgentGuidanceVersionStore.js";
 import { publishProjectAgentInvalidation } from "./projectAgent/projectAgentInvalidation.js";
@@ -98,21 +98,21 @@ export const guidanceReferenceStore: GuidanceReferenceStore<PoolClient> = {
   },
 
   async requireUser(tx, userId) {
-    await requireTenantUser(tx, userId);
+    await requireTenantOwner(tx, userId);
   },
 
   async requireUserLocale(tx, userId) {
-    return (await requireTenantUser(tx, userId)).locale;
+    return (await requireTenantOwner(tx, userId)).locale;
   },
 };
 
 /**
- * Resolves `userId` only when it is the current tenant's user; anything else fails the same way, so no user outside
+ * Resolves `userId` only when it is the current tenant's owner; anything else fails the same way, so no user outside
  * the tenant can be named owner or drift recipient.
  */
-async function requireTenantUser(tx: PoolClient, userId: string) {
+async function requireTenantOwner(tx: PoolClient, userId: string) {
   const user = await getUserById(tx, userId);
-  if (!user || (await getTenantUserId(tx)) !== userId) {
+  if (!user || (await getTenantOwnerUserId(tx)) !== userId) {
     throw new GuidanceReferenceNotFoundError(`User ${userId} not found`);
   }
   return user;

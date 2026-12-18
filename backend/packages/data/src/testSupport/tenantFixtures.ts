@@ -90,6 +90,35 @@ export async function createTestTenant(
 }
 
 /**
+ * An `active` space with a profile and an active owner, an existing user of a personal tenant unless `ownerUserId`
+ * names one. Raw SQL on the admin pool: no production writer of space profiles or memberships exists yet.
+ */
+export async function createTestSpace(
+  pool: Pool,
+  options: { locale?: "cs" | "en"; ownerUserId?: string } = {},
+): Promise<{ tenantId: string; ownerUserId: string }> {
+  const tenantId = await createTestTenant(pool, { kind: "space" });
+  const ownerUserId =
+    options.ownerUserId ??
+    (
+      await createUser(pool, {
+        email: `${randomUUID()}@example.test`,
+        passwordHash: "unused",
+        tenantId: await createTestTenant(pool),
+      })
+    ).id;
+  await pool.query("INSERT INTO space_profiles (tenant_id, name, locale) VALUES ($1, 'Space', $2)", [
+    tenantId,
+    options.locale ?? "cs",
+  ]);
+  await pool.query(
+    "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'owner', 'active')",
+    [tenantId, ownerUserId],
+  );
+  return { tenantId, ownerUserId };
+}
+
+/**
  * Upserts the tenant's AI budget; an omitted cap is `NULL` (no cap). Raw SQL on the admin pool: no production writer
  * exists and the table is global. A tenant without a row is refused every gateway call.
  */

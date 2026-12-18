@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../db/pool.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import {
   FIXED_PROCESS_NAMES,
@@ -52,7 +52,7 @@ function mailboxCheckStatus(
 }
 
 /**
- * Skips when the tenant has no bound user, or when `otherCheckKey`, the mailbox's other stall check, is alerting
+ * Skips when the tenant has no owner, or when `otherCheckKey`, the mailbox's other stall check, is alerting
  * already: that check notified for this episode. Must run inside the tenant's transaction, after the mailbox's sync
  * state row was locked, which both checks lock before their own row.
  */
@@ -65,7 +65,7 @@ async function notifyMailSyncStalled(
   detail: Record<string, unknown>,
 ): Promise<void> {
   if ((await getTenantObservabilityCheckStatus(client, otherCheckKey)) === "alerting") return;
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) return;
   await writeNotification(client, {
     userId,
@@ -80,7 +80,7 @@ async function notifyMailSyncStalled(
 
 /**
  * Uses the same `mail:<mailboxItemId>` key as the sync job so the two reports merge. Skipped
- * without a bound user. Must run inside the tenant's transaction.
+ * without a tenant owner. Must run inside the tenant's transaction.
  */
 async function raiseMailSyncProblem(
   client: PoolClient,
@@ -88,7 +88,7 @@ async function raiseMailSyncProblem(
   checkKey: string,
   account: MailAccountSyncStateRow,
 ): Promise<void> {
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) return;
   await raiseProblem(client, {
     userId,

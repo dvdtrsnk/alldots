@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { z } from "zod";
 import { createLogger } from "@alldots/shared";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantUserId } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { computeBadgeForUser } from "../notifications/badgeCount.js";
 import { sendApnsBadgeUpdate } from "./apnsAdapter.js";
@@ -32,6 +32,8 @@ export async function handlePushBadgeRefreshTask(
 ): Promise<void> {
   const input = pushBadgeRefreshPayloadSchema.parse(payload);
   const work = await withTransaction(pool, async (client) => {
+    // A space sends no badge.
+    if ((await getTenantKind(client)) === "space") return null;
     // `push_subscriptions` has no RLS, so the job's tenant is enforced here.
     if ((await getTenantUserId(client)) !== input.userId) return null;
     const registrations = await listPushSubscriptionsForUser(client, input.userId);

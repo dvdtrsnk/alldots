@@ -24,7 +24,7 @@ import {
   enqueueTranscriptionJob,
   ensureItemAutomation,
   findIdempotentReplay,
-  getTenantUserId,
+  getTenantOwnerUserId,
   getItemById,
   getSystemTimezone,
   getDatabaseByModuleId,
@@ -881,9 +881,9 @@ async function recordTranscriptionFailure(
     },
     { allowedSystemKeys: ["status"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
   );
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) {
-    logger.warn({ transcriptId }, "No user to notify about a permanent transcription failure");
+    logger.warn({ transcriptId }, "No owner to notify about a permanent transcription failure");
     return "recorded";
   }
   await writeNotification(client, {

@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { currentTenantScope } from "@alldots/shared";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantUserId } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { sendApnsBackgroundPush } from "../push/apnsAdapter.js";
 import type { ApnsTarget, PushSendResult } from "../push/pushSenders.js";
@@ -73,6 +73,8 @@ export async function handleRemindersResyncTask(
   }
 
   const registrations = await withTransaction(pool, async (client) => {
+    // A space resyncs no reminders.
+    if ((await getTenantKind(client)) === "space") return [];
     const userId = await getTenantUserId(client);
     return userId === null ? [] : listPushSubscriptionsForUser(client, userId);
   });

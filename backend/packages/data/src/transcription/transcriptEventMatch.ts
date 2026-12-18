@@ -22,7 +22,7 @@ import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
 import { expandEventOccurrences, readLiveEventSeries } from "../calendar/eventOccurrences.js";
 import { eventSeriesOccursOn, readEventSeries } from "../calendar/eventSeries.js";
 import { createCalendarTimelineLookups } from "../calendar/timelineLookups.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import type { ItemRow } from "../types.js";
 import { renderMeetingNotes, parseStoredMeetingNotes } from "./meetingNotesRendering.js";
@@ -483,7 +483,7 @@ async function readProposedMeetingName(
   client: PoolClient,
   transcript: ItemRow,
 ): Promise<{ name: string | null; locale: string }> {
-  const locale = (await getTenantUserLocale(client)) ?? "cs";
+  const locale = (await getTenantLocale(client)) ?? "cs";
   const named = presentText(transcript.properties.name);
   if (named !== null) return { name: named, locale };
   const notes = parseStoredMeetingNotes(transcript.computed[TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY]);
@@ -647,7 +647,7 @@ export async function readEventRecommendationContext(
       `Transcripts item '${transcript.id}' has no '${TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY}' yet`,
       { resource: "item", itemId: transcript.id },
     );
-  const locale = (await getTenantUserLocale(client)) ?? "cs";
+  const locale = (await getTenantLocale(client)) ?? "cs";
   const rendered = await renderMeetingNotes(
     notes,
     await listTranscriptSpeakers(client, transcript.id, transcript),
