@@ -94,7 +94,8 @@ Related documents:
     duplicate check, the MCP stdio policy, the AI usage report's account start and the tenant export's account
     entry belong to the one user of a personal tenant. They keep calling `getTenantUserId` and
     `getTenantUserLocale`, which throw `SpaceTenantUserLookupError` (a plain `Error`, so a 500) in a space;
-    statements that read `users` directly call `assertPersonalTenant` first.
+    statements that read `users` directly call `assertPersonalTenant` first or read the tenant kind in the
+    same statement and throw it.
   A new caller picks its class; no helper returns a guessed user for a space.
 
 ### Deploy-time verification

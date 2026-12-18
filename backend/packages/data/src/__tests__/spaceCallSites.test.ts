@@ -4,7 +4,9 @@ import { runInTenant } from "@alldots/shared";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
+import { SpaceTenantUserLookupError } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
+import { createSempChatThread, listSempThreadMessages } from "../sempThreads/sempThreadsStore.js";
 import { createActionRegistry } from "../scheduler/actions.js";
 import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { createHeartbeatFireCoreTask } from "../scheduler/sweep.js";
@@ -108,5 +110,23 @@ describe("a heartbeat failure in a space", () => {
       [heartbeat.id],
     );
     expect(rows).toEqual([{ user_id: space.ownerUserId, kind: "heartbeat_error" }]);
+  });
+});
+
+describe("the Semp message history of a space", () => {
+  it("fails with SpaceTenantUserLookupError instead of rendering in a default locale", async () => {
+    const space = await seededSpace("en");
+    const threadId = await runInTenant(space.tenantId, () => withTransaction(dataPool, createSempChatThread));
+    // A space has no production writer of Semp messages.
+    await adminPool.query(
+      "INSERT INTO semp_messages (tenant_id, thread_id, role, text) VALUES ($1, $2, 'user', 'hello')",
+      [space.tenantId, threadId],
+    );
+
+    const error: unknown = await runInTenant(space.tenantId, () =>
+      withTransaction(dataPool, (client) => listSempThreadMessages(client, threadId, 10, null)),
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SpaceTenantUserLookupError);
   });
 });
