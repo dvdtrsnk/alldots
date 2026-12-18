@@ -740,6 +740,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/reminders",
       handlerExport: "createRemindersFeedRouteHandler",
+      space: "read",
       // The phone's local scheduler: what fires in the next hours, from each Event's and Task's calendar `notify`.
       justification: "single-consumer-read",
     },

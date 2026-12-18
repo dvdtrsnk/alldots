@@ -1907,8 +1907,8 @@ async function approvalChannelsOf(f: AppModuleLeakData) {
       queue: ids(await listApprovalRequestsQueue(client, owner, "en")),
       queuePage: ids((await listApprovalRequestsQueuePage(client, { ...page, cursor: null, locale: "en" })).rows),
       count: await countPendingApprovalRequests(client, { ownerUserId: owner, sourceKinds: null }),
-      badgeApprovals: (await loadBadgeCounts(client, owner)).pendingApprovals,
-      badge: await computeBadgeForUser(client, owner),
+      badgeApprovals: (await loadBadgeCounts(dataPool, owner)).pendingApprovals,
+      badge: await computeBadgeForUser(dataPool, owner),
       projectPending: (await getProjectAgentSummary(client, world.agent.projectItemId)).attention.pendingApprovals,
       owned: ids(
         (await Promise.all(asked.map((id) => getApprovalRequestForOwner(client, id, owner)))).flatMap((found) =>

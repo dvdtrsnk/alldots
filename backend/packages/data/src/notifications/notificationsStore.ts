@@ -93,7 +93,7 @@ const NOT_CLOSED_UNALIASED_SQL = `NOT ${notificationSourceClosedSql("notificatio
  * Bounds one recovery fetch or mark-all-read sweep so an unbounded backlog cannot force a huge
  * query; a user past the cap converges over further rounds.
  */
-const MAX_UNREAD_NOTIFICATIONS_PER_QUERY = 500;
+export const MAX_UNREAD_NOTIFICATIONS_PER_QUERY = 500;
 
 export async function listResolvedNotificationIds(
   client: PoolClient,

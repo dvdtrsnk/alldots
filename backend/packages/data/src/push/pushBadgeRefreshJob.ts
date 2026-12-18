@@ -1,8 +1,8 @@
 import type { Pool } from "pg";
 import { z } from "zod";
 import { createLogger } from "@alldots/shared";
-import { getTenantKind, getTenantUserId } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
+import { belongsToCurrentTenant } from "../tenancy/userTenants.js";
 import { computeBadgeForUser } from "../notifications/badgeCount.js";
 import { sendApnsBadgeUpdate } from "./apnsAdapter.js";
 import type { PushBadgeSenders, PushSendResult } from "./pushSenders.js";
@@ -31,25 +31,21 @@ export async function handlePushBadgeRefreshTask(
   senders: PushBadgeSenders = defaultPushBadgeSenders,
 ): Promise<void> {
   const input = pushBadgeRefreshPayloadSchema.parse(payload);
-  const work = await withTransaction(pool, async (client) => {
-    // A space sends no badge.
-    if ((await getTenantKind(client)) === "space") return null;
+  const registrations = await withTransaction(pool, async (client) => {
     // `push_subscriptions` has no RLS, so the job's tenant is enforced here.
-    if ((await getTenantUserId(client)) !== input.userId) return null;
-    const registrations = await listPushSubscriptionsForUser(client, input.userId);
-    const apnsRegistrations = registrations.filter(
+    if (!(await belongsToCurrentTenant(client, input.userId))) return [];
+    return (await listPushSubscriptionsForUser(client, input.userId)).filter(
       (registration) => registration.channel === "apns" && registration.revokedAt === null,
     );
-    if (apnsRegistrations.length === 0) return null;
-    return { badge: await computeBadgeForUser(client, input.userId), registrations: apnsRegistrations };
   });
-  if (work === null) return;
+  if (registrations.length === 0) return;
+  const badge = await computeBadgeForUser(pool, input.userId);
 
   const transientFailures: unknown[] = [];
   let loggedNotConfigured = false;
-  for (const registration of work.registrations) {
+  for (const registration of registrations) {
     const target = apnsTarget(registration);
-    const result: PushSendResult = await senders.sendApnsBadgeUpdate(target, work.badge);
+    const result: PushSendResult = await senders.sendApnsBadgeUpdate(target, badge);
 
     switch (result.outcome) {
       case "delivered":

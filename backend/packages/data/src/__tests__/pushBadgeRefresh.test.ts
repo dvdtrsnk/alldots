@@ -139,7 +139,7 @@ function patchPreferences(tenant: BadgeTenant, body: unknown) {
 }
 
 function badgeOf(tenant: BadgeTenant, userId = tenant.userId): Promise<number> {
-  return inTenant(tenant.tenantId, (client) => computeBadgeForUser(client, userId));
+  return computeBadgeForUser(dataPool, userId);
 }
 
 interface PendingJob {

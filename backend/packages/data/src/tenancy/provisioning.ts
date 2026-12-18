@@ -24,3 +24,8 @@ export {
 } from "./spaceInvitationMail.js";
 export { deleteSpace } from "./spaceDeletion.js";
 export { MEMBERSHIP_CHANNEL, parseMembershipSignal } from "./membershipSignal.js";
+export {
+  listResolvedNotificationIdsAcrossTenants,
+  listUnreadNotificationsAcrossTenants,
+  markAllNotificationsReadAcrossTenants,
+} from "../notifications/userNotifications.js";

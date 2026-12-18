@@ -453,8 +453,8 @@ describe("the approval requests of a run", () => {
   const countOf = (): Promise<number> =>
     read((client) => countPendingApprovalRequests(client, { ownerUserId: OWNER(), sourceKinds: null }));
   const badgeOf = async (): Promise<{ approvals: number; badge: number }> => ({
-    approvals: (await read((client) => loadBadgeCounts(client, OWNER()))).pendingApprovals,
-    badge: await read((client) => computeBadgeForUser(client, OWNER())),
+    approvals: (await loadBadgeCounts(dataPool, OWNER())).pendingApprovals,
+    badge: await computeBadgeForUser(dataPool, OWNER()),
   });
   async function ownedIds(ids: readonly string[]): Promise<string[]> {
     const found = await Promise.all(ids.map((id) => read((client) => getApprovalRequestForOwner(client, id, OWNER()))));
@@ -725,7 +725,7 @@ describe("the approval requests of a run", () => {
   });
 
   describe("the badge of the person", () => {
-    const jobKey = (): string => badgeRefreshJobKey(OWNER());
+    const jobKey = (): string => badgeRefreshJobKey(world.tenantId, OWNER());
     const jobs = async (): Promise<string[]> => {
       const { rows } = await adminPool.query<{ task_identifier: string }>(
         "SELECT task_identifier FROM graphile_worker.jobs WHERE key = $1",

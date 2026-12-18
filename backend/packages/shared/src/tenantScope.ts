@@ -138,8 +138,10 @@ export function runAsSystem<T>(reason: string, fn: () => T): T {
 }
 
 /**
- * Fresh system scope regardless of the current one. Only for opening shared long-lived I/O resources (a pooled
- * connection) whose callbacks run in the opening context and must never inherit a caller's tenant. Never runs work.
+ * Fresh system scope regardless of the current one. For opening shared long-lived I/O resources (a pooled
+ * connection) whose callbacks run in the opening context and must never inherit a caller's tenant, and for the one
+ * user's work that spans their own tenants (`acrossUserTenants`, `inPersonalTenantOf`), which leaves the caller's
+ * tenant and enters each tenant of that user explicitly.
  */
 export function runDetachedAsSystem<T>(reason: string, fn: () => T): T {
   assertReason(reason, "runDetachedAsSystem");
