@@ -7640,6 +7640,234 @@ function mcpProbe(caller: Caller, operation: GenericOperationName): McpProbe {
 // The suite
 // ---------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------
+// The space form of the routes
+// ---------------------------------------------------------------------------------------------
+
+/** What a request in the space form names. The fresh part is created again for every request that consumes it. */
+interface SpaceRowIds {
+  databaseId: string;
+  targetDatabaseId: string;
+  propertyId: string;
+  viewId: string;
+  itemId: string;
+  targetItemId: string;
+  trashedItemId: string;
+  /** Not named by a request as an id: the `ifVersion` of `itemId`. */
+  itemVersion: string;
+}
+
+type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion">;
+
+interface SpaceWorld {
+  spaceAId: string;
+  spaceBId: string;
+  owner: Member;
+  editor: Member;
+  viewer: Member;
+  onlyB: Member;
+  nobody: Member;
+  /** The tenant of the owner of A's space, which holds the owner's personal rows. */
+  ownerTenantId: string;
+}
+
+let spaceWorld: SpaceWorld;
+const stableSpaceRows = new Map<
+  string,
+  Omit<SpaceRowIds, "itemId" | "targetItemId" | "trashedItemId" | "itemVersion">
+>();
+
+const SPACE_PROPERTY_KEY = "note";
+const SPACE_RELATION_KEY = "link";
+
+/** Rows of a tenant through the choke point in the tenant's own scope; the database, property and view once. */
+async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
+  return runInTenant(tenantId, async () => {
+    const chokePoint = createChokePoint(pool);
+    let stable = stableSpaceRows.get(tenantId);
+    if (!stable) {
+      const database = await chokePoint.createDatabase({ name: "Space probe" });
+      const target = await chokePoint.createDatabase({ name: "Space targets" });
+      const property = await chokePoint.createProperty({
+        databaseId: database.id,
+        key: SPACE_PROPERTY_KEY,
+        name: "Note",
+        type: "text",
+      });
+      await chokePoint.createRelationProperty({
+        sourceDatabaseId: database.id,
+        key: SPACE_RELATION_KEY,
+        name: "Link",
+        targetDatabaseId: target.id,
+        cardinality: "one_to_one",
+      });
+      const view = await chokePoint.createView({ databaseId: database.id, type: "table", name: "All rows" });
+      stable = { databaseId: database.id, targetDatabaseId: target.id, propertyId: property.id, viewId: view.id };
+      stableSpaceRows.set(tenantId, stable);
+    }
+    const item = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
+    const targetItem = await chokePoint.createItem({ databaseId: stable.targetDatabaseId, properties: {} });
+    const trashed = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
+    await chokePoint.softDeleteItem(stable.databaseId, trashed.id);
+    const relation = (await chokePoint.listProperties(stable.databaseId)).find(
+      (candidate) => candidate.key === SPACE_RELATION_KEY,
+    );
+    if (!relation) throw new Error("The probe database has no relation property");
+    await chokePoint.createRelation({
+      relationPropertyId: relation.id,
+      callerItemId: item.id,
+      targetItemId: targetItem.id,
+    });
+    // Read after the relation write, which may have bumped the version.
+    const current = await chokePoint.findItem(item.id);
+    if (!current) throw new Error("The probe item disappeared");
+    return {
+      ...stable,
+      itemId: item.id,
+      targetItemId: targetItem.id,
+      trashedItemId: trashed.id,
+      itemVersion: current.version,
+    };
+  });
+}
+
+/** Items and relations of the tenant as the superuser reads them, which a refused request must leave alone. */
+async function spaceFootprint(tenantId: string): Promise<string> {
+  const items = await adminPool.query(
+    "SELECT id, updated_at, deleted_at, properties FROM items WHERE tenant_id = $1 ORDER BY id",
+    [tenantId],
+  );
+  const relations = await adminPool.query("SELECT * FROM item_relations WHERE tenant_id = $1 ORDER BY id", [tenantId]);
+  return JSON.stringify([items.rows, relations.rows]);
+}
+
+interface SpaceCase {
+  /** The status every permitted caller gets. */
+  success: number;
+  /** The ids the request names; each is tried with an id of another tenant. */
+  slots: readonly SpaceIdSlot[];
+  build: (ids: SpaceRowIds) => Request;
+}
+
+/**
+ * One case per entry that declares `space`. An entry without it needs none: its space form is refused for everyone.
+ */
+const SPACE_CASES: Record<string, SpaceCase> = {
+  "list databases": { success: 200, slots: [], build: () => GET("/api/databases?limit=200") },
+  "database detail": { success: 200, slots: ["databaseId"], build: (ids) => GET(`/api/databases/${ids.databaseId}`) },
+  "create item": {
+    success: 201,
+    slots: ["databaseId"],
+    build: (ids) => POST(`/api/databases/${ids.databaseId}/items`, { properties: {} }),
+  },
+  "item detail": { success: 200, slots: ["itemId"], build: (ids) => GET(`/api/items/${ids.itemId}`) },
+  "patch item": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) =>
+      PATCH(`/api/items/${ids.itemId}`, {
+        properties: { [SPACE_PROPERTY_KEY]: "written" },
+        ifVersion: ids.itemVersion,
+      }),
+  },
+  "delete item": { success: 200, slots: ["itemId"], build: (ids) => DELETE(`/api/items/${ids.itemId}`) },
+  "restore item": {
+    success: 200,
+    slots: ["trashedItemId"],
+    build: (ids) => POST(`/api/items/${ids.trashedItemId}/restore`, {}),
+  },
+  "query database": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => POST(`/api/databases/${ids.databaseId}/query`, {}),
+  },
+  "query view": { success: 200, slots: ["viewId"], build: (ids) => POST(`/api/views/${ids.viewId}/query`, {}) },
+  "set relation": {
+    success: 200,
+    slots: ["itemId", "targetItemId"],
+    build: (ids) => PUT(`/api/items/${ids.itemId}/relations/${SPACE_RELATION_KEY}`, { targetItemId: ids.targetItemId }),
+  },
+  "create/replace relation": {
+    success: 200,
+    slots: ["itemId", "targetItemId"],
+    build: (ids) => PUT(`/api/items/${ids.itemId}/relations/${SPACE_RELATION_KEY}/${ids.targetItemId}`, {}),
+  },
+  "delete relation": {
+    success: 200,
+    slots: ["itemId", "targetItemId"],
+    build: (ids) => DELETE(`/api/items/${ids.itemId}/relations/${SPACE_RELATION_KEY}/${ids.targetItemId}`),
+  },
+  "list relations": { success: 200, slots: ["itemId"], build: (ids) => GET(`/api/items/${ids.itemId}/relations`) },
+  "list related collections": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => GET(`/api/items/${ids.itemId}/related`),
+  },
+  "item delete impact": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => GET(`/api/items/${ids.itemId}/delete-impact`),
+  },
+  "count items": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => POST("/api/items/count", { items: [{ databaseId: ids.databaseId }] }),
+  },
+  "database facets": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => POST(`/api/databases/${ids.databaseId}/facets`, { facets: [SPACE_PROPERTY_KEY] }),
+  },
+  "property catalog": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => GET(`/api/databases/${ids.databaseId}/properties`),
+  },
+  "property list": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => GET(`/api/properties?databaseId=${ids.databaseId}`),
+  },
+  "property detail": { success: 200, slots: ["propertyId"], build: (ids) => GET(`/api/properties/${ids.propertyId}`) },
+  "global search": { success: 200, slots: [], build: () => GET("/api/search?q=invoice") },
+  "list views": { success: 200, slots: [], build: () => GET("/api/views?limit=200") },
+  "view detail": { success: 200, slots: ["viewId"], build: (ids) => GET(`/api/views/${ids.viewId}`) },
+};
+
+/** `request` as the space form of `spaceId` names it, the path being the personal one. */
+function inSpaceForm(spaceId: string, request: Request): Request {
+  return { ...request, path: `/api/spaces/${spaceId}${request.path}` };
+}
+
+async function newSpaceMember(tenantId?: string): Promise<Member> {
+  return signUp(tenantId ?? (await createTestTenant(adminPool)), "member");
+}
+
+async function joinSpaceAs(owner: Member, spaceId: string, member: Member, role: "editor" | "viewer"): Promise<void> {
+  await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: member.email, role }));
+  const offers = z
+    .object({ invitations: z.array(z.object({ id: z.string(), role: z.string() })) })
+    .parse(JSON.parse(await sendOk(member, GET("/api/space-invitations"))));
+  const offer = offers.invitations.find((candidate) => candidate.role === role);
+  if (!offer) throw new Error(`no ${role} invitation was offered to ${member.email}`);
+  await sendOk(member, POST(`/api/space-invitations/${offer.id}/accept`));
+}
+
+async function seedSpaceWorld(): Promise<SpaceWorld> {
+  const ownerTenantId = await createTestTenant(adminPool);
+  await provisionTenant(pool, ownerTenantId);
+  const owner = await newSpaceMember(ownerTenantId);
+  const editor = await newSpaceMember();
+  const viewer = await newSpaceMember();
+  const onlyB = await newSpaceMember();
+  const nobody = await newSpaceMember();
+  const spaceAId = readString(await sendOk(owner, POST("/api/spaces", { name: "Space A" })), "space", "id");
+  const spaceBId = readString(await sendOk(onlyB, POST("/api/spaces", { name: "Space B" })), "space", "id");
+  await joinSpaceAs(owner, spaceAId, editor, "editor");
+  await joinSpaceAs(owner, spaceAId, viewer, "viewer");
+  return { spaceAId, spaceBId, owner, editor, viewer, onlyB, nobody, ownerTenantId };
+}
+
 const API_ENTRIES: RouteMatrixEntry[] = ROUTE_MATRIX.filter((route) => route.surface === "api");
 
 describe("two-tenant isolation over every REST route and MCP operation (issue #1053)", () => {
@@ -8892,6 +9120,110 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
       await run();
     });
   }
+
+  describe("the space form of every route", () => {
+    beforeAll(async () => {
+      spaceWorld = await seedSpaceWorld();
+    }, 120_000);
+
+    /** An unknown space answers a member of another space and a user without one; so must a space that exists. */
+    async function expectRefusedLikeUnknownSpace(caller: Member, request: Request, spaceId: string): Promise<void> {
+      const refused = await send(caller, inSpaceForm(spaceId, request));
+      const unknownId = randomUUID();
+      const unknown = await send(caller, inSpaceForm(unknownId, request));
+      expect(refused.status, refused.text).toBe(404);
+      expect(masked(refused, [spaceId])).toEqual(masked(unknown, [unknownId]));
+    }
+
+    it("has a case for exactly the entries that declare a space", () => {
+      expect(Object.keys(SPACE_CASES).sort()).toEqual(
+        API_ENTRIES.filter((entry) => entry.space !== undefined)
+          .map((entry) => entry.name)
+          .sort(),
+      );
+    });
+
+    it("tells members and non-members of A apart by the control requests the cases rely on", async () => {
+      const { owner, editor, viewer, onlyB, nobody, spaceAId } = spaceWorld;
+      const ids = await spaceRowsOf(spaceAId);
+      const request = inSpaceForm(spaceAId, GET(`/api/items/${ids.itemId}`));
+      for (const member of [owner, editor, viewer]) expect((await send(member, request)).status).toBe(200);
+      for (const stranger of [onlyB, nobody]) expect((await send(stranger, request)).status).toBe(404);
+      // A's rows are not reachable from B's space or from the personal form either.
+      expect((await send(onlyB, inSpaceForm(spaceWorld.spaceBId, GET(`/api/items/${ids.itemId}`)))).status).toBe(404);
+      expect((await send(owner, GET(`/api/items/${ids.itemId}`))).status).toBe(404);
+    });
+
+    for (const entry of API_ENTRIES) {
+      const label = `${entry.space ?? "personal only"}: ${entry.name} (${entry.method} ${entry.path})`;
+      const everyone = (): Member[] => {
+        const { owner, editor, viewer, onlyB, nobody } = spaceWorld;
+        return [owner, editor, viewer, onlyB, nobody];
+      };
+
+      if (entry.space === undefined) {
+        it(label, async () => {
+          const request: Request = { method: entry.method, path: entry.path };
+          for (const caller of everyone()) {
+            const answer = await send(caller, inSpaceForm(spaceWorld.spaceAId, request));
+            const unknownRoute = await send(
+              caller,
+              inSpaceForm(spaceWorld.spaceAId, {
+                method: entry.method,
+                path: `${entry.path.startsWith("/api/") ? "/api" : ""}/not-a-route/${randomUUID()}`,
+              }),
+            );
+            expect(answer.status, `${caller.email}: ${answer.text}`).toBe(404);
+            expect(answer).toEqual(unknownRoute);
+          }
+        });
+        continue;
+      }
+
+      it(label, async () => {
+        const run = SPACE_CASES[entry.name];
+        if (!run) throw new Error(`no space case for '${entry.name}'`);
+        const { owner, editor, viewer, onlyB, nobody, spaceAId } = spaceWorld;
+        const fresh = async (): Promise<Request> => run.build(await spaceRowsOf(spaceAId));
+        const writers = entry.space === "write" ? [owner, editor] : [owner, editor, viewer];
+
+        for (const member of writers) {
+          const answer = await send(member, inSpaceForm(spaceAId, await fresh()));
+          expect(answer.status, `${member.email}: ${answer.text}`).toBe(run.success);
+        }
+        if (entry.space === "write") {
+          const request = await fresh();
+          const before = await spaceFootprint(spaceAId);
+          const refused = await send(viewer, inSpaceForm(spaceAId, request));
+          expect(refused.status, refused.text).toBe(403);
+          expect(readString(refused.text, "error", "code")).toBe("space_read_only");
+          expect(await spaceFootprint(spaceAId)).toBe(before);
+        }
+        for (const stranger of [onlyB, nobody]) {
+          const request = await fresh();
+          const before = await spaceFootprint(spaceAId);
+          await expectRefusedLikeUnknownSpace(stranger, request, spaceAId);
+          expect(await spaceFootprint(spaceAId), "the refused caller wrote").toBe(before);
+        }
+      });
+
+      it(`${label}: an id of space B or of the owner's personal tenant answers like an unknown id`, async () => {
+        const run = SPACE_CASES[entry.name];
+        if (!run) throw new Error(`no space case for '${entry.name}'`);
+        const foreignRows = [await spaceRowsOf(spaceWorld.spaceBId), await spaceRowsOf(spaceWorld.ownerTenantId)];
+        for (const slot of run.slots) {
+          for (const foreign of foreignRows) {
+            const own = await spaceRowsOf(spaceWorld.spaceAId);
+            const answer = await expectForeignLikeRandom(spaceWorld.owner, [foreign[slot]], ([value]) =>
+              inSpaceForm(spaceWorld.spaceAId, run.build({ ...own, [slot]: value! })),
+            );
+            expect(answer.status, `${slot}: ${answer.text}`).toBeGreaterThanOrEqual(400);
+            expect(answer.status).toBeLessThan(500);
+          }
+        }
+      });
+    }
+  });
 
   describe("MCP generic operations", () => {
     beforeAll(async () => {
