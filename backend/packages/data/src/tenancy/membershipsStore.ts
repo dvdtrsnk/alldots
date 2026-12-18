@@ -48,7 +48,10 @@ export function getActiveMembership(
   return readActiveMembership(client, tenantId, userId, "");
 }
 
-/** `getActiveMembership` that keeps the row from changing until the caller's transaction ends. */
+/**
+ * `getActiveMembership` that keeps the membership row from changing until the caller's transaction ends. The tenant row
+ * is not held, so a transaction that already passed this read still commits when its space starts deleting.
+ */
 export function lockActiveMembership(
   client: PoolClient,
   tenantId: string,
