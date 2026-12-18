@@ -7839,6 +7839,7 @@ async function spaceFootprint(tenantId: string): Promise<string> {
   ];
   const rows: unknown[] = [];
   for (const table of tables) {
+    // `table` is a fixed literal from the `tables` array above, never caller input.
     const { rows: stored } = await adminPool.query<{ row: unknown }>(
       `SELECT to_jsonb(t) AS row FROM ${table} t WHERE tenant_id = $1 ORDER BY to_jsonb(t)::text`,
       [tenantId],
