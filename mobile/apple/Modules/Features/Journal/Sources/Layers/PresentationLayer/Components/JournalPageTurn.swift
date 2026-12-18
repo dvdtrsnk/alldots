@@ -54,6 +54,12 @@ struct JournalPager<Page: View>: View {
     /// end with the pager.
     @State private var waitTask: Task<Void, Never>?
     @State private var moveTask: Task<Void, Never>?
+    /// The steps of the turn under way, which a touch that catches it settles.
+    @State private var turnSteps: Int?
+    /// Where the pages stood when a finger caught a turn, which the finger's drag goes on from, and whether it has
+    /// dragged them.
+    @State private var caughtOffset: CGFloat?
+    @State private var didDrag = false
 
     // MARK: - Body
     var body: some View {
@@ -61,9 +67,10 @@ struct JournalPager<Page: View>: View {
         .frame(minHeight: minHeight, alignment: .top)
         .contentShape(.rect)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { width = $0 })
-        .sidewaysDrag(in: Self.space, isEnabled: isEnabled && slots.turning == nil, RowGestureActions(
+        .sidewaysDrag(in: Self.space, isEnabled: isEnabled && canDragDuringTurn, RowGestureActions(
             changed: { value in
-                offset = value.translation.width
+                didDrag = true
+                offset = (caughtOffset ?? 0) + value.translation.width
                 samples.add(value.translation.width)
             },
             ended: { finish() },
@@ -108,7 +115,12 @@ struct JournalPager<Page: View>: View {
     #if os(iOS)
     /// The pages move as one, drawn by the render server from `layer`; a slot is placed only by its place.
     private var pages: some View {
-        JournalPagerHost(layer: layer, content: slotViews.frame(maxHeight: .infinity, alignment: .top))
+        JournalPagerHost(
+            layer: layer,
+            onTouch: touchDown,
+            onLift: touchUp,
+            content: slotViews.frame(maxHeight: .infinity, alignment: .top)
+        )
     }
 
     private func shift(of slot: Int) -> CGFloat {
@@ -144,7 +156,11 @@ struct JournalPager<Page: View>: View {
     private func finish() {
         let speed = samples.speed
         samples = JournalTurnSamples()
-        guard let steps = JournalPagerRules.turn(offset: offset, width: width, speed: speed) else {
+        let rule = caughtOffset == nil
+            ? JournalPagerRules.turn(offset: offset, width: width, speed: speed)
+            : JournalPagerRules.turn(caught: offset, width: width, speed: speed)
+        caughtOffset = nil
+        guard let steps = rule else {
             return springBack()
         }
         let shown = current
@@ -178,11 +194,13 @@ struct JournalPager<Page: View>: View {
     /// move as one.
     private func start(_ turn: JournalPendingTurn) {
         pending = nil
+        catchTurn()
         let ready = slots.drawn(steps: turn.steps, target: turn.target, current: current, held: held)
         settle()
         guard slots.begin(turn.id, steps: turn.steps, leaving: turn.leaving, ready: ready, target: turn.target) else {
             return
         }
+        turnSteps = turn.steps
         // The finger's speed carries on into the turn, in shares of the way left a second.
         let target = -CGFloat(turn.steps) * width
         #if os(macOS)
@@ -221,6 +239,7 @@ struct JournalPager<Page: View>: View {
     /// periods beside it.
     private func settle() {
         guard slots.turning != nil, width > 0 else { return }
+        turnSteps = nil
         let steps = Int((-offset / width).rounded())
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -236,10 +255,66 @@ struct JournalPager<Page: View>: View {
 
     private func springBack() {
         samples = JournalTurnSamples()
+        caughtOffset = nil
         #if os(iOS)
         layer.animate(to: 0, velocity: 0, duration: Self.turnDuration)
         #else
         withAnimation(.smooth(duration: Self.turnDuration)) { offset = 0 }
+        #endif
+    }
+
+    // MARK: - Catching a turn
+    /// Whether a finger may start a drag: at any time on iOS, where a touch catches a turn under way, and between
+    /// turns elsewhere.
+    private var canDragDuringTurn: Bool {
+        #if os(iOS)
+        true
+        #else
+        slots.turning == nil
+        #endif
+    }
+
+    /// A finger came down. A turn under way stops where it is drawn and the finger goes on from there, so a swipe
+    /// never waits for the page before it to arrive.
+    private func touchDown() {
+        #if os(iOS)
+        if slots.turning != nil {
+            catchTurn()
+        } else if layer.isAnimating {
+            // A spring back under way stops where it is drawn.
+            layer.set(layer.drawnOffset)
+        } else {
+            return
+        }
+        didDrag = false
+        caughtOffset = offset
+        #endif
+    }
+
+    /// Every finger is up. One that caught a turn and dragged nothing lets the pages go on to the period they were
+    /// turning to.
+    private func touchUp() {
+        guard caughtOffset != nil, !didDrag else { return }
+        caughtOffset = nil
+        springBack()
+    }
+
+    /// Settles a turn under way at the place its pages are drawn: the slots take the places the turn was bringing them
+    /// to, and the pages are measured from there.
+    private func catchTurn() {
+        #if os(iOS)
+        guard slots.turning != nil, let steps = turnSteps, width > 0 else { return }
+        waitTask?.cancel()
+        moveTask?.cancel()
+        pending = nil
+        turnSteps = nil
+        let drawn = layer.drawnOffset
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            slots.settle(movedBy: steps)
+            layer.resetOnNextUpdate(to: drawn + CGFloat(steps) * width)
+        }
         #endif
     }
 
@@ -254,116 +329,5 @@ struct JournalPager<Page: View>: View {
         #else
         false
         #endif
-    }
-}
-
-/// Lays the pager's slots over one another at its top, each as wide as the pager and as tall as its page, and is as
-/// tall as the slot `live`: the pages beside the view never make the page taller.
-private struct JournalPagerLayout: Layout {
-
-    let live: Int
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 0
-        let height = subviews.indices.contains(live)
-            ? subviews[live].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
-            : 0
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for subview in subviews {
-            subview.place(
-                at: bounds.origin,
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: bounds.width, height: nil)
-            )
-        }
-    }
-}
-
-/// A turn of the page to a period already selected, from the page `leaving` showed: `steps` is `1` for a later period
-/// and `-1` for an earlier one. `id` tells two turns to the same period apart.
-struct JournalPageTurnRequest: Equatable {
-
-    let id: Int
-    let steps: Int
-    let target: JournalSelection
-    let leaving: JournalState
-}
-
-// MARK: - Picking on the axis
-extension JournalPageTurnRequest {
-
-    /// The turn a period picked on the axis asks for: to its side of `selection`, from the page `leaving` showed, with
-    /// an id after `previous`'s. `nil` for a period of another kind (the page changes in place) or the selected one.
-    init?(
-        picking cell: JournalAxisCell,
-        from selection: JournalSelection,
-        after previous: Self?,
-        leaving: JournalState
-    ) {
-        self.init(
-            to: JournalSelection(kind: cell.kind, start: cell.start),
-            from: selection,
-            after: previous,
-            leaving: leaving
-        )
-    }
-
-    /// The turn to `target` from `selection`, to its side: `nil` for a period of another kind or the selected one.
-    init?(to target: JournalSelection, from selection: JournalSelection, after previous: Self?, leaving: JournalState) {
-        guard target.kind == selection.kind, target.start != selection.start else { return nil }
-        self.init(
-            id: (previous?.id ?? 0) + 1,
-            steps: target.start > selection.start ? 1 : -1,
-            target: target,
-            leaving: leaving
-        )
-    }
-}
-
-/// A turn of the page that waits for the period it goes to: the side it turns to, the state the page leaving showed,
-/// and where the finger left that page and how fast it moved it.
-private struct JournalPendingTurn {
-
-    let id = UUID()
-    let steps: Int
-    let target: JournalSelection
-    let leaving: JournalState
-    let from: CGFloat
-    let speed: CGFloat
-}
-
-/// Moves a page sideways by `shift`, as one transform of everything it draws.
-private struct JournalSlide: GeometryEffect {
-
-    var shift: CGFloat
-
-    var animatableData: CGFloat {
-        get { shift }
-        set { shift = newValue }
-    }
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        ProjectionTransform(CGAffineTransform(translationX: shift, y: 0))
-    }
-}
-
-/// The finger's last positions with their times, for the speed it lifts at.
-private struct JournalTurnSamples {
-
-    private var points: [(position: CGFloat, time: TimeInterval)] = []
-
-    mutating func add(_ position: CGFloat) {
-        let now = Date.timeIntervalSinceReferenceDate
-        points.append((position, now))
-        points.removeAll { now - $0.time > 0.1 }
-    }
-
-    /// Points a second over the last tenth of a second.
-    var speed: CGFloat {
-        guard let first = points.first, let last = points.last, last.time > first.time else { return 0 }
-        return (last.position - first.position) / CGFloat(last.time - first.time)
     }
 }

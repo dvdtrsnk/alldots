@@ -15,6 +15,7 @@ final class JournalPagerLayer {
     private(set) var offset: CGFloat = 0
     private var generation = 0
     private var isResetPending = false
+    private var pendingOffset: CGFloat = 0
     private var resetTask: Task<Void, Never>?
 
     /// Where the pages are drawn now, a turn under way included.
@@ -23,10 +24,17 @@ final class JournalPagerLayer {
         return drawn ?? offset
     }
 
+    /// Whether a turn or a spring back is being played.
+    var isAnimating: Bool {
+        layer?.animation(forKey: Self.key) != nil
+    }
+
     // MARK: - Moving
     /// Puts the pages `value` from their places at once; ends a turn under way.
     func set(_ value: CGFloat) {
         generation += 1
+        isResetPending = false
+        resetTask?.cancel()
         removeAnimation()
         offset = value
         apply(value)
@@ -41,7 +49,10 @@ final class JournalPagerLayer {
             completion?()
             return
         }
-        let from = drawnOffset
+        // After the slots took new places the pages go on from where they are drawn, measured from those places.
+        let from = isResetPending ? pendingOffset : drawnOffset
+        isResetPending = false
+        resetTask?.cancel()
         generation += 1
         let id = generation
         removeAnimation()
@@ -69,12 +80,17 @@ final class JournalPagerLayer {
         CATransaction.commit()
     }
 
-    /// The pages are back in their places, after the slots took theirs: the drawn pages stay where they are until the
-    /// hosted pages have been updated, then go to the place the slots now stand in. Drawn before, they would show the
-    /// old arrangement for a frame.
-    func resetOnNextUpdate() {
+    /// The slots took new places while the pages were drawn `offset` from their old ones: the pages stay where they
+    /// are drawn, a turn under way stopped there, until the hosted pages have been updated, and then go to `value`, the
+    /// same place measured from the new places of the slots (the old offset after a turn came to rest is `0`). Moved
+    /// before, they would show the old arrangement for a frame.
+    func resetOnNextUpdate(to value: CGFloat = 0) {
+        let drawn = drawnOffset
         generation += 1
-        offset = 0
+        removeAnimation()
+        apply(drawn)
+        offset = value
+        pendingOffset = value
         isResetPending = true
         resetTask?.cancel()
         resetTask = Task { @MainActor [weak self] in
@@ -89,7 +105,7 @@ final class JournalPagerLayer {
         isResetPending = false
         resetTask?.cancel()
         removeAnimation()
-        apply(0)
+        apply(pendingOffset)
     }
 
     fileprivate func attach(_ layer: CALayer) {
@@ -119,17 +135,24 @@ struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
 
     // MARK: - Dependencies
     let layer: JournalPagerLayer
+    /// A finger came down on the pages, and the last one lifted.
+    let onTouch: () -> Void
+    let onLift: () -> Void
     let content: Content
 
     // MARK: - UIViewControllerRepresentable
     func makeUIViewController(context: Context) -> Controller {
         let controller = Controller(rootView: content)
+        controller.onTouch = onTouch
+        controller.onLift = onLift
         layer.attach(controller.view.layer)
         return controller
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.host.rootView = content
+        controller.onTouch = onTouch
+        controller.onLift = onLift
         layer.attach(controller.view.layer)
         controller.host.view.layoutIfNeeded()
         layer.flush()
@@ -150,6 +173,8 @@ struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
     final class Controller: UIViewController {
 
         let host: UIHostingController<Content>
+        var onTouch: () -> Void = {}
+        var onLift: () -> Void = {}
 
         init(rootView: Content) {
             host = UIHostingController(rootView: rootView)
@@ -171,6 +196,12 @@ struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
             host.view.backgroundColor = .clear
             view.addSubview(host.view)
             host.didMove(toParent: self)
+            // Tells of every touch on the pages and recognizes nothing, so a touch catches a turn under way as a
+            // system scroll view's does, and every other gesture goes on.
+            view.addGestureRecognizer(JournalAxisTouchCatcher(
+                onTouch: { [weak self] in self?.onTouch() },
+                onLift: { [weak self] in self?.onLift() }
+            ))
         }
     }
 }

@@ -20,6 +20,19 @@ enum JournalPagerRules {
         return offset < 0 ? 1 : -1
     }
 
+    /// How far ahead, in seconds, a finger that caught a turn under way carries the pages on at its speed.
+    static let projection: CGFloat = 0.12
+
+    /// The turn a finger that caught a turn under way asks for when it lifts with the pages `offset` from their
+    /// resting place at `speed`: the page the pages come to rest on, once the finger's speed has carried them on, is
+    /// `1` the next period, `-1` the one before, `nil` the period they stand on (`nil` to spring back).
+    static func turn(caught offset: CGFloat, width: CGFloat, speed: CGFloat) -> Int? {
+        guard width > 0 else { return nil }
+        let projected = offset + speed * projection
+        let steps = Int(max(-1, min(1, (-projected / width).rounded())))
+        return steps == 0 ? nil : steps
+    }
+
     /// The places of the three slots (`-1`, `0` and `1`) once the pages moved `steps` places on: the slot that came is
     /// in view, and the one that left the view on one side goes round to the other.
     static func places(_ places: [Int], afterTurning steps: Int) -> [Int] {
