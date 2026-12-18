@@ -98,39 +98,37 @@ struct JournalPager<Page: View>: View {
         }
     }
 
-    /// The three slots, laid over one another.
-    private var slotViews: some View {
+    #if os(iOS)
+    /// The pages move as one, drawn by the render server from `layer`; each slot is a hosting controller of its own,
+    /// placed by its place.
+    private var pages: some View {
+        JournalPagerHost(
+            layer: layer,
+            places: slots.places,
+            live: slots.liveSlot,
+            onTouch: touchDown,
+            onLift: touchUp,
+            contents: (0..<3).map(slotView)
+        )
+    }
+
+    private func slotView(_ slot: Int) -> some View {
+        content(of: slot)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(slot == slots.liveSlot && slots.turning == nil)
+    }
+    #else
+    private var pages: some View {
         JournalPagerLayout(live: slots.liveSlot) {
             ForEach(0..<3, id: \.self) { slot in
                 content(of: slot)
                     // A page moves as one, as a transform of all it draws: a view the page adds while it moves goes
                     // with it.
-                    .modifier(JournalSlide(shift: shift(of: slot)))
+                    .modifier(JournalSlide(shift: offset + CGFloat(slots.places[slot]) * width))
                     .allowsHitTesting(slot == slots.liveSlot && slots.turning == nil)
                     .accessibilityHidden(slot != slots.liveSlot)
             }
         }
-    }
-
-    #if os(iOS)
-    /// The pages move as one, drawn by the render server from `layer`; a slot is placed only by its place.
-    private var pages: some View {
-        JournalPagerHost(
-            layer: layer,
-            onTouch: touchDown,
-            onLift: touchUp,
-            content: slotViews.frame(maxHeight: .infinity, alignment: .top)
-        )
-    }
-
-    private func shift(of slot: Int) -> CGFloat {
-        CGFloat(slots.places[slot]) * width
-    }
-    #else
-    private var pages: some View { slotViews }
-
-    private func shift(of slot: Int) -> CGFloat {
-        offset + CGFloat(slots.places[slot]) * width
     }
     #endif
 

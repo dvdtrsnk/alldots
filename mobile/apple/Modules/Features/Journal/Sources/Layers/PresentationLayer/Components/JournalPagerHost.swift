@@ -130,31 +130,31 @@ final class JournalPagerLayer {
     private static let fastest: CGFloat = 8
 }
 
-/// Hosts the diary's three slots of pages in a UIKit view of its own, and moves them as `layer` says.
+/// Hosts the diary's three slots of pages, each in a hosting controller of its own so that only the page in view is
+/// seen by accessibility, and moves them as `layer` says.
 struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
 
     // MARK: - Dependencies
     let layer: JournalPagerLayer
+    /// The place of each slot (`-1` before the page in view, `0` in it, `1` after it), and the slot in view.
+    let places: [Int]
+    let live: Int
     /// A finger came down on the pages, and the last one lifted.
     let onTouch: () -> Void
     let onLift: () -> Void
-    let content: Content
+    /// The three slots' pages.
+    let contents: [Content]
 
     // MARK: - UIViewControllerRepresentable
     func makeUIViewController(context: Context) -> Controller {
-        let controller = Controller(rootView: content)
-        controller.onTouch = onTouch
-        controller.onLift = onLift
-        layer.attach(controller.view.layer)
+        let controller = Controller(contents: contents)
+        update(controller)
         return controller
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.host.rootView = content
-        controller.onTouch = onTouch
-        controller.onLift = onLift
-        layer.attach(controller.view.layer)
-        controller.host.view.layoutIfNeeded()
+        update(controller)
+        controller.view.layoutIfNeeded()
         layer.flush()
     }
 
@@ -163,24 +163,36 @@ struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
         uiViewController controller: Controller,
         context: Context
     ) -> CGSize? {
-        let fitting = CGSize(width: proposal.width ?? 0, height: UIView.layoutFittingExpandedSize.height)
-        return controller.host.sizeThatFits(in: fitting)
+        guard controller.hosts.indices.contains(live) else { return nil }
+        let fitting = CGSize(width: proposal.width ?? 0, height: UIView.layoutFittingCompressedSize.height)
+        return controller.hosts[live].sizeThatFits(in: fitting)
+    }
+
+    private func update(_ controller: Controller) {
+        controller.onTouch = onTouch
+        controller.onLift = onLift
+        controller.show(contents, places: places, live: live)
+        layer.attach(controller.view.layer)
     }
 
     // MARK: - Types
-    /// Holds the hosting controller as large as itself. Its own layer's sublayer transform moves the hosted pages, so
-    /// the frame SwiftUI gives it is never touched by the movement.
+    /// Holds the slots' hosting controllers as large as itself. Its own layer's sublayer transform moves the hosted
+    /// pages, so the frame SwiftUI gives it is never touched by the movement.
     final class Controller: UIViewController {
 
-        let host: UIHostingController<Content>
+        let hosts: [UIHostingController<Content>]
         var onTouch: () -> Void = {}
         var onLift: () -> Void = {}
+        private var places = [-1, 0, 1]
 
-        init(rootView: Content) {
-            host = UIHostingController(rootView: rootView)
+        init(contents: [Content]) {
+            hosts = contents.map { content in
+                let host = UIHostingController(rootView: content)
+                host.safeAreaRegions = []
+                host.sizingOptions = []
+                return host
+            }
             super.init(nibName: nil, bundle: nil)
-            host.safeAreaRegions = []
-            host.sizingOptions = []
         }
 
         @available(*, unavailable)
@@ -190,18 +202,45 @@ struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
             super.viewDidLoad()
             view.backgroundColor = .clear
             view.clipsToBounds = false
-            addChild(host)
-            host.view.frame = view.bounds
-            host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            host.view.backgroundColor = .clear
-            view.addSubview(host.view)
-            host.didMove(toParent: self)
+            for host in hosts {
+                addChild(host)
+                host.view.backgroundColor = .clear
+                view.addSubview(host.view)
+                host.didMove(toParent: self)
+            }
+            placeHosts()
             // Tells of every touch on the pages and recognizes nothing, so a touch catches a turn under way as a
             // system scroll view's does, and every other gesture goes on.
             view.addGestureRecognizer(JournalAxisTouchCatcher(
                 onTouch: { [weak self] in self?.onTouch() },
                 onLift: { [weak self] in self?.onLift() }
             ))
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            placeHosts()
+        }
+
+        func show(_ contents: [Content], places: [Int], live: Int) {
+            for (host, content) in zip(hosts, contents) { host.rootView = content }
+            self.places = places
+            for (slot, host) in hosts.enumerated() { host.view.accessibilityElementsHidden = slot != live }
+            if isViewLoaded { placeHosts() }
+        }
+
+        private func placeHosts() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (host, place) in zip(hosts, places) {
+                host.view.frame = CGRect(
+                    x: CGFloat(place) * view.bounds.width,
+                    y: 0,
+                    width: view.bounds.width,
+                    height: view.bounds.height
+                )
+            }
+            CATransaction.commit()
         }
     }
 }
