@@ -199,7 +199,6 @@ export async function restoreItemWithClient(
   writer?: WriterIdentity,
 ): Promise<ItemRow | null> {
   assertMemberMayWrite();
-  assertMemberMayWrite();
   if ((writer ?? SYSTEM_WRITER).writerKind !== "system") {
     await assertDatabaseAppModuleOpen(client, databaseId);
     await assertItemAppModuleOpen(client, itemId);
