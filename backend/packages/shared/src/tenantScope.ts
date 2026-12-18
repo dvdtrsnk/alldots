@@ -6,7 +6,16 @@ import { createLogger, type Logger } from "./logger.js";
  * `app.tenant_id` in Postgres. See docs/architecture/tenancy-and-security.md#scope-api.
  */
 export type TenantScope =
-  { readonly kind: "tenant"; readonly tenantId: string } | { readonly kind: "system"; readonly reason: string };
+  | { readonly kind: "tenant"; readonly tenantId: string; readonly member?: SpaceMember }
+  | { readonly kind: "system"; readonly reason: string };
+
+export type SpaceMemberRole = "owner" | "editor" | "viewer";
+
+/** The user acting in a space tenant and the role the edge read for them. */
+export interface SpaceMember {
+  readonly userId: string;
+  readonly role: SpaceMemberRole;
+}
 
 /** Entering a scope that would leave one tenant for another, or a system scope from inside a tenant. */
 export class TenantScopeConflictError extends Error {
@@ -60,6 +69,24 @@ export function runInTenant<T>(tenantId: string, fn: () => T): T {
     throw new TenantScopeConflictError(`Cannot enter tenant ${normalized} from inside tenant ${current.tenantId}`);
   }
   return tenantScopeStorage.run({ kind: "tenant", tenantId: normalized }, fn);
+}
+
+/**
+ * `runInTenant` for a request in a space: the scope carries the acting member, whose membership every transaction
+ * opened in it re-reads. Enters from no scope or a system scope; inside the same tenant and member it runs `fn`
+ * directly. Throws `TenantScopeConflictError` inside any other scope, a tenant scope without this member included.
+ */
+export function runInSpace<T>(tenantId: string, member: SpaceMember, fn: () => T): T {
+  if (typeof tenantId !== "string" || !UUID_PATTERN.test(tenantId)) {
+    throw new TypeError("runInSpace requires a canonical UUID tenant id");
+  }
+  const normalized = tenantId.toLowerCase();
+  const current = tenantScopeStorage.getStore();
+  if (current?.kind === "tenant") {
+    if (current.tenantId === normalized && current.member?.userId === member.userId) return fn();
+    throw new TenantScopeConflictError(`Cannot enter space ${normalized} from inside tenant ${current.tenantId}`);
+  }
+  return tenantScopeStorage.run({ kind: "tenant", tenantId: normalized, member: { ...member } }, fn);
 }
 
 /**

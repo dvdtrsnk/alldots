@@ -10,6 +10,7 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "create property",
@@ -26,6 +27,7 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "property detail",
@@ -34,6 +36,7 @@ export const PROPERTIES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "update property",

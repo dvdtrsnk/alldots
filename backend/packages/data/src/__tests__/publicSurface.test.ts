@@ -999,6 +999,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "resolveProblem",
   "resolveProperty",
   "resolveSleepNights",
+  "resolveSpaceIdentity",
   "resolveTaskAffinitySets",
   "resolveTranscriptDisplayName",
   "resolveTranscriptSuggestedName",

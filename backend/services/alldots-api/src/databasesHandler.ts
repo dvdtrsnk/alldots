@@ -176,6 +176,7 @@ export function createDatabaseRoutes(
     {
       method: "GET",
       path: "/api/databases",
+      space: "read",
       handler: async (ctx) => {
         const query = requestUrl(ctx.req.url).searchParams;
         const limit = optionalLimit(query);
@@ -233,6 +234,7 @@ export function createDatabaseRoutes(
     {
       method: "GET",
       path: "/api/databases/:id",
+      space: "read",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const database = await dispatchGenericOperation(service, "database.get", restActor(ctx.identity.user.id), {
@@ -307,6 +309,7 @@ export function createDatabaseRoutes(
     {
       method: "GET",
       path: "/api/databases/:id/properties",
+      space: "read",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);

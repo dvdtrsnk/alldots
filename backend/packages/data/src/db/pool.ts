@@ -1,5 +1,6 @@
 import { Client, DatabaseError, Pool, type ClientConfig, type PoolClient } from "pg";
 import {
+  currentTenantScope,
   enforceTenantScope,
   runDetachedAsSystem,
   type TenantScope,
@@ -11,6 +12,8 @@ import {
   SEARCH_TASK_IDENTIFIERS,
   type PreparedJob,
 } from "@alldots/queue";
+import { ForbiddenError, NotFoundError } from "../errors.js";
+import { lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { logger } from "./logger.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -23,6 +26,8 @@ interface TransactionOwner {
   keyedCallbacks: Map<symbol, Map<string, { callback: () => void }>>;
   /** `null` for a system or unscoped invocation. */
   tenantId: string | null;
+  /** The acting member's role as this transaction's `FOR SHARE` read found it; `null` outside a member scope. */
+  memberRole: MembershipRole | null;
   /** Search-lane enqueues registered while the body ran, in registration order. */
   searchJobs: PreparedJob[];
   /** `runBeforeCommitOnce` flushes, one per key, in registration order. */
@@ -113,6 +118,32 @@ function scopeGucValue(scope: TenantScope): string {
 
 const SET_TENANT_SQL = "SELECT set_config('app.tenant_id', $1, $2)";
 
+/** A space the caller may not write in; also the refusal of a viewer's write at the choke point. */
+export function spaceReadOnlyError(): ForbiddenError {
+  return new ForbiddenError("This space is read-only for the caller", undefined, "space_read_only");
+}
+
+/**
+ * Re-reads the acting member's membership right after the tenant is set. A membership that is no longer `active`
+ * is the same 404 as an unknown space. `null` when the scope carries no member.
+ */
+async function lockScopeMember(client: PoolClient, scope: TenantScope): Promise<MembershipRole | null> {
+  if (scope.kind !== "tenant" || !scope.member) return null;
+  const membership = await lockActiveMembership(client, scope.tenantId, scope.member.userId);
+  if (!membership) throw new NotFoundError("Not found");
+  return membership.role;
+}
+
+/**
+ * Throws `space_read_only` when the work runs for a viewer: the role the request's edge read, or the role the
+ * enclosing transaction found when it re-read the membership. A scope without a member is never refused.
+ */
+export function assertMemberMayWrite(): void {
+  const scope = currentTenantScope();
+  const scopeRole = scope?.kind === "tenant" ? scope.member?.role : undefined;
+  if (scopeRole === "viewer" || transactionOwner.getStore()?.memberRole === "viewer") throw spaceReadOnlyError();
+}
+
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
@@ -187,6 +218,8 @@ function installTenantScope(pool: Pool): void {
     const client = (await rawConnect()) as PoolClient;
     try {
       await client.query(SET_TENANT_SQL, [scopeGucValue(scope), false]);
+      // Outside a transaction the lock lasts one statement; the check still refuses a session for a gone membership.
+      await lockScopeMember(client, scope);
     } catch (err) {
       client.release(toError(err));
       throw err;
@@ -218,6 +251,7 @@ function installTenantScope(pool: Pool): void {
     try {
       await client.query("BEGIN");
       await client.query(SET_TENANT_SQL, [scopeGucValue(scope), true]);
+      await lockScopeMember(client, scope);
       const result = await (client.query as (...a: unknown[]) => Promise<unknown>).apply(client, args);
       await client.query("COMMIT");
       return result;
@@ -442,11 +476,13 @@ async function runTransaction<T>(
     let owner: TransactionOwner | undefined;
     try {
       if (scope) await client.query(SET_TENANT_SQL, [scopeGucValue(scope), true]);
+      const memberRole = scope ? await lockScopeMember(client, scope) : null;
       owner = {
         client,
         active: true,
         keyedCallbacks: new Map(),
         tenantId: scope?.kind === "tenant" ? scope.tenantId : null,
+        memberRole,
         searchJobs: [],
         preCommitFlushes: new Map(),
       };

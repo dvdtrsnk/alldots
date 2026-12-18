@@ -1,12 +1,13 @@
 import type { CaptureAttachmentResponse, ConfirmationResult, KeptItem, ProposalWarning } from "@alldots/data";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { DatabaseError, type Pool } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import {
   ChokePointError,
   describeModuleToolFailure,
   ForbiddenError,
   RateLimitedError,
+  resolveSpaceIdentity,
   retryingTransientConflicts,
   type AuthenticatedIdentity,
   type ItemRow,
@@ -87,6 +88,11 @@ export interface AdapterRequestListenerOptions {
   crossTenant?: boolean;
   /** The largest body read before the handler runs; a larger one is 413 `payload_too_large`. */
   maxBodyBytes?: number;
+  /**
+   * The route is served in a space to a member who may read (`read`) or write (`write`). Only a request that names a
+   * space is affected.
+   */
+  space?: "read" | "write";
 }
 
 /**
@@ -110,13 +116,17 @@ export function createAdapterRequestListener(
   pool: Pool,
   handler: AdapterHandler,
   options: AdapterRequestListenerOptions = {},
-): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+): (req: IncomingMessage, res: ServerResponse, spaceId?: string) => Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId?: string): Promise<void> {
     try {
-      const identity = await requireAuthenticatedIdentity(pool, req);
-      if (options.admin && identity.role !== "admin") {
+      const sessionIdentity = await requireAuthenticatedIdentity(pool, req);
+      if (options.admin && sessionIdentity.role !== "admin") {
         throw new ForbiddenError("Admin role required", undefined, "admin_required");
       }
+      // The space id is a claim until the membership is read, before the body.
+      const spaceAccess =
+        spaceId === undefined ? undefined : await resolveSpaceIdentity(pool, sessionIdentity, spaceId, options.space);
+      const identity = spaceAccess?.identity ?? sessionIdentity;
       const run = async (): Promise<{ status: number; body: unknown }> => {
         const body = await readJsonBody(req, { maxBytes: options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES });
         const params = options.extractParams?.(req) ?? {};
@@ -136,13 +146,15 @@ export function createAdapterRequestListener(
             }
           : handled;
       };
-      // The tenant comes from the authenticated session only. An admin or cross-tenant route runs in system
-      // scope and enters a tenant only itself.
+      // The tenant comes from the authenticated session, or from the space whose membership was just read. An admin or
+      // cross-tenant route runs in system scope and enters a tenant only itself.
       const result = options.admin
         ? await runAsSystem("adminRoute", run)
         : options.crossTenant
           ? await runAsSystem("crossTenantRoute", run)
-          : await runInTenant(identity.tenantId, run);
+          : spaceAccess !== undefined
+            ? await runInSpace(identity.tenantId, spaceAccess.member, run)
+            : await runInTenant(identity.tenantId, run);
       sendJson(res, result.status, result.body);
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {
@@ -178,8 +190,8 @@ export function createAdapterRequestListener(
   }
 
   // The fallback itself can reject, and HTTP listeners may ignore the returned promise.
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    return handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): Promise<void> {
+    return handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

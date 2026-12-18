@@ -8,5 +8,6 @@ export const SEARCH_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
 ];

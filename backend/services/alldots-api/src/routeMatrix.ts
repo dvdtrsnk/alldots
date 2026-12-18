@@ -86,6 +86,11 @@ export interface RouteMatrixEntry {
   /** A member gets 403 `admin_required`. */
   admin?: boolean;
   /**
+   * Served at `/api/spaces/<id>/api/...` too: `read` to any member of the space, `write` to an owner or editor.
+   * Absent: personal requests only. `__tests__/routeMatrixCoverage.unit.test.ts` compares it with the mounted route.
+   */
+  space?: "read" | "write";
+  /**
    * Whose data the route reaches; `__tests__/tenantIsolationRoutes.test.ts` runs each `"api"` entry
    * through its class's two-tenant case:
    * - `anonymous`: reachable without a session (`public: true`).

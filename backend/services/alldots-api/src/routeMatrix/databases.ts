@@ -6,7 +6,15 @@ import { EXAMPLE_ID } from "./exampleId.js";
  * `properties.ts`, `views.ts` and `items.ts`.
  */
 export const DATABASES_ROUTES: RouteMatrixEntry[] = [
-  { name: "list databases", method: "GET", path: "/api/databases", surface: "api", public: false, tenancy: "tenant" },
+  {
+    name: "list databases",
+    method: "GET",
+    path: "/api/databases",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
   { name: "create database", method: "POST", path: "/api/databases", surface: "api", public: false, tenancy: "tenant" },
   {
     name: "database detail",
@@ -15,6 +23,7 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "rename database",

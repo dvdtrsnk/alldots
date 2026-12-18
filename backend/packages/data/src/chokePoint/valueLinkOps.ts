@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { ChokePointError, NotFoundError } from "../errors.js";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import * as itemsStore from "./itemsStore.js";
 import * as propertiesStore from "./propertiesStore.js";
@@ -131,6 +131,7 @@ export async function changeValueLinkWithClient(
   writer: ValueLinkWriter,
   userId?: string,
 ): Promise<LinkOutput> {
+  assertMemberMayWrite();
   const identity: WriterIdentity = typeof writer === "string" ? { writerKind: writer } : writer;
   const [visible] = await itemsStore.getItemsByIds(client, [input.itemId]);
   if (!visible) throw new NotFoundError("Item not found", { resource: "item", itemId: input.itemId });
