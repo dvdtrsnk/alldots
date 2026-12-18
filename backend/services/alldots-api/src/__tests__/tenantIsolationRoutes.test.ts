@@ -7692,9 +7692,13 @@ interface SpaceRowIds extends StableSpaceRows {
   pageEtag: string;
   /** Not named by a request as an id: the `ifVersion` of `itemId`. */
   itemVersion: string;
+  /** An unread notification of the tenant's owner. */
+  notificationId: string;
+  /** An unread notification of each active member of the tenant, by user id. */
+  notificationIds: Readonly<Record<string, string>>;
 }
 
-type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion" | "pageBlockId" | "pageEtag">;
+type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion" | "pageBlockId" | "pageEtag" | "notificationIds">;
 
 interface SpaceWorld {
   spaceAId: string;
@@ -7820,8 +7824,31 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     // Read after the relation and page writes, which may have bumped the version.
     const current = await chokePoint.findItem(item.id);
     if (!current) throw new Error("The probe item disappeared");
+    const notifications = await withTransaction(pool, async (client) => {
+      const { rows: members } = await client.query<{ user_id: string; role: string }>(
+        "SELECT user_id, role FROM tenant_memberships WHERE tenant_id = app_tenant_default() AND state = 'active'",
+      );
+      const ids: Record<string, string> = {};
+      for (const member of members) {
+        ids[member.user_id] = await writeNotification(client, {
+          userId: member.user_id,
+          kind: "task_assigned",
+          titleParams: { assigner: "Someone" },
+          linkHref: null,
+          sourceTable: "items",
+          sourceId: randomUUID(),
+          transitionInstance: "1",
+        });
+      }
+      return { ids, ownerId: members.find((member) => member.role === "owner")?.user_id };
+    });
+    const ownersNotification =
+      notifications.ownerId === undefined ? undefined : notifications.ids[notifications.ownerId];
+    if (ownersNotification === undefined) throw new Error("The tenant has no owner to notify");
     return {
       ...stable,
+      notificationId: ownersNotification,
+      notificationIds: notifications.ids,
       itemId: item.id,
       projectItemId: project.id,
       targetItemId: targetItem.id,
@@ -7872,7 +7899,8 @@ interface SpaceCase {
   slots: readonly SpaceIdSlot[];
   /** The status a foreign id gets when it is not a 4xx: a bulk route answers 200 with a refusal per id. */
   foreignStatus?: number;
-  build: (ids: SpaceRowIds) => Request;
+  /** `member` is the caller of the request; a foreign-id request names no caller and reads the ids as they are. */
+  build: (ids: SpaceRowIds, member?: Member) => Request;
 }
 
 /**
@@ -7881,6 +7909,17 @@ interface SpaceCase {
 const SPACE_CASES: Record<string, SpaceCase> = {
   "list databases": { success: 200, slots: [], build: () => GET("/api/databases?limit=200") },
   "sync changes since a cursor": { success: 200, slots: [], build: () => GET("/api/sync/changes") },
+  "calendar reminders": {
+    success: 200,
+    slots: [],
+    build: () => GET("/api/calendar/reminders?from=2026-10-16T00%3A00%3A00Z"),
+  },
+  "visit notification": {
+    success: 200,
+    slots: ["notificationId"],
+    build: (ids, member) =>
+      POST(`/api/notifications/${(member && ids.notificationIds[member.userId]) ?? ids.notificationId}/visit`, {}),
+  },
   "database detail": { success: 200, slots: ["databaseId"], build: (ids) => GET(`/api/databases/${ids.databaseId}`) },
   "create item": {
     success: 201,
@@ -9483,15 +9522,15 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
         const run = SPACE_CASES[entry.name];
         if (!run) throw new Error(`no space case for '${entry.name}'`);
         const { owner, editor, viewer, onlyB, nobody, spaceAId } = spaceWorld;
-        const fresh = async (): Promise<Request> => run.build(await spaceRowsOf(spaceAId));
+        const fresh = async (caller: Member): Promise<Request> => run.build(await spaceRowsOf(spaceAId), caller);
         const writers = entry.space === "write" ? [owner, editor] : [owner, editor, viewer];
 
         for (const member of writers) {
-          const answer = await send(member, inSpaceForm(spaceAId, await fresh()));
+          const answer = await send(member, inSpaceForm(spaceAId, await fresh(member)));
           expect(answer.status, `${member.email}: ${answer.text}`).toBe(run.success);
         }
         if (entry.space === "write") {
-          const request = await fresh();
+          const request = await fresh(viewer);
           const before = await spaceFootprint(spaceAId);
           const refused = await send(viewer, inSpaceForm(spaceAId, request));
           expect(refused.status, refused.text).toBe(403);
@@ -9499,7 +9538,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
           expect(await spaceFootprint(spaceAId)).toBe(before);
         }
         for (const stranger of [onlyB, nobody]) {
-          const request = await fresh();
+          const request = await fresh(stranger);
           const before = await spaceFootprint(spaceAId);
           await expectRefusedLikeUnknownSpace(stranger, request, spaceAId);
           expect(await spaceFootprint(spaceAId), "the refused caller wrote").toBe(before);

@@ -453,8 +453,8 @@ describe("the approval requests of a run", () => {
   const countOf = (): Promise<number> =>
     read((client) => countPendingApprovalRequests(client, { ownerUserId: OWNER(), sourceKinds: null }));
   const badgeOf = async (): Promise<{ approvals: number; badge: number }> => ({
-    approvals: (await read((client) => loadBadgeCounts(client, OWNER()))).pendingApprovals,
-    badge: await read((client) => computeBadgeForUser(client, OWNER())),
+    approvals: (await loadBadgeCounts(dataPool, OWNER())).pendingApprovals,
+    badge: await computeBadgeForUser(dataPool, OWNER()),
   });
   async function ownedIds(ids: readonly string[]): Promise<string[]> {
     const found = await Promise.all(ids.map((id) => read((client) => getApprovalRequestForOwner(client, id, OWNER()))));

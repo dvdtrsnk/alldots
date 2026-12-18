@@ -47,6 +47,7 @@ describe("notification kind policy", () => {
       "space_deleted",
       "space_invitation",
       "space_member_removed",
+      "task_assigned",
     ]);
   });
 
@@ -63,6 +64,7 @@ describe("notification kind policy", () => {
       space_member_removed: "invites",
       space_role_changed: "invites",
       space_deleted: "invites",
+      task_assigned: "reminders",
       mail_sync_error: "problems/critical",
       mail_sync_stalled: "problems/critical",
       backup_restore_failed: "problems/critical",

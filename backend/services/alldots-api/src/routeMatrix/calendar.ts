@@ -73,6 +73,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "calendar account sync",

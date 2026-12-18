@@ -51,7 +51,7 @@ import { createMcpAgentPageRequestListener } from "./mcpAgentPageHandler.js";
 import { createApprovalRequestsRequestListener } from "./approvalRequestsHandler.js";
 import { createAgentRunRequestListener } from "./agentRunHandler.js";
 import { createAuthRequestListener } from "./authHandler.js";
-import { createNotificationsRequestListener } from "./notificationsHandler.js";
+import { createNotificationsRequestListener, isNotificationVisitPath } from "./notificationsHandler.js";
 import { createSetupRequestListener } from "./setupHandler.js";
 import { createInvitationRequestListener } from "./invitationHandler.js";
 import { createHealthzRequestListener } from "./healthzHandler.js";
@@ -353,6 +353,7 @@ export async function createDispatcher(
     { method: "POST", matches: (pathname) => pathname === "/api/files", listener: filesListener },
     { method: "POST", matches: (pathname) => pathname === "/api/blobs", listener: blobUploadListener },
     { method: "GET", matches: (pathname) => pathname.startsWith("/api/blobs/"), listener: blobsListener },
+    { method: "POST", matches: isNotificationVisitPath, listener: notificationsListener },
   ];
 
   function dispatchContentListener(req: IncomingMessage, res: ServerResponse, spaceId?: string): boolean {

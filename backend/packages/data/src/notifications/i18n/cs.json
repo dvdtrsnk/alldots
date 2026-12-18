@@ -22,6 +22,8 @@
   "notification.space_role_changed.body": "Vaše role v prostoru „{space}“ je nyní {role}.",
   "notification.space_deleted.title": "Prostor „{space}“ byl smazán",
   "notification.space_deleted.body": "Vlastník smazal prostor „{space}“; už k němu nemáte přístup.",
+  "notification.task_assigned.title": "{assigner} vám přidělil(a) úkol",
+  "notification.task_assigned.body": "„{task}“",
   "notification.spaceRole.owner": "vlastník",
   "notification.spaceRole.editor": "editor",
   "notification.spaceRole.viewer": "čtenář",

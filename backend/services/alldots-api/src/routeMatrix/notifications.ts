@@ -25,6 +25,7 @@ export const NOTIFICATIONS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "mark all notifications read",

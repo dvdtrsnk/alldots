@@ -174,6 +174,7 @@ import {
   calendarItemRestorePreLockHook,
 } from "./calendar/calendarTrashHooks.js";
 import { CALENDARS_MODULE_ID } from "./seed/calendarsKeys.js";
+import { taskAssignedCreateHook, taskAssignedUpdateHook } from "./tasks/taskAssignedHook.js";
 import {
   remindersResyncCreateHook,
   remindersResyncDeleteHook,
@@ -393,6 +394,7 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
   // Every write that can change a reminders-feed fire time enqueues the debounced resync push. After the validation
   // hooks, so a refused write throws before it enqueues.
   remindersResyncCreateHook,
+  taskAssignedCreateHook,
 ];
 
 /** After the row update. */
@@ -443,6 +445,7 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
   // A change of an account calendar Event's provider fields is queued for its provider, after every rule above.
   eventPushItemUpdateHook,
   remindersResyncUpdateHook,
+  taskAssignedUpdateHook,
   // An open Processing proposals card that refers to an archived project becomes `invalid` in the same transaction.
   proposalReferenceItemUpdateHook,
 ];

@@ -22,6 +22,8 @@
   "notification.space_role_changed.body": "Your role in \"{space}\" is now {role}.",
   "notification.space_deleted.title": "The space \"{space}\" was deleted",
   "notification.space_deleted.body": "The owner deleted \"{space}\"; you no longer have access to it.",
+  "notification.task_assigned.title": "{assigner} assigned you a task",
+  "notification.task_assigned.body": "\"{task}\"",
   "notification.spaceRole.owner": "owner",
   "notification.spaceRole.editor": "editor",
   "notification.spaceRole.viewer": "viewer",

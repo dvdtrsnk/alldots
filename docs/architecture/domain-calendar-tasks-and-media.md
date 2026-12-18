@@ -569,7 +569,11 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `notifications`, `alarm`, `status`, `timeZone`, `recurrenceRule`, `exceptionDates` on Events/Tasks (judged against the hook context's `previous`), on calendar `notify`, on
   tenant `timezone`, and on trash/restore. Defaults and transform-set `null`s on create are not changes.
 - Payload is `{ tenantId }` only; the handler checks it against the envelope tenant and sends a silent APNs push to
-  active `ios` registrations, writing no `notifications` rows.
+  active `ios` registrations, writing no `notifications` rows. In a personal tenant these are the user's; in a space
+  they are those of every `active` member.
+- In the space form (`/api/spaces/<id>/api/calendar/reminders`, `read`) the feed lists the space's Events and Tasks
+  with the reading member's own personal values of `alertMinutes`, `travelMinutes`, `notifications` and `alarm`
+  (`projectPersonalValues`), and leaves out the events of a calendar whose `notify` value for that member is off.
 - Concurrent writes of one tenant serialize on the job key in `graphile_worker.add_job`; a resulting `40P01` is the
   accepted residual, retried with the request's transaction by the HTTP adapter.
 
