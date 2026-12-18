@@ -52,6 +52,20 @@ class SpaceSettingsViewModel internal constructor(
             is SpaceSettingsAction.Revoke -> if (current.invitations.any { it.id == action.invitationId }) {
                 write { spaces.revoke(spaceId, action.invitationId) }
             }
+            is SpaceSettingsAction.Delete -> if (action.name == current.name) {
+                write(endsScreen = true) { spaces.delete(spaceId, action.name) }
+            }
+            is SpaceSettingsAction.ChangeRole,
+            is SpaceSettingsAction.Remove,
+            is SpaceSettingsAction.TransferOwnership,
+            -> onMemberAction(action, current)
+            SpaceSettingsAction.Retry, SpaceSettingsAction.DismissFailure, SpaceSettingsAction.Leave -> Unit
+        }
+    }
+
+    /** What the owner does to another active member; an action about the owner or an unknown member is ignored. */
+    private fun onMemberAction(action: SpaceSettingsAction, current: SpaceSettingsState) {
+        when (action) {
             is SpaceSettingsAction.ChangeRole -> if (action.role != SpaceRole.OWNER && current.manages(action.userId)) {
                 write { spaces.changeRole(spaceId, action.userId, action.role) }
             }
@@ -61,10 +75,14 @@ class SpaceSettingsViewModel internal constructor(
             is SpaceSettingsAction.TransferOwnership -> if (current.manages(action.userId)) {
                 write { spaces.transferOwnership(spaceId, action.userId) }
             }
-            is SpaceSettingsAction.Delete -> if (action.name == current.name) {
-                write(endsScreen = true) { spaces.delete(spaceId, action.name) }
-            }
-            SpaceSettingsAction.Retry, SpaceSettingsAction.DismissFailure, SpaceSettingsAction.Leave -> Unit
+            is SpaceSettingsAction.SaveProfile,
+            is SpaceSettingsAction.Invite,
+            is SpaceSettingsAction.Revoke,
+            is SpaceSettingsAction.Delete,
+            SpaceSettingsAction.Retry,
+            SpaceSettingsAction.DismissFailure,
+            SpaceSettingsAction.Leave,
+            -> Unit
         }
     }
 
@@ -107,9 +125,12 @@ class SpaceSettingsViewModel internal constructor(
         viewModelScope.launch {
             val written = spaceWrite(call)
             ensureActive()
-            if (written is SpaceWrite.Failed && written.failure.refusal == SpaceRefusal.NOT_FOUND) return@launch endScreen()
             if (written is SpaceWrite.Failed) {
-                update { it.copy(working = false, writeFailure = written.failure) }
+                if (written.failure.refusal == SpaceRefusal.NOT_FOUND) {
+                    endScreen()
+                } else {
+                    update { it.copy(working = false, writeFailure = written.failure) }
+                }
                 return@launch
             }
             if (endsScreen) return@launch endScreen()
@@ -128,24 +149,28 @@ class SpaceSettingsViewModel internal constructor(
     private suspend fun readSpace(): SpaceRead {
         val listed = answer { spaces.spaces() }
         currentCoroutineContext().ensureActive()
-        val space = when (listed) {
-            is Answer.Rejected -> return SpaceRead.Failed(SpaceFailure(listed.kind))
-            is Answer.Done -> listed.value.firstOrNull { it.id == spaceId } ?: return SpaceRead.Gone
-        }
-        val members = when (val read = spaceWrite { spaces.members(spaceId) }) {
-            is SpaceWrite.Done -> read.value
-            is SpaceWrite.Failed -> return read.failure.toRead()
-        }
-        val invitations = if (space.role != SpaceRole.OWNER) {
-            emptyList()
-        } else {
-            when (val read = spaceWrite { spaces.invitations(spaceId) }) {
-                is SpaceWrite.Done -> read.value
-                is SpaceWrite.Failed -> return read.failure.toRead()
-            }
+        val read = when (listed) {
+            is Answer.Rejected -> SpaceRead.Failed(SpaceFailure(listed.kind))
+            is Answer.Done -> listed.value.firstOrNull { it.id == spaceId }?.let { readDetails(it) } ?: SpaceRead.Gone
         }
         currentCoroutineContext().ensureActive()
-        return SpaceRead.Done(space.toState(members, invitations))
+        return read
+    }
+
+    private suspend fun readDetails(space: Space): SpaceRead {
+        val members = spaceWrite { spaces.members(spaceId) }
+        val invitations = if (space.role == SpaceRole.OWNER) {
+            spaceWrite { spaces.invitations(spaceId) }
+        } else {
+            SpaceWrite.Done(emptyList())
+        }
+        return when (members) {
+            is SpaceWrite.Failed -> members.failure.toRead()
+            is SpaceWrite.Done -> when (invitations) {
+                is SpaceWrite.Failed -> invitations.failure.toRead()
+                is SpaceWrite.Done -> SpaceRead.Done(space.toState(members.value, invitations.value))
+            }
+        }
     }
 }
 

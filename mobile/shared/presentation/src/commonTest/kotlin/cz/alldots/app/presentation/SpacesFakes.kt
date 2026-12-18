@@ -47,9 +47,13 @@ class FakeSpaces(
 
     private fun <T> write(call: String, apply: () -> T): RepositoryResult<SpaceOutcome<T>> {
         writes += call
-        failure?.let { return RepositoryResult.Failure(it) }
-        refusal?.let { return RepositoryResult.Content(SpaceOutcome.Refused(it)) }
-        return RepositoryResult.Content(SpaceOutcome.Done(apply()))
+        val failed = failure
+        val refused = refusal
+        return when {
+            failed != null -> RepositoryResult.Failure(failed)
+            refused != null -> RepositoryResult.Content(SpaceOutcome.Refused(refused))
+            else -> RepositoryResult.Content(SpaceOutcome.Done(apply()))
+        }
     }
 
     override suspend fun spaces(): RepositoryResult<List<Space>> {

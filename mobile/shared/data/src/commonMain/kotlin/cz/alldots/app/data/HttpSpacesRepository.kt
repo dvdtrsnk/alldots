@@ -137,9 +137,13 @@ private fun String.toMemberState(): SpaceMemberState? = when (this) {
 private fun SpaceDto.toSpace(): Space? = role.toRole()?.let { Space(id, it, timezone, name, locale) }
 
 private fun SpaceMemberDto.toMember(): SpaceMember? {
-    val memberRole = role.toRole() ?: return null
-    val memberState = state.toMemberState() ?: return null
-    return SpaceMember(userId, displayName.orEmpty(), email, memberRole, memberState)
+    val memberRole = role.toRole()
+    val memberState = state.toMemberState()
+    return if (memberRole == null || memberState == null) {
+        null
+    } else {
+        SpaceMember(userId, displayName.orEmpty(), email, memberRole, memberState)
+    }
 }
 
 private fun SpaceInvitationDto.toInvitation(): SpaceInvitation? =

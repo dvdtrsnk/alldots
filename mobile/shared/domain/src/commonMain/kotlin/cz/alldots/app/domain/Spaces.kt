@@ -61,6 +61,7 @@ sealed interface SpaceOutcome<out T> {
  * The spaces of the person, their members and invitations. Every request about one space answers a [SpaceOutcome]:
  * a known refusal is a value of its own, any other failure stays its [cz.alldots.app.core.FailureKind].
  */
+@Suppress("TooManyFunctions") // One port holds every route of the spaces API.
 interface SpacesRepository {
     /** The spaces the person is an active member of, sorted by name; what the content of a space is read from. */
     suspend fun spaces(): RepositoryResult<List<Space>>
