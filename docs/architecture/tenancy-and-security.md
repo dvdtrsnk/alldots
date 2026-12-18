@@ -296,14 +296,14 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   `spaceRole` is the member's role. Nothing in a space-scoped request reads the personal tenant from the identity.
 - **Every transaction.** Each transaction opened in a scope with a member (`withTransaction`, `pool.query`, and the
   session of `pool.connect()`) re-reads the membership with `lockActiveMembership` (`FOR SHARE`) right after setting
-  the tenant and before its first statement. A membership that is no longer `active` fails it with the same 404, and a
-  change of state or role waits for a `withTransaction` or `pool.query` transaction that holds the row. The session of
+  the tenant and before its first statement. A membership that is no longer `active`, or in a space that is no longer
+  `active`, fails it with the same 404, and a change of state or role waits for a `withTransaction` or `pool.query` transaction that holds the row. The session of
   `pool.connect()` runs no transaction of its own, so its read holds the row for one statement only. A scope without a
   member (personal requests, system work, queue jobs) opens transactions as before.
 - **Viewers.** A `viewer` is refused twice: at the route (`write` routes, before the body) and in the choke point,
-  where the entry points of item create, update, trash, restore and purge, relation writes, value-link changes and
-  document updates throw 403 `space_read_only` when the scope's member is a `viewer` or the enclosing transaction found
-  the role to be `viewer`, whatever route or path reached them. A role that became `viewer` while a request holds an
+  where the entry points of item create, update, trash, restore and purge, relation writes, value-link changes, document
+  updates and every database, property, option and view write throw 403 `space_read_only` when the scope's member is a
+  `viewer` or the enclosing transaction found the role to be `viewer`, whatever route or path reached them. A role that became `viewer` while a request holds an
   editor scope thus fails that request's next write and leaves its reads working.
 
 ### System work fans out per tenant

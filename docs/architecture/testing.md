@@ -160,6 +160,29 @@ header comment is the reference. No test builds its own tenant or role setup.
   tenants for every join it makes: a source row in one tenant must never reach a target row in
   another.
 
+### Spaces in the isolation suites
+
+A space is a tenant with members, so the suites above also cover the space dimension; the membership check is the one
+place that decides access to a space, and these cases are its gate. They run on the runtime role pool like every
+isolation case.
+
+- `tenantIsolationRoutes.test.ts` drives every `surface: "api"` entry of `ROUTE_MATRIX` in its space form
+  (`/api/spaces/<id>` before the path) with the owner, an editor and a viewer of space A, a member of space B only and
+  a user without spaces. An entry without `space` answers every one of them 404, like an unknown route. A `read` entry
+  answers its success status to every member of A and the 404 of an unknown space to the others. A `write` entry
+  succeeds for the owner and the editor, answers a viewer 403 `space_read_only` and the others that 404, and a refused
+  caller leaves A's rows as they were. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose
+  declared `space` differs from the entry fails these cases. For each id such a request names, an id that exists only
+  in space B or in the owner's personal tenant answers like a random id.
+- `tenantIsolationRealtime.test.ts` shows that a write in a space reaches no member's socket and no other tenant's, and
+  that a socket opens and updates no doc of a space. `tenantIsolationJobs.test.ts` runs the search, value link and
+  heartbeat-action jobs of a space against the space's own rows, with the owner's personal tenant, another space and
+  tenant zero as bystanders.
+- `spaceMemberScope.test.ts` in the data package shows that a member scope whose membership is removed or left, or whose
+  space is `deleting`, runs no statement through `pool.query`, `withTransaction` or `pool.connect`, and that a viewer's
+  scope writes through no entry of the choke point, whether the edge read a `viewer` or the row became one after it.
+  It lists every entry of the choke point as a write or a read, so a new entry has to be classified there.
+
 ## Fixtures
 
 - Test state is built with the functions production uses: the choke point, the owning store's
