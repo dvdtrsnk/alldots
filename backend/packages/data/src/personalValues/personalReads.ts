@@ -9,7 +9,10 @@ import { listMemberValues, listPersonalProperties } from "./memberPropertyValues
  * scope the items are returned as they are, which holds no personal value in a space and an ordinary one in a
  * personal tenant.
  */
-export async function projectPersonalValues<T extends Pick<ItemRow, "id" | "databaseId" | "properties">>(client: Queryable, items: T[]): Promise<T[]> {
+export async function projectPersonalValues<T extends Pick<ItemRow, "id" | "databaseId" | "properties">>(
+  client: Queryable,
+  items: T[],
+): Promise<T[]> {
   const userId = scopeMemberUserId();
   if (userId === null || items.length === 0) return items;
   const properties = await listPersonalProperties(client, [...new Set(items.map((item) => item.databaseId))]);

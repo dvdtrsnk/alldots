@@ -179,8 +179,8 @@ written by `tenancy/spaceNotifications.ts` through `writeNotification`:
 | `space_role_changed`   | the member                  | the owner changes their role, or a transfer makes them the owner       | no   |
 | `space_deleted`        | every other `active` member | the owner deletes the space                                            | yes  |
 
-Every one is written in the personal tenant of its recipient, never in a space: a user's notification list and pushes
-read their personal tenant only, and the only space content that leaves the space is its name. Each runs after the
+Every one is written in the personal tenant of its recipient, never in a space, because the recipient is not (yet, or
+any longer) an active member of it, and the only space content that leaves the space is its name. Each runs after the
 commit of the change in a transaction of its own, in the recipient's scope, in sequence after the space's
 transaction; a failure is logged with the invitation id, or with the space and user ids, and never changes the answer of
 the change. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
@@ -365,6 +365,42 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   `space_read_only` when the scope's member is a `viewer` or the enclosing transaction found the role to be `viewer`,
   whatever route or path reached them. A role that became `viewer` while a request holds an editor scope thus fails
   that request's next write and leaves its reads working.
+
+### Notifications in a space
+
+A notification written in a space belongs to its recipient and lives in the space. The recipient's view of their
+notifications spans their personal tenant and every space in which they hold an `active` membership; the policy that
+decides what is pushed is always their own, read in their personal tenant.
+
+- **One user, several tenants.** Work that spans a user's tenants leaves the caller's scope with
+  `runDetachedAsSystem` and enters each tenant of the user explicitly, one transaction per tenant and in sequence:
+  `acrossUserTenants` (`tenancy/userTenants.ts`) runs a function in the personal tenant, then in each space of the
+  user's `active` memberships under `runInSpace` with that user as the member, and `inPersonalTenantOf` runs one in
+  the personal tenant. The user comes from the session or from the notification a job was given, never from a payload
+  field. No query reads two tenants.
+- **List and read state.** `GET /api/notifications/unread` and `/resolved` read one tenant at a time and merge in the
+  order and within the limit the personal-only routes use, and `POST /api/notifications/mark-all-read` marks in each
+  tenant in its own transaction (`notifications/userNotifications.ts`). Every entry names its `spaceId`, `null` for the
+  personal tenant. A space the user left is no longer read. `POST /api/notifications/:id/visit` has a space form (`read`)
+  through `openRequestScope`; the other notification routes answer 404 in the space form.
+- **Badge.** `loadBadgeCounts` and `computeBadgeForUser` sum the counts of the personal tenant and of every such space.
+  The refresh job is keyed `badge-refresh:<userId>` when enqueued in a personal tenant and
+  `badge-refresh:<spaceId>:<userId>` in a space, so a refresh in one tenant never replaces a pending one of the same
+  user in another. The job runs in the tenant it was enqueued in, sends only when the user belongs to that tenant
+  (`belongsToCurrentTenant`), and sends the merged badge.
+- **Push.** The fanout of a notification of a space runs in the space and sends only while the recipient is an `active`
+  member. It reads the recipient's preferences and sleep mute window in their personal tenant, so a category the
+  recipient switched off or a sleep window holds the push back as for a personal notification; a held push is
+  re-enqueued in the space. The payload names the space (`space.id`, `space.name`; `space_id` and `space_name` in the
+  APNs body, `spaceId` and `spaceName` in the Web Push body). A dismissal reaches the devices of its recipient only
+  while they are an `active` member of the space of the job.
+- **Assignment.** A Tasks write in a space that adds users to `assignees` writes `task_assigned` (category `reminders`,
+  push) in the same transaction for each added member other than the writer, linking to the task. A write without an
+  acting user writes none.
+- **Reminders.** `GET /api/calendar/reminders` serves the space form (`read`): each member's own personal values of
+  alert, travel time, notifications and alarm, and their own `notify` value of the space calendar, decide what they are
+  reminded of. The resync job of a space sends its silent push to the `active` iOS registrations of every `active`
+  member.
 
 ### System work fans out per tenant
 

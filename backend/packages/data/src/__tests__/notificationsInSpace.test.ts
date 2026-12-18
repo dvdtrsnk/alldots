@@ -22,7 +22,7 @@ import {
   listUnreadNotificationsAcrossTenants,
   markAllNotificationsReadAcrossTenants,
 } from "../notifications/userNotifications.js";
-import { resolveNotificationsBySource } from "../notifications/notificationsStore.js";
+import { resolveNotificationsBySource, visitNotification } from "../notifications/notificationsStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { BADGE_REFRESH_DELAY_MS, badgeRefreshJobKey, enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
 import { handlePushBadgeRefreshTask } from "../push/pushBadgeRefreshJob.js";
@@ -217,6 +217,19 @@ describe("the list and the read state of a member", () => {
       { id: personal, spaceId: null },
       { id: inTheSpace, spaceId: world.id },
     ]);
+  });
+
+  it("takes a visited notification out of the unread list, and lets nobody but its recipient visit it", async () => {
+    const world = await newSpace();
+    const mine = await inSpace(world, (client) => notify(client, world.editor.userId));
+
+    expect(await inSpace(world, (client) => visitNotification(client, world.viewer.userId, mine))).toBeNull();
+    expect((await unreadOf(world.editor)).map(({ id }) => id)).toContain(mine);
+
+    const visited = await inSpace(world, (client) => visitNotification(client, world.editor.userId, mine));
+
+    expect(visited?.id).toBe(mine);
+    expect((await unreadOf(world.editor)).map(({ id }) => id)).not.toContain(mine);
   });
 
   it("marks every unread notification of the member read in each tenant, and nobody else's", async () => {
