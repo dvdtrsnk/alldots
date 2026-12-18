@@ -17,6 +17,7 @@ import {
   type AdminAccountSummary,
 } from "./accountsAdminStore.js";
 import { logger } from "./logger.js";
+import { lockActiveSpaceRow, lockAllSpaceMemberships, listOwnedSpaces, removeUserFromSpaces } from "./membershipsStore.js";
 import { transitionTenantStatus } from "./tenantsStore.js";
 import { publishTenantDeactivated } from "./tenantStatusSignal.js";
 
@@ -50,9 +51,21 @@ export class SelfDeletionRequiresReauthenticationError extends ChokePointError {
   }
 }
 
+/** The account is the active owner of a space with another active member, or of a space that appeared during the deletion. */
+export class SpaceOwnershipPendingError extends ChokePointError {
+  declare readonly details: { spaceIds: string[] };
+
+  constructor(spaceIds: readonly string[]) {
+    super(409, "space_ownership_pending", "Transfer or delete the spaces you own before deleting your account", {
+      spaceIds: [...spaceIds],
+    });
+    this.name = "SpaceOwnershipPendingError";
+  }
+}
+
 /**
  * Starts a tenant's deletion in the caller's transaction: `deleting`, sessions and push registrations
- * revoked, `tenant_keys` deleted (crypto-shred of tenant-sealed credentials), deactivation published. Must
+ * revoked (a space has no users, so none), `tenant_keys` deleted (crypto-shred of tenant-sealed credentials), deactivation published. Must
  * run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`. A tenant whose users' identities
  * hold Apple refresh tokens keeps its key until the purge has revoked them
  * (docs/architecture/tenancy-and-security.md, "Account deletion and purge"); the check runs after the
@@ -96,6 +109,72 @@ async function lockUserAndGuardLastAdmin(
   return { tenantId, passwordHash };
 }
 
+/**
+ * Begins the deletion of a space the user owned alone when the account deletion started, in its own transaction in the
+ * space's scope. A space that is no longer `active`, or that the user no longer owns, is left as it is, so a repeat
+ * is harmless. A space another member has joined since is `SpaceOwnershipPendingError`.
+ */
+async function deleteSpaceOwnedAlone(pool: Pool, spaceId: string, userId: string): Promise<void> {
+  await runInTenant(spaceId, () =>
+    withTransaction(pool, async (client) => {
+      if (!(await lockActiveSpaceRow(client, spaceId))) return;
+      const memberships = await lockAllSpaceMemberships(client, spaceId);
+      const own = memberships.get(userId);
+      if (own?.state !== "active" || own.role !== "owner") return;
+      if ([...memberships].some(([memberUserId, m]) => memberUserId !== userId && m.state === "active")) {
+        throw new SpaceOwnershipPendingError([spaceId]);
+      }
+      await beginTenantDeletion(client, spaceId);
+    }),
+  );
+}
+
+interface AccountDeletion {
+  userId: string;
+  /** The user's personal tenant. */
+  tenantId: string;
+  /** Runs under the user's lock, before the spaces are looked at; throws the refusal of a stale confirmation. */
+  confirm: (client: PoolClient, locked: { passwordHash: string | null }) => Promise<void>;
+  /** Runs in the transaction that begins the deletion of the personal tenant. */
+  afterBegin?: (client: PoolClient, tenantId: string) => Promise<void>;
+}
+
+/**
+ * One transaction in the personal tenant's scope: the last-admin guard, `confirm`, then the spaces. An owner of a space
+ * with another active member is refused. The spaces the user owns alone are returned and nothing is begun; with none,
+ * the user's other memberships end and the deletion of the personal tenant begins.
+ */
+async function attemptAccountDeletion(pool: Pool, deletion: AccountDeletion): Promise<string[]> {
+  return runInTenant(deletion.tenantId, () =>
+    withTransaction(pool, async (client) => {
+      const locked = await lockUserAndGuardLastAdmin(client, deletion.userId);
+      await deletion.confirm(client, locked);
+      const owned = await listOwnedSpaces(client, deletion.userId);
+      const pending = owned.filter((space) => space.hasOtherActiveMembers);
+      if (pending.length > 0) throw new SpaceOwnershipPendingError(pending.map((space) => space.spaceId));
+      if (owned.length > 0) return owned.map((space) => space.spaceId);
+      const stillOwned = await removeUserFromSpaces(client, deletion.userId);
+      if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
+      await beginTenantDeletion(client, locked.tenantId);
+      await deletion.afterBegin?.(client, locked.tenantId);
+      return [];
+    }),
+  );
+}
+
+/**
+ * Every refusal passes in the first attempt, which begins nothing while the user owns a space alone. Each such space
+ * then begins its deletion in its own transaction, in sequence, and a second attempt begins the deletion of the personal
+ * tenant. Every step is repeatable. The caller runs in a system scope or none, never inside the personal tenant.
+ */
+async function beginAccountDeletion(pool: Pool, deletion: AccountDeletion): Promise<void> {
+  const ownedAlone = await attemptAccountDeletion(pool, deletion);
+  if (ownedAlone.length === 0) return;
+  for (const spaceId of ownedAlone) await deleteSpaceOwnedAlone(pool, spaceId, deletion.userId);
+  const stillOwned = await attemptAccountDeletion(pool, deletion);
+  if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
+}
+
 /** Confirmed by the current password, or without one by the calling session's recent re-authentication. */
 export type DeleteOwnAccountInput = { userId: string; tenantId: string } & (
   { password: string; ip: string } | { password?: undefined; sessionId: string }
@@ -107,19 +186,22 @@ export type DeleteOwnAccountInput = { userId: string; tenantId: string } & (
  *
  * Without one: one transaction locks the user and refuses the last active admin, then requires the calling session to
  * be recently re-authenticated (`ReauthenticationRequiredError`), and begins deletion.
+ *
+ * An owner of a space with another active member is refused (`SpaceOwnershipPendingError`); the spaces the user owns
+ * alone are deleted with the account, and the user's other memberships end.
  */
 export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput): Promise<void> {
   if (input.password === undefined) {
     const { sessionId } = input;
-    await runInTenant(input.tenantId, () =>
-      withTransaction(pool, async (client) => {
-        const locked = await lockUserAndGuardLastAdmin(client, input.userId);
+    await beginAccountDeletion(pool, {
+      userId: input.userId,
+      tenantId: input.tenantId,
+      confirm: async (client) => {
         if (!(await isRecentlyReauthenticated(client, { userId: input.userId, sessionId }))) {
           throw new ReauthenticationRequiredError();
         }
-        await beginTenantDeletion(client, locked.tenantId);
-      }),
-    );
+      },
+    });
     return;
   }
   const { password } = input;
@@ -139,14 +221,14 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
     throw new ReauthenticationFailedError();
   }
 
-  await runInTenant(input.tenantId, () =>
-    withTransaction(pool, async (client) => {
-      const locked = await lockUserAndGuardLastAdmin(client, input.userId);
+  await beginAccountDeletion(pool, {
+    userId: input.userId,
+    tenantId: input.tenantId,
+    confirm: async (_client, lockedUser) => {
       // A password change committed since verification replaced the hash, so the verified credential is stale.
-      if (locked.passwordHash !== currentHash) throw new ReauthenticationFailedError();
-      await beginTenantDeletion(client, locked.tenantId);
-    }),
-  );
+      if (lockedUser.passwordHash !== currentHash) throw new ReauthenticationFailedError();
+    },
+  });
 }
 
 export interface DeleteAccountAsAdminInput {
@@ -155,8 +237,9 @@ export interface DeleteAccountAsAdminInput {
 }
 
 /**
- * Deletes another account (the admin's own must use `deleteOwnAccount`): refuses the last active admin, begins
- * deletion and records `accountDeletionRequested`, reading only identity rows.
+ * Deletes another account (the admin's own must use `deleteOwnAccount`): refuses the last active admin and an owner of a
+ * space with another active member, begins deletion as `deleteOwnAccount` does and records `accountDeletionRequested`,
+ * reading only identity rows.
  */
 export async function deleteAccountAsAdmin(pool: Pool, input: DeleteAccountAsAdminInput): Promise<AdminAccountSummary> {
   if (input.targetUserId === input.actorUserId) throw new SelfDeletionRequiresReauthenticationError();
@@ -166,17 +249,17 @@ export async function deleteAccountAsAdmin(pool: Pool, input: DeleteAccountAsAdm
   const targetTenantId = rows[0]?.tenant_id;
   if (!targetTenantId) throw new NotFoundError("Account not found", { userId: input.targetUserId });
 
-  await runInTenant(targetTenantId, () =>
-    withTransaction(pool, async (client) => {
-      const { tenantId } = await lockUserAndGuardLastAdmin(client, input.targetUserId);
-      await beginTenantDeletion(client, tenantId);
-      await recordAdminAction(client, {
+  await beginAccountDeletion(pool, {
+    userId: input.targetUserId,
+    tenantId: targetTenantId,
+    confirm: async () => {},
+    afterBegin: (client, tenantId) =>
+      recordAdminAction(client, {
         actorUserId: input.actorUserId,
         action: "accountDeletionRequested",
         targetTenantId: tenantId,
         details: {},
-      });
-    }),
-  );
+      }),
+  });
   return getAccountSummary(pool, input.targetUserId);
 }

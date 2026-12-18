@@ -22,3 +22,4 @@ export {
   type SendSpaceInvitationEmailInput,
   type SpaceInvitationMailer,
 } from "./spaceInvitationMail.js";
+export { deleteSpace } from "./spaceDeletion.js";

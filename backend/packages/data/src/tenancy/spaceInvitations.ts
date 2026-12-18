@@ -283,3 +283,24 @@ export async function declineSpaceInvitation(pool: Pool, invitationId: string, u
     );
   });
 }
+
+/** Erases every invitation of the space in any state; the purge calls it before it deletes the space's memberships. */
+export async function deleteSpaceInvitations(client: PoolClient, spaceId: string): Promise<number> {
+  const result = await client.query("DELETE FROM space_invitations WHERE tenant_id = $1", [spaceId]);
+  return result.rowCount ?? 0;
+}
+
+/** Gives the invitations a departing member sent in the space to another member of it. */
+export async function reassignSpaceInvitations(
+  client: PoolClient,
+  spaceId: string,
+  fromUserId: string,
+  toUserId: string,
+): Promise<number> {
+  const result = await client.query("UPDATE space_invitations SET invited_by = $3 WHERE tenant_id = $1 AND invited_by = $2", [
+    spaceId,
+    fromUserId,
+    toUserId,
+  ]);
+  return result.rowCount ?? 0;
+}
