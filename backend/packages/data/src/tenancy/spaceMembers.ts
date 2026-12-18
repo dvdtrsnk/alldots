@@ -12,6 +12,7 @@ import {
   type SpaceMemberRow,
   type SpaceMembership,
 } from "./membershipsStore.js";
+import { notifyMembershipChange } from "./spaceNotifications.js";
 
 /** The roles the owner hands out; `owner` changes hands only through `transferSpaceOwnership`. */
 export const GRANTABLE_SPACE_ROLES = ["editor", "viewer"] as const;
@@ -55,6 +56,11 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
     requireActiveNonOwner(memberships, action.memberUserId);
     await setMembershipRole(client, action.spaceId, action.memberUserId, role);
   });
+  await notifyMembershipChange(pool, {
+    spaceId: action.spaceId,
+    userIds: [action.memberUserId],
+    change: { kind: "space_role_changed", role },
+  });
 }
 
 export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): Promise<void> {
@@ -64,6 +70,11 @@ export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): 
     requireSpaceOwner(memberships, action.actorUserId);
     requireActiveNonOwner(memberships, action.memberUserId);
     await endMembership(client, action.spaceId, action.memberUserId, "removed");
+  });
+  await notifyMembershipChange(pool, {
+    spaceId: action.spaceId,
+    userIds: [action.memberUserId],
+    change: { kind: "space_member_removed" },
   });
 }
 
@@ -80,6 +91,11 @@ export async function transferSpaceOwnership(
     // The one-active-owner index admits no second owner, so the previous owner steps down first.
     await setMembershipRole(client, action.spaceId, action.actorUserId, "editor");
     await setMembershipRole(client, action.spaceId, action.newOwnerUserId, "owner");
+  });
+  await notifyMembershipChange(pool, {
+    spaceId: action.spaceId,
+    userIds: [action.newOwnerUserId],
+    change: { kind: "space_role_changed", role: "owner" },
   });
 }
 

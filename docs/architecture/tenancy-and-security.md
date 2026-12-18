@@ -161,6 +161,35 @@ the seed with an error that names no content, and stays `provisioning`.
 for any signed-in caller, takes the user from the session only and enters one space's scope at a time, so no
 query reads two tenants. A creation is counted per user under the `spaceCreate` throttle (20 a day).
 
+### Membership notifications
+
+A space invitation and a change of membership are announced in the app with notifications of the category `invites`,
+written by `tenancy/spaceNotifications.ts` through `writeNotification`:
+
+| Kind                   | Written to                  | When                                                                   | Push |
+| ---------------------- | --------------------------- | ---------------------------------------------------------------------- | ---- |
+| `space_invitation`     | the invitee                 | an invitation of an address that has an account is recorded or renewed | yes  |
+| `space_member_removed` | the removed member          | the owner removes them                                                 | yes  |
+| `space_role_changed`   | the member                  | the owner changes their role, or a transfer makes them the owner       | no   |
+| `space_deleted`        | every other `active` member | the owner deletes the space                                            | yes  |
+
+Every one is written in the personal tenant of its recipient, never in a space: a user's notification list and pushes
+read their personal tenant only, and the only space content that leaves the space is its name. Each runs after the
+commit of the change in a transaction of its own, in the recipient's scope, in sequence after the space's
+transaction; a failure is logged with the invitation id, or with the space and user ids, and never changes the answer of
+the change. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
+by the name it had when the owner confirmed. A member who leaves, and the owner acting on themselves, are told
+nothing.
+
+The invitation notification is source `space_invitations` with the invitation id, one transition per term: a renewal
+resolves the invitee's earlier notification of that invitation and writes a new one, and accepting, declining or
+revoking resolves it. The write locks the invitation row `FOR SHARE` in its own transaction and is skipped when that
+term is no longer the pending one, so an answer or a renewal that commits first leaves nothing to resolve and one
+that comes later waits for the write. Writing and resolving it are not awaited, like the invitation mail, so the inviting and revoking
+answers keep the status, body and timing class they have for an address without an account. The other kinds have
+source `tenants` with the space id and a fresh transition each, since no later write of the same change exists to
+deduplicate with.
+
 ### Deploy-time verification
 
 `backend/packages/data/src/db/tenancyInvariants.ts` (`verifyTenancyCli.ts`, run by every deploy)
