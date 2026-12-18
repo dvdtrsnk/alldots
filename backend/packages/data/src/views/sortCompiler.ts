@@ -66,6 +66,11 @@ function resolveSortKey(sort: SortSpec, properties: SortProperties): ResolvedSor
   if (!property) {
     throw new ValidationError(`Sort references unknown property '${sort.property}'`, { field: sort.property });
   }
+  if (property.type === "member") {
+    throw new ValidationError(`Property '${sort.property}' is a member property and cannot be sorted by`, {
+      field: sort.property,
+    });
+  }
   return { kind: "property", key: sort.property, property };
 }
 

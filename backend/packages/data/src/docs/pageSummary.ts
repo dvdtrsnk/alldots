@@ -51,6 +51,7 @@ export async function readPageSummary(client: PoolClient, itemId: string, locale
         .map(({ id, type, text }) => ({ id, type, text })),
       lastEditedAt: row?.lastEditedAt ?? null,
       lastEditedBy: row?.lastEditedBy ?? null,
+      lastEditedByUserId: row?.lastEditedByUserId ?? null,
     };
   } finally {
     doc.destroy();

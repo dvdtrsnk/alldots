@@ -55,6 +55,8 @@ const itemRowSchema = z.object({
   created_at: z.date(),
   updated_at: z.date(),
   version: z.string(),
+  created_by: z.string().nullable(),
+  last_edited_by: z.string().nullable(),
   series_id: z.string(),
   occurrence_date: z.string(),
 });
@@ -167,7 +169,7 @@ export async function projectTaskOccurrences(
   // TASK_DISPLAY_DAY_SQL is a module constant built from hardcoded property keys; no user input reaches it.
   const itemsResult = await client.query<z.input<typeof itemRowSchema>>(
     `SELECT i.id, i.database_id, i.properties, i.computed, i.created_at, i.updated_at, i.version,
-       i.properties->>'seriesId' AS series_id, i.properties->>'occurrenceDate' AS occurrence_date
+       i.created_by, i.last_edited_by, i.properties->>'seriesId' AS series_id, i.properties->>'occurrenceDate' AS occurrence_date
      FROM items i
      WHERE i.database_id = (SELECT id FROM databases WHERE owner_module_id = $1) AND i.deleted_at IS NULL
        AND i.properties->>'seriesId' = ANY($2::text[])
@@ -195,6 +197,8 @@ export async function projectTaskOccurrences(
         // The query reads non-deleted items only.
         deletedAt: null,
         version: row.version,
+        createdBy: row.created_by,
+        lastEditedBy: row.last_edited_by,
       },
     });
   }

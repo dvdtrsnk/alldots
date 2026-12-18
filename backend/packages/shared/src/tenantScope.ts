@@ -6,7 +6,13 @@ import { createLogger, type Logger } from "./logger.js";
  * `app.tenant_id` in Postgres. See docs/architecture/tenancy-and-security.md#scope-api.
  */
 export type TenantScope =
-  | { readonly kind: "tenant"; readonly tenantId: string; readonly member?: SpaceMember }
+  | {
+      readonly kind: "tenant";
+      readonly tenantId: string;
+      readonly member?: SpaceMember;
+      /** The session user of a personal request; a space's acting user is `member.userId`. */
+      readonly actingUserId?: string;
+    }
   | { readonly kind: "system"; readonly reason: string };
 
 export type SpaceMemberRole = "owner" | "editor" | "viewer";
@@ -55,20 +61,47 @@ export function currentTenantScope(): TenantScope | undefined {
 }
 
 /**
- * Enters the tenant from no scope or a system scope; runs `fn` directly inside the same tenant; throws
- * `TenantScopeConflictError` inside another tenant. A non-canonical UUID throws `TypeError` without calling `fn`.
+ * The user whose write the current work is: the member of a space scope, or the session user a personal request
+ * entered its tenant with. `null` in a system scope, outside any scope and in a tenant scope entered without one
+ * (queue jobs, heartbeats, agent runs).
  */
-export function runInTenant<T>(tenantId: string, fn: () => T): T {
+export function currentActingUserId(): string | null {
+  const scope = tenantScopeStorage.getStore();
+  if (scope?.kind !== "tenant") return null;
+  return scope.member?.userId ?? scope.actingUserId ?? null;
+}
+
+/**
+ * Enters the tenant from no scope or a system scope, with `actingUserId` as the scope's acting user when given; runs
+ * `fn` directly inside the same tenant, which also keeps that scope's acting user; throws `TenantScopeConflictError`
+ * inside another tenant, or inside the same tenant with another acting user. A non-canonical UUID throws `TypeError`
+ * without calling `fn`.
+ */
+export function runInTenant<T>(tenantId: string, fn: () => T, actingUserId?: string): T {
   if (typeof tenantId !== "string" || !UUID_PATTERN.test(tenantId)) {
     throw new TypeError("runInTenant requires a canonical UUID tenant id");
   }
+  if (actingUserId !== undefined && !UUID_PATTERN.test(actingUserId)) {
+    throw new TypeError("runInTenant requires a canonical UUID acting user id");
+  }
   const normalized = tenantId.toLowerCase();
+  const user = actingUserId?.toLowerCase();
   const current = tenantScopeStorage.getStore();
   if (current?.kind === "tenant") {
-    if (current.tenantId === normalized) return fn();
-    throw new TenantScopeConflictError(`Cannot enter tenant ${normalized} from inside tenant ${current.tenantId}`);
+    if (current.tenantId !== normalized) {
+      throw new TenantScopeConflictError(`Cannot enter tenant ${normalized} from inside tenant ${current.tenantId}`);
+    }
+    if (user !== undefined && currentActingUserId() !== user) {
+      throw new TenantScopeConflictError(`Cannot enter tenant ${normalized} for another acting user than its scope's`);
+    }
+    return fn();
   }
-  return tenantScopeStorage.run({ kind: "tenant", tenantId: normalized }, fn);
+  return tenantScopeStorage.run(
+    user === undefined
+      ? { kind: "tenant", tenantId: normalized }
+      : { kind: "tenant", tenantId: normalized, actingUserId: user },
+    fn,
+  );
 }
 
 /**

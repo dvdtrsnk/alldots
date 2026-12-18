@@ -14,9 +14,10 @@ type DocDbRow = {
   created_at: Date;
   last_edited_at: Date | null;
   last_edited_by: string | null;
+  last_edited_by_user: string | null;
 };
 
-const DOC_COLUMNS = "id, item_id, kind, created_at, last_edited_at, last_edited_by";
+const DOC_COLUMNS = "id, item_id, kind, created_at, last_edited_at, last_edited_by, last_edited_by_user";
 const CREATED_BY_VALUES: readonly CreatedBy[] = ["user", "ai_agent", "system"];
 
 function mapDocRow(row: DocDbRow): DocRow {
@@ -30,12 +31,21 @@ function mapDocRow(row: DocDbRow): DocRow {
       row.last_edited_by === null
         ? null
         : assertKnownValue(CREATED_BY_VALUES, row.last_edited_by, "doc last edited by"),
+    lastEditedByUserId: row.last_edited_by_user,
   };
 }
 
 export async function getDocByItemId(client: Queryable, itemId: string): Promise<DocRow | null> {
   const { rows } = await client.query<DocDbRow>(`SELECT ${DOC_COLUMNS} FROM docs WHERE item_id = $1`, [itemId]);
   return rows[0] ? mapDocRow(rows[0]) : null;
+}
+
+/** Clears `last_edited_by_user` of the current tenant's documents that name `userId`; returns how many. */
+export async function clearDocEditorUser(client: Queryable, userId: string): Promise<number> {
+  const result = await client.query("UPDATE docs SET last_edited_by_user = NULL WHERE last_edited_by_user = $1", [
+    userId,
+  ]);
+  return result.rowCount ?? 0;
 }
 
 export async function getDocById(client: Queryable, docId: string): Promise<DocRow | null> {

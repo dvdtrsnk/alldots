@@ -159,7 +159,7 @@ export function createAdapterRequestListener(
           ? await runAsSystem("crossTenantRoute", run)
           : spaceAccess !== undefined
             ? await runInSpace(identity.tenantId, spaceAccess.member, run)
-            : await runInTenant(identity.tenantId, run);
+            : await runInTenant(identity.tenantId, run, identity.user.id);
       sendJson(res, result.status, result.body);
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {

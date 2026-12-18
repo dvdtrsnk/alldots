@@ -17,6 +17,8 @@ export interface ItemEnvelope {
   updatedAt: string;
   deletedAt: string | null;
   version: string;
+  createdBy: string | null;
+  lastEditedBy: string | null;
   fromInbox?: boolean;
   /** Present only when the read asked for `include=links`. */
   links?: ItemValueLinks;
@@ -48,6 +50,8 @@ export function toItemEnvelope(
     updatedAt: item.updatedAt,
     deletedAt: item.deletedAt,
     version: item.version,
+    createdBy: item.createdBy,
+    lastEditedBy: item.lastEditedBy,
     ...(item.fromInbox === undefined ? {} : { fromInbox: item.fromInbox }),
     ...(item.links === undefined ? {} : { links: item.links }),
     ...(item.derived === undefined ? {} : { derived: item.derived }),

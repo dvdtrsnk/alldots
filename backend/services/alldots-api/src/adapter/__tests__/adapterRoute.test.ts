@@ -48,6 +48,8 @@ const SAMPLE_ITEM: ItemRow = {
   updatedAt: "2026-09-11T00:00:00.000Z",
   deletedAt: null,
   version: "1",
+  createdBy: null,
+  lastEditedBy: null,
 };
 
 async function tokenFor(email: string, role?: "admin" | "member", tenantId?: string): Promise<string> {

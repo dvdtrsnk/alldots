@@ -116,7 +116,7 @@ Order inside the caller's transaction:
    validation.
 3. `itemsStore.insertItemWithReplay` reserves the idempotency key, then calls
    `resolveCreateProperties`: pre-write transforms, `config.default` expansion, final value
-   validation. On a replay the callback never runs.
+   validation (including the `member` check). On a replay the callback never runs.
 4. On a real insert only: create hooks, `onItemEvent` heartbeat triggers, after-commit invalidation.
    A replay returns the stored item and runs nothing else.
 
@@ -207,6 +207,16 @@ empties the write registries.
   and the purge sweep.
   Creating a database runs no DDL; deleting one (`deleteDatabaseWithItems`) deletes its remaining items
   and then the row, in the caller's transaction.
+- Attribution is a user id. `items.created_by` and `items.last_edited_by`, and `docs.last_edited_by_user`, are nullable
+  and keyed `(tenant_id, <column>) REFERENCES tenant_memberships (tenant_id, user_id)`, so they name a member of the row's
+  tenant in any membership state. They are read from the acting user of the tenant scope
+  (`currentActingUserId`, see `tenancy-and-security.md`), not from the choke point's `actingUserId` option. An item
+  create sets both to the acting user; `updateItemProperties` sets `last_edited_by` to it; a document write that sets
+  `docs.last_edited_by` (the kind of writer) sets `last_edited_by_user` too. A write with no acting user (queue jobs,
+  heartbeats, agent runs, system work) records none: it creates items with both `NULL` and leaves the last editor as it
+  was. Relation edges, schema rows, views and document history rows carry no attribution. They reach clients as
+  `createdBy` and `lastEditedBy` on the item envelope and `lastEditedByUserId` on a page summary. The purge of a user's
+  account clears the columns that name them (`detachUsersFromSpaces`) and never moves them to another member.
 - Every foreign key to an item is `(tenant_id, <column>) REFERENCES items (tenant_id, id)`: FK checks
   ignore RLS, so another tenant's item id fails exactly like a random one, and the deploy-time verifier
   refuses any other shape (`itemForeignKey`). An FK violation (23503) reaches an HTTP caller as 409
@@ -273,6 +283,14 @@ empties the write registries.
   check (`assertSelectValuesKnown`) to commit, so a removal and such a write serialize on the
   property row and no user or agent write stores the removed key after the removal commits.
   System writers skip the option check and take no such lock.
+- A `member` property holds `null` or a JSON array of distinct lowercase user ids, stored like a `multi_select`. A user,
+  agent or system item create or update that names it reads the ids' membership rows of the tenant `FOR SHARE` in its
+  own transaction (`assertMemberValuesActive`) and refuses with 400 `validation_failed` unless each is `active`, so a
+  member who leaves or is removed after the check waits for the write and a later write is refused. A value already
+  stored stays when its member leaves or is removed; only the purge of the user's account removes the id
+  (`detachUsersFromSpaces`). The type has no conversion to or from another type, cannot be sorted by and has no facet; a
+  filter on it takes `in` (any of the given ids), `is_empty` and `is_not_empty` and refuses every other condition with 400.
+  A space's Tasks have the user-owned `assignees` of this type; a personal tenant's do not.
 - Property read order is `initial_position ASC NULLS LAST, key`. `createDatabaseWithProperties`
   stores positions (title 0, then input order); every later property has a null position.
 

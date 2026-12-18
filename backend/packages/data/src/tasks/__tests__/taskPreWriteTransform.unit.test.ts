@@ -11,6 +11,8 @@ const stored: ItemRow = {
   updatedAt: "2026-10-13T00:00:00.000Z",
   deletedAt: null,
   version: "1",
+  createdBy: null,
+  lastEditedBy: null,
 };
 
 describe("Tasks schedule preparation", () => {

@@ -24,6 +24,7 @@ export const PROPERTY_TYPES = [
   "url",
   "image",
   "json",
+  "member",
 ] as const;
 export type PropertyType = (typeof PROPERTY_TYPES)[number];
 
@@ -149,6 +150,10 @@ export interface Item {
   deletedAt: string | null;
   /** The optimistic-concurrency token a patch passes back as `ifVersion`; a decimal integer string. */
   version: string;
+  /** The user id of the member who created the item; `null` for a create with no acting member. */
+  createdBy: string | null;
+  /** The user id of the member whose write last changed the properties; `null` when none did or it had no acting member. */
+  lastEditedBy: string | null;
   /** Present on item reads and queries: true exactly when the item was created from an Inbox proposal. */
   fromInbox?: boolean;
   relations?: Record<string, ItemRelationTarget[]>;

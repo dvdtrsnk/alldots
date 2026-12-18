@@ -483,13 +483,21 @@ function compileCondition(
   }
   if (isRelationCondition(node)) return compileRelationCondition(node, property, params, hideSatellites);
 
+  if (property.type === "member" && node.type !== "in" && node.type !== "is_empty" && node.type !== "is_not_empty") {
+    throw new ValidationError(
+      `Condition '${node.type}' is not supported on the member property '${node.property}'; use in, is_empty or is_not_empty`,
+      { field: node.property },
+    );
+  }
+
   params.push(node.property);
   const keyParam = params.length;
   // A rollup's value is written by the recompute worker into `items.computed`, never `properties`.
   const column = property.type === "rollup" ? "computed" : "properties";
   const textField = `${column} ->> $${keyParam}`;
   const jsonField = `${column} -> $${keyParam}`;
-  const isMultiSelect = property.type === "multi_select";
+  // A multi_select and a member property store a jsonb array of strings.
+  const isMultiSelect = property.type === "multi_select" || property.type === "member";
 
   switch (node.type) {
     case "equals":
@@ -564,7 +572,7 @@ function compileCondition(
     }
     case "in": {
       params.push(node.value);
-      // multi_select stores a jsonb array, so `in` means overlap; other types use plain membership.
+      // An array-valued property stores a jsonb array, so `in` means overlap; other types use plain membership.
       return isMultiSelect
         ? `${jsonField} ?| $${params.length}::text[]`
         : `${textField} = ANY($${params.length}::text[])`;

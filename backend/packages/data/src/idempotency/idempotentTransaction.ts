@@ -75,6 +75,8 @@ export const storedItemSchema = z.object({
   updatedAt: z.string(),
   deletedAt: z.string().nullable(),
   version: z.string(),
+  createdBy: z.string().nullable(),
+  lastEditedBy: z.string().nullable(),
   fromInbox: z.boolean().optional(),
 });
 

@@ -18,6 +18,7 @@ import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 import * as databasesStore from "./databasesStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as itemsStore from "./itemsStore.js";
+import { lockActiveMemberUserIds } from "../tenancy/membershipsStore.js";
 import * as relationsStore from "./relationsStore.js";
 import { findDependenciesBySources } from "../rollup/dependencies.js";
 import { enqueueRollupRecompute } from "../rollup/recompute.js";
@@ -89,6 +90,37 @@ function assertMarkdownValues(properties: PropertyRow[], values: Record<string, 
     } catch (error) {
       if (error instanceof BlockInputError) throw new ValidationError("Invalid Markdown value", { field: key });
       throw error;
+    }
+  }
+}
+
+const memberValueSchema = z.array(z.uuid().refine((id) => id === id.toLowerCase(), "must be lowercase")).nullable();
+
+/**
+ * A `member` value is `null` or a list of distinct user ids, each an active member of the tenant. The membership rows
+ * are read `FOR SHARE` in the write's own transaction, so a member who leaves or is removed after the check waits for
+ * the write and a later write is refused. Only keys in the write are checked.
+ */
+async function assertMemberValuesActive(
+  client: PoolClient,
+  properties: PropertyRow[],
+  values: Record<string, unknown>,
+): Promise<void> {
+  const byKey = new Map(properties.map((property) => [property.key, property]));
+  const named = new Map<string, string[]>();
+  for (const [key, value] of Object.entries(values)) {
+    if (byKey.get(key)?.type !== "member") continue;
+    const parsed = memberValueSchema.safeParse(value);
+    if (!parsed.success || (parsed.data !== null && new Set(parsed.data).size !== parsed.data.length)) {
+      throw new ValidationError(`Property '${key}' must be a list of distinct user ids or null`, { field: key });
+    }
+    if (parsed.data !== null) named.set(key, parsed.data);
+  }
+  if (named.size === 0) return;
+  const active = await lockActiveMemberUserIds(client, [...new Set([...named.values()].flat())]);
+  for (const [key, userIds] of named) {
+    if (userIds.some((userId) => !active.has(userId))) {
+      throw new ValidationError(`Property '${key}' names a user who is not an active member`, { field: key });
     }
   }
 }
@@ -481,6 +513,7 @@ export async function createItemReportingReplay(
       }
       assertColorValues(properties, itemProperties);
       assertMarkdownValues(properties, itemProperties);
+      await assertMemberValuesActive(client, properties, itemProperties);
       assertTitlePresent(properties, itemProperties, database.ownerModuleId, writer, "create");
       // A defaulted value is not a caller value: its option key was checked when the default was written,
       // and a multi_select default is stored as a bare key.
@@ -660,6 +693,7 @@ export async function updateItemWithClient(
     assertTitlePresent(properties, propertiesPatch, database.ownerModuleId, writer, "patch");
   }
   assertSelectValuesKnown(properties, propertiesPatch, stored?.properties ?? null, writer);
+  await assertMemberValuesActive(client, properties, propertiesPatch);
   if (hasCommand && command && moduleId && stored) {
     command.validate(input.propertiesPatch[command.key]);
     const generated = await command.consume(
@@ -852,6 +886,8 @@ export function createItemWriteOps(deps: Pick<ChokePointDeps, "pool" | "queueAff
                   updatedAt: z.string(),
                   deletedAt: z.string().nullable(),
                   version: z.string(),
+                  createdBy: z.string().nullable(),
+                  lastEditedBy: z.string().nullable(),
                 })
                 .passthrough(),
             })

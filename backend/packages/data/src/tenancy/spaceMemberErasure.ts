@@ -1,10 +1,24 @@
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { getTenantOwnerUserId } from "../auth/usersStore.js";
+import { eraseUserFromItems } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
+import { clearDocEditorUser } from "../docs/docsStore.js";
 import { logger } from "./logger.js";
 import { listSpacesOfUsers } from "./membershipsStore.js";
 import { reassignSpaceInvitations } from "./spaceInvitations.js";
+
+async function eraseUserContentMarks(
+  client: PoolClient,
+  userId: string,
+): Promise<{ itemAttribution: number; itemMemberValues: number; docEditors: number }> {
+  const items = await eraseUserFromItems(client, userId);
+  return {
+    itemAttribution: items.attribution,
+    itemMemberValues: items.memberValues,
+    docEditors: await clearDocEditorUser(client, userId),
+  };
+}
 
 async function affected(client: PoolClient, sql: string, params: readonly unknown[]): Promise<number> {
   const result = await client.query(sql, [...params]);
@@ -16,6 +30,8 @@ async function affected(client: PoolClient, sql: string, params: readonly unknow
  * membership rows, and keeps the content the user wrote:
  * - rows that exist for the user alone (notifications with their push deliveries, notification and app preferences)
  *   are deleted;
+ * - the user's attribution of items and pages (`created_by`, `last_edited_by`, `last_edited_by_user`) is cleared and
+ *   their id is removed from every `member` value, so the content stays;
  * - rows that name the user as the actor or owner of content (agent runs, agent guidance, space invitations) name the
  *   space's active owner instead, and a decision or resolution by the user (approvals, drift findings) names nobody.
  * `mail_oauth_states` cascades with the membership.
@@ -63,6 +79,7 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
               "UPDATE agent_guidance_drift_findings SET resolved_by = NULL WHERE resolved_by = $1",
               [userId],
             ),
+            ...(await eraseUserContentMarks(client, userId)),
             invitations: await reassignSpaceInvitations(client, spaceId, userId, ownerUserId),
           };
           logger.info({ spaceId, step: "spaceMember", counts }, "tenant_purge_step");

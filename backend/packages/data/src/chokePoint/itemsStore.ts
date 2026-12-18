@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { currentActingUserId } from "@alldots/shared";
 import {
   appModuleClosedSql,
   appModuleSatelliteHiddenSql,
@@ -21,6 +22,8 @@ type ItemDbRow = {
   deleted_at: Date | null;
   /** `bigint`, which pg returns as a decimal string. */
   version: string;
+  created_by: string | null;
+  last_edited_by: string | null;
 };
 
 /**
@@ -46,6 +49,8 @@ function mapItemRow(row: ItemDbRow): ItemRow {
     updatedAt: row.updated_at.toISOString(),
     deletedAt: row.deleted_at ? row.deleted_at.toISOString() : null,
     version: row.version,
+    createdBy: row.created_by,
+    lastEditedBy: row.last_edited_by,
   };
 }
 
@@ -60,7 +65,7 @@ export async function visibleDatabaseIds(client: Queryable): Promise<string[]> {
 
 export async function getItemById(client: Queryable, databaseId: string, itemId: string): Promise<ItemRow | null> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = $2`,
     [databaseId, itemId],
   );
@@ -69,7 +74,7 @@ export async function getItemById(client: Queryable, databaseId: string, itemId:
 
 export async function lockItemById(client: Queryable, databaseId: string, itemId: string): Promise<ItemRow | null> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = $2 FOR NO KEY UPDATE`,
     [databaseId, itemId],
   );
@@ -97,7 +102,7 @@ export async function lockTrashedItemBefore(
   cutoff: Date,
 ): Promise<ItemRow | null> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = $2 AND deleted_at IS NOT NULL AND deleted_at < $3 FOR UPDATE`,
     [databaseId, itemId, cutoff],
   );
@@ -111,7 +116,7 @@ export async function lockItemByIdNowait(
   itemId: string,
 ): Promise<ItemRow | null> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = $2 FOR NO KEY UPDATE NOWAIT`,
     [databaseId, itemId],
   );
@@ -127,6 +132,8 @@ export async function lockItemByIdNowait(
         updated_at: z.date(),
         deleted_at: z.date().nullable(),
         version: z.string(),
+        created_by: z.string().nullable(),
+        last_edited_by: z.string().nullable(),
       })
       .parse(rows[0]),
   );
@@ -212,11 +219,47 @@ export async function insertItemWithReplay(
   // Defaults may read tenant settings; defer them until the reservation has ruled out a replay.
   const properties = resolveCreateProperties ? await resolveCreateProperties() : input.properties;
   const { rows } = await client.query<ItemDbRow>(
-    `INSERT INTO items (id, database_id, properties) VALUES ($1, $2, $3::jsonb)
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
-    [itemId, input.databaseId, JSON.stringify(properties)],
+    `INSERT INTO items (id, database_id, properties, created_by, last_edited_by) VALUES ($1, $2, $3::jsonb, $4, $4)
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
+    [itemId, input.databaseId, JSON.stringify(properties), currentActingUserId()],
   );
   return { item: mapItemRow(requireSingleRow(rows, "items row")), created: true };
+}
+
+/**
+ * Erasure of a user from the current tenant's items: clears `created_by` and `last_edited_by` that name them and
+ * removes their id from every `member` value, leaving the rest of each row and its `version` as they were. Returns how
+ * many rows each statement changed.
+ */
+export async function eraseUserFromItems(
+  client: Queryable,
+  userId: string,
+): Promise<{ attribution: number; memberValues: number }> {
+  const attribution = await client.query(
+    `UPDATE items
+        SET created_by = CASE WHEN created_by = $1 THEN NULL ELSE created_by END,
+            last_edited_by = CASE WHEN last_edited_by = $1 THEN NULL ELSE last_edited_by END
+      WHERE created_by = $1 OR last_edited_by = $1`,
+    [userId],
+  );
+  const attributionCleared = attribution.rowCount ?? 0;
+  const memberValues = await client.query(
+    `UPDATE items i
+        SET properties = i.properties || (
+          SELECT jsonb_object_agg(p.key, (
+            SELECT COALESCE(jsonb_agg(element), '[]'::jsonb)
+              FROM jsonb_array_elements(i.properties -> p.key) AS element
+             WHERE element <> to_jsonb($1::text)))
+            FROM properties p
+           WHERE p.database_id = i.database_id AND p.type = 'member'
+             AND jsonb_typeof(i.properties -> p.key) = 'array' AND i.properties -> p.key ? $1)
+      WHERE EXISTS (
+        SELECT 1 FROM properties p
+         WHERE p.database_id = i.database_id AND p.type = 'member'
+           AND jsonb_typeof(i.properties -> p.key) = 'array' AND i.properties -> p.key ? $1)`,
+    [userId],
+  );
+  return { attribution: attributionCleared, memberValues: memberValues.rowCount ?? 0 };
 }
 
 /** For callers (seeds, tests) that need not distinguish a replay from a fresh insert. */
@@ -285,10 +328,11 @@ export async function updateItemProperties(client: Queryable, input: UpdateItemI
   }
 
   const { rows } = await client.query<ItemDbRow>(
-    `UPDATE items SET properties = properties || $3::jsonb, updated_at = now(), version = version + 1
+    `UPDATE items SET properties = properties || $3::jsonb, updated_at = now(), version = version + 1,
+       last_edited_by = COALESCE($4::uuid, last_edited_by)
      WHERE database_id = $1 AND id = $2
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
-    [input.databaseId, input.itemId, JSON.stringify(input.propertiesPatch)],
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
+    [input.databaseId, input.itemId, JSON.stringify(input.propertiesPatch), currentActingUserId()],
   );
   const counts = propertyWriteCounts.get(client);
   const countKey = `${input.databaseId}/${input.itemId}`;
@@ -317,7 +361,7 @@ export async function softDeleteItem(
   const { rows } = await client.query<ItemDbRow>(
     `UPDATE items SET deleted_at = COALESCE($3::timestamptz, now())
       WHERE database_id = $1 AND id = $2 AND deleted_at IS NULL
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [databaseId, itemId, deletedAtExact ?? null],
   );
   return rows[0] ? mapItemRow(rows[0]) : null;
@@ -343,7 +387,7 @@ export async function lockItemTrashEpoch(
 export async function restoreItem(client: Queryable, databaseId: string, itemId: string): Promise<ItemRow | null> {
   const { rows } = await client.query<ItemDbRow>(
     `UPDATE items SET deleted_at = NULL WHERE database_id = $1 AND id = $2 AND deleted_at IS NOT NULL
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [databaseId, itemId],
   );
   return rows[0] ? mapItemRow(rows[0]) : null;
@@ -361,7 +405,7 @@ export async function lockItemsHoldingOption(
   optionKey: string,
 ): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items
       WHERE database_id = $1 AND (properties @> $2::jsonb OR properties @> $3::jsonb)
       ORDER BY id FOR NO KEY UPDATE`,
     [databaseId, JSON.stringify({ [propertyKey]: optionKey }), JSON.stringify({ [propertyKey]: [optionKey] })],
@@ -395,7 +439,7 @@ export async function setTrashedItemProperty(
 /** Every row regardless of `deleted_at`: the cascade traversal must see live and trashed rows alike. */
 export async function getAllItemsInDatabase(client: Queryable, databaseId: string): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items WHERE database_id = $1`,
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items WHERE database_id = $1`,
     [databaseId],
   );
   return rows.map(mapItemRow);
@@ -407,7 +451,7 @@ export async function getAllItemsInDatabase(client: Queryable, databaseId: strin
  */
 export async function lockAllItemsInDatabaseForShare(client: Queryable, databaseId: string): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items WHERE database_id = $1
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items WHERE database_id = $1
      ORDER BY id FOR SHARE`,
     [databaseId],
   );
@@ -426,7 +470,7 @@ export async function listItemsByTextProperty(
   lock: boolean,
 ): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items
      WHERE database_id = $1 AND properties->>$2 = $3 ORDER BY id${lock ? " FOR NO KEY UPDATE" : ""}`,
     [databaseId, propertyKey, value],
   );
@@ -452,7 +496,7 @@ export async function findFileItemByBlobId(
     ? ` AND NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`
     : "";
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items
      WHERE database_id = $1 AND deleted_at IS NULL AND properties -> 'file' ->> 'blobId' = $2${notSatellite}
      ORDER BY id ASC LIMIT 1`,
     params,
@@ -483,7 +527,7 @@ export async function findItemsDeletedBefore(
   const satellite = satelliteOfClosedDatabaseSql({ itemId: "i.id", databaseId: "i.database_id" });
   const underSatellite = itemUnderAppModuleSatelliteSql("i");
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items i
      WHERE deleted_at IS NOT NULL AND deleted_at < $1
        AND database_id = ANY($5::uuid[])
@@ -531,7 +575,7 @@ export async function hardDeleteItemsOfDatabase(
 ): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
     `DELETE FROM items WHERE database_id = $1 AND id = ANY($2::uuid[])
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [databaseId, itemIds],
   );
   return rows.map(mapItemRow);
@@ -586,7 +630,7 @@ export async function listItems(
 
   const exactColumns = options.keyset ? `, ${EXACT_TIMESTAMP_COLUMNS}` : "";
   const { rows } = await client.query<ItemDbRow & Record<string, unknown>>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version${exactColumns}
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by${exactColumns}
      FROM items WHERE ${conditions.join(" AND ")} ORDER BY ${orderBySql} LIMIT $${params.length}`,
     params,
   );
@@ -778,7 +822,7 @@ export async function getItemsByIdsAmong(
     ? ` AND NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`
     : "";
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[]) AND deleted_at IS NULL${notSatellite}`,
     [itemIds, databaseIds],
   );
@@ -792,7 +836,7 @@ export async function getItemsByIdsAmong(
 export async function getItemsByIdsIncludingDeleted(client: Queryable, itemIds: string[]): Promise<ItemRow[]> {
   if (itemIds.length === 0) return [];
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[])`,
     [itemIds, await visibleDatabaseIds(client)],
   );
@@ -810,7 +854,7 @@ export async function getItemsByIdsInDatabaseIncludingDeleted(
 ): Promise<ItemRow[]> {
   if (itemIds.length === 0) return [];
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = ANY($2::uuid[])`,
     [databaseId, itemIds],
   );
