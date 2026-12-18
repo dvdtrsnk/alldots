@@ -37,8 +37,8 @@ struct JournalScreen: View {
     @State private var screenHeight: CGFloat = 0
     /// The height of the page's scroll view between the axis and the tab bar, which the pager fills at least.
     @State private var pageViewport: CGFloat = 0
-    /// Where the axis stands, shared by its three rows.
-    @State private var axisMotion = JournalAxisMotion()
+    /// Whether the axis is moving, by hand or to a period.
+    @State private var axisMoving = false
     /// The state the page's cards keep while the axis moves, and whether a turn of the page is under way.
     @State private var hold = JournalPageHold()
     /// The turn of the page a period of the selected kind picked on the axis asks for.
@@ -101,7 +101,7 @@ struct JournalScreen: View {
             // A turn ends once its period is shown, unless the axis still moves to it (then it ends when the axis
             // rests): a period picked that the axis already shows moves nothing.
             .onChange(of: viewModel.state.shown) { _, _ in
-                hold.periodShown(axisMoving: axisMotion.driver != nil)
+                hold.periodShown(axisMoving: axisMoving)
             }
             .onChange(of: viewModel.state.selection) { _, selection in
                 if selection == todayBrings { todayBrings = nil } else { selectionTicks += 1 }
@@ -222,6 +222,7 @@ private extension JournalScreen {
 
     /// The axis started or stopped moving: the page's cards wait for it to rest, unless the page turns.
     func axisMoved(_ moving: Bool) {
+        axisMoving = moving
         hold.axisMoved(moving, showing: viewModel.state)
     }
 
@@ -243,8 +244,7 @@ private extension JournalScreen {
             selectionKind: viewModel.state.selection.kind,
             onSelect: pick,
             onMove: viewModel.showAxis(around:),
-            onMoving: axisMoved,
-            motion: $axisMotion
+            onMoving: axisMoved
         )
     }
 
