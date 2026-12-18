@@ -37,7 +37,7 @@ struct JournalAxisCellLabel: View {
     private var pill: some View {
         let isSelected = cell.current
         return Capsule()
-            .fill(Theme.Colors.selection)
+            .fill(cell.today ? Theme.Colors.today : Theme.Colors.selection)
             .scaleEffect(isSelected ? 1 : Self.shrunk)
             .animation(.easeInOut(duration: Self.duration), value: isSelected)
             .opacity(isSelected ? 1 : 0)

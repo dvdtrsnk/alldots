@@ -207,3 +207,39 @@ final class JournalAxisDayCountTests: XCTestCase {
         XCTAssertNil(JournalAxisTrack.epochDay("not a day"))
     }
 }
+
+// MARK: - A finger that catches a turn under way
+final class JournalPagerCatchRulesTests: XCTestCase {
+
+    private let width: CGFloat = 400
+
+    func testAFingerThatCaughtATurnAsksForThePeriodThePagesAreCarriedTo() {
+        // `offset` is how far the pages stand from the resting place of the period the turn was bringing, `speed`
+        // the finger's, in points a second.
+        let cases: [(offset: CGFloat, speed: CGFloat, steps: Int?)] = [
+            // Still: the period the pages are nearest to.
+            (0, 0, nil),
+            (150, 0, nil),
+            (250, 0, -1),
+            (-250, 0, 1),
+            // A flick on from where the pages stand goes on to the next period, as a fast swipe after a swipe does.
+            (160, -3_500, 1),
+            (160, -500, nil),
+            (-160, 3_500, -1),
+            // Never further than one period.
+            (-300, -5_000, 1),
+            (300, 5_000, -1)
+        ]
+        for item in cases {
+            XCTAssertEqual(
+                JournalPagerRules.turn(caught: item.offset, width: width, speed: item.speed),
+                item.steps,
+                "offset \(item.offset), speed \(item.speed)"
+            )
+        }
+    }
+
+    func testNothingTurnsWithoutAWidth() {
+        XCTAssertNil(JournalPagerRules.turn(caught: -300, width: 0, speed: -3_000))
+    }
+}

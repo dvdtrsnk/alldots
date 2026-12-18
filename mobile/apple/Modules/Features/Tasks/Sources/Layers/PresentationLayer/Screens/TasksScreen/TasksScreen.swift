@@ -26,12 +26,14 @@ struct TasksScreen: View {
     /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
     @State private var pendingTab: TasksTab?
     @State var creations = TaskCreations()
-    /// Counts the moves of the card, so the list also scrolls to a new card that replaces the one just left.
-    @State var cardMoves = 0
+    /// Where the open card is in the list and how tall the list is, to scroll the card above the keyboard.
+    @State var cardFrame = CGRect.zero
+    @State var listHeight: CGFloat = 0
     @StateObject var reorder = ReorderSession<TaskSectionKind, String>()
     @FocusState var focus: EditorField?
 
     static let cardId = "tasks.card"
+    static let listSpace = "tasks.list"
 
     /// The fields of a card that can hold the keyboard.
     enum EditorField: Hashable {
@@ -106,6 +108,9 @@ extension TasksScreen {
                 }
                 .listStyle(.plain)
                 .environment(\.defaultMinListRowHeight, 1)
+                .contentMargins(.bottom, keyboardLift, for: .scrollContent)
+                .coordinateSpace(.named(Self.listSpace))
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             )
             .scrollDismissesKeyboard(.interactively)
             .animation(.default, value: viewModel.state.groups)
@@ -141,7 +146,8 @@ extension TasksScreen {
             .onChange(of: viewModel.state.habitsOnly) { _, _ in creations.settle() }
             .toolbar { toolbar }
             .animation(.default, value: viewModel.state.deleted)
-            .onChange(of: cardMoves) { _, _ in scrollToCard(proxy) }
+            .onChange(of: cardFrame.maxY) { _, _ in revealCard(proxy) }
+            .onChange(of: keyboardLift) { _, _ in revealCard(proxy) }
         }
     }
 
@@ -163,7 +169,7 @@ extension TasksScreen {
     @ViewBuilder
     func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
         if let card = card(for: row) {
-            card.id(Self.cardId)
+            tracked(card)
         } else {
             TaskRowView(
                 row: row,
@@ -184,6 +190,13 @@ extension TasksScreen {
     func card(for row: TaskRow) -> TaskEditorCard? {
         guard case .existing(let edited)? = session?.target, edited.id == row.id else { return nil }
         return editorCard
+    }
+
+    /// The card, with its place in the list kept so that it can be scrolled above the keyboard.
+    func tracked(_ card: TaskEditorCard) -> some View {
+        card
+            .id(Self.cardId)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { cardFrame = $0 }
     }
 
     var editorCard: TaskEditorCard {
@@ -225,16 +238,17 @@ extension TasksScreen {
     /// The end of the list: the card of a new task, or the row with the dashed circle, and the empty area under it.
     @ViewBuilder var addRows: some View {
         if case .new? = session?.target {
-            editorCard.id(Self.cardId)
+            tracked(editorCard).transition(.identity)
         } else {
             Button(action: beginNew) {
                 Circle()
                     .strokeBorder(Theme.Colors.secondaryText, style: StrokeStyle(lineWidth: 1.5, dash: [2, 3]))
-                    .frame(width: 26, height: 26)
-                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .frame(width: TaskEditorCard.ringSize, height: TaskEditorCard.ringSize)
+                    .frame(maxWidth: .infinity, minHeight: TaskEditorCard.addRowHeight, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .transition(.identity)
             .accessibilityLabel(Text("tasks.add", bundle: .module))
             .accessibilityIdentifier(TasksIdentifiers.addRow)
         }
