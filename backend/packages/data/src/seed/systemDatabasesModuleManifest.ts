@@ -425,6 +425,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/:id/recurrence",
       handlerExport: "createTaskRecurrenceSetRouteHandler",
+      space: "write",
       // The series row and the task's series properties change together under the task and series locks.
       justification: "transactional-semantics",
     },
@@ -433,6 +434,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/tasks/:id/recurrence",
       handlerExport: "createTaskRecurrenceClearRouteHandler",
+      space: "write",
       // Deactivating the series and clearing the task's series properties commit together.
       justification: "transactional-semantics",
     },
@@ -441,6 +443,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/tasks/:id/recurrence/skip",
       handlerExport: "createTaskRecurrenceSkipRouteHandler",
+      space: "write",
       // The next date is computed from the series row read under the task and series locks the move commits with.
       justification: "transactional-semantics",
     },
@@ -449,6 +452,7 @@ export const manifest: ModuleManifest = {
       method: "PATCH",
       path: "/api/tasks/series/:seriesId",
       handlerExport: "createTaskSeriesPatchRouteHandler",
+      space: "write",
       // The series template and its open occurrences change together under the occurrence and series locks.
       justification: "transactional-semantics",
     },
@@ -490,6 +494,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/tasks/series/:seriesId/occurrences/:date",
       handlerExport: "createTaskOccurrenceMaterializeRouteHandler",
+      space: "write",
       // Finding or creating the occurrence's item and writing it commit together under the item and series locks.
       justification: "transactional-semantics",
     },
@@ -498,6 +503,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/:id/host-events/:eventId",
       handlerExport: "createTaskHostEventPutRouteHandler",
+      space: "write",
       // Writes a system-owned edge with server-filled metadata (`addedAt`), which the generic relation endpoint
       // refuses and cannot fill.
       justification: "transactional-semantics",
@@ -507,6 +513,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/:id/completed-in-event/:eventId",
       handlerExport: "createTaskCompleteInEventRouteHandler",
+      space: "write",
       // Writes the system-owned `completedInEvent` edge, which the generic relation endpoint refuses, and the task's
       // status in one transaction.
       justification: "transactional-semantics",
@@ -516,6 +523,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/tasks/:id/host-events/:eventId",
       handlerExport: "createTaskHostEventRemoveRouteHandler",
+      space: "write",
       // Removes a system-owned edge, which the generic relation endpoint refuses.
       justification: "transactional-semantics",
     },
@@ -524,6 +532,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/tasks/:id/host-events",
       handlerExport: "createTaskHostEventsClearRouteHandler",
+      space: "write",
       // Removes every host event edge and writes the task's new date and time in one transaction.
       justification: "transactional-semantics",
     },
@@ -532,6 +541,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/:id/day-time/:day",
       handlerExport: "createTaskDayTimeRouteHandler",
+      space: "write",
       // Writes the system-owned trail (`sinceTime`) and the task's own time in one transaction.
       justification: "transactional-semantics",
     },
@@ -654,6 +664,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/calendar/items/:id/duplicate",
       handlerExport: "createDuplicateCalendarItemRouteHandler",
+      space: "write",
       // The copy and its edges commit together under the source's row lock, with the request's idempotency key.
       justification: "transactional-semantics",
     },
@@ -662,6 +673,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/series/:seriesId/occurrences/:date",
       handlerExport: "createMaterializeEventOccurrenceRouteHandler",
+      space: "write",
       // The existence check, the copy of the series Event and its edges commit together under the occurrence's
       // advisory lock.
       justification: "transactional-semantics",
@@ -671,6 +683,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/series/:seriesId/end",
       handlerExport: "createEndEventSeriesRouteHandler",
+      space: "write",
       // The series' end and the trash of its later occurrence items commit together under the series' row lock.
       justification: "transactional-semantics",
     },
@@ -679,6 +692,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/series/:seriesId/split",
       handlerExport: "createSplitEventSeriesRouteHandler",
+      space: "write",
       // The new series with its edges, its re-pointed occurrence items and the old series' end commit together
       // under the old series' row lock; the occurrence identity is system-owned.
       justification: "transactional-semantics",

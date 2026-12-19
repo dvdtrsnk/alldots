@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import type { Queryable } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
+import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { endTaskHabit, recordHabitScheduleChange, tenantToday } from "./taskHabitStore.js";
 import {
   parseTaskRecurrenceRule,
@@ -11,14 +12,17 @@ import {
   type TaskRecurrenceRule,
 } from "./taskRecurrenceRule.js";
 
-/** The properties a series' occurrences are created from. */
+/**
+ * The properties a series' occurrences are created from. `notifications` and `alarm` are personal properties: a
+ * space's series template holds neither.
+ */
 const templateSchema = z
   .object({
     name: z.string().nullable(),
     timeFrom: z.string().nullable(),
     timeTo: z.string().nullable(),
-    notifications: z.boolean(),
-    alarm: z.boolean(),
+    notifications: z.boolean().optional(),
+    alarm: z.boolean().optional(),
     flagged: z.boolean(),
     description: z.string().nullable(),
   })
@@ -208,7 +212,17 @@ export async function getTaskRecurrenceBySeriesId(
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
-export async function moveTaskRecurrenceToItem(client: PoolClient, seriesId: string, itemId: string): Promise<void> {
+/**
+ * Points the series at its next task. In a space each member's personal values of the previous task that the member
+ * has not set on the next one are copied to it, so the series keeps them from one occurrence to the next.
+ */
+export async function moveTaskRecurrenceToItem(
+  client: PoolClient,
+  seriesId: string,
+  itemId: string,
+  previousItemId: string,
+): Promise<void> {
+  await copyItemMemberValues(client, { fromItemId: previousItemId, toItemId: itemId });
   const result = await client.query(`UPDATE task_recurrence SET item_id = $2 WHERE series_id = $1::uuid`, [
     seriesId,
     itemId,

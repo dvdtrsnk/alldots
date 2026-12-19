@@ -104,6 +104,19 @@ export async function deleteItemMemberValuesByKeys(
   return result.rowCount ?? 0;
 }
 
+/** Every member's rows of one item copied to another; a row the member already has on the target is kept. */
+export async function copyItemMemberValues(
+  client: PoolClient,
+  input: { fromItemId: string; toItemId: string },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO member_property_values (user_id, item_id, property_id, value)
+     SELECT user_id, $2, property_id, value FROM member_property_values WHERE item_id = $1
+     ON CONFLICT (tenant_id, user_id, item_id, property_id) DO NOTHING`,
+    [input.fromItemId, input.toItemId],
+  );
+}
+
 /** Every row of the user in the tenant in scope; returns how many were deleted. */
 export async function deleteUserMemberValues(client: PoolClient, userId: string): Promise<number> {
   const result = await client.query("DELETE FROM member_property_values WHERE user_id = $1", [userId]);
