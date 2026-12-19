@@ -6,6 +6,8 @@ import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarEdit
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonNull
@@ -13,7 +15,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-/** The calendars query, with the internet account of each synced calendar, its name and its addresses. */
+/**
+ * The calendars query of the personal tenant, with the internet account of each synced calendar, its name and its
+ * addresses. The Calendars database of a space has no accounts, so a space is asked without them.
+ */
 private const val CALENDARS_WITH_ACCOUNT =
     """{"include":{"relations":{"$ACCOUNT_RELATION":["$ACCOUNT_ADDRESSES"]}}}"""
 
@@ -21,7 +26,8 @@ private const val CALENDARS_WITH_ACCOUNT =
  * The calendars of the tenant through the item routes of the Calendars database: a calendar is hidden, renamed,
  * recoloured or muted by patching its own properties against the version the list carried, so the same choice shows
  * on every device. A calendar of an internet account changes only here; the provider keeps its own name and colour.
- * Each successful write raises [changes].
+ * Each successful write raises [changes]. On the api of a space, a calendar's `notify` and `hidden` are the member's
+ * own values: they are written with `PUT /api/items/:id/personal` and change no other member's.
  */
 class HttpCalendarCatalogRepository(
     private val api: AuthenticatedApi,
@@ -29,11 +35,15 @@ class HttpCalendarCatalogRepository(
 ) : CalendarCatalogRepository {
     private val databases = CalendarDatabases(api)
 
-    override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> =
-        when (val items = databases.items(CalendarDatabaseKeys.CALENDARS, CALENDARS_WITH_ACCOUNT)) {
+    override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> {
+        val query = if (api.tenant == Tenant.Personal) CALENDARS_WITH_ACCOUNT else "{}"
+        return when (val items = databases.items(CalendarDatabaseKeys.CALENDARS, query)) {
             is RepositoryResult.Failure -> items
-            is RepositoryResult.Content -> RepositoryResult.Content(items.value.mapNotNull { it.toCalendar() })
+            is RepositoryResult.Content -> RepositoryResult.Content(
+                items.value.mapNotNull { it.toCalendar()?.copy(tenant = api.tenant) },
+            )
         }
+    }
 
     override suspend fun edit(calendar: CalendarInfo, change: CalendarEdit): RepositoryResult<Unit> {
         val properties = buildJsonObject {
@@ -45,6 +55,10 @@ class HttpCalendarCatalogRepository(
             }
             change.notify?.let { put("notify", JsonPrimitive(it)) }
             change.hidden?.let { put("hidden", JsonPrimitive(it)) }
+        }
+        if (api.spaceId != null) {
+            return ItemWrites(api).patch(calendar.id, properties, calendar.version, CalendarDatabaseKeys.CALENDARS)
+                .map { }.alsoChanged()
         }
         val body = ApiJson.encodeToString(CalendarPatchRequest(properties, calendar.version))
         return api.send(HttpMethod.Patch, "/api/items/${calendar.id}", body = body).ignoreBody().alsoChanged()

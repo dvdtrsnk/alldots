@@ -13,6 +13,9 @@ enum class TaskStatus { NOT_DONE, DONE, WONT_DO, MISSED }
  */
 enum class TaskReminder { OFF, NOTIFICATION, ALARM }
 
+/** A member's own answer to an event of a shared space: it is their value of the event's `response`, nobody else's. */
+enum class EventResponse { ACCEPTED, TENTATIVE, DECLINED }
+
 /** How a task repeats: one of the server's presets, or [CUSTOM], a rule the person composed (see [RepeatRule]). */
 enum class TaskRepeat { NONE, DAILY, WEEKDAYS, WEEKLY, MONTHLY, YEARLY, CUSTOM }
 

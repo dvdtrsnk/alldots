@@ -51,6 +51,10 @@ struct SpaceControls: Equatable {
     /// the names and has no way to the picker.
     var canAssign: Bool { inSpace && !readOnly }
 
+    /// Whether an event shows the member's own alert, travel time, answer and private note, which every member of a
+    /// space may set, a member who can only read included.
+    var offersOwnValues: Bool { inSpace }
+
     /// Whether the item shows who created and last changed it: only an item of a space has more than one person.
     var showsAttribution: Bool { inSpace }
 }

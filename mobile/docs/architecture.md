@@ -431,7 +431,8 @@ and each listed space with a cursor of its own (`GET /api/spaces/<id>/api/sync/c
 lost is dropped), and reads each tenant's schema for the database keys of its frames. A frame with a `spaceId` makes
 stale the kept answers and pages of that space only (`KeptChange.InSpace`; a `Naming` change without a space concerns the
 personal answers only) and raises the topics of that space (`SyncChanges` keeps a revision per `Tenant` and topic, which
-`SpaceContentSDK` follows for its space); a frame without one behaves as it does for the personal tenant. The `appModules`
+`SpaceContentSDK` follows for its space, and `changesOfSpaces(topic)` merges for the calendar screens, which reload on the
+changes of every tenant and drop a lost space's items); a frame without one behaves as it does for the personal tenant. The `appModules`
 frames and the app module switches are the personal tenant's.
 A switch of an app module, which is an `appModules` frame (any device switched one on or off) or the window's own
 successful `PATCH /api/app-modules`, drops what the window kept of the databases it closed or reopened
@@ -843,7 +844,8 @@ A shared space's content is kept apart from the personal tenant's
 (`shared/data`) carries its tenant, `space`, `null` for the personal one; its `path` is always the personal form, so the
 offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
 is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
-is refused in a space as `NOT_FOUND` without being sent. The key of a kept answer, a queued write and a kept page, the
+is refused in a space as `NOT_FOUND` without being sent; a space serves `GET /api/calendar/timeline`, `/agenda` and a
+calendar's `cancellation-impact` besides `/api/calendar/reminders`. The key of a kept answer, a queued write and a kept page, the
 cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
 space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
 A queued write is projected onto the kept answers of its own scope only and replayed to its space's path. The space
@@ -852,6 +854,15 @@ that the list does not have, and the device knew or kept something of, `OfflineL
 pages and cursor, drops its queued writes as refused and `SpaceMembership.lost` emits its id, which the screens of
 `SpaceContentSDK` end on, and `HomeSDK.space` answers a new `SpaceContentSDK` after a loss. A list that cannot be read, or a `404` for a space the list still has, deletes
 nothing.
+
+The calendar merges the tenants of the person on the device
+(`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`): `MergedCalendarRepository`,
+`MergedCalendarAgendaRepository` and `MergedCalendarCatalogRepository` (`shared/data`) read the personal tenant and each
+active space with one request per tenant, each answer kept per tenant. The window and the agenda merge the entries by
+time; the calendars list holds the personal calendars first and then each space's. A failed personal read fails the
+screen; a space whose read fails is left out and named in `unavailableSpaces`. The key of an item on screen
+(`CalendarItem.key`, `CalendarAgendaEntry.key`) includes its space, so two tenants' items with one id stay two; a space's
+item opens in its space, is moved there and is read-only for a viewer.
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
 `HomeSDK(cacheDirectory:)` names (Apple: the caches directory for the Keychain session store, none for the in-memory
@@ -981,5 +992,6 @@ _Mobile_ section).
 - [`docs/adr/2026-11-26-the-wake-guard-holds-the-volume-up-with-undocumented-uikit-internals.md`](../../docs/adr/2026-11-26-the-wake-guard-holds-the-volume-up-with-undocumented-uikit-internals.md)
 - [`docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md`](../../docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md)
 - [`docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md`](../../docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md)
+- [`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`](../../docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md)
 - [`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`](../../docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md)
 - [`docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md`](../../docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md)

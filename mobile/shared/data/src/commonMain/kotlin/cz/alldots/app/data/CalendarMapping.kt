@@ -9,6 +9,7 @@ import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventTaskEntry
 import cz.alldots.app.domain.EventTaskState
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 
@@ -18,7 +19,7 @@ private const val KIND_SLEEP = "sleep"
 private const val KIND_TRACE = "trace"
 
 /** The timeline as the domain reads it; a value the app cannot read makes the whole answer unreadable. */
-internal fun TimelineResponse.toDomain(): RepositoryResult<CalendarTimeline> {
+internal fun TimelineResponse.toDomain(tenant: Tenant = Tenant.Personal): RepositoryResult<CalendarTimeline> {
     val today = parseDay(today)
     val first = parseDay(from)
     val last = parseDay(to)
@@ -27,10 +28,14 @@ internal fun TimelineResponse.toDomain(): RepositoryResult<CalendarTimeline> {
     if (days.size != DAYS_IN_HEADER || time == null) return RepositoryResult.Failure(FailureKind.INVALID_DATA)
     val dtos = items.mapNotNull { it.toEntryDto() }
     val titles = dtos.filter { it.kind == "task" }.associate { it.id to it.title.orEmpty() }
-    val entries = dtos.mapNotNull { it.toEntry(titles) }
+    val entries = dtos.mapNotNull { it.toEntry(titles) }.inTenant(tenant)
     val minutes = time.hour * MINUTES_IN_HOUR + time.minute
     return RepositoryResult.Content(CalendarTimeline(timezone, days[0], minutes, days[1], days[2], entries))
 }
+
+/** [this] as the entries of [tenant]. */
+internal fun List<CalendarEntry>.inTenant(tenant: Tenant): List<CalendarEntry> =
+    if (tenant == Tenant.Personal) this else map { it.copy(tenant = tenant) }
 
 internal fun JsonObject.toEntryDto(): TimelineEntryDto? = try {
     ApiJson.decodeFromJsonElement(TimelineEntryDto.serializer(), this)

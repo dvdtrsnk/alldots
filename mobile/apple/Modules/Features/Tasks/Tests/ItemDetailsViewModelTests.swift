@@ -40,7 +40,9 @@ final class ItemDetailsViewModelTests: XCTestCase {
             .answerAttendance(.accept, onlyOccurrence: false), .answerAttendance(.tentative, onlyOccurrence: true),
             .invite([Invitee(address: "eva@x.test", name: nil, personId: nil)], onlyOccurrence: true, mailboxId: "m1"),
             .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1"),
-            .setAssignees(["u1", "u3"]), .setAssignees([])
+            .setAssignees(["u1", "u3"]), .setAssignees([]),
+            .setAlert(15), .setAlert(nil), .setTravel(30), .setTravel(nil),
+            .setResponse(.declined), .setResponse(nil), .setPrivateNote("Mine")
         ]
         actions.forEach(viewModel.send)
         XCTAssertEqual(model.actions, actions)
@@ -118,6 +120,23 @@ final class ItemDetailsViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.drafts.isEmpty)
         XCTAssertTrue(viewModel.finish())
         XCTAssertEqual(model.actions, [.setTitle("Porada")])
+    }
+
+    @MainActor
+    func testTheTypedPrivateNoteIsSentWhenItsFieldIsLeftAndNotWhenItIsTheStoredOne() {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content, kind: .event, inSpace: true, privateNote: "Stored")
+        )
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Stored", into: .privateNote)
+        viewModel.leave(.privateNote)
+        XCTAssertTrue(model.actions.isEmpty)
+
+        viewModel.type("Bring the model", into: .privateNote)
+        XCTAssertEqual(viewModel.text(.privateNote), "Bring the model")
+        viewModel.leave(.privateNote)
+        XCTAssertEqual(model.actions, [.setPrivateNote("Bring the model")])
+        XCTAssertTrue(viewModel.drafts.isEmpty)
     }
 
     @MainActor

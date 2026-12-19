@@ -97,9 +97,10 @@ class CalendarCatalogUseCasesTest {
         assertTrue(catalog.calls.isEmpty())
     }
 
-    @Test fun `a new event goes on an own calendar or a writable account calendar`() {
+    @Test fun `a new event goes on an own calendar or a writable account calendar of the person`() {
         val cases = listOf(
             calendar("own") to true,
+            calendar("space-own").copy(tenant = Tenant.Space("s1")) to false,
             calendar("google", kind = CalendarKind.ACCOUNT) to true,
             calendar("shared", kind = CalendarKind.ACCOUNT).copy(readOnly = true) to false,
             calendar("tasks", kind = CalendarKind.SYSTEM) to false,

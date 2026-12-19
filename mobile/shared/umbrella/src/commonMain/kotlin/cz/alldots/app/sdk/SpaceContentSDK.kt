@@ -2,11 +2,15 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.data.AuthenticatedApi
+import cz.alldots.app.data.HttpCalendarAgendaRepository
+import cz.alldots.app.data.HttpCalendarCatalogRepository
+import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
+import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
@@ -56,6 +60,7 @@ class SpaceContentSDK internal constructor(
     pageChanges: PageChanges,
     undo: UndoCenter,
     lostSpaces: Flow<String>,
+    calendarChanges: CalendarChanges,
 ) {
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
@@ -90,11 +95,21 @@ class SpaceContentSDK internal constructor(
             syncChanges.changes(SyncTopic.CALENDAR, Tenant.Space(spaceId)),
             syncChanges.changes(SyncTopic.INVITATIONS, Tenant.Space(spaceId)),
         ),
-        CalendarChanges(),
+        calendarChanges,
         undo,
         emptyFlow(),
         access,
         directory,
+    )
+
+    /**
+     * What the calendar of the window reads and writes of this space: its timeline, agenda and calendars, and the
+     * writes of its entries, over the space's api. Writes raise [calendarChanges], which the window's calendar follows.
+     */
+    internal val calendars: SpaceCalendars = SpaceCalendars(
+        HttpCalendarRepository(api, calendarChanges),
+        HttpCalendarAgendaRepository(api),
+        HttpCalendarCatalogRepository(api, calendarChanges),
     )
 
     /** The generic collection screens of the space: any of its databases' items, and one item of it. */

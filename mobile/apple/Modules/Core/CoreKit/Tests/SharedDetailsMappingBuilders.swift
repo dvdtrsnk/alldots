@@ -41,6 +41,58 @@ extension SharedDetailsMappingTests {
         )
     }
 
+    @MainActor
+    func testDetailsMapsTheMembersOwnValuesOfAnEvent() {
+        let plain = Details.state(detailsState(.content))
+        XCTAssertNil(plain.alertMinutes)
+        XCTAssertNil(plain.travelMinutes)
+        XCTAssertNil(plain.response)
+        XCTAssertEqual(plain.privateNote, "")
+
+        let answers: [(SharedSDK.EventResponse, CoreKit.EventResponse)] = [
+            (.accepted, .accepted), (.tentative, .tentative), (.declined, .declined)
+        ]
+        for (shared, native) in answers {
+            let state = Details.state(
+                detailsState(
+                    .content,
+                    kind: .event,
+                    alertMinutes: 15,
+                    travelMinutes: 30,
+                    response: shared,
+                    privateNote: "Bring the model"
+                )
+            )
+            XCTAssertEqual(state.alertMinutes, 15)
+            XCTAssertEqual(state.travelMinutes, 30)
+            XCTAssertEqual(state.response, native)
+            XCTAssertEqual(state.privateNote, "Bring the model")
+        }
+    }
+
+    @MainActor
+    func testDetailsActionsSendTheMembersOwnValues() throws {
+        let alert = try XCTUnwrap(Details.action(.setAlert(10)) as? SharedSDK.ItemDetailsActionSetAlert)
+        XCTAssertEqual(alert.minutes?.intValue, 10)
+        let noAlert = try XCTUnwrap(Details.action(.setAlert(nil)) as? SharedSDK.ItemDetailsActionSetAlert)
+        XCTAssertNil(noAlert.minutes)
+        let travel = try XCTUnwrap(Details.action(.setTravel(45)) as? SharedSDK.ItemDetailsActionSetTravel)
+        XCTAssertEqual(travel.minutes?.intValue, 45)
+        let noTravel = try XCTUnwrap(Details.action(.setTravel(nil)) as? SharedSDK.ItemDetailsActionSetTravel)
+        XCTAssertNil(noTravel.minutes)
+        let answers: [(CoreKit.EventResponse, SharedSDK.EventResponse)] = [
+            (.accepted, .accepted), (.tentative, .tentative), (.declined, .declined)
+        ]
+        for (native, shared) in answers {
+            let sent = try XCTUnwrap(Details.action(.setResponse(native)) as? SharedSDK.ItemDetailsActionSetResponse)
+            XCTAssertEqual(sent.response, shared)
+        }
+        let taken = try XCTUnwrap(Details.action(.setResponse(nil)) as? SharedSDK.ItemDetailsActionSetResponse)
+        XCTAssertNil(taken.response)
+        let note = try XCTUnwrap(Details.action(.setPrivateNote("Mine")) as? SharedSDK.ItemDetailsActionSetPrivateNote)
+        XCTAssertEqual(note.text, "Mine")
+    }
+
     func detailsState(
         _ phase: SharedSDK.ItemDetailsPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -80,7 +132,11 @@ extension SharedDetailsMappingTests {
         inSpace: Bool = false,
         readOnly: Bool = false,
         assignees: [SharedSDK.MemberView] = [],
-        attribution: SharedSDK.Attribution? = nil
+        attribution: SharedSDK.Attribution? = nil,
+        alertMinutes: Int32? = nil,
+        travelMinutes: Int32? = nil,
+        response: SharedSDK.EventResponse? = nil,
+        privateNote: String = ""
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase,
@@ -125,7 +181,11 @@ extension SharedDetailsMappingTests {
             inSpace: inSpace,
             readOnly: readOnly,
             assignees: assignees,
-            attribution: attribution
+            attribution: attribution,
+            alertMinutes: alertMinutes.map { KotlinInt(int: $0) },
+            travelMinutes: travelMinutes.map { KotlinInt(int: $0) },
+            response: response,
+            privateNote: privateNote
         )
     }
 }

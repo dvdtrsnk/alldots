@@ -96,3 +96,5 @@ internal fun JsonObject.number(key: String): Double? = (this[key] as? JsonPrimit
 
 /** A JSON value for a nullable string. */
 internal fun String?.toJson(): JsonElement = if (this == null) JsonNull else JsonPrimitive(this)
+
+internal fun Int?.toJson(): JsonElement = if (this == null) JsonNull else JsonPrimitive(this)

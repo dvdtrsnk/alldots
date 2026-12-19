@@ -11,6 +11,7 @@ import cz.alldots.app.domain.EditCalendarEntry
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ScheduleEditing
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.rescheduleFollowing
@@ -48,7 +49,10 @@ abstract class CalendarGestureViewModel internal constructor(
             update { it.copy(selectedItemId = null) }
             return
         }
-        entryOf(itemId)?.let { emit(CalendarEffect.OpenDetails(itemId, it.kind.toItemKind(), it.date.toString())) }
+        entryOf(itemId)?.let { entry ->
+            val space = (entry.tenant as? Tenant.Space)?.id
+            emit(CalendarEffect.OpenDetails(itemId, entry.kind.toItemKind(), entry.date.toString(), space))
+        }
     }
 
     /** Lets go of the held item and closes its menu. */

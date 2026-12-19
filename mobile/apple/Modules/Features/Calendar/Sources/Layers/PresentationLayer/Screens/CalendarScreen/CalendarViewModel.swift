@@ -97,7 +97,8 @@ private extension CalendarViewModel {
 
     func route(_ effect: CalendarEffect) {
         switch effect {
-        case .openDetails(let itemId, let kind, let day): router.showDetails(itemId: itemId, kind: kind, day: day)
+        case .openDetails(let itemId, let kind, let day, let spaceId):
+            router.showDetails(itemId: itemId, kind: kind, day: day, space: spaceId)
         case .openCalendars: router.showCalendars()
         case .openInvitations: router.showInvitations()
         case .openNewItem(let day, let startMinutes):

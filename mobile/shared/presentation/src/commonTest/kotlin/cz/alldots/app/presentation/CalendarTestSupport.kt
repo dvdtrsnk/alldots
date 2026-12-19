@@ -23,6 +23,7 @@ import cz.alldots.app.domain.InvitationStatus
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepNightEntry
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -43,6 +44,8 @@ fun entry(
     status: String? = null,
     seriesId: String? = null,
     projectColor: String? = null,
+    tenant: Tenant = Tenant.Personal,
+    memberReadOnly: Boolean = false,
 ) = CalendarEntry(
     id = id,
     kind = kind,
@@ -61,6 +64,8 @@ fun entry(
     seriesId = seriesId,
     occurrenceDate = schedule.date.takeIf { seriesId != null },
     projectColor = projectColor,
+    tenant = tenant,
+    memberReadOnly = memberReadOnly,
 )
 
 fun sleepEntry(
@@ -100,7 +105,12 @@ fun calendarInfo(
     kind: CalendarKind = CalendarKind.OWN,
     systemKey: String? = null,
     isDefault: Boolean = false,
-) = CalendarInfo(id, "Calendar $id", color, true, hidden, isDefault, kind, systemKey, "v-$id")
+    tenant: Tenant = Tenant.Personal,
+    spaceName: String? = null,
+) = CalendarInfo(
+    id, "Calendar $id", color, true, hidden, isDefault, kind, systemKey, "v-$id",
+    tenant = tenant, spaceName = spaceName,
+)
 
 /** A calendar of the internet account [accountId] with the provider's name and colour, unless [color] was set here. */
 fun accountCalendar(
@@ -121,9 +131,10 @@ fun window(
     entries: List<CalendarEntry>,
     calendars: List<CalendarInfo> = listOf(calendarInfo("work")),
     pending: Int = 0,
+    unavailableSpaces: List<String> = emptyList(),
 ): CalendarWindow {
     val timeline = CalendarTimeline("Europe/Prague", DAY_ZERO, 13 * 60 + 24, DAY_ZERO, DAY_ZERO, entries)
-    return CalendarWindow(timeline, calendars, pending)
+    return CalendarWindow(timeline, calendars, pending, unavailableSpaces)
 }
 
 /** A scripted calendar repository: every call is recorded and answers what the test set. */
@@ -251,12 +262,16 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
         RepositoryResult.Content(CalendarCancellationImpact(3, 2, 1))
     /** When set, every write waits for it before it answers. */
     var writeGate: CompletableDeferred<Unit>? = null
+    /** When set, a list read takes its answer at once and returns it only after the gate opens. */
+    var readGate: CompletableDeferred<Unit>? = null
     /** When set, runs after a write announced its change and before it answers, as a real repository may suspend. */
     var afterChange: (suspend () -> Unit)? = null
 
     override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> {
         calls += "list"
-        return listResult ?: RepositoryResult.Content(calendars)
+        val answer = listResult ?: RepositoryResult.Content(calendars)
+        readGate?.await()
+        return answer
     }
 
     override suspend fun edit(calendar: CalendarInfo, change: CalendarEdit): RepositoryResult<Unit> {

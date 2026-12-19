@@ -84,6 +84,10 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         assignees = properties.texts(WorkKeys.ASSIGNEES),
         createdBy = createdBy,
         lastEditedBy = lastEditedBy,
+        alertMinutes = properties.number(WorkKeys.ALERT_MINUTES)?.toInt(),
+        travelMinutes = properties.number(WorkKeys.TRAVEL_MINUTES)?.toInt(),
+        response = eventResponseOf(properties.text(WorkKeys.RESPONSE)),
+        privateNote = properties.text(WorkKeys.PRIVATE_NOTE).orEmpty(),
     )
 }
 

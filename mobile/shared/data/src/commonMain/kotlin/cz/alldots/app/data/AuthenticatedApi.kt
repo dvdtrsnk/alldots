@@ -6,6 +6,7 @@ import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.Tenant
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
@@ -83,6 +84,9 @@ class AuthenticatedApi(
         root = parent
         this.spaceId = spaceId
     }
+
+    /** The tenant every request of this api is for. */
+    internal val tenant: Tenant get() = spaceId?.let { Tenant.Space(it) } ?: Tenant.Personal
 
     /** What the member may do in the space [spaceId]: the one object of the space until the device loses it. */
     fun spaceAccess(spaceId: String): SpaceAccess = spaces.accessOf(spaceId)

@@ -21,6 +21,7 @@ extension CalendarGroup {
         case .system: self = .system
         case .subscription: self = .subscription
         case .account: self = .account
+        case .space: self = .space
         }
     }
 }
@@ -36,6 +37,14 @@ extension CalendarAccountSection {
             status: section.status.map(InternetServiceStatus.init),
             address: section.address
         )
+    }
+}
+
+// MARK: - CalendarSpaceSection
+extension CalendarSpaceSection {
+
+    init(_ section: SharedSDK.CalendarSpaceSection) {
+        self.init(id: section.id, name: section.name)
     }
 }
 
@@ -66,7 +75,9 @@ extension CalendarRow {
             readOnly: row.readOnly,
             remoteName: row.remoteName,
             remoteColor: row.remoteColor,
-            usesRemoteColor: row.usesRemoteColor
+            usesRemoteColor: row.usesRemoteColor,
+            spaceId: row.spaceId,
+            canRecolor: row.canRecolor
         )
     }
 }

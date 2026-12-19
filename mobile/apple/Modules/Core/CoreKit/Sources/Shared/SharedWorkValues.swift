@@ -38,6 +38,26 @@ extension TaskReminder {
     }
 }
 
+// MARK: - Response
+extension EventResponse {
+
+    init(_ response: SharedSDK.EventResponse) {
+        switch response {
+        case .accepted: self = .accepted
+        case .tentative: self = .tentative
+        case .declined: self = .declined
+        }
+    }
+
+    var shared: SharedSDK.EventResponse {
+        switch self {
+        case .accepted: .accepted
+        case .tentative: .tentative
+        case .declined: .declined
+        }
+    }
+}
+
 // MARK: - Repeat
 extension TaskRepeat {
 

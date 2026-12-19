@@ -89,8 +89,9 @@ final class CalendarSheetsCopyTests: XCTestCase {
         let sleep = CalendarRow(id: "s", name: "Sleep", color: "#000000", group: .system, systemKey: "sleep")
         let account = CalendarRow(id: "g", name: "G", color: "#000000", group: .account)
         let readOnly = CalendarRow(id: "r", name: "R", color: "#000000", group: .account, readOnly: true)
-        let hints = [own.hint, tasks.hint, birthdays.hint, subscription.hint, account.hint, readOnly.hint]
-        XCTAssertEqual(Set(hints).count, 6)
+        let space = CalendarRow(id: "k", name: "Family", color: "#000000", group: .space)
+        let hints = [own.hint, tasks.hint, birthdays.hint, subscription.hint, account.hint, readOnly.hint, space.hint]
+        XCTAssertEqual(Set(hints).count, 7)
         XCTAssertEqual(sleep.hint, own.hint)
     }
 

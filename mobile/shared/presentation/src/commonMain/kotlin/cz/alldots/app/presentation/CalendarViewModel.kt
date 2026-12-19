@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.viewModelScope
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
@@ -12,6 +13,7 @@ import cz.alldots.app.domain.SyncAccountCalendars
 import cz.alldots.app.domain.isEditable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.datetime.Instant
 
 /**
@@ -25,7 +27,8 @@ import kotlinx.datetime.Instant
  * for the next one.
  *
  * Each moment of [clock] (the device's clock as each minute turns, [deviceMinutes]) moves the line of the present
- * time; without it the line stays at the time the server last answered.
+ * time; without it the line stays at the time the server last answered. A space [lostSpaces] names leaves the
+ * calendar with its entries.
  */
 class CalendarViewModel internal constructor(
     initialDay: String,
@@ -37,6 +40,7 @@ class CalendarViewModel internal constructor(
     editSleep: EditSleepNight? = null,
     clock: Flow<Instant> = emptyFlow(),
     undo: CalendarUndo? = null,
+    lostSpaces: Flow<String> = emptyFlow(),
 ) : CalendarNightViewModel(initialDay, loadWindow, changes, edit, editSleep, undo) {
     private var copied: CalendarEntry? = null
 
@@ -44,6 +48,7 @@ class CalendarViewModel internal constructor(
         reloadOnChanges(dataChanges) { if (idle) reload(restart = false) }
         start(clock) { idle }
         requestAccountSync(syncAccounts)
+        viewModelScope.launch { lostSpaces.collect(::dropSpace) }
     }
 
     override fun onAction(action: CalendarAction) {

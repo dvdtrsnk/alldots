@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.ScheduleEditing
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.layoutTimeline
 
 private const val DEFAULT_COLOR = "#8E8E93"
@@ -30,12 +31,13 @@ internal fun monthsOf(year: Int): List<CalendarMonthState> = (1..MONTHS_IN_YEAR)
  * takes the colour of its project, and is grey without one.
  */
 internal class CalendarColors(calendars: List<CalendarInfo>) {
-    private val byId = calendars.associateBy { it.id }
-    private val bySystem = calendars.mapNotNull { calendar -> calendar.systemKey?.let { it to calendar.color } }.toMap()
+    private val byId = calendars.associateBy { it.tenant to it.id }
+    private val bySystem = calendars.filter { it.tenant == Tenant.Personal }
+        .mapNotNull { calendar -> calendar.systemKey?.let { it to calendar.color } }.toMap()
 
     fun of(entry: CalendarEntry): String {
         if (entry.kind == CalendarEntryKind.TASK) return entry.projectColor ?: DEFAULT_COLOR
-        val own = entry.calendarId?.let { byId[it]?.color }
+        val own = entry.calendarId?.let { byId[entry.tenant to it]?.color }
         val system = when (entry.kind) {
             CalendarEntryKind.SLEEP -> bySystem[SYSTEM_SLEEP]
             CalendarEntryKind.TRACE -> bySystem[SYSTEM_TASKS]
@@ -83,19 +85,24 @@ private fun List<CalendarEntry>.laidOut(
 ): List<CalendarItem> {
     val timed = mapNotNull { entry -> entry.timedRange(day)?.let { entry to it } }
     val lanes = layoutTimeline(timed.map { it.second })
-    val laneOf = timed.zip(lanes).associate { (timedEntry, lane) -> timedEntry.first.id to lane }
-    return map { entry -> entry.toItem(day, colors.of(entry), laneOf[entry.id], keyOf(entry)) }
+    val laneOf = timed.zip(lanes).associate { (timedEntry, lane) -> timedEntry.first.occurrenceKey to lane }
+    return map { entry -> entry.toItem(day, colors.of(entry), laneOf[entry.occurrenceKey], keyOf(entry)) }
 }
 
 /**
  * What stays the same of an entry while it is written: an occurrence of a series is the same occurrence whether it
  * is computed from the series or stored as an item of its own, which gives it another id; any other entry is its id.
+ * The key of an entry of a space starts with the space's id, so no two tenants' entries share one.
  */
 internal val CalendarEntry.occurrenceKey: String
     get() {
         val series = seriesId
         val occurrence = occurrenceDate
-        return if (series != null && occurrence != null) "$series@$occurrence" else id
+        val own = if (series != null && occurrence != null) "$series@$occurrence" else id
+        return when (val owner = tenant) {
+            Tenant.Personal -> own
+            is Tenant.Space -> "${owner.id}:$own"
+        }
     }
 
 /**

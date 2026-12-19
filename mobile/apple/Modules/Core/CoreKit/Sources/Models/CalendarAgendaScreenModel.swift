@@ -7,7 +7,8 @@ public enum CalendarAgendaKind: Equatable, Sendable {
 }
 
 /// One stored event or task of the agenda; `timeFrom` and `timeTo` are `HH:mm`, both nil for an all-day entry. `missed`
-/// is an occurrence of a repeating task that was not done on its day.
+/// is an occurrence of a repeating task that was not done on its day. An entry of a shared space has its `spaceId`;
+/// `key` tells it from an entry of another space or of the person that has the same `id`.
 public struct CalendarAgendaEntry: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -19,6 +20,8 @@ public struct CalendarAgendaEntry: Equatable, Sendable, Identifiable {
     public let done: Bool
     public let place: String?
     public let missed: Bool
+    public let spaceId: String?
+    public let key: String
 
     public init(
         id: String,
@@ -29,7 +32,9 @@ public struct CalendarAgendaEntry: Equatable, Sendable, Identifiable {
         allDay: Bool = false,
         done: Bool = false,
         place: String? = nil,
-        missed: Bool = false
+        missed: Bool = false,
+        spaceId: String? = nil,
+        key: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -40,6 +45,8 @@ public struct CalendarAgendaEntry: Equatable, Sendable, Identifiable {
         self.done = done
         self.place = place
         self.missed = missed
+        self.spaceId = spaceId
+        self.key = key ?? id
     }
 }
 
@@ -87,6 +94,8 @@ public struct CalendarAgendaState: Equatable, Sendable {
     public var moreFailure: Failed?
     public var searchPhase: CalendarAgendaSearchPhase
     public var matches: [CalendarAgendaDay]
+    /// The names of the shared spaces whose entries are left out because they could not be read.
+    public var unavailableSpaces: [String]
 
     public init(
         phase: CalendarAgendaPhase = .loading,
@@ -95,7 +104,8 @@ public struct CalendarAgendaState: Equatable, Sendable {
         loadingMore: Bool = false,
         moreFailure: Failed? = nil,
         searchPhase: CalendarAgendaSearchPhase = .idle,
-        matches: [CalendarAgendaDay] = []
+        matches: [CalendarAgendaDay] = [],
+        unavailableSpaces: [String] = []
     ) {
         self.phase = phase
         self.days = days
@@ -104,6 +114,7 @@ public struct CalendarAgendaState: Equatable, Sendable {
         self.moreFailure = moreFailure
         self.searchPhase = searchPhase
         self.matches = matches
+        self.unavailableSpaces = unavailableSpaces
     }
 }
 
@@ -113,12 +124,13 @@ public enum CalendarAgendaAction: Equatable, Sendable {
     case loadMore
     /// Searches the whole calendar; a blank text ends the search.
     case search(String)
-    case open(id: String)
+    /// Opens the entry with this `CalendarAgendaEntry.key`.
+    case open(key: String)
 }
 
 public enum CalendarAgendaEffect: Equatable, Sendable {
 
-    case openDetails(kind: CalendarAgendaKind, id: String)
+    case openDetails(kind: CalendarAgendaKind, id: String, spaceId: String? = nil)
 }
 
 public typealias CalendarAgendaScreenModel =

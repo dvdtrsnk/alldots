@@ -43,7 +43,7 @@ struct ItemDetailsScreen<Principal: View>: View {
     @State var pendingChange: InviteeChange?
     /// Set while the description is edited or its blocks are selected; the check then ends that instead of closing.
     @StateObject private var descriptionFocus = NoteEditorFocus()
-    @FocusState private var focus: ItemDetailsViewModel.Field?
+    @FocusState var focus: ItemDetailsViewModel.Field?
 
     enum TimeField: Hashable {
         case start
@@ -151,6 +151,7 @@ private extension ItemDetailsScreen {
         List {
             titleSection
             scheduleSection
+            if isEvent && controls.offersOwnValues { ownValuesSection }
             if let attendance = state.attendance, controls.offersAttendance { invitedSection(attendance) }
             relationsSection
             if controls.showsAssignees && !isEvent { assigneesSection }
@@ -318,6 +319,11 @@ extension ItemDetailsScreen {
     var state: ItemDetailsState { viewModel.state }
     var controls: SpaceControls { SpaceControls(state) }
     var isEvent: Bool { state.kind == .event }
+
+    /// A field's text: what the person typed until it is written, then what the shared state holds.
+    func text(_ field: ItemDetailsViewModel.Field) -> Binding<String> {
+        Binding(get: { viewModel.text(field) }, set: { viewModel.type($0, into: field) })
+    }
 }
 
 // MARK: - Private
@@ -333,11 +339,6 @@ private extension ItemDetailsScreen {
 
     var noticeShown: Binding<Bool> {
         Binding(get: { viewModel.state.notice != nil }, set: { if !$0 { viewModel.send(.dismissNotice) } })
-    }
-
-    /// A field's text: what the person typed until it is written, then what the shared state holds.
-    func text(_ field: ItemDetailsViewModel.Field) -> Binding<String> {
-        Binding(get: { viewModel.text(field) }, set: { viewModel.type($0, into: field) })
     }
 
     /// Closes the sheet with the text still being typed sent first, as leaving its field would. A change of a

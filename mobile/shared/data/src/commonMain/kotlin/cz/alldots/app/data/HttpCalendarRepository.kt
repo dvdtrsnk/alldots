@@ -12,6 +12,7 @@ import cz.alldots.app.domain.CalendarTimeline
 import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
@@ -28,7 +29,9 @@ import kotlinx.serialization.json.buildJsonObject
  * invitations beside it, and the writes of an event or a task through the item routes. A series occurrence that is
  * not stored yet is stored first (`POST /api/events|tasks/series/:id/occurrences/:date`), and every write is made
  * against the version the timeline carried. A new event is created together with its calendar, and every create
- * sends its submission key as `Idempotency-Key`. Each successful write raises [changes].
+ * sends its submission key as `Idempotency-Key`. Each successful write raises [changes]. On the api of a space the
+ * window holds the space's own timeline and calendars, with no count of invitations (a space has none), and its entries
+ * and calendars are that space's.
  */
 class HttpCalendarRepository(
     private val api: AuthenticatedApi,
@@ -38,15 +41,23 @@ class HttpCalendarRepository(
 
     /**
      * The timeline, the calendars and the badge are read together; the first that fails, in this order, is the
-     * answer.
+     * answer. A space has no badge to read.
      */
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> = coroutineScope {
+        val tenant = api.tenant
         val query = listOf("from" to from.toString(), "to" to to.toString())
         val timelineRead = async {
-            api.send(HttpMethod.Get, "/api/calendar/timeline", query = query).decode<TimelineResponse>().toTimeline()
+            api.send(HttpMethod.Get, "/api/calendar/timeline", query = query).decode<TimelineResponse>()
+                .toTimeline(tenant)
         }
         val calendarsRead = async { databases.items(CalendarDatabaseKeys.CALENDARS) }
-        val badgeRead = async { api.send(HttpMethod.Get, "/api/badge-counts").decode<BadgeCountsResponse>() }
+        val badgeRead = async {
+            if (tenant == Tenant.Personal) {
+                api.send(HttpMethod.Get, "/api/badge-counts").decode<BadgeCountsResponse>()
+            } else {
+                RepositoryResult.Content(BadgeCountsResponse())
+            }
+        }
         val timeline = timelineRead.await()
         val calendars = calendarsRead.await()
         val badge = badgeRead.await()
@@ -58,7 +69,7 @@ class HttpCalendarRepository(
                 badge is RepositoryResult.Content -> RepositoryResult.Content(
                 CalendarWindow(
                     timeline.value,
-                    calendars.value.mapNotNull { it.toCalendar() },
+                    calendars.value.mapNotNull { it.toCalendar()?.copy(tenant = tenant) },
                     badge.value.pendingInvites,
                 ),
             )
@@ -297,10 +308,11 @@ class HttpCalendarRepository(
     private data class StoredRef(val id: String, val version: String)
 }
 
-private fun RepositoryResult<TimelineResponse>.toTimeline(): RepositoryResult<CalendarTimeline> = when (this) {
-    is RepositoryResult.Failure -> this
-    is RepositoryResult.Content -> value.toDomain()
-}
+private fun RepositoryResult<TimelineResponse>.toTimeline(tenant: Tenant): RepositoryResult<CalendarTimeline> =
+    when (this) {
+        is RepositoryResult.Failure -> this
+        is RepositoryResult.Content -> value.toDomain(tenant)
+    }
 
 private fun NewCalendarItem.toProperties(): JsonObject = buildJsonObject {
     put("name", JsonPrimitive(title))

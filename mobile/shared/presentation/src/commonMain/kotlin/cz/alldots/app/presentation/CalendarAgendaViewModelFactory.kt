@@ -17,8 +17,9 @@ class CalendarAgendaViewModelFactory(
     private val repository: CalendarAgendaRepository,
     private val search: SearchEverything,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val lostSpaces: Flow<String> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it. [from] is the first day, `YYYY-MM-DD`. */
     fun calendarAgendaViewModel(from: String): CalendarAgendaViewModel =
-        CalendarAgendaViewModel(from, repository, search, changes)
+        CalendarAgendaViewModel(from, repository, search, changes, lostSpaces)
 }

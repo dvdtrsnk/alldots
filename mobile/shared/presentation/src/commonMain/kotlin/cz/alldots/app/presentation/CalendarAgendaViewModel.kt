@@ -13,6 +13,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchResult
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.agendaDays
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -30,18 +31,22 @@ import kotlinx.coroutines.launch
  * moment after the last keystroke; a newer text supersedes the search before it, and a blank one ends the search. A
  * write in the window reads the agenda again and asks the search again for the same text at once, keeping its matches
  * shown until the new ones come, so a task done from the matches shows as done.
+ *
+ * A space that [lostSpaces] names leaves the list with its entries at once, and the list is read again.
  */
 class CalendarAgendaViewModel internal constructor(
     from: String,
     private val repository: CalendarAgendaRepository,
     private val search: SearchEverything,
     changes: Flow<Unit> = emptyFlow(),
+    lostSpaces: Flow<String> = emptyFlow(),
 ) : ScreenViewModel<CalendarAgendaState, CalendarAgendaAction, CalendarAgendaEffect>(CalendarAgendaState()) {
     private val first: CalendarDay? = CalendarDay.parse(from)
     private var job: Job? = null
     private var searchJob: Job? = null
     private var cursor: String? = null
     private var entries: List<CalendarEntry> = emptyList()
+    private var unavailable: List<String> = emptyList()
 
     /** The text of the search under way or answered; blank when there is none. */
     private var searchText = ""
@@ -51,6 +56,7 @@ class CalendarAgendaViewModel internal constructor(
             load()
             if (searchText.isNotBlank()) askSearch(searchText, typed = false)
         }
+        viewModelScope.launch { lostSpaces.collect(::dropSpace) }
         load()
     }
 
@@ -60,7 +66,7 @@ class CalendarAgendaViewModel internal constructor(
             CalendarAgendaAction.Retry -> load()
             CalendarAgendaAction.LoadMore -> loadMore()
             is CalendarAgendaAction.Search -> startSearch(action.text)
-            is CalendarAgendaAction.Open -> open(action.id)
+            is CalendarAgendaAction.Open -> open(action.key)
         }
     }
 
@@ -68,6 +74,7 @@ class CalendarAgendaViewModel internal constructor(
         job?.cancel()
         cursor = null
         entries = emptyList()
+        unavailable = emptyList()
         val day = first
         if (day == null) {
             update { it.withAgenda(CalendarAgendaState(CalendarAgendaPhase.ERROR, FailureKind.INVALID_DATA)) }
@@ -105,19 +112,30 @@ class CalendarAgendaViewModel internal constructor(
     private fun show(page: CalendarAgendaPage) {
         cursor = page.nextCursor
         entries = entries + page.entries.filter { it.toAgenda() != null }
-        val days = entries.agendaDays().map { (day, list) ->
-            CalendarAgendaDay(day.toString(), list.mapNotNull { it.toAgenda() })
-        }
+        unavailable = (unavailable + page.unavailableSpaces).distinct()
         update {
             it.copy(
                 phase = CalendarAgendaPhase.CONTENT,
                 failure = null,
-                days = days,
+                days = entries.toDays(),
                 hasMore = page.nextCursor != null,
                 loadingMore = false,
                 moreFailure = null,
+                unavailableSpaces = unavailable,
             )
         }
+    }
+
+    /** The space is gone: its search matches leave the screen and the agenda is read again without it. */
+    private fun dropSpace(spaceId: String) {
+        update { current ->
+            current.copy(
+                matches = current.matches
+                    .map { day -> day.copy(entries = day.entries.filterNot { it.spaceId == spaceId }) }
+                    .filter { it.entries.isNotEmpty() },
+            )
+        }
+        load()
     }
 
     private fun startSearch(text: String) {
@@ -182,15 +200,19 @@ class CalendarAgendaViewModel internal constructor(
         return RepositoryResult.Content(days)
     }
 
-    private fun open(id: String) {
-        val entry = entries.firstOrNull { it.id == id }?.toAgenda()
-            ?: state.value.matches.firstNotNullOfOrNull { day -> day.entries.firstOrNull { it.id == id } }
+    private fun open(key: String) {
+        val entry = entries.mapNotNull { it.toAgenda() }.firstOrNull { it.key == key }
+            ?: state.value.matches.firstNotNullOfOrNull { day -> day.entries.firstOrNull { it.key == key } }
             ?: return
-        emit(CalendarAgendaEffect.OpenDetails(entry.kind, entry.id))
+        emit(CalendarAgendaEffect.OpenDetails(entry.kind, entry.id, entry.spaceId))
     }
 }
 
 private const val SEARCH_DEBOUNCE_MILLIS = 250L
+
+private fun List<CalendarEntry>.toDays(): List<CalendarAgendaDay> = agendaDays().map { (day, list) ->
+    CalendarAgendaDay(day.toString(), list.mapNotNull { it.toAgenda() })
+}
 
 /** [agenda] with the search of [this] kept. */
 private fun CalendarAgendaState.withAgenda(agenda: CalendarAgendaState): CalendarAgendaState =
@@ -242,6 +264,7 @@ private fun CalendarEntry.toAgenda(): CalendarAgendaEntry? {
         CalendarEntryKind.TASK -> CalendarAgendaKind.TASK
         else -> return null
     }
+    val owner = (tenant as? Tenant.Space)?.id
     return CalendarAgendaEntry(
         id = id,
         kind = agendaKind,
@@ -252,5 +275,7 @@ private fun CalendarEntry.toAgenda(): CalendarAgendaEntry? {
         done = isDone,
         place = place,
         missed = isMissed,
+        spaceId = owner,
+        key = owner?.let { "$it:$id" } ?: id,
     )
 }

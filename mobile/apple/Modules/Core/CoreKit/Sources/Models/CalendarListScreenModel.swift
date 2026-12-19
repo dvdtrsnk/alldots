@@ -17,6 +17,8 @@ public enum CalendarGroup: Equatable, Sendable {
     case system
     case subscription
     case account
+    /// A calendar of a shared space: shown, hidden and muted for oneself, neither renamed, recoloured nor deleted.
+    case space
 }
 
 /// A colour a calendar can take; `key` names it for the copy, `hex` is `#RRGGBB`.
@@ -54,6 +56,9 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
     public let remoteName: String?
     public let remoteColor: String?
     public let usesRemoteColor: Bool
+    /// The shared space a `space` calendar belongs to.
+    public let spaceId: String?
+    public let canRecolor: Bool
 
     public init(
         id: String,
@@ -70,7 +75,9 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
         readOnly: Bool = false,
         remoteName: String? = nil,
         remoteColor: String? = nil,
-        usesRemoteColor: Bool = false
+        usesRemoteColor: Bool = false,
+        spaceId: String? = nil,
+        canRecolor: Bool = true
     ) {
         self.id = id
         self.name = name
@@ -87,6 +94,20 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
         self.remoteName = remoteName
         self.remoteColor = remoteColor
         self.usesRemoteColor = usesRemoteColor
+        self.spaceId = spaceId
+        self.canRecolor = canRecolor
+    }
+}
+
+/// A shared space whose calendars the list shows, in the order of the sections.
+public struct CalendarSpaceSection: Equatable, Sendable, Identifiable {
+
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
     }
 }
 
@@ -132,13 +153,15 @@ public struct CalendarImpact: Equatable, Sendable {
     }
 }
 
-/// The calendars sheet. `accounts` are the internet accounts of the `account` calendars, one section each.
+/// The calendars sheet. `accounts` are the internet accounts of the `account` calendars, one section each; `spaces`
+/// are the shared spaces of the `space` calendars.
 /// `detailId` is the calendar whose settings are open; `impact` is a delete waiting for its confirmation.
 public struct CalendarListState: Equatable, Sendable {
 
     public var phase: CalendarListPhase
     public var calendars: [CalendarRow]
     public var accounts: [CalendarAccountSection]
+    public var spaces: [CalendarSpaceSection]
     public var swatches: [CalendarSwatch]
     public var detailId: String?
     public var impact: CalendarImpact?
@@ -150,6 +173,7 @@ public struct CalendarListState: Equatable, Sendable {
         phase: CalendarListPhase,
         calendars: [CalendarRow] = [],
         accounts: [CalendarAccountSection] = [],
+        spaces: [CalendarSpaceSection] = [],
         swatches: [CalendarSwatch] = [],
         detailId: String? = nil,
         impact: CalendarImpact? = nil,
@@ -160,6 +184,7 @@ public struct CalendarListState: Equatable, Sendable {
         self.phase = phase
         self.calendars = calendars
         self.accounts = accounts
+        self.spaces = spaces
         self.swatches = swatches
         self.detailId = detailId
         self.impact = impact

@@ -97,11 +97,13 @@ extension ItemDetailsViewModel {
     enum Field: CaseIterable, Hashable {
         case title
         case place
+        case privateNote
 
         var value: KeyPath<ItemDetailsState, String> {
             switch self {
             case .title: \.title
             case .place: \.place
+            case .privateNote: \.privateNote
             }
         }
 
@@ -109,6 +111,7 @@ extension ItemDetailsViewModel {
             switch self {
             case .title: .setTitle(text)
             case .place: .setPlace(text)
+            case .privateNote: .setPrivateNote(text)
             }
         }
     }

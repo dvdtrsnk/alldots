@@ -1,6 +1,7 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkedValue
 import cz.alldots.app.core.ProjectRef
@@ -62,6 +63,14 @@ data class WorkItem(
     /** The user id of the member who created the item and of the one who last changed it; `null` for neither known. */
     val createdBy: String? = null,
     val lastEditedBy: String? = null,
+    /**
+     * The member's own values of an event of a shared space: the minutes before its start an alert comes and travel
+     * takes (`null` for none), their answer to it (`null` before they gave one) and their private note.
+     */
+    val alertMinutes: Int? = null,
+    val travelMinutes: Int? = null,
+    val response: EventResponse? = null,
+    val privateNote: String = "",
 ) {
     /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
     val isUnstoredOccurrence: Boolean get() = '@' in id
@@ -145,6 +154,21 @@ sealed interface ItemChange {
     data class RemoveFile(val fileId: String) : ItemChange
     /** Assigns a task of a space to exactly these members; an empty list assigns none. */
     data class Assignees(val userIds: List<String>) : ItemChange
+
+    /** A value of an event of a space that belongs to the member alone: nobody else sees or changes it. */
+    sealed interface OwnValue : ItemChange
+
+    /** The member's own alert of an event of a space, minutes before its start; `null` for none. */
+    data class Alert(val minutes: Int?) : OwnValue
+
+    /** The member's own travel time before an event of a space, in minutes; `null` for none. */
+    data class Travel(val minutes: Int?) : OwnValue
+
+    /** The member's own answer to an event of a space; `null` takes it back. */
+    data class Response(val response: EventResponse?) : OwnValue
+
+    /** The member's private note on an event of a space. */
+    data class PrivateNote(val text: String) : OwnValue
     data class Unlink(val value: LinkedValue) : ItemChange
     data class Relink(val value: LinkedValue) : ItemChange
 }

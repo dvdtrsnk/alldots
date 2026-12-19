@@ -561,6 +561,22 @@
         }
       }
     },
+    "calendars.detail.hint.space" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento kalendář patří sdílenému prostoru. Tady volíš jen, zda se zobrazí a upozorňuje; název a barvu určuje prostor."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This calendar belongs to a shared space. You choose here whether it shows and notifies you; its name and color are the space's."
+          }
+        }
+      }
+    },
     "calendars.detail.hint.subscription" : {
       "localizations" : {
         "cs" : {

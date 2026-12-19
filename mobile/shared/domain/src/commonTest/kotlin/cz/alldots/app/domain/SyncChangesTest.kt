@@ -68,4 +68,27 @@ class SyncChangesTest {
         runCurrent()
         assertEquals(mapOf(Tenant.Personal to 1, Tenant.Space("a") to 1, Tenant.Space("b") to 0), received)
     }
+
+    @Test fun `a screen of every space follows the raises of any space and not the personal tenant`() = runTest {
+        val changes = SyncChanges()
+        var calendar = 0
+        var items = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            changes.changesOfSpaces(SyncTopic.CALENDAR).collect { calendar += 1 }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            changes.changesOfSpaces(SyncTopic.ITEMS).collect { items += 1 }
+        }
+        runCurrent()
+
+        changes.raise(setOf(SyncTopic.CALENDAR), Tenant.Space("a"))
+        runCurrent()
+        changes.raise(setOf(SyncTopic.CALENDAR, SyncTopic.ITEMS), Tenant.Space("b"))
+        runCurrent()
+        changes.raise(setOf(SyncTopic.CALENDAR, SyncTopic.ITEMS))
+        runCurrent()
+
+        assertEquals(2, calendar)
+        assertEquals(1, items)
+    }
 }

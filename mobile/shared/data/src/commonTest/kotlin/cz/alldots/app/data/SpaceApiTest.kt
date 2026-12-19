@@ -38,12 +38,18 @@ private val SPACE_ROUTES = listOf(
     Triple(HttpMethod.Post, "/api/items/i1/page/subpages", """{"fromBlockIds":["b1"]}"""),
     Triple(HttpMethod.Delete, "/api/items/i1", null),
     Triple(HttpMethod.Get, "/api/calendar/reminders", null),
+    Triple(HttpMethod.Get, "/api/calendar/timeline", null),
+    Triple(HttpMethod.Get, "/api/calendar/agenda", null),
+    Triple(HttpMethod.Get, "/api/calendar/calendars/c1/cancellation-impact", null),
 )
 
 private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/overview",
     HttpMethod.Post to "/api/tasks/t1/recurrence/skip",
-    HttpMethod.Get to "/api/calendar/timeline",
+    HttpMethod.Post to "/api/calendar/items/i1/duplicate",
+    HttpMethod.Get to "/api/calendar/calendars/c1",
+    HttpMethod.Get to "/api/calendar/timeline/day",
+    HttpMethod.Get to "/api/calendar/calendars/c1/cancellation-impact/more",
     HttpMethod.Get to "/api/mail/threads",
     HttpMethod.Get to "/api/inbox/cards",
     HttpMethod.Get to "/api/inbox-types",

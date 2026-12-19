@@ -172,7 +172,7 @@ extension CalendarItem {
             traceNote: item.traceNote,
             timeFrom: item.timeFrom.map { Int(truncating: $0) },
             timeTo: item.timeTo.map { Int(truncating: $0) },
-            repeating: item.repeating
+            repeating: item.repeating, spaceId: item.spaceId
         )
     }
 }

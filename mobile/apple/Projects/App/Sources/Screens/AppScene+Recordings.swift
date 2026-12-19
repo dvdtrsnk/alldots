@@ -46,8 +46,8 @@ extension AppScene {
     @ViewBuilder
     private static func detailsContent(_ target: ItemDetailsTarget, composition: AppComposition) -> some View {
         if let space = target.space {
-            // A shared space has no events, so its sheet is always the Podrobnosti of a task, which has no invitees:
-            // the picker opens only from an event's attendance.
+            // An item of a shared space opens as its Podrobnosti alone, an event too: a space event has no page and no
+            // invitees, so the invitee picker has nothing to open from.
             TasksScreenFactory.details(
                 makeModel: { composition.models(in: space).makeItemDetails(kind: target.kind, itemId: target.id) },
                 makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },

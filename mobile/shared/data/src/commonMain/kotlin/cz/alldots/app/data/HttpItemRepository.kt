@@ -193,6 +193,9 @@ internal class HttpItemRepository(
         is ItemChange.Arrange,
         is ItemChange.Assignees,
         -> writes.patch(item.id, change.properties(item.kind), item.version, WorkKeys.databaseKey(item.kind)).map { }
+        is ItemChange.OwnValue ->
+            writes.patch(item.id, JsonObject(change.properties()), item.version, WorkKeys.databaseKey(item.kind))
+                .map { }
         is ItemChange.Repeat -> setRepeat(item, change)
         is ItemChange.SeriesEnd -> RepositoryResult.Failure(FailureKind.REJECTED)
         ItemChange.SkipOccurrence ->
@@ -240,6 +243,7 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
             mapOf(WorkKeys.ASSIGNEES to if (userIds.isEmpty()) JsonNull else JsonArray(userIds.map(::JsonPrimitive)))
         is ItemChange.Arrange ->
             mapOf(WorkKeys.MANUAL_ORDER to JsonPrimitive(order)) + schedule?.properties(kind).orEmpty()
+        is ItemChange.OwnValue,
         is ItemChange.Repeat,
         is ItemChange.SeriesEnd,
         ItemChange.SkipOccurrence,

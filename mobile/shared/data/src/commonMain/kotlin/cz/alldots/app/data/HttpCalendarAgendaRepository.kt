@@ -11,7 +11,8 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * The agenda over `GET /api/calendar/agenda`, forward from a day, a page of [PAGE_SIZE] items at a time. Its items
- * have the shape of the timeline's and are read the same way; an item the app cannot read is left out.
+ * have the shape of the timeline's and are read the same way; an item the app cannot read is left out. On the api of a
+ * space the entries are that space's.
  */
 class HttpCalendarAgendaRepository(private val api: AuthenticatedApi) : CalendarAgendaRepository {
 
@@ -25,7 +26,7 @@ class HttpCalendarAgendaRepository(private val api: AuthenticatedApi) : Calendar
         return api.send(HttpMethod.Get, PATH, query = query).decode<CalendarAgendaResponse>().map { page ->
             val dtos = page.items.mapNotNull { it.toEntryDto() }
             val titles = dtos.filter { it.kind == TASK }.associate { it.id to it.title.orEmpty() }
-            CalendarAgendaPage(dtos.mapNotNull { it.toEntry(titles) }, page.nextCursor)
+            CalendarAgendaPage(dtos.mapNotNull { it.toEntry(titles) }.inTenant(api.tenant), page.nextCursor)
         }
     }
 

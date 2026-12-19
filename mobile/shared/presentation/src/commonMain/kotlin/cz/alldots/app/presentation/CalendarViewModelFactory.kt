@@ -46,6 +46,7 @@ class CalendarViewModelFactory(
     private val clock: Flow<Instant> = emptyFlow(),
     items: ItemRepository? = null,
     undo: UndoCenter? = null,
+    private val lostSpaces: Flow<String> = emptyFlow(),
 ) {
     private val calendarUndo = if (items != null && undo != null) CalendarUndo(ItemUndo(items, undo)) else null
     private val syncAccounts = SyncAccountCalendars(accounts)
@@ -58,11 +59,18 @@ class CalendarViewModelFactory(
             changes,
             EditCalendarEntry(calendar),
             syncAccounts,
-            // The calendar shows the number of invitations that wait for an answer, too.
-            merge(dataChanges, sync.changes(SyncTopic.CALENDAR), sync.changes(SyncTopic.INVITATIONS)),
+            // The calendar shows the number of invitations that wait for an answer, too, and what every space changes.
+            merge(
+                dataChanges,
+                sync.changes(SyncTopic.CALENDAR),
+                sync.changes(SyncTopic.INVITATIONS),
+                sync.changesOfSpaces(SyncTopic.CALENDAR),
+                sync.changesOfSpaces(SyncTopic.ITEMS),
+            ),
             sleep?.let(::EditSleepNight),
             clock,
             calendarUndo,
+            lostSpaces,
         )
 
     fun calendarListViewModel(): CalendarListViewModel =
@@ -70,9 +78,10 @@ class CalendarViewModelFactory(
             catalog,
             EditCalendars(catalog),
             changes,
-            sync.changes(SyncTopic.CALENDAR),
+            merge(sync.changes(SyncTopic.CALENDAR), sync.changesOfSpaces(SyncTopic.CALENDAR)),
             accounts,
             syncAccounts,
+            lostSpaces,
         )
 
     fun invitationsViewModel(): InvitationsViewModel =

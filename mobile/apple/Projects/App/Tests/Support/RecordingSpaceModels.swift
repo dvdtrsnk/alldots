@@ -11,6 +11,8 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     private(set) var overviews = 0
     private(set) var tasks: [TasksStart] = []
     private(set) var itemDetails: [String] = []
+    /// The kind of each item whose details were asked for, in order.
+    private(set) var itemDetailKinds: [ItemKind] = []
     private(set) var collections: [CollectionTarget] = []
     private(set) var items: [String] = []
     private(set) var notes: [NoteEditorSource] = []
@@ -34,6 +36,7 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
 
     func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
         itemDetails.append(itemId)
+        itemDetailKinds.append(kind)
         return ScriptedItemDetailsScreenModel(state: ItemDetailsState(kind: kind, inSpace: true))
     }
 

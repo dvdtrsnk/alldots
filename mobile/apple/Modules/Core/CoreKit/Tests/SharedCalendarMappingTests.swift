@@ -263,10 +263,8 @@ final class SharedCalendarMappingTests: XCTestCase {
     // MARK: - Effects
     func testEffectsMapEveryCase() {
         typealias Model = SharedCalendarScreenModel
-        XCTAssertEqual(
-            Model.effect(SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .task, day: "2026-10-16")),
-            .openDetails(itemId: "e1", kind: .task, day: "2026-10-16")
-        )
+        let open = SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .task, day: "2026-10-16", spaceId: nil)
+        XCTAssertEqual(Model.effect(open), .openDetails(itemId: "e1", kind: .task, day: "2026-10-16"))
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenCalendars.shared), .openCalendars)
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenInvitations.shared), .openInvitations)
         XCTAssertEqual(
@@ -286,6 +284,32 @@ extension SharedCalendarMappingTests {
         XCTAssertEqual(
             outcomes.map { CoreKit.CalendarTraceOutcome($0) },
             [.carried, .done, .wontDoOn, .movedToEvent, .missed]
+        )
+    }
+}
+
+// MARK: - Spaces
+extension SharedCalendarMappingTests {
+
+    func testStateMapsTheSpacesLeftOutAndTheSpaceOfAnItem() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16",
+            items: [CalendarKotlin.item(), CalendarKotlin.item(id: "e2", key: "s1:e2", spaceId: "s1")],
+            sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(
+            CalendarKotlin.state(.content, days: [day], unavailableSpaces: ["Family", "Team"])
+        )
+        XCTAssertEqual(state.unavailableSpaces, ["Family", "Team"])
+        XCTAssertEqual(state.days.first?.items.map(\.spaceId), [nil, "s1"])
+        XCTAssertEqual(state.days.first?.items.map(\.key), ["series@2026-10-16", "s1:e2"])
+    }
+
+    func testTheEffectOfASpaceItemNamesItsSpace() {
+        let open = SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .event, day: "2026-10-16", spaceId: "s1")
+        XCTAssertEqual(
+            SharedCalendarScreenModel.effect(open),
+            .openDetails(itemId: "e1", kind: .event, day: "2026-10-16", spaceId: "s1")
         )
     }
 }

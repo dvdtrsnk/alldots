@@ -29,7 +29,9 @@ internal fun CollectionAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOn
 internal fun ItemDetailsAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =
     screen.isClosed || (readOnly && !allowedWhenReadOnly())
 
-/** What a member who can only read may still do: look, answer an invitation, and set their own reminder and alarm. */
+/** What a member who can only read may still do: look, answer an invitation, and set their own
+ * reminder, alarm, alert, travel time, answer and private note.
+ */
 private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     ItemDetailsAction.Retry,
     ItemDetailsAction.DismissNotice,
@@ -38,6 +40,10 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.OpenPerson,
     is ItemDetailsAction.AnswerAttendance,
     is ItemDetailsAction.SetReminder,
+    is ItemDetailsAction.SetAlert,
+    is ItemDetailsAction.SetTravel,
+    is ItemDetailsAction.SetResponse,
+    is ItemDetailsAction.SetPrivateNote,
     -> true
     ItemDetailsAction.Delete,
     ItemDetailsAction.DeleteFollowing,

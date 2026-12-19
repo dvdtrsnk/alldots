@@ -64,7 +64,8 @@ extension SharedCalendarScreenModel {
             busy: state.busy,
             problem: state.problem,
             problemFailure: state.problemFailure.map(FailureKind.init),
-            askingScope: state.askingScope
+            askingScope: state.askingScope,
+            unavailableSpaces: state.unavailableSpaces
         )
     }
 
@@ -80,7 +81,12 @@ extension SharedCalendarScreenModel {
     static func effect(_ effect: any SharedSDK.CalendarEffect) -> CalendarEffect {
         switch onEnum(of: effect) {
         case .openDetails(let details):
-            .openDetails(itemId: details.itemId, kind: CalendarItemKind(details.kind), day: details.day)
+            .openDetails(
+                itemId: details.itemId,
+                kind: CalendarItemKind(details.kind),
+                day: details.day,
+                spaceId: details.spaceId
+            )
         case .openCalendars: .openCalendars
         case .openInvitations: .openInvitations
         case .openNewItem(let item):

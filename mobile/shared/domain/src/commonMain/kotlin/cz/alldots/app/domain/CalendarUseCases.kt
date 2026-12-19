@@ -30,10 +30,10 @@ private const val SYSTEM_TASKS = "tasks"
  */
 private fun CalendarWindow.withoutHidden(): CalendarWindow {
     val hidden = calendars.filter { it.hidden }
-    val hiddenIds = hidden.map { it.id }.toSet()
-    val hiddenKeys = hidden.mapNotNull { it.systemKey }.toSet()
+    val hiddenIds = hidden.map { it.tenant to it.id }.toSet()
+    val hiddenKeys = hidden.filter { it.tenant == Tenant.Personal }.mapNotNull { it.systemKey }.toSet()
     val shown = timeline.entries.filter { entry ->
-        val byCalendar = entry.calendarId == null || entry.calendarId !in hiddenIds
+        val byCalendar = entry.calendarId == null || (entry.tenant to entry.calendarId) !in hiddenIds
         val bySleep = entry.kind != CalendarEntryKind.SLEEP || SYSTEM_SLEEP !in hiddenKeys
         val byTasks = entry.kind != CalendarEntryKind.TRACE || SYSTEM_TASKS !in hiddenKeys
         byCalendar && bySleep && byTasks
@@ -41,10 +41,13 @@ private fun CalendarWindow.withoutHidden(): CalendarWindow {
     return copy(timeline = timeline.copy(entries = shown))
 }
 
-/** Whether a person may change an entry: a stored event or task, or an occurrence of a series. */
+/**
+ * Whether a person may change an entry: a stored event or task, or an occurrence of a series, unless it is in a space
+ * the member can only read.
+ */
 val CalendarEntry.isEditable: Boolean
     get() = (kind == CalendarEntryKind.EVENT || kind == CalendarEntryKind.TASK || kind == CalendarEntryKind.TRACE) &&
-        (!readOnly || isVirtualOccurrence)
+        (!readOnly || isVirtualOccurrence) && !memberReadOnly
 
 /**
  * The writes of the calendar, each guarded by the rule that decides whether it applies: only a stored event or task
@@ -259,7 +262,8 @@ private fun NewCalendarItem.optionsFit(): Boolean {
 /**
  * The calendars and the rules for changing them: a name is never empty, only an own calendar or one of an internet
  * account is renamed (the account's only here, not at the provider), and only an account calendar goes back to the
- * provider's colour.
+ * provider's colour. A calendar of a space is only shown, hidden and muted, each for the member alone: it is neither
+ * renamed, recoloured nor deleted, and none is added to a space.
  */
 class EditCalendars(private val repository: CalendarCatalogRepository) {
     suspend fun edit(calendar: CalendarInfo, change: CalendarEdit): RepositoryResult<Unit> {
@@ -267,7 +271,9 @@ class EditCalendars(private val repository: CalendarCatalogRepository) {
         val renamable = calendar.kind == CalendarKind.OWN || calendar.kind == CalendarKind.ACCOUNT
         val renamesWrongly = name != null && (name.isEmpty() || !renamable)
         val resetsWrongly = change.useRemoteColor && calendar.kind != CalendarKind.ACCOUNT
-        return if (renamesWrongly || resetsWrongly) {
+        val sharedWrongly = calendar.tenant != Tenant.Personal &&
+            (change.name != null || change.color != null || change.useRemoteColor)
+        return if (renamesWrongly || resetsWrongly || sharedWrongly) {
             RepositoryResult.Failure(FailureKind.REJECTED)
         } else {
             repository.edit(calendar, change.copy(name = name))
@@ -279,7 +285,7 @@ class EditCalendars(private val repository: CalendarCatalogRepository) {
 
     /** Only an own calendar that is not the default one can be deleted; an account calendar goes with its account. */
     suspend fun delete(calendar: CalendarInfo): RepositoryResult<Unit> =
-        if (calendar.kind == CalendarKind.OWN && !calendar.isDefault) {
+        if (calendar.kind == CalendarKind.OWN && !calendar.isDefault && calendar.tenant == Tenant.Personal) {
             repository.delete(calendar.id)
         } else {
             RepositoryResult.Failure(FailureKind.REJECTED)

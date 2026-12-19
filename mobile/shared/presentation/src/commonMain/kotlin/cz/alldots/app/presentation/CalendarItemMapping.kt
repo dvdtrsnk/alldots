@@ -8,6 +8,7 @@ import cz.alldots.app.domain.EventTaskEntry
 import cz.alldots.app.domain.EventTaskState
 import cz.alldots.app.domain.SleepNightEntry
 import cz.alldots.app.domain.SleepRules
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.TimelineLane
 import cz.alldots.app.domain.TraceOutcome
 import cz.alldots.app.domain.isEditable
@@ -49,6 +50,7 @@ internal fun CalendarEntry.toItem(
         timeFrom = timeFrom?.minutes,
         timeTo = (timeTo ?: if (kind == CalendarEntryKind.EVENT) effectiveTo else null)?.minutes,
         repeating = isRepeatingEvent,
+        spaceId = (tenant as? Tenant.Space)?.id,
     )
 }
 
