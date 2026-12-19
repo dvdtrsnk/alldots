@@ -212,6 +212,16 @@ export async function getTaskRecurrenceBySeriesId(
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
+/** The task each series points at, by series id. A series that does not exist has no entry. */
+export async function listSeriesItemIds(client: Queryable, seriesIds: readonly string[]): Promise<Map<string, string>> {
+  if (seriesIds.length === 0) return new Map();
+  const { rows } = await client.query<{ series_id: string; item_id: string }>(
+    "SELECT series_id::text AS series_id, item_id FROM task_recurrence WHERE series_id = ANY($1::uuid[])",
+    [[...seriesIds]],
+  );
+  return new Map(rows.map((row) => [row.series_id, row.item_id]));
+}
+
 /**
  * Points the series at its next task. In a space each member's personal values of the previous task that the member
  * has not set on the next one are copied to it, so the series keeps them from one occurrence to the next.
