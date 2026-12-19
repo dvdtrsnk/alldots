@@ -237,7 +237,7 @@ empties the write registries.
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `item_relations.item_a`, `.item_b`; `view_items.item_id`; `item_search_index.item_id`; `docs.item_id` (doc children cascade from `docs`); `value_links.item_id` (sources cascade from the link); `task_recurrence.item_id`; `project_kept_dates.item_id`; `item_automation.item_id`; `item_origins.item_id`; `library_cover_candidates.item_id`; `calendar_feed_state.calendar_item_id`; `calendar_account_sync_state.account_item_id`; `calendar_event_push_state.event_item_id`; `calendar_remote_state.calendar_item_id`; `calendar_push_channels.account_item_id`, `.calendar_item_id`; `event_remote_state.event_item_id`, `.calendar_item_id`; `agent_database_grants.project_item_id`; `project_mail_signals.project_item_id`; `recording_requests.file_item_id`; `transcript_action_item_states.transcript_item_id` | `CASCADE`           | Rows derived from or keyed by the item whose removal is a plain delete with no side effect.                                                                                                                                                                                                                           |
 | `mail_account_server_settings.mailbox_item_id`; `mail_account_sync_state.item_id`; `mail_attachments.message_item_id` (blobs and Files items stay); `mail_message_flag_sync_state.message_item_id`; `mail_message_content_cache.item_id`; `external_credentials.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `CASCADE`           | Plain deletes with no side effect; mailbox removal deletes the settings, sync state and credential itself when the mailbox is trashed. An MCP server's credential goes with its item too.                                                                                                                             |
-| `mail_folder_sync_state.item_id`; `mail_drafts.email_item_id`; `mail_oauth_states.mailbox_item_id`; `mail_sent_copies.mailbox_item_id`; `mcp_server_connection_state.mcp_server_item_id`; `member_property_values.item_id`; `person_email_index.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `CASCADE`           | State of the item that no reader needs once it is gone; a purged person's addresses become claimable by another person.                                                                                                                                                                                               |
+| `mail_folder_sync_state.item_id`; `mail_drafts.email_item_id`; `mail_oauth_states.mailbox_item_id`; `mail_sent_copies.mailbox_item_id`; `mcp_server_connection_state.mcp_server_item_id`; `member_property_values.item_id`; `person_email_index.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `CASCADE`           | State of the item that no reader needs once it is gone; a purged person's addresses become claimable by another person.                                                                                                                                                                                               |
 | `idempotency_keys.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `CASCADE`           | Reserved before its item is inserted in the same transaction (`insertItemWithReplay`); a replay that finds no key creates the item again.                                                                                                                                                                             |
 | `value_link_sources.source_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `NO ACTION`         | Removing the sources ends links left without one and invalidates their items (`deleteItemDependents`).                                                                                                                                                                                                                |
 | `inbox_attachments.inbox_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `NO ACTION`         | Removing an attachment releases its blobs when unreferenced (`deleteItemDependents`); a cascade would leak them.                                                                                                                                                                                                      |
@@ -297,7 +297,8 @@ empties the write registries.
   per member in a space and an ordinary item value in a personal tenant. The seed marks Projects `pinned` and
   `pinnedOrder`, Tasks `manualOrder`, `notifications` and `alarm`, Events `alertMinutes` and `travelMinutes`, the
   calendars' `notify` and `hidden`, and, in a space only, the Events `response` and a `privateNote` on Projects, Tasks
-  and Events. A space's value is a row of `member_property_values`, keyed by tenant, user, item and property, and is
+  and Events. `GET /api/schema` publishes the flag as `personal` on every property, in a personal tenant and in a
+  space. A space's value is a row of `member_property_values`, keyed by tenant, user, item and property, and is
   never in `items.properties`. A member who set none reads the property's `config.default`, else no value; a `null`
   write deletes the member's row. The space's calendar `notify` defaults to `true`.
   - An item create or update in a space that names a personal property, from any writer, is refused with 400
@@ -370,7 +371,7 @@ decision and its rejected alternatives are in
   stored tree, trashed projects included: a trashed project keeps its edges, so a decision taken against live projects
   alone would let a restore close a cycle or pass the limit. Removing an edge refuses nothing. The hooks run for every
   edge write of every relation: the guard returns before any query unless the relation points back at its own database
-  under the key `subprojects` or `parent`, and the announcement hook of the *Realtime* bullet reads one statement to
+  under the key `subprojects` or `parent`, and the announcement hook of the _Realtime_ bullet reads one statement to
   find out whether the relation reaches Projects, and the tree only for an edge that does.
 - **Locks.** Before it reads an ancestor or a descendant the hook takes the definition's cardinality lock
   (`relationsStore.lockRelationDefinition`, the key the trigger takes on insert) and then the tenant's tree lock
@@ -381,7 +382,7 @@ decision and its rejected alternatives are in
   a snapshot taken before the wait would hide the other move. A writer of a tree edge holds the tree lock exclusively and
   the definition lock beside it, so between two moves the tree lock excludes nothing the definition lock does not; it
   states the invariant, and the guard stays correct if a writer ever skips the trigger's lock. It does exclude the
-  writers that announce a project's ancestors (*Realtime* below): they take the same lock in shared mode
+  writers that announce a project's ancestors (_Realtime_ below): they take the same lock in shared mode
   (`lockProjectTreeShared`), without the definition lock, so a move waits for each of them to commit and each of them
   waits for a move that has not.
 - **Subtree read** (`projects/projectTree.ts`). The subtree of a project is the project and every project reachable
@@ -501,6 +502,7 @@ decision and its rejected alternatives are in
   two such transactions, or one and a move, can wait for each other, Postgres fails one with a deadlock (`40P01`) and an
   API write retries it. Derived values need no announcement: a project's `company` is not
   inherited, so only the project's own `company` edge queues `derivedValuesInvalidate`.
+
 - **Mail.** The tree only decides between matches; signals stay each project's own. The rules that read it are the
   deepest of several signal matches on one ancestor chain, a company's topmost active project, the path of names in the
   project triage, and the stamps that keep the delta of a subtree view of the thread list exact
@@ -524,7 +526,7 @@ decision and its rejected alternatives are in
 - `getItemPath` (`data/chokePoint/itemReads.ts`) walks ancestors iteratively, per level: a missing
   ancestor ends the walk (no error), a repeated database id ends it (cycle guard), and the chain
   length is capped. Follow this shape for any new hierarchy walk, except where a set-based read needs the whole
-  subtree in one statement (*The project tree*).
+  subtree in one statement (_The project tree_).
 - Every item read of a space returns, for a personal property, the reading member's value, then the property default,
   then nothing (`projectItemsForRead`, which every item, list, view, query and write result goes through, and related
   targets). Filters and sorts on a personal property compile to the member's own row instead of `items.properties`, so
@@ -620,10 +622,10 @@ decision and its rejected alternatives are in
   bytes are removed after commit, best-effort, in both storage roots.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
-- Trashing a project trashes no subproject, and purging one leaves its children as roots (*The project tree*).
+- Trashing a project trashes no subproject, and purging one leaves its children as roots (_The project tree_).
 - Trashing a task trashes every task below it in the task tree, under the same `deletedAt`
-  ([*The task tree*](domain-calendar-tasks-and-media.md#the-task-tree)).
-- A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
+  ([_The task tree_](domain-calendar-tasks-and-media.md#the-task-tree)).
+- A closed database (one of a disabled app module, see _App modules_) has no trash for the person and none for the
   sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database, an
   item of an inline database that such an item owns, and that inline database itself once it is archived. They belong to
   the item they hang under, whether they were trashed alone or in the epoch of their host (`itemUnderClosedDatabaseSql`,
@@ -704,7 +706,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   agent proposes.
 - **Writes** (`assertDatabaseAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or
   an external `/mcp` client requested against a closed database, which is one a disabled app module owns or an inline
-  database that hangs under an item the app module hides (*What hangs under a hidden item*), is refused with 403
+  database that hangs under an item the app module hides (_What hangs under a hidden item_), is refused with 403
   `app_module_disabled`, next to `database_archived`; the message names the database id and no item content. The check
   runs in `createItemReportingReplay` (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient`
   and `restoreItemWithClient` for the root's database, in the relation writes (`create`, `set`, `update`, `delete`, and
@@ -721,7 +723,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   projection first; the other kinds reach it after the write's own check passed, so the projection answers a switch that
   was turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
   `module_key` order (`lockAppModuleSwitchesOfDatabase`, which also takes them for an inline database), so a `PATCH
-  /api/app-modules` that disables the app module waits for a write that passed the check and a write that starts after
+/api/app-modules` that disables the app module waits for a write that passed the check and a write that starts after
   it commits is refused. Every caller of these functions with a non-system writer inherits the refusal, the Inbox
   confirm and the Library and Recipes routes included. The same callers refuse a write to a satellite (next bullet).
 - **Schema writes** (`assertReaderDatabaseWrite`, `assertReaderPropertyWrite` and `assertReaderViewWrite` in
@@ -730,7 +732,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   own access check: `database.patch`, `database.archive`, `database.restore`, `property.create`, `property.patch`,
   `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. The select-option writes
   are refused against a closed database and also when they name the option of one, which the select `targetDatabase`
-  of the Inbox item types lists (*Properties* above). A relation property is
+  of the Inbox item types lists (_Properties_ above). A relation property is
   checked for the database it lies in and for the database it points into, where its paired side lives and which a
   patch or delete of this side reaches; `createRelationProperty` checks its source and its target database, and
   `createDatabaseWithProperties` (`database.create` with `properties`, a signed-in person's alone) checks the target of
@@ -743,7 +745,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   write's transaction as the item writes do. A call to the choke point without a reader is the system writer's and is
   not refused, so the seed and provisioning create and change the databases of a disabled app module as before. The
   reads of the same objects answer a closed database as one that does not exist (agents-approvals-and-ai.md,
-  *Per-database grants*).
+  _Per-database grants_).
 - **Curated view membership** (`assertReaderViewMemberWrite` in `chokePoint/readerObjectAccess.ts`). A curated view
   lies in no database, so its members are written through the item a request names. `viewItem.add`, `viewItem.remove`
   and `viewItem.reorder` carry the reader of `schemaReaderOf` (the person's for the person and an agent run, the
@@ -762,7 +764,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   (`databases.owner_project_item_id`), an item of the Files or Inbox database that has at least one live relation
   edge, every live edge of which leads to a live item that lies in a closed database or under one (an item of an
   inline database that hangs under an item of it, a Pages subpage of such an item, at any depth), and a Pages subpage
-  that hangs under what the app module hides (*What hangs under a hidden item*). An edge is live while the item at its
+  that hangs under what the app module hides (_What hangs under a hidden item_). An edge is live while the item at its
   other end is not trashed. The rule is not transitive: one live edge to an item of an open database keeps the item
   visible, and so does an edge to an item that is hidden only because it is a satellite or hangs under one (the link
   rule does not call itself), and so does having no live edge. An Inbox item that capture created is always linked to the Journal day of
@@ -839,13 +841,12 @@ How a switched-off module that owns databases closes them to every reader is dec
   person reader (`PERSON_READER`) or its checks itself.
   - Path (`GET /api/items/:id?include=path`, `getItemPath(id, expansion, reader)`). The requested item is checked like
     a point read: an item of a closed database, a Pages subpage or an item of an inline database under a hidden host
-    answers as an item that does not exist, and a satellite answers an empty chain, which the route turns into the same
-    404. Nothing under a hidden host is readable, so an item the person can read has no hidden ancestor; the chain still
+    answers as an item that does not exist, and a satellite answers an empty chain, which the route turns into the same 404. Nothing under a hidden host is readable, so an item the person can read has no hidden ancestor; the chain still
     leaves out an ancestor that lies in a closed database or is a satellite, as defense in depth for a read that races
     a `PATCH`. The requested item's values and relation expansion follow the reader (`hideClosedRollupValues`,
     `expansionForReader`). Only the requested item's check holds the switch rows. The ancestors are filtered with the
     closed databases read without a lock, like the breadcrumbs of the generic page operations, the listings and the
-    relation expansion of an item read (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds
+    relation expansion of an item read (`agents-approvals-and-ai.md`, _Per-database grants_: only the point check holds
     a switch), so a `PATCH` does not wait for a path read that has passed the requested item and answers from the state
     it read.
   - Delete impact (`GET /api/items/:id/delete-impact`). `computeDeleteImpact` runs as the person: an item of a closed
@@ -894,7 +895,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   a `badgeCounts` invalidation scoped to that person, and, in the call's own transaction, the debounced device badge
   refresh job (`badge-refresh:<userId>`). A tenant without a person gets neither, and a change of Finance or Habits alone
   publishes `appModules` and `overview` only. A changed `transcripts` value also queues, in that same transaction, the
-  recompute of people's last contact (the *Last contact* bullet below). A call that changes nothing, or whose
+  recompute of people's last contact (the _Last contact_ bullet below). A call that changes nothing, or whose
   transaction rolls back, publishes and queues nothing. Those `schema` invalidations carry `appModuleSwitch`, which
   makes the realtime server send them without checking the closed databases, so one about a database that has just
   closed arrives; every other invalidation about a closed database is withheld
@@ -907,7 +908,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
   (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
   it too: it stays closed after that item was purged. A problem is left out as well when its source is a heartbeat a
-  disabled app module owns (`source_table` `project_heartbeats`, see *Heartbeats* below), when its source is a message
+  disabled app module owns (`source_table` `project_heartbeats`, see _Heartbeats_ below), when its source is a message
   of the tick thread of such a heartbeat (`source_table` `semp_messages`: the `reply` problem of an attempt the person
   asked of that thread), or when it was raised for a project that owns a closed database (`project_item_id`: a failed
   run of the project, a guidance drift finding of its guidance); the status then lists no problem, project name, retry,
@@ -918,9 +919,9 @@ How a switched-off module that owns databases closes them to every reader is dec
   `heartbeat_error` of a heartbeat a disabled app module owns, an `agent_run_error` of a run that such a heartbeat
   started or that ran in a project that owns a closed database, an `agent_guidance_drift` or
   `agent_guidance_drift_resolved` about a finding of such a project, or
-  an `approval_pending` whose approval request names closed data (see *Approval
-  requests and their notifications* below): it is not in `GET /api/notifications/unread` or `/resolved`, `POST
-  /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
+  an `approval_pending` whose approval request names closed data (see _Approval
+  requests and their notifications_ below): it is not in `GET /api/notifications/unread` or `/resolved`, `POST
+/api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
   and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
   delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
@@ -936,7 +937,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   heartbeat and `triggerOnItemEventHeartbeats` does not enqueue it, so nothing about it changes: a scheduled heartbeat
   stays enabled and keeps its `next_fire_at`, and the first sweep after the app module is on fires it once. Agents do
   not reach it: the listings and lookups of both read scopes, the manual trigger of the agent tool and the write tools
-  leave it out (agents-approvals-and-ai.md, *Sensitive databases*), and so does the permission manifest every run of a
+  leave it out (agents-approvals-and-ai.md, _Sensitive databases_), and so does the permission manifest every run of a
   project receives (`manifest/permissionManifest.ts`), so neither the name of a hidden heartbeat nor the id of the closed
   database its rule names reaches the run's context. The person's manual trigger (`POST /api/heartbeats/:id/trigger`)
   applies the first half of the rule: a heartbeat of the system project that owns a closed database answers `not_found`
@@ -964,7 +965,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   `isAppModuleSatellite` for the finding's project), the project agent summary (`GET /api/projects/:id/agent-summary`),
   the project heartbeats list (`GET /api/projects/:id/heartbeats`; both through `findProjectVisibleToPerson` in
   `scheduler/heartbeatRunScope.ts`) and, keyed by the heartbeat, the manual trigger (`POST /api/heartbeats/:id/trigger`),
-  which refuses a heartbeat of that project (above, *Heartbeats*). The guidance, drift and project reads decide with
+  which refuses a heartbeat of that project (above, _Heartbeats_). The guidance, drift and project reads decide with
   `isAppModuleSatellite`, so they hold the switch rows `FOR SHARE` like a point read, and a guidance save stores
   nothing. Three of them run in an explicit isolation level, which `withTransaction` never retries, and a `PATCH` writes
   every row it names whether or not the value changes, while the check takes every switch row of the tenant for any
@@ -1005,7 +1006,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   hides: the system project of a closed Books, Movies or Recipes is no project of a transcript (`context.project`, the
   sources of its links, the `projectId` filter of the list), a source file only that app module links to has no
   playback, and `POST /api/transcriptions` answers 404 for it as for an id that names nothing. The calendar
-  timeline and the Journal day leave the transcript of an Event out (*Calendar timeline* above). The related
+  timeline and the Journal day leave the transcript of an Event out (_Calendar timeline_ above). The related
   collections (`GET /api/items/:id/related`) list no Transcripts collection: the database is one the person may not
   read, and for such a reader `listRelatedWithClient` neither counts its route in `relatedRoutes.ts` nor ranks its key
   in the declared related order. The work the app module would start on its own does not start while it is off, and
@@ -1075,7 +1076,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   the rollup values, so it reaches every generic read that hides rollups (an item, a list or a query, for the person,
   an agent's project and an external `/mcp` client), and the Journal period read
   (`GET /api/journal/periods/:type/:period`, which serves the day's item) calls it itself. The transcription
-  checkpoints of a Files item (*Transcripts*, above) are hidden by the same registry. A read without a reader, the
+  checkpoints of a Files item (_Transcripts_, above) are hidden by the same registry. A read without a reader, the
   compute of the day and the search index are not served this way: the search document of a day holds the text of its
   entries only, so it names no target. The reads take no lock, as the listings do.
 - **Approval requests and their notifications** (`appModules/closedApprovalRequests.ts`). A request whose resource
@@ -1086,7 +1087,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   and the Semp references to it; it answers as an unknown request by id and cannot be decided; its `approval_pending`
   notification is left out of the unread and resolved lists, answers as an unknown id and is not pushed
   (`notificationSourceClosedSql`). The request is not changed and shows again, decidable, once the app module is on
-  (agents-approvals-and-ai.md, *Approval requests*). The decision takes the switches `FOR SHARE`; the other reads take
+  (agents-approvals-and-ai.md, _Approval requests_). The decision takes the switches `FOR SHARE`; the other reads take
   no lock.
 - **The origin of an item** (`GET /api/items/:id/origin`) answers as for a missing origin when the item is hidden and
   when the card that created it targets a closed database (the origin names that card), and lists no hidden sibling.
