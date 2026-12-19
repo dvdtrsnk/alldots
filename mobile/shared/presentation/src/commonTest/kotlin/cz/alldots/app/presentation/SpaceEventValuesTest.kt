@@ -67,7 +67,7 @@ class SpaceEventValuesTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `each own value is written once and shown, and a take-back writes none`() = runTest(dispatcher) {
+    @Test fun `each own value is written once and shown and a take-back writes none`() = runTest(dispatcher) {
         val vm = sheet(anEvent(), accessAs(SpaceRole.EDITOR))
 
         ownActions.forEach { vm.onAction(it) }

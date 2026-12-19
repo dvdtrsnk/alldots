@@ -88,7 +88,7 @@ class HttpSpaceCalendarTest {
 
     private val home = CalendarInfo("cal-s", "Home", "#34C759", true, false, true, CalendarKind.OWN, null, "7")
 
-    @Test fun `a space's window reads its own timeline and calendars, asks for no invitations and is the space's`() =
+    @Test fun `a space's window reads its own timeline and calendars asks for no invitations and is the space's`() =
         runTest {
             val recorder = recorder()
             val repository = HttpCalendarRepository(recorder.api.inSpace(SPACE_A), CalendarChanges())

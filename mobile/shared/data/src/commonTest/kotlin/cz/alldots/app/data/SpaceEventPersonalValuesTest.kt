@@ -74,7 +74,7 @@ class SpaceEventPersonalValuesTest {
     private fun personal(vararg values: Pair<String, JsonElement>) =
         EventWrite("PUT", "/api/items/$EVENT/personal", json("values" to json(*values)))
 
-    @Test fun `the member's alert, travel time, answer and private note go only to the personal route of the space`() =
+    @Test fun `the member's alert travel time answer and private note go only to the personal route of the space`() =
         runTest {
             val cases = listOf(
                 ItemChange.Alert(10) to personal("alertMinutes" to JsonPrimitive(10)),

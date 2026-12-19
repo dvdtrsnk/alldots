@@ -330,7 +330,7 @@ class MergedCalendarsTest {
         assertEquals(null, second.nextCursor)
     }
 
-    @Test fun `an agenda page of a space that fails is left out and named, and a personal failure fails the page`() =
+    @Test fun `an agenda page of a space that fails is left out and named and a personal failure fails the page`() =
         runTest {
             own.agenda = { RepositoryResult.Content(CalendarAgendaPage(listOf(entry("own")), null)) }
             family.agenda = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
@@ -345,7 +345,7 @@ class MergedCalendarsTest {
             assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), agenda.page(DAY, "not a cursor"))
         }
 
-    @Test fun `the calendars list holds the personal calendars then each space's, and edits go to their tenant`() =
+    @Test fun `the calendars list holds the personal calendars then each space's and edits go to their tenant`() =
         runTest {
             own.calendars = RepositoryResult.Content(listOf(calendarInfo("mine")))
             family.calendars = RepositoryResult.Content(listOf(calendarInfo("shared", "Home")))
