@@ -29,7 +29,7 @@ Rejected:
 - **A throwaway backend per run.** `mobile/scripts/ui-test-server.mjs` starts a Postgres in a temporary directory and
   the API of the built `backend/` on loopback ports, creates one owner, one space named `UI test space` with one
   project and one task through the API, prints one JSON line with the address and the credentials, and removes
-  everything when it is stopped or when its parent is gone. `scripts/verify` and `check-changed.mjs` start it before
+  everything when it is stopped or when its parent is gone. `mobile/scripts/verify` and `mobile/scripts/check-changed.mjs` start it before
   the Apple UI tests and stop it after them, whatever the result, and a server that does not start fails that command.
 - **A Debug launch environment.** A Debug build reads `ALLDOTS_UI_TEST_SERVER_URL`, `ALLDOTS_UI_TEST_EMAIL` and
   `ALLDOTS_UI_TEST_PASSWORD` (`UITestLaunch` in CoreKit) and then ends the stored session, uses that server and signs
