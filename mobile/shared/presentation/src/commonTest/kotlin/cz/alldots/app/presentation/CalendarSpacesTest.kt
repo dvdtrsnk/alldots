@@ -11,6 +11,7 @@ import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchRepository
 import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -338,6 +339,24 @@ class CalendarSpacesTest : MainDispatcherTest() {
             )
             assertTrue(catalog.calls.none { it.startsWith("impact") || it.startsWith("delete") })
             assertEquals(null, vm.state.value.impact)
+            vm.close()
+        }
+
+    @Test fun `a lost space leaves the list even when a read that still holds it is under way`() =
+        runTest(dispatcher) {
+            val vm = listModel()
+            val gate = CompletableDeferred<Unit>()
+            catalog.readGate = gate
+            vm.onAction(CalendarListAction.Refresh)
+            runCurrent()
+            catalog.calendars = catalog.calendars.filterNot { it.tenant == IN_FAMILY }
+
+            lost.tryEmit(FAMILY_ID)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("work", "shared-team"), vm.state.value.calendars.map { it.id })
             vm.close()
         }
 

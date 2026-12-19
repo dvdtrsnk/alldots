@@ -141,7 +141,9 @@ class MergedCalendarRepository(
  * The agenda of the personal tenant and of every active space, a page from each tenant that has one, merged by day and
  * time. Each tenant pages with its own cursor: [CalendarAgendaPage.nextCursor] holds the cursors of the tenants that
  * have a further page, and the next call reads those tenants only. A space whose page fails is left out of that page
- * and named in [CalendarAgendaPage.unavailableSpaces], and is not read again; a failed personal page fails the page.
+ * and named in [CalendarAgendaPage.unavailableSpaces], and is not read again; a failed personal page fails the page,
+ * and so does a spaces list that cannot be read when the page continues cursors, because the spaces they name cannot
+ * be told from the ones that were lost.
  */
 class MergedCalendarAgendaRepository(
     private val personal: CalendarAgendaRepository,
@@ -157,7 +159,13 @@ class MergedCalendarAgendaRepository(
             } else {
                 null
             }
-            val reads = spaces.activeSpaces().filter { cursors == null || it.id in cursors }.map { space ->
+            val listed = spaces.spaces()
+            if (cursors != null && listed is RepositoryResult.Failure) {
+                personalRead?.cancel()
+                return@coroutineScope listed
+            }
+            val active = (listed as? RepositoryResult.Content)?.value.orEmpty()
+            val reads = active.filter { cursors == null || it.id in cursors }.map { space ->
                 async { space to spaceOf(space.id).agenda.page(from, cursors?.get(space.id)) }
             }.awaitAll()
             when (val own = personalRead?.await()) {

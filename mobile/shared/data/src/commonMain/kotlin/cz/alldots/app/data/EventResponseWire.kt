@@ -4,14 +4,8 @@ import cz.alldots.app.core.EventResponse
 import cz.alldots.app.domain.ItemChange
 import kotlinx.serialization.json.JsonElement
 
-private val RESPONSES = mapOf(
-    "accepted" to EventResponse.ACCEPTED,
-    "tentative" to EventResponse.TENTATIVE,
-    "declined" to EventResponse.DECLINED,
-)
-
 /** The answer stored under [key], `null` for none or one the app does not know. */
-internal fun eventResponseOf(key: String?): EventResponse? = RESPONSES[key]
+internal fun eventResponseOf(key: String?): EventResponse? = EventResponse.entries.firstOrNull { it.wireName() == key }
 
 /** The properties a change of the member's own value of an event writes. */
 internal fun ItemChange.OwnValue.properties(): Map<String, JsonElement> = when (this) {
@@ -22,4 +16,8 @@ internal fun ItemChange.OwnValue.properties(): Map<String, JsonElement> = when (
 }
 
 /** The key under which the server stores [this] answer. */
-internal fun EventResponse.wireName(): String = RESPONSES.entries.first { it.value == this }.key
+internal fun EventResponse.wireName(): String = when (this) {
+    EventResponse.ACCEPTED -> "accepted"
+    EventResponse.TENTATIVE -> "tentative"
+    EventResponse.DECLINED -> "declined"
+}

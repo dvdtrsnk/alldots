@@ -345,6 +345,25 @@ class MergedCalendarsTest {
             assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), agenda.page(DAY, "not a cursor"))
         }
 
+    @Test fun `a page that continues cursors fails when the spaces list cannot be read and drops a lost space`() =
+        runTest {
+            fun pageOf(id: String, cursor: String?) =
+                RepositoryResult.Content(
+                    CalendarAgendaPage(listOf(entry("$id-${cursor ?: 1}")), "next".takeIf { cursor == null }),
+                )
+            own.agenda = { pageOf("own", it) }
+            family.agenda = { pageOf("family", it) }
+            val first = assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, null)).value
+
+            spaces.listed = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), agenda.page(DAY, first.nextCursor))
+
+            spaces.listed = RepositoryResult.Content(listOf(space(SPACE_B, "Team", SpaceRole.VIEWER)))
+            val rest = assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, first.nextCursor)).value
+            assertEquals(listOf("own-next"), rest.entries.map { it.id })
+            assertTrue(rest.unavailableSpaces.isEmpty())
+        }
+
     @Test fun `the calendars list holds the personal calendars then each space's and edits go to their tenant`() =
         runTest {
             own.calendars = RepositoryResult.Content(listOf(calendarInfo("mine")))

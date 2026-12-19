@@ -142,7 +142,7 @@ class CalendarListViewModel internal constructor(
         val owner = Tenant.Space(spaceId)
         if (infos.none { it.tenant == owner }) return
         show(infos.filterNot { it.tenant == owner }, null)
-        if (job?.isActive != true) load()
+        load()
     }
 
     private fun show(calendars: List<CalendarInfo>, known: List<InternetAccount>?) {

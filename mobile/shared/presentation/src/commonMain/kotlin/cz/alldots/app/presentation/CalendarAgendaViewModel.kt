@@ -126,13 +126,10 @@ class CalendarAgendaViewModel internal constructor(
         }
     }
 
-    /** The space is gone: what was read of it leaves the list, and the list is read again without it. */
+    /** The space is gone: its search matches leave the screen and the agenda is read again without it. */
     private fun dropSpace(spaceId: String) {
-        val owner = Tenant.Space(spaceId)
-        entries = entries.filterNot { it.tenant == owner }
         update { current ->
             current.copy(
-                days = entries.toDays(),
                 matches = current.matches
                     .map { day -> day.copy(entries = day.entries.filterNot { it.spaceId == spaceId }) }
                     .filter { it.entries.isNotEmpty() },

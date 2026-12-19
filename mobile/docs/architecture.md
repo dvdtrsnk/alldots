@@ -858,8 +858,9 @@ nothing.
 The calendar merges the tenants of the person on the device
 (`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`): `MergedCalendarRepository`,
 `MergedCalendarAgendaRepository` and `MergedCalendarCatalogRepository` (`shared/data`) read the personal tenant and each
-active space with one request per tenant, each answer kept per tenant, and merge them by time. A failed personal read
-fails the screen; a space whose read fails is left out and named in `unavailableSpaces`. The key of an item on screen
+active space with one request per tenant, each answer kept per tenant. The window and the agenda merge the entries by
+time; the calendars list holds the personal calendars first and then each space's. A failed personal read fails the
+screen; a space whose read fails is left out and named in `unavailableSpaces`. The key of an item on screen
 (`CalendarItem.key`, `CalendarAgendaEntry.key`) includes its space, so two tenants' items with one id stay two; a space's
 item opens in its space, is moved there and is read-only for a viewer.
 
