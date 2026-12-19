@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -83,7 +84,26 @@ abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialS
     }
 
     protected fun update(transform: (State) -> State) {
-        mutableState.update(transform)
+        mutableState.update { scoped(transform(it)) }
+    }
+
+    /**
+     * Applied to every state [update] publishes, for what a screen keeps for its whole life (the space it shows, what
+     * its member may do there), which a state replaced wholesale would otherwise lose.
+     */
+    protected open fun scoped(state: State): State = state
+
+    /**
+     * Follows what the member may do in the space of [access] for as long as the screen lives: [changed] runs with
+     * whether they can only read, once the role is read and again whenever a refused write ends their right to write.
+     * A screen outside a space passes `null` and follows nothing.
+     */
+    protected fun followReadOnly(access: SpaceAccess?, changed: (Boolean) -> Unit) {
+        if (access == null) return
+        viewModelScope.launch {
+            access.refresh()
+            access.readOnly.collect { changed(it) }
+        }
     }
 
     /**

@@ -62,6 +62,7 @@ internal data class SchemaPropertyDto(
     val name: String = "",
     val owner: String = "user",
     val filterable: Boolean = false,
+    val personal: Boolean = false,
     val options: List<OptionDto> = emptyList(),
     val config: PropertyConfigDto = PropertyConfigDto(),
 ) {
@@ -74,6 +75,7 @@ internal data class SchemaPropertyDto(
         targetDatabaseId = config.targetDatabaseId,
         system = owner == "system",
         filterable = filterable,
+        personal = personal,
     )
 }
 

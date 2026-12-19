@@ -62,18 +62,25 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         version: String,
         changes: Map<String, FieldValue?>,
     ): RepositoryResult<CollectionItem> {
+        val encoded = JsonObject(
+            changes.mapValues { (key, value) -> encodeValue(database.property(key)?.kind ?: PropertyKind.TEXT, value) },
+        )
+        // In a space the member's own values go to the personal route, after the rest.
+        val own = if (api.spaceId == null) emptySet() else changes.keys.filter { database.property(it)?.personal == true }
+        val shared = JsonObject(encoded - own.toSet())
+        if (shared.isEmpty() && own.isNotEmpty()) return decodeItem(sendPersonal(itemId, JsonObject(encoded)))
         val body = buildJsonObject {
             put("ifVersion", version)
-            put(
-                "properties",
-                JsonObject(
-                    changes.mapValues { (key, value) ->
-                        encodeValue(database.property(key)?.kind ?: PropertyKind.TEXT, value)
-                    },
-                ),
-            )
+            put("properties", shared)
         }
-        return decodeItem(api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString()))
+        val written = api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString())
+        if (own.isEmpty() || written is ApiResponse.Failure) return decodeItem(written)
+        return decodeItem(sendPersonal(itemId, JsonObject(encoded.filterKeys { it in own })))
+    }
+
+    private suspend fun sendPersonal(itemId: String, values: JsonObject): ApiResponse {
+        val body = buildJsonObject { put("values", values) }
+        return api.send(HttpMethod.Put, "${itemPath(itemId)}/personal", body = body.toString())
     }
 
     override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit> =

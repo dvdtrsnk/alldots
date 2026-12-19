@@ -190,7 +190,7 @@ internal class HttpItemRepository(
         is ItemChange.Reminder,
         is ItemChange.Reschedule,
         is ItemChange.Arrange,
-        -> writes.patch(item.id, change.properties(item.kind), item.version).map { }
+        -> writes.patch(item.id, change.properties(item.kind), item.version, WorkKeys.databaseKey(item.kind)).map { }
         is ItemChange.Repeat -> setRepeat(item, change)
         is ItemChange.SeriesEnd -> RepositoryResult.Failure(FailureKind.REJECTED)
         ItemChange.SkipOccurrence ->

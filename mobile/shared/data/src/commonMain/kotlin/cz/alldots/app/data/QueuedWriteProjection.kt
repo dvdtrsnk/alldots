@@ -94,6 +94,7 @@ internal object QueuedWriteProjection {
     private fun applyOne(read: ApiRequest, element: JsonElement, write: PendingWrite, context: ProjectionContext) =
         when (write.route) {
             QueuedRoute.PATCH_ITEM -> patched(element, write, context)
+            QueuedRoute.SET_PERSONAL -> personallyPatched(element, write)
             QueuedRoute.DELETE_ITEM -> deleted(element, write.targetId())
             QueuedRoute.CREATE_ITEM -> created(read, element, write, context)
             QueuedRoute.ADD_RELATION, QueuedRoute.REMOVE_RELATION, QueuedRoute.SET_RELATION ->
@@ -149,6 +150,21 @@ internal object QueuedWriteProjection {
                         node + ENTRY_FIELDS.mapNotNull { (property, field) -> change[property]?.let { field to it } },
                     )
                     else -> node
+                }
+            },
+        )
+    }
+
+    /** The member's own values of an item, which an answer of the space carries among the item's properties. */
+    private fun personallyPatched(element: JsonElement, write: PendingWrite): JsonElement {
+        val id = write.targetId()
+        val values = parseJsonObject(write.request.body)?.objectAt("values") ?: return element
+        return element.rewritten(
+            change = { node ->
+                if (node.isItem(id)) {
+                    JsonObject(node + ("properties" to JsonObject((node.objectAt("properties") ?: emptyMap()) + values)))
+                } else {
+                    node
                 }
             },
         )

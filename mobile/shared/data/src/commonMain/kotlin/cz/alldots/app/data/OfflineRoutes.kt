@@ -114,6 +114,13 @@ internal enum class QueuedRoute(
         shownAtOnce = true,
         change = ChangeKind.CHANGED,
     ),
+    SET_PERSONAL(
+        HttpMethod.Put,
+        "/api/items/[^/]+/personal",
+        "PUT /api/items/:id/personal",
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
     DELETE_ITEM(
         HttpMethod.Delete,
         "/api/items/[^/]+",
