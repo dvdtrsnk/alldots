@@ -42,6 +42,7 @@ import {
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   EVENT_TIME_ZONE_PROPERTY_KEY,
 } from "../calendar/syncedEventKeys.js";
+import { TIMELINE_VISIBILITIES, TIMELINE_VISIBILITY_KEY } from "../calendar/timelineVisibilityKeys.js";
 import { createProps, selectConfig, type PropSpec } from "./propSpecs.js";
 
 /** The core databases of a personal tenant; a space has no Health records and no Journal. */
@@ -210,6 +211,14 @@ export async function seedTenDatabasesInTransaction(
     await createBuiltInProps(client, tasks.id, [
       { key: "assignees", name: "Assignees", type: "member", owner: "user" },
       PRIVATE_NOTE_PROP,
+      {
+        key: TIMELINE_VISIBILITY_KEY,
+        name: null,
+        type: "select",
+        owner: "user",
+        personal: true,
+        config: selectConfig(TIMELINE_VISIBILITIES),
+      },
     ]);
   }
 
@@ -343,6 +352,14 @@ export async function seedTenDatabasesInTransaction(
   if (!personal) {
     await createBuiltInProps(client, events.id, [
       PRIVATE_NOTE_PROP,
+      {
+        key: TIMELINE_VISIBILITY_KEY,
+        name: null,
+        type: "select",
+        owner: "user",
+        personal: true,
+        config: selectConfig(TIMELINE_VISIBILITIES),
+      },
       {
         key: "response",
         name: null,

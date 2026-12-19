@@ -227,6 +227,17 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `alarm` (its reminder rings as a system alarm on the phone) and `null` minutes; a
   virtual occurrence takes its series' values, and a subscribed event has none. The mobile apps plan their local
   reminders from them.
+- In a space the timeline and the agenda, which keeps what the timeline keeps, are the requesting member's own day:
+  - Every stored row is read with the member's personal values projected onto it (`projectPersonalValues`), so the
+    `alertMinutes` and `travelMinutes` of an Event entry and the `notifications` and `alarm` of a Task entry are the
+    member's own, else the property's default. A series' template holds no personal value in a space, so a virtual
+    Task occurrence takes them from the member's values of its series' Task (`task_recurrence.item_id`).
+  - `applyMemberDay` (`calendar/timelineMemberDay.ts`) runs once after the sources. A Task entry (a Task, its traces
+    and its occurrences, a virtual occurrence following its series' Task) is kept when the member's
+    `timelineVisibility` of the Task is `shown`, or is empty and the Task's `assignees` contain the member. An Event
+    entry is dropped when the member's value is `hidden`: an occurrence item's own value, else its series' value, and
+    a virtual occurrence's the series'. Hidden calendars stay a display preference that the clients apply.
+  - A personal tenant's timeline and agenda are not filtered, and its reminder values are the stored ones.
 - A companion Event (one with `subscribedEventKey`, see *Event pages*) is never a timeline entry: the subscribed
   event it is the page of is.
 - `attachTaskInEventState` (`calendar/timelineTaskInEvent.ts`) runs once after the sources, batched, at the context's

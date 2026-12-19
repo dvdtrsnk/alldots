@@ -124,6 +124,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/timeline",
       handlerExport: "createCalendarTimelineRouteHandler",
+      space: "read",
       // One call merges Events and Tasks of a range with calendar, project and people; the generic query reads one
       // database at a time without relations.
       justification: "single-consumer-read",
@@ -133,6 +134,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/agenda",
       handlerExport: "createCalendarAgendaRouteHandler",
+      space: "read",
       // One list continuing from a day in either direction, cursor-paged across Events and Tasks.
       justification: "single-consumer-read",
     },
@@ -141,6 +143,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/calendars/:id/cancellation-impact",
       handlerExport: "createCalendarCancellationImpactRouteHandler",
+      space: "read",
       // Counts what a calendar deletion affects for the confirmation dialog.
       justification: "single-consumer-read",
     },

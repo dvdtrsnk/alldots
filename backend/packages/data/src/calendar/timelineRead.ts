@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import { projectPersonalValues } from "../personalValues/personalReads.js";
 import { eventEnd, getCalendarClock, type WallClock } from "../calendarTime.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -13,6 +14,7 @@ import { logger } from "./logger.js";
 import { shiftDays } from "./recurrenceExpansion.js";
 import { readEventTimeZone, scheduleInTenantZone } from "./syncedEventFields.js";
 import { createCalendarTimelineLookups, type CalendarTimelineLookups } from "./timelineLookups.js";
+import { applyMemberDay } from "./timelineMemberDay.js";
 import { attachTaskInEventState } from "./timelineTaskInEvent.js";
 import {
   CALENDAR_TIMELINE_SOURCES,
@@ -290,7 +292,7 @@ export async function toTimelineItems(
   rows: StoredRow[],
   context: Pick<CalendarTimelineContext, "timezone" | "lookups">,
 ): Promise<CalendarTimelineItem[]> {
-  const scheduled: { row: StoredRow; schedule: Schedule }[] = [];
+  const readable: { row: StoredRow; schedule: Schedule }[] = [];
   for (const row of rows) {
     const read = readZonedSchedule(kind, row.properties, context.timezone);
     if ("invalidKey" in read) {
@@ -300,8 +302,13 @@ export async function toTimelineItems(
       );
       continue;
     }
-    scheduled.push({ row, schedule: read });
+    readable.push({ row, schedule: read });
   }
+  // In a space the reminder values are the requesting member's own, never what the row stores.
+  const scheduled = await projectPersonalValues(
+    client,
+    readable.map(({ row, schedule }) => ({ id: row.id, databaseId, properties: row.properties, row, schedule })),
+  );
 
   const edges = await readEdges(
     client,
@@ -336,7 +343,7 @@ export async function toTimelineItems(
   const calendars = await context.lookups.calendarIds();
   const tasksCalendarId = calendars.systemCalendarIds.get("tasks") ?? null;
 
-  return scheduled.map(({ row, schedule }) => {
+  return scheduled.map(({ row, schedule, properties }) => {
     const isEvent = kind === "event";
     const project = liveTargets(row.id, "project")[0];
     const calendarId = isEvent ? (targetIds(row.id, "calendar")[0] ?? calendars.defaultCalendarId) : tasksCalendarId;
@@ -356,7 +363,7 @@ export async function toTimelineItems(
       calendarId,
       status: isEvent ? null : text(row.properties.status),
       place: isEvent ? text(row.properties.place) : null,
-      ...reminderInputs(kind, row.properties),
+      ...reminderInputs(kind, properties),
       project:
         project === undefined
           ? null
@@ -623,7 +630,8 @@ export async function readCalendarTimeline(
   };
   const read: CalendarTimelineEntry[] = [];
   for (const source of CALENDAR_TIMELINE_SOURCES) read.push(...(await source.readItems(client, context)));
-  const attached = await attachTaskInEventState(client, read, context);
+  const shown = await applyMemberDay(client, read, context.lookups);
+  const attached = await attachTaskInEventState(client, shown, context);
   const tentative = await readTentativeEventIds(
     client,
     attached.filter((entry) => entry.kind === "event").map((entry) => entry.id),
