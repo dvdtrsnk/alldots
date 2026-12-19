@@ -25,6 +25,9 @@ sealed interface FieldValue {
     data class Choices(val keys: List<String>) : FieldValue
     data class Targets(val targets: List<RelationTarget>) : FieldValue
     data class File(val blob: BlobRef) : FieldValue
+
+    /** The user ids of the members a member property holds; at least one. */
+    data class Members(val userIds: List<String>) : FieldValue
 }
 
 /**
@@ -52,6 +55,9 @@ data class CollectionItem(
     val origins: Map<String, ValueOrigin>,
     val createdAt: String,
     val version: String,
+    /** The user id of the member who created the item and of the one who last changed it; `null` for neither known. */
+    val createdBy: String? = null,
+    val lastEditedBy: String? = null,
 )
 
 /** One collection connected to an item, with the filter that selects exactly the connected items. */

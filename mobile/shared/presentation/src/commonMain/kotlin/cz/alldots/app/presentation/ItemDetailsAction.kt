@@ -72,6 +72,9 @@ sealed interface ItemDetailsAction {
     data class TogglePerson(val personId: String) : ItemDetailsAction
     data class RemoveFile(val fileId: String) : ItemDetailsAction
 
+    /** Assigns a task of a space to exactly these members, from the member picker; an empty list assigns none. */
+    data class SetAssignees(val userIds: List<String>) : ItemDetailsAction
+
     /** Stops the project or the people following their source. */
     data class Unlink(val value: LinkedValue) : ItemDetailsAction
 

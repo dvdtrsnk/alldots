@@ -175,6 +175,10 @@ internal object Filter {
 
     fun equals(property: String, value: String): JsonObject = scalar("equals", property, JsonPrimitive(value))
 
+    /** `in`: the value of [property], or any of the values of a list property, is one of [values]. */
+    fun oneOf(property: String, values: List<String>): JsonObject =
+        scalar("in", property, JsonArray(values.map(::JsonPrimitive)))
+
     fun equals(property: String, value: Boolean): JsonObject = scalar("equals", property, JsonPrimitive(value))
 
     fun notEquals(property: String, value: String): JsonObject = scalar("not_equals", property, JsonPrimitive(value))

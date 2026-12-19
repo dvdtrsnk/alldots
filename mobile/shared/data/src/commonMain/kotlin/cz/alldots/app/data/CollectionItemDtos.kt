@@ -33,6 +33,8 @@ internal data class CollectionItemDto(
     val blobs: Map<String, BlobDto> = emptyMap(),
     val createdAt: String = "",
     val version: String = "",
+    val createdBy: String? = null,
+    val lastEditedBy: String? = null,
 ) {
     fun toDomain(database: CollectionDatabase): CollectionItem {
         val values = LinkedHashMap<String, FieldValue>()
@@ -45,7 +47,7 @@ internal data class CollectionItemDto(
             if (value != null) values[property.key] = value
         }
         derived?.apply(values, database)
-        return CollectionItem(id, databaseId, values, originsOf(), createdAt, version)
+        return CollectionItem(id, databaseId, values, originsOf(), createdAt, version, createdBy, lastEditedBy)
     }
 
     private fun targetsOf(targets: List<CollectionRelationTargetDto>): FieldValue =

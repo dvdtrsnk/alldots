@@ -57,6 +57,11 @@ data class WorkItem(
     val series: SeriesPlace? = null,
     /** The last day the series of a repeating event occurs on (`YYYY-MM-DD`), `null` for a series without an end. */
     val seriesEnd: String? = null,
+    /** The user ids of the members a task of a space is assigned to. */
+    val assignees: List<String> = emptyList(),
+    /** The user id of the member who created the item and of the one who last changed it; `null` for neither known. */
+    val createdBy: String? = null,
+    val lastEditedBy: String? = null,
 ) {
     /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
     val isUnstoredOccurrence: Boolean get() = '@' in id
@@ -138,6 +143,8 @@ sealed interface ItemChange {
     data class AddPerson(val personId: String) : ItemChange
     data class RemovePerson(val personId: String) : ItemChange
     data class RemoveFile(val fileId: String) : ItemChange
+    /** Assigns a task of a space to exactly these members; an empty list assigns none. */
+    data class Assignees(val userIds: List<String>) : ItemChange
     data class Unlink(val value: LinkedValue) : ItemChange
     data class Relink(val value: LinkedValue) : ItemChange
 }

@@ -189,6 +189,7 @@ private fun propertiesOf(schema: CollectionSchema?, envelope: InboxEnvelope?): M
             PropertyKind.FILE,
             PropertyKind.IMAGE,
             PropertyKind.URL,
+            PropertyKind.MEMBER,
             PropertyKind.OTHER,
             -> InboxPropertyType.OTHER
         }

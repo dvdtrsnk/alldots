@@ -65,6 +65,7 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.SelectProject,
     is ItemDetailsAction.TogglePerson,
     is ItemDetailsAction.RemoveFile,
+    is ItemDetailsAction.SetAssignees,
     is ItemDetailsAction.Unlink,
     is ItemDetailsAction.Relink,
     -> false

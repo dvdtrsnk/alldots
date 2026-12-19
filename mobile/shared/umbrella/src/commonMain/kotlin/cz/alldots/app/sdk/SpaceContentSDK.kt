@@ -14,6 +14,9 @@ import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SessionStatus
+import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.Tenant
@@ -21,6 +24,7 @@ import cz.alldots.app.domain.note.PageChanges
 import cz.alldots.app.presentation.CollectionViewModelFactory
 import cz.alldots.app.presentation.DetailRepositories
 import cz.alldots.app.presentation.ItemDetailsViewModel
+import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.TasksStart
@@ -47,6 +51,7 @@ class SpaceContentSDK internal constructor(
     val spaceId: String,
     api: AuthenticatedApi,
     auth: AuthRepository,
+    spaces: SpacesRepository,
     syncChanges: SyncChanges,
     pageChanges: PageChanges,
     undo: UndoCenter,
@@ -57,6 +62,11 @@ class SpaceContentSDK internal constructor(
 
     /** What the member may do in the space; a screen of it offers no edit while it can only read. */
     private val access = api.spaceAccess(spaceId)
+
+    /** The members of the space, and who of them is signed in. */
+    private val directory = SpaceDirectory(spaceId, spaces) {
+        (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id
+    }
 
     /** Emits once when the space is gone from the person's spaces, after what the device kept of it was deleted. */
     val lost: Flow<Unit> = lostSpaces.filter { it == spaceId }.map { }
@@ -84,6 +94,7 @@ class SpaceContentSDK internal constructor(
         undo,
         emptyFlow(),
         access,
+        directory,
     )
 
     /** The generic collection screens of the space: any of its databases' items, and one item of it. */
@@ -96,6 +107,7 @@ class SpaceContentSDK internal constructor(
             work.details,
             undo,
             access,
+            directory,
         ),
     )
 
@@ -108,6 +120,10 @@ class SpaceContentSDK internal constructor(
     /** The tasks of the space. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =
         workViewModels.tasksViewModel(today, start)
+
+    /** Picks members of the space; [chosen] are the user ids of the members that start marked. */
+    fun memberPickerViewModel(chosen: List<String>): MemberPickerViewModel =
+        workViewModels.memberPickerViewModel(directory, chosen)
 
     /** The Podrobnosti sheet of the task or event [itemId] of the space. */
     fun itemDetailsViewModel(kind: ItemKind, itemId: String): ItemDetailsViewModel =

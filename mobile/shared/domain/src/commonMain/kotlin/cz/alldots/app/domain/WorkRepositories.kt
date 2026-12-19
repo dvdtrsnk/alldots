@@ -12,8 +12,11 @@ import kotlinx.coroutines.flow.merge
 
 /** The task lists. */
 interface TaskRepository {
-    /** The tasks of [scope] the person may see, each with its project. */
-    suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>>
+    /**
+     * The tasks of [scope] the person may see, each with its project; with [assignee] only those assigned to that
+     * member of the space.
+     */
+    suspend fun tasks(scope: TaskScope, assignee: String? = null): RepositoryResult<List<WorkItem>>
 
     suspend fun create(task: NewTask): RepositoryResult<WorkItem>
 }

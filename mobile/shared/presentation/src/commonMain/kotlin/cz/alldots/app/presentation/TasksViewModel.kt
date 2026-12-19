@@ -12,6 +12,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -49,6 +50,7 @@ internal class TasksDependencies(
     val undo: UndoCenter,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     val access: SpaceAccess? = null,
+    val directory: SpaceDirectory? = null,
 )
 
 /**
@@ -137,7 +139,7 @@ class TasksViewModel internal constructor(
         if (isClosed) return
         if (readOnly && action.writes()) return
         when (action) {
-            is TasksAction.SelectTab -> if (action.tab != state.value.tab) {
+            is TasksAction.SelectTab -> if (action.tab != state.value.tab && action.tab.offeredIn(state.value)) {
                 update { it.copy(tab = action.tab, newTaskDate = action.tab.newTaskDate(today())) }
                 load(Load.TAB)
             }
@@ -165,6 +167,9 @@ class TasksViewModel internal constructor(
     }
 
     /** Whether [this] creates, edits, deletes or moves a task: a member who can only read has none of them. */
+    /** The list of the tasks assigned to the person belongs to a space only. */
+    private fun TasksTab.offeredIn(current: TasksState): Boolean = current.inSpace || this != TasksTab.ASSIGNED_TO_ME
+
     private fun TasksAction.writes(): Boolean = when (this) {
         is TasksAction.SelectTab,
         TasksAction.ToggleHideDone,
@@ -459,7 +464,12 @@ private suspend fun TasksDependencies.fetch(
     }
     return prepared.then { ready ->
         val habitSeries = if (habitsEnabled) habits.runningSeries() else emptySet()
-        tasks.tasks(tab.scope()).map { Fetched(ready, it, habitSeries) }
+        val assignee = if (tab == TasksTab.ASSIGNED_TO_ME) {
+            directory?.me ?: return@then RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        } else {
+            null
+        }
+        tasks.tasks(tab.scope(), assignee).map { Fetched(ready, it, habitSeries) }
     }
 }
 
@@ -471,7 +481,7 @@ private const val UNDO_MILLIS = 5_000L
 private fun TasksTab.scope(): TaskScope = when (this) {
     TasksTab.TODAY -> TaskScope.TODAY
     TasksTab.PLANNED -> TaskScope.PLANNED
-    TasksTab.ALL -> TaskScope.ALL
+    TasksTab.ALL, TasksTab.ASSIGNED_TO_ME -> TaskScope.ALL
 }
 
 /**

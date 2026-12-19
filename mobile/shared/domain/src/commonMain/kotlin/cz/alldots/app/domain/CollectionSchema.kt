@@ -22,6 +22,9 @@ enum class PropertyKind {
     IMAGE,
     URL,
     COLOR,
+
+    /** A list of members of the space the database is in. */
+    MEMBER,
     OTHER,
 }
 

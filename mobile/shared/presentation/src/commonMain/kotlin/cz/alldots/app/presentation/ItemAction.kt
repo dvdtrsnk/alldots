@@ -34,6 +34,9 @@ sealed interface ItemAction {
         data class SetNumber(val propertyKey: String, val number: Double?) : Edit
         data class SetFlag(val propertyKey: String, val on: Boolean) : Edit
 
+        /** Writes a member property: exactly these members, from the member picker; none clears it. */
+        data class SetMembers(val propertyKey: String, val userIds: List<String>) : Edit
+
         /** Writes a select (one key or none) or multi-select (any number of keys). */
         data class SetChoices(val propertyKey: String, val keys: List<String>) : Edit
 

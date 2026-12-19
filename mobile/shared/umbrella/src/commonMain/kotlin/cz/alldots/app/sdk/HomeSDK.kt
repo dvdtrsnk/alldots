@@ -205,6 +205,7 @@ class HomeSDK(
                 spaceId,
                 auth.api.inSpace(spaceId, changes),
                 auth,
+                HttpSpacesRepository(auth.api),
                 syncChanges,
                 pageChanges,
                 undo,

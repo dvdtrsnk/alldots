@@ -15,6 +15,7 @@ import cz.alldots.app.domain.TrailLogEntry
 import cz.alldots.app.domain.WorkItem
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 private val STATUSES = mapOf(
     "notDone" to TaskStatus.NOT_DONE,
@@ -81,8 +82,15 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         trail = if (kind == ItemKind.TASK) properties.trail() else null,
         series = properties.seriesPlace(),
         seriesEnd = seriesEnd.takeIf { kind == ItemKind.EVENT && rule != null },
+        assignees = properties.texts(WorkKeys.ASSIGNEES),
+        createdBy = createdBy,
+        lastEditedBy = lastEditedBy,
     )
 }
+
+/** The strings of an array property, empty when it is missing, `null` or not an array. */
+private fun JsonObject.texts(key: String): List<String> =
+    (this[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content }
 
 /** The series a stored occurrence belongs to and the rule day it stands for, when it is one. */
 private fun JsonObject.seriesPlace(): SeriesPlace? {

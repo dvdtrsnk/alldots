@@ -136,6 +136,7 @@ private val KINDS = mapOf(
     "image" to PropertyKind.IMAGE,
     "url" to PropertyKind.URL,
     "color" to PropertyKind.COLOR,
+    "member" to PropertyKind.MEMBER,
 )
 
 /** The kind a property type of the server is drawn as; a type no screen draws is [PropertyKind.OTHER]. */
