@@ -5,15 +5,15 @@ title: "[shared-spaces-4 05/08] Show every space's calendar in the Apple Calenda
 kind: "implementation"
 state: "open"
 stateReason: null
-labels: ["spec:proposed"]
+labels: ["spec:approved"]
 parent: "sp-63df3d36-babe-435b-8689-93c1b0eafe51"
 assignees: []
 milestone: null
 createdAt: "2026-12-19T11:01:03.691Z"
-updatedAt: "2026-12-19T11:01:03.691Z"
+updatedAt: "2026-12-19T11:17:15.605Z"
 closedAt: null
 source: null
-approval: null
+approval: {"specSha256":"da77c118369dc1e1cc4f2fbc350370f5c68e8adb8f65607576e0e32973d26ff1","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-19T11:17:15.605Z"}
 resolution: null
 ---
 **Blocked by:** sp-3a2e8184-4a09-4125-862c-4a8e39baf695, sp-6fab72be-407a-4cad-981d-55b79474f838
