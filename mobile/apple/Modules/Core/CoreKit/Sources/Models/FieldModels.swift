@@ -3,7 +3,7 @@ import Foundation
 /// How a property of an item is drawn and edited.
 public enum FieldKind: Equatable, Sendable {
 
-    case text, longText, number, select, multiSelect, date, time, checkbox, relation, file, url
+    case text, longText, number, select, multiSelect, date, time, checkbox, relation, file, url, member
 }
 
 /// A choice of a select property; the label is in the language of the signed-in person.
@@ -42,6 +42,33 @@ public struct FieldTarget: Equatable, Sendable, Hashable {
     }
 }
 
+/// A member of a space as a screen names them: the display name, else the e-mail address. A former member left the
+/// space or was removed from it.
+public struct MemberView: Equatable, Sendable, Hashable {
+
+    public let userId: String
+    public let name: String
+    public let former: Bool
+
+    public init(userId: String, name: String, former: Bool) {
+        self.userId = userId
+        self.name = name
+        self.former = former
+    }
+}
+
+/// Who created an item of a space and who last changed it; nil is an attribution nobody holds any more.
+public struct Attribution: Equatable, Sendable {
+
+    public let createdBy: MemberView?
+    public let lastChangedBy: MemberView?
+
+    public init(createdBy: MemberView?, lastChangedBy: MemberView?) {
+        self.createdBy = createdBy
+        self.lastChangedBy = lastChangedBy
+    }
+}
+
 /// What a property holds, ready to draw.
 public enum FieldContent: Equatable, Sendable {
 
@@ -56,6 +83,8 @@ public enum FieldContent: Equatable, Sendable {
     case link(String)
     case choices([FieldOption])
     case targets([FieldTarget])
+    /// The members of a space a member property holds, by name.
+    case members([MemberView])
     case blob(blobId: String, filename: String?, mimeType: String, byteSize: Int64)
 }
 

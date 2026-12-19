@@ -86,6 +86,10 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var inSpace: Bool
     /// The member can only read the space: the screen offers no create, edit, trash or reorder.
     public var readOnly: Bool
+    /// The members a task of a space is assigned to, by name; empty for an event and outside a space.
+    public var assignees: [MemberView]
+    /// Who created the item and who last changed it, in a space; nil outside one or when neither is named.
+    public var attribution: Attribution?
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -129,7 +133,9 @@ public struct ItemDetailsState: Equatable, Sendable {
         repeating: Bool = false,
         askingScope: Bool = false,
         inSpace: Bool = false,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        assignees: [MemberView] = [],
+        attribution: Attribution? = nil
     ) {
         self.phase = phase
         self.kind = kind
@@ -173,6 +179,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.askingScope = askingScope
         self.inSpace = inSpace
         self.readOnly = readOnly
+        self.assignees = assignees
+        self.attribution = attribution
     }
 }
 
@@ -260,6 +268,8 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case selectProject(String?)
     case togglePerson(String)
     case removeFile(String)
+    /// Assigns a task of a space to exactly these members (user ids), from the member picker; none clears it.
+    case setAssignees([String])
     /// Stops the project or the people following their source.
     case unlink(LinkedValue)
     /// Makes the project or the people follow their source again.

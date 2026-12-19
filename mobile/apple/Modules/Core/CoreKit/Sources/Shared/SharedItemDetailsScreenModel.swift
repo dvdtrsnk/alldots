@@ -89,7 +89,9 @@ extension SharedItemDetailsScreenModel {
             repeating: state.repeating,
             askingScope: state.askingScope,
             inSpace: state.inSpace,
-            readOnly: state.readOnly
+            readOnly: state.readOnly,
+            assignees: state.assignees.map(MemberView.init),
+            attribution: state.attribution.map(Attribution.init)
         )
     }
 
@@ -154,6 +156,7 @@ extension ItemDetailsAction {
         case .selectProject(let id): SharedSDK.ItemDetailsActionSelectProject(projectId: id)
         case .togglePerson(let id): SharedSDK.ItemDetailsActionTogglePerson(personId: id)
         case .removeFile(let id): SharedSDK.ItemDetailsActionRemoveFile(fileId: id)
+        case .setAssignees(let userIds): SharedSDK.ItemDetailsActionSetAssignees(userIds: userIds)
         case .unlink(let value): SharedSDK.ItemDetailsActionUnlink(value: value.shared)
         case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared

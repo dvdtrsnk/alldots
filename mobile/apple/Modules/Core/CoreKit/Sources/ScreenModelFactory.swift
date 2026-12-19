@@ -13,6 +13,15 @@ public protocol ContentScreenModelFactory: AnyObject, Sendable {
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
 }
 
+/// The screen models of one shared space: the ones its content has in common with a person's own data, and the member
+/// picker of its member properties, which a person's own data has no use for.
+@MainActor
+public protocol SpaceScreenModelFactory: ContentScreenModelFactory {
+
+    /// Picks members of the space; `chosen` are the user ids that start marked.
+    func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel
+}
+
 /// Creates one new screen model per call. The caller (a screen's ViewModel) owns the result; releasing
 /// it closes the shared ViewModel behind it. The factory itself creates the models of the person's own data; a shared
 /// space has its own `makeSpace(spaceId:)`.
@@ -87,7 +96,7 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
     func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel
     /// The screens of the shared space `spaceId`: its overview, tasks, collections, items and pages, over the space's
     /// data only. `makeLostSpaces()` says when the person is no member of the space any more.
-    func makeSpace(spaceId: String) -> any ContentScreenModelFactory
+    func makeSpace(spaceId: String) -> any SpaceScreenModelFactory
     /// The ids of the spaces the person lost, each once, after the device deleted what it kept of the space.
     func makeLostSpaces() -> any LostSpacesModel
 

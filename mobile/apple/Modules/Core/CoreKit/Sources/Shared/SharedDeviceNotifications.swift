@@ -200,7 +200,7 @@ extension SharedDeviceNotifications {
     static func target(_ target: any SharedSDK.NotificationTarget) -> NotificationTarget {
         switch onEnum(of: target) {
         case .event(let event): .event(id: event.eventId)
-        case .task(let task): .task(id: task.taskId)
+        case .task(let task): .task(id: task.taskId, spaceId: task.spaceId)
         case .invitations: .invitations
         case .spaces: .spaces
         }
