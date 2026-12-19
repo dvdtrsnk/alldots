@@ -127,11 +127,6 @@ private extension NewItemFormView {
         groups.flatMap(\.calendars)
     }
 
-    /// The spaces a task can be put in.
-    var spaces: [NewItemSpace] {
-        groups.compactMap(\.space)
-    }
-
     /// The chosen calendar's colour and name, and its source when another calendar has the same name; a tap opens
     /// the chooser, which lists the calendars by source.
     var calendarRow: some View {
@@ -179,6 +174,11 @@ private extension NewItemFormView {
 
 // MARK: - Task
 private extension NewItemFormView {
+    /// The spaces a task can be put in.
+    var spaces: [NewItemSpace] {
+        groups.compactMap(\.space)
+    }
+
 
     @ViewBuilder var taskFields: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {

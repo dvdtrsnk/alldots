@@ -19,6 +19,7 @@ import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -161,6 +162,24 @@ class HttpSpaceSeriesTest {
             sent.map { "${it.method} ${it.path}" },
         )
         assertEquals(JsonObject(mapOf("preset" to JsonPrimitive("weekly"))), sent[1].body)
+    }
+
+    @Test fun `an event whose own values the space refuses fails the create`() = runTest {
+        val recorder = Recorder { request ->
+            when {
+                request.url.encodedPath.removePrefix(WIRE_SPACE) == "/api/schema" -> json(SCHEMA)
+                request.method == HttpMethod.Put -> json("{}", HttpStatusCode.Forbidden)
+                else -> json(STORED)
+            }
+        }
+
+        val created = calendarIn(recorder).create(newItem(CalendarEntryKind.EVENT))
+
+        assertIs<RepositoryResult.Failure>(created)
+        assertEquals(
+            listOf("POST $WIRE_SPACE/api/databases/db-event/items", "PUT $WIRE_SPACE/api/items/stored/personal"),
+            recorder.sent().map { "${it.method} ${it.path}" },
+        )
     }
 
     @Test fun `an event created in the personal tenant keeps its alert and travel in the one create`() = runTest {

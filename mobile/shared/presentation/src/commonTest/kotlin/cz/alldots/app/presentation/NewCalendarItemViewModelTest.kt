@@ -201,6 +201,35 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
             other.close()
         }
 
+    @Test fun `an item created in the person's own tenant can be undone and one created in a space cannot`() =
+        runTest(dispatcher) {
+            catalog.calendars += spaceCalendar("shared-a", "s1", "Family")
+            val work = FakeWork()
+            val recorded = mutableListOf<UndoKind>()
+            backgroundScope.launch { work.undo.recorded.collect { recorded += it } }
+            val factory = CalendarViewModelFactory(
+                repository,
+                catalog,
+                FakeInvitationRepository(),
+                repository.changes,
+                ScriptedInternetAccountRepository(),
+                items = work.itemRepository,
+                undo = work.undo,
+            )
+
+            val inSpace = factory.newCalendarItemViewModel("2026-10-17").also { runCurrent() }
+            inSpace.onAction(event(calendarId = "shared-a"))
+            runCurrent()
+            assertEquals(emptyList(), recorded)
+
+            val personal = factory.newCalendarItemViewModel("2026-10-17").also { runCurrent() }
+            personal.onAction(event())
+            runCurrent()
+            assertEquals(listOf(UndoKind.ADD_ITEM), recorded)
+            inSpace.close()
+            personal.close()
+        }
+
     @Test fun `a task cannot be put in a space the member only reads or does not know and nothing is created`() =
         runTest(dispatcher) {
             catalog.calendars += listOf(
