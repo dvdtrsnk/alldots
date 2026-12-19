@@ -227,7 +227,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `alarm` (its reminder rings as a system alarm on the phone) and `null` minutes; a
   virtual occurrence takes its series' values, and a subscribed event has none. The mobile apps plan their local
   reminders from them.
-- A companion Event (one with `subscribedEventKey`, see _Event pages_) is never a timeline entry: the subscribed
+- A companion Event (one with `subscribedEventKey`, see *Event pages*) is never a timeline entry: the subscribed
   event it is the page of is.
 - `attachTaskInEventState` (`calendar/timelineTaskInEvent.ts`) runs once after the sources, batched, at the context's
   single instant `at`, using `taskStateInEvent` via `readEventsTasks` — the same function as the Event tasks route.
@@ -354,7 +354,7 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   Microsoft OAuth client reach it through `setGraphCalendarSyncRuntime`, set by the API queue runtime when
   `MS_GRAPH_OAUTH_CLIENT_ID`/`_SECRET` are configured (without them every `graph_api` pass fails as `unexpected`).
   Fetches are `calendarView/delta` rounds over the window a day wider on each side in UTC (`Prefer:
-outlook.timezone="UTC"`); the cursor is the round's `deltaLink` with the window it was made for. A changed window
+  outlook.timezone="UTC"`); the cursor is the round's `deltaLink` with the window it was made for. A changed window
   (daily), an expired link (410) and an incremental round with removals start a full round, because a removal names
   only an instance. Each series seen in a round is read by id with its instances: the master's pattern becomes the
   RRULE, a rule occurrence of the window without an instance or a cancelled one an exception date, an `exception`
@@ -376,14 +376,14 @@ outlook.timezone="UTC"`); the cursor is the round's `deltaLink` with the window 
   full for one year back to two years ahead (tenant zone); later fetches are incremental.
 - **Apply** (`calendarSyncApply.ts`), in bounded transactions with no transaction held between them, each first
   taking the account's calendar sync guard (`calendarAccountSyncGuard.ts`, advisory lock
-  `calendar-account-sync:v1:<tenant>:<account>`, at most 5 s, then the pass is skipped). _Prepare_: the account and
+  `calendar-account-sync:v1:<tenant>:<account>`, at most 5 s, then the pass is skipped). *Prepare*: the account and
   its tracked calendars re-read (Calendars off or gone: skipped; tracked calendars or cursors changed since the fetch:
   the fetch is discarded), then the calendars: a new remote calendar becomes a Calendars row of `kind` `account` with
   its `account` edge and a `calendar_remote_state` row without cursor, a known one gets changed
   `remoteName`/`remoteColor`/`readOnly`, one no longer listed loses its remote state and the cleanup is queued. The
   deletions are decided here (a deletion, or for a full fetch a stored Event of the window not listed that the fetch was
   made against: one a push stored since stays), and the pass claims the account
-  (`calendar_account_sync_state.apply_pass_id`). _Batches_ of at most 25 Event operations
+  (`calendar_account_sync_state.apply_pass_id`). *Batches* of at most 25 Event operations
   (deletions, then masters, then overrides): each checks that the account is live with Calendars on (else skipped)
   and still claimed by this pass (else superseded: a newer pass applies its own fetch), takes its calendars' share
   locks, re-reads its Events' remote state and applies them by `(calendar, remote_id)`: a deletion is trashed and its
@@ -397,7 +397,7 @@ outlook.timezone="UTC"`); the cursor is the round's `deltaLink` with the window 
   Event runs in a savepoint: a `ValidationError` from an Event rule skips that Event. Event writes pass
   `allowedSystemKeys` for the provider fields and `seriesId` and no `systemOwnerProcess`; calendar writes pass
   `systemOwnerProcess: "calendar"`. An Event whose push is pending (read under its row lock, after the calendar's
-  share lock) is left as it is and its push re-queued: the push merges the provider's change in. _Final_, under the
+  share lock) is left as it is and its push re-queued: the push merges the provider's change in. *Final*, under the
   same checks: the cursors of every calendar, the re-queue of the pushes that waited for a new sign-in or grant, the
   change notifications, the `ok` state (clearing the claim) and the resolution of the account's problem. A pass that
   ends early (a failure, a stop, a newer claim) keeps its committed batches and the old cursors, so the next pass
@@ -545,7 +545,7 @@ outlook.timezone="UTC"`); the cursor is the round's `deltaLink` with the window 
   removing the account deletes its rows in the removal transaction and stops them after the commit with the refresh
   token read before the credential went, before the mail cleanup can revoke the Google grant.
 - **Webhooks** (`calendarWebhookHandlers.ts` in the API, `calendarPushNotifications.ts`). `POST
-/api/calendar/google/webhook` and `POST /api/calendar/graph/webhook` are public. The channel id names the tenant
+  /api/calendar/google/webhook` and `POST /api/calendar/graph/webhook` are public. The channel id names the tenant
   through `route_google_calendar_channel` / `route_graph_calendar_subscription` (an id in more than one tenant names
   none); inside that tenant the stored secret is compared in constant time (against a dummy when nothing is stored)
   and a match queues `calendar-account-sync:<account>`. They never fetch. Google: 200 when accepted (a `sync` message
@@ -680,7 +680,7 @@ outlook.timezone="UTC"`); the cursor is the round's `deltaLink` with the window 
   subtask (`taskTreeNotRecurring`). It runs under the task's row lock, which the guard's `FOR SHARE` waits for, so
   the two checks cannot both pass.
 - **Trash.** The Tasks cascade expansion (`tasks/taskTreeCascade.ts`) adds the series instances
-  (_Recurring task series_) and every task below the root, so trashing a parent trashes its subtree under one
+  (*Recurring task series*) and every task below the root, so trashing a parent trashes its subtree under one
   `deletedAt` and restoring it brings back what was trashed with it. A subtask trashed alone leaves its parent; edges
   stay. Delete, restore and purge take the task tree lock shared before the series pre-lock hook locks any task.
 - **Completion.** An item update hook sets each live subtask that is neither `done` nor `wontDo` to `done`, on the
@@ -730,12 +730,12 @@ outlook.timezone="UTC"`); the cursor is the round's `deltaLink` with the window 
 
 Link rules declared in the `systemDatabases` manifest (engine: [data-model-and-writes.md](data-model-and-writes.md)):
 
-| Rule                                                       | Source → target                            | Via                   |
-| ---------------------------------------------------------- | ------------------------------------------ | --------------------- |
-| `taskProjectFromEvent` / `taskPeopleFromEvent`             | Events `project`/`people` → Tasks          | `Tasks.sourceEvents`  |
-| `transcriptProjectFromEvent` / `transcriptPeopleFromEvent` | Events → Transcripts                       | `Transcripts.event`   |
-| `transcriptCompanyFromProject`                             | Projects `company` → Transcripts           | `Transcripts.project` |
-| `fileProjectsFromTasks`                                    | Tasks `project` → `Files.projects` (union) | `Files.tasks`         |
+| Rule | Source → target | Via |
+|------|-----------------|-----|
+| `taskProjectFromEvent` / `taskPeopleFromEvent` | Events `project`/`people` → Tasks | `Tasks.sourceEvents` |
+| `transcriptProjectFromEvent` / `transcriptPeopleFromEvent` | Events → Transcripts | `Transcripts.event` |
+| `transcriptCompanyFromProject` | Projects `company` → Transcripts | `Transcripts.project` |
+| `fileProjectsFromTasks` | Tasks `project` → `Files.projects` (union) | `Files.tasks` |
 
 - People rules use `valueFilter: { omit: { databaseKey: "systemSettings", propertyKey: "selfPerson" } }`. Copies lock
   the System settings row `FOR SHARE`; `setSelfPersonId` (`selfPerson.ts`) and other writers of the relation lock it
@@ -827,7 +827,7 @@ never locked by an Event trash (it must not wait for an open transcription match
 
 ### The Transcripts app module
 
-- While the `transcripts` app module is off (data-model-and-writes.md, _App modules_) the two heartbeat actions that
+- While the `transcripts` app module is off (data-model-and-writes.md, *App modules*) the two heartbeat actions that
   start transcription enqueue nothing for the tenant: the Files transcription trigger
   (`createFilesTranscriptionTriggerAction`) and the requeue sweep (`createTranscriptionRequeueSweepAction`), each
   deciding at the start of its transaction with `isTranscriptsAppModuleClosed`. A file created while it is off gets no
@@ -840,7 +840,7 @@ never locked by an Event trash (it must not wait for an open transcription match
   which are hidden. Nothing asks again when the app module is switched on; the next change of one of those edges does.
 - The checkpoints the pipeline keeps on the Files item of a recording, among them the raw text of the transcription,
   are left out of what a read of that item answers while it is off, whoever the reader is; a read without a reader,
-  which is how the pipeline reads them, still sees them (`transcriptionCheckpointsHider`, _App modules_ in
+  which is how the pipeline reads them, still sees them (`transcriptionCheckpointsHider`, *App modules* in
   `data-model-and-writes.md`).
 - `POST /api/recordings` (`alldots-api/src/recordingsHandler.ts`) is refused with 403 `app_module_disabled` while it is
   off, as `POST /api/transcriptions` is (`assertTranscriptsAppModuleOpen`). The check is the first statement of the
@@ -936,7 +936,7 @@ never locked by an Event trash (it must not wait for an open transcription match
 
 - `transcript_action_item_states` is written only by `transcription/transcriptActionItemStates.ts` under the
   transcript's row lock (route `PUT /api/transcripts/:id/action-items/:actionItemId/state`); a purge removes its rows
-  through their foreign keys (data-model-and-writes.md, _Storage_).
+  through their foreign keys (data-model-and-writes.md, *Storage*).
 - `transcriptSegment` refs are validated and labelled in batches (`transcription/transcriptSegmentRef.ts`), labelled by
   `resolveTranscriptDisplayName` plus the time stretch.
 
@@ -952,7 +952,7 @@ never locked by an Event trash (it must not wait for an open transcription match
   `runAfterCommit` marker decides cleanup; an unknown commit outcome retains the bytes.
 - The custom routes (retry, cover candidates list, refresh and select) find the item with `locateLibraryItem`, which
   answers 404 for an item of a closed database before anything is read or written (data-model-and-writes.md,
-  _App modules_).
+  *App modules*).
 
 ## Blobs, uploads and files
 
@@ -990,7 +990,7 @@ never locked by an Event trash (it must not wait for an open transcription match
 
 - `GET /api/blobs/:id` answers 404, as for an unknown blob, when `isBlobHeldOnlyByHiddenItems` (`blobs/closedBlobs.ts`)
   holds: at least one item references the blob and each of them lies in a closed database, is a satellite or lies under
-  an item of a closed database or under a satellite (data-model-and-writes.md, _App modules_). Any other reference
+  an item of a closed database or under a satellite (data-model-and-writes.md, *App modules*). Any other reference
   serves it, a mail attachment and an Inbox attachment included. The `Content-Disposition` file name comes from the
   lowest-id live Files item that is not a satellite of a disabled app module (`findFileItemByBlobId` with
   `hideSatellites`), else the blob id.
