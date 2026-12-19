@@ -136,6 +136,11 @@ enum TasksIdentifiers {
     static let assigneesRow = "taskDetails.assignees"
     /// Followed by the assignee's user id.
     static let assigneeNamePrefix = "taskDetails.assignees.name."
+    /// The member's own values of an event of a space on its Podrobnosti.
+    static let ownAlert = "taskDetails.own.alert"
+    static let ownTravel = "taskDetails.own.travel"
+    static let ownResponse = "taskDetails.own.response"
+    static let ownNote = "taskDetails.own.note"
     static let createdByRow = "taskDetails.createdBy"
     static let lastChangedByRow = "taskDetails.lastChangedBy"
 

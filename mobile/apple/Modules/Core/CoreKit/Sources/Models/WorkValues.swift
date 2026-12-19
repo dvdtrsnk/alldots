@@ -18,6 +18,14 @@ public enum TaskReminder: Equatable, Hashable, Sendable, CaseIterable {
     case alarm
 }
 
+/// A member's own answer to an event of a shared space: nobody else sees or changes it.
+public enum EventResponse: Equatable, Hashable, Sendable, CaseIterable {
+
+    case accepted
+    case tentative
+    case declined
+}
+
 /// How a task repeats: one of the server's presets, or `custom`, a rule the person composed (see `RepeatRule`).
 public enum TaskRepeat: Equatable, Hashable, Sendable, CaseIterable {
 

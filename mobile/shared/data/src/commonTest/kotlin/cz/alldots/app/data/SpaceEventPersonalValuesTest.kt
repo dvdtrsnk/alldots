@@ -96,7 +96,7 @@ class SpaceEventPersonalValuesTest {
             }
         }
 
-    @Test fun `a change of the event's own fields in a space is still the item write, apart from the member's values`() =
+    @Test fun `a change of the event's own fields in a space is still the item write`() =
         runTest {
             val recorder = recorder()
 
@@ -107,7 +107,10 @@ class SpaceEventPersonalValuesTest {
                     EventWrite(
                         "PATCH",
                         "/api/items/$EVENT",
-                        json("properties" to json("place" to JsonPrimitive("Berlin")), "ifVersion" to JsonPrimitive("v1")),
+                        json(
+                            "properties" to json("place" to JsonPrimitive("Berlin")),
+                            "ifVersion" to JsonPrimitive("v1"),
+                        ),
                     ),
                 ),
                 recorder.writes(WIRE_SPACE),
@@ -128,7 +131,9 @@ class SpaceEventPersonalValuesTest {
     }
 
     @Test fun `an unknown answer and a missing value read as none`() = runTest {
-        val recorder = Recorder { json("""{"id":"$EVENT","databaseId":"$EVENTS_ID","version":"1","properties":{"response":"maybe"}}""") }
+        val recorder = Recorder {
+            json("""{"id":"$EVENT","databaseId":"$EVENTS_ID","version":"1","properties":{"response":"maybe"}}""")
+        }
 
         val item = assertIs<RepositoryResult.Content<WorkItem>>(
             repository(recorder, inSpace = true).load(ItemKind.EVENT, EVENT),

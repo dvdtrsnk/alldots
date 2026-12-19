@@ -155,17 +155,20 @@ sealed interface ItemChange {
     /** Assigns a task of a space to exactly these members; an empty list assigns none. */
     data class Assignees(val userIds: List<String>) : ItemChange
 
+    /** A value of an event of a space that belongs to the member alone: nobody else sees or changes it. */
+    sealed interface OwnValue : ItemChange
+
     /** The member's own alert of an event of a space, minutes before its start; `null` for none. */
-    data class Alert(val minutes: Int?) : ItemChange
+    data class Alert(val minutes: Int?) : OwnValue
 
     /** The member's own travel time before an event of a space, in minutes; `null` for none. */
-    data class Travel(val minutes: Int?) : ItemChange
+    data class Travel(val minutes: Int?) : OwnValue
 
     /** The member's own answer to an event of a space; `null` takes it back. */
-    data class Response(val response: EventResponse?) : ItemChange
+    data class Response(val response: EventResponse?) : OwnValue
 
     /** The member's private note on an event of a space. */
-    data class PrivateNote(val text: String) : ItemChange
+    data class PrivateNote(val text: String) : OwnValue
     data class Unlink(val value: LinkedValue) : ItemChange
     data class Relink(val value: LinkedValue) : ItemChange
 }

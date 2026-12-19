@@ -25,6 +25,12 @@ final class SpaceControlsTests: XCTestCase {
         }
     }
 
+    func testTheMembersOwnValuesOfAnEventAreOfferedInASpaceToEveryMemberAndNowhereElse() {
+        XCTAssertFalse(SpaceControls().offersOwnValues)
+        XCTAssertTrue(SpaceControls(inSpace: true, readOnly: false).offersOwnValues)
+        XCTAssertTrue(SpaceControls(inSpace: true, readOnly: true).offersOwnValues)
+    }
+
     func testTheControlsFollowTheFlagsOfTheListAndOfThePodrobnosti() {
         XCTAssertEqual(SpaceControls(TasksState()), SpaceControls())
         XCTAssertEqual(SpaceControls(ItemDetailsState()), SpaceControls())

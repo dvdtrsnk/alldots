@@ -90,6 +90,13 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var assignees: [MemberView]
     /// Who created the item and who last changed it, in a space; nil outside one or when neither is named.
     public var attribution: Attribution?
+    /// The member's own values of an event of a space, which nobody else sees: the minutes before its start an alert
+    /// comes and travel takes (`nil` for none), their answer to it (`nil` before they gave one) and their private note.
+    /// Empty for a task and outside a space.
+    public var alertMinutes: Int?
+    public var travelMinutes: Int?
+    public var response: EventResponse?
+    public var privateNote: String
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -135,7 +142,11 @@ public struct ItemDetailsState: Equatable, Sendable {
         inSpace: Bool = false,
         readOnly: Bool = false,
         assignees: [MemberView] = [],
-        attribution: Attribution? = nil
+        attribution: Attribution? = nil,
+        alertMinutes: Int? = nil,
+        travelMinutes: Int? = nil,
+        response: EventResponse? = nil,
+        privateNote: String = ""
     ) {
         self.phase = phase
         self.kind = kind
@@ -181,6 +192,10 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.readOnly = readOnly
         self.assignees = assignees
         self.attribution = attribution
+        self.alertMinutes = alertMinutes
+        self.travelMinutes = travelMinutes
+        self.response = response
+        self.privateNote = privateNote
     }
 }
 
@@ -270,6 +285,14 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case removeFile(String)
     /// Assigns a task of a space to exactly these members (user ids), from the member picker; none clears it.
     case setAssignees([String])
+    /// The member's own alert before an event of a space, in minutes; `nil` for none.
+    case setAlert(Int?)
+    /// The member's own travel time before an event of a space, in minutes; `nil` for none.
+    case setTravel(Int?)
+    /// The member's own answer to an event of a space; `nil` takes it back.
+    case setResponse(EventResponse?)
+    /// The member's private note on an event of a space.
+    case setPrivateNote(String)
     /// Stops the project or the people following their source.
     case unlink(LinkedValue)
     /// Makes the project or the people follow their source again.

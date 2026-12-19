@@ -78,4 +78,15 @@ extension ItemDetailsState {
             company: EntityRef(id: "c1", title: "Novák Web s.r.o.")
         )
     }
+
+    /// An event of a space with the member's own values.
+    static var previewSpaceEvent: ItemDetailsState {
+        var state = previewEvent
+        state.inSpace = true
+        state.alertMinutes = 15
+        state.travelMinutes = 30
+        state.response = .tentative
+        state.privateNote = "Vzít model"
+        return state
+    }
 }

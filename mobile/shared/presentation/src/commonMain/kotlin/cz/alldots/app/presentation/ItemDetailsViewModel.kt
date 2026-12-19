@@ -179,16 +179,15 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
-            -> edit(action)
             is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse,
             is ItemDetailsAction.SetPrivateNote,
-            -> if (ownsValues) edit(action)
+            -> edit(action)
         }
     }
 
     private fun edit(action: ItemDetailsAction) {
         val current = item ?: return
-        val change = ItemDetailsChanges.of(action, current) ?: return
+        val change = ItemDetailsChanges.of(action, current, ownValues = ownsValues) ?: return
         if (current.asksScope(change)) {
             scoped = change
             update { it.copy(askingScope = true) }
@@ -457,6 +456,7 @@ private suspend fun ItemRepository.guardedUpdate(
 }
 
 /** [this] as it looks while the write of [change] is on its way. */
+@Suppress("CyclomaticComplexMethod") // One branch per kind of change.
 private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Title -> copy(title = change.text)
     is ItemChange.Done -> copy(status = if (change.done) TaskStatus.DONE else TaskStatus.NOT_DONE)
@@ -467,10 +467,7 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Reminder -> copy(reminder = change.reminder)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
     is ItemChange.Assignees -> copy(assignees = change.userIds)
-    is ItemChange.Alert -> copy(alertMinutes = change.minutes)
-    is ItemChange.Travel -> copy(travelMinutes = change.minutes)
-    is ItemChange.Response -> copy(response = change.response)
-    is ItemChange.PrivateNote -> copy(privateNote = change.text)
+    is ItemChange.OwnValue -> withOwnValue(change)
     is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     ItemChange.SkipOccurrence,
@@ -506,10 +503,7 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     is ItemChange.Flagged,
     is ItemChange.Reminder,
     is ItemChange.Assignees,
-    is ItemChange.Alert,
-    is ItemChange.Travel,
-    is ItemChange.Response,
-    is ItemChange.PrivateNote,
+    is ItemChange.OwnValue,
     is ItemChange.Arrange,
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,

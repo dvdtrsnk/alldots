@@ -91,7 +91,11 @@ extension SharedItemDetailsScreenModel {
             inSpace: state.inSpace,
             readOnly: state.readOnly,
             assignees: state.assignees.map(MemberView.init),
-            attribution: state.attribution.map(Attribution.init)
+            attribution: state.attribution.map(Attribution.init),
+            alertMinutes: state.alertMinutes.map { Int(truncating: $0) },
+            travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
+            response: state.response.map(EventResponse.init),
+            privateNote: state.privateNote
         )
     }
 
@@ -157,6 +161,12 @@ extension ItemDetailsAction {
         case .togglePerson(let id): SharedSDK.ItemDetailsActionTogglePerson(personId: id)
         case .removeFile(let id): SharedSDK.ItemDetailsActionRemoveFile(fileId: id)
         case .setAssignees(let userIds): SharedSDK.ItemDetailsActionSetAssignees(userIds: userIds)
+        case .setAlert(let minutes):
+            SharedSDK.ItemDetailsActionSetAlert(minutes: minutes.map { KotlinInt(int: Int32($0)) })
+        case .setTravel(let minutes):
+            SharedSDK.ItemDetailsActionSetTravel(minutes: minutes.map { KotlinInt(int: Int32($0)) })
+        case .setResponse(let response): SharedSDK.ItemDetailsActionSetResponse(response: response?.shared)
+        case .setPrivateNote(let text): SharedSDK.ItemDetailsActionSetPrivateNote(text: text)
         case .unlink(let value): SharedSDK.ItemDetailsActionUnlink(value: value.shared)
         case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
