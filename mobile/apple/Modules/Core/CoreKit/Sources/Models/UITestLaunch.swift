@@ -58,13 +58,13 @@ public struct UITestLaunch: Equatable, Sendable {
             let password = environment["ALLDOTS_UI_TEST_PASSWORD"], !password.isEmpty,
             let components = URLComponents(string: address),
             components.scheme == "http",
-            components.host == "127.0.0.1" || components.host == "localhost",
+            let host = components.host, host == "127.0.0.1" || host == "localhost",
             let port = components.port,
             components.user == nil, components.password == nil, components.query == nil, components.fragment == nil,
             components.path.isEmpty || components.path == "/"
         else { return nil }
         return PreviewConfiguration(
-            serverURL: "http://\(components.host ?? "127.0.0.1"):\(port)",
+            serverURL: "http://\(host):\(port)",
             label: "ui-test",
             iteration: port,
             email: email,
