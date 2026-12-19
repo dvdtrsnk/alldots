@@ -1152,6 +1152,22 @@
           }
         }
       }
+    },
+    "search.unavailableSpaces" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nehledáno, protože neodpověděly: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not searched, because they did not answer: %@"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

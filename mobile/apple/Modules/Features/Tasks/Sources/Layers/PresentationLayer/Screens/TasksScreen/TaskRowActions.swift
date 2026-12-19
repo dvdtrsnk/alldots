@@ -58,7 +58,7 @@ private extension TaskRowActions {
 
     /// Deletes at once, which the system shows by taking the row away, or asks first and leaves the row in place.
     @ViewBuilder var deleteButton: some View {
-        if !controls.canEdit {
+        if !controls.canEdit || row.spaceId != nil {
             EmptyView()
         } else if asksBeforeDelete {
             Button { confirmingDelete = true } label: { deleteLabel }

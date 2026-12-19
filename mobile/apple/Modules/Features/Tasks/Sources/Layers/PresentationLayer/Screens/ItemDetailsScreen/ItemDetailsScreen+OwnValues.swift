@@ -41,6 +41,21 @@ extension ItemDetailsScreen {
         }
     }
 
+    /// Whether the item of a space is in the member's day. Only the member sees and sets it, so a member who can
+    /// only read the space keeps it enabled.
+    @ViewBuilder var inMyDaySection: some View {
+        if let inMyDay = state.inMyDay {
+            Section {
+                Toggle(isOn: Binding(get: { inMyDay }, set: { viewModel.send(.setInMyDay($0)) })) {
+                    rowLabel("details.inMyDay", symbol: "sun.max", tint: .orange)
+                }
+                .accessibilityIdentifier(TasksIdentifiers.inMyDay)
+            } footer: {
+                Text("details.inMyDay.footer", bundle: .module)
+            }
+        }
+    }
+
     private struct MinutesRow {
         let title: LocalizedStringKey
         let symbol: String

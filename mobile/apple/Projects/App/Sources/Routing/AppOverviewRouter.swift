@@ -63,15 +63,16 @@ extension AppOverviewRouter: OverviewRouting {
 
     func showSearchResult(_ link: SearchResultLink) {
         guard space == nil else { return }
+        let owner = link.spaceId
         switch (link.type, link.itemId) {
-        case (.task, let id?): context.showDetails(kind: .task, id: id, from: tab)
-        case (.event, let id?): context.showDetails(kind: .event, id: id, from: tab)
+        case (.task, let id?): context.showDetails(kind: .task, id: id, from: tab, space: owner)
+        case (.event, let id?): context.showDetails(kind: .event, id: id, from: tab, space: owner)
         case (.project, let id?):
-            context.push(.collectionItem(itemId: id, databaseKey: "projects", tab: tab), in: tab)
+            context.push(.collectionItem(itemId: id, databaseKey: "projects", tab: tab, space: owner), in: tab)
         case (.contact, let id?), (.file, let id?):
-            context.showItem(itemId: id, databaseKey: link.databaseKey, from: tab)
-        case (.journal, _): context.select(.journal)
-        case (.mail, _):
+            context.showItem(itemId: id, databaseKey: link.databaseKey, from: tab, space: owner)
+        case (.journal, _) where owner == nil: context.select(.journal)
+        case (.mail, _) where owner == nil:
             if let thread = link.threadId {
                 context.push(.mailThread(threadId: thread, tab: tab), in: tab)
             } else {

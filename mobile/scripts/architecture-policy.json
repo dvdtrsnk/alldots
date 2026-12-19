@@ -375,7 +375,8 @@
         "failure.unauthorized",
         "failure.notFound",
         "failure.rejected",
-        "failure.unexpected"
+        "failure.unexpected",
+        "search.unavailableSpaces"
       ]
     },
     {
@@ -961,7 +962,10 @@
         "member.picker.empty",
         "member.picker.former",
         "member.picker.title",
-        "tasks.tab.assignedToMe"
+        "tasks.tab.assignedToMe",
+        "tasks.unavailableSpaces",
+        "details.inMyDay",
+        "details.inMyDay.footer"
       ]
     },
     {

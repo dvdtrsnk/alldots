@@ -104,6 +104,7 @@ extension TasksScreen {
                     if !pinnedRows.isEmpty {
                         Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
                     }
+                    spaceSections
                     if showsNothingMatches { nothingMatches }
                     if !searching && !isSearching && controls.canEdit { addRows }
                 }

@@ -84,6 +84,10 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let nestTargets: [String]
     /// The task is a subtask and can move one level up.
     public let canOutdent: Bool
+    /// The space a task of a shared space is in; `nil` for a personal task.
+    public let spaceId: String?
+    /// The task is a viewer's in its space: it does not change.
+    public let readOnly: Bool
 
     public init(
         id: String,
@@ -110,7 +114,9 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         hasSubtasks: Bool = false,
         canIndent: Bool = false,
         nestTargets: [String] = [],
-        canOutdent: Bool = false
+        canOutdent: Bool = false,
+        spaceId: String? = nil,
+        readOnly: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -137,6 +143,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.canIndent = canIndent
         self.nestTargets = nestTargets
         self.canOutdent = canOutdent
+        self.spaceId = spaceId
+        self.readOnly = readOnly
     }
 }
 
@@ -160,6 +168,24 @@ public struct TaskGroup: Equatable, Sendable, Identifiable {
 
     public init(kind: TaskSectionKind, rows: [TaskRow]) {
         self.kind = kind
+        self.rows = rows
+    }
+}
+
+/// The tasks of today one shared space holds in the member's day, listed below the personal ones.
+public struct SpaceTaskGroup: Equatable, Sendable, Identifiable {
+
+    public let spaceId: String
+    public let spaceName: String
+    /// The member can only read the space: its rows do not change.
+    public let readOnly: Bool
+    public let rows: [TaskRow]
+    public var id: String { spaceId }
+
+    public init(spaceId: String, spaceName: String, readOnly: Bool = false, rows: [TaskRow]) {
+        self.spaceId = spaceId
+        self.spaceName = spaceName
+        self.readOnly = readOnly
         self.rows = rows
     }
 }
@@ -219,6 +245,10 @@ public struct TasksState: Equatable, Sendable {
     /// A task is being created or changed and the server has not answered yet.
     public var saving: Bool
     public var groups: [TaskGroup]
+    /// The tasks of each shared space in the member's day, below the personal groups; the personal Today list only.
+    public var spaceGroups: [SpaceTaskGroup]
+    /// The names of the spaces that did not answer; the others' tasks are listed.
+    public var unavailableSpaces: [String]
     public var openCount: Int
     public var projectOptions: [TaskFilterOption]
     public var projectAllCount: Int
@@ -247,6 +277,8 @@ public struct TasksState: Equatable, Sendable {
         newTaskDate: String? = nil,
         saving: Bool = false,
         groups: [TaskGroup] = [],
+        spaceGroups: [SpaceTaskGroup] = [],
+        unavailableSpaces: [String] = [],
         openCount: Int = 0,
         projectOptions: [TaskFilterOption] = [],
         projectAllCount: Int = 0,
@@ -270,6 +302,8 @@ public struct TasksState: Equatable, Sendable {
         self.newTaskDate = newTaskDate
         self.saving = saving
         self.groups = groups
+        self.spaceGroups = spaceGroups
+        self.unavailableSpaces = unavailableSpaces
         self.openCount = openCount
         self.projectOptions = projectOptions
         self.projectAllCount = projectAllCount
@@ -341,7 +375,8 @@ public enum TasksAction: Equatable, Sendable {
 
 public enum TasksEffect: Equatable, Sendable {
 
-    case openDetails(taskId: String)
+    /// Opens the task; a task of a shared space opens in the space `spaceId`.
+    case openDetails(taskId: String, spaceId: String? = nil)
 }
 
 public typealias TasksScreenModel = ScreenModel<TasksState, TasksAction, TasksEffect>

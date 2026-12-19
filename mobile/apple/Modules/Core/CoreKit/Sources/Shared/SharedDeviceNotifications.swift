@@ -200,7 +200,7 @@ extension SharedDeviceNotifications {
 
     static func target(_ target: any SharedSDK.NotificationTarget) -> NotificationTarget {
         switch onEnum(of: target) {
-        case .event(let event): .event(id: event.eventId)
+        case .event(let event): .event(id: event.eventId, spaceId: event.spaceId)
         case .task(let task): .task(id: task.taskId, spaceId: task.spaceId)
         case .invitations: .invitations
         case .spaces: .spaces
@@ -250,7 +250,8 @@ extension SharedDeviceNotifications {
             itemId: reminder.itemId,
             title: reminder.title,
             fireAt: fireAt,
-            startsAt: startsAt
+            startsAt: startsAt,
+            spaceId: reminder.spaceId
         )
     }
 
@@ -297,7 +298,8 @@ extension SharedDeviceNotifications {
             itemId: reminder.itemId,
             title: reminder.title,
             fireAt: instant(reminder.fireAt),
-            startsAt: instant(reminder.startsAt)
+            startsAt: instant(reminder.startsAt),
+            spaceId: reminder.spaceId
         )
     }
 }

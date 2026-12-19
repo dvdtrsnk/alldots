@@ -61,6 +61,20 @@ final class TasksViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheOpenDetailsEffectOfASpaceTaskNamesTheSpace() async throws {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+        let router = RouterSpy()
+        let viewModel = TasksViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        model.emit(.openDetails(taskId: "t8", spaceId: "s1"))
+        model.emit(.openDetails(taskId: "t9"))
+        try await eventually { router.shown.count == 2 }
+        XCTAssertEqual(router.shown, ["t8", "t9"])
+        XCTAssertEqual(router.spaces, ["s1", nil])
+    }
+
+    @MainActor
     func testEffectsRaisedBeforeObservationAreRoutedOnceItStarts() async throws {
         let router = RouterSpy()
         let model = ScriptedTasksScreenModel(
@@ -136,9 +150,11 @@ private final class RouterSpy: TasksRouting {
 
     // MARK: - Properties
     private(set) var shown: [String] = []
+    private(set) var spaces: [String?] = []
 
     // MARK: - TasksRouting
-    func showDetails(taskId: String) {
+    func showDetails(taskId: String, spaceId: String?) {
         shown.append(taskId)
+        spaces.append(spaceId)
     }
 }

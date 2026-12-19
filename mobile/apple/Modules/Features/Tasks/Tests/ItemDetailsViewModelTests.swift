@@ -42,7 +42,8 @@ final class ItemDetailsViewModelTests: XCTestCase {
             .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1"),
             .setAssignees(["u1", "u3"]), .setAssignees([]),
             .setAlert(15), .setAlert(nil), .setTravel(30), .setTravel(nil),
-            .setResponse(.declined), .setResponse(nil), .setPrivateNote("Mine")
+            .setResponse(.declined), .setResponse(nil), .setPrivateNote("Mine"),
+            .setInMyDay(true), .setInMyDay(false)
         ]
         actions.forEach(viewModel.send)
         XCTAssertEqual(model.actions, actions)

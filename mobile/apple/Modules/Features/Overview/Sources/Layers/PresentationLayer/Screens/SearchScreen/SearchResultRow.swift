@@ -21,6 +21,12 @@ struct SearchResultRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: result.title).font(.body).foregroundStyle(.primary)
+                if let spaceName = result.spaceName {
+                    Label(spaceName, systemImage: "person.2")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.Colors.brand)
+                        .accessibilityIdentifier(OverviewIdentifiers.resultSpace)
+                }
                 if !subtitle.isEmpty {
                     Text(verbatim: subtitle).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
                 }

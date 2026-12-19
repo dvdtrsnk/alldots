@@ -87,6 +87,7 @@ extension ItemDetailsState {
         state.travelMinutes = 30
         state.response = .tentative
         state.privateNote = "Vzít model"
+        state.inMyDay = true
         return state
     }
 }

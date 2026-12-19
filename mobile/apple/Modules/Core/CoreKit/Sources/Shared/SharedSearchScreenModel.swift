@@ -50,7 +50,8 @@ extension SharedSearchScreenModel {
             phase: phase(state),
             scope: state.scope.map(SearchGroupType.init),
             recents: state.recents,
-            groups: state.groups.map(group)
+            groups: state.groups.map(group),
+            unavailableSpaces: state.unavailableSpaces
         )
     }
 
@@ -80,7 +81,9 @@ extension SharedSearchScreenModel {
             },
             snippet: result.snippet,
             journalType: result.journalType,
-            journalPeriod: result.journalPeriod
+            journalPeriod: result.journalPeriod,
+            spaceId: result.spaceId,
+            spaceName: result.spaceName
         )
     }
 
@@ -103,7 +106,8 @@ extension SharedSearchScreenModel {
                 threadId: result.threadId,
                 databaseKey: result.databaseKey,
                 journalType: result.journalType,
-                journalPeriod: result.journalPeriod
+                journalPeriod: result.journalPeriod,
+                spaceId: result.spaceId
             )
         }
     }

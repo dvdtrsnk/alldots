@@ -157,7 +157,9 @@ final class OverviewMappingTests: XCTestCase {
             subtitle: [SharedSDK.SearchSubtitleItem(kind: .sender, value: "Petr", itemId: nil)],
             snippet: "fragment",
             journalType: "day",
-            journalPeriod: "2026-10-16"
+            journalPeriod: "2026-10-16",
+            spaceId: nil,
+            spaceName: nil
         )
         let state = SharedSearchScreenModel.state(
             searchState(
@@ -249,7 +251,8 @@ final class OverviewMappingTests: XCTestCase {
             threadId: nil,
             databaseKey: "journal",
             journalType: "day",
-            journalPeriod: "2026-10-16"
+            journalPeriod: "2026-10-16",
+            spaceId: nil
         )
         XCTAssertEqual(
             SharedSearchScreenModel.effect(effect),

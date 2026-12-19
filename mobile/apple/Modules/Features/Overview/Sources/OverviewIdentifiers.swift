@@ -18,4 +18,6 @@ enum OverviewIdentifiers {
     static let recentPrefix = "search.recent."
     static let resultPrefix = "search.result."
     static let noResults = "search.empty"
+    static let resultSpace = "search.result.space"
+    static let unavailableSpaces = "search.unavailableSpaces"
 }

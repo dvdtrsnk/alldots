@@ -151,6 +151,7 @@ private extension ItemDetailsScreen {
         List {
             titleSection
             scheduleSection
+            inMyDaySection
             if isEvent && controls.offersOwnValues { ownValuesSection }
             if let attendance = state.attendance, controls.offersAttendance { invitedSection(attendance) }
             relationsSection

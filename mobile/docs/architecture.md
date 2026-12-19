@@ -370,6 +370,11 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   `reminder.` whenever `AppNotifications` reconciles, which the silent push
   `kind: remindersResync` also triggers
   (`docs/adr/2026-12-04-mobile-plans-reminders-on-the-device-and-one-centre-reconciles-them.md`).
+  The plan covers every tenant the person belongs to: `LoadDeviceReminders` also reads the calendar windows of each
+  active space (`SpaceReminderCalendars`), an entry of a space carries the member's own alert and notification values and
+  its `space_id`, a calendar whose `notify` is off rings nothing, and a space or window that cannot be read fails the plan
+  so that the device keeps what it holds. A space the device loses triggers the reconcile that removes its reminders and
+  alarms (`docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md`).
   The badge is the sum of the counts whose badge switch is on.
 - Sleep alarms: every night of the sleep plan whose alarm is on rings a system alarm on
   its wake day while the plan is on. `PlanSleepAlarms` (`shared/domain`) decides which:
@@ -406,7 +411,7 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   anew (`docs/adr/2026-12-10-a-task-reminder-can-ring-as-an-alarm-on-the-device.md`).
 - Taps: `invitation_id` opens the invitations sheet, `event_id` the event's
   Podrobnosti sheet, `task_id` (a task's reminder) the task's, all over the Calendar
-  stack. The target waits in `AppNotifications` until a signed-in scene takes it,
+  stack; with a `space_id` the item opens in that space (`NotificationTarget.Event` and `.Task` carry it). The target waits in `AppNotifications` until a signed-in scene takes it,
   and `NavigationContext.whenShown(_:route:)` waits for the Calendar stack to register.
 
 ## Live updates
@@ -868,6 +873,17 @@ item opens in its space, is moved there and is read-only for a viewer. An editor
 task in a space the form names (`NewItemAction.Create.spaceId`); a member's personal values of the item are set with
 `PUT /api/items/:id/personal`, never in the create or the series body.
 
+Today, search and the device's reminders follow the same tenants. The Today filter of the tasks tab also queries each
+active space for the tasks of today in the member's day (`todayOfMember`: the Today filter and `timelineVisibility`
+`shown`, or no value and the member among the `assignees`); the rows are kept in `TasksState.spaceGroups`, one group per
+space named by it and below the personal ones, carry their tenant and are written in their space (a viewer's are not
+written, and a delete does nothing for them); a space that fails is named in `unavailableSpaces` and a lost one's rows
+leave. A space's task or event offers the switch "In my day" (`ItemChange.InMyDay`, `PUT /api/items/:id/personal` with
+`timelineVisibility`), which a viewer can set. `SearchEverywhere` (`shared/domain`) sends the query to the personal
+tenant and to each active space and merges the groups; a result carries its tenant and the space's name, opens in its
+space, and a space that fails is named in `SearchState.unavailableSpaces`. A space's own overview offers no search. The
+device's reminders read each active space's calendar windows too (Notifications).
+
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
 `HomeSDK(cacheDirectory:)` names (Apple: the caches directory for the Keychain session store, none for the in-memory
 one; Android: `Context.cacheDir` from Koin), through the `expect` file functions of `CacheFiles.kt`. One directory per
@@ -997,5 +1013,6 @@ _Mobile_ section).
 - [`docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md`](../../docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md)
 - [`docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md`](../../docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md)
 - [`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`](../../docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md)
+- [`docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md`](../../docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md)
 - [`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`](../../docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md)
 - [`docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md`](../../docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md)

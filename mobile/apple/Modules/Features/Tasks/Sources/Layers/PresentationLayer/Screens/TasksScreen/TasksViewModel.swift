@@ -59,7 +59,7 @@ private extension TasksViewModel {
 
     func route(_ effect: TasksEffect) {
         switch effect {
-        case .openDetails(let taskId): router.showDetails(taskId: taskId)
+        case .openDetails(let taskId, let spaceId): router.showDetails(taskId: taskId, spaceId: spaceId)
         }
     }
 }

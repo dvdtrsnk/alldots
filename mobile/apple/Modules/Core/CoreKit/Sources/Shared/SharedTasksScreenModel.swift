@@ -61,6 +61,8 @@ extension SharedTasksScreenModel {
             newTaskDate: state.newTaskDate,
             saving: state.saving,
             groups: state.groups.map(group),
+            spaceGroups: state.spaceGroups.map(spaceGroup),
+            unavailableSpaces: state.unavailableSpaces,
             openCount: Int(state.openCount),
             projectOptions: state.projectOptions.map(option),
             projectAllCount: Int(state.projectAllCount),
@@ -87,7 +89,7 @@ extension SharedTasksScreenModel {
 
     static func effect(_ effect: any SharedSDK.TasksEffect) -> TasksEffect {
         switch onEnum(of: effect) {
-        case .openDetails(let openDetails): .openDetails(taskId: openDetails.taskId)
+        case .openDetails(let openDetails): .openDetails(taskId: openDetails.taskId, spaceId: openDetails.spaceId)
         }
     }
 
@@ -101,6 +103,15 @@ extension SharedTasksScreenModel {
 
     private static func group(_ group: SharedSDK.TaskGroup) -> TaskGroup {
         TaskGroup(kind: TaskSectionKind(group.kind), rows: group.rows.map(row))
+    }
+
+    private static func spaceGroup(_ group: SharedSDK.SpaceTaskGroup) -> SpaceTaskGroup {
+        SpaceTaskGroup(
+            spaceId: group.spaceId,
+            spaceName: group.spaceName,
+            readOnly: group.readOnly,
+            rows: group.rows.map(row)
+        )
     }
 
     private static func row(_ row: SharedSDK.TaskRow) -> TaskRow {
@@ -129,7 +140,9 @@ extension SharedTasksScreenModel {
             hasSubtasks: row.hasSubtasks,
             canIndent: row.canIndent,
             nestTargets: row.nestTargets,
-            canOutdent: row.canOutdent
+            canOutdent: row.canOutdent,
+            spaceId: row.spaceId,
+            readOnly: row.readOnly
         )
     }
 
