@@ -953,6 +953,438 @@
         }
       }
     },
+    "debug.trigger.cancelAll" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit všechny spouštěče"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel all triggers"
+          }
+        }
+      }
+    },
+    "debug.trigger.code" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kód"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code"
+          }
+        }
+      }
+    },
+    "debug.trigger.empty" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Žádné ladicí spouštěče"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No debug triggers"
+          }
+        }
+      }
+    },
+    "debug.trigger.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepovedlo se"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not done"
+          }
+        }
+      }
+    },
+    "debug.trigger.failure.inThePast" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten čas už minul, takže se nic neodešle."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That time has passed, so nothing is posted."
+          }
+        }
+      }
+    },
+    "debug.trigger.failure.notAllowed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifikace nejsou pro Alldots povolené. Nejdřív je povol."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifications are not allowed for Alldots. Allow them first."
+          }
+        }
+      }
+    },
+    "debug.trigger.failure.shortcutMissing" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento build nemá pro ten kód žádnou zkratku."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build holds no shortcut for that code."
+          }
+        }
+      }
+    },
+    "debug.trigger.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pošle notifikaci stejně jako spouštěče plánu spánku, ale s kódem ve tvaru (D-1), který žádný skutečný spouštěč nepoužívá, takže zkratku vyzkoušíš bez přesouvání noci. Zkratky reagují na notifikace, které přijdou, když je aplikace na pozadí nebo je telefon zamčený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posts a notification like the triggers of the sleep plan do, with a code of the form (D-1) that no real trigger uses, so you can try a shortcut without moving a night. Shortcuts reacts to notifications that arrive while the app is in the background or the phone is locked."
+          }
+        }
+      }
+    },
+    "debug.trigger.in10s" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslat za 10 sekund"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post in 10 seconds"
+          }
+        }
+      }
+    },
+    "debug.trigger.in1m" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslat za 1 minutu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post in 1 minute"
+          }
+        }
+      }
+    },
+    "debug.trigger.in5m" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslat za 5 minut"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post in 5 minutes"
+          }
+        }
+      }
+    },
+    "debug.trigger.list" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čekají na odeslání"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting to be posted"
+          }
+        }
+      }
+    },
+    "debug.trigger.new" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V přesný čas"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At an exact time"
+          }
+        }
+      }
+    },
+    "debug.trigger.notification.line" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ladicí spouštěč"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debug trigger"
+          }
+        }
+      }
+    },
+    "debug.trigger.notification.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ladicí spouštěč Alldots"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots debug trigger"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifikace"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifications"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.allowed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povolené"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allowed"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.denied" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepovolené"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not allowed"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.denied.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifikace nejsou pro Alldots povolené. Povol je v Nastavení a pak spouštěč pošli."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifications are not allowed for Alldots. Allow them in Settings, then post a trigger."
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.request" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povolit notifikace"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Notifications"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.undecided" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatím nezeptáno"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not asked yet"
+          }
+        }
+      }
+    },
+    "debug.trigger.schedule" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslat v tento čas"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post at this time"
+          }
+        }
+      }
+    },
+    "debug.trigger.shortcut.add" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat zkratku %@ do Zkratek"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the shortcut %@ to Shortcuts"
+          }
+        }
+      }
+    },
+    "debug.trigger.shortcut.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkratky ji přidají vypnutou. Otevři Zkratky, Automatizace, zapni „Když dostanu notifikaci od Alldots“ a své akce dej pod poznámku. Reaguje jen na kód %@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcuts adds it switched off. Open Shortcuts, Automation, switch on “When I get a notification from Alldots” and put your actions below the note. It reacts only to the code %@."
+          }
+        }
+      }
+    },
+    "debug.trigger.shortcut.name" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – Ladicí spouštěč (%@)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – Debug trigger (%@)"
+          }
+        }
+      }
+    },
+    "debug.trigger.time" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čas"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time"
+          }
+        }
+      }
+    },
+    "debug.trigger.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spouštěče zkratek"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcut triggers"
+          }
+        }
+      }
+    },
     "debug.row.alarms" : {
       "localizations" : {
         "cs" : {
@@ -974,13 +1406,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vyzkoušej na tomto zařízení budíky a vstávání s kódem"
+            "value" : "Vyzkoušej budíky, vstávání s kódem a spouštěče zkratek na tomto zařízení"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Try the alarms and the wake missions on this device"
+            "value" : "Try the alarms, the wake missions and the shortcut triggers on this device"
           }
         }
       }

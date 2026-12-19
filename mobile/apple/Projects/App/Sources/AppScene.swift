@@ -45,7 +45,7 @@ struct AppScene: View {
         let rootNavigator = rootNavigator
         let selectedTab = $selectedTab
         let itemZoom = itemZoom
-        SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) {
+        SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) { user in
             Self.tabs(
                 composition,
                 rootNavigator: rootNavigator,
@@ -55,7 +55,12 @@ struct AppScene: View {
                 .environment(\.itemZoomNamespace, itemZoom)
                 .modifier(LiveUpdates(models: composition.models))
                 .modifier(UndoBridge(model: composition.models.makeUndo()))
-                .modifier(NotificationUpkeep(notifications: composition.notifications))
+                .modifier(
+                    NotificationUpkeep(
+                        notifications: composition.notifications,
+                        account: AppNotifications.account(of: user)
+                    )
+                )
         } signedOut: {
             AuthScreenFactory.login(
                 makeModel: { composition.models.makeLogin() },
