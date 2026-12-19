@@ -40,7 +40,10 @@ extension SmokeFlowTests {
             chooser.swipeUp()
             swipes += 1
         }
-        XCTAssertTrue(option.exists, "The calendars must list the calendar of the space named \(UITestServer.spaceName)")
+        XCTAssertTrue(
+            option.exists,
+            "The calendars must list the calendar of the space named \(UITestServer.spaceName)"
+        )
         option.tap()
         app.descendants(matching: .any)["newItem.add"].firstMatch.tap()
 
