@@ -42,9 +42,15 @@ import cz.alldots.app.domain.LoadPlaceholderItems
 import cz.alldots.app.domain.MailThreadListCache
 import cz.alldots.app.domain.NoMailThreadListCache
 import cz.alldots.app.domain.NoOfflineStatus
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RevokePushSubscription
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.ServerEnvironments
+import cz.alldots.app.domain.SessionStatus
+import cz.alldots.app.domain.SpaceSearch
+import cz.alldots.app.domain.SpaceSearches
+import cz.alldots.app.domain.SpaceTodayTasks
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.note.PageChanges
@@ -246,14 +252,22 @@ class HomeSDK(
         InboxSDK(InboxViewModelFactory(inboxRepository, inboxRepository, attachmentFiles, auth.api.changes.events))
 
     // The overview and its search; the recent searches live as long as this SDK, that is, as long as the window.
+    private val spacesRepository = HttpSpacesRepository(auth.api)
+
     private val overviewViewModels = OverviewViewModelFactory(
         LoadOverview(HttpOverviewRepository(auth.api)),
-        SearchEverything(HttpSearchRepository(auth.api)),
+        SearchEverywhere(
+            SearchEverything(HttpSearchRepository(auth.api)),
+            SpaceSearches {
+                (spacesRepository.spaces() as? RepositoryResult.Content)?.value.orEmpty()
+                    .map { SpaceSearch(it, space(it.id).search) }
+            },
+        ),
         InMemoryRecentSearches(),
         auth,
         auth.api.changes.events,
         auth.api.enabledAppModules,
-        HttpSpacesRepository(auth.api),
+        spacesRepository,
         auth.api.lostSpaces,
     )
 
@@ -270,6 +284,14 @@ class HomeSDK(
         calendarChanges,
         undo,
         auth.api.enabledAppModules,
+        spaces = SpaceTodayTasks(
+            spacesRepository,
+            { spaceId -> space(spaceId).tasks },
+            { spaceId -> space(spaceId).items },
+            { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id },
+        ),
+        lostSpaces = auth.api.lostSpaces,
+        spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */

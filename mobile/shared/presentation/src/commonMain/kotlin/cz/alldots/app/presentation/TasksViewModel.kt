@@ -13,8 +13,11 @@ import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.SpaceTasks
+import cz.alldots.app.domain.SpaceToday
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.singleLineTitle
@@ -51,6 +54,12 @@ internal class TasksDependencies(
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     val access: SpaceAccess? = null,
     val directory: SpaceDirectory? = null,
+    /** The tasks of each shared space the person is in, which the personal Today tab lists below its own. */
+    val spaces: SpaceTasks? = null,
+    /** The id of each space the person lost, once. */
+    val lostSpaces: Flow<String> = emptyFlow(),
+    /** The server's changes to the items of the spaces, which the Today tab of the personal tenant follows. */
+    val spaceChanges: Flow<Unit> = emptyFlow(),
 )
 
 /**
@@ -58,7 +67,9 @@ internal class TasksDependencies(
  * the search and the hidden done tasks only change what is shown of it. Switching the tab keeps the list on screen
  * until the tasks of the new tab arrive. A task closed while done tasks are hidden stays a moment before it leaves. A
  * write shows at once and is undone with a notice when it fails; a newer load supersedes an older one, and so does
- * closing the screen.
+ * closing the screen. The Today tab of the personal screen also lists, below the personal tasks, the tasks of each
+ * space the person is in that are in the member's day; they change in their own space, and a space that does not answer
+ * is named in the state while the others show.
  */
 class TasksViewModel internal constructor(
     private val dependencies: TasksDependencies,
@@ -77,6 +88,7 @@ class TasksViewModel internal constructor(
     private var readOnly = dependencies.access?.readOnly?.value == true
 
     private var loaded: List<WorkItem> = emptyList()
+    private val spaceRows = SpaceRows()
     private var catalog = TasksCatalog()
 
     /** The series tracked as habits and still running; the last read is kept when a later one fails. */
@@ -121,6 +133,15 @@ class TasksViewModel internal constructor(
             }
         }
         viewModelScope.launch { dependencies.changes.events.collect { load(Load.QUIET, freshCatalog = true) } }
+        viewModelScope.launch {
+            dependencies.spaceChanges.collect { if (state.value.tab == TasksTab.TODAY) load(Load.QUIET) }
+        }
+        viewModelScope.launch {
+            dependencies.lostSpaces.collect { spaceId ->
+                spaceRows.lose(spaceId)
+                update { shaped(it) }
+            }
+        }
         viewModelScope.launch { dependencies.undo.replays.drop(1).collect { load(Load.QUIET, freshCatalog = true) } }
         viewModelScope.launch {
             dependencies.undo.revision.collect { revision ->
@@ -150,14 +171,22 @@ class TasksViewModel internal constructor(
             is TasksAction.FlagTask, is TasksAction.Reschedule, is TasksAction.MoveToProject,
             is TasksAction.IndentTask, is TasksAction.OutdentTask, is TasksAction.MoveTask,
             is TasksAction.Batch,
-            -> Gesture(action.taskWrites(loaded, catalog.projects, state.value.groups, IsoDate.parse(today()))).write()
+            -> Gesture(
+                // A task of a space changes in its space and as its role allows.
+                action.taskWrites(
+                    loaded + spaceRows.tasks(),
+                    catalog.projects,
+                    state.value.groups,
+                    IsoDate.parse(today()),
+                ).filter(spaceRows::allows),
+            ).write()
             is TasksAction.DeleteTask -> trash(action)
             is TasksAction.Add -> add(action)
             is TasksAction.OpenDetails -> viewModelScope.launch {
                 // The details show what the person just changed once the writes asked for before are answered.
                 writes.withLock { }
                 ensureActive()
-                emit(TasksEffect.OpenDetails(action.taskId))
+                emit(TasksEffect.OpenDetails(action.taskId, spaceRows.spaceOf(action.taskId)?.id))
             }
             TasksAction.DismissNotice -> update { it.copy(notice = null) }
         }
@@ -207,6 +236,7 @@ class TasksViewModel internal constructor(
         val habits = if (next.habitsEnabled) habitSeries else emptySet()
         return next.copy(habitsOnly = next.habitsOnly && next.habitsEnabled)
             .shaped(loaded, catalog, today(), lingering.keys, habits)
+            .withSpaces(spaceRows.lists, spaceRows.unavailable, today(), lingering.keys)
     }
 
     private fun publishSaving() {
@@ -254,6 +284,7 @@ class TasksViewModel internal constructor(
                     catalog = result.value.catalog
                     habitSeries = result.value.habitSeries ?: habitSeries
                     loaded = result.value.tasks.map(written::notOlderThan)
+                    spaceRows.read(result.value.spaces, written::notOlderThan)
                     update { shaped(it.copy(phase = TasksPhase.CONTENT, failure = null, switching = false)) }
                 }
             }
@@ -268,14 +299,14 @@ class TasksViewModel internal constructor(
         publishSaving()
         viewModelScope.launch {
             val result = writes.withLock {
-                val current = loaded.firstOrNull { it.id == task.id }
+                val current = loaded.firstOrNull { it.id == task.id } ?: spaceRows.find(task.id)
                 if (current == null) {
                     pendingWrites -= 1
                     publishSaving()
                     return@withLock null
                 }
                 val written = try {
-                    dependencies.items.update(current, edit.change)
+                    spaceRows.itemsOf(current, dependencies.items, dependencies.spaces).update(current, edit.change)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -287,7 +318,8 @@ class TasksViewModel internal constructor(
                 // while later writes wait, the row keeps what they show.
                 if (written is RepositoryResult.Content) {
                     this@TasksViewModel.written.record(task.id, current.version, written.value)
-                    val latest = loaded.firstOrNull { it.id == task.id }?.takeIf { pendingWrites > 0 }
+                    val latest = (loaded.firstOrNull { it.id == task.id } ?: spaceRows.find(task.id))
+                        ?.takeIf { pendingWrites > 0 }
                     replace(latest?.copy(version = written.value.version) ?: written.value)
                 }
                 written
@@ -414,6 +446,7 @@ class TasksViewModel internal constructor(
 
     private fun replace(task: WorkItem) {
         loaded = loaded.map { if (it.id == task.id) task else it }
+        spaceRows.replace(task)
         update { shaped(it) }
     }
 
@@ -423,7 +456,7 @@ class TasksViewModel internal constructor(
      */
     private inner class Gesture(private val edits: List<TaskWrite>) {
         private var open = edits.size
-        private var recordable = edits.all { it.inverse != null }
+        private var recordable = edits.all { it.inverse != null && it.task.tenant == Tenant.Personal }
         private val forward = mutableListOf<UndoWrite>()
         private val backward = ArrayDeque<UndoWrite>()
 
@@ -449,7 +482,12 @@ class TasksViewModel internal constructor(
 
 /** The projects the tasks are filtered by and the tasks of a tab, as one answer. */
 /** [habitSeries] is null when the read of the running habits failed, and empty while Habits is off. */
-private class Fetched(val catalog: TasksCatalog, val tasks: List<WorkItem>, val habitSeries: Set<String>?)
+private class Fetched(
+    val catalog: TasksCatalog,
+    val tasks: List<WorkItem>,
+    val habitSeries: Set<String>?,
+    val spaces: List<SpaceToday> = emptyList(),
+)
 
 /** Reads the tasks of [tab], and the projects too unless the [known] ones are given. */
 private suspend fun TasksDependencies.fetch(
@@ -471,7 +509,11 @@ private suspend fun TasksDependencies.fetch(
         } else {
             null
         }
-        tasks.tasks(tab.scope(), assignee).map { Fetched(ready, it, habitSeries) }
+        tasks.tasks(tab.scope(), assignee).map { personal ->
+            // The tasks of the spaces are those of the person's own day, so only the personal Today tab lists them.
+            val ofSpaces = if (tab == TasksTab.TODAY && access == null) spaces?.today().orEmpty() else emptyList()
+            Fetched(ready, personal, habitSeries, ofSpaces)
+        }
     }
 }
 

@@ -27,11 +27,14 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.SpaceTasks
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 const val WORK_TODAY = "2026-10-16"
 
@@ -207,6 +210,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             created += task
             return onCreate(task)
         }
+
+        override suspend fun todayOfMember(userId: String): RepositoryResult<List<WorkItem>> =
+            RepositoryResult.Content(emptyList())
     }
 
     val itemRepository = object : ItemRepository {
@@ -254,7 +260,13 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     /** The undo center the ViewModels of [factory] store their changes in. */
     val undo = UndoCenter()
 
-    fun factory(access: SpaceAccess? = null, directory: SpaceDirectory? = null) = WorkViewModelFactory(
+    fun factory(
+        access: SpaceAccess? = null,
+        directory: SpaceDirectory? = null,
+        spaces: SpaceTasks? = null,
+        lostSpaces: Flow<String> = emptyFlow(),
+        spaceChanges: Flow<Unit> = emptyFlow(),
+    ) = WorkViewModelFactory(
         taskRepository,
         itemRepository,
         catalogRepository,
@@ -266,6 +278,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         enabledAppModules,
         access,
         directory,
+        spaces,
+        lostSpaces,
+        spaceChanges,
     )
 }
 

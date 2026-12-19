@@ -8,6 +8,7 @@ import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.SpaceTasks
 import cz.alldots.app.domain.TaskRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -36,9 +37,24 @@ class WorkViewModelFactory(
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,
+    spaces: SpaceTasks? = null,
+    lostSpaces: Flow<String> = emptyFlow(),
+    spaceChanges: Flow<Unit> = emptyFlow(),
 ) {
-    private val tasksDependencies =
-        TasksDependencies(tasks, items, catalog, changes, details.habits, undo, enabledAppModules, access, directory)
+    private val tasksDependencies = TasksDependencies(
+        tasks,
+        items,
+        catalog,
+        changes,
+        details.habits,
+        undo,
+        enabledAppModules,
+        access,
+        directory,
+        spaces,
+        lostSpaces,
+        spaceChanges,
+    )
     private val detailsDependencies =
         ItemDetailsDependencies(
             catalog,

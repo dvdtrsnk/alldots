@@ -3,19 +3,28 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.singleLineTitle
 
 /** What an edit of the Podrobnosti sheet asks the server to change; `null` for an edit that changes nothing. */
 internal object ItemDetailsChanges {
-    fun of(action: ItemDetailsAction, item: WorkItem, ownValues: Boolean): ItemChange? =
+    fun of(
+        action: ItemDetailsAction,
+        item: WorkItem,
+        ownValues: Boolean,
+        inMyDay: Boolean = false,
+        me: String? = null,
+    ): ItemChange? =
         field(action, item)
             ?: reminder(action, item)
             ?: own(action, item).takeIf { ownValues }
+            ?: myDay(action, item, me).takeIf { inMyDay }
             ?: relation(action, item)
             ?: schedule(action, item)
 
@@ -43,7 +52,7 @@ internal object ItemDetailsChanges {
         ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
         is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
         is ItemDetailsAction.SetAssignees, is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel,
-        is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote,
+        is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
         -> null
     }
 
@@ -67,6 +76,11 @@ internal object ItemDetailsChanges {
             ItemChange.PrivateNote(action.text).takeIf { action.text != item.privateNote }
         else -> null
     }
+
+    /** The member's value that puts the item in their day or out of it, `null` when the item is already as asked. */
+    private fun myDay(action: ItemDetailsAction, item: WorkItem, me: String?): ItemChange? =
+        (action as? ItemDetailsAction.SetInMyDay)?.let { ItemChange.InMyDay(it.on) }
+            ?.takeIf { it.shown != item.isInDayOf(me) }
 
     private fun Int?.within(range: IntRange): Boolean = this == null || this in range
 
@@ -95,6 +109,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
         is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAlert,
         is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote,
+        is ItemDetailsAction.SetInMyDay,
         -> null
     }
 
@@ -122,6 +137,7 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
             is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAssignees, is ItemDetailsAction.SetAlert,
             is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote,
+            is ItemDetailsAction.SetInMyDay,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }
@@ -148,4 +164,6 @@ internal fun WorkItem.withOwnValue(change: ItemChange.OwnValue): WorkItem = when
     is ItemChange.Travel -> copy(travelMinutes = change.minutes)
     is ItemChange.Response -> copy(response = change.response)
     is ItemChange.PrivateNote -> copy(privateNote = change.text)
+    is ItemChange.InMyDay ->
+        copy(timelineVisibility = if (change.shown) TimelineVisibility.SHOWN else TimelineVisibility.HIDDEN)
 }

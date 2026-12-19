@@ -40,6 +40,7 @@ internal object WorkKeys {
     const val TRAVEL_MINUTES = "travelMinutes"
     const val RESPONSE = "response"
     const val PRIVATE_NOTE = "privateNote"
+    const val TIMELINE_VISIBILITY = "timelineVisibility"
 
     fun databaseKey(kind: ItemKind): String = if (kind == ItemKind.TASK) TASKS else EVENTS
 

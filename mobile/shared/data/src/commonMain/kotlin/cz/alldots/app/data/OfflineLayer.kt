@@ -270,7 +270,8 @@ class OfflineLayer internal constructor(
     /**
      * Deletes what the device kept of each space of [spaces], which the person is not a member of any more: its kept
      * answers and pages, and its place in the list of spaces kept; its queued writes are dropped, each counted as
-     * refused ([OfflineWrites.dropSpace]).
+     * refused ([OfflineWrites.dropSpace]). It signals [keptMayHaveChanged], so what is planned from the kept answers
+     * of a space is planned again without it.
      */
     internal suspend fun forgetSpaces(account: String, spaces: Set<String>) {
         spaces.forEach { space ->
@@ -279,6 +280,7 @@ class OfflineLayer internal constructor(
             writes.dropSpace(account, space)
             store.spaces.forget(account, space)
         }
+        if (spaces.isNotEmpty()) state.signal()
     }
 
     /**

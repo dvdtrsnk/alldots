@@ -19,7 +19,8 @@ enum class DeviceReminderKind { EVENT, TASK, BEDTIME }
 /**
  * A reminder the device shows itself. [identifier] names its local notification and is the same for the same
  * reminder at the same moment on every read; [fireAt] and [startsAt] are ISO 8601 instants. A bedtime reminder has
- * an empty [itemId] and [title]; its [startsAt] is the bedtime.
+ * an empty [itemId] and [title]; its [startsAt] is the bedtime. [spaceId] is the shared space of an event or task
+ * that is one of a space, `null` for a personal one.
  */
 data class DeviceReminder(
     val identifier: String,
@@ -28,6 +29,7 @@ data class DeviceReminder(
     val title: String,
     val fireAt: String,
     val startsAt: String,
+    val spaceId: String? = null,
 )
 
 /**
@@ -57,7 +59,8 @@ enum class DeviceResync { REMINDERS, SLEEP_ALARMS }
 
 /** Where a tapped notification leads. */
 sealed interface NotificationTarget {
-    data class Event(val eventId: String) : NotificationTarget
+    /** A personal event; with a [spaceId] an event of that space, which a reminder of the space names. */
+    data class Event(val eventId: String, val spaceId: String? = null) : NotificationTarget
 
     /** A personal task; with a [spaceId] a task of that space, which a notification of the space names. */
     data class Task(val taskId: String, val spaceId: String? = null) : NotificationTarget
@@ -138,7 +141,8 @@ class DeviceNotifications internal constructor(
 
     /**
      * Where a notification with [payload] (its custom keys with their string values) leads: an invitation opens
-     * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task, and
+     * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task (both in
+     * the space `space_id` names when it names one), and
      * a notification whose link (`link_href`) is the page of the space invitations or of the spaces opens the spaces,
      * and one whose link is the page of a task opens that task, in the space `space_id` names when it names one.
      * `null` for a notification that leads nowhere in particular.
@@ -149,8 +153,8 @@ class DeviceNotifications internal constructor(
         val taskId = named(TASK_ID)
         return when {
             named(INVITATION_ID) != null -> NotificationTarget.Invitations
-            eventId != null -> NotificationTarget.Event(eventId)
-            taskId != null -> NotificationTarget.Task(taskId)
+            eventId != null -> NotificationTarget.Event(eventId, named(SPACE_ID))
+            taskId != null -> NotificationTarget.Task(taskId, named(SPACE_ID))
             linkParameter(named(LINK_HREF), PAGE) in SPACES_PAGES -> NotificationTarget.Spaces
             linkParameter(named(LINK_HREF), PAGE) == TASK_PAGE -> linkParameter(named(LINK_HREF), ID)
                 ?.let { NotificationTarget.Task(it, named(SPACE_ID)) }
@@ -160,10 +164,13 @@ class DeviceNotifications internal constructor(
 
     /** The custom keys of the local notification of [reminder], which [target] reads back when it is tapped. */
     fun payload(reminder: DeviceReminder): Map<String, String> = when (reminder.kind) {
-        DeviceReminderKind.EVENT -> mapOf(EVENT_ID to reminder.itemId)
-        DeviceReminderKind.TASK -> mapOf(TASK_ID to reminder.itemId)
+        DeviceReminderKind.EVENT -> mapOf(EVENT_ID to reminder.itemId) + spaceOf(reminder)
+        DeviceReminderKind.TASK -> mapOf(TASK_ID to reminder.itemId) + spaceOf(reminder)
         DeviceReminderKind.BEDTIME -> emptyMap()
     }
+
+    private fun spaceOf(reminder: DeviceReminder): Map<String, String> =
+        reminder.spaceId?.let { mapOf(SPACE_ID to it) }.orEmpty()
 
     /** What a silent push with [payload] asks the device to read again, or `null` when it asks for nothing. */
     fun resync(payload: Map<String, String>): DeviceResync? = when (payload[KIND]) {
@@ -206,6 +213,7 @@ private fun UpcomingReminder.toDeviceReminder() = DeviceReminder(
     title = title,
     fireAt = fireAt.toString(),
     startsAt = startsAt.toString(),
+    spaceId = spaceId,
 )
 
 private fun parseInstant(text: String): Instant? = try {

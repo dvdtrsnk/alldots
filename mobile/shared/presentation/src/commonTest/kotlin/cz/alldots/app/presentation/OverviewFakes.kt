@@ -11,8 +11,10 @@ import cz.alldots.app.domain.OverviewSummary
 import cz.alldots.app.domain.RecentSearches
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchRepository
+import cz.alldots.app.domain.SpaceSearches
 import cz.alldots.app.domain.SpacesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -108,9 +110,10 @@ fun overviewFactory(
     spaces: SpacesRepository? = null,
     lostSpaces: Flow<String> = emptyFlow(),
     inSpace: Boolean = false,
+    spaceSearches: SpaceSearches = SpaceSearches.None,
 ) = OverviewViewModelFactory(
     LoadOverview(overview),
-    SearchEverything(search),
+    SearchEverywhere(SearchEverything(search), spaceSearches),
     recents,
     auth,
     spaces = spaces,

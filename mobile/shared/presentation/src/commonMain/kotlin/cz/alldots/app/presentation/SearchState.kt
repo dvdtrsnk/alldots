@@ -11,7 +11,8 @@ enum class SearchPhase { RECENTS, SEARCHING, RESULTS, EMPTY, ERROR }
 data class SearchSubtitleItem(val kind: SearchSubtitleKind, val value: String, val itemId: String?)
 
 /**
- * One match. [key] identifies it within its group: the thread of a mail or chat match, the item of any other.
+ * One match. [key] identifies it within its group: the thread of a mail or chat match, the item of any other, and for
+ * a match of a space also the space.
  * [snippet] is a plain-text excerpt from the match, [journalType] and [journalPeriod] name a journal day.
  */
 data class SearchResultItem(
@@ -24,6 +25,9 @@ data class SearchResultItem(
     val snippet: String?,
     val journalType: String?,
     val journalPeriod: String?,
+    /** The space a match of a shared space is in, with its name; `null` for a personal match. */
+    val spaceId: String? = null,
+    val spaceName: String? = null,
 )
 
 /** The matches of one kind; [total] counts every match, [results] are the ones listed. */
@@ -40,4 +44,6 @@ data class SearchState(
     val scope: SearchGroupType? = null,
     val recents: List<String> = emptyList(),
     val groups: List<SearchGroupItem> = emptyList(),
+    /** The names of the spaces that did not answer; the others' matches are listed. */
+    val unavailableSpaces: List<String> = emptyList(),
 )

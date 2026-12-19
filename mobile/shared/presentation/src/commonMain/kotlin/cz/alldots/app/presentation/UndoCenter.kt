@@ -181,6 +181,7 @@ private fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
     is ItemChange.Response -> ItemChange.Response(response)
     is ItemChange.PrivateNote -> ItemChange.PrivateNote(privateNote)
     ItemChange.WontDo,
+    is ItemChange.InMyDay,
     is ItemChange.Arrange,
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,

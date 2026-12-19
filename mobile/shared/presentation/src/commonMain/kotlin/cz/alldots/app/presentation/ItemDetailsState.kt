@@ -105,4 +105,6 @@ data class ItemDetailsState(
     val travelMinutes: Int? = null,
     val response: EventResponse? = null,
     val privateNote: String = "",
+    /** Whether the item of a space is in the member's day by the rule and their value; `null` outside a space. */
+    val inMyDay: Boolean? = null,
 )

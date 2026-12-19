@@ -16,6 +16,12 @@ enum class TaskReminder { OFF, NOTIFICATION, ALARM }
 /** A member's own answer to an event of a shared space: it is their value of the event's `response`, nobody else's. */
 enum class EventResponse { ACCEPTED, TENTATIVE, DECLINED }
 
+/**
+ * Whether a member's own day holds an item of a shared space, which overrides the rule that decides it (a task
+ * assigned to the member, every event) for that one item; no value means the rule decides.
+ */
+enum class TimelineVisibility { SHOWN, HIDDEN }
+
 /** How a task repeats: one of the server's presets, or [CUSTOM], a rule the person composed (see [RepeatRule]). */
 enum class TaskRepeat { NONE, DAILY, WEEKDAYS, WEEKLY, MONTHLY, YEARLY, CUSTOM }
 

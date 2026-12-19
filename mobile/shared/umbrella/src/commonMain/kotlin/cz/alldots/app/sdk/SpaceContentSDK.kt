@@ -16,13 +16,16 @@ import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
+import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.note.PageChanges
 import cz.alldots.app.presentation.CollectionViewModelFactory
@@ -76,9 +79,16 @@ class SpaceContentSDK internal constructor(
     /** Emits once when the space is gone from the person's spaces, after what the device kept of it was deleted. */
     val lost: Flow<Unit> = lostSpaces.filter { it == spaceId }.map { }
 
+    /** The search of the space, which the personal overview's search merges with its own. */
+    internal val search = SearchEverything(HttpSearchRepository(api))
+
+    /** The space's tasks and the repository their changes go through, which the personal Today tab lists and changes. */
+    internal val tasks: TaskRepository = work.tasks
+    internal val items: ItemRepository = work.details
+
     private val overviewViewModels = OverviewViewModelFactory(
         LoadOverview(HttpSpaceOverviewRepository(api)),
-        SearchEverything(HttpSearchRepository(api)),
+        SearchEverywhere(search),
         InMemoryRecentSearches(),
         auth,
         api.changes.events,
