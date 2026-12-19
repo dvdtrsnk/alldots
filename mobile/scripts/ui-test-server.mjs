@@ -220,6 +220,11 @@ async function waitForHealth(serverUrl, exited) {
   throw new Error(`the API did not answer /healthz within ${HEALTH_TIMEOUT_MS / 1000} s`);
 }
 
+/** `text` with every occurrence of each secret replaced, for output that may reach a shared log. */
+export function redact(text, secrets) {
+  return secrets.reduce((result, secret) => (secret ? result.split(secret).join("<redacted>") : result), text);
+}
+
 function tail(file, lines = 30) {
   try {
     return readFileSync(file, "utf8").trimEnd().split("\n").slice(-lines).join("\n");
@@ -255,6 +260,12 @@ async function startPostgres(backend, directory) {
   return { port, password, stop, logFile };
 }
 
+/** `ALTER ROLE` takes no bind parameter, so Postgres itself quotes the role and the password into the statement. */
+async function setRolePassword(client, role, password) {
+  const { rows } = await client.query("SELECT format('ALTER ROLE %I PASSWORD %L', $1::text, $2::text) AS statement", [role, password]);
+  await client.query(rows[0].statement);
+}
+
 /** Creates the database, migrates and seeds it, sets the passwords of the runtime roles. */
 async function prepareDatabase(backend, postgres, passwords) {
   const require = createRequire(join(backend, "services", "alldots-api", "package.json"));
@@ -275,8 +286,8 @@ async function prepareDatabase(backend, postgres, passwords) {
   const roles = new Client({ connectionString: owner });
   await roles.connect();
   try {
-    await roles.query(`ALTER ROLE alldots_data PASSWORD '${passwords.data}'`);
-    await roles.query(`ALTER ROLE alldots_side PASSWORD '${passwords.side}'`);
+    await setRolePassword(roles, "alldots_data", passwords.data);
+    await setRolePassword(roles, "alldots_side", passwords.side);
   } finally {
     await roles.end();
   }
@@ -289,6 +300,8 @@ async function prepareDatabase(backend, postgres, passwords) {
 function startApi(backend, directory, port, databaseUrl, setupToken) {
   const files = buildFiles(backend);
   const logFile = join(directory, "api.log");
+  const aiGatewayToken = randomBytes(24).toString("hex");
+  const credentialsKey = randomBytes(32).toString("base64");
   const out = openSync(logFile, "a");
   const child = spawn(process.execPath, [files.api], {
     cwd: backend,
@@ -306,8 +319,8 @@ function startApi(backend, directory, port, databaseUrl, setupToken) {
       APP_VERSION: "ui-test",
       FILES_STORAGE_DIR: join(directory, "files"),
       MAIL_ATTACHMENTS_DIR: join(directory, "mail-attachments"),
-      AI_GATEWAY_INTERNAL_TOKEN: randomBytes(24).toString("hex"),
-      CREDENTIALS_MASTER_KEY: randomBytes(32).toString("base64"),
+      AI_GATEWAY_INTERNAL_TOKEN: aiGatewayToken,
+      CREDENTIALS_MASTER_KEY: credentialsKey,
     },
   });
   closeSync(out);
@@ -321,7 +334,7 @@ function startApi(backend, directory, port, databaseUrl, setupToken) {
     for (let waited = 0; !ended && waited < 10_000; waited += 100) await sleep(100);
     if (!ended) child.kill("SIGKILL");
   };
-  return { child, stop, logFile, hasEnded: () => ended };
+  return { child, stop, logFile, hasEnded: () => ended, secrets: [databaseUrl, setupToken, aiGatewayToken, credentialsKey] };
 }
 
 /** The owner, signed in, and the space with its project and task, all made through the API. */
@@ -405,7 +418,7 @@ async function main() {
     try {
       await waitForHealth(serverUrl, api.hasEnded);
     } catch (error) {
-      throw new Error(`${error.message}\n${tail(api.logFile)}`);
+      throw new Error(`${error.message}\n${redact(tail(api.logFile), [...api.secrets, passwords.data, passwords.side])}`);
     }
     const owner = { email: "ui-test@alldots.test", password: randomBytes(12).toString("hex") };
     await createOwnerAndContent(serverUrl, setupToken, owner);

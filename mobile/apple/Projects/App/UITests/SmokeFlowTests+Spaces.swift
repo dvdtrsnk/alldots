@@ -42,8 +42,11 @@ extension SmokeFlowTests {
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no spaces")
         let spaceRow = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", OverviewIdentifiers.spacePrefix))
-            .containing(NSPredicate(format: "label CONTAINS %@", UITestServer.spaceName))
+            .matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                OverviewIdentifiers.spacePrefix,
+                UITestServer.spaceName
+            ))
             .firstMatch
         try XCTSkipUnless(
             spaceRow.waitForExistence(timeout: 15),

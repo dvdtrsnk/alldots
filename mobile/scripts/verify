@@ -472,13 +472,19 @@ ui_tests_with_server() {
         sleep 1
         waited=$((waited + 1))
     done
-    echo "test server: started after ${waited}s at $(plutil -extract serverUrl raw -o - "$ready")"
-    TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL=$(plutil -extract serverUrl raw -o - "$ready")
-    TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL=$(plutil -extract email raw -o - "$ready")
-    TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD=$(plutil -extract password raw -o - "$ready")
-    TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME=$(plutil -extract spaceName raw -o - "$ready")
-    export TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL \
-        TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME
+    local url email password space
+    url=$(plutil -extract serverUrl raw -o - "$ready") &&
+        email=$(plutil -extract email raw -o - "$ready") &&
+        password=$(plutil -extract password raw -o - "$ready") &&
+        space=$(plutil -extract spaceName raw -o - "$ready") || {
+        echo "the test server did not print a usable ready line"
+        cat "$messages"
+        stop_ui_test_server "$server_pid"
+        return 1
+    }
+    echo "test server: started after ${waited}s at $url"
+    export TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL=$url TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL=$email \
+        TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD=$password TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME=$space
     xcodebuild_test "$@" || status=$?
     stop_ui_test_server "$server_pid"
     return "$status"

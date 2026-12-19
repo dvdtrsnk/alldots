@@ -12,6 +12,7 @@ import {
   missingBuild,
   parseArguments,
   readyLine,
+  redact,
   startUiTestServer,
   testRunnerEnvironment,
   withTemporaryDirectory,
@@ -230,5 +231,16 @@ describe("the command line", () => {
     assert.match(result.stderr, new RegExp(`ui-test-server: ${backend} is not built`));
     assert.match(result.stderr, /pnpm install --frozen-lockfile && pnpm run build/);
     assert.equal(result.stdout, "");
+  });
+});
+
+describe("redact", () => {
+  it("replaces every occurrence of every secret and leaves the rest", () => {
+    const text = "connect postgresql://u:s3cret@host/db failed; token tok-1 and s3cret again";
+    assert.equal(redact(text, ["s3cret", "tok-1"]), "connect postgresql://u:<redacted>@host/db failed; token <redacted> and <redacted> again");
+  });
+
+  it("ignores an empty secret", () => {
+    assert.equal(redact("unchanged", [""]), "unchanged");
   });
 });
