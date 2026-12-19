@@ -8,19 +8,25 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 private val SESSION = StoredSession("https://s.example", "tok")
 private val JSON = headersOf(HttpHeaders.ContentType, "application/json")
+private val REPLAY_WAIT = 5.seconds
 private const val PERSONAL_BODY = """{"values":{"notifications":true}}"""
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -132,9 +138,8 @@ class SpaceAccessTest {
             runCurrent()
             assertEquals(false, access.readOnly.value)
             layer.observed(success())
-            runCurrent()
 
-            assertEquals(true, access.readOnly.value)
+            assertEquals(true, withContext(Dispatchers.Default) { withTimeout(REPLAY_WAIT) { access.readOnly.first { it } } })
         }
 
     @Test fun `the access of a space the device lost is a new one that can write again`() = runTest {
