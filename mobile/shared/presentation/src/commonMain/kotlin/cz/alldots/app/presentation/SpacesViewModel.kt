@@ -75,6 +75,7 @@ class SpacesViewModel internal constructor(
     private fun write(gone: String? = null, call: suspend () -> RepositoryResult<SpaceOutcome<*>>) {
         if (state.value.working) return
         update { it.copy(working = true, writeFailure = null) }
+        loadJob?.cancel()
         viewModelScope.launch {
             val failure = (spaceWrite(call) as? SpaceWrite.Failed)?.failure
             ensureActive()

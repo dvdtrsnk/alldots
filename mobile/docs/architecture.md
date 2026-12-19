@@ -95,9 +95,9 @@ AlldotsUITests        -> Alldots (the app under test; it imports none of its mod
 ```
 
 `AlldotsUITests` finds elements by the identifiers the app and the features
-declare, so its sources are `Projects/App/UITests/**` plus six files it
+declare, so its sources are `Projects/App/UITests/**` plus ten files it
 compiles from the targets it does not link: `Projects/App/Sources/AppIdentifiers.swift`
-and the identifiers of the Collections, Journal, Overview, Semp and Sleep features
+and the identifiers of the Account, Auth, Collections, Journal, Overview, Semp, Sleep, Spaces and Tasks features
 (`Modules/Features/<Name>/Sources/<Name>Identifiers.swift`). `ARCH-APPLE`
 checks the imports of those files against the policy of `AlldotsUITests`.
 

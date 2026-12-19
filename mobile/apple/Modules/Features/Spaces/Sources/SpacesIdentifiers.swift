@@ -23,7 +23,6 @@ enum SpacesIdentifiers {
     static let settingsInviteSend = "spaceSettings.invite.send"
     static let settingsInviteSent = "spaceSettings.invite.sent"
     static let settingsLeave = "spaceSettings.leave"
-    static let settingsLeaveConfirm = "spaceSettings.leave.confirm"
     static let settingsDelete = "spaceSettings.delete"
     static let settingsDeleteName = "spaceSettings.delete.name"
     static let settingsDeleteConfirm = "spaceSettings.delete.confirm"

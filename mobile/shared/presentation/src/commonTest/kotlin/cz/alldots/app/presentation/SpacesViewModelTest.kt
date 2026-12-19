@@ -176,6 +176,43 @@ class SpacesViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a write whose reading fails keeps the content and names the failure`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        spaces.spacesStep = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(SpacesAction.Create("Klub"))
+        runCurrent()
+        assertEquals(listOf("create Klub"), spaces.writes)
+        assertEquals(SpacesPhase.CONTENT, vm.state.value.phase)
+        assertEquals(listOf(family, team), vm.state.value.spaces)
+        assertEquals(SpaceFailure(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertEquals(false, vm.state.value.working)
+        vm.close()
+    }
+
+    @Test fun `a refresh that answers after a write does not replace what the write read`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val spaces = FakeSpaces()
+        val changes = MutableSharedFlow<Unit>()
+        val vm = viewModel(spaces, changes)
+        runCurrent()
+        spaces.spacesStep = {
+            gate.await()
+            RepositoryResult.Content(listOf(FAMILY))
+        }
+        changes.emit(Unit)
+        runCurrent()
+        spaces.spacesStep = null
+        vm.onAction(SpacesAction.Create("Klub"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Klub", "Rodina", "Tým"), vm.state.value.spaces.map { it.name })
+        assertEquals(false, vm.state.value.working)
+        vm.close()
+    }
+
     @Test fun `a load that was superseded and answers late is not published`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val spaces = FakeSpaces()

@@ -174,6 +174,7 @@ let project = Project(
                 "../../Modules/Features/Overview/Sources/OverviewIdentifiers.swift",
                 "../../Modules/Features/Semp/Sources/SempIdentifiers.swift",
                 "../../Modules/Features/Sleep/Sources/SleepIdentifiers.swift",
+                "../../Modules/Features/Spaces/Sources/SpacesIdentifiers.swift",
                 "../../Modules/Features/Tasks/Sources/TasksIdentifiers.swift",
             ],
             dependencies: [.target(name: app)]
