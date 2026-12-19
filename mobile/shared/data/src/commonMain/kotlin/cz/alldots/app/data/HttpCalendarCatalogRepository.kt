@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarEdit
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonNull
@@ -21,7 +22,8 @@ private const val CALENDARS_WITH_ACCOUNT =
  * The calendars of the tenant through the item routes of the Calendars database: a calendar is hidden, renamed,
  * recoloured or muted by patching its own properties against the version the list carried, so the same choice shows
  * on every device. A calendar of an internet account changes only here; the provider keeps its own name and colour.
- * Each successful write raises [changes].
+ * Each successful write raises [changes]. On the api of a space, a calendar's `notify` and `hidden` are the member's
+ * own values: they are written with `PUT /api/items/:id/personal` and change no other member's.
  */
 class HttpCalendarCatalogRepository(
     private val api: AuthenticatedApi,
@@ -32,7 +34,9 @@ class HttpCalendarCatalogRepository(
     override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> =
         when (val items = databases.items(CalendarDatabaseKeys.CALENDARS, CALENDARS_WITH_ACCOUNT)) {
             is RepositoryResult.Failure -> items
-            is RepositoryResult.Content -> RepositoryResult.Content(items.value.mapNotNull { it.toCalendar() })
+            is RepositoryResult.Content -> RepositoryResult.Content(
+                items.value.mapNotNull { it.toCalendar()?.copy(tenant = api.tenant) },
+            )
         }
 
     override suspend fun edit(calendar: CalendarInfo, change: CalendarEdit): RepositoryResult<Unit> {
@@ -45,6 +49,10 @@ class HttpCalendarCatalogRepository(
             }
             change.notify?.let { put("notify", JsonPrimitive(it)) }
             change.hidden?.let { put("hidden", JsonPrimitive(it)) }
+        }
+        if (api.spaceId != null) {
+            return ItemWrites(api).patch(calendar.id, properties, calendar.version, CalendarDatabaseKeys.CALENDARS)
+                .map { }.alsoChanged()
         }
         val body = ApiJson.encodeToString(CalendarPatchRequest(properties, calendar.version))
         return api.send(HttpMethod.Patch, "/api/items/${calendar.id}", body = body).ignoreBody().alsoChanged()

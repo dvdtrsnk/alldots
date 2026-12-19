@@ -2,8 +2,16 @@ package cz.alldots.app.presentation
 
 /** Requests of the calendar to the app: other screens it does not show itself. */
 sealed interface CalendarEffect {
-    /** Opens the details of an event or a task; [itemId] may be the id of a series occurrence. */
-    data class OpenDetails(val itemId: String, val kind: CalendarItemKind, val day: String) : CalendarEffect
+    /**
+     * Opens the details of an event or a task; [itemId] may be the id of a series occurrence. [spaceId] is the space
+     * the item is in, `null` for the person's own.
+     */
+    data class OpenDetails(
+        val itemId: String,
+        val kind: CalendarItemKind,
+        val day: String,
+        val spaceId: String? = null,
+    ) : CalendarEffect
 
     data object OpenCalendars : CalendarEffect
 

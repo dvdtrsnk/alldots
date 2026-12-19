@@ -86,7 +86,7 @@ sealed interface CalendarItemEditStep {
  * are [accountName] and [accountAddress] when the server gave them, and carries the name and colour the provider gives
  * it ([remoteName], [remoteColor]). [name] and [color] are what the person set here, or the
  * provider's when nothing was set; [usesRemoteColor] says the colour is the provider's. A [readOnly] calendar takes no
- * new events.
+ * new events. A calendar of a space ([tenant]) is shown, hidden and muted by each member for themselves only.
  */
 data class CalendarInfo(
     val id: String,
@@ -105,6 +105,9 @@ data class CalendarInfo(
     val remoteName: String? = null,
     val remoteColor: String? = null,
     val usesRemoteColor: Boolean = false,
+    /** The tenant the calendar is in; a space's calendar is named [spaceName]. */
+    val tenant: Tenant = Tenant.Personal,
+    val spaceName: String? = null,
 ) {
     /** Whether a new event can be put on it: an own calendar, or a writable one of an internet account. */
     val takesNewEvents: Boolean
@@ -132,11 +135,15 @@ data class CalendarEdit(
     val useRemoteColor: Boolean = false,
 )
 
-/** What the timeline of a window is shown with: the entries, the calendars they belong to and the new invitations. */
+/**
+ * What the timeline of a window is shown with: the entries, the calendars they belong to and the new invitations.
+ * [unavailableSpaces] are the names of the spaces whose timeline could not be read: their entries are left out.
+ */
 data class CalendarWindow(
     val timeline: CalendarTimeline,
     val calendars: List<CalendarInfo>,
-    val pendingInvitations: Int
+    val pendingInvitations: Int,
+    val unavailableSpaces: List<String> = emptyList(),
 )
 
 /** The writes that put a task into the events it is done in, finish or give it up there, and take it out again. */

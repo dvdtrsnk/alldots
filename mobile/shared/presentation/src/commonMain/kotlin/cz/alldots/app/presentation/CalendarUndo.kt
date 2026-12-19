@@ -7,10 +7,12 @@ import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.Tenant
 
 /**
  * Stores the calendar's writes of one stored task or event in the undo center once the server has them. An occurrence
- * of a series and a trace stand for no item of their own, so their writes are not stored.
+ * of a series and a trace stand for no item of their own, so their writes are not stored; neither are those of a
+ * space, which the undo center writes in the personal tenant only.
  */
 internal class CalendarUndo(private val undo: ItemUndo) {
 
@@ -52,6 +54,7 @@ internal class CalendarUndo(private val undo: ItemUndo) {
 }
 
 private fun CalendarEntry.itemKind(): ItemKind? = when {
+    tenant != Tenant.Personal -> null
     seriesId != null -> null
     kind == CalendarEntryKind.EVENT -> ItemKind.EVENT
     kind == CalendarEntryKind.TASK -> ItemKind.TASK

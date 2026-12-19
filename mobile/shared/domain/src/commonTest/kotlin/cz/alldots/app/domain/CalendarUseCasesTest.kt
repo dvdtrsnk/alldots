@@ -154,6 +154,57 @@ class CalendarUseCasesTest {
         assertEquals(2, result.value.pendingInvitations)
     }
 
+    @Test fun `a calendar hidden in one tenant hides the entries of that tenant's calendar only`() = runTest {
+        val family = Tenant.Space("family")
+        val team = Tenant.Space("team")
+        val window = CalendarWindow(
+            timeline(
+                entry("own", calendarId = "shared"),
+                entry("family", calendarId = "shared").copy(tenant = family),
+                entry("team", calendarId = "shared").copy(tenant = team),
+            ),
+            listOf(
+                calendar("shared"),
+                calendar("shared", hidden = true).copy(tenant = family),
+                calendar("shared").copy(tenant = team),
+            ),
+            0,
+        )
+
+        val result = LoadCalendarWindow(RecordingCalendarRepository(window))(DAY, DAY)
+
+        assertIs<RepositoryResult.Content<CalendarWindow>>(result)
+        assertEquals(listOf("own", "team"), result.value.timeline.entries.map { it.id })
+    }
+
+    @Test fun `a hidden system calendar of a space does not hide the personal sleep and traces`() = runTest {
+        val sleepNight = entry("s", kind = CalendarEntryKind.SLEEP, calendarId = null)
+        val window = CalendarWindow(
+            timeline(sleepNight),
+            listOf(calendar("c-sleep", hidden = true, kind = CalendarKind.SYSTEM).copy(systemKey = "sleep", tenant = Tenant.Space("x"))),
+            0,
+        )
+
+        val result = LoadCalendarWindow(RecordingCalendarRepository(window))(DAY, DAY)
+
+        assertIs<RepositoryResult.Content<CalendarWindow>>(result)
+        assertEquals(listOf("s"), result.value.timeline.entries.map { it.id })
+    }
+
+    @Test fun `an entry of a space the member can only read is not editable`() {
+        val reading = entry("a").copy(tenant = Tenant.Space("x"), memberReadOnly = true)
+
+        assertEquals(false, reading.isEditable)
+        assertEquals(true, reading.copy(memberReadOnly = false).isEditable)
+    }
+
+    @Test fun `the agenda lists the days of pages that arrive out of order by date`() {
+        val later = entry("later", schedule = CalendarSchedule(DAY.plusDays(2), null, null, null))
+        val sooner = entry("sooner", schedule = CalendarSchedule(DAY, null, ClockTime(600), null))
+
+        assertEquals(listOf(DAY, DAY.plusDays(2)), listOf(later, sooner).agendaDays().map { it.first })
+    }
+
     @Test fun `hiding the sleep and tasks calendars hides the entries that follow them`() = runTest {
         val sleepNight = entry("s", kind = CalendarEntryKind.SLEEP, calendarId = null)
         val trace = entry("tr", kind = CalendarEntryKind.TRACE, calendarId = null)

@@ -19,7 +19,8 @@ enum class SyncTopic { CALENDAR, INVITATIONS, MAIL_ACCOUNTS, MAIL_THREADS, ITEMS
 /**
  * The change bus of the sync socket: one revision per [Tenant] and [SyncTopic], raised when the server reports a change
  * of that data, whoever made it (another device, Semp, a background sync). A screen that shows the data of a tenant
- * reloads when the revision of its topic in that tenant moves, and not when another tenant's does.
+ * reloads when the revision of its topic in that tenant moves, and not when another tenant's does; a screen of every
+ * space follows [changesOfSpaces].
  */
 @OptIn(ExperimentalAtomicApi::class)
 class SyncChanges {
@@ -32,10 +33,20 @@ class SyncChanges {
     fun changes(topic: SyncTopic, tenant: Tenant = Tenant.Personal): Flow<Unit> =
         revisions(tenant).getValue(topic).drop(1).map { }
 
+    /**
+     * Emits once after each raise of [topic] in any space that follows the start of the collection, for a screen that
+     * shows the data of every space the person is in, whichever they are when it reads.
+     */
+    fun changesOfSpaces(topic: SyncTopic): Flow<Unit> = spaceRevisions.getValue(topic).drop(1).map { }
+
     fun raise(topics: Set<SyncTopic>, tenant: Tenant = Tenant.Personal) {
         val revisions = revisions(tenant)
         topics.forEach { topic -> revisions.getValue(topic).update { it + 1 } }
+        if (tenant is Tenant.Space) topics.forEach { topic -> spaceRevisions.getValue(topic).update { it + 1 } }
     }
+
+    private val spaceRevisions: Map<SyncTopic, MutableStateFlow<Int>> =
+        SyncTopic.entries.associateWith { MutableStateFlow(0) }
 
     private fun revisions(tenant: Tenant): Map<SyncTopic, MutableStateFlow<Int>> {
         while (true) {

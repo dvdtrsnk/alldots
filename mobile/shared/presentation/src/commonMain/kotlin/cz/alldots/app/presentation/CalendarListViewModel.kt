@@ -12,9 +12,11 @@ import cz.alldots.app.domain.InternetAccount
 import cz.alldots.app.domain.InternetAccountRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncAccountCalendars
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 /** The colours a calendar or a choice of a property can take, in the order they are offered. */
@@ -54,6 +56,9 @@ private fun initialListState() = CalendarListState(
  * The calendars of internet accounts are shown under their account, whose name, provider and calendar status are read
  * from [accounts] with the list; when they cannot be read, the calendars are still shown. Pulling the list to refresh
  * also asks for the accounts' calendars to be synced ([syncAccounts]).
+ *
+ * The calendar of each active space follows in a section named by the space. The member shows, hides and mutes it for
+ * themselves only, so it offers no rename, colour, add or delete. A space [lostSpaces] names leaves the list at once.
  */
 class CalendarListViewModel internal constructor(
     private val repository: CalendarCatalogRepository,
@@ -62,6 +67,7 @@ class CalendarListViewModel internal constructor(
     serverChanges: Flow<Unit>,
     private val accounts: InternetAccountRepository,
     private val syncAccounts: SyncAccountCalendars,
+    lostSpaces: Flow<String> = emptyFlow(),
 ) : ScreenViewModel<CalendarListState, CalendarListAction, CalendarListEffect>(initialListState()) {
     private var infos: List<CalendarInfo> = emptyList()
     private var job: Job? = null
@@ -69,6 +75,7 @@ class CalendarListViewModel internal constructor(
 
     init {
         load()
+        viewModelScope.launch { lostSpaces.collect(::dropSpace) }
         reloadOnChanges(serverChanges) { if (job?.isActive != true) load() }
         viewModelScope.launch {
             changes.revision.collect { revision ->
@@ -129,6 +136,14 @@ class CalendarListViewModel internal constructor(
         if (job?.isActive != true) load()
     }
 
+    /** The space is gone: its calendars leave the list at once, and the list is read again without them. */
+    private fun dropSpace(spaceId: String) {
+        val owner = Tenant.Space(spaceId)
+        if (infos.none { it.tenant == owner }) return
+        show(infos.filterNot { it.tenant == owner }, null)
+        if (job?.isActive != true) load()
+    }
+
     private fun show(calendars: List<CalendarInfo>, known: List<InternetAccount>?) {
         infos = calendars
         update {
@@ -137,6 +152,7 @@ class CalendarListViewModel internal constructor(
                 failure = null,
                 calendars = calendars.map { calendar -> calendar.toRow() },
                 accounts = sectionsOf(calendars, known.orEmpty()),
+                spaces = spaceSectionsOf(calendars),
                 busy = false,
                 detailId = it.detailId?.takeIf { id -> calendars.any { calendar -> calendar.id == id } },
             )
@@ -170,7 +186,11 @@ class CalendarListViewModel internal constructor(
 
     private fun requestDelete(id: String) {
         val calendar = infos.withId(id)
-        if (calendar == null || calendar.kind != CalendarKind.OWN || calendar.isDefault) return
+        if (calendar == null || calendar.kind != CalendarKind.OWN || calendar.isDefault ||
+            calendar.tenant != Tenant.Personal
+        ) {
+            return
+        }
         job?.cancel()
         job = viewModelScope.launch {
             val result = guarded { repository.cancellationImpact(id) }
@@ -250,13 +270,19 @@ private fun sectionsOf(calendars: List<CalendarInfo>, known: List<InternetAccoun
     }
 }
 
+/** One section per space that has a calendar in the list, in the order the list brings them. */
+private fun spaceSectionsOf(calendars: List<CalendarInfo>): List<CalendarSpaceSection> =
+    calendars.mapNotNull { calendar ->
+        (calendar.tenant as? Tenant.Space)?.let { CalendarSpaceSection(it.id, calendar.spaceName.orEmpty()) }
+    }.distinctBy { it.id }
+
 private fun CalendarInfo.toRow(): CalendarRow = CalendarRow(
     id = id,
     name = name,
     color = color,
     hidden = hidden,
     notify = notify,
-    group = when (kind) {
+    group = if (tenant is Tenant.Space) CalendarGroup.SPACE else when (kind) {
         CalendarKind.OWN -> CalendarGroup.OWN
         CalendarKind.SYSTEM -> CalendarGroup.SYSTEM
         CalendarKind.SUBSCRIPTION -> CalendarGroup.SUBSCRIPTION
@@ -264,11 +290,13 @@ private fun CalendarInfo.toRow(): CalendarRow = CalendarRow(
     },
     systemKey = systemKey,
     isDefault = isDefault,
-    canRename = kind == CalendarKind.OWN || kind == CalendarKind.ACCOUNT,
-    canDelete = kind == CalendarKind.OWN && !isDefault,
+    canRename = tenant == Tenant.Personal && (kind == CalendarKind.OWN || kind == CalendarKind.ACCOUNT),
+    canDelete = tenant == Tenant.Personal && kind == CalendarKind.OWN && !isDefault,
     accountId = accountId.orEmpty().takeIf { kind == CalendarKind.ACCOUNT },
     readOnly = readOnly,
     remoteName = remoteName,
     remoteColor = remoteColor,
     usesRemoteColor = usesRemoteColor,
+    spaceId = (tenant as? Tenant.Space)?.id,
+    canRecolor = tenant == Tenant.Personal,
 )

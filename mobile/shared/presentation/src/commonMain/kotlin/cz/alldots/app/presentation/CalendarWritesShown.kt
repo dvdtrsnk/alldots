@@ -8,6 +8,7 @@ import cz.alldots.app.domain.CalendarItemEditStep
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.ScheduleEditing
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.onCalendarOf
 
 /**
@@ -157,6 +158,14 @@ internal class CalendarWritesShown {
     }
 
     private val keyOf: (CalendarEntry) -> String = { entry -> entry.occurrenceKey.let { keys[it] ?: it } }
+
+    /** [tenant]'s entries and calendars are no longer drawn. */
+    fun forget(tenant: Tenant) {
+        window = window?.let { (shown, from, to) ->
+            val timeline = shown.timeline.copy(entries = shown.timeline.entries.filterNot { it.tenant == tenant })
+            Triple(shown.copy(timeline = timeline, calendars = shown.calendars.filterNot { it.tenant == tenant }), from, to)
+        }
+    }
 
     /** The days of the window shown with everything still drawn ahead of it, `null` before a window is shown. */
     private val days: List<CalendarDayState>?

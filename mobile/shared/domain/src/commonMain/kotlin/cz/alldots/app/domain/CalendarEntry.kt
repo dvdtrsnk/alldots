@@ -42,6 +42,7 @@ data class SleepNightEntry(
  * [timeFrom] and [timeTo] are what is stored, [effectiveTo] the end the server decides by the time rules (the start
  * for a task without an end); all are `null` for an all-day entry. For a derived entry only the fields its kind
  * uses are set, and it has no [version], the token a write of the stored item sends as `ifVersion`.
+ * [tenant] is the tenant the entry belongs to ([memberReadOnly] when the member only reads that space).
  * [alertMinutes] and [travelMinutes] say how long before its start an event reminds of itself (`null` for no alert),
  * [notifications] whether a task reminds of itself at its time, and [alarm] whether that reminder rings as a system
  * alarm.
@@ -77,6 +78,10 @@ data class CalendarEntry(
     val alarm: Boolean = false,
     /** The colour (`#RRGGBB`) of the project a task belongs to; `null` for a task without a project or a colour. */
     val projectColor: String? = null,
+    /** The tenant the entry is stored in; every write and every key of the entry names it. */
+    val tenant: Tenant = Tenant.Personal,
+    /** The member can only read the space the entry is in: it cannot be moved, resized or edited. */
+    val memberReadOnly: Boolean = false,
 ) {
     /** Whether a task is done. */
     val isDone: Boolean get() = status == STATUS_DONE
