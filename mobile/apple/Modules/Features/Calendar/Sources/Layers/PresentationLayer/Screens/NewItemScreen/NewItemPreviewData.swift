@@ -4,7 +4,7 @@ import Foundation
 // MARK: - Preview data
 extension NewItemState {
 
-    /// The own calendars and an iCloud account's, two of which share their names with own ones.
+    /// The own calendars, an iCloud account's, two of which share their names with own ones, and a space's.
     static var preview: NewItemState {
         let icloud = NewItemAccount(id: "m1", name: "iCloud", address: "david@tresnak.cc")
         return NewItemState(
@@ -27,6 +27,12 @@ extension NewItemState {
                         qualifier: .accountName
                     ),
                     NewItemCalendar(id: "icloud-work", name: "Work", color: "#AF52DE", account: icloud)
+                ]),
+                NewItemCalendarGroup(calendars: [
+                    NewItemCalendar(
+                        id: "family-shared", name: "Shared", color: "#0B8043", qualifier: .space,
+                        space: NewItemSpace(id: "family", name: "Family")
+                    )
                 ])
             ],
             defaultDay: "2026-10-16"

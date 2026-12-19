@@ -209,7 +209,8 @@ enum CalendarKotlin {
                     account: nil,
                     calendars: [
                         SharedSDK.NewItemCalendar(
-                            id: "c1", name: "Osobní", color: "#007AFF", isDefault: true, account: nil, qualifier: .own
+                            id: "c1", name: "Osobní", color: "#007AFF", isDefault: true, account: nil, qualifier: .own,
+                            space: nil
                         )
                     ]
                 ),
@@ -218,21 +219,30 @@ enum CalendarKotlin {
                     calendars: [
                         SharedSDK.NewItemCalendar(
                             id: "g1", name: "Osobní", color: "#0B8043", isDefault: false, account: icloud,
-                            qualifier: .accountName
+                            qualifier: .accountName, space: nil
                         ),
                         SharedSDK.NewItemCalendar(
                             id: "g2", name: "Rodina", color: "#16A765", isDefault: false, account: icloud,
-                            qualifier: .accountAddress
+                            qualifier: .accountAddress, space: nil
                         ),
                         SharedSDK.NewItemCalendar(
                             id: "g3", name: "Work", color: "#16A765", isDefault: false, account: icloud,
-                            qualifier: .none
+                            qualifier: .none, space: nil
                         )
                     ]
                 ),
                 SharedSDK.NewItemCalendarGroup(
                     account: SharedSDK.NewItemAccount(id: "", name: nil, address: nil),
                     calendars: []
+                ),
+                SharedSDK.NewItemCalendarGroup(
+                    account: nil,
+                    calendars: [
+                        SharedSDK.NewItemCalendar(
+                            id: "s1c", name: "Shared", color: "#34C759", isDefault: true, account: nil,
+                            qualifier: .space, space: SharedSDK.NewItemSpace(id: "s1", name: "Family")
+                        )
+                    ]
                 )
             ],
             defaultDay: "2026-10-17"

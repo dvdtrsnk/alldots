@@ -2487,6 +2487,8 @@
         "newItem.repeat.weekdays",
         "newItem.repeat.weekly",
         "newItem.repeat.yearly",
+        "newItem.space",
+        "newItem.space.own",
         "newItem.today",
         "newItem.tomorrow",
         "newItem.travel",

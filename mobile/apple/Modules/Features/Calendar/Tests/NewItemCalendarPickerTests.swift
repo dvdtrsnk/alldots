@@ -103,6 +103,34 @@ final class NewItemCalendarPickerTests: XCTestCase {
             .flatMap(\.rows).allSatisfy { !$0.isChosen })
     }
 
+    @MainActor
+    func testASpaceHasASectionAndRowsUnderItsNameAndATaskCanBePutInIt() async throws {
+        let family = NewItemSpace(id: "s1", name: "Family")
+        let shared = NewItemCalendar(
+            id: "s1c", name: "Shared", color: "#0B8043", qualifier: .space, space: family
+        )
+        let viewModel = try await observed(
+            NewItemState(
+                phase: .editing,
+                groups: [
+                    NewItemCalendarGroup(calendars: [own("personal", "Osobní", .own)]),
+                    NewItemCalendarGroup(calendars: [shared])
+                ],
+                defaultDay: "2026-10-16"
+            )
+        )
+        XCTAssertEqual(viewModel.state.spaces, [family])
+        XCTAssertEqual(NewItemOptions.title(of: viewModel.state.groups[1]), "Family")
+        XCTAssertEqual(NewItemOptions.label(of: shared), "Shared · Family")
+        XCTAssertEqual(NewItemOptions.name(of: family), "Family")
+        XCTAssertFalse(NewItemOptions.name(of: nil).isEmpty)
+        let choices = NewItemCalendarChoices(groups: viewModel.state.groups, chosenId: "s1c")
+        XCTAssertEqual(choices.sections.map(\.id), ["own", "space.s1"])
+        XCTAssertEqual(choices.sections[1].title, "Family")
+        XCTAssertEqual(choices.sections[1].rows.map(\.id), ["s1c"])
+        XCTAssertEqual(choices.sections[1].rows.map(\.isChosen), [true])
+    }
+
     // MARK: - Helpers
     private func own(
         _ id: String,

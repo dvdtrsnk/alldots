@@ -3,8 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// What the Tasks and Podrobnosti screens offer in a shared space. A member who can only read keeps every control that
-/// reads and the ones that set their own reminder and alarm; a space has no recurrence, habits, events, times of day,
-/// invitations or Semp.
+/// reads and the ones that set their own reminder and alarm. A member who can edit also repeats a task and gives it a
+/// time of day, as in the person's own tasks; a space has no habits, invitations or Semp.
 struct SpaceControls: Equatable {
 
     // MARK: - Properties
@@ -32,11 +32,15 @@ struct SpaceControls: Equatable {
     /// Whether a tap on a task opens its Podrobnosti rather than the card that edits it.
     var tapOpensDetails: Bool { readOnly }
 
-    /// Whether repeats, habits, skipped occurrences and the events that complete a task are offered.
-    var offersRecurrence: Bool { !inSpace }
+    /// Whether repeats, skipped occurrences and the events that complete a task are offered: to everyone outside a
+    /// space and to a member of a space who can edit; a member who can only read has no way to change any of them.
+    var offersRecurrence: Bool { !inSpace || !readOnly }
 
-    /// Whether a task can be given a time of day, which the calendar needs.
-    var offersDayTime: Bool { !inSpace }
+    /// Whether a task can be given a time of day, which the calendar needs. The same people as `offersRecurrence`.
+    var offersDayTime: Bool { !inSpace || !readOnly }
+
+    /// Whether a repeating task can be tracked as a habit, which a space never does.
+    var offersHabits: Bool { !inSpace }
 
     /// Whether invitations and the answer to one are offered.
     var offersAttendance: Bool { !inSpace }

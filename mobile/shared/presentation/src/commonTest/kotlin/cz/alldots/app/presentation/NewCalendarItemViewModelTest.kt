@@ -4,7 +4,10 @@ import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarCatalogRepository
 import cz.alldots.app.domain.CalendarInfo
+import cz.alldots.app.domain.CalendarKind
+import cz.alldots.app.domain.CalendarRepeat
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -129,6 +132,122 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
             qualifiers,
         )
     }
+
+    @Test fun `offers the calendar of each space the member may add to under the space and none of a viewer's`() =
+        runTest(dispatcher) {
+            catalog.calendars += listOf(
+                spaceCalendar("shared-a", "s1", "Family"),
+                spaceCalendar("shared-b", "s2", "Board", viewer = true),
+                spaceCalendar("shared-c", "s3", "Team"),
+                spaceCalendar("tasks-c", "s3", "Team", kind = CalendarKind.SYSTEM),
+            )
+
+            val state = loaded().also { it.close() }.state.value
+
+            assertEquals(listOf(null, "s1", "s3"), state.groups.map { it.account?.id ?: it.space?.id })
+            assertEquals(
+                listOf(NewItemSpace("s1", "Family"), NewItemSpace("s3", "Team")),
+                state.spaces,
+            )
+            assertEquals(listOf("personal", "work", "shared-a", "shared-c"), state.calendars.map { it.id })
+            assertEquals(
+                NewItemCalendarQualifier.SPACE,
+                state.calendars.first { it.id == "shared-a" }.qualifier,
+            )
+            assertEquals(
+                NewItemCalendarQualifier.NONE,
+                state.calendars.first { it.id == "work" }.qualifier,
+                "A space's calendar does not make an own calendar's name ambiguous",
+            )
+        }
+
+    @Test fun `an event on a space's calendar is created in that space and one on an own calendar in no space`() =
+        runTest(dispatcher) {
+            catalog.calendars += spaceCalendar("shared-a", "s1", "Family")
+            val vm = loaded()
+
+            vm.onAction(event(calendarId = "shared-a"))
+            runCurrent()
+            assertEquals(Tenant.Space("s1"), repository.lastDraft?.tenant)
+            assertEquals("shared-a", repository.lastDraft?.calendarId)
+
+            val other = loaded()
+            other.onAction(event(calendarId = "work"))
+            runCurrent()
+            assertEquals(Tenant.Personal, repository.lastDraft?.tenant)
+            vm.close()
+            other.close()
+        }
+
+    @Test fun `a task is created in the space it names with its repeat and in no space without one`() =
+        runTest(dispatcher) {
+            catalog.calendars += spaceCalendar("shared-a", "s1", "Family")
+            val weekly = NewItemAction.Create(
+                NewItemKind.TASK, "Water", "2026-10-17", false, 0, false, 0, "", "",
+                repeat = NewItemRepeat.WEEKLY, spaceId = "s1",
+            )
+
+            val vm = loaded()
+            vm.onAction(weekly)
+            runCurrent()
+            assertEquals(Tenant.Space("s1"), repository.lastDraft?.tenant)
+            assertEquals(CalendarRepeat.WEEKLY, repository.lastDraft?.repeat)
+
+            val other = loaded()
+            other.onAction(weekly.copy(spaceId = ""))
+            runCurrent()
+            assertEquals(Tenant.Personal, repository.lastDraft?.tenant)
+            vm.close()
+            other.close()
+        }
+
+    @Test fun `an item created in the person's own tenant can be undone and one created in a space cannot`() =
+        runTest(dispatcher) {
+            catalog.calendars += spaceCalendar("shared-a", "s1", "Family")
+            val work = FakeWork()
+            val recorded = mutableListOf<UndoKind>()
+            backgroundScope.launch { work.undo.recorded.collect { recorded += it } }
+            val factory = CalendarViewModelFactory(
+                repository,
+                catalog,
+                FakeInvitationRepository(),
+                repository.changes,
+                ScriptedInternetAccountRepository(),
+                items = work.itemRepository,
+                undo = work.undo,
+            )
+
+            val inSpace = factory.newCalendarItemViewModel("2026-10-17").also { runCurrent() }
+            inSpace.onAction(event(calendarId = "shared-a"))
+            runCurrent()
+            assertEquals(emptyList(), recorded)
+
+            val personal = factory.newCalendarItemViewModel("2026-10-17").also { runCurrent() }
+            personal.onAction(event())
+            runCurrent()
+            assertEquals(listOf(UndoKind.ADD_ITEM), recorded)
+            inSpace.close()
+            personal.close()
+        }
+
+    @Test fun `a task cannot be put in a space the member only reads or does not know and nothing is created`() =
+        runTest(dispatcher) {
+            catalog.calendars += listOf(
+                spaceCalendar("shared-a", "s1", "Family"),
+                spaceCalendar("shared-b", "s2", "Board", viewer = true),
+            )
+            val task = NewItemAction.Create(NewItemKind.TASK, "Pay", "2026-10-17", false, 0, false, 0, "", "")
+
+            listOf("s2", "unknown").forEach { space ->
+                val vm = loaded()
+                vm.onAction(task.copy(spaceId = space))
+                runCurrent()
+                assertEquals(NewItemPhase.FAILED, vm.state.value.phase, space)
+                assertEquals(FailureKind.REJECTED, vm.state.value.failure, space)
+                vm.close()
+            }
+            assertTrue(repository.calls.none { it.startsWith("create") })
+        }
 
     @Test fun `the form works when the calendars cannot be read`() = runTest(dispatcher) {
         catalog.listResult = unavailable
@@ -290,6 +409,19 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
     }
 
     private fun own(id: String, name: String) = calendarInfo(id).copy(name = name)
+
+    private fun spaceCalendar(
+        id: String,
+        spaceId: String,
+        spaceName: String,
+        viewer: Boolean = false,
+        kind: CalendarKind = CalendarKind.OWN,
+    ) = calendarInfo(id, kind = kind).copy(
+        name = "Shared",
+        tenant = Tenant.Space(spaceId),
+        spaceName = spaceName,
+        memberReadOnly = viewer,
+    )
 
     private fun synced(
         id: String,

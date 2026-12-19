@@ -6,23 +6,37 @@ import XCTest
 final class SpaceControlsTests: XCTestCase {
 
     // MARK: - Tests
-    func testAPersonalScreenOffersEverythingAndASpaceLeavesOutWhatItHasNoPartIn() {
+    func testAPersonalScreenOffersEverything() {
         let personal = SpaceControls()
         XCTAssertTrue(personal.canEdit)
         XCTAssertFalse(personal.tapOpensDetails)
         XCTAssertTrue(personal.offersRecurrence)
         XCTAssertTrue(personal.offersDayTime)
+        XCTAssertTrue(personal.offersHabits)
         XCTAssertTrue(personal.offersAttendance)
         XCTAssertTrue(personal.offersSemp)
-        for readOnly in [false, true] {
-            let space = SpaceControls(inSpace: true, readOnly: readOnly)
-            XCTAssertEqual(space.canEdit, !readOnly)
-            XCTAssertEqual(space.tapOpensDetails, readOnly)
-            XCTAssertFalse(space.offersRecurrence, "readOnly \(readOnly)")
-            XCTAssertFalse(space.offersDayTime, "readOnly \(readOnly)")
-            XCTAssertFalse(space.offersAttendance, "readOnly \(readOnly)")
-            XCTAssertFalse(space.offersSemp, "readOnly \(readOnly)")
-        }
+    }
+
+    func testAnEditorOfASpaceRepeatsATaskAndGivesItATimeButHasNoHabitsInvitationsOrSemp() {
+        let editor = SpaceControls(inSpace: true, readOnly: false)
+        XCTAssertTrue(editor.canEdit)
+        XCTAssertFalse(editor.tapOpensDetails)
+        XCTAssertTrue(editor.offersRecurrence)
+        XCTAssertTrue(editor.offersDayTime)
+        XCTAssertFalse(editor.offersHabits)
+        XCTAssertFalse(editor.offersAttendance)
+        XCTAssertFalse(editor.offersSemp)
+    }
+
+    func testAViewerOfASpaceIsOfferedNeitherRecurrenceNorATimeOfDay() {
+        let viewer = SpaceControls(inSpace: true, readOnly: true)
+        XCTAssertFalse(viewer.canEdit)
+        XCTAssertTrue(viewer.tapOpensDetails)
+        XCTAssertFalse(viewer.offersRecurrence)
+        XCTAssertFalse(viewer.offersDayTime)
+        XCTAssertFalse(viewer.offersHabits)
+        XCTAssertFalse(viewer.offersAttendance)
+        XCTAssertFalse(viewer.offersSemp)
     }
 
     func testTheMembersOwnValuesOfAnEventAreOfferedInASpaceToEveryMemberAndNowhereElse() {

@@ -31,13 +31,16 @@ import kotlinx.serialization.json.buildJsonObject
  * against the version the timeline carried. A new event is created together with its calendar, and every create
  * sends its submission key as `Idempotency-Key`. Each successful write raises [changes]. On the api of a space the
  * window holds the space's own timeline and calendars, with no count of invitations (a space has none), and its entries
- * and calendars are that space's.
+ * and calendars are that space's. In a space a new item is created without the member's personal values, which are
+ * written to the member's own values of the item right after.
  */
 class HttpCalendarRepository(
     private val api: AuthenticatedApi,
     private val changes: CalendarChanges,
 ) : CalendarRepository {
     private val databases = CalendarDatabases(api)
+    private val personal = PersonalProperties(api)
+    private val writes = ItemWrites(api)
 
     /**
      * The timeline, the calendars and the badge are read together; the first that fails, in this order, is the
@@ -233,7 +236,7 @@ class HttpCalendarRepository(
         val key = if (draft.kind == CalendarEntryKind.EVENT) CalendarDatabaseKeys.EVENTS else CalendarDatabaseKeys.TASKS
         return when (val database = databases.id(key)) {
             is RepositoryResult.Failure -> database
-            is RepositoryResult.Content -> createIn(database.value, draft)
+            is RepositoryResult.Content -> createIn(database.value, key, draft)
         }
     }
 
@@ -241,10 +244,15 @@ class HttpCalendarRepository(
      * Creates the item in one request. The chosen calendar of an event is an initial relation, because the server
      * links an event created without one to the default calendar, and an event has one calendar only.
      */
-    private suspend fun createIn(databaseId: String, draft: NewCalendarItem): RepositoryResult<String> {
+    private suspend fun createIn(
+        databaseId: String,
+        databaseKey: String,
+        draft: NewCalendarItem,
+    ): RepositoryResult<String> {
         val calendar = draft.calendarId.takeIf { draft.kind == CalendarEntryKind.EVENT }
         val relations = calendar?.let { listOf(CalendarCreateRelation(CALENDAR_RELATION, listOf(it))) }
-        val body = ApiJson.encodeToString(CalendarCreateRequest(draft.toProperties(), relations))
+        val values = personal.split(databaseKey, draft.toProperties())
+        val body = ApiJson.encodeToString(CalendarCreateRequest(values.shared, relations))
         val created = api.send(
             HttpMethod.Post,
             "/api/databases/$databaseId/items",
@@ -253,11 +261,20 @@ class HttpCalendarRepository(
         ).decode<CalendarStoredItem>()
         return when (created) {
             is RepositoryResult.Failure -> created
-            is RepositoryResult.Content -> when (val repeated = repeatTask(created.value.id, draft)) {
-                is RepositoryResult.Failure -> repeated
+            is RepositoryResult.Content -> when (val followed = followUp(created.value.id, values.personal, draft)) {
+                is RepositoryResult.Failure -> followed
                 is RepositoryResult.Content -> RepositoryResult.Content(created.value.id).alsoChanged()
             }
         }
+    }
+
+    /** What a new item needs beyond its creation: the member's own values in a space, then a task's repetition. */
+    private suspend fun followUp(itemId: String, own: JsonObject, draft: NewCalendarItem): RepositoryResult<Unit> {
+        if (own.isNotEmpty()) {
+            val written = writes.setPersonal(itemId, own)
+            if (written is RepositoryResult.Failure) return written
+        }
+        return repeatTask(itemId, draft)
     }
 
     /**

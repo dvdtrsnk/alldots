@@ -73,7 +73,8 @@ extension SharedNewItemScreenModel {
                 travelMinutes: draft.travelMinutes.map { KotlinInt(int: Int32($0)) },
                 repeat: draft.repeatRule.shared,
                 flagged: draft.flagged,
-                repeatEnd: draft.repeatEnd
+                repeatEnd: draft.repeatEnd,
+                spaceId: draft.spaceId
             )
         case .edited: SharedSDK.NewItemActionEdited.shared
         }

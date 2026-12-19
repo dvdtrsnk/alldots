@@ -24,6 +24,8 @@ struct NewItemForm: Equatable {
     var place = ""
     /// Empty for the default calendar.
     var calendarId = ""
+    /// The space a task is put in; empty for the person's own tasks. An event goes where its calendar is.
+    var spaceId = ""
     var notes = ""
     var url = ""
     /// Minutes before the start an event alerts, `nil` for no alert.
@@ -61,8 +63,8 @@ struct NewItemForm: Equatable {
         return timed && Self.snapped(endMinutes) <= min(Self.snapped(startMinutes), CalendarGeometry.minutesPerDay - 1)
     }
 
-    /// The values handed to the shared ViewModel. A task has no end, place, calendar, link, alert or travel time; an
-    /// event without a time has no end time either.
+    /// The values handed to the shared ViewModel. A task has no end, place, calendar, link, alert or travel time and
+    /// an event no space; an event without a time has no end time either.
     var draft: NewItemDraft {
         let isEvent = kind == .event
         return NewItemDraft(
@@ -82,7 +84,8 @@ struct NewItemForm: Equatable {
             travelMinutes: isEvent ? travelMinutes : nil,
             repeatRule: repeatRule,
             flagged: !isEvent && flagged,
-            repeatEnd: isEvent && repeatRule != .never ? repeatEnd ?? "" : ""
+            repeatEnd: isEvent && repeatRule != .never ? repeatEnd ?? "" : "",
+            spaceId: isEvent ? "" : spaceId
         )
     }
 

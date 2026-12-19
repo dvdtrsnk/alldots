@@ -41,12 +41,29 @@ private val SPACE_ROUTES = listOf(
     Triple(HttpMethod.Get, "/api/calendar/timeline", null),
     Triple(HttpMethod.Get, "/api/calendar/agenda", null),
     Triple(HttpMethod.Get, "/api/calendar/calendars/c1/cancellation-impact", null),
+    Triple(HttpMethod.Post, "/api/calendar/items/i1/duplicate", """{"date":"2026-12-21"}"""),
+    Triple(HttpMethod.Put, "/api/tasks/t1/recurrence", """{"preset":"daily"}"""),
+    Triple(HttpMethod.Delete, "/api/tasks/t1/recurrence", null),
+    Triple(HttpMethod.Post, "/api/tasks/t1/recurrence/skip", null),
+    Triple(HttpMethod.Post, "/api/tasks/series/s1/occurrences/2026-12-21", null),
+    Triple(HttpMethod.Put, "/api/tasks/t1/host-events/e1", null),
+    Triple(HttpMethod.Delete, "/api/tasks/t1/host-events/e1", null),
+    Triple(HttpMethod.Delete, "/api/tasks/t1/host-events", """{"date":"2026-12-21"}"""),
+    Triple(HttpMethod.Put, "/api/tasks/t1/completed-in-event/e1", null),
+    Triple(HttpMethod.Put, "/api/tasks/t1/day-time/2026-12-21", """{"timeFrom":"09:00"}"""),
+    Triple(HttpMethod.Post, "/api/events/series/s1/occurrences/2026-12-21", null),
+    Triple(HttpMethod.Post, "/api/events/series/s1/end", """{"from":"2026-12-21"}"""),
+    Triple(HttpMethod.Post, "/api/events/series/s1/split", """{"from":"2026-12-21"}"""),
 )
 
 private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/overview",
-    HttpMethod.Post to "/api/tasks/t1/recurrence/skip",
-    HttpMethod.Post to "/api/calendar/items/i1/duplicate",
+    HttpMethod.Put to "/api/tasks/series/s1/habit",
+    HttpMethod.Delete to "/api/tasks/series/s1/habit",
+    HttpMethod.Get to "/api/calendar/events/e1/attendance",
+    HttpMethod.Post to "/api/calendar/events/e1/attendance/respond",
+    HttpMethod.Get to "/api/events/e1/tasks",
+    HttpMethod.Post to "/api/events/pages/p1",
     HttpMethod.Get to "/api/calendar/calendars/c1",
     HttpMethod.Get to "/api/calendar/timeline/day",
     HttpMethod.Get to "/api/calendar/calendars/c1/cancellation-impact/more",
@@ -57,7 +74,6 @@ private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/journal/periods/day/2026-12-19",
     HttpMethod.Get to "/api/sleep/nights",
     HttpMethod.Get to "/api/habits",
-    HttpMethod.Post to "/api/events/series/s1/end",
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)

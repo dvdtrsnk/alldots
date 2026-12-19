@@ -19,6 +19,8 @@ final class SignedInModels: ScreenModelFactory {
     private(set) var liveUpdateCalls: [Bool] = []
     /// The days the calendar's and the diary's models were made for, in order.
     private(set) var calendarDays: [String] = []
+    /// The days the new item sheets were made for, in order.
+    private(set) var newItemDays: [String] = []
     private(set) var journalDays: [String] = []
     /// The tokens the "Set a new password" models were made for, in order.
     private(set) var passwordResetTokens: [String] = []
@@ -38,6 +40,8 @@ final class SignedInModels: ScreenModelFactory {
     /// When set, every item screen not scripted by its id is this scripted model, so that a test decides what the
     /// item raises.
     var scriptedItem: ScriptedItemScreenModel?
+    /// When set, every new item sheet is this scripted model, so that a test decides which calendars it offers.
+    var scriptedNewItem: ScriptedNewItemScreenModel?
     /// When set, the scene's undo model is this scripted one, so that a test decides what fails to be taken back.
     var scriptedUndo: ScriptedUndoModel?
     /// When set, the scene's session is this scripted model, so that a test decides when the session ends.
@@ -161,7 +165,10 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeInvitations() -> any InvitationsScreenModel { real.makeInvitations() }
 
-    func makeNewItem(day: String) -> any NewItemScreenModel { real.makeNewItem(day: day) }
+    func makeNewItem(day: String) -> any NewItemScreenModel {
+        newItemDays.append(day)
+        return scriptedNewItem ?? real.makeNewItem(day: day)
+    }
     // MARK: - Account
     func makeProfile() -> any ProfileScreenModel { real.makeProfile() }
 

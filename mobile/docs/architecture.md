@@ -845,7 +845,8 @@ A shared space's content is kept apart from the personal tenant's
 offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
 is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
 is refused in a space as `NOT_FOUND` without being sent; a space serves `GET /api/calendar/timeline`, `/agenda` and a
-calendar's `cancellation-impact` besides `/api/calendar/reminders`. The key of a kept answer, a queued write and a kept page, the
+calendar's `cancellation-impact` besides `/api/calendar/reminders`, the task routes under `/api/tasks/` except a series'
+`/habit`, the event series routes under `/api/events/series/` and `POST /api/calendar/items/:id/duplicate`. The key of a kept answer, a queued write and a kept page, the
 cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
 space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
 A queued write is projected onto the kept answers of its own scope only and replayed to its space's path. The space
@@ -862,7 +863,10 @@ active space with one request per tenant, each answer kept per tenant. The windo
 time; the calendars list holds the personal calendars first and then each space's. A failed personal read fails the
 screen; a space whose read fails is left out and named in `unavailableSpaces`. The key of an item on screen
 (`CalendarItem.key`, `CalendarAgendaEntry.key`) includes its space, so two tenants' items with one id stay two; a space's
-item opens in its space, is moved there and is read-only for a viewer.
+item opens in its space, is moved there and is read-only for a viewer. An editor puts a new event on a space's calendar
+(`NewCalendarItemViewModel` offers it as a group of its own, and an event goes to the tenant of its calendar) and a new
+task in a space the form names (`NewItemAction.Create.spaceId`); a member's personal values of the item are set with
+`PUT /api/items/:id/personal`, never in the create or the series body.
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
 `HomeSDK(cacheDirectory:)` names (Apple: the caches directory for the Keychain session store, none for the in-memory

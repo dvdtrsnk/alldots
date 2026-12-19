@@ -254,9 +254,10 @@ private fun CalendarState.movedTo(days: List<CalendarDayState>?): CalendarState 
 private fun CalendarEntryKind.forMoving(): CalendarEntryKind =
     if (this == CalendarEntryKind.TRACE) CalendarEntryKind.TASK else this
 
-/** Whether this task may be dropped into [event]: another event, stored or a series occurrence. */
+/** Whether this task may be dropped into [event]: another event of its tenant, stored or a series occurrence. */
 private fun CalendarEntry.canBePutInto(event: CalendarEntry): Boolean =
-    kind == CalendarEntryKind.TASK && event.kind == CalendarEntryKind.EVENT && event.id != id && event.isEditable
+    kind == CalendarEntryKind.TASK && event.kind == CalendarEntryKind.EVENT && event.id != id && event.isEditable &&
+        tenant == event.tenant
 
 internal fun CalendarEntryKind.toItemKind(): CalendarItemKind = when (this) {
     CalendarEntryKind.EVENT -> CalendarItemKind.EVENT
