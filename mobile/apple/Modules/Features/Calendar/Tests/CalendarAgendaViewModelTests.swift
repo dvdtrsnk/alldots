@@ -86,7 +86,8 @@ private final class AgendaRouterSpy: CalendarRouting {
     var calls: [String] = []
 
     func showDetails(itemId: String, kind: CalendarItemKind, day: String, space: String?) {
-        calls.append("details \(itemId) \(kind == .event ? "event" : "task") \(day)" + (space.map { " space \($0)" } ?? ""))
+        let inSpace = space.map { " space \($0)" } ?? ""
+        calls.append("details \(itemId) \(kind == .event ? "event" : "task") \(day)" + inSpace)
     }
 
     func showCalendars() {}

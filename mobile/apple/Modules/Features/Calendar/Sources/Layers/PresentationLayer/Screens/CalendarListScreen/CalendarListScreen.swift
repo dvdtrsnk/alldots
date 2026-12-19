@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The calendars sheet: the calendars grouped by where they come from, those of internet accounts under their account
 /// and those of shared spaces under their space, each shown or hidden with one tap, and the settings of one calendar
-/// on a page inside the sheet, opened by the shared state's `detailId`. Pulling the list refreshes it and asks for the accounts' calendars to be synced. The sheet sits
-/// in the app's navigation stack and closes itself.
+/// on a page inside the sheet, opened by the shared state's `detailId`. Pulling the list refreshes it and asks for the
+/// accounts' calendars to be synced. The sheet sits in the app's navigation stack and closes itself.
 struct CalendarListScreen: View {
 
     // MARK: - Dependencies
