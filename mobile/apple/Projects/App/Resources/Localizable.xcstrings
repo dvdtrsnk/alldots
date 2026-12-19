@@ -1390,13 +1390,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odstraní z notifikačního centra notifikaci spouštěče spánku podle jeho kódu. Přidejte ji na konec zkratky, kterou notifikace spustila."
+            "value" : "Odstraní z notifikačního centra notifikaci spouštěče spánku podle jeho kódu. Zkratky spouštěčů z Alldots touto akcí začínají."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Removes the notification of a sleep trigger from the notification centre by its code. Add it at the end of the shortcut the notification started."
+            "value" : "Removes the notification of a sleep trigger from the notification centre by its code. The trigger shortcuts from Alldots start with this action."
           }
         }
       }
