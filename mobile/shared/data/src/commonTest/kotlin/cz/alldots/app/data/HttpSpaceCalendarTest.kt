@@ -125,6 +125,27 @@ class HttpSpaceCalendarTest {
         assertTrue(window.calendars.all { it.tenant == Tenant.Personal })
     }
 
+    @Test fun `a space's calendars are asked for without the internet accounts that only the personal tenant has`() =
+        runTest {
+            val cases = listOf(
+                { recorder: Recorder -> recorder.api.inSpace(SPACE_A) } to JsonObject(emptyMap()),
+                { recorder: Recorder -> recorder.api } to ApiJson.parseToJsonElement(
+                    """{"include":{"relations":{"account":["addresses"]}}}""",
+                ),
+            )
+            cases.forEach { (apiOf, expected) ->
+                val recorder = recorder()
+
+                val calendars = HttpCalendarCatalogRepository(apiOf(recorder), CalendarChanges()).calendars()
+
+                assertIs<RepositoryResult.Content<List<CalendarInfo>>>(calendars)
+                val query = recorder.requests.indexOfFirst {
+                    it.url.encodedPath.endsWith("/api/databases/db-cal/query")
+                }
+                assertEquals(expected, ApiJson.parseToJsonElement(recorder.bodies[query].decodeToString()))
+            }
+        }
+
     @Test fun `a space's agenda is read from its own path and its entries are the space's`() = runTest {
         val recorder = recorder()
 

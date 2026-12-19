@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarEdit
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.encodeToString
@@ -14,7 +15,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-/** The calendars query, with the internet account of each synced calendar, its name and its addresses. */
+/**
+ * The calendars query of the personal tenant, with the internet account of each synced calendar, its name and its
+ * addresses. The Calendars database of a space has no accounts, so a space is asked without them.
+ */
 private const val CALENDARS_WITH_ACCOUNT =
     """{"include":{"relations":{"$ACCOUNT_RELATION":["$ACCOUNT_ADDRESSES"]}}}"""
 
@@ -31,13 +35,15 @@ class HttpCalendarCatalogRepository(
 ) : CalendarCatalogRepository {
     private val databases = CalendarDatabases(api)
 
-    override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> =
-        when (val items = databases.items(CalendarDatabaseKeys.CALENDARS, CALENDARS_WITH_ACCOUNT)) {
+    override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> {
+        val query = if (api.tenant == Tenant.Personal) CALENDARS_WITH_ACCOUNT else "{}"
+        return when (val items = databases.items(CalendarDatabaseKeys.CALENDARS, query)) {
             is RepositoryResult.Failure -> items
             is RepositoryResult.Content -> RepositoryResult.Content(
                 items.value.mapNotNull { it.toCalendar()?.copy(tenant = api.tenant) },
             )
         }
+    }
 
     override suspend fun edit(calendar: CalendarInfo, change: CalendarEdit): RepositoryResult<Unit> {
         val properties = buildJsonObject {

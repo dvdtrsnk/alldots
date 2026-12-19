@@ -24,8 +24,14 @@ extension SmokeFlowTests {
                 UITestServer.spaceName
             ))
             .firstMatch
+        let list = app.descendants(matching: .any)["calendars.screen"].firstMatch
+        var swipes = 0
+        while !section.waitForExistence(timeout: 3), swipes < 5 {
+            list.swipeUp()
+            swipes += 1
+        }
         XCTAssertTrue(
-            section.waitForExistence(timeout: 15),
+            section.exists,
             "The calendars sheet must list a section for the space named \(UITestServer.spaceName)"
         )
     }
