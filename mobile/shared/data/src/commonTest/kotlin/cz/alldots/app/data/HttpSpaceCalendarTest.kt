@@ -54,8 +54,9 @@ private const val CALENDARS =
     """{"items":[{"id":"cal-s","version":"7","properties":{"name":"Home","color":"#34C759","notify":true,""" +
         """"hidden":false,"isDefault":true,"kind":"own"}}]}"""
 
-private const val AGENDA = """{"items":[{"kind":"event","id":"ev1","title":"Dinner","date":"2026-12-22","allDay":true,""" +
-    """"calendarId":"cal-s","version":"3"}],"nextCursor":"more"}"""
+private const val AGENDA =
+    """{"items":[{"kind":"event","id":"ev1","title":"Dinner","date":"2026-12-22","allDay":true,""" +
+        """"calendarId":"cal-s","version":"3"}],"nextCursor":"more"}"""
 
 private data class CalendarRequest(val method: HttpMethod, val path: String, val body: JsonObject?)
 

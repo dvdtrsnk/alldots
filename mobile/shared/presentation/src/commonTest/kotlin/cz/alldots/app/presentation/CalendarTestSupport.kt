@@ -108,7 +108,8 @@ fun calendarInfo(
     tenant: Tenant = Tenant.Personal,
     spaceName: String? = null,
 ) = CalendarInfo(
-    id, "Calendar $id", color, true, hidden, isDefault, kind, systemKey, "v-$id", tenant = tenant, spaceName = spaceName,
+    id, "Calendar $id", color, true, hidden, isDefault, kind, systemKey, "v-$id",
+    tenant = tenant, spaceName = spaceName,
 )
 
 /** A calendar of the internet account [accountId] with the provider's name and colour, unless [color] was set here. */

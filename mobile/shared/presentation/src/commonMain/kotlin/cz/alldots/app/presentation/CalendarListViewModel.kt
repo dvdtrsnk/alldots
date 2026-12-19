@@ -60,6 +60,7 @@ private fun initialListState() = CalendarListState(
  * The calendar of each active space follows in a section named by the space. The member shows, hides and mutes it for
  * themselves only, so it offers no rename, colour, add or delete. A space [lostSpaces] names leaves the list at once.
  */
+@Suppress("TooManyFunctions") // The one owner of the list: each way it changes is a function.
 class CalendarListViewModel internal constructor(
     private val repository: CalendarCatalogRepository,
     private val edits: EditCalendars,
@@ -186,11 +187,7 @@ class CalendarListViewModel internal constructor(
 
     private fun requestDelete(id: String) {
         val calendar = infos.withId(id)
-        if (calendar == null || calendar.kind != CalendarKind.OWN || calendar.isDefault ||
-            calendar.tenant != Tenant.Personal
-        ) {
-            return
-        }
+        if (calendar == null || !calendar.isDeletable) return
         job?.cancel()
         job = viewModelScope.launch {
             val result = guarded { repository.cancellationImpact(id) }
@@ -300,3 +297,6 @@ private fun CalendarInfo.toRow(): CalendarRow = CalendarRow(
     spaceId = (tenant as? Tenant.Space)?.id,
     canRecolor = tenant == Tenant.Personal,
 )
+
+private val CalendarInfo.isDeletable: Boolean
+    get() = kind == CalendarKind.OWN && !isDefault && tenant == Tenant.Personal

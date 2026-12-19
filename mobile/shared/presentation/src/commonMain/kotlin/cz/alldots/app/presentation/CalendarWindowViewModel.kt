@@ -65,6 +65,7 @@ internal fun initialCalendarState(initialDay: String): CalendarState {
  *
  * Between answers, the time of the present moves with the device's clock (see [start]).
  */
+@Suppress("TooManyFunctions") // The one owner of the window: each way it changes is a function.
 abstract class CalendarWindowViewModel internal constructor(
     initialDay: String,
     private val loadWindow: LoadCalendarWindow,

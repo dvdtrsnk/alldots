@@ -112,7 +112,8 @@ private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRe
 private class ScriptedTenant(
     private val owner: String,
     var window: RepositoryResult<CalendarWindow> = windowOf(),
-    var agenda: (String?) -> RepositoryResult<CalendarAgendaPage> = { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null)) },
+    var agenda: (String?) -> RepositoryResult<CalendarAgendaPage> =
+        { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null)) },
     var calendars: RepositoryResult<List<CalendarInfo>> = RepositoryResult.Content(emptyList()),
     private val log: MutableList<String>,
 ) : CalendarRepository, CalendarAgendaRepository, CalendarCatalogRepository {
@@ -197,8 +198,17 @@ class MergedCalendarsTest {
         assertIs<RepositoryResult.Content<CalendarWindow>>(calendar.window(DAY, LATER)).value
 
     @Test fun `the window holds the entries of every tenant in time order each with its tenant`() = runTest {
-        own.window = windowOf(entry("own-late", from = "18:00"), entry("own-allday"), calendars = listOf(calendarInfo("w")), pending = 3)
-        family.window = windowOf(entry("family-noon", from = "12:00"), entry("family-next", LATER), calendars = listOf(calendarInfo("c")))
+        own.window = windowOf(
+            entry("own-late", from = "18:00"),
+            entry("own-allday"),
+            calendars = listOf(calendarInfo("w")),
+            pending = 3,
+        )
+        family.window = windowOf(
+            entry("family-noon", from = "12:00"),
+            entry("family-next", LATER),
+            calendars = listOf(calendarInfo("c")),
+        )
         team.window = windowOf(entry("team-early", from = "08:00"), calendars = listOf(calendarInfo("c")))
 
         val window = read()
@@ -208,7 +218,13 @@ class MergedCalendarsTest {
             window.timeline.entries.map { it.id },
         )
         assertEquals(
-            listOf(Tenant.Personal, Tenant.Space(SPACE_B), Tenant.Space(SPACE_A), Tenant.Personal, Tenant.Space(SPACE_A)),
+            listOf(
+                Tenant.Personal,
+                Tenant.Space(SPACE_B),
+                Tenant.Space(SPACE_A),
+                Tenant.Personal,
+                Tenant.Space(SPACE_A),
+            ),
             window.timeline.entries.map { it.tenant },
         )
         assertEquals(3, window.pendingInvitations)
@@ -295,7 +311,9 @@ class MergedCalendarsTest {
         }
         team.agenda = {
             when (it) {
-                null -> RepositoryResult.Content(CalendarAgendaPage(listOf(entry("team-1", from = "09:00")), "team-next"))
+                null -> RepositoryResult.Content(
+                    CalendarAgendaPage(listOf(entry("team-1", from = "09:00")), "team-next"),
+                )
                 else -> RepositoryResult.Content(CalendarAgendaPage(listOf(entry("team-2", LATER, "07:00")), null))
             }
         }
@@ -344,7 +362,12 @@ class MergedCalendarsTest {
             catalog.create("Extra", "#FF3B30")
             catalog.delete("mine")
             assertEquals(
-                listOf("personal edit mine", "family edit shared", "personal add Extra", "personal delete calendar mine"),
+                listOf(
+                    "personal edit mine",
+                    "family edit shared",
+                    "personal add Extra",
+                    "personal delete calendar mine",
+                ),
                 log,
             )
         }

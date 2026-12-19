@@ -220,7 +220,8 @@ class CalendarSpacesTest : MainDispatcherTest() {
 
     private class TenantAgenda : CalendarAgendaRepository {
         val reads = mutableListOf<String?>()
-        var pages: (String?) -> RepositoryResult<CalendarAgendaPage> = { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null)) }
+        var pages: (String?) -> RepositoryResult<CalendarAgendaPage> =
+            { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null)) }
 
         override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
             reads += cursor

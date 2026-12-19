@@ -167,26 +167,20 @@ class MergedCalendarAgendaRepository(
             }
         }
 
-    private fun merged(own: CalendarAgendaPage?, reads: List<Pair<Space, RepositoryResult<CalendarAgendaPage>>>) =
-        mutableListOf<CalendarEntry>().let { entries ->
-            val next = mutableMapOf<String, String>()
-            val unavailable = mutableListOf<String>()
-            own?.let {
-                entries += it.entries
-                it.nextCursor?.let { cursor -> next[PERSONAL] = cursor }
-            }
-            reads.forEach { (space, read) ->
-                when (read) {
-                    is RepositoryResult.Failure -> unavailable += space.name
-                    is RepositoryResult.Content -> {
-                        entries += read.value.entries.of(space)
-                        read.value.nextCursor?.let { next[space.id] = it }
-                    }
-                }
-            }
-            val nextCursor = next.takeIf { it.isNotEmpty() }?.let(::encodeCursors)
-            CalendarAgendaPage(entries.sortedWith(byTime), nextCursor, unavailable)
+    private fun merged(
+        own: CalendarAgendaPage?,
+        reads: List<Pair<Space, RepositoryResult<CalendarAgendaPage>>>,
+    ): CalendarAgendaPage {
+        val pages = reads.mapNotNull { (space, read) -> (read as? RepositoryResult.Content)?.let { space to it.value } }
+        val unavailable = reads.filter { it.second is RepositoryResult.Failure }.map { it.first.name }
+        val entries = own?.entries.orEmpty() + pages.flatMap { (space, page) -> page.entries.of(space) }
+        val next = buildMap {
+            own?.nextCursor?.let { put(PERSONAL, it) }
+            pages.forEach { (space, page) -> page.nextCursor?.let { put(space.id, it) } }
         }
+        val cursor = next.takeIf { it.isNotEmpty() }?.let(::encodeCursors)
+        return CalendarAgendaPage(entries.sortedWith(byTime), cursor, unavailable)
+    }
 
     private fun invalid() = RepositoryResult.Failure(FailureKind.INVALID_DATA)
 

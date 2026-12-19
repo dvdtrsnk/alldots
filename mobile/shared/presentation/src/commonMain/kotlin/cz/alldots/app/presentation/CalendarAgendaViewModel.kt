@@ -133,7 +133,8 @@ class CalendarAgendaViewModel internal constructor(
         update { current ->
             current.copy(
                 days = entries.toDays(),
-                matches = current.matches.map { day -> day.copy(entries = day.entries.filterNot { it.spaceId == spaceId }) }
+                matches = current.matches
+                    .map { day -> day.copy(entries = day.entries.filterNot { it.spaceId == spaceId }) }
                     .filter { it.entries.isNotEmpty() },
             )
         }

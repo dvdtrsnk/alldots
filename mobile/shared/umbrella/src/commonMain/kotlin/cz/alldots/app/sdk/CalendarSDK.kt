@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.merge
  * member of ([spaces]), merged on the device: one request per tenant, each space's through [spaceOf]. A space in
  * [lostSpaces] leaves them.
  */
+@Suppress("LongParameterList") // The composition root hands over each part the calendar shares with the window.
 class CalendarSDK internal constructor(
     api: AuthenticatedApi,
     sync: SyncChanges,

@@ -181,7 +181,10 @@ class CalendarUseCasesTest {
         val sleepNight = entry("s", kind = CalendarEntryKind.SLEEP, calendarId = null)
         val window = CalendarWindow(
             timeline(sleepNight),
-            listOf(calendar("c-sleep", hidden = true, kind = CalendarKind.SYSTEM).copy(systemKey = "sleep", tenant = Tenant.Space("x"))),
+            listOf(
+                calendar("c-sleep", hidden = true, kind = CalendarKind.SYSTEM)
+                    .copy(systemKey = "sleep", tenant = Tenant.Space("x")),
+            ),
             0,
         )
 

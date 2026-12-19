@@ -8,8 +8,8 @@ import cz.alldots.app.domain.EventTaskEntry
 import cz.alldots.app.domain.EventTaskState
 import cz.alldots.app.domain.SleepNightEntry
 import cz.alldots.app.domain.SleepRules
-import cz.alldots.app.domain.TimelineLane
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.TimelineLane
 import cz.alldots.app.domain.TraceOutcome
 import cz.alldots.app.domain.isEditable
 
