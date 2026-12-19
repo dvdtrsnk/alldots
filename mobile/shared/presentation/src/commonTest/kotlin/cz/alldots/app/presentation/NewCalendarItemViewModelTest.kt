@@ -179,7 +179,7 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
             other.close()
         }
 
-    @Test fun `a task is created in the space it names, the repeat with it, and in no space without one`() =
+    @Test fun `a task is created in the space it names with its repeat and in no space without one`() =
         runTest(dispatcher) {
             catalog.calendars += spaceCalendar("shared-a", "s1", "Family")
             val weekly = NewItemAction.Create(
