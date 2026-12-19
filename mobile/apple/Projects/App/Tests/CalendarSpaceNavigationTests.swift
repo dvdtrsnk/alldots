@@ -66,9 +66,10 @@ final class CalendarSpaceNavigationTests: XCTestCase {
         scene.navigation.select(.calendar)
         _ = try await registeredStack(.calendar, of: scene)
 
-        scene.calendarRouter.showDetails(itemId: "e9", kind: .task, day: "2026-10-16", space: nil)
+        scene.calendarRouter.showDetails(itemId: "e9", kind: .event, day: "2026-10-16", space: nil)
         try await eventually { models.ownContentModels == ["overview", "details"] }
 
+        XCTAssertEqual(models.ownContentModels, ["overview", "details"])
         XCTAssertEqual(space.itemDetails, [])
         window.close()
     }
