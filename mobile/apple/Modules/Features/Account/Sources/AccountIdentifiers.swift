@@ -25,7 +25,7 @@ enum AccountIdentifiers {
     static let modulesSwitchPrefix = "modules.switch."
     static let modulesConfirmOff = "modules.confirmOff"
     static let modulesCancelOff = "modules.cancelOff"
-    static let modulesAppBlockingSettings = "modules.appBlockingSettings"
+    static let modulesOpenPrefix = "modules.open."
 
     static let appBlockingScreen = "appBlocking.screen"
     static let appBlockingLanding = "appBlocking.landing"

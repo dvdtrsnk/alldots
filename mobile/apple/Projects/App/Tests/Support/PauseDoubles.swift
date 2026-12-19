@@ -13,6 +13,10 @@ final class PauseBackendDouble: AppPauseBackend {
     var startAnswer: String? = "pause-1"
     /// The app keys the server holds a return window of.
     var recentlyOpened: Set<String> = []
+    /// Whether a read of the settings waits for `releaseSettings`.
+    var holdsSettings = false
+    private(set) var settingsReads = 0
+    private var settingsGates: [AsyncStream<Void>.Continuation] = []
     private(set) var enabledChecks = 0
     private(set) var recentChecks: [String] = []
     private(set) var started: [(appName: String, appKey: String, day: String)] = []
@@ -25,7 +29,18 @@ final class PauseBackendDouble: AppPauseBackend {
     }
 
     func pauseSettings() async -> AppBlockingSettings {
-        settings
+        settingsReads += 1
+        guard holdsSettings else { return settings }
+        let (stream, gate) = AsyncStream<Void>.makeStream()
+        settingsGates.append(gate)
+        for await _ in stream { break }
+        return settings
+    }
+
+    /// Lets the `index`th read of the settings that was held answer.
+    func releaseSettings(_ index: Int) {
+        settingsGates[index].yield()
+        settingsGates[index].finish()
     }
 
     func startPause(appName: String, appKey: String, day: String) async -> String? {

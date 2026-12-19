@@ -30,7 +30,7 @@ struct PauseChipHost: View {
             isPresented: current != nil,
             isSwipeable: true,
             plain: AnyShapeStyle(Theme.Colors.card),
-            onDismiss: { presenter.stay() },
+            onDismiss: { presenter.stay(sessionId: shown?.sessionId) },
             onGone: { if current == nil { shown = nil } },
             content: { dismiss in
                 if let shown {
@@ -61,6 +61,7 @@ struct PauseChipHost: View {
 private extension PauseChipHost {
 
     struct Shown: Equatable {
+        let sessionId: AppPausePresenter.Session.ID
         let appName: String
         let opening: AppPausePresenter.Opening
         let timer: PauseTimer
@@ -73,6 +74,7 @@ private extension PauseChipHost {
         guard let session = presenter.session, presenter.scene == scene, let timer = session.timer, !isWindowGuarded
         else { return nil }
         return Shown(
+            sessionId: session.id,
             appName: session.appName,
             opening: session.opening,
             timer: timer,

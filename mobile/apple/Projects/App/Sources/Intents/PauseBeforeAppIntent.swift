@@ -52,6 +52,7 @@ struct PauseBeforeAppIntent: AppIntent {
         backend: any AppPauseBackend = SharedAppBlockingPauses.shared,
         grace: PauseGrace = .shared
     ) async -> ShowAppPauseIntent? {
+        let appName = appName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !grace.take(for: appName), await backend.isEnabled() else { return nil }
         guard !(await backend.wasOpenedRecently(appKey: catalog.appKey(forName: appName))) else { return nil }
         let show = ShowAppPauseIntent()

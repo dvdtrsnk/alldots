@@ -127,28 +127,6 @@ final class NotesAndAccountNavigationTests: XCTestCase {
         XCTAssertTrue(path.pages.isEmpty, "The status is not a page of the sheet's own stack")
         subscription.cancel()
     }
-}
-
-// MARK: - Spies
-@MainActor
-private final class RouteStackSpy: StackNavigating {
-
-    // MARK: - Properties
-    var pushed: [AppDestination] = []
-    var sheets: [AppDestination] = []
-
-    // MARK: - Protocol conformance
-    var top: AppDestination? { pushed.last }
-
-    func push(_ destination: AppDestination) {
-        pushed.append(destination)
-    }
-
-    func presentSheet(_ destination: AppDestination) {
-        sheets.append(destination)
-    }
-
-    func dismissPresented() {}
 
     @MainActor
     func testTheModuleRowClosesTheSheetAndOpensTheAppBlockingSettingsOnTheOverviewStack() {
@@ -171,4 +149,26 @@ private final class RouteStackSpy: StackNavigating {
         XCTAssertEqual(requested, [.overview])
         subscription.cancel()
     }
+}
+
+// MARK: - Spies
+@MainActor
+private final class RouteStackSpy: StackNavigating {
+
+    // MARK: - Properties
+    var pushed: [AppDestination] = []
+    var sheets: [AppDestination] = []
+
+    // MARK: - Protocol conformance
+    var top: AppDestination? { pushed.last }
+
+    func push(_ destination: AppDestination) {
+        pushed.append(destination)
+    }
+
+    func presentSheet(_ destination: AppDestination) {
+        sheets.append(destination)
+    }
+
+    func dismissPresented() {}
 }

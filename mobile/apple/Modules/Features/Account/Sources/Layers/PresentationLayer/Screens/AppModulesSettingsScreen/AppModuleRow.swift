@@ -29,7 +29,7 @@ struct AppModuleRow: View {
                     .contentShape(.rect)
             }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier(AccountIdentifiers.modulesAppBlockingSettings)
+                .accessibilityIdentifier(AccountIdentifiers.modulesOpenPrefix + module.key.identifier)
         } else {
             label
         }

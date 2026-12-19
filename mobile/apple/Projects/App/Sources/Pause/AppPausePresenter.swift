@@ -81,7 +81,9 @@ final class AppPausePresenter: ObservableObject {
     private let keepRunning: @MainActor (Task<Bool, Never>) -> Void
     private let unclaimedLimit: Duration
     private let idleAfterReady: Duration
-    private var waiting: CheckedContinuation<Outcome, Never>?
+    private var waiting: (token: UUID, continuation: CheckedContinuation<Outcome, Never>)?
+    /// The count of beginnings, so that a beginning that a newer one overtook while it waited leaves the session to it.
+    private var beginnings = 0
     private var clock: Task<Void, Never>?
     private var lastOutcome = Outcome.stayed
 
@@ -110,10 +112,13 @@ final class AppPausePresenter: ObservableObject {
     /// Starts a pause before `appName`, kept on the server under `appKey`: reads what the person set, records the
     /// pause and asks a scene to show it. A pause that runs ends first, as one the person stayed through.
     func begin(appName: String, appKey: String, opening: Opening) async {
+        beginnings += 1
+        let beginning = beginnings
         finish(openedTarget: false)
         let settings = await backend.pauseSettings()
+        guard beginning == beginnings else { return }
         let pauseId = await backend.startPause(appName: appName, appKey: appKey, day: IsoDay.string(from: now()))
-        finish(openedTarget: false)
+        guard beginning == beginnings else { return }
         let session = Session(
             appName: appName,
             appKey: appKey,
@@ -131,10 +136,22 @@ final class AppPausePresenter: ObservableObject {
     /// ended).
     func end() async -> Outcome {
         guard session != nil else { return lastOutcome }
-        return await withCheckedContinuation { continuation in
-            waiting?.resume(returning: .stayed)
-            waiting = continuation
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                waiting?.continuation.resume(returning: .stayed)
+                waiting = (token, continuation)
+            }
+        } onCancel: {
+            Task { @MainActor in self.stopWaiting(token) }
         }
+    }
+
+    /// The answer of a cancelled `end()`: the person stayed, as far as its caller can tell.
+    private func stopWaiting(_ token: UUID) {
+        guard let waiting, waiting.token == token else { return }
+        self.waiting = nil
+        waiting.continuation.resume(returning: .stayed)
     }
 
     /// Lets the active scene `scene` show the chip, unless another scene already does or no session waits. The answer
@@ -180,8 +197,10 @@ final class AppPausePresenter: ObservableObject {
         return links
     }
 
-    /// The person stays in Alldots: the pause is recorded as one the app was not opened after.
-    func stay() {
+    /// The person stays in Alldots: the pause is recorded as one the app was not opened after. With `sessionId`, only
+    /// that session ends: a banner swiped away reports after it left, when a newer session may run.
+    func stay(sessionId: Session.ID? = nil) {
+        if let sessionId, session?.id != sessionId { return }
         finish(openedTarget: false)
     }
 
@@ -197,7 +216,7 @@ final class AppPausePresenter: ObservableObject {
         if openedTarget { grace.open(for: session.appName) }
         record(session, openedTarget: openedTarget)
         lastOutcome = openedTarget ? .opened : .stayed
-        waiting?.resume(returning: lastOutcome)
+        waiting?.continuation.resume(returning: lastOutcome)
         waiting = nil
         return session
     }

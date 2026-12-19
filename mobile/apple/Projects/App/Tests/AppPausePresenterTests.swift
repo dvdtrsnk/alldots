@@ -74,6 +74,30 @@ final class AppPausePresenterTests: XCTestCase {
         XCTAssertNil(fixture.presenter.scene, "The new pause waits for a scene of its own")
     }
 
+    func testABeginningThatAnotherOvertookWhileItReadTheSettingsLeavesTheSessionToTheNewerOne() async throws {
+        let fixture = Fixture()
+        fixture.backend.holdsSettings = true
+        let first = Task {
+            await fixture.presenter.begin(appName: "Instagram", appKey: "key.instagram", opening: .nextAction)
+        }
+        try await eventually { fixture.backend.settingsReads == 1 }
+        let second = Task {
+            await fixture.presenter.begin(appName: "Reddit", appKey: "key.reddit", opening: .nextAction)
+        }
+        try await eventually { fixture.backend.settingsReads == 2 }
+
+        fixture.backend.releaseSettings(0)
+        await first.value
+        XCTAssertNil(fixture.presenter.session, "The overtaken beginning sets nothing")
+        XCTAssertTrue(fixture.backend.started.isEmpty, "It records no pause the person never saw")
+
+        fixture.backend.releaseSettings(1)
+        await second.value
+        XCTAssertEqual(fixture.presenter.session?.appName, "Reddit")
+        XCTAssertEqual(fixture.backend.started.map(\.appName), ["Reddit"])
+        XCTAssertTrue(fixture.backend.ended.isEmpty, "Nothing ends a pause that was not recorded")
+    }
+
     // MARK: - Claiming
     func testExactlyOneSceneClaimsASessionAndLearnsTheLandingPage() async throws {
         let fixture = Fixture()
@@ -210,6 +234,35 @@ final class AppPausePresenterTests: XCTestCase {
         XCTAssertEqual(fixture.backend.ended.first?.waitedSeconds, 8)
         XCTAssertEqual(fixture.backend.ended.first?.openedTarget, false)
         XCTAssertFalse(fixture.grace.isOpen(for: "Instagram"))
+    }
+
+    func testAStayThatNamesAnEarlierSessionLeavesTheRunningOneAlone() async throws {
+        let fixture = Fixture()
+        await fixture.presenter.begin(appName: "Instagram", appKey: "key.instagram", opening: .init(link: link))
+        let earlier = try XCTUnwrap(fixture.presenter.session?.id)
+        fixture.backend.startAnswer = "pause-2"
+        await fixture.presenter.begin(appName: "Reddit", appKey: "key.reddit", opening: .nextAction)
+
+        fixture.presenter.stay(sessionId: earlier)
+
+        XCTAssertEqual(fixture.presenter.session?.appName, "Reddit")
+        let running = try XCTUnwrap(fixture.presenter.session?.id)
+        fixture.presenter.stay(sessionId: running)
+        XCTAssertNil(fixture.presenter.session)
+    }
+
+    func testACancelledEndAnswersAtOnceThatThePersonStayedAndLeavesTheSessionRunning() async throws {
+        let fixture = Fixture()
+        await fixture.presenter.begin(appName: "Instagram", appKey: "key.instagram", opening: .init(link: link))
+        let outcome = Task { await fixture.presenter.end() }
+        try await eventually { fixture.presenter.session != nil }
+        await Task.yield()
+
+        outcome.cancel()
+
+        let answer = await outcome.value
+        XCTAssertEqual(answer, .stayed)
+        XCTAssertNotNil(fixture.presenter.session, "The strip stays for the person to go on")
     }
 
     func testWithNoSessionTheEndAnswersAtOnceThatThePersonStayed() async {

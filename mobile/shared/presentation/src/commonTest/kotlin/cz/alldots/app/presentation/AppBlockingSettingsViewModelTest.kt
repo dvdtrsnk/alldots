@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.AppBlockingLandingPage
 import cz.alldots.app.core.AppBlockingRules
 import cz.alldots.app.core.AppBlockingSettings
@@ -346,5 +347,34 @@ class AppBlockingSettingsViewModelTest : MainDispatcherTest() {
 
         assertEquals(1, repository.saves.size)
         assertEquals(false, vm.state.value.saveFailed)
+    }
+
+    @Test fun `statistics that answer after the screen was closed are not published`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeAppBlocking(statsStep = answersLate(gate, RepositoryResult.Content(STATS)))
+        val vm = viewModel(repository)
+        runCurrent()
+        assertNull(vm.state.value.stats)
+
+        vm.close()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertNull(vm.state.value.stats)
+    }
+
+    @Test fun `clearing the store ends the ViewModel like close`() = runTest(dispatcher) {
+        val repository = FakeAppBlocking()
+        val store = ViewModelStore()
+        val factory = AppBlockingViewModelFactory(repository, MutableStateFlow(emptySet()))
+        val vm = store.provide { factory.settingsViewModel() }
+        runCurrent()
+
+        store.clear()
+        vm.onAction(AppBlockingSettingsAction.SetWaitSeconds(60))
+        runCurrent()
+
+        assertTrue(vm.isClosed)
+        assertTrue(repository.saves.isEmpty())
     }
 }
