@@ -120,6 +120,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   is addressed as `<seriesId>@<occurrenceDate>`.
 - Editing a series updates the template and its open, unedited occurrences; done/wontDo/missed occurrences keep their
   values. Deleting a series keeps completed occurrences as history.
+- In a space a series keeps each member's personal values out of its template and its occurrences: the template of a
+  Tasks series holds neither `notifications` nor `alarm`, an occurrence is created without a personal value (a
+  materialized one, the next one of an advance, a nightly rollover and a duplicate alike), and a series edit naming a
+  personal property is refused with 400 `validation_failed`. When the series moves to another task
+  (`moveTaskRecurrenceToItem`: the advance, including onto an open occurrence already stored, and the nightly
+  rollover) each member's personal values of the previous task that the member has not set on the new one are copied
+  to it, in the transaction of the move. A personal tenant keeps them as ordinary values of the template and the
+  occurrences.
 - Dates and times are wall-clock values (an Event's in its zone) compared as text; a DST change there moves nothing.
 
 ### Event series and occurrences

@@ -335,7 +335,11 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   that declares `space` together with `admin`), then to the content listeners. The routes that serve a space are the
   ones whose `routeMatrix/` entry declares `space`: items, relations, value links, pages (read, ensure, subpages,
   duplicate, title, convert, version restore, changes), databases, properties and options, views and curated view
-  items, queries, search, the trash lists and restore. The content listeners are the page Markdown read (`read`),
+  items, queries, search, the trash lists and restore, and the task and event series: a task's recurrence (set,
+  clear, skip), a task series' edit and occurrence materialization, a task's host events, completion in an event and
+  day time, an event series' occurrence materialization, end and split, and the duplicate of a calendar item. The
+  habit routes, an event's people, invitations, attendance, tasks and pages and the calendar's timeline and agenda stay
+  personal. The content listeners are the page Markdown read (`read`),
   replace and insert (`write`), `POST /api/files` and `POST /api/blobs` (`write`), `GET /api/blobs/:id` and
   `GET /api/schema` (`read`). Every other path in the space form, the remaining bespoke listeners and personal-only
   routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.

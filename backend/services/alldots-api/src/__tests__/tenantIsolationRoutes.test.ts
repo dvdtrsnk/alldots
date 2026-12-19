@@ -7696,6 +7696,19 @@ interface SpaceRowIds extends StableSpaceRows {
   notificationId: string;
   /** An unread notification of each active member of the tenant, by user id. */
   notificationIds: Readonly<Record<string, string>>;
+  /** A dated task that repeats nowhere and sits in no event. */
+  taskId: string;
+  /** A task in the event `eventId`. */
+  hostedTaskId: string;
+  /** A task planned for a day before today, which gives it a chain of days. */
+  dayTimeTaskId: string;
+  /** The current occurrence of a daily series of tasks anchored on 22 October 2026. */
+  recurringTaskId: string;
+  /** The series of `recurringTaskId`. */
+  taskSeriesId: string;
+  eventId: string;
+  /** A series of events on weekdays from Monday 12 October 2026, which is its own event. */
+  eventSeriesId: string;
 }
 
 type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion" | "pageBlockId" | "pageEtag" | "notificationIds">;
@@ -7845,7 +7858,83 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     const ownersNotification =
       notifications.ownerId === undefined ? undefined : notifications.ids[notifications.ownerId];
     if (ownersNotification === undefined) throw new Error("The tenant has no owner to notify");
+    const databases = await chokePoint.listDatabases();
+    const moduleDatabaseId = (moduleId: string): string => {
+      const found = databases.find((candidate) => candidate.ownerModuleId === moduleId);
+      if (!found) throw new Error(`The tenant has no ${moduleId} database`);
+      return found.id;
+    };
+    const tasksDatabaseId = moduleDatabaseId("tasks");
+    const eventsDatabaseId = moduleDatabaseId("events");
+    const user = { writerKind: "user" } as const;
+    const task = await chokePoint.createItem({
+      databaseId: tasksDatabaseId,
+      properties: { name: "Space task", date: "2026-10-22" },
+    });
+    const hostedTask = await chokePoint.createItem({
+      databaseId: tasksDatabaseId,
+      properties: { name: "Hosted task", date: "2026-10-22" },
+    });
+    const event = await chokePoint.createItem({
+      databaseId: eventsDatabaseId,
+      properties: { name: "Space event", date: "2026-10-16" },
+    });
+    const hostEvents = (await chokePoint.listProperties(tasksDatabaseId)).find(
+      (candidate) => candidate.key === "hostEvents",
+    );
+    if (!hostEvents) throw new Error("The tenant's Tasks has no hostEvents property");
+    await withTransaction(pool, (client) =>
+      createRelationWithClient(
+        client,
+        {
+          relationPropertyId: hostEvents.id,
+          callerItemId: hostedTask.id,
+          targetItemId: event.id,
+          metadata: { addedAt: new Date().toISOString() },
+        },
+        { ownerProcess: "tasks" },
+      ),
+    );
+    // A task planned for a day before today lands on today, with the planned day as the start of its chain.
+    const dayTimeTask = await chokePoint.createItem(
+      {
+        databaseId: tasksDatabaseId,
+        properties: { name: "Space chain", date: "2026-11-20", timeFrom: "18:00" },
+      },
+      undefined,
+      undefined,
+      user,
+    );
+    const plannedTask = await chokePoint.createItem({
+      databaseId: tasksDatabaseId,
+      properties: { name: "Space series", date: "2026-10-22" },
+    });
+    const recurringTask = await chokePoint.updateItem(
+      { databaseId: tasksDatabaseId, itemId: plannedTask.id, propertiesPatch: { recurrence: { preset: "daily" } } },
+      undefined,
+      undefined,
+      user,
+    );
+    const taskSeriesId = recurringTask.properties.seriesId;
+    if (typeof taskSeriesId !== "string") throw new Error("The recurring task has no series");
+    const eventSeries = await chokePoint.createItem({
+      databaseId: eventsDatabaseId,
+      properties: {
+        name: "Space standup",
+        date: "2026-10-12",
+        timeFrom: "09:00",
+        timeTo: "09:30",
+        recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] },
+      },
+    });
     return {
+      taskId: task.id,
+      hostedTaskId: hostedTask.id,
+      dayTimeTaskId: dayTimeTask.id,
+      recurringTaskId: recurringTask.id,
+      taskSeriesId,
+      eventId: event.id,
+      eventSeriesId: eventSeries.id,
       ...stable,
       notificationId: ownersNotification,
       notificationIds: notifications.ids,
@@ -7940,6 +8029,78 @@ const SPACE_CASES: Record<string, SpaceCase> = {
     success: 200,
     slots: ["projectItemId"],
     build: (ids) => PUT(`/api/items/${ids.projectItemId}/personal`, { values: { pinned: true } }),
+  },
+  "task recurrence set": {
+    success: 200,
+    slots: ["taskId"],
+    build: (ids) => PUT(`/api/tasks/${ids.taskId}/recurrence`, { preset: "weekly" }),
+  },
+  "task series edit": {
+    success: 200,
+    slots: ["taskSeriesId"],
+    build: (ids) => PATCH(`/api/tasks/series/${ids.taskSeriesId}`, { timeFrom: "08:00" }),
+  },
+  "task recurrence clear": {
+    success: 200,
+    slots: ["recurringTaskId"],
+    build: (ids) => DELETE(`/api/tasks/${ids.recurringTaskId}/recurrence`),
+  },
+  "task recurrence skip": {
+    success: 200,
+    slots: ["recurringTaskId"],
+    build: (ids) => POST(`/api/tasks/${ids.recurringTaskId}/recurrence/skip`, {}),
+  },
+  "task occurrence materialize": {
+    success: 201,
+    slots: ["taskSeriesId"],
+    build: (ids) => POST(`/api/tasks/series/${ids.taskSeriesId}/occurrences/2026-10-25`, {}),
+  },
+  "task host event put": {
+    success: 200,
+    slots: ["taskId", "eventId"],
+    build: (ids) => PUT(`/api/tasks/${ids.taskId}/host-events/${ids.eventId}`),
+  },
+  "task complete in event": {
+    success: 200,
+    slots: ["hostedTaskId", "eventId"],
+    build: (ids) => PUT(`/api/tasks/${ids.hostedTaskId}/completed-in-event/${ids.eventId}`),
+  },
+  // A foreign event id names an event the task does not sit in, which the route answers 200 like a random one, so the
+  // case swaps only the task.
+  "task host event remove": {
+    success: 200,
+    slots: ["hostedTaskId"],
+    build: (ids) => DELETE(`/api/tasks/${ids.hostedTaskId}/host-events/${ids.eventId}`),
+  },
+  "task day time set": {
+    success: 200,
+    slots: ["dayTimeTaskId"],
+    build: (ids) => PUT(`/api/tasks/${ids.dayTimeTaskId}/day-time/2026-11-21`, { timeFrom: null, timeTo: null }),
+  },
+  "task host events clear": {
+    success: 200,
+    slots: ["hostedTaskId"],
+    build: (ids) => DELETE(`/api/tasks/${ids.hostedTaskId}/host-events`, { date: "2027-10-30", timeFrom: "09:00" }),
+  },
+  "event occurrence materialize": {
+    success: 201,
+    slots: ["eventSeriesId"],
+    build: (ids) => POST(`/api/events/series/${ids.eventSeriesId}/occurrences/2026-10-14`, {}),
+  },
+  "event series end": {
+    success: 200,
+    slots: ["eventSeriesId"],
+    build: (ids) => POST(`/api/events/series/${ids.eventSeriesId}/end`, { from: "2026-10-20" }),
+  },
+  "event series split": {
+    success: 201,
+    slots: ["eventSeriesId"],
+    build: (ids) => POST(`/api/events/series/${ids.eventSeriesId}/split`, { from: "2026-10-20" }),
+  },
+  "calendar item duplicate": {
+    success: 201,
+    slots: ["eventId"],
+    build: (ids) => POST(`/api/calendar/items/${ids.eventId}/duplicate`, { date: "2026-10-20" }),
   },
   "delete item": { success: 200, slots: ["itemId"], build: (ids) => DELETE(`/api/items/${ids.itemId}`) },
   "restore item": {

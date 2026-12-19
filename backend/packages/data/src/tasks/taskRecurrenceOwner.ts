@@ -16,6 +16,7 @@ import {
   type TaskRecurrenceRule,
   type Weekday,
 } from "./taskRecurrenceRule.js";
+import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { firstStartOnOrAfter } from "./nextDueDate.js";
 import { isTaskInTree } from "./taskTree.js";
 import {
@@ -24,6 +25,7 @@ import {
   getTaskRecurrence,
   getTaskRecurrenceBySeriesId,
   replaceTaskRecurrenceRule,
+  parseTaskRecurrenceTemplate,
   restartTaskRecurrence,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
@@ -101,7 +103,7 @@ export function resolveRule(request: RecurrenceRequest, date: string): TaskRecur
 }
 
 /** A new series' template, taken from the task it starts from; a value of the wrong type is stored as its default. */
-export function templateOf(properties: Record<string, unknown>): TaskRecurrenceTemplate {
+function templateOf(properties: Record<string, unknown>): TaskRecurrenceTemplate {
   const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
   return {
     name: text(properties.name),
@@ -112,6 +114,15 @@ export function templateOf(properties: Record<string, unknown>): TaskRecurrenceT
     flagged: properties.flagged === true,
     description: text(properties.description),
   };
+}
+
+/** `templateOf` without the personal properties of the database when the tenant in scope is a space. */
+export async function seriesTemplateOf(
+  client: PoolClient,
+  databaseId: string,
+  properties: Record<string, unknown>,
+): Promise<TaskRecurrenceTemplate> {
+  return parseTaskRecurrenceTemplate(await withoutSpacePersonalValues(client, databaseId, templateOf(properties)));
 }
 
 export function validateRecurrenceCommand(value: unknown): void {
@@ -208,7 +219,13 @@ export async function applyRecurrenceCommand(
       code: "taskTreeNotRecurring",
     });
   }
-  const input = { itemId: task.id, mode: request.mode, rule, anchorDate: date, template: templateOf(properties) };
+  const input = {
+    itemId: task.id,
+    mode: request.mode,
+    rule,
+    anchorDate: date,
+    template: await seriesTemplateOf(client, task.databaseId, properties),
+  };
   const created =
     series === null
       ? await createTaskRecurrence(client, input)
