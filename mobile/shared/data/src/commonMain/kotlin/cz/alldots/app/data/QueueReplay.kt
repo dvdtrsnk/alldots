@@ -189,10 +189,9 @@ internal class OfflineWrites(
      * not found, and a caller that waits for one gets that answer.
      */
     suspend fun dropSpace(account: String, space: String) {
-        val doomed = store.queue.state(account)?.writes.orEmpty().filter { it.space == space }
-        val next = store.queue.dropSpace(account, space, FailureKind.NOT_FOUND, clock.now()) ?: return
+        val (next, removed) = store.queue.dropSpace(account, space, FailureKind.NOT_FOUND, clock.now()) ?: return
         mutableStatus.value = next.status()
-        doomed.forEach { waiters.complete(it.id, ApiResponse.Failure(FailureKind.NOT_FOUND, NOT_FOUND_STATUS)) }
+        removed.forEach { waiters.complete(it, ApiResponse.Failure(FailureKind.NOT_FOUND, NOT_FOUND_STATUS)) }
     }
 
     /** The store forgot every queue: nothing waits and nothing failed any more. */

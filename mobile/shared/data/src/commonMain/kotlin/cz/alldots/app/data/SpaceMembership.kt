@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 private const val SPACES_PATH = "/api/spaces"
 private const val LOST_BUFFER = 16
@@ -17,11 +19,24 @@ private const val LOST_BUFFER = 16
  * ([OfflineLayer.forgetSpaces]) and is emitted on [lost], once, for the screens of that space to end on. A list that
  * cannot be read changes nothing.
  */
+@OptIn(ExperimentalAtomicApi::class)
 internal class SpaceMembership(private val api: AuthenticatedApi) {
     private val mutableLost = MutableSharedFlow<String>(extraBufferCapacity = LOST_BUFFER)
 
     /** The id of each space the device lost. */
     val lost: Flow<String> = mutableLost.asSharedFlow()
+
+    private val epochs = AtomicReference<Map<String, Int>>(emptyMap())
+
+    /** How many times the device lost [space]; what a part keeps in memory of the space is of one epoch only. */
+    fun epochOf(space: String): Int = epochs.load()[space] ?: 0
+
+    private fun lose(space: String) {
+        while (true) {
+            val current = epochs.load()
+            if (epochs.compareAndSet(current, current + (space to (current[space] ?: 0) + 1))) return
+        }
+    }
 
     private val lock = Mutex()
     private var known: Set<String> = emptySet()
@@ -52,7 +67,10 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             api.offline?.forgetSpaces(account, gone)
             known = listed
             active = listed
-            gone.forEach { mutableLost.emit(it) }
+            gone.forEach {
+                lose(it)
+                mutableLost.emit(it)
+            }
             listed
         }
     }

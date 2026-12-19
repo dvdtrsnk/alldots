@@ -830,8 +830,8 @@ space's files carry a prefix of its id, and `spaces.json` of the account names t
 A queued write is projected onto the kept answers of its own scope only and replayed to its space's path. The space
 list (`SpaceMembership`) is read on each socket connect and whenever a request of a space answers `404`; for each space
 that the list does not have, and the device knew or kept something of, `OfflineLayer.forgetSpaces` deletes its answers,
-pages and cursor, drops its queued writes as refused and `SpaceMembership.lost` emits its id, which `HomeSDK.space` and
-the screens of `SpaceContentSDK` end on. A list that cannot be read, or a `404` for a space the list still has, deletes
+pages and cursor, drops its queued writes as refused and `SpaceMembership.lost` emits its id, which the screens of
+`SpaceContentSDK` end on, and `HomeSDK.space` answers a new `SpaceContentSDK` after a loss. A list that cannot be read, or a `404` for a space the list still has, deletes
 nothing.
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory

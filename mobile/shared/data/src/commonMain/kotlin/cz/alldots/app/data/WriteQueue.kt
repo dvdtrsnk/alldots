@@ -163,11 +163,19 @@ internal class KeptQueue(private val store: OfflineStore) {
 
     /**
      * Removes every write that waits for the space [space] and records each as refused with [kind], at [at]; what they
-     * would have created is dropped with them.
+     * would have created is dropped with them. Returns the queue after it and the ids of the writes removed, which are
+     * the ones that were queued when the removal happened.
      */
-    suspend fun dropSpace(account: String, space: String, kind: FailureKind, at: String): QueueState? =
-        change(account) { state ->
+    suspend fun dropSpace(
+        account: String,
+        space: String,
+        kind: FailureKind,
+        at: String,
+    ): Pair<QueueState, List<String>>? {
+        var removed = emptyList<String>()
+        val next = change(account) { state ->
             val doomed = state.writes.filter { it.space == space }
+            removed = doomed.map { it.id }
             state.copy(
                 writes = state.writes - doomed.toSet(),
                 dropped = state.dropped + doomed.mapNotNull { write -> write.newId?.let { it to kind } },
@@ -182,6 +190,8 @@ internal class KeptQueue(private val store: OfflineStore) {
                 },
             )
         }
+        return next?.let { it to removed }
+    }
 
     /** Counts one more attempt of [write] that the server could not act on. */
     suspend fun attempted(account: String, write: QueuedWrite): QueueState? = change(account) { state ->

@@ -33,6 +33,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private const val SPACE_WAIT_MILLIS = 10_000L
@@ -142,15 +144,16 @@ class SpaceContentLiveSDKTest {
             val sdk = HomeSDK(sessionStorage = storage, dataDirectory = dataDirectory.path)
             val overview = open(sdk)
             withTimeout(SPACE_WAIT_MILLIS) { overview.state.first { it.phase == OverviewPhase.CONTENT } }
-            val lost = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
-                sdk.space(OWN_SPACE).lost.first()
-            }
+            val before = sdk.space(OWN_SPACE)
+            assertSame(before, sdk.space(OWN_SPACE))
+            val lost = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { before.lost.first() }
 
             server.spaces = emptyList()
             val collection = sdk.space(OWN_SPACE).collections.collectionViewModel(CollectionTarget.Whole("books", null))
             closers += collection::close
 
             withTimeout(SPACE_WAIT_MILLIS) { lost.await() }
+            assertNotSame(before, sdk.space(OWN_SPACE))
             assertEquals(1, server.asked.count { it == "/api/spaces" })
             assertTrue("/api/overview" !in server.asked)
         }

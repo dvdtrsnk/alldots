@@ -83,6 +83,9 @@ class AuthenticatedApi(
         this.spaceId = spaceId
     }
 
+    /** How many times the device lost the space [spaceId]: a part that keeps something of it in memory ends with it. */
+    fun spaceEpoch(spaceId: String): Int = spaces.epochOf(spaceId)
+
     /**
      * Sends what the offline layer keeps (the queued writes, the note pages and the Inbox captures), with the session
      * signed in when each request goes out; a `401` signs the window out, as for [send].
@@ -177,7 +180,8 @@ class AuthenticatedApi(
      * signs the window out, as for [send].
      */
     internal suspend fun readFromServer(path: String, requestTimeoutMillis: Long? = null): ApiResponse {
-        val session = storage.sessionFor(spaceId, path) ?: return storage.refusal()
+        val stored = storage.load()
+        val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
         val request = ApiRequest(HttpMethod.Get, path, requestTimeoutMillis = requestTimeoutMillis, space = spaceId)
         val response = transmit(session, request)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
@@ -193,7 +197,8 @@ class AuthenticatedApi(
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
     ): ApiResponse {
-        val session = storage.sessionFor(spaceId, path) ?: return storage.refusal()
+        val stored = storage.load()
+        val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
         val request = ApiRequest(
             method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId,
         )
@@ -246,7 +251,8 @@ class AuthenticatedApi(
 
     /** Uploads [body] as the raw body of a `POST`; its media type is the `Content-Type` of the request. */
     suspend fun upload(path: String, body: RawBody, extraHeaders: List<Pair<String, String>>): ApiResponse {
-        val session = storage.sessionFor(spaceId, path) ?: return storage.refusal()
+        val stored = storage.load()
+        val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
         val response = client.upload(session.serverUrl, wirePath(spaceId, path), session.token, body, extraHeaders)
         if (response is ApiResponse.Failure) spaces.refreshAfter(response.status, spaceId)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
@@ -256,9 +262,10 @@ class AuthenticatedApi(
 
     /** Reads the bytes at [path]; [maxBytes] and [requestTimeoutMillis] bound the read ([ApiClient.download]). */
     suspend fun download(path: String, maxBytes: Long? = null, requestTimeoutMillis: Long? = null): ApiBytesResponse {
-        val session = storage.sessionFor(spaceId, path)
+        val stored = storage.load()
+        val session = stored.servedFor(spaceId, path)
         if (session == null) {
-            val refused = storage.refusal()
+            val refused = refusalOf(stored)
             return ApiBytesResponse.Failure(refused.kind, refused.status)
         }
         val response = client.download(
@@ -337,12 +344,12 @@ class AuthenticatedApi(
     }
 }
 
-/** The session, unless a request of [path] of the tenant of [spaceId] is not served there: not sent at all. */
-private fun SessionStorage.sessionFor(spaceId: String?, path: String): StoredSession? =
-    load()?.takeIf { spaceId == null || SpaceRoutes.serves(path) }
+/** The session [this], unless a request of [path] of the tenant of [spaceId] is not served there: not sent at all. */
+private fun StoredSession?.servedFor(spaceId: String?, path: String): StoredSession? =
+    this?.takeIf { spaceId == null || SpaceRoutes.serves(path) }
 
 /** What a request answers that is not sent: unauthorized without a session, else not found, as the server would. */
-private fun SessionStorage.refusal(): ApiResponse.Failure = if (load() == null) {
+private fun refusalOf(stored: StoredSession?): ApiResponse.Failure = if (stored == null) {
     ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
 } else {
     ApiResponse.Failure(FailureKind.NOT_FOUND, AuthenticatedApi.NOT_FOUND_STATUS)

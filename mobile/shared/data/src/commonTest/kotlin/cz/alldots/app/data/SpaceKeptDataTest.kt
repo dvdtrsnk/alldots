@@ -191,5 +191,21 @@ class SpaceKeptDataTest : QueueReplayFixture() {
         assertEquals(1, layer.store.queue.drop(account, inFlight, refusedAgain)?.failures?.size)
     }
 
+    @Test fun `dropping a space returns the ids of the writes it removed from the queue it found`() = runTest {
+        val server = TenantServer().apply { down = true }
+        val layer = layer().also { it.writes.attach(server) }
+        offline(layer)
+        layer.write(patch.copy(space = SPACE_A))
+        layer.write(patch.copy(space = SPACE_B))
+        val queued = layer.queued().writes.single { it.space == SPACE_A }
+
+        val (next, removed) = assertNotNull(layer.store.queue.dropSpace(account, SPACE_A, FailureKind.NOT_FOUND, "at"))
+
+        assertEquals(listOf(queued.id), removed)
+        assertEquals(listOf(SPACE_B), next.writes.map { it.space })
+        val (_, none) = assertNotNull(layer.store.queue.dropSpace(account, SPACE_A, FailureKind.NOT_FOUND, "at"))
+        assertEquals(emptyList(), none)
+    }
+
     private fun <T> RepositoryResult<T>.content(): T = assertIs<RepositoryResult.Content<T>>(this).value
 }

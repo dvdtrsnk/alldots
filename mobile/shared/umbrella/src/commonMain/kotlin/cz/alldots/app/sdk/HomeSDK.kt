@@ -81,7 +81,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.launch
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -188,17 +187,18 @@ class HomeSDK(
      */
     val lostSpaces: Flow<String> get() = auth.api.lostSpaces
 
-    private val spaceContents = AtomicReference<Map<String, SpaceContentSDK>>(emptyMap())
+    private val spaceContents = AtomicReference<Map<String, Pair<Int, SpaceContentSDK>>>(emptyMap())
 
     /**
      * The content of the space [spaceId]: its overview, collections, tasks and note editor, over repositories bound to
-     * that space. The same object is returned until the space is lost ([lostSpaces]); a space is a member's to open,
-     * and a request of one the person is no member of answers not found.
+     * that space. The same object is returned until the space is lost ([lostSpaces]), after which a new one is made, so
+     * nothing the lost one kept in memory is shown for the space the person joins again.
      */
     fun space(spaceId: String): SpaceContentSDK {
         while (true) {
             val current = spaceContents.load()
-            current[spaceId]?.let { return it }
+            val epoch = auth.api.spaceEpoch(spaceId)
+            current[spaceId]?.takeIf { it.first == epoch }?.let { return it.second }
             val changes = SpaceContentSDK.changes(offline?.changes ?: emptyFlow(), syncChanges, spaceId)
             val created = SpaceContentSDK(
                 spaceId,
@@ -209,20 +209,7 @@ class HomeSDK(
                 undo,
                 lostSpaces,
             )
-            if (spaceContents.compareAndSet(current, current + (spaceId to created))) return created
-        }
-    }
-
-    private val spaceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    init {
-        spaceScope.launch {
-            lostSpaces.collect { lost ->
-                while (true) {
-                    val current = spaceContents.load()
-                    if (lost !in current || spaceContents.compareAndSet(current, current - lost)) break
-                }
-            }
+            if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created)))) return created
         }
     }
 
