@@ -177,7 +177,7 @@ describe("verify: the apple step's commands", { skip: !onAppleSilicon && "verify
    * arguments; a test writes a result bundle whose summary reports one passed test, `uiTestsPassed` for the UI test
    * scheme. Returns the output and every recorded xcodebuild call but `-version`, as an argument list.
    */
-  const verifyApple = (args = [], { uiTestsPassed = 1 } = {}) => {
+  const verifyApple = (args = [], { uiTestsPassed = 1, serverFails = false } = {}) => {
     const root = mobileWith("verify");
     write(path.join(root, "apple/.swiftlint.yml"), "swiftlint_version: 0.65.1\n");
     write(path.join(root, "apple/.tuist-version"), "4.213.0\n");
@@ -202,6 +202,8 @@ ${XCTESTRUN}
 PLIST
 fi
 [ "$action" = test ] || [ "$action" = test-without-building ] || exit 0
+{ echo "tests $scheme"; } >>"$SERVER_EVENTS"
+env | grep '^TEST_RUNNER_' | sort >"$CALLS.$scheme.env"
 passed=1
 [ "$scheme" = AlldotsUITests ] && passed=$UI_TESTS_PASSED
 mkdir -p "$bundle" && printf '{"passedTests":%s,"failedTests":0}' "$passed" >"$bundle/summary.json"
@@ -222,19 +224,41 @@ exit 1
     );
     write(path.join(bin, "tuist"), '#!/bin/sh\n[ "$1" = version ] && echo 4.213.0\nexit 0\n', true);
     write(path.join(bin, "swiftlint"), '#!/bin/sh\n[ "$1" = version ] && echo 0.65.1\nexit 0\n', true);
+    // A stand-in for the test server: it prints the ready line, records when it starts and stops, and stops on
+    // SIGTERM, as the real one does.
+    write(
+      path.join(root, "scripts/ui-test-server.mjs"),
+      `import { appendFileSync } from "node:fs";
+const events = process.env.SERVER_EVENTS;
+if (process.env.SERVER_FAILS) { process.stderr.write("ui-test-server: the backend is not built\\n"); process.exit(1); }
+appendFileSync(events, "start\\n");
+process.stdout.write(JSON.stringify({ serverUrl: "http://127.0.0.1:4100", email: "ui@alldots.test", password: "pw", spaceName: "UI test space" }) + "\\n");
+setInterval(() => {}, 1000);
+process.on("SIGTERM", () => { appendFileSync(events, "stop\\n"); process.exit(0); });
+`,
+    );
+    const events = path.join(scratch(), "server-events");
+    writeFileSync(events, "");
     const result = run(path.join(root, "scripts/verify"), ["apple", ...args], {
-      PATH: `${bin}:${SYSTEM_PATH}`,
+      PATH: `${bin}:${path.dirname(process.execPath)}:${SYSTEM_PATH}`,
       HOME: scratch(),
       JAVA_HOME: fakeJdk("21.0.13"),
       CALLS: calls,
       UI_TESTS_PASSED: String(uiTestsPassed),
+      SERVER_EVENTS: events,
+      ...(serverFails ? { SERVER_FAILS: "1" } : {}),
     });
     const recorded = existsSync(calls) ? readFileSync(calls, "utf8") : "";
     const xcodebuild = recorded
       .split(`${END}\n`)
       .filter(Boolean)
       .map((call) => call.replace(/\n$/, "").split("\n"));
-    return { ...result, root, xcodebuild };
+    const serverEvents = readFileSync(events, "utf8").trim().split("\n").filter(Boolean);
+    const runnerEnvironment = (scheme) => {
+      const file = `${calls}.${scheme}.env`;
+      return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean) : null;
+    };
+    return { ...result, root, xcodebuild, serverEvents, runnerEnvironment };
   };
 
   /** A call as "<action> <scheme> <configuration or -> <destination>", plus "unsigned" for CODE_SIGNING_ALLOWED=NO. */
@@ -310,6 +334,41 @@ exit 1
     );
     assert.match(output, new RegExp(`^  PASS +UI tests on iOS simulator ${UDID} +\\d+s +1 tests passed$`, "m"), output);
     assert.doesNotMatch(output, /NOT RUN/, output);
+  });
+
+  it("runs the UI tests between the start and the stop of a test server, whose values they get as TEST_RUNNER_ variables", () => {
+    const { status, output, serverEvents, runnerEnvironment } = verifyApple(["--ios-simulator", UDID]);
+    assert.equal(status, 0, output);
+    // The server is started for the UI tests only: the tests on macOS (whose run names no scheme) and on the simulator
+    // run before it and without its values.
+    assert.deepEqual(serverEvents, ["tests ", "tests Alldots", "start", "tests AlldotsUITests", "stop"], output);
+    assert.deepEqual(runnerEnvironment("Alldots"), [], output);
+    assert.deepEqual(
+      runnerEnvironment("AlldotsUITests"),
+      [
+        "TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL=ui@alldots.test",
+        "TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD=pw",
+        "TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL=http://127.0.0.1:4100",
+        "TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME=UI test space",
+      ],
+      output,
+    );
+  });
+
+  it("stops the test server also when the UI tests fail", () => {
+    const { status, serverEvents, output } = verifyApple(["--ios-simulator", UDID], { uiTestsPassed: 0 });
+    assert.equal(status, 1, output);
+    assert.deepEqual(serverEvents.slice(-3), ["start", "tests AlldotsUITests", "stop"], output);
+  });
+
+  it("fails the UI tests with the server's message, and runs none, when the test server does not start", () => {
+    const { status, output, serverEvents, runnerEnvironment } = verifyApple(["--ios-simulator", UDID], { serverFails: true });
+    assert.equal(status, 1, output);
+    assert.match(output, new RegExp(`^  FAIL +UI tests on iOS simulator ${UDID} `, "m"), output);
+    assert.match(output, /the test server did not start:/, output);
+    assert.match(output, /ui-test-server: the backend is not built/, output);
+    assert.equal(serverEvents.includes("tests AlldotsUITests"), false, output);
+    assert.equal(runnerEnvironment("AlldotsUITests"), null, output);
   });
 
   it("fails the UI tests when their result bundle reports no passed test", () => {

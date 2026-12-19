@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  buildFiles,
+  createShutdown,
+  findPostgresBin,
+  missingBuild,
+  parseArguments,
+  readyLine,
+  redact,
+  startUiTestServer,
+  testRunnerEnvironment,
+  withTemporaryDirectory,
+} from "./ui-test-server.mjs";
+
+const SCRIPT = fileURLToPath(new URL("./ui-test-server.mjs", import.meta.url));
+const scratchDirectories = [];
+const scratch = () => {
+  const directory = mkdtempSync(join(tmpdir(), "ui-test-server-test-"));
+  scratchDirectories.push(directory);
+  return directory;
+};
+after(() => {
+  for (const directory of scratchDirectories) rmSync(directory, { recursive: true, force: true });
+});
+
+describe("the arguments", () => {
+  it("default to the backend next to mobile/ and take --backend as an absolute path", () => {
+    assert.equal(parseArguments([], "/repository/backend").backend, "/repository/backend");
+    assert.equal(parseArguments(["--backend", "/elsewhere/backend"], "/repository/backend").backend, "/elsewhere/backend");
+    assert.equal(parseArguments(["--backend", "relative"], "/repository/backend").backend, join(process.cwd(), "relative"));
+  });
+
+  it("refuse an unknown argument and a --backend without a directory", () => {
+    assert.throws(() => parseArguments(["--port", "1"]), /unknown argument "--port"/);
+    assert.throws(() => parseArguments(["--backend"]), /--backend needs a directory/);
+    assert.throws(() => parseArguments(["--backend", "--other"]), /--backend needs a directory/);
+  });
+});
+
+describe("the backend build", () => {
+  const files = buildFiles("/b");
+  const present = new Set([files.migrate, files.seed, files.verifyTenancy, files.api]);
+  const installed = (name) => (directory) => {
+    assert.equal(directory, files.postgresPackages);
+    return [name, "other"];
+  };
+
+  it("is found when the CLIs, the API and the Postgres of this machine are there", () => {
+    assert.equal(missingBuild("/b", (file) => present.has(file), installed(`${files.postgresPrefix}18.4.0`)), null);
+  });
+
+  it("names every missing file and what to run", () => {
+    const message = missingBuild("/b", () => false, () => []);
+    for (const file of [files.migrate, files.seed, files.verifyTenancy, files.api, "the embedded Postgres"]) {
+      assert.ok(message.includes(file), message);
+    }
+    assert.match(message, /is not built/);
+    assert.match(message, /pnpm install --frozen-lockfile && pnpm run build/);
+  });
+
+  it("finds the Postgres binaries of the machine's platform and architecture only", () => {
+    const list = installed("@embedded-postgres+darwin-arm64@18.4.0");
+    assert.equal(
+      findPostgresBin("/b", list, "darwin", "arm64"),
+      "/b/node_modules/.pnpm/@embedded-postgres+darwin-arm64@18.4.0/node_modules/@embedded-postgres/darwin-arm64/native/bin",
+    );
+    assert.equal(findPostgresBin("/b", list, "linux", "x64"), null);
+    assert.equal(findPostgresBin("/b", () => { throw new Error("no such directory"); }, "darwin", "arm64"), null);
+  });
+});
+
+describe("the output", () => {
+  it("is one JSON line with the server, the sign-in and the space", () => {
+    const line = readyLine({ serverUrl: "http://127.0.0.1:4100", email: "a@b.test", password: "p", extra: "left out" });
+
+    assert.equal(line.endsWith("\n"), true);
+    assert.equal(line.trimEnd().includes("\n"), false);
+    assert.deepEqual(JSON.parse(line), { serverUrl: "http://127.0.0.1:4100", email: "a@b.test", password: "p", spaceName: "UI test space" });
+  });
+
+  it("reaches the UI tests as the TEST_RUNNER_ variables xcodebuild strips the prefix of", () => {
+    assert.deepEqual(testRunnerEnvironment({ serverUrl: "u", email: "e", password: "p", spaceName: "s" }), {
+      TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL: "u",
+      TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL: "e",
+      TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD: "p",
+      TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME: "s",
+    });
+  });
+});
+
+describe("the temporary directory", () => {
+  it("is new under its parent and gone after the work, whose result it passes on", async () => {
+    const parent = scratch();
+    let seen;
+    const result = await withTemporaryDirectory(parent, async (directory) => {
+      seen = directory;
+      writeFileSync(join(directory, "file"), "x");
+      mkdirSync(join(directory, "nested"));
+      assert.equal(join(directory, ".."), parent);
+      return 42;
+    });
+
+    assert.equal(result, 42);
+    assert.equal(existsSync(seen), false);
+    assert.deepEqual(readdirSync(parent), []);
+  });
+
+  it("is gone too when the work fails, and the failure is the work's", async () => {
+    const parent = scratch();
+    await assert.rejects(
+      withTemporaryDirectory(parent, () => {
+        throw new Error("the work failed");
+      }),
+      /the work failed/,
+    );
+
+    assert.deepEqual(readdirSync(parent), []);
+  });
+});
+
+describe("the shutdown", () => {
+  it("runs each step once, in order, however often it is asked", async () => {
+    const calls = [];
+    const shutdown = createShutdown([() => calls.push("api"), async () => calls.push("postgres"), () => calls.push("directory")]);
+
+    const [first, second] = await Promise.all([shutdown(), shutdown()]);
+    await shutdown();
+
+    assert.deepEqual(calls, ["api", "postgres", "directory"]);
+    assert.deepEqual(first, []);
+    assert.equal(second, first);
+  });
+
+  it("runs the later steps when one fails and reports the failure", async () => {
+    const calls = [];
+    const shutdown = createShutdown([
+      () => {
+        throw new Error("the API would not stop");
+      },
+      () => calls.push("directory"),
+    ]);
+
+    const errors = await shutdown();
+
+    assert.deepEqual(calls, ["directory"]);
+    assert.deepEqual(errors.map((error) => error.message), ["the API would not stop"]);
+  });
+});
+
+describe("starting the server as a child", () => {
+  const stub = (body) => {
+    const file = join(scratch(), "stub.mjs");
+    writeFileSync(file, body);
+    return file;
+  };
+
+  it("answers the values of its ready line, and stop sends the child SIGTERM and waits for it", async () => {
+    const marker = join(scratch(), "stopped");
+    const script = stub(`
+      import { writeFileSync } from "node:fs";
+      process.stdout.write(JSON.stringify({ serverUrl: "http://127.0.0.1:1", email: "e", password: "p", spaceName: "s" }) + "\\n");
+      setInterval(() => {}, 1000);
+      process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
+    `);
+
+    const server = await startUiTestServer({ script, timeoutMs: 20_000 });
+    assert.deepEqual(server.values, { serverUrl: "http://127.0.0.1:1", email: "e", password: "p", spaceName: "s" });
+    assert.equal(existsSync(marker), false);
+    await server.stop();
+
+    assert.equal(readFileSync(marker, "utf8"), "done");
+  });
+
+  it("rejects with the child's own message when it ends before it is ready", async () => {
+    const script = stub(`process.stderr.write("ui-test-server: backend is not built\\n"); process.exit(1);`);
+
+    await assert.rejects(startUiTestServer({ script, timeoutMs: 20_000 }), /exit 1 before it was ready\nui-test-server: backend is not built/);
+  });
+
+  it("rejects when the first line is not JSON, and stops the child", async () => {
+    const marker = join(scratch(), "stopped");
+    const script = stub(`
+      import { writeFileSync } from "node:fs";
+      process.stdout.write("hello\\n");
+      setInterval(() => {}, 1000);
+      process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
+    `);
+
+    await assert.rejects(startUiTestServer({ script, timeoutMs: 20_000 }), /not JSON: hello/);
+
+    assert.equal(readFileSync(marker, "utf8"), "done");
+  });
+
+  it("rejects, stopping the child, when it says nothing in time", async () => {
+    const marker = join(scratch(), "stopped");
+    const script = stub(`
+      import { writeFileSync } from "node:fs";
+      setInterval(() => {}, 1000);
+      process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
+    `);
+
+    await assert.rejects(startUiTestServer({ script, timeoutMs: 300 }), /printed nothing within/);
+
+    assert.equal(readFileSync(marker, "utf8"), "done");
+  });
+});
+
+describe("the command line", () => {
+  const cli = (args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", input: "" });
+
+  it("fails with a usage error for an unknown argument and prints nothing on standard output", () => {
+    const result = cli(["--bogus"]);
+
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /ui-test-server: unknown argument "--bogus"/);
+    assert.equal(result.stdout, "");
+  });
+
+  it("fails with a clear message when the backend is not built", () => {
+    const backend = scratch();
+
+    const result = cli(["--backend", backend]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`ui-test-server: ${backend} is not built`));
+    assert.match(result.stderr, /pnpm install --frozen-lockfile && pnpm run build/);
+    assert.equal(result.stdout, "");
+  });
+});
+
+describe("redact", () => {
+  it("replaces every occurrence of every secret and leaves the rest", () => {
+    const text = "connect postgresql://u:s3cret@host/db failed; token tok-1 and s3cret again";
+    assert.equal(redact(text, ["s3cret", "tok-1"]), "connect postgresql://u:<redacted>@host/db failed; token <redacted> and <redacted> again");
+  });
+
+  it("ignores an empty secret", () => {
+    assert.equal(redact("unchanged", [""]), "unchanged");
+  });
+});

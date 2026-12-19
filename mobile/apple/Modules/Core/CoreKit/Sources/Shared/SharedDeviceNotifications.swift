@@ -21,7 +21,8 @@ public final class SharedDeviceNotifications {
 
     // MARK: - Init
     /// `sessionStore` must be the store of the windows' `SharedScreenModelFactory`.
-    public convenience init(sessionStore: SharedScreenModelFactory.SessionStore = .keychain) {
+    public convenience init(sessionStore: SharedScreenModelFactory.SessionStore = .launched) {
+        if sessionStore == .keychain { _ = UITestLaunch.endedStoredSession }
         let sdk = switch sessionStore {
         case .keychain:
             SharedSDK.DevicePushSDK(

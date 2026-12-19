@@ -687,7 +687,7 @@ find the elements by these values.
 | Android unit tests | `android/app/src/test`, `android/core/ui/src/test`, `android/feature/*/src/test` | `androidUnitTest` | the `SceneNavigation` queue and its saved state, including the values it drops; command encoding; `CollectEffects` delivery on a simulated main looper; router effect mapping; failure messages |
 | Android instrumented tests | `android/app/src/androidTest/kotlin/cz/alldots/app/` (`SmokeFlowTest`, `HomeStackTest`, `LaunchIntentTest`) | `connectedDebugAndroidTest` on a device | the app on the real SDK: list, detail and back; a detail over another item's detail; ids such as `"null"`; Settings, About with the version, and Done; a Home command right after recreation with Settings selected; every item id reaching its detail entry unchanged; a launch with extras named like the saved keys, with Navigation's deep-link extras to the detail (without arguments, with a `String` or an `Int` `itemId`, without the `itemId`, as `deepLinkExtras`, in a `FLAG_ACTIVITY_NEW_TASK` launch) or with a data URI, and a new intent with deep-link extras and a data URI delivered to the running activity with `FLAG_ACTIVITY_SINGLE_TOP`, each showing the Home list without a detail or a crash, with the activity handing none of it on (`LaunchIntentTest`, which reads the graph and destination ids from the real Home graph) |
 | Swift unit tests | `apple/Modules/*/*/Tests`, `apple/Projects/App/Tests` | the `Alldots` scheme's test action, on macOS and on an iOS simulator | `CoreKitTests`: every mapping branch of the bridges over Kotlin values (`SharedMappingTests`), the bridges over the real Kotlin ViewModels (`SharedScreenModelTests`), and `EffectQueue`; `DesignSystemTests` and `NoteEditorTests`: the shared components and the note editor; one `<Feature>FeatureTests` bundle per module under `Modules/Features` (`AccountFeatureTests` to `TasksFeatureTests`): the feature ViewModels over `ScriptedScreenModel`, failure messages and the screens' own logic; `AlldotsTests`: the routers and `NavigationContext` over a `StackSpy` and over a real root `Navigator` (`NavigationTests` and the per-area navigation tests), the real `AppScene` in a window, where each tab's router pushes onto its own stack and presents its sheets (`AppSceneNavigationTests`), and a closed scene releasing its composition (`SceneLifetimeTests`) |
-| Apple UI tests | `apple/Projects/App/UITests` (`SmokeFlowTests`) | the `AlldotsUITests` scheme's test action, on an iOS simulator only | the installed app driven by XCUITest through the test identifiers above, as Android's `SmokeFlowTest` does: list to detail (the title of the tapped row) and Back, then another detail that shows its content; Settings, the About sheet with the version and build, and Done; each tab keeping its own stack across a tab switch |
+| Apple UI tests | `apple/Projects/App/UITests` (`SmokeFlowTests`) | the `AlldotsUITests` scheme's test action, on an iOS simulator only, against the test server `check-changed.mjs` and `verify` start | the installed app driven by XCUITest through the test identifiers above, as Android's `SmokeFlowTest` does: list to detail (the title of the tapped row) and Back, then another detail that shows its content; Settings, the About sheet with the version and build, and Done; each tab keeping its own stack across a tab switch |
 
 The Kotlin common tests share `FakeRepository` (whose `Behavior.Late` answers only
 after a gate opens, also after its caller was cancelled), `MainDispatcherTest` and
@@ -706,6 +706,25 @@ lint (`:android:app:lintDebug`) and SwiftLint (`swiftlint lint --strict` in
 `apple/`, version 0.65.1 pinned by `swiftlint_version` in `apple/.swiftlint.yml`)
 check the code statically. `scripts/verify` runs all of it
 ([verify.md](verify.md)).
+
+### The launch environment of Debug builds
+
+A Debug build reads a few environment variables at launch (`UITestLaunch` in CoreKit) so that tests run
+against a server and a session they own; a Release build never reads them, because the reading code is
+compiled under `#if DEBUG` and `UITestLaunch.current` is empty there. A value that does not parse leaves
+the app on its stored choice.
+
+| Variable | Effect |
+| --- | --- |
+| `ALLDOTS_UI_TEST_SERVER_URL`, `ALLDOTS_UI_TEST_EMAIL`, `ALLDOTS_UI_TEST_PASSWORD`, all three | The Keychain's stored session is ended before the app reads it, the app uses that server and signs in with those credentials, as a preview build does with its preview backend (`PreviewSupport`). The URL must be `http://127.0.0.1:<port>` or `http://localhost:<port>`; any other URL, or a missing or empty value, ignores all three. |
+| `ALLDOTS_UI_TEST_SIGNED_OUT=1` | The stored session is ended, and nothing signs in, so that the app shows the sign-in form. |
+| `ALLDOTS_UNIT_TEST_HOST=1` | The process keeps session, server choice and offline data in memory (`SharedScreenModelFactory.SessionStore.memory`). The test action of the `Alldots` scheme sets it, so the app that hosts the unit tests restores no stored session, starts no preview and opens no sync socket; the app run outside the test action does not. |
+
+The UI tests pass the first two sets to the app they launch (`launchSignedIn()` and `launchSignedOut()` in
+`apple/Projects/App/UITests/AppLaunch.swift`), reading the server's values from their own environment, which
+`check-changed.mjs` and `verify` fill from the test server (`ui-test-server.mjs`, [verify.md](verify.md)). The
+Debug build's Info.plist allows plain HTTP to the local network (`NSAllowsLocalNetworking`), which a build phase
+of the app target adds to the built plist; the Release plist is the one `Project.swift` declares.
 
 ## iOS and macOS
 

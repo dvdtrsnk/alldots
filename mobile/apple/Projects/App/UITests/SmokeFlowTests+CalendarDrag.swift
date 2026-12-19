@@ -9,7 +9,7 @@ extension SmokeFlowTests {
     @MainActor
     func testADroppedEventStaysHeldWithoutItsMenuUntilALongPress() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Calendar")
         let calendarTab = app.tabBars.firstMatch.buttons.element(boundBy: 1)

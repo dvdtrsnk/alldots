@@ -113,7 +113,7 @@ extension SmokeFlowTests {
     /// Opens People, creates a person with a unique name, returns to the list and answers that name's token.
     @MainActor
     private static func openPeopleWithNewPerson(_ app: XCUIApplication) throws -> String {
-        app.launch()
+        app.launchSignedIn()
         let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
         try XCTSkipUnless(people.waitForExistence(timeout: 15), "The app is signed out, so it has no people")
         scrollUntilHittable(people, in: app)

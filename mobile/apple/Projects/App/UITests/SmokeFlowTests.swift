@@ -15,7 +15,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testAFreshLaunchShowsTheSessionGate() {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedOut()
         let gate = app.descendants(matching: .any)[AppIdentifiers.sessionGate].firstMatch
         XCTAssertTrue(gate.waitForExistence(timeout: 15), "The app must start behind the session gate")
     }
@@ -25,7 +25,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheWakeSettingsOpenFromTheSleepSheet() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let calendarTab = app.descendants(matching: .any)[AppIdentifiers.calendarTab].firstMatch
         try XCTSkipUnless(calendarTab.waitForExistence(timeout: 15), "The app is signed out, so it has no sleep sheet")
         calendarTab.tap()
@@ -50,7 +50,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheDebugAlarmToolOpensFromTheProfileSheet() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()
@@ -72,7 +72,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheDebugMenuOfTheProfileSheetOffersTheDeployments() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedOut()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()
@@ -99,7 +99,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testSempsButtonInTheTabBarOpensTheChatAndTheBubbleReturnsToIt() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no tab bar")
         let tabBar = app.tabBars.firstMatch
@@ -134,7 +134,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheJournalsEventsAndInboxOpenAndCloseFromTheirHeadings() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -166,7 +166,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTodayShowsOnlyAwayFromTodayInTheJournal() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -193,7 +193,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheUnderlinedTextOfAProcessedInboxItemOpensWhatItMade() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -218,7 +218,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testAnInboxItemOfTodayIsEditedAndDeletedFromItsMenu() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)

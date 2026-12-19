@@ -452,6 +452,59 @@ xcodebuild_test() {
     fi
 }
 
+# ui_tests_with_server <scheme> <destination>: runs xcodebuild_test against a test server of its own. The server
+# (scripts/ui-test-server.mjs) runs while the tests do, its values go to the tests as TEST_RUNNER_ALLDOTS_UI_TEST_*,
+# and SIGTERM stops it, which it also does by itself when this script dies. A server that does not start fails the
+# command.
+ui_tests_with_server() {
+    local server_dir=$run_dir/ui-test-server-$log_count
+    local ready=$server_dir/ready messages=$server_dir/messages line="" waited=0 status=0 server_pid
+    mkdir -p "$server_dir"
+    node "$mobile_root/scripts/ui-test-server.mjs" </dev/null >"$ready" 2>"$messages" &
+    server_pid=$!
+    until IFS= read -r line <"$ready" 2>/dev/null; do
+        if ! kill -0 "$server_pid" 2>/dev/null || ((waited >= 300)); then
+            echo "the test server did not start:"
+            cat "$messages"
+            stop_ui_test_server "$server_pid"
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    local url email password space
+    url=$(plutil -extract serverUrl raw -o - "$ready") &&
+        email=$(plutil -extract email raw -o - "$ready") &&
+        password=$(plutil -extract password raw -o - "$ready") &&
+        space=$(plutil -extract spaceName raw -o - "$ready") || {
+        echo "the test server did not print a usable ready line"
+        cat "$messages"
+        stop_ui_test_server "$server_pid"
+        return 1
+    }
+    echo "test server: started after ${waited}s at $url"
+    export TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL=$url TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL=$email \
+        TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD=$password TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME=$space
+    xcodebuild_test "$@" || status=$?
+    stop_ui_test_server "$server_pid"
+    return "$status"
+}
+
+# stop_ui_test_server <pid>: asks the server to stop, waits for it to clean up and ends it if it does not.
+stop_ui_test_server() {
+    kill -TERM "$1" 2>/dev/null || true
+    local waited=0
+    while kill -0 "$1" 2>/dev/null; do
+        if ((waited >= 60)); then
+            kill -KILL "$1" 2>/dev/null || true
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    wait "$1" 2>/dev/null || true
+}
+
 # ---------------------------------------------------------------------------------------------------------------
 # Steps
 
@@ -525,7 +578,7 @@ step_apple() {
     run "test on macOS" "$apple_root" xcodebuild_test "$scheme" "platform=macOS,arch=arm64"
     if [[ -n $ios_simulator ]]; then
         run "test on iOS simulator $ios_simulator" "$apple_root" xcodebuild_test "$scheme" "id=$ios_simulator"
-        run "UI tests on iOS simulator $ios_simulator" "$apple_root" xcodebuild_test "$ui_test_scheme" "id=$ios_simulator"
+        run "UI tests on iOS simulator $ios_simulator" "$apple_root" ui_tests_with_server "$ui_test_scheme" "id=$ios_simulator"
     else
         not_run_without_device "test on an iOS simulator" "--ios-simulator <UDID>"
         not_run_without_device "UI tests on an iOS simulator" "--ios-simulator <UDID>" "$ui_test_scheme runs on iOS only"

@@ -10,7 +10,7 @@ extension SmokeFlowTests {
     func testAPageTypedAndSavedAtOnceIsSavedWhole() throws {
         let typed = "abcdefghijklmnop"
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
         try XCTSkipUnless(people.waitForExistence(timeout: 15), "The app is signed out, so it has no people")
         Self.scrollUntilHittable(people, in: app)
@@ -53,7 +53,7 @@ extension SmokeFlowTests {
     @MainActor
     func testCollectionSearchOpensSubmitsClosesAndReopens() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
         try XCTSkipUnless(people.waitForExistence(timeout: 15), "Requires a signed-in session")
         Self.scrollUntilHittable(people, in: app)

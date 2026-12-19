@@ -329,7 +329,7 @@ extension SmokeFlowTests {
     @MainActor
     private static func openAllProjects() throws -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = element(OverviewIdentifiers.profile, in: app)
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Projects")
         let allProjects = element(OverviewIdentifiers.rowPrefix + "allProjects", in: app)
