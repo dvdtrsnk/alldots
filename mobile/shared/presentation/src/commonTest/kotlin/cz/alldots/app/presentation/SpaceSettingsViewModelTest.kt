@@ -1,0 +1,392 @@
+package cz.alldots.app.presentation
+
+import androidx.lifecycle.ViewModelStore
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SpaceRefusal
+import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Space
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private val OTHERS = listOf(
+    SpaceRole.EDITOR to TEAM.copy(role = SpaceRole.EDITOR),
+    SpaceRole.VIEWER to TEAM,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SpaceSettingsViewModelTest : MainDispatcherTest() {
+    private fun viewModel(spaces: FakeSpaces, spaceId: String = "s1") =
+        SpacesViewModelFactory(spaces).spaceSettingsViewModel(spaceId)
+
+    private fun TestScope.effectsOf(vm: SpaceSettingsViewModel): List<SpaceSettingsEffect> {
+        val effects = mutableListOf<SpaceSettingsEffect>()
+        backgroundScope.launch { vm.effects.collect { effects += it } }
+        return effects
+    }
+
+    /** A space the person is [role] in, with the members the fake holds. */
+    private fun asMember(role: SpaceRole) = FakeSpaces(spaces = listOf(FAMILY.copy(role = role)))
+
+    private val jana = SpaceMemberRow("u1", "Jana", SpaceRole.OWNER)
+    private val petr = SpaceMemberRow("u2", "u2@example.com", SpaceRole.EDITOR)
+    private val eva = SpaceMemberRow("u3", "Eva", SpaceRole.VIEWER)
+
+    @Test fun `the owner sees the profile the active members and the pending invitations`() = runTest(dispatcher) {
+        val vm = viewModel(FakeSpaces())
+        assertEquals(SpaceSettingsState(), vm.state.value)
+        runCurrent()
+        val state = vm.state.value
+        assertEquals(SpaceSettingsPhase.CONTENT, state.phase)
+        assertEquals(SpaceRole.OWNER, state.role)
+        assertEquals(listOf("Rodina", "Europe/Prague", "cs"), listOf(state.name, state.timezone, state.locale))
+        assertEquals(listOf(jana, petr, eva), state.members)
+        assertEquals(listOf(SpaceInvitationRow("i1", "a@example.com", SpaceRole.EDITOR)), state.invitations)
+        vm.close()
+    }
+
+    @Test fun `an editor and a viewer see the profile and the members but no invitations`() = runTest(dispatcher) {
+        OTHERS.forEach { (role, _) ->
+            val vm = viewModel(asMember(role))
+            runCurrent()
+            assertEquals(role, vm.state.value.role)
+            assertEquals(listOf(jana, petr, eva), vm.state.value.members)
+            assertTrue(vm.state.value.invitations.isEmpty())
+            vm.close()
+        }
+    }
+
+    @Test fun `the owner edits the name the time zone and the locale and reads them back`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        vm.onAction(SpaceSettingsAction.SaveProfile("Domov", "UTC", "cs"))
+        assertTrue(vm.state.value.working)
+        runCurrent()
+        assertEquals(1, spaces.writes.size)
+        assertTrue(spaces.writes.single().endsWith("SpaceProfileChange(name=Domov, timezone=UTC, locale=null)"))
+        assertEquals(listOf("Domov", "UTC", "cs"), vm.state.value.let { listOf(it.name, it.timezone, it.locale) })
+        assertEquals(false, vm.state.value.working)
+        vm.onAction(SpaceSettingsAction.SaveProfile("Domov", "UTC", "cs"))
+        runCurrent()
+        assertEquals(1, spaces.writes.size)
+        vm.close()
+    }
+
+    @Test fun `a member who is not the owner gets no owner action and leaves`() = runTest(dispatcher) {
+        OTHERS.forEach { (role, _) ->
+            val spaces = asMember(role)
+            val vm = viewModel(spaces)
+            val effects = effectsOf(vm)
+            runCurrent()
+            listOf(
+                SpaceSettingsAction.SaveProfile("Domov", "UTC", "en"),
+                SpaceSettingsAction.Invite("a@example.com", SpaceRole.EDITOR),
+                SpaceSettingsAction.Revoke("i1"),
+                SpaceSettingsAction.ChangeRole("u3", SpaceRole.EDITOR),
+                SpaceSettingsAction.Remove("u3"),
+                SpaceSettingsAction.TransferOwnership("u3"),
+                SpaceSettingsAction.Delete("Rodina"),
+            ).forEach(vm::onAction)
+            runCurrent()
+            assertTrue(spaces.writes.isEmpty(), role.name)
+
+            vm.onAction(SpaceSettingsAction.Leave)
+            runCurrent()
+            assertEquals(listOf("leave s1"), spaces.writes)
+            assertEquals(listOf<SpaceSettingsEffect>(SpaceSettingsEffect.Close), effects)
+            assertTrue(vm.isClosed)
+        }
+    }
+
+    @Test fun `the owner cannot leave`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        vm.onAction(SpaceSettingsAction.Leave)
+        runCurrent()
+        assertTrue(spaces.writes.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `an invitation is confirmed the same whatever the server knows of the address`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        val confirmations = listOf("known@example.com", "stranger@example.com").map { email ->
+            vm.onAction(SpaceSettingsAction.Invite(email, SpaceRole.VIEWER))
+            runCurrent()
+            vm.state.value.let { it.invitationSent to it.writeFailure }
+        }
+        assertEquals(listOf(true to null, true to null), confirmations)
+        assertEquals(
+            listOf("invite s1 known@example.com VIEWER", "invite s1 stranger@example.com VIEWER"),
+            spaces.writes,
+        )
+        assertEquals(
+            listOf("a@example.com", "known@example.com", "stranger@example.com"),
+            vm.state.value.invitations.map { it.email },
+        )
+        vm.onAction(SpaceSettingsAction.Revoke("i1"))
+        runCurrent()
+        assertEquals(false, vm.state.value.invitationSent)
+        vm.close()
+    }
+
+    @Test fun `an invitation as an owner is not sent`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        vm.onAction(SpaceSettingsAction.Invite("a@example.com", SpaceRole.OWNER))
+        runCurrent()
+        assertTrue(spaces.writes.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `revoking an invitation reads the invitations again`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        vm.onAction(SpaceSettingsAction.Revoke("unknown"))
+        vm.onAction(SpaceSettingsAction.Revoke("i1"))
+        runCurrent()
+        assertEquals(listOf("revoke s1 i1"), spaces.writes)
+        assertTrue(vm.state.value.invitations.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a role change a removal and a transfer are read back`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+
+        vm.onAction(SpaceSettingsAction.ChangeRole("u3", SpaceRole.EDITOR))
+        runCurrent()
+        assertEquals(SpaceRole.EDITOR, vm.state.value.members.first { it.userId == "u3" }.role)
+
+        vm.onAction(SpaceSettingsAction.Remove("u3"))
+        runCurrent()
+        assertEquals(listOf(jana, petr), vm.state.value.members)
+
+        vm.onAction(SpaceSettingsAction.TransferOwnership("u2"))
+        runCurrent()
+        assertEquals(
+            listOf("role s1 u3 EDITOR", "remove s1 u3", "transfer s1 u2"),
+            spaces.writes,
+        )
+        assertEquals(SpaceRole.OWNER, vm.state.value.members.first { it.userId == "u2" }.role)
+        assertEquals(SpaceRole.EDITOR, vm.state.value.members.first { it.userId == "u1" }.role)
+        assertEquals(SpaceRole.EDITOR, vm.state.value.role)
+        assertTrue(vm.state.value.invitations.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `the owner cannot be changed removed or made owner again and strangers are not touched`() =
+        runTest(dispatcher) {
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            runCurrent()
+            listOf(
+                SpaceSettingsAction.ChangeRole("u1", SpaceRole.VIEWER),
+                SpaceSettingsAction.ChangeRole("u3", SpaceRole.OWNER),
+                SpaceSettingsAction.ChangeRole("u4", SpaceRole.EDITOR),
+                SpaceSettingsAction.Remove("u1"),
+                SpaceSettingsAction.Remove("u4"),
+                SpaceSettingsAction.TransferOwnership("u1"),
+                SpaceSettingsAction.TransferOwnership("u4"),
+                SpaceSettingsAction.TransferOwnership("nobody"),
+            ).forEach(vm::onAction)
+            runCurrent()
+            assertTrue(spaces.writes.isEmpty())
+            vm.close()
+        }
+
+    @Test fun `deletion is sent only with the exact name and ends the screen`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        val effects = effectsOf(vm)
+        runCurrent()
+        listOf("rodina", "Rodina ", "", "Tým").forEach { vm.onAction(SpaceSettingsAction.Delete(it)) }
+        runCurrent()
+        assertTrue(spaces.writes.isEmpty())
+        assertTrue(effects.isEmpty())
+
+        vm.onAction(SpaceSettingsAction.Delete("Rodina"))
+        runCurrent()
+        assertEquals(listOf("delete s1 Rodina"), spaces.writes)
+        assertEquals(listOf<SpaceSettingsEffect>(SpaceSettingsEffect.Close), effects)
+        assertTrue(vm.isClosed)
+    }
+
+    @Test fun `a space that is not in the list ends the screen`() = runTest(dispatcher) {
+        val vm = viewModel(FakeSpaces(spaces = listOf(TEAM)))
+        val effects = effectsOf(vm)
+        runCurrent()
+        assertEquals(listOf<SpaceSettingsEffect>(SpaceSettingsEffect.Close), effects)
+        assertTrue(vm.isClosed)
+    }
+
+    @Test fun `losing the space after a write ends the screen`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        val effects = effectsOf(vm)
+        runCurrent()
+        spaces.spaces = emptyList()
+        vm.onAction(SpaceSettingsAction.Revoke("i1"))
+        runCurrent()
+        assertEquals(listOf<SpaceSettingsEffect>(SpaceSettingsEffect.Close), effects)
+        assertTrue(vm.isClosed)
+    }
+
+    @Test fun `a write the server answers as unknown ends the screen`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        val effects = effectsOf(vm)
+        runCurrent()
+        spaces.refusal = SpaceRefusal.NOT_FOUND
+        vm.onAction(SpaceSettingsAction.Revoke("i1"))
+        runCurrent()
+        assertEquals(listOf<SpaceSettingsEffect>(SpaceSettingsEffect.Close), effects)
+        assertTrue(vm.isClosed)
+    }
+
+    @Test fun `each refusal code reaches the state as its own failure`() = runTest(dispatcher) {
+        val refusals = listOf(
+            SpaceRefusal.OWNER_REQUIRED to SpaceSettingsAction.Revoke("i1"),
+            SpaceRefusal.MEMBER_IS_OWNER to SpaceSettingsAction.Remove("u3"),
+            SpaceRefusal.RATE_LIMITED to SpaceSettingsAction.Invite("a@example.com", SpaceRole.EDITOR),
+            SpaceRefusal.VALIDATION_FAILED to SpaceSettingsAction.SaveProfile("", "UTC", "cs"),
+        )
+        refusals.forEach { (refusal, action) ->
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            runCurrent()
+            spaces.refusal = refusal
+            vm.onAction(action)
+            runCurrent()
+            assertEquals(SpaceFailure(null, refusal), vm.state.value.writeFailure, refusal.name)
+            assertEquals(SpaceSettingsPhase.CONTENT, vm.state.value.phase)
+            assertEquals(false, vm.state.value.working)
+            vm.onAction(SpaceSettingsAction.DismissFailure)
+            assertNull(vm.state.value.writeFailure)
+            vm.close()
+        }
+
+        val spaces = asMember(SpaceRole.EDITOR)
+        val vm = viewModel(spaces)
+        runCurrent()
+        spaces.refusal = SpaceRefusal.OWNER_CANNOT_LEAVE
+        vm.onAction(SpaceSettingsAction.Leave)
+        runCurrent()
+        assertEquals(SpaceFailure(null, SpaceRefusal.OWNER_CANNOT_LEAVE), vm.state.value.writeFailure)
+        assertTrue(!vm.isClosed)
+        vm.close()
+    }
+
+    @Test fun `a write that fails without a refusal keeps its kind`() =
+        runTest(dispatcher) {
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            runCurrent()
+            spaces.failure = FailureKind.UNAVAILABLE
+            vm.onAction(SpaceSettingsAction.Revoke("i1"))
+            runCurrent()
+            assertEquals(SpaceFailure(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+            vm.close()
+        }
+
+    @Test fun `a failed load is an error and retry loads again`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        spaces.spacesStep = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        val vm = viewModel(spaces)
+        runCurrent()
+        assertEquals(
+            SpaceSettingsState(SpaceSettingsPhase.ERROR, SpaceFailure(FailureKind.UNAVAILABLE)),
+            vm.state.value,
+        )
+        spaces.spacesStep = null
+        vm.onAction(SpaceSettingsAction.Retry)
+        assertEquals(SpaceSettingsState(), vm.state.value)
+        runCurrent()
+        assertEquals(SpaceSettingsPhase.CONTENT, vm.state.value.phase)
+        vm.close()
+    }
+
+    @Test fun `a write whose reading again fails keeps the content and says why`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        spaces.spacesStep = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(SpaceSettingsAction.Revoke("i1"))
+        runCurrent()
+        assertEquals(SpaceSettingsPhase.CONTENT, vm.state.value.phase)
+        assertEquals(SpaceFailure(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertEquals(false, vm.state.value.working)
+        vm.close()
+    }
+
+    @Test fun `a second write waits while one runs`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        vm.onAction(SpaceSettingsAction.Revoke("i1"))
+        vm.onAction(SpaceSettingsAction.Remove("u3"))
+        runCurrent()
+        assertEquals(listOf("revoke s1 i1"), spaces.writes)
+        vm.close()
+    }
+
+    @Test fun `a load that was superseded and answers late is not published`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val spaces = FakeSpaces()
+        spaces.spacesStep = {
+            gate.await()
+            RepositoryResult.Content(listOf<Space>(FAMILY.copy(name = "Late")))
+        }
+        val vm = viewModel(spaces)
+        runCurrent()
+        spaces.spacesStep = null
+        vm.onAction(SpaceSettingsAction.Retry)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("Rodina", vm.state.value.name)
+        assertEquals(1, spaces.spaceReadCancellations)
+        vm.close()
+    }
+
+    @Test fun `closing cancels the load and ignores later actions and clearing the store does the same`() =
+        runTest(dispatcher) {
+            val spaces = FakeSpaces()
+            spaces.spacesStep = { awaitCancellation() }
+            val vm = viewModel(spaces)
+            runCurrent()
+            vm.close()
+            runCurrent()
+            assertEquals(1, spaces.spaceReadCancellations)
+            vm.onAction(SpaceSettingsAction.Retry)
+            vm.onAction(SpaceSettingsAction.Revoke("i1"))
+            runCurrent()
+            assertEquals(1, spaces.spaceReadCancellations)
+            assertTrue(spaces.writes.isEmpty())
+
+            val stored = FakeSpaces()
+            stored.spacesStep = { awaitCancellation() }
+            val store = ViewModelStore()
+            val owned = store.provide { viewModel(stored) }
+            runCurrent()
+            store.clear()
+            runCurrent()
+            assertTrue(owned.isClosed)
+            assertEquals(1, stored.spaceReadCancellations)
+        }
+}

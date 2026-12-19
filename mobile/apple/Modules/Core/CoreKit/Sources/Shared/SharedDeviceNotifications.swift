@@ -202,6 +202,7 @@ extension SharedDeviceNotifications {
         case .event(let event): .event(id: event.eventId)
         case .task(let task): .task(id: task.taskId)
         case .invitations: .invitations
+        case .spaces: .spaces
         }
     }
 

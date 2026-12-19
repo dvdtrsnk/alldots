@@ -53,7 +53,7 @@ class TasksHabitsTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `while Habits is off no row is marked, the filter is off and the habits are not read`() =
+    @Test fun `while Habits is off no row is marked and the filter is off and the habits are not read`() =
         runTest(dispatcher) {
             fake.enabledAppModules.value = emptySet()
             fake.trackedSeries += "s-run"

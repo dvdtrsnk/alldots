@@ -1,0 +1,201 @@
+package cz.alldots.app.presentation
+
+import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.SpaceRefusal
+import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceInvitation
+import cz.alldots.app.domain.SpaceMember
+import cz.alldots.app.domain.SpaceMemberState
+import cz.alldots.app.domain.SpaceOutcome
+import cz.alldots.app.domain.SpaceProfileChange
+import cz.alldots.app.domain.SpacesRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+
+/**
+ * One space of the person. The owner edits its profile, invites, revokes, changes roles, removes members, hands the
+ * space over and deletes it; any other member reads the profile and the members and leaves. Every write reads the
+ * space again, and a space the person no longer has ends the screen with [SpaceSettingsEffect.Close].
+ */
+class SpaceSettingsViewModel internal constructor(
+    private val spaceId: String,
+    private val spaces: SpacesRepository,
+) : ScreenViewModel<SpaceSettingsState, SpaceSettingsAction, SpaceSettingsEffect>(SpaceSettingsState()) {
+    private var loadJob: Job? = null
+
+    init {
+        load()
+    }
+
+    override fun onAction(action: SpaceSettingsAction) {
+        if (isClosed) return
+        val current = state.value
+        when (action) {
+            SpaceSettingsAction.Retry -> load()
+            SpaceSettingsAction.DismissFailure -> update { it.copy(writeFailure = null) }
+            SpaceSettingsAction.Leave -> leave(current)
+            else -> if (current.role == SpaceRole.OWNER) onOwnerAction(action, current)
+        }
+    }
+
+    /** What only the owner does; an action that does not name something the owner may change is ignored. */
+    private fun onOwnerAction(action: SpaceSettingsAction, current: SpaceSettingsState) {
+        when (action) {
+            is SpaceSettingsAction.SaveProfile -> saveProfile(action, current)
+            is SpaceSettingsAction.Invite -> if (action.role != SpaceRole.OWNER) {
+                write(invites = true) { spaces.invite(spaceId, action.email, action.role) }
+            }
+            is SpaceSettingsAction.Revoke -> if (current.invitations.any { it.id == action.invitationId }) {
+                write { spaces.revoke(spaceId, action.invitationId) }
+            }
+            is SpaceSettingsAction.Delete -> if (action.name == current.name) {
+                write(endsScreen = true) { spaces.delete(spaceId, action.name) }
+            }
+            is SpaceSettingsAction.ChangeRole,
+            is SpaceSettingsAction.Remove,
+            is SpaceSettingsAction.TransferOwnership,
+            -> onMemberAction(action, current)
+            SpaceSettingsAction.Retry, SpaceSettingsAction.DismissFailure, SpaceSettingsAction.Leave -> Unit
+        }
+    }
+
+    /** What the owner does to another active member; an action about the owner or an unknown member is ignored. */
+    private fun onMemberAction(action: SpaceSettingsAction, current: SpaceSettingsState) {
+        when (action) {
+            is SpaceSettingsAction.ChangeRole -> if (action.role != SpaceRole.OWNER && current.manages(action.userId)) {
+                write { spaces.changeRole(spaceId, action.userId, action.role) }
+            }
+            is SpaceSettingsAction.Remove -> if (current.manages(action.userId)) {
+                write { spaces.remove(spaceId, action.userId) }
+            }
+            is SpaceSettingsAction.TransferOwnership -> if (current.manages(action.userId)) {
+                write { spaces.transferOwnership(spaceId, action.userId) }
+            }
+            is SpaceSettingsAction.SaveProfile,
+            is SpaceSettingsAction.Invite,
+            is SpaceSettingsAction.Revoke,
+            is SpaceSettingsAction.Delete,
+            SpaceSettingsAction.Retry,
+            SpaceSettingsAction.DismissFailure,
+            SpaceSettingsAction.Leave,
+            -> Unit
+        }
+    }
+
+    private fun leave(current: SpaceSettingsState) {
+        if (current.role != null && current.role != SpaceRole.OWNER) write(endsScreen = true) { spaces.leave(spaceId) }
+    }
+
+    private fun saveProfile(action: SpaceSettingsAction.SaveProfile, current: SpaceSettingsState) {
+        val change = SpaceProfileChange(
+            name = action.name.takeIf { it != current.name },
+            timezone = action.timezone.takeIf { it != current.timezone },
+            locale = action.locale.takeIf { it != current.locale },
+        )
+        if (change != SpaceProfileChange()) write { spaces.update(spaceId, change) }
+    }
+
+    private fun load() {
+        loadJob?.cancel()
+        update { SpaceSettingsState() }
+        loadJob = viewModelScope.launch {
+            when (val read = readSpace()) {
+                is SpaceRead.Gone -> endScreen()
+                is SpaceRead.Failed -> update { SpaceSettingsState(SpaceSettingsPhase.ERROR, read.failure) }
+                is SpaceRead.Done -> update { read.state }
+            }
+        }
+    }
+
+    /**
+     * Runs a write; [endsScreen] says that its success leaves the person without the space, so the screen ends
+     * without reading it again, and [invites] that its success is the confirmation of an invitation.
+     */
+    private fun write(
+        endsScreen: Boolean = false,
+        invites: Boolean = false,
+        call: suspend () -> RepositoryResult<SpaceOutcome<*>>,
+    ) {
+        if (state.value.working) return
+        update { it.copy(working = true, writeFailure = null, invitationSent = false) }
+        viewModelScope.launch {
+            val written = spaceWrite(call)
+            ensureActive()
+            if (written is SpaceWrite.Failed) {
+                if (written.failure.refusal == SpaceRefusal.NOT_FOUND) {
+                    endScreen()
+                } else {
+                    update { it.copy(working = false, writeFailure = written.failure) }
+                }
+                return@launch
+            }
+            if (endsScreen) return@launch endScreen()
+            when (val read = readSpace()) {
+                is SpaceRead.Gone -> endScreen()
+                is SpaceRead.Failed -> update { it.copy(working = false, writeFailure = read.failure) }
+                is SpaceRead.Done -> update { read.state.copy(invitationSent = invites) }
+            }
+        }
+    }
+
+    private fun endScreen() {
+        finish(SpaceSettingsState(), SpaceSettingsEffect.Close)
+    }
+
+    private suspend fun readSpace(): SpaceRead {
+        val listed = answer { spaces.spaces() }
+        currentCoroutineContext().ensureActive()
+        val read = when (listed) {
+            is Answer.Rejected -> SpaceRead.Failed(SpaceFailure(listed.kind))
+            is Answer.Done -> listed.value.firstOrNull { it.id == spaceId }?.let { readDetails(it) } ?: SpaceRead.Gone
+        }
+        currentCoroutineContext().ensureActive()
+        return read
+    }
+
+    private suspend fun readDetails(space: Space): SpaceRead {
+        val members = spaceWrite { spaces.members(spaceId) }
+        val invitations = if (space.role == SpaceRole.OWNER) {
+            spaceWrite { spaces.invitations(spaceId) }
+        } else {
+            SpaceWrite.Done(emptyList())
+        }
+        return when (members) {
+            is SpaceWrite.Failed -> members.failure.toRead()
+            is SpaceWrite.Done -> when (invitations) {
+                is SpaceWrite.Failed -> invitations.failure.toRead()
+                is SpaceWrite.Done -> SpaceRead.Done(space.toState(members.value, invitations.value))
+            }
+        }
+    }
+}
+
+private sealed interface SpaceRead {
+    data object Gone : SpaceRead
+
+    data class Failed(val failure: SpaceFailure) : SpaceRead
+
+    data class Done(val state: SpaceSettingsState) : SpaceRead
+}
+
+private fun SpaceFailure.toRead(): SpaceRead =
+    if (refusal == SpaceRefusal.NOT_FOUND) SpaceRead.Gone else SpaceRead.Failed(this)
+
+/** Whether [userId] is a member the owner may change: an active one other than the owner. */
+private fun SpaceSettingsState.manages(userId: String): Boolean =
+    members.any { it.userId == userId && it.role != SpaceRole.OWNER }
+
+private fun Space.toState(members: List<SpaceMember>, invitations: List<SpaceInvitation>) = SpaceSettingsState(
+    phase = SpaceSettingsPhase.CONTENT,
+    role = role,
+    name = name,
+    timezone = timezone,
+    locale = locale,
+    members = members.filter { it.state == SpaceMemberState.ACTIVE }
+        .map { SpaceMemberRow(it.userId, it.displayName.ifBlank { it.email }, it.role) },
+    invitations = invitations.map { SpaceInvitationRow(it.id, it.email, it.role) },
+)

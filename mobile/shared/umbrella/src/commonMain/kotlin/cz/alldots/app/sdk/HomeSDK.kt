@@ -173,6 +173,9 @@ class HomeSDK(
     /** The profile and the account screens below it. */
     val account: AccountSDK = AccountSDK.create(auth.api, auth, collectionReads, offline ?: NoOfflineStatus)
 
+    /** The shared spaces of the person: the list with its invitations, and the settings of one space. */
+    val spaces: SpacesSDK = SpacesSDK.create(auth.api)
+
     // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
     private val work = WorkData(auth.api)
 

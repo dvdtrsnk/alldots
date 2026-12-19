@@ -170,6 +170,14 @@ class DeviceNotificationsTest {
             mapOf("task_id" to "t1") to NotificationTarget.Task("t1"),
             mapOf("event_id" to "") to null,
             mapOf("notification_id" to "n1", "link_href" to "/approvals") to null,
+            mapOf("notification_id" to "n1", "link_href" to "?page=space-invitations") to NotificationTarget.Spaces,
+            mapOf("link_href" to "/?page=spaces", "space_id" to "s1", "space_name" to "Rodina") to
+                NotificationTarget.Spaces,
+            mapOf("link_href" to "/inbox?x=1&page=spaces") to NotificationTarget.Spaces,
+            mapOf("link_href" to "?page=devices") to null,
+            mapOf("link_href" to "?page=spaces-archive") to null,
+            mapOf("link_href" to "") to null,
+            mapOf("event_id" to "e1", "link_href" to "?page=spaces") to NotificationTarget.Event("e1"),
             emptyMap<String, String>() to null,
         )
         val notifications = notifications()

@@ -104,6 +104,7 @@ let project = Project(
                 .project(target: "HabitsFeature", path: "../../Modules/Features/Habits"),
                 .project(target: "RecordingsFeature", path: "../../Modules/Features/Recordings"),
                 .project(target: "SleepFeature", path: "../../Modules/Features/Sleep"),
+                .project(target: "SpacesFeature", path: "../../Modules/Features/Spaces"),
                 .project(target: "InboxFeature", path: "../../Modules/Features/Inbox"),
                 .project(target: "TasksFeature", path: "../../Modules/Features/Tasks"),
                 .external(name: "NavigatorUI"),
@@ -173,6 +174,7 @@ let project = Project(
                 "../../Modules/Features/Overview/Sources/OverviewIdentifiers.swift",
                 "../../Modules/Features/Semp/Sources/SempIdentifiers.swift",
                 "../../Modules/Features/Sleep/Sources/SleepIdentifiers.swift",
+                "../../Modules/Features/Spaces/Sources/SpacesIdentifiers.swift",
                 "../../Modules/Features/Tasks/Sources/TasksIdentifiers.swift",
             ],
             dependencies: [.target(name: app)]
