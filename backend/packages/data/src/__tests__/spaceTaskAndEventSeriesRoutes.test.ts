@@ -1,0 +1,590 @@
+import "../domainWriteHooks.js";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
+import { hashPassword } from "../auth/passwordHash.js";
+import { createUser } from "../auth/usersStore.js";
+import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { withTransaction } from "../db/pool.js";
+import { createDuplicateCalendarItemRouteHandler } from "../calendar/duplicateCalendarItemRouteHandler.js";
+import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
+import {
+  createEndEventSeriesRouteHandler,
+  createSplitEventSeriesRouteHandler,
+} from "../calendar/eventSeriesRouteHandlers.js";
+import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { createSpace } from "../tenancy/createSpace.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
+import { provisionTenant } from "../tenancy/provisionTenant.js";
+import { closeMissedOccurrence } from "../tasks/closeMissedOccurrences.js";
+import {
+  createTaskCompleteInEventRouteHandler,
+  createTaskHostEventPutRouteHandler,
+  createTaskHostEventRemoveRouteHandler,
+  createTaskHostEventsClearRouteHandler,
+} from "../tasks/taskHostEventRouteHandlers.js";
+import { createTaskDayTimeRouteHandler } from "../tasks/taskDayTimeRouteHandler.js";
+import { createTaskOccurrenceMaterializeRouteHandler } from "../tasks/taskOccurrenceRoutes.js";
+import {
+  createTaskRecurrenceClearRouteHandler,
+  createTaskRecurrenceSetRouteHandler,
+  createTaskRecurrenceSkipRouteHandler,
+} from "../tasks/taskRecurrenceRoutes.js";
+import { createTaskSeriesPatchRouteHandler } from "../tasks/taskSeriesRoutes.js";
+import { readTrail, timeForDay } from "../tasks/taskTrail.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
+import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+
+// The task and event series routes in a space: every call runs in the space's scope as one of its members, and
+// the series keeps each member's personal values out of its template and occurrences.
+
+pinServerDay("2026-12-01");
+
+interface Member {
+  userId: string;
+  role: SpaceMemberRole;
+}
+
+interface Scope {
+  tenantId: string;
+  member: Member | null;
+  tasksDatabaseId: string;
+  eventsDatabaseId: string;
+}
+
+interface Space extends Scope {
+  owner: Member;
+  editor: Member;
+  viewer: Member;
+}
+
+const WEEKDAYS = { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] };
+const HEADERS = { req: { headers: {} } };
+
+let adminPool: Pool;
+let pool: Pool;
+let chokePoint: ChokePoint;
+
+async function newUser(): Promise<{ userId: string; tenantId: string }> {
+  const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
+  const user = await createUser(adminPool, {
+    email: `${randomUUID()}@example.test`,
+    passwordHash: await hashPassword("s3cret-password"),
+    tenantId,
+  });
+  await provisionTenant(pool, tenantId);
+  return { userId: user.id, tenantId };
+}
+
+async function databaseIdOf(tenantId: string, moduleId: string): Promise<string> {
+  const database = await runInTenant(tenantId, () =>
+    withTransaction(pool, (client) => getDatabaseByModuleId(client, moduleId)),
+  );
+  if (!database) throw new Error(`The tenant has no ${moduleId} database`);
+  return database.id;
+}
+
+async function newSpace(): Promise<Space> {
+  const ownerId = (await newUser()).userId;
+  const editorId = (await newUser()).userId;
+  const viewerId = (await newUser()).userId;
+  const tenantId = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
+  await runAsSystem("test", () =>
+    withTransaction(pool, async (client) => {
+      await activateMembership(client, tenantId, editorId, "editor");
+      await activateMembership(client, tenantId, viewerId, "viewer");
+    }),
+  );
+  return {
+    tenantId,
+    member: null,
+    owner: { userId: ownerId, role: "owner" },
+    editor: { userId: editorId, role: "editor" },
+    viewer: { userId: viewerId, role: "viewer" },
+    tasksDatabaseId: await databaseIdOf(tenantId, TASKS_MODULE_ID),
+    eventsDatabaseId: await databaseIdOf(tenantId, EVENTS_MODULE_ID),
+  };
+}
+
+/** The personal tenant of a new user, which a route serves with no member in its scope. */
+async function newPersonalTenant(): Promise<{ scope: Scope; userId: string }> {
+  const { userId, tenantId } = await newUser();
+  return {
+    userId,
+    scope: {
+      tenantId,
+      member: null,
+      tasksDatabaseId: await databaseIdOf(tenantId, TASKS_MODULE_ID),
+      eventsDatabaseId: await databaseIdOf(tenantId, EVENTS_MODULE_ID),
+    },
+  };
+}
+
+function inScope<T>(scope: Scope, member: Member | null, fn: () => Promise<T>): Promise<T> {
+  return member === null
+    ? runInTenant(scope.tenantId, fn)
+    : runInSpace(scope.tenantId, { userId: member.userId, role: member.role }, fn);
+}
+
+/** A request as `member`, or as the owner of a personal tenant. */
+interface Caller {
+  scope: Scope;
+  member: Member | null;
+  userId: string;
+}
+
+const asMember = (space: Space, member: Member): Caller => ({ scope: space, member, userId: member.userId });
+
+async function createTask(caller: Caller, properties: Record<string, unknown>): Promise<string> {
+  const { scope } = caller;
+  const created = await inScope(scope, caller.member, () =>
+    chokePoint.createItem({ databaseId: scope.tasksDatabaseId, properties }),
+  );
+  return created.id;
+}
+
+async function createEvent(caller: Caller, properties: Record<string, unknown>): Promise<string> {
+  const { scope } = caller;
+  const created = await inScope(scope, caller.member, () =>
+    chokePoint.createItem({ databaseId: scope.eventsDatabaseId, properties }),
+  );
+  return created.id;
+}
+
+async function readTask(caller: Caller, id: string): Promise<Record<string, unknown>> {
+  const item = await inScope(caller.scope, caller.member, () => chokePoint.getItem(caller.scope.tasksDatabaseId, id));
+  if (!item) throw new Error(`Task ${id} is missing`);
+  return item.properties;
+}
+
+/** What the row stores, which a read projects the reading member's values onto. */
+async function storedProperties(id: string): Promise<Record<string, unknown>> {
+  const { rows } = await adminPool.query<{ properties: Record<string, unknown> }>(
+    "SELECT properties FROM items WHERE id = $1",
+    [id],
+  );
+  if (!rows[0]) throw new Error(`Item ${id} is missing`);
+  return rows[0].properties;
+}
+
+async function storedTemplate(seriesId: string): Promise<Record<string, unknown>> {
+  const { rows } = await adminPool.query<{ template: Record<string, unknown> }>(
+    "SELECT template FROM task_recurrence WHERE series_id = $1::uuid",
+    [seriesId],
+  );
+  if (!rows[0]) throw new Error(`Series ${seriesId} is missing`);
+  return rows[0].template;
+}
+
+async function memberValueCount(itemId: string): Promise<number> {
+  const { rows } = await adminPool.query<{ count: string }>(
+    "SELECT count(*)::text AS count FROM member_property_values WHERE item_id = $1",
+    [itemId],
+  );
+  return Number(rows[0]?.count);
+}
+
+const taskContext = (caller: Caller) => ({ identity: { user: { id: caller.userId } }, ...HEADERS });
+
+function setRecurrence(caller: Caller, id: string, body: unknown) {
+  return inScope(caller.scope, caller.member, () =>
+    createTaskRecurrenceSetRouteHandler(pool)({ params: { id }, body, ...taskContext(caller) }),
+  );
+}
+
+async function startSeries(
+  caller: Caller,
+  properties: Record<string, unknown>,
+): Promise<{ id: string; seriesId: string }> {
+  const id = await createTask(caller, properties);
+  const { item } = await setRecurrence(caller, id, { preset: "daily" });
+  const seriesId = z.string().parse(item.properties.seriesId);
+  return { id, seriesId };
+}
+
+function patchSeries(caller: Caller, seriesId: string, body: unknown) {
+  return inScope(caller.scope, caller.member, () =>
+    createTaskSeriesPatchRouteHandler(pool)({ params: { seriesId }, body, ...taskContext(caller) }),
+  );
+}
+
+function materialize(caller: Caller, seriesId: string, date: string, body: unknown = {}) {
+  return inScope(caller.scope, caller.member, () =>
+    createTaskOccurrenceMaterializeRouteHandler(pool)({ params: { seriesId, date }, body, ...taskContext(caller) }),
+  );
+}
+
+function duplicate(caller: Caller, id: string, body: unknown) {
+  return inScope(caller.scope, caller.member, () =>
+    createDuplicateCalendarItemRouteHandler(pool)({ params: { id }, body, ...taskContext(caller) }),
+  );
+}
+
+const setPersonal = (caller: Caller, itemId: string, values: Record<string, unknown>) =>
+  inScope(caller.scope, caller.member, () =>
+    chokePoint.setPersonalValues({ itemId, values }, caller.userId, caller.userId, { writerKind: "user" }),
+  );
+
+const complete = (caller: Caller, itemId: string) =>
+  inScope(caller.scope, caller.member, () =>
+    chokePoint.updateItem({
+      databaseId: caller.scope.tasksDatabaseId,
+      itemId,
+      propertiesPatch: { status: "done" },
+    }),
+  );
+
+/** The open occurrence of a series. */
+async function openOccurrenceId(scope: Scope, seriesId: string): Promise<string> {
+  const { rows } = await adminPool.query<{ id: string }>(
+    `SELECT id FROM items
+      WHERE tenant_id = $1 AND properties->>'seriesId' = $2 AND properties->>'status' = 'notDone' AND deleted_at IS NULL
+      ORDER BY properties->>'occurrenceDate' LIMIT 1`,
+    [scope.tenantId, seriesId],
+  );
+  if (!rows[0]) throw new Error(`Series ${seriesId} has no open occurrence`);
+  return rows[0].id;
+}
+
+beforeAll(async () => {
+  adminPool = getTestPool();
+  await resetDatabase(adminPool);
+  pool = await createRuntimeRolePool(adminPool, "alldots_data");
+  chokePoint = createChokePoint(pool);
+});
+
+afterAll(async () => {
+  await pool?.end();
+  await adminPool?.end();
+});
+
+describe("the task routes in a space", () => {
+  it("sets, skips and clears a recurrence whose template holds no personal value", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const id = await createTask(editor, { name: "Stretch", date: "2026-12-07" });
+
+    const set = await setRecurrence(editor, id, { preset: "daily" });
+    expect(set.status).toBe(200);
+    const seriesId = z.string().parse(set.item.properties.seriesId);
+    expect(await storedTemplate(seriesId)).toEqual({
+      name: "Stretch",
+      timeFrom: null,
+      timeTo: null,
+      flagged: false,
+      description: null,
+    });
+
+    const skipped = await inScope(space, space.editor, () =>
+      createTaskRecurrenceSkipRouteHandler(pool)({ params: { id }, body: {}, ...taskContext(editor) }),
+    );
+    expect(skipped.item.properties).toMatchObject({ date: "2026-12-08", occurrenceDate: "2026-12-08" });
+    expect(await readTask(editor, id)).toMatchObject({ date: "2026-12-08", seriesId });
+
+    const cleared = await inScope(space, space.editor, () =>
+      createTaskRecurrenceClearRouteHandler(pool)({ params: { id }, body: undefined, ...taskContext(editor) }),
+    );
+    expect(cleared.item.properties).toMatchObject({ seriesId: null, recurrence: null });
+    expect(await readTask(editor, id)).toMatchObject({ seriesId: null, date: "2026-12-08" });
+  });
+
+  it("patches a series, and refuses a patch naming a personal property with nothing changed", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+
+    const patched = await patchSeries(editor, seriesId, { name: "Stretch hard", timeFrom: "08:00", flagged: true });
+    expect(patched.body).toMatchObject({ seriesId, currentInstanceId: id });
+    expect(await readTask(editor, id)).toMatchObject({ name: "Stretch hard", timeFrom: "08:00", flagged: true });
+    const template = await storedTemplate(seriesId);
+    expect(template).toEqual({
+      name: "Stretch hard",
+      timeFrom: "08:00",
+      timeTo: null,
+      flagged: true,
+      description: null,
+    });
+
+    const before = await readTask(editor, id);
+    for (const body of [{ notifications: true }, { name: "Renamed", alarm: true }]) {
+      await expect(patchSeries(editor, seriesId, body)).rejects.toMatchObject({ code: "validation_failed" });
+    }
+    expect(await storedTemplate(seriesId)).toEqual(template);
+    expect(await readTask(editor, id)).toEqual(before);
+    expect(await memberValueCount(id)).toBe(0);
+  });
+
+  it("materializes an occurrence that holds no personal value", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const { seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+
+    const created = await materialize(editor, seriesId, "2026-12-09");
+    expect(created.status).toBe(201);
+    expect(created.item.properties).toMatchObject({ seriesId, occurrenceDate: "2026-12-09", status: "notDone" });
+    const stored = await storedProperties(created.item.id);
+    expect(stored).not.toHaveProperty("notifications");
+    expect(stored).not.toHaveProperty("alarm");
+
+    const again = await materialize(editor, seriesId, "2026-12-09", { status: "done" });
+    expect(again.status).toBe(200);
+    expect(await readTask(editor, created.item.id)).toMatchObject({ status: "done" });
+  });
+
+  it("sets a day time on the chain of a task", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    // A task planned for a day before the server's today lands on today and keeps the planned day as its chain.
+    const created = await inScope(space, space.editor, () =>
+      chokePoint.createItem(
+        { databaseId: space.tasksDatabaseId, properties: { name: "Chain", date: "2026-11-28", timeFrom: "18:00" } },
+        editor.userId,
+        editor.userId,
+        { writerKind: "user" },
+      ),
+    );
+
+    const response = await inScope(space, space.editor, () =>
+      createTaskDayTimeRouteHandler(pool)({
+        params: { id: created.id, day: "2026-11-29" },
+        body: { timeFrom: "09:00", timeTo: "10:00" },
+        ...taskContext(editor),
+      }),
+    );
+    expect(response.body).toEqual({ taskId: created.id, day: "2026-11-29", timeFrom: "09:00", timeTo: "10:00" });
+    const trail = readTrail((await readTask(editor, created.id)).sinceTime);
+    expect(timeForDay(trail, "2026-11-29")).toEqual({ from: "09:00", to: "10:00" });
+    expect(timeForDay(trail, "2026-11-28")).toEqual({ from: "18:00", to: null });
+  });
+
+  it("adds, completes in and removes a host event, and clears them all", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const taskId = await createTask(editor, { name: "Hosted", date: "2026-12-07" });
+    const eventId = await createEvent(editor, { name: "Host", date: "2026-12-07" });
+    const hostEvents = (taskId: string, eventId: string) => ({ params: { id: taskId, eventId }, body: {} });
+
+    const put = await inScope(space, space.editor, () =>
+      createTaskHostEventPutRouteHandler(pool)({ ...hostEvents(taskId, eventId), ...taskContext(editor) }),
+    );
+    expect(put.body).toMatchObject({ taskId, hostEvents: [{ eventId }] });
+
+    const completed = await inScope(space, space.editor, () =>
+      createTaskCompleteInEventRouteHandler(pool)({ ...hostEvents(taskId, eventId), ...taskContext(editor) }),
+    );
+    expect(completed.body).toMatchObject({ eventId });
+    expect(await readTask(editor, taskId)).toMatchObject({ status: "done" });
+
+    const removed = await inScope(space, space.editor, () =>
+      createTaskHostEventRemoveRouteHandler(pool)({ ...hostEvents(taskId, eventId), ...taskContext(editor) }),
+    );
+    expect(removed.body).toEqual({ taskId, hostEvents: [] });
+
+    const other = await createTask(editor, { name: "Hosted again", date: "2026-12-07" });
+    await inScope(space, space.editor, () =>
+      createTaskHostEventPutRouteHandler(pool)({ ...hostEvents(other, eventId), ...taskContext(editor) }),
+    );
+    const cleared = await inScope(space, space.editor, () =>
+      createTaskHostEventsClearRouteHandler(pool)({
+        params: { id: other },
+        body: { date: "2026-12-14", timeFrom: "09:00" },
+        ...taskContext(editor),
+      }),
+    );
+    expect(cleared.body).toEqual({ taskId: other, hostEvents: [] });
+    expect(await readTask(editor, other)).toMatchObject({ date: "2026-12-14", timeFrom: "09:00" });
+  });
+});
+
+describe("the event series routes in a space", () => {
+  it("materializes an occurrence, splits the series and ends it", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const seriesId = await createEvent(editor, {
+      name: "Standup",
+      date: "2026-12-07",
+      timeFrom: "09:00",
+      timeTo: "09:30",
+      recurrence: WEEKDAYS,
+    });
+
+    const occurrence = await inScope(space, space.editor, () =>
+      createMaterializeEventOccurrenceRouteHandler(pool)({
+        params: { seriesId, date: "2026-12-09" },
+        identity: { user: { id: editor.userId } },
+      }),
+    );
+    expect(occurrence.status).toBe(201);
+    const stored = await inScope(space, space.editor, () =>
+      chokePoint.getItem(space.eventsDatabaseId, occurrence.item.id),
+    );
+    expect(stored?.properties).toMatchObject({ name: "Standup", date: "2026-12-09", seriesId });
+
+    const split = await inScope(space, space.editor, () =>
+      createSplitEventSeriesRouteHandler(pool)({
+        params: { seriesId },
+        body: { from: "2026-12-16" },
+        ...taskContext(editor),
+      }),
+    );
+    expect(split.status).toBe(201);
+    expect(split.item.id).not.toBe(seriesId);
+    const first = await inScope(space, space.editor, () => chokePoint.getItem(space.eventsDatabaseId, seriesId));
+    expect(first?.properties.recurrenceEnd).toBe("2026-12-15");
+
+    const ended = await inScope(space, space.editor, () =>
+      createEndEventSeriesRouteHandler(pool)({
+        params: { seriesId },
+        body: { from: "2026-12-10" },
+        identity: { user: { id: editor.userId } },
+      }),
+    );
+    expect(ended.body).toEqual({ ended: true });
+    const last = await inScope(space, space.editor, () => chokePoint.getItem(space.eventsDatabaseId, seriesId));
+    expect(last?.properties.recurrenceEnd).toBe("2026-12-09");
+  });
+});
+
+describe("a duplicate in a space", () => {
+  it("copies an event and a task with no personal value", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const eventId = await createEvent(editor, { name: "Lunch", date: "2026-12-07", timeFrom: "12:00" });
+    const { id: taskId, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    await setPersonal(editor, taskId, { notifications: true, alarm: true, privateNote: "mine" });
+
+    const eventCopy = await duplicate(editor, eventId, { date: "2026-12-14", timeFrom: "12:00" });
+    expect(eventCopy.status).toBe(201);
+    expect(eventCopy.item.properties).toMatchObject({ name: "Lunch", date: "2026-12-14", timeFrom: "12:00" });
+
+    const taskCopy = await duplicate(editor, taskId, { date: "2026-12-14" });
+    expect(taskCopy.status).toBe(201);
+    const copySeriesId = z.string().parse((await readTask(editor, taskCopy.item.id)).seriesId);
+    expect(copySeriesId).not.toBe(seriesId);
+    const stored = await storedProperties(taskCopy.item.id);
+    expect(stored).toMatchObject({ name: "Stretch", date: "2026-12-14" });
+    expect(stored).not.toHaveProperty("notifications");
+    expect(stored).not.toHaveProperty("alarm");
+    expect(await storedTemplate(copySeriesId)).toEqual({
+      name: "Stretch",
+      timeFrom: null,
+      timeTo: null,
+      flagged: false,
+      description: null,
+    });
+    expect(await memberValueCount(taskCopy.item.id)).toBe(0);
+    expect(await memberValueCount(taskId)).toBe(3);
+  });
+});
+
+describe("a series that moves to another task in a space", () => {
+  it("gives the new task each member's values of the previous one when the task is completed", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const viewer = asMember(space, space.viewer);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    await setPersonal(editor, id, { notifications: true, alarm: true, privateNote: "editor's note" });
+    await setPersonal(viewer, id, { notifications: true });
+
+    await complete(editor, id);
+
+    const next = await openOccurrenceId(space, seriesId);
+    expect(next).not.toBe(id);
+    expect(await readTask(editor, next)).toMatchObject({
+      date: "2026-12-08",
+      notifications: true,
+      alarm: true,
+      privateNote: "editor's note",
+    });
+    const viewed = await readTask(viewer, next);
+    expect(viewed.notifications).toBe(true);
+    expect(viewed.alarm).not.toBe(true);
+    expect(viewed).not.toHaveProperty("privateNote");
+    expect(await readTask(asMember(space, space.owner), next)).not.toMatchObject({ notifications: true });
+    expect(await memberValueCount(next)).toBe(4);
+    expect(await memberValueCount(id)).toBe(4);
+    const stored = await storedProperties(next);
+    expect(stored).not.toHaveProperty("notifications");
+  });
+
+  it("keeps what a member set on an open occurrence the series moves onto", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const viewer = asMember(space, space.viewer);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    const stored = await materialize(editor, seriesId, "2026-12-08");
+    await setPersonal(editor, id, { notifications: true, alarm: true });
+    await setPersonal(viewer, id, { notifications: true, alarm: true });
+    await setPersonal(viewer, stored.item.id, { notifications: false });
+
+    await complete(editor, id);
+
+    expect(await openOccurrenceId(space, seriesId)).toBe(stored.item.id);
+    expect(await readTask(editor, stored.item.id)).toMatchObject({ notifications: true, alarm: true });
+    const viewed = await readTask(viewer, stored.item.id);
+    expect(viewed.notifications).toBe(false);
+    expect(viewed.alarm).toBe(true);
+  });
+
+  it("gives the new task each member's values of the previous one at the nightly rollover", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const viewer = asMember(space, space.viewer);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    await setPersonal(editor, id, { notifications: true });
+    await setPersonal(viewer, id, { alarm: true });
+
+    await inScope(space, null, () =>
+      withTransaction(pool, (client) => closeMissedOccurrence(client, space.tasksDatabaseId, id, "2026-12-10")),
+    );
+
+    const next = await openOccurrenceId(space, seriesId);
+    expect(next).not.toBe(id);
+    expect(await readTask(editor, next)).toMatchObject({ date: "2026-12-10", notifications: true });
+    expect(await readTask(viewer, next)).toMatchObject({ date: "2026-12-10", alarm: true });
+    expect(await memberValueCount(next)).toBe(2);
+    expect(await storedProperties(id)).toMatchObject({ status: "missed" });
+  });
+});
+
+describe("the same calls in a personal tenant", () => {
+  it("keep notifications and alarm in the template, the occurrences and the duplicates", async () => {
+    const { scope, userId } = await newPersonalTenant();
+    const caller: Caller = { scope, member: null, userId };
+    const { id, seriesId } = await startSeries(caller, {
+      name: "Stretch",
+      date: "2026-12-07",
+      notifications: true,
+      alarm: true,
+    });
+    expect(await storedTemplate(seriesId)).toEqual({
+      name: "Stretch",
+      timeFrom: null,
+      timeTo: null,
+      notifications: true,
+      alarm: true,
+      flagged: false,
+      description: null,
+    });
+
+    await patchSeries(caller, seriesId, { notifications: false });
+    expect(await storedTemplate(seriesId)).toMatchObject({ notifications: false, alarm: true });
+    expect(await readTask(caller, id)).toMatchObject({ notifications: false, alarm: true });
+
+    const created = await materialize(caller, seriesId, "2026-12-09");
+    expect(created.item.properties).toMatchObject({ notifications: false, alarm: true });
+
+    const copy = await duplicate(caller, id, { date: "2026-12-14" });
+    expect(copy.item.properties).toMatchObject({ date: "2026-12-14", notifications: false, alarm: true });
+    const copySeriesId = z.string().parse(copy.item.properties.seriesId);
+    expect(await storedTemplate(copySeriesId)).toMatchObject({ notifications: false, alarm: true });
+
+    await complete(caller, id);
+    const next = await openOccurrenceId(scope, seriesId);
+    expect(await readTask(caller, next)).toMatchObject({ notifications: false, alarm: true });
+    expect(await memberValueCount(next)).toBe(0);
+  });
+});

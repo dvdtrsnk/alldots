@@ -5,6 +5,7 @@ import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWr
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
+import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
 import { occurrenceDatesInRange } from "./nextDueDate.js";
@@ -153,14 +154,14 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
           client,
           {
             databaseId: tasks.id,
-            properties: {
+            properties: await withoutSpacePersonalValues(client, tasks.id, {
               ...templateProperties(series.template),
               status: "notDone",
               date: occurrenceDate,
               seriesId,
               occurrenceDate,
               recurrence,
-            },
+            }),
           },
           { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID, actingUserId: userId },
         );
