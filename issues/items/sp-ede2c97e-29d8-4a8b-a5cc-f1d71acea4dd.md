@@ -135,6 +135,8 @@ The mobile code today (`P` = `mobile/shared/presentation/src/commonMain/kotlin/c
   member's value; the list offers no rename, color, add or delete for it (shared tests).
 - A tapped space event opens its space's Podrobnosti without the event page; a tapped space task opens the space's task
   details (`AlldotsTests` over scripted models); a viewer cannot move a space's item (shared test).
+- The space event sheet shows and writes the member's own alert, travel time, answer and private note through
+  `PUT /api/items/:id/personal` to the space's path (shared test).
 - The `AlldotsUITests` flow finds `UI test space` in the calendar list on the local server.
 - `mobile/scripts/check-changed.mjs` passes with every command PASS on devices reserved through `bb device-lab`, its
   commands recorded in the pull request.
