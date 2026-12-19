@@ -86,6 +86,11 @@ struct AppScene: View {
         .wakeGuard(makeModel: { composition.models.makeWakeGuard() }, navigation: composition.navigation)
         // The document scanner `ScanIntoInboxIntent` asks for, shown by the one active scene that claims it.
         .modifier(ScanPresentation(presenter: .shared))
+        // The screen `ShowUnknownAppIntent` asks for, shown by the one active scene that claims it.
+        .modifier(UnknownAppPresentation(presenter: .shared) {
+            composition.sempChat.dismiss()
+            composition.navigation.dismissAllPresented()
+        })
     }
 }
 
@@ -111,6 +116,7 @@ private extension AppScene {
         // bars out under such an inset, so the banner covered their buttons.
         VStack(spacing: 0) {
             SyncStatusBanner(viewModel: SyncStatusViewModel(model: composition.models.makeSyncStatus()))
+            PauseChipHost(presenter: composition.pause, composition: composition)
             TabView(selection: SceneTab.selection(selectedTab, chat: composition.sempChat)) {
                 Tab("tab.overview", systemImage: "list.bullet.rectangle", value: SceneTab.area(.overview)) {
                     Self.stack(.overview, composition) { OverviewTab.root(composition) }
@@ -146,7 +152,9 @@ private extension AppScene {
         }
         .sempOverlay(composition)
         .onAppear { composition.currentTab = selectedTab.wrappedValue }
+        .onChange(of: selectedTab.wrappedValue, initial: true) { _, tab in composition.bannerStyle.select(tab) }
         .onChange(of: selectedTab.wrappedValue) { _, tab in composition.currentTab = tab }
+        .environment(\.bannerStyle, composition.bannerStyle)
         .onReceive(composition.navigation.tabRequests) { tab in selectedTab.wrappedValue = tab }
         // Once the first tab is on screen, the other tabs read their content ahead of being opened.
         .task {
@@ -178,7 +186,7 @@ private extension AppScene {
     @ViewBuilder
     static func destinationContent(_ destination: AppDestination, composition: AppComposition) -> some View {
         switch destination {
-        case .pending, .profile, .sempProjectAgent, .sempStatus:
+        case .pending, .profile, .sempProjectAgent, .sempStatus, .appBlockingSettings:
             ShellDestination(destination: destination, composition: composition)
         case .tasks(let start, let tab):
             TasksScreenFactory.tasks(
@@ -243,7 +251,7 @@ private extension AppScene {
             )
         case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
              .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
-             .sempProjectAgent, .sempStatus, .recordings, .transcript, .habits:
+             .sempProjectAgent, .sempStatus, .appBlockingSettings, .recordings, .transcript, .habits:
             EmptyView()
         }
     }
@@ -282,8 +290,8 @@ private extension AppScene {
                 MailScreenFactory.projectSignals { composition.models.makeProjectMailSignals(projectId: projectId) }
             )
         case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
-             .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus, .recordings,
-             .transcript, .calendarAgenda, .habits:
+             .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus, .appBlockingSettings,
+             .recordings, .transcript, .calendarAgenda, .habits:
             AnyView(EmptyView())
         }
     }

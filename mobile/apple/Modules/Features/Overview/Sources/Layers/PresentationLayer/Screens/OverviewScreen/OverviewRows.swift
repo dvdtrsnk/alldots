@@ -59,7 +59,7 @@ enum OverviewRows {
                 target: .tasks,
                 identifier: OverviewIdentifiers.rowPrefix + "tasks"
             )
-        ] + habits(content) + finance(content)
+        ] + habits(content) + finance(content) + appBlocking(content)
     }
 
     /// The Habits row, which belongs to the Habits app module and is shown once the person tracks a habit, running or
@@ -92,6 +92,21 @@ enum OverviewRows {
                 title: Text("overview.row.finance", bundle: .module),
                 target: .finance,
                 identifier: OverviewIdentifiers.rowPrefix + "finance"
+            )
+        ]
+    }
+
+    /// The App blocking row, which belongs to the App blocking app module and opens its settings.
+    private static func appBlocking(_ content: OverviewContent) -> [OverviewRow] {
+        guard content.appBlockingEnabled else { return [] }
+        return [
+            OverviewRow(
+                id: "appBlocking",
+                symbol: "hand.raised.fill",
+                tile: .tile("#AF52DE"),
+                title: Text("overview.row.appBlocking", bundle: .module),
+                target: .appBlocking,
+                identifier: OverviewIdentifiers.rowPrefix + "appBlocking"
             )
         ]
     }

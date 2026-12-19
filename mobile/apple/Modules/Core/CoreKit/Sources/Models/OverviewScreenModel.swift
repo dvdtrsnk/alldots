@@ -39,7 +39,7 @@ public struct OverviewCollection: Equatable, Sendable, Identifiable {
 /// What the overview shows once it is loaded. `refreshing` is true while a pull to refresh reloads it.
 /// `transcriptsEnabled` is whether the Transcripts app module is switched on, which the Recordings row depends on.
 /// `financeEnabled` is whether the Finance app module is switched on, which the Finance row depends on.
-/// `habitsEnabled` is the same for the Habits app module and its row.
+/// `habitsEnabled` and `appBlockingEnabled` are the same for the Habits and App blocking app modules and their rows.
 public struct OverviewContent: Equatable, Sendable {
 
     public var refreshing: Bool
@@ -58,6 +58,7 @@ public struct OverviewContent: Equatable, Sendable {
     public var transcriptsEnabled: Bool
     public var financeEnabled: Bool
     public var habitsEnabled: Bool
+    public var appBlockingEnabled: Bool
 
     public init(
         refreshing: Bool = false,
@@ -73,7 +74,8 @@ public struct OverviewContent: Equatable, Sendable {
         collections: [OverviewCollection] = [],
         transcriptsEnabled: Bool = false,
         financeEnabled: Bool = false,
-        habitsEnabled: Bool = false
+        habitsEnabled: Bool = false,
+        appBlockingEnabled: Bool = false
     ) {
         self.refreshing = refreshing
         self.accountEmail = accountEmail
@@ -89,6 +91,7 @@ public struct OverviewContent: Equatable, Sendable {
         self.transcriptsEnabled = transcriptsEnabled
         self.financeEnabled = financeEnabled
         self.habitsEnabled = habitsEnabled
+        self.appBlockingEnabled = appBlockingEnabled
     }
 }
 
@@ -108,6 +111,8 @@ public enum OverviewTarget: Equatable, Sendable {
     case tasks
     case habits
     case finance
+    /// The settings of App blocking.
+    case appBlocking
     case profile
     case allProjects
     case project(id: String)

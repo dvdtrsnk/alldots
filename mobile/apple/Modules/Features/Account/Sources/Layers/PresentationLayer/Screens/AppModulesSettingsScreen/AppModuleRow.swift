@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// One app module with its icon, name, one-line description and a switch. The switch only reports what the person
-/// did: the shared ViewModel owns the value, so a change that did not go through shows the old value again.
+/// did: the shared ViewModel owns the value, so a change that did not go through shows the old value again. A module
+/// with settings of its own passes `onOpen`, and tapping the row anywhere but the switch opens them.
 struct AppModuleRow: View {
 
     // MARK: - Dependencies
@@ -11,9 +12,30 @@ struct AppModuleRow: View {
     let confirmingOff: Binding<Bool>
     let onConfirmOff: () -> Void
     let onChange: (Bool) -> Void
+    var onOpen: (() -> Void)?
 
     // MARK: - Body
     var body: some View {
+        HStack(spacing: Theme.Spacing.medium) {
+            info
+            toggle
+        }
+    }
+
+    @ViewBuilder private var info: some View {
+        if let onOpen {
+            Button(action: onOpen) {
+                label
+                    .contentShape(.rect)
+            }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(AccountIdentifiers.modulesOpenPrefix + module.key.identifier)
+        } else {
+            label
+        }
+    }
+
+    private var label: some View {
         HStack(spacing: Theme.Spacing.medium) {
             HStack(spacing: Theme.Spacing.medium) {
                 Image(systemName: module.key.symbol)
@@ -30,7 +52,6 @@ struct AppModuleRow: View {
                 }
             }
             Spacer(minLength: Theme.Spacing.small)
-            toggle
         }
     }
 

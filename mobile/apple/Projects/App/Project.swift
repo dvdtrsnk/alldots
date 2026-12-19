@@ -142,6 +142,7 @@ let project = Project(
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
                 .project(target: "DesignSystem", path: "../../Modules/Core/DesignSystem"),
+                .project(target: "AccountFeature", path: "../../Modules/Features/Account"),
                 .project(target: "OverviewFeature", path: "../../Modules/Features/Overview"),
                 .project(target: "SempFeature", path: "../../Modules/Features/Semp"),
                 .external(name: "NavigatorUI"),

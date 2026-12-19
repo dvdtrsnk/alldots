@@ -261,6 +261,13 @@ import {
   sleepResyncUpdateHook,
 } from "./sleep/sleepWriteHooks.js";
 import { SLEEP_NIGHTS_MODULE_ID, SLEEP_PLANS_MODULE_ID, SLEEP_SETTINGS_MODULE_ID } from "./seed/sleepModuleKeys.js";
+import {
+  appBlockingItemCreateHook,
+  appBlockingItemDeleteHook,
+  appBlockingPreWriteTransform,
+  prepareAppBlockingWrite,
+} from "./appBlocking/appBlockingWriteHooks.js";
+import { APP_BLOCKING_PAUSES_MODULE_ID, APP_BLOCKING_SETTINGS_MODULE_ID } from "./seed/appBlockingModuleKeys.js";
 
 // Each list below is the complete, ordered set of rules for one write event: hooks run sequentially in list order
 // inside the writer's transaction, and the first rejection rolls the write back. Order matters only within a list.
@@ -303,6 +310,9 @@ const itemPreWriteTransforms: readonly (readonly [string, ItemPreWriteTransform,
   [SLEEP_SETTINGS_MODULE_ID, sleepPreWriteTransform, prepareSleepWrite],
   [SLEEP_PLANS_MODULE_ID, sleepPreWriteTransform, prepareSleepWrite],
   [SLEEP_NIGHTS_MODULE_ID, sleepPreWriteTransform, prepareSleepWrite],
+  // App blocking databases: refused while the app module is off, then the shape rules.
+  [APP_BLOCKING_SETTINGS_MODULE_ID, appBlockingPreWriteTransform, prepareAppBlockingWrite],
+  [APP_BLOCKING_PAUSES_MODULE_ID, appBlockingPreWriteTransform, prepareAppBlockingWrite],
 ];
 
 /** Per owning module; a pre-lock hook only takes the locks that must precede the item's row lock. */
@@ -380,6 +390,7 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
   calendarItemCreateHook,
   personBirthdayItemCreateHook,
   sleepItemCreateHook,
+  appBlockingItemCreateHook,
   // A wake day is in at most one plan; after the sleep validation hook.
   keepWakeDaysInOnePlan,
   // Every change of sleep data, or of the System settings time zone, enqueues the debounced resync push. After the
@@ -475,6 +486,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // their own.
   taskSeriesItemDeleteHook,
   sleepResyncDeleteHook,
+  appBlockingItemDeleteHook,
   // A trashed Event queues a cancellation.
   eventInvitationItemDeleteHook,
   // A trashed account calendar Event is queued for deletion at its provider.

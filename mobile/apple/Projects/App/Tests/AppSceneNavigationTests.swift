@@ -41,6 +41,21 @@ final class AppSceneNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testTheAppBlockingSettingsShowTheirScreenOnTheOverviewStack() async throws {
+        let window = try SceneWindow()
+        let scene = AppComposition(models: SignedInModels())
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+
+        scene.navigation.push(.appBlockingSettings, in: .overview)
+
+        XCTAssertEqual(overview.navigator.count, 1, "The settings must be pushed onto the Overview stack")
+        XCTAssertNil(overview.navigator.presentingSheetOrCover)
+        try await eventually { window.stackTitle?.isEmpty == false }
+        window.close()
+    }
+
+    @MainActor
     func testTheTasksOfAProjectOpenedOnTheJournalStackOpenOnTheJournalStack() async throws {
         let models = SignedInModels()
         let header = ItemHeader(

@@ -78,7 +78,8 @@ extension SharedOverviewScreenModel {
             },
             transcriptsEnabled: state.transcriptsEnabled,
             financeEnabled: state.financeEnabled,
-            habitsEnabled: state.habitsEnabled
+            habitsEnabled: state.habitsEnabled,
+            appBlockingEnabled: state.appBlockingEnabled
         )
     }
 
@@ -98,6 +99,7 @@ extension SharedOverviewScreenModel {
         case .tasks: .tasks
         case .habits: .habits
         case .finance: .finance
+        case .appBlocking: .appBlocking
         case .profile: .profile
         case .allProjects: .allProjects
         case .project(let project): .project(id: project.id)
@@ -114,6 +116,7 @@ extension SharedOverviewScreenModel {
         case .tasks: SharedSDK.OverviewTargetTasks.shared
         case .habits: SharedSDK.OverviewTargetHabits.shared
         case .finance: SharedSDK.OverviewTargetFinance.shared
+        case .appBlocking: SharedSDK.OverviewTargetAppBlocking.shared
         case .profile: SharedSDK.OverviewTargetProfile.shared
         case .allProjects: SharedSDK.OverviewTargetAllProjects.shared
         case .project(let id): SharedSDK.OverviewTargetProject(id: id)

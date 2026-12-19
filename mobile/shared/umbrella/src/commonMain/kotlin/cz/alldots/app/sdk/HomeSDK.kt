@@ -290,6 +290,9 @@ class HomeSDK(
     /** The habits: the series the person tracks, with their streaks and days. */
     val habits: HabitsSDK = HabitsSDK(auth.api)
 
+    /** App blocking: its settings and the pause before opening another app. */
+    val appBlocking: AppBlockingSDK = AppBlockingSDK(auth.api)
+
     /** The recordings, the recorder, the transcript and the page of an event. */
     val recordings: RecordingsSDK = RecordingsSDK.create(auth.api, work.details, recorder, player)
 }

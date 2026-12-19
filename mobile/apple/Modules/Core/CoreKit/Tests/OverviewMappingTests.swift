@@ -33,14 +33,17 @@ final class OverviewMappingTests: XCTestCase {
             (true, true, true), (true, false, false), (false, true, false), (false, false, true), (false, false, false)
         ]
         for (transcripts, finance, habits) in flags {
+            let appBlocking = !habits
             guard case .content(let content) = SharedOverviewScreenModel.state(
                 overviewState(
-                    .content, transcriptsEnabled: transcripts, financeEnabled: finance, habitsEnabled: habits
+                    .content, transcriptsEnabled: transcripts, financeEnabled: finance, habitsEnabled: habits,
+                    appBlockingEnabled: appBlocking
                 )
             ) else { return XCTFail("Content expected") }
             XCTAssertEqual(content.transcriptsEnabled, transcripts)
             XCTAssertEqual(content.financeEnabled, finance)
             XCTAssertEqual(content.habitsEnabled, habits)
+            XCTAssertEqual(content.appBlockingEnabled, appBlocking)
         }
     }
 
@@ -103,7 +106,7 @@ final class OverviewMappingTests: XCTestCase {
     @MainActor
     func testEveryOverviewTargetMapsBothWays() {
         let targets: [CoreKit.OverviewTarget] = [
-            .inbox, .mail, .recordings, .tasks, .finance, .profile, .allProjects,
+            .inbox, .mail, .recordings, .tasks, .finance, .appBlocking, .profile, .allProjects,
             .project(id: "p"), .collection(ownerModuleId: "events", databaseId: "d")
         ]
         for target in targets {
@@ -273,7 +276,8 @@ private extension OverviewMappingTests {
         collections: [SharedSDK.OverviewCollectionItem] = [],
         transcriptsEnabled: Bool = false,
         financeEnabled: Bool = false,
-        habitsEnabled: Bool = false
+        habitsEnabled: Bool = false,
+        appBlockingEnabled: Bool = false
     ) -> SharedSDK.OverviewState {
         SharedSDK.OverviewState(
             phase: phase,
@@ -291,7 +295,8 @@ private extension OverviewMappingTests {
             collections: collections,
             transcriptsEnabled: transcriptsEnabled,
             financeEnabled: financeEnabled,
-            habitsEnabled: habitsEnabled
+            habitsEnabled: habitsEnabled,
+            appBlockingEnabled: appBlockingEnabled
         )
     }
 

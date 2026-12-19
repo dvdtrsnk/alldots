@@ -32,9 +32,25 @@ public enum AccountScreenFactory {
 
     /// The app modules and a switch for each, with the confirmation before one is switched off.
     public static func appModulesSettings(
-        makeModel: @escaping @MainActor () -> any AppModulesSettingsScreenModel
+        makeModel: @escaping @MainActor () -> any AppModulesSettingsScreenModel,
+        router: any AccountRouting
     ) -> some View {
-        AppModulesSettingsScreen(viewModel: AppModulesSettingsViewModel(model: makeModel()))
+        AppModulesSettingsScreen(viewModel: AppModulesSettingsViewModel(model: makeModel(), router: router))
+    }
+
+    /// The landing page and the wait of a pause before opening another app, the shortcuts that add the automation which
+    /// starts one, and what the pauses add up to. The shortcut files live in the app, so `shortcutFile` answers the
+    /// file to hand to Shortcuts (nil when there is none) and `recognisedApps` the number of apps the app knows.
+    public static func appBlockingSettings(
+        recognisedApps: Int,
+        shortcutFile: @escaping @MainActor (AppBlockingShortcutKind) -> URL?,
+        makeModel: @escaping @MainActor () -> any AppBlockingSettingsScreenModel
+    ) -> some View {
+        AppBlockingSettingsScreen(
+            recognisedApps: recognisedApps,
+            shortcutFile: shortcutFile,
+            viewModel: AppBlockingSettingsViewModel(model: makeModel())
+        )
     }
 
     public static func aiUsage(makeModel: @escaping @MainActor () -> any AiUsageScreenModel) -> some View {

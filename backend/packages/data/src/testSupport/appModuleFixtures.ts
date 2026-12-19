@@ -39,5 +39,13 @@ export function enableAppModulesForTest(pool: Pool, ...keys: readonly AppModuleK
  * The keys are written out so that an app module added to the catalog fails to compile here instead of being left out.
  */
 export function allAppModules(enabled: boolean): Record<AppModuleKey, boolean> {
-  return { books: enabled, movies: enabled, recipes: enabled, transcripts: enabled, finance: enabled, habits: enabled };
+  return {
+    books: enabled,
+    movies: enabled,
+    recipes: enabled,
+    transcripts: enabled,
+    finance: enabled,
+    habits: enabled,
+    appBlocking: enabled,
+  };
 }
