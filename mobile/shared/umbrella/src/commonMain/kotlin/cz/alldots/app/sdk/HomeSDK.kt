@@ -209,7 +209,11 @@ class HomeSDK(
                 undo,
                 lostSpaces,
             )
-            if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created)))) return created
+            if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
+                auth.api.spaceEpoch(spaceId) == epoch
+            ) {
+                return created
+            }
         }
     }
 

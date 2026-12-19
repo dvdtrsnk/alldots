@@ -26,16 +26,14 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     /** The id of each space the device lost. */
     val lost: Flow<String> = mutableLost.asSharedFlow()
 
+    // Written only under [lock]; read without it.
     private val epochs = AtomicReference<Map<String, Int>>(emptyMap())
 
     /** How many times the device lost [space]; what a part keeps in memory of the space is of one epoch only. */
     fun epochOf(space: String): Int = epochs.load()[space] ?: 0
 
     private fun lose(space: String) {
-        while (true) {
-            val current = epochs.load()
-            if (epochs.compareAndSet(current, current + (space to (current[space] ?: 0) + 1))) return
-        }
+        epochs.store(epochs.load() + (space to epochOf(space) + 1))
     }
 
     private val lock = Mutex()
