@@ -145,13 +145,27 @@ public enum NewItemKind: Equatable, Sendable {
 
 /// What a calendar's name is shown with when another calendar offered has the same name: nothing (`unqualified`),
 /// the own calendars' title (`own`), its account's name (`accountName`) or, when that name is missing or another
-/// account has it too, its account's address (`accountAddress`).
+/// account has it too, its account's address (`accountAddress`). The calendar of a space is always shown with the
+/// space's name (`space`).
 public enum NewItemCalendarQualifier: Equatable, Sendable {
 
     case unqualified
     case own
     case accountName
     case accountAddress
+    case space
+}
+
+/// A shared space the member may add to: a new item put in it is the space's.
+public struct NewItemSpace: Equatable, Sendable {
+
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
 }
 
 /// The internet account calendars are synced from, with its name and primary address when the server gave them. The
@@ -169,7 +183,8 @@ public struct NewItemAccount: Equatable, Sendable {
     }
 }
 
-/// A calendar a new event can be put on; `account` is `nil` for an own calendar.
+/// A calendar a new event can be put on; `account` is `nil` for an own calendar, and `space` is the space a calendar
+/// of a space belongs to, `nil` for one of the person's own tenant.
 public struct NewItemCalendar: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -178,6 +193,7 @@ public struct NewItemCalendar: Equatable, Sendable, Identifiable {
     public let isDefault: Bool
     public let account: NewItemAccount?
     public let qualifier: NewItemCalendarQualifier
+    public let space: NewItemSpace?
 
     public init(
         id: String,
@@ -185,7 +201,8 @@ public struct NewItemCalendar: Equatable, Sendable, Identifiable {
         color: String,
         isDefault: Bool = false,
         account: NewItemAccount? = nil,
-        qualifier: NewItemCalendarQualifier = .unqualified
+        qualifier: NewItemCalendarQualifier = .unqualified,
+        space: NewItemSpace? = nil
     ) {
         self.id = id
         self.name = name
@@ -193,14 +210,20 @@ public struct NewItemCalendar: Equatable, Sendable, Identifiable {
         self.isDefault = isDefault
         self.account = account
         self.qualifier = qualifier
+        self.space = space
     }
 }
 
-/// The calendars of one source: the own ones when `account` is `nil`, else those of one internet account.
+/// The calendars of one source: the own ones when `account` and `space` are both `nil`, else those of one internet
+/// account or those of one space.
 public struct NewItemCalendarGroup: Equatable, Sendable {
 
     public let account: NewItemAccount?
     public let calendars: [NewItemCalendar]
+
+    public var space: NewItemSpace? {
+        calendars.first?.space
+    }
 
     public init(account: NewItemAccount? = nil, calendars: [NewItemCalendar]) {
         self.account = account
@@ -209,7 +232,8 @@ public struct NewItemCalendarGroup: Equatable, Sendable {
 }
 
 /// The new item sheet. `groups` are the calendars a new event can be put on, by where they come from: the own ones
-/// first, then those of each internet account; no group is empty. `calendars` are the same calendars in one list.
+/// first, then those of each internet account, then the calendar of each space the member may add to; no group is
+/// empty. `calendars` are the same calendars in one list, and `spaces` the spaces a new task can be put in.
 public struct NewItemState: Equatable, Sendable {
 
     public var phase: NewItemPhase
@@ -218,6 +242,10 @@ public struct NewItemState: Equatable, Sendable {
 
     public var calendars: [NewItemCalendar] {
         groups.flatMap(\.calendars)
+    }
+
+    public var spaces: [NewItemSpace] {
+        groups.compactMap(\.space)
     }
 
     public init(phase: NewItemPhase, groups: [NewItemCalendarGroup] = [], defaultDay: String) {
@@ -230,7 +258,8 @@ public struct NewItemState: Equatable, Sendable {
 /// The values of the new item form. The times are minutes of the day and are read only when `timed` (the end only
 /// when `hasEnd`); an empty `calendarId` is the default calendar and an empty `endDay` an event that ends on `day`.
 /// `url`, `alertMinutes` (before the start) and `travelMinutes` belong to an event, `flagged` to a task; `nil` is no
-/// alert or no travel time.
+/// alert or no travel time. An event is created in the tenant of its calendar; a task in the space `spaceId`, or in
+/// the person's own tasks when it is empty.
 public struct NewItemDraft: Equatable, Sendable {
 
     public let kind: NewItemKind
@@ -251,6 +280,7 @@ public struct NewItemDraft: Equatable, Sendable {
     public let flagged: Bool
     /// The last day a repeating event occurs on, `YYYY-MM-DD`; empty for a series without an end.
     public let repeatEnd: String
+    public let spaceId: String
 
     public init(
         kind: NewItemKind,
@@ -269,7 +299,8 @@ public struct NewItemDraft: Equatable, Sendable {
         travelMinutes: Int? = nil,
         repeatRule: NewItemRepeat = .never,
         flagged: Bool = false,
-        repeatEnd: String = ""
+        repeatEnd: String = "",
+        spaceId: String = ""
     ) {
         self.kind = kind
         self.title = title
@@ -288,6 +319,7 @@ public struct NewItemDraft: Equatable, Sendable {
         self.repeatRule = repeatRule
         self.flagged = flagged
         self.repeatEnd = repeatEnd
+        self.spaceId = spaceId
     }
 }
 

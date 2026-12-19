@@ -89,7 +89,8 @@ class HttpSpaceSeriesTest {
         val path = request.url.encodedPath.removePrefix(WIRE_SPACE)
         when {
             path == "/api/schema" -> json(SCHEMA)
-            path == "/api/events/series/s1/split" -> json("""{"id":"split","version":"5","properties":{"date":"2026-12-24"}}""")
+            path == "/api/events/series/s1/split" ->
+                json("""{"id":"split","version":"5","properties":{"date":"2026-12-24"}}""")
             else -> json(STORED)
         }
     }

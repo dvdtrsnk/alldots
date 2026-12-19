@@ -4,13 +4,14 @@ import SwiftUI
 
 /// The fields of the new item sheet, laid out as the system Calendar lays out a new event and a new reminder. An
 /// event has a bar in its calendar's colour beside its title and its time, then its place, its calendar, alert and
-/// travel time, and its notes and link. A task has its notes under its title, its day and time, its repeat and a
-/// flag.
+/// travel time, and its notes and link. A task has its notes under its title, its day and time, its repeat, the
+/// space it belongs to when the person may add to one, and a flag.
 struct NewItemFormView: View {
 
     // MARK: - Dependencies
     @Binding var form: NewItemForm
-    /// The calendars a new event can be put on, by where they come from.
+    /// The calendars a new event can be put on, by where they come from; a space's calendar stands for the space a
+    /// new task can be put in.
     let groups: [NewItemCalendarGroup]
     /// The message of a failed save, shown above the fields.
     let failure: String?
@@ -126,6 +127,11 @@ private extension NewItemFormView {
         groups.flatMap(\.calendars)
     }
 
+    /// The spaces a task can be put in.
+    var spaces: [NewItemSpace] {
+        groups.compactMap(\.space)
+    }
+
     /// The chosen calendar's colour and name, and its source when another calendar has the same name; a tap opens
     /// the chooser, which lists the calendars by source.
     var calendarRow: some View {
@@ -198,6 +204,12 @@ private extension NewItemFormView {
             NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemOptions.taskRepeats)
         }
         .newItemCard()
+        if !spaces.isEmpty {
+            NewItemRow(systemImage: "person.2", key: "newItem.space") {
+                NewItemSpaceMenu(spaceId: $form.spaceId, spaces: spaces)
+            }
+            .newItemCard()
+        }
         NewItemRow(systemImage: "flag.fill", key: "newItem.flag", tint: .orange) {
             Toggle(isOn: $form.flagged) { Text("newItem.flag", tableName: "Sheets", bundle: .module) }
                 .labelsHidden()

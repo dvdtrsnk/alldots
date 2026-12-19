@@ -98,8 +98,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
         event: CalendarEntry,
         formerEvents: List<CalendarEntry>,
     ): RepositoryResult<Unit> {
-        if (task.tenant != event.tenant) return refused(false)
-        val out = pullOutOfEvents(task, task.schedule)
+        val out = if (task.tenant == event.tenant) pullOutOfEvents(task, task.schedule) else refused(false)
         if (out is RepositoryResult.Failure) return out
         val moved = putTaskInEvent(task, event)
         // A put back that fails too leaves the failure of the move as the answer: that is what the person tried.

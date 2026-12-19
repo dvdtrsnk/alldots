@@ -8,7 +8,7 @@ struct NewItemCalendarChoices {
 
     // MARK: - Types
     struct Section: Identifiable {
-        /// `own` for the own calendars, `account.<id>` for an internet account's.
+        /// `own` for the own calendars, `account.<id>` for an internet account's, `space.<id>` for a space's.
         let id: String
         let title: String
         let rows: [Row]
@@ -32,7 +32,7 @@ struct NewItemCalendarChoices {
     init(groups: [NewItemCalendarGroup], chosenId: String) {
         sections = groups.map { group in
             Section(
-                id: group.account.map { "account.\($0.id)" } ?? "own",
+                id: group.space.map { "space.\($0.id)" } ?? group.account.map { "account.\($0.id)" } ?? "own",
                 title: NewItemOptions.title(of: group),
                 rows: group.calendars.map { calendar in
                     Row(

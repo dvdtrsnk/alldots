@@ -398,7 +398,7 @@ class MergedCalendarsTest {
             )
         }
 
-    @Test fun `only the calendars of a space where the member is a viewer are marked read-only and take no new event`() =
+    @Test fun `a viewer's space calendars are marked read-only and take no new event`() =
         runTest {
             family.calendars = RepositoryResult.Content(listOf(calendarInfo("shared", "Home")))
             team.calendars = RepositoryResult.Content(listOf(calendarInfo("viewed", "Board")))

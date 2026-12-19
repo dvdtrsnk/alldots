@@ -102,6 +102,19 @@ final class NewItemFormTests: XCTestCase {
         )
     }
 
+    func testATaskDraftNamesItsSpaceAndAnEventDraftNamesNone() {
+        var form = makeForm()
+        form.title = "Pay rent"
+        form.spaceId = "family"
+        form.kind = .task
+        XCTAssertEqual(form.draft.spaceId, "family")
+        form.spaceId = ""
+        XCTAssertEqual(form.draft.spaceId, "", "A task with no space is the person's own")
+        form.spaceId = "family"
+        form.kind = .event
+        XCTAssertEqual(form.draft.spaceId, "", "An event goes where its calendar is")
+    }
+
     func testMovingTheStartKeepsTheDuration() {
         var form = makeForm()
         form.endMinutes = 690

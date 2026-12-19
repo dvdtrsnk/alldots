@@ -65,7 +65,7 @@ private extension TaskRowView {
     /// When the task is, the tasks it is a subtask of, the project it is in and how it repeats; nothing for a task
     /// with none of them.
     @ViewBuilder var detailLine: some View {
-        let hasRepeat = (!repeatText.isEmpty || row.habit) && controls.offersRecurrence
+        let hasRepeat = (!repeatText.isEmpty || (row.habit && controls.offersHabits)) && controls.offersRecurrence
         if !whenText.isEmpty || hasRepeat || row.projectTitle != nil || !row.parentTrail.isEmpty {
             HStack(spacing: 6) {
                 if !whenText.isEmpty { Text(whenText).font(.subheadline).foregroundStyle(metaStyle) }

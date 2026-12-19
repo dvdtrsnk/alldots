@@ -35,7 +35,7 @@ screen at once.
   the app opens the item in that space's screens (a space event as its Podrobnosti alone). A move or resize of a space's
   item is written in its space, and a viewer's items are read-only (`CalendarEntry.memberReadOnly`). A member's `hidden`
   and `notify` of a space calendar are personal values, written with `PUT .../personal` by the existing personal routing;
-  a space calendar is not renamed, recoloured, added to, deleted or given a new event from the list.
+  a space calendar is not renamed, recoloured, added to or deleted from the list, and a viewer's is given no new event.
 - **The screens follow every tenant.** They reload on the calendar and item changes of the personal tenant and of
   every space (`SyncChanges.changesOfSpaces`), and drop a space's items when `HomeSDK.lostSpaces` names it.
 
@@ -43,5 +43,8 @@ screen at once.
 
 - A tenant added to the merge costs one request per load of each calendar screen, and a space list read per load.
 - A screen that shows items of several tenants must key them by `key`, never by `id`.
-- What a space's calendar cannot do yet (creating an item in it, repeating items and series, a day's time, host events,
-  duplicate, the device's reminders) is refused by `SpaceRoutes` and not offered, until its own change serves it.
+- An editor creates items in a space (a space's calendar is a choice of the new item sheet under the space's name, and
+  a task's space is a row of its form), repeats them, skips and moves occurrences, gives a day a time, hosts a task in
+  an event, completes it there and duplicates, all sent to the item's space; a task and an event of one host stay in
+  one tenant. What a space's calendar still cannot do (habits, attendance, Semp, the device's reminders) is refused by
+  `SpaceRoutes` and not offered.

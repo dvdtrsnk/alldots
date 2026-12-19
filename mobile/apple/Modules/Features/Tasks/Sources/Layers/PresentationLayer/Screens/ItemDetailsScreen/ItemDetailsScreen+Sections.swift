@@ -84,7 +84,7 @@ extension ItemDetailsScreen {
         }
     }
 
-    /// The repeat, the habit and the skip of an occurrence, which a task of a space has none of.
+    /// The repeat, the habit and the skip of an occurrence; a task of a space has no habit.
     @ViewBuilder private var recurrenceRows: some View {
         Group {
             if state.repeatLock == nil {
@@ -96,7 +96,7 @@ extension ItemDetailsScreen {
             }
         }
         .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
-        if state.canTrackHabit { habitRow.disabled(!controls.canEdit) }
+        if state.canTrackHabit && controls.offersHabits { habitRow.disabled(!controls.canEdit) }
         if state.canSkipOccurrence && controls.canEdit {
             Button {
                 skipping = true
