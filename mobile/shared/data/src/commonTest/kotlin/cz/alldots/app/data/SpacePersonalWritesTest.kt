@@ -127,7 +127,7 @@ class SpacePersonalWritesTest {
         assertEquals(false, bare.toDomain().personal)
     }
 
-    @Test fun `in a space a task's reminder and alarm and order go to the personal route and no item write names them`() =
+    @Test fun `in a space a task's reminder and alarm and order go only to the personal route`() =
         runTest {
             val cases = listOf(
                 ItemChange.Reminder(TaskReminder.ALARM) to
@@ -175,7 +175,7 @@ class SpacePersonalWritesTest {
         assertEquals(listOf(patchOf("flagged" to JsonPrimitive(true))), recorder.writes(inSpace))
     }
 
-    @Test fun `in a space a project's pin and a private note go to the personal route and the rest to the item write`() =
+    @Test fun `in a space a project's pin and private note go personally and the rest to the item`() =
         runTest {
             val cases = listOf(
                 mapOf("pinned" to FieldValue.Flag(true), "pinnedOrder" to FieldValue.Number(2.0)) to

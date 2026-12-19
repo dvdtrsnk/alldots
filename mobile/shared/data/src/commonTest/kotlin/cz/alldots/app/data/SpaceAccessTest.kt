@@ -139,7 +139,8 @@ class SpaceAccessTest {
             assertEquals(false, access.readOnly.value)
             layer.observed(success())
 
-            assertEquals(true, withContext(Dispatchers.Default) { withTimeout(REPLAY_WAIT) { access.readOnly.first { it } } })
+            val ended = withContext(Dispatchers.Default) { withTimeout(REPLAY_WAIT) { access.readOnly.first { it } } }
+            assertEquals(true, ended)
         }
 
     @Test fun `the access of a space the device lost is a new one that can write again`() = runTest {
