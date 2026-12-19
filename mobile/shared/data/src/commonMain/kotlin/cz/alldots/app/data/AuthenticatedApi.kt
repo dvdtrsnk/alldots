@@ -40,8 +40,15 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * app module off that the list the device kept had on ([loadedAppModules]). What is kept is shared by every window of
  * the process, and so are the count of the switches that [HttpCollectionReads] reads its schema again by and the list
  * that count is compared with.
+ *
+ * [inSpace] gives the api of one shared space: it shares everything with this one but its [changes], and sends each
+ * request to the space form `/api/spaces/<id>` + the path, keeps and queues it under that space, and does not send a
+ * request of a route the space does not serve ([SpaceRoutes]). Every routing decision is still made on the inner
+ * `/api/...` path. A request of a space that the server answers `404` reads the spaces list again
+ * ([SpaceMembership.refresh]), as the sync socket does on every connect.
  */
 @OptIn(ExperimentalAtomicApi::class)
+@Suppress("TooManyFunctions") // Every request kind of the window goes through this one class.
 class AuthenticatedApi(
     private val client: ApiClient,
     private val storage: SessionStorage,
@@ -50,6 +57,32 @@ class AuthenticatedApi(
     takesOverSender: Boolean = true,
     private val onSessionRejected: suspend () -> Unit,
 ) {
+    /** The api this one was made from by [inSpace], whose app modules, switches and spaces list it shares. */
+    private var root: AuthenticatedApi? = null
+
+    /** The space every request of this api is for, or `null` for the personal tenant. */
+    internal var spaceId: String? = null
+        private set
+
+    /**
+     * The api of the space [spaceId], which shares the session, the client, the offline layer and the app modules of
+     * this one; [changes] is the bus its screens reload on.
+     */
+    fun inSpace(spaceId: String, changes: ItemChanges = ItemChanges()): AuthenticatedApi =
+        AuthenticatedApi(root ?: this, spaceId, changes)
+
+    private constructor(parent: AuthenticatedApi, spaceId: String, changes: ItemChanges) : this(
+        parent.client,
+        parent.storage,
+        changes,
+        parent.offline,
+        takesOverSender = false,
+        parent.onSessionRejected,
+    ) {
+        root = parent
+        this.spaceId = spaceId
+    }
+
     /**
      * Sends what the offline layer keeps (the queued writes, the note pages and the Inbox captures), with the session
      * signed in when each request goes out; a `401` signs the window out, as for [send].
@@ -79,7 +112,8 @@ class AuthenticatedApi(
     }
 
     /** The switches counted without an [offline] layer, which has no store the windows share. */
-    private val switches = AtomicLong(0)
+    private val ownSwitches = AtomicLong(0)
+    private val switches: AtomicLong get() = root?.ownSwitches ?: ownSwitches
 
     /**
      * How many app module switches the device knows of ([appModulesSwitched]). A part that keeps what the databases of
@@ -95,7 +129,18 @@ class AuthenticatedApi(
      * The app modules the windows of the process last learned, which the sync socket reads again on every connect and
      * the offline layer waits for before it answers from what the device kept of the databases an app module owns.
      */
-    internal val loadedAppModules = LoadedAppModules(this)
+    internal val loadedAppModules: LoadedAppModules get() = root?.loadedAppModules ?: ownLoadedAppModules
+    private val ownLoadedAppModules = LoadedAppModules(this)
+
+    /** The spaces the person is a member of, which the sync socket reads on every connect and a space's `404` reads. */
+    internal val spaces: SpaceMembership get() = root?.spaces ?: ownSpaces
+    private val ownSpaces = SpaceMembership(this)
+
+    /**
+     * The id of each space the person lost, once, after the device deleted what it kept of it; read again on every
+     * connect of the sync socket and after a request of a space that the server answered `404`.
+     */
+    val lostSpaces: Flow<String> get() = spaces.lost
 
     /**
      * The app modules the signed-in account has switched off, as the windows of the process last learned the list,
@@ -132,8 +177,9 @@ class AuthenticatedApi(
      * signs the window out, as for [send].
      */
     internal suspend fun readFromServer(path: String, requestTimeoutMillis: Long? = null): ApiResponse {
-        val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-        val response = transmit(session, ApiRequest(HttpMethod.Get, path, requestTimeoutMillis = requestTimeoutMillis))
+        val session = storage.sessionFor(spaceId, path) ?: return storage.refusal()
+        val request = ApiRequest(HttpMethod.Get, path, requestTimeoutMillis = requestTimeoutMillis, space = spaceId)
+        val response = transmit(session, request)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         return response
     }
@@ -147,8 +193,10 @@ class AuthenticatedApi(
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
     ): ApiResponse {
-        val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-        val request = ApiRequest(method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis)
+        val session = storage.sessionFor(spaceId, path) ?: return storage.refusal()
+        val request = ApiRequest(
+            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId,
+        )
         val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }
         val layer = offline
         val response = when {
@@ -176,22 +224,31 @@ class AuthenticatedApi(
         return response
     }
 
-    private suspend fun transmit(session: StoredSession, request: ApiRequest): ApiResponse = client.send(
-        session.serverUrl,
-        request.method,
-        request.path,
-        session.token,
-        request.query,
-        request.body,
-        request.extraHeaders,
-        request.bodyContentType,
-        request.requestTimeoutMillis,
-    )
+    /**
+     * Sends [request] to the form of its path that its space names; a `404` of a space reads the spaces list again
+     * before it is returned, so what the device kept of a space the person lost is gone by the time the caller sees it.
+     */
+    private suspend fun transmit(session: StoredSession, request: ApiRequest): ApiResponse {
+        val response = client.send(
+            session.serverUrl,
+            request.method,
+            request.wirePath,
+            session.token,
+            request.query,
+            request.body,
+            request.extraHeaders,
+            request.bodyContentType,
+            request.requestTimeoutMillis,
+        )
+        if (response is ApiResponse.Failure) spaces.refreshAfter(response.status, request.space)
+        return response
+    }
 
     /** Uploads [body] as the raw body of a `POST`; its media type is the `Content-Type` of the request. */
     suspend fun upload(path: String, body: RawBody, extraHeaders: List<Pair<String, String>>): ApiResponse {
-        val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-        val response = client.upload(session.serverUrl, path, session.token, body, extraHeaders)
+        val session = storage.sessionFor(spaceId, path) ?: return storage.refusal()
+        val response = client.upload(session.serverUrl, wirePath(spaceId, path), session.token, body, extraHeaders)
+        if (response is ApiResponse.Failure) spaces.refreshAfter(response.status, spaceId)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success && announces(HttpMethod.Post, path)) changes.announce()
         return response
@@ -199,8 +256,15 @@ class AuthenticatedApi(
 
     /** Reads the bytes at [path]; [maxBytes] and [requestTimeoutMillis] bound the read ([ApiClient.download]). */
     suspend fun download(path: String, maxBytes: Long? = null, requestTimeoutMillis: Long? = null): ApiBytesResponse {
-        val session = storage.load() ?: return ApiBytesResponse.Failure(FailureKind.UNAUTHORIZED, null)
-        val response = client.download(session.serverUrl, path, session.token, maxBytes, requestTimeoutMillis)
+        val session = storage.sessionFor(spaceId, path)
+        if (session == null) {
+            val refused = storage.refusal()
+            return ApiBytesResponse.Failure(refused.kind, refused.status)
+        }
+        val response = client.download(
+            session.serverUrl, wirePath(spaceId, path), session.token, maxBytes, requestTimeoutMillis,
+        )
+        if (response is ApiBytesResponse.Failure) spaces.refreshAfter(response.status, spaceId)
         if (response is ApiBytesResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         return response
     }
@@ -239,6 +303,7 @@ class AuthenticatedApi(
 
     internal companion object {
         const val UNAUTHORIZED_STATUS = 401
+        const val NOT_FOUND_STATUS = 404
 
         /** Answers `401` for a session the server no longer knows. */
         const val SESSION_PATH = "/api/auth/session"
@@ -270,4 +335,22 @@ class AuthenticatedApi(
                 )
         }
     }
+}
+
+/** The session, unless a request of [path] of the tenant of [spaceId] is not served there: not sent at all. */
+private fun SessionStorage.sessionFor(spaceId: String?, path: String): StoredSession? =
+    load()?.takeIf { spaceId == null || SpaceRoutes.serves(path) }
+
+/** What a request answers that is not sent: unauthorized without a session, else not found, as the server would. */
+private fun SessionStorage.refusal(): ApiResponse.Failure = if (load() == null) {
+    ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
+} else {
+    ApiResponse.Failure(FailureKind.NOT_FOUND, AuthenticatedApi.NOT_FOUND_STATUS)
+}
+
+private fun wirePath(spaceId: String?, path: String): String = spaceId?.let { "/api/spaces/$it$path" } ?: path
+
+/** A `404` of a request of [space] may mean the person is no member of it any more: the list is read again. */
+private suspend fun SpaceMembership.refreshAfter(status: Int?, space: String?) {
+    if (space != null && status == AuthenticatedApi.NOT_FOUND_STATUS) refresh(unlisted = space)
 }

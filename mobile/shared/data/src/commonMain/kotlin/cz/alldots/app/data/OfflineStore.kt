@@ -29,6 +29,7 @@ private const val ROOT = "offline"
 private const val ANSWERS = "answers"
 private const val INDEX = "index.json"
 private const val PERSON = "session.json"
+private const val SPACES = "spaces.json"
 private const val UTF8_MAX_BYTES_PER_CHAR = 4
 private const val FNV_OFFSET = -0x340d631b7bdddcdbL
 private const val FNV_PRIME = 0x100000001b3L
@@ -102,6 +103,7 @@ internal class OfflineStore(
     val queue = KeptQueue(this)
     val pages = KeptPages(this)
     val appModules = KeptAppModules(this)
+    val spaces = KeptSpaces(this)
 
     /**
      * Runs [block] for [account] with the lock held, on [dispatcher]; `null` without running it when the account's
@@ -115,6 +117,7 @@ internal class OfflineStore(
                 othersRemoved = false
                 answers.reset()
                 queue.reset()
+                spaces.reset()
             }
             if (keeping && !othersRemoved) {
                 listCacheDirectory(root).filter { it != account }.forEach { deleteCachePath("$root/$it") }
@@ -154,6 +157,7 @@ internal class OfflineStore(
             othersRemoved = false
             answers.reset()
             queue.reset()
+            spaces.reset()
             deleteCachePath(root)
         }
     }
@@ -165,6 +169,7 @@ internal class OfflineStore(
  * reads as nothing and is deleted. An index lists the files most recently kept first: at most [maxAnswers] are kept
  * and the files that fall off its end are deleted. The last [MEMORY_ANSWERS] answers used stay decoded in memory.
  */
+@Suppress("TooManyFunctions") // The one owner of the kept answer files: each way it changes them is a function.
 internal class KeptAnswers(private val store: OfflineStore, private val maxAnswers: Int) {
     /** Decoded answers by request key, least recently used first. */
     private val memory = LinkedHashMap<String, KeptAnswer>()
@@ -200,6 +205,7 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
         return store.using(account, keeping = true) {
             if (isCatalogKey(key)) store.appModules.learnOwned(account, answer.body)
             if (clears != null && clears != store.answersCleared) return@using false
+            requestSpaceOf(key)?.let { store.spaces.note(account, it) }
             // Read before the file is written: reading the index deletes the files it does not name.
             val names = indexOf(account)
             val name = keptAnswerFileName(key)
@@ -242,21 +248,42 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
 
     /**
      * The newest kept JSON object with the id [id] that has `properties` (an item as the answers carry it), with
-     * [whole] one that also names its `databaseId` ([itemWithId]): from the answers held in memory, the most recently
-     * used first, then from the files of the index, the most recently kept first; `null` when no kept answer holds one.
+     * [whole] one that also names its `databaseId` ([itemWithId]), among the answers of the tenant [space] names (the
+     * personal tenant for `null`): from the answers held in memory, the most recently used first, then from the files
+     * of the index, the most recently kept first; `null` when no kept answer holds one.
      */
-    suspend fun newestObject(account: String, id: String, whole: Boolean = false): JsonObject? =
-        store.using(account, keeping = false) {
-            memory.values.reversed().firstNotNullOfOrNull { parsed(it.body)?.itemWithId(id, whole) }
-                ?: indexOf(account).firstNotNullOfOrNull { name ->
-                    readCacheFile(path(account, name))
-                        ?.let { text ->
-                            decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) }
-                        }
-                        ?.takeIf { it.account == account }
-                        ?.let { parsed(it.body)?.itemWithId(id, whole) }
-                }
+    suspend fun newestObject(
+        account: String,
+        id: String,
+        space: String? = null,
+        whole: Boolean = false,
+    ): JsonObject? = store.using(account, keeping = false) {
+        val prefix = spaceFilePrefix(space)
+        memory.entries.reversed().firstNotNullOfOrNull { (key, answer) ->
+            answer.takeIf { requestSpaceOf(key) == space }?.let { parsed(it.body)?.itemWithId(id, whole) }
+        } ?: indexOf(account).filter { name -> ofTenant(name, prefix) }.firstNotNullOfOrNull { name ->
+            readCacheFile(path(account, name))
+                ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
+                ?.takeIf { it.account == account }
+                ?.let { parsed(it.body)?.itemWithId(id, whole) }
         }
+    }
+
+    /** Removes every answer kept for the space [space], from memory and from disk. */
+    suspend fun forgetSpace(account: String, space: String) {
+        store.using(account, keeping = false) {
+            memory.keys.removeAll { requestSpaceOf(it) == space }
+            val prefix = spaceFilePrefix(space)
+            val names = indexOf(account)
+            val doomed = names.filter { it.startsWith(prefix) }
+            doomed.forEach { deleteCachePath(path(account, it)) }
+            if (names.removeAll(doomed.toSet())) writeIndex(account, names)
+        }
+    }
+
+    /** Whether the answer file [name] is one of the tenant whose files start with [prefix] (none for the personal). */
+    private fun ofTenant(name: String, prefix: String): Boolean =
+        if (prefix.isEmpty()) !name.startsWith(SPACE_FILE_MARK) else name.startsWith(prefix)
 
     /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */
     fun reset() {
@@ -337,11 +364,24 @@ private fun KeptAnswer.isTooLong(): Boolean =
     body.length > MAX_KEPT_ANSWER_BYTES / UTF8_MAX_BYTES_PER_CHAR &&
         body.encodeToByteArray().size > MAX_KEPT_ANSWER_BYTES
 
-/** A 64-bit FNV-1a hash of [key]; the file holds the key, so two keys never share a file's content. */
-internal fun keptAnswerFileName(key: String): String {
+/**
+ * A 64-bit FNV-1a hash of [key]; the file holds the key, so two keys never share a file's content. The name of a space's
+ * file starts with [spaceFilePrefix], so a space's files are found without reading them.
+ */
+internal fun keptAnswerFileName(key: String): String = keptFileName(requestSpaceOf(key), key)
+
+/** The file name of what is kept under [name] for the tenant [space]: [spaceFilePrefix] and a hash of [name]. */
+internal fun keptFileName(space: String?, name: String): String = "${spaceFilePrefix(space)}${fnv(name)}.json"
+
+private const val SPACE_FILE_MARK = "s"
+
+/** What the names of a space's files start with: a mark and a hash of its id; none for the personal tenant. */
+internal fun spaceFilePrefix(space: String?): String = space?.let { "$SPACE_FILE_MARK${fnv(it)}-" }.orEmpty()
+
+private fun fnv(text: String): String {
     var hash = FNV_OFFSET
-    key.encodeToByteArray().forEach { byte -> hash = (hash xor (byte.toLong() and BYTE_MASK)) * FNV_PRIME }
-    return "${hash.toULong().toString(HEX_RADIX)}.json"
+    text.encodeToByteArray().forEach { byte -> hash = (hash xor (byte.toLong() and BYTE_MASK)) * FNV_PRIME }
+    return hash.toULong().toString(HEX_RADIX)
 }
 
 private inline fun <T> decodeOrNull(decode: () -> T): T? = try {
@@ -369,12 +409,66 @@ private data class KeptAnswerFile(
         version == OFFLINE_FILE_VERSION && this.account == account && this.key == key
 }
 
-/** Whether [key], a request key ([ApiRequest.key]), is the one of a `GET /api/databases`, whatever its query. */
+/** Whether [key], a request key ([ApiRequest.key]), is the one of a personal `GET /api/databases`, whatever its query. */
 private fun isCatalogKey(key: String): Boolean {
     val request = parsed(key) as? JsonArray ?: return false
     fun part(index: Int) = (request.getOrNull(index) as? JsonPrimitive)?.contentOrNull
-    return part(0) == "GET" && part(1) == "/api/databases"
+    return part(0) == "GET" && part(1) == "/api/databases" && requestSpaceOf(key) == null
 }
+
+/**
+ * The ids of the shared spaces the device keeps something of for an account, in `<account>/spaces.json`, so what a
+ * space the person lost left on the device is found without reading every kept file. A file that does not match the
+ * account or version, or cannot be decoded, reads as none.
+ */
+internal class KeptSpaces(private val store: OfflineStore) {
+    private var held: MutableSet<String>? = null
+
+    /** The spaces [account] keeps something of. */
+    suspend fun of(account: String): Set<String> =
+        store.using(account, keeping = false) { load(account).toSet() }.orEmpty()
+
+    /** Records that something is kept for [space]; called with the store's lock held. */
+    fun note(account: String, space: String) {
+        val ids = load(account)
+        if (ids.add(space)) write(account, ids)
+    }
+
+    /** Records that nothing is kept for [space] any more. */
+    suspend fun forget(account: String, space: String) {
+        store.using(account, keeping = false) {
+            val ids = load(account)
+            if (ids.remove(space)) write(account, ids)
+        }
+    }
+
+    /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */
+    fun reset() {
+        held = null
+    }
+
+    private fun load(account: String): MutableSet<String> {
+        held?.let { return it }
+        val file = readCacheFile("${store.root}/$account/$SPACES")?.let { text ->
+            decodeOrNull { store.json.decodeFromString(KeptSpacesFile.serializer(), text) }
+        }
+        val ids = if (file != null && file.version == OFFLINE_FILE_VERSION && file.account == account) {
+            file.ids.toMutableSet()
+        } else {
+            mutableSetOf()
+        }
+        held = ids
+        return ids
+    }
+
+    private fun write(account: String, ids: Set<String>) {
+        val file = KeptSpacesFile(OFFLINE_FILE_VERSION, account, ids.toList().sorted())
+        writeCacheFile("${store.root}/$account/$SPACES", store.json.encodeToString(KeptSpacesFile.serializer(), file))
+    }
+}
+
+@Serializable
+private data class KeptSpacesFile(val version: Int, val account: String, val ids: List<String> = emptyList())
 
 @Serializable
 private data class KeptPersonFile(

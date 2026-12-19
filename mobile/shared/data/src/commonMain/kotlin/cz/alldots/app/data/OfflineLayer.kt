@@ -25,9 +25,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
@@ -51,7 +53,11 @@ internal val OFFLINE_PROBE_EVERY: Duration = 15.seconds
 private const val OK_STATUS = 200
 private const val NOT_FOUND_STATUS = 404
 
-/** One request as [AuthenticatedApi.send] got it, without the session it goes out with. */
+/**
+ * One request as [AuthenticatedApi.send] got it, without the session it goes out with. [path] is always the personal
+ * `/api/...` form, which every routing decision is made on; with a [space] the request goes to that space's form of it
+ * ([wirePath]).
+ */
 internal data class ApiRequest(
     val method: HttpMethod,
     val path: String,
@@ -60,16 +66,34 @@ internal data class ApiRequest(
     val extraHeaders: List<Pair<String, String>> = emptyList(),
     val bodyContentType: ContentType = ContentType.Application.Json,
     val requestTimeoutMillis: Long? = null,
+    val space: String? = null,
 ) {
-    /** The key a kept answer is found by: the method, the path, the query in the order sent and the body. */
+    /** The path the request goes out with: [path] for the personal tenant, else the form `/api/spaces/<id>` + [path]. */
+    val wirePath: String get() = space?.let { "$SPACES_PATH/$it$path" } ?: path
+
+    /**
+     * The key a kept answer is found by: the method, the path, the query in the order sent and the body, and for a
+     * request of a space the space as a fifth element, so the key of a personal request is the one it always had.
+     */
     fun key(): String = JsonArray(
-        listOf(
+        listOfNotNull(
             JsonPrimitive(method.value),
             JsonPrimitive(path),
             JsonArray(query.map { (name, value) -> JsonArray(listOf(JsonPrimitive(name), JsonPrimitive(value))) }),
             body?.let(::JsonPrimitive) ?: JsonNull,
+            space?.let(::JsonPrimitive),
         ),
     ).toString()
+}
+
+private const val SPACES_PATH = "/api/spaces"
+private const val SPACE_KEY_ELEMENT = 4
+
+/** The space a request key ([ApiRequest.key]) is of, or `null` for a key of the personal tenant. */
+internal fun requestSpaceOf(key: String): String? = try {
+    ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(SPACE_KEY_ELEMENT) as? JsonPrimitive)?.contentOrNull
+} catch (_: SerializationException) {
+    null
 }
 
 /**
@@ -103,6 +127,7 @@ internal data class ApiRequest(
  * connects, and when a window starts. [status] tells whether the process is offline and how many changes of the
  * account signed in wait, the captures of its person included, or were refused.
  */
+@Suppress("TooManyFunctions") // The one entry of the offline layer for every read, write and change.
 class OfflineLayer internal constructor(
     internal val store: OfflineStore,
     private val scope: CoroutineScope,
@@ -199,10 +224,14 @@ class OfflineLayer internal constructor(
 
     /**
      * The sync socket of a window connected: the server is reached, and [change] is what the server changed meanwhile,
-     * [KeptChange.Everything] when that is unknown.
+     * [KeptChange.Everything] when that is unknown, and [inSpaces] what it changed in each space ([KeptChange.InSpace]).
      */
-    internal suspend fun connected(change: KeptChange = KeptChange.Everything) {
+    internal suspend fun connected(
+        change: KeptChange = KeptChange.Everything,
+        inSpaces: List<KeptChange> = emptyList(),
+    ) {
         state.stale(change, store.answers)
+        inSpaces.forEach { state.stale(it, store.answers) }
         state.connected()
         state.signal()
         warmups.due()
@@ -234,6 +263,23 @@ class OfflineLayer internal constructor(
      * app's background tasks.
      */
     suspend fun capturesWait(): Boolean = captures.waits()
+
+    /** The shared spaces the device keeps something of for [account]. */
+    internal suspend fun keptSpaces(account: String): Set<String> = store.spaces.of(account)
+
+    /**
+     * Deletes what the device kept of each space of [spaces], which the person is not a member of any more: its kept
+     * answers and pages, and its place in the list of spaces kept; its queued writes are dropped, each counted as
+     * refused ([OfflineWrites.dropSpace]).
+     */
+    internal suspend fun forgetSpaces(account: String, spaces: Set<String>) {
+        spaces.forEach { space ->
+            store.answers.forgetSpace(account, space)
+            store.pages.forgetSpace(account, space)
+            writes.dropSpace(account, space)
+            store.spaces.forget(account, space)
+        }
+    }
 
     /**
      * The sync socket of a window received a frame: [change] is what the server changed, and the server is reached, so
@@ -316,7 +362,7 @@ private class KeptReads(
         val key = request.key()
         // Taken before the kept answer is read: the loaded list is stored after the answers of a switch it applies are
         // removed, so a read that finds the list loaded cannot be given an answer that the switch removed.
-        val gate = unloaded.gate(account)
+        val gate = gateOf(account, request)
         val kept = store.answers.answer(account, key)
             ?.let { answer -> if (gate == null) answer else gate.filter(request, answer) }
         val served = kept?.let {
@@ -338,6 +384,10 @@ private class KeptReads(
         val sent = sending(account)
         return settle(account, key, transmit(request), kept, sent) { itemCopy(account, request) }
     }
+
+    /** The app modules are the personal tenant's: what a space keeps is never held back for them. */
+    private suspend fun gateOf(account: String, request: ApiRequest): ClosedDatabases? =
+        if (request.space == null) unloaded.gate(account) else null
 
     /** What is known now, to be stored with a request that goes out. */
     private suspend fun sending(account: String) = Sent(
@@ -469,8 +519,8 @@ private class KeptReads(
      * What names a database that is held back is left out of the copy.
      */
     private suspend fun itemCopy(account: String, request: ApiRequest): ApiResponse? = itemIdOf(request)?.let { id ->
-        val gate = unloaded.gate(account)
-        store.answers.newestObject(account, id, whole = true)
+        val gate = gateOf(account, request)
+        store.answers.newestObject(account, id, request.space, whole = true)
             ?.let { copy -> if (gate == null) copy else gate.filter(copy) }
             ?.let { copy -> ApiResponse.Success(OK_STATUS, copy.toString()) }
     }
@@ -594,7 +644,7 @@ internal class LayerState(timeSource: TimeSource) {
 private suspend fun LayerState.stale(change: KeptChange, answers: KeptAnswers) {
     when (change) {
         KeptChange.Everything -> locked { freshness.changed() }
-        is KeptChange.Naming -> {
+        is KeptChange.Naming, is KeptChange.InSpace -> {
             val fresh = locked { freshness.namedChange() }
             val affected = fresh.filter { (account, key) -> change.affects(key) { answers.answer(account, key)?.body } }
             locked { affected.forEach { (account, key) -> freshness.staled(account, key) } }

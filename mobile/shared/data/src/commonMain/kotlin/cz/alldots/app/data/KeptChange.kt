@@ -18,6 +18,12 @@ internal sealed interface KeptChange {
      * ids only those others turn stale.
      */
     data class Naming(val ids: Set<String>) : KeptChange
+
+    /**
+     * [change] as it concerns the shared space [spaceId]: it affects the answers kept for that space only, and
+     * [Everything] in it every one of them. A [Naming] without it concerns the answers of the personal tenant only.
+     */
+    data class InSpace(val spaceId: String, val change: KeptChange) : KeptChange
 }
 
 /** The reads that show one item or one database, which a change makes stale only when it names what they show. */
@@ -33,8 +39,18 @@ private val NAMED_READS = listOf(
  * Whether [change] may have made stale the answer kept for [key] ([ApiRequest.key]); [body] reads that answer's body,
  * `null` when nothing is kept. A key that cannot be read is taken as affected.
  */
-internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?): Boolean = when {
-    this !is KeptChange.Naming -> true
+internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?): Boolean = when (this) {
+    KeptChange.Everything -> true
+    is KeptChange.InSpace -> requestSpaceOf(key) == spaceId && change.affectsInTenant(key, body)
+    is KeptChange.Naming -> requestSpaceOf(key) == null && namedAffects(key, body)
+}
+
+private suspend fun KeptChange.affectsInTenant(key: String, body: suspend () -> String?): Boolean = when (this) {
+    is KeptChange.Naming -> namedAffects(key, body)
+    KeptChange.Everything, is KeptChange.InSpace -> true
+}
+
+private suspend fun KeptChange.Naming.namedAffects(key: String, body: suspend () -> String?): Boolean = when {
     !namesWhatItShows(key) || ids.any(key::contains) -> true
     else -> body()?.let { kept -> ids.any(kept::contains) } ?: false
 }
@@ -45,14 +61,21 @@ private fun namesWhatItShows(key: String): Boolean {
     return path != null && NAMED_READS.any { it.matches(path) }
 }
 
-/** The change a frame announces; a frame this client does not read may have changed anything. */
-internal fun SyncFrame?.keptChange(): KeptChange = when (this) {
+/**
+ * The change a frame announces; a frame this client does not read may have changed anything. A frame of the space
+ * [spaceId] changes that space's answers only.
+ */
+internal fun SyncFrame?.keptChange(spaceId: String? = null): KeptChange = when (this) {
     null, SyncFrame.AppModulesChanged -> KeptChange.Everything
     is SyncFrame.DatabaseChanged -> itemId?.let { KeptChange.Naming(setOf(databaseId, it)) } ?: KeptChange.Everything
     is SyncFrame.PageChanged -> KeptChange.Naming(setOf(itemId))
     is SyncFrame.MailThreadChanged -> KeptChange.Naming(setOf(threadId))
     is SyncFrame.Notified, SyncFrame.SummaryChanged -> KeptChange.Naming(emptySet())
-}
+}.inSpace(spaceId)
+
+/** [this] as a change of the space [spaceId], or as it is for the personal tenant without one. */
+internal fun KeptChange.inSpace(spaceId: String?): KeptChange =
+    if (spaceId == null) this else KeptChange.InSpace(spaceId, this)
 
 /** The answer of `GET /api/sync/changes`. */
 @Serializable
@@ -94,12 +117,12 @@ private val NAMED_SCOPES = setOf(
     "mcpServers",
 )
 
-/** What the changes a catch-up answered may have made stale, together. */
-internal fun keptChangeOf(changes: List<SyncChangeDto>): KeptChange {
+/** What the changes a catch-up answered for [spaceId] (the personal tenant without one) may have made stale. */
+internal fun keptChangeOf(changes: List<SyncChangeDto>, spaceId: String? = null): KeptChange {
     val ids = HashSet<String>()
     for (change in changes) {
         if (change.scope !in NAMED_SCOPES || (change.scope == "item" && change.itemId == null)) {
-            return KeptChange.Everything
+            return KeptChange.Everything.inSpace(spaceId)
         }
         ids += listOfNotNull(
             change.databaseId,
@@ -111,5 +134,5 @@ internal fun keptChangeOf(changes: List<SyncChangeDto>): KeptChange {
             change.agentRunId,
         )
     }
-    return KeptChange.Naming(ids)
+    return KeptChange.Naming(ids).inSpace(spaceId)
 }

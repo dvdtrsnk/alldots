@@ -1,0 +1,59 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+private const val SPACES_PATH = "/api/spaces"
+private const val LOST_BUFFER = 16
+
+/**
+ * Which spaces the signed-in person is an active member of, as the device last read `GET /api/spaces` from the server.
+ * [refresh] reads it again; every space that is no longer listed and that the device knows of, from the earlier list,
+ * from what it kept, or because a request of it answered the unknown-space `404`, loses what the device kept of it
+ * ([OfflineLayer.forgetSpaces]) and is emitted on [lost], once, for the screens of that space to end on. A list that
+ * cannot be read changes nothing.
+ */
+internal class SpaceMembership(private val api: AuthenticatedApi) {
+    private val mutableLost = MutableSharedFlow<String>(extraBufferCapacity = LOST_BUFFER)
+
+    /** The id of each space the device lost. */
+    val lost: Flow<String> = mutableLost.asSharedFlow()
+
+    private val lock = Mutex()
+    private var known: Set<String> = emptySet()
+    private var readsStarted = 0
+
+    /** The ids of the active spaces by the list read last, or `null` before one was read. */
+    var active: Set<String>? = null
+        private set
+
+    /**
+     * Reads the list and forgets what it no longer names. [unlisted] is a space a request of which answered `404`,
+     * which is lost when the list does not hold it. A read that started after this call was made and finished while it
+     * waited is used instead of another one, unless it does not list [unlisted]. Returns the ids of the active spaces,
+     * or `null` when the list could not be read.
+     */
+    suspend fun refresh(unlisted: String? = null, requestTimeoutMillis: Long? = null): Set<String>? {
+        val seen = readsStarted
+        return lock.withLock {
+            if (readsStarted > seen && (unlisted == null || active?.contains(unlisted) == true)) return@withLock active
+            readsStarted += 1
+            val session = api.session() ?: return@withLock null
+            val read = api.readFromServer(SPACES_PATH, requestTimeoutMillis).decode<SpacesDto>()
+            val listed = (read as? RepositoryResult.Content)?.value?.spaces?.map { it.id }?.toSet()
+                ?: return@withLock null
+            val account = accountKey(session)
+            val kept = api.offline?.keptSpaces(account).orEmpty()
+            val gone = (known + kept + listOfNotNull(unlisted)) - listed
+            api.offline?.forgetSpaces(account, gone)
+            known = listed
+            active = listed
+            gone.forEach { mutableLost.emit(it) }
+            listed
+        }
+    }
+}

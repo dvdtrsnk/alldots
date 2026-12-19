@@ -71,6 +71,53 @@ class KeptChangeTest {
     }
 }
 
+class SpaceKeptChangeTest {
+    private val noBody: suspend () -> String? = { null }
+    private val personal = ApiRequest(HttpMethod.Get, "/api/items/t1")
+    private val inA = personal.copy(space = SPACE_A)
+    private val inB = personal.copy(space = SPACE_B)
+    private val query = ApiRequest(HttpMethod.Post, "/api/databases/db/query", body = "{}")
+
+    @Test fun `a frame of a space changes that space only and a frame without one is unchanged`() {
+        val named = KeptChange.Naming(setOf("db", "i"))
+        assertEquals(named, SyncFrame.DatabaseChanged("db", "i").keptChange())
+        assertEquals(named, SyncFrame.DatabaseChanged("db", "i").keptChange(null))
+        assertEquals(KeptChange.InSpace(SPACE_A, named), SyncFrame.DatabaseChanged("db", "i").keptChange(SPACE_A))
+        val unread: SyncFrame? = null
+        assertEquals(KeptChange.InSpace(SPACE_A, KeptChange.Everything), unread.keptChange(SPACE_A))
+        assertEquals(
+            KeptChange.InSpace(SPACE_B, KeptChange.Naming(setOf("db", "i"))),
+            keptChangeOf(listOf(SyncChangeDto("item", databaseId = "db", itemId = "i")), SPACE_B),
+        )
+        assertEquals(
+            KeptChange.InSpace(SPACE_B, KeptChange.Everything),
+            keptChangeOf(listOf(SyncChangeDto("schema", databaseId = "db")), SPACE_B),
+        )
+    }
+
+    @Test fun `a change of a space affects the answers of that space and no other tenant`() = runTest {
+        val cases = listOf(
+            KeptChange.InSpace(SPACE_A, KeptChange.Naming(setOf("t1"))) to Triple(false, true, false),
+            KeptChange.InSpace(SPACE_A, KeptChange.Everything) to Triple(false, true, false),
+            KeptChange.InSpace(SPACE_A, KeptChange.Naming(setOf("other"))) to Triple(false, false, false),
+            KeptChange.Naming(setOf("t1")) to Triple(true, false, false),
+            KeptChange.Everything to Triple(true, true, true),
+        )
+        cases.forEach { (change, affected) ->
+            val reads = listOf(personal, inA, inB)
+            val affects = reads.map { change.affects(it.key(), noBody) }
+            assertEquals(listOf(affected.first, affected.second, affected.third), affects, "$change")
+        }
+    }
+
+    @Test fun `a change of a space that names a database reaches its queries of that space`() = runTest {
+        val change = KeptChange.InSpace(SPACE_A, KeptChange.Naming(setOf("db")))
+        assertTrue(change.affects(query.copy(space = SPACE_A).key(), noBody))
+        assertFalse(change.affects(query.key(), noBody))
+        assertFalse(change.affects(query.copy(space = SPACE_B).key(), noBody))
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class TargetedStalenessTest {
     private val directory = newTestDirectory()

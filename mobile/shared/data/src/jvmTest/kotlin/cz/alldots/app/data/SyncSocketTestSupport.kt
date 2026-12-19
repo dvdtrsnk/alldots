@@ -17,6 +17,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.path
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.Routing
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
@@ -35,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ServerSocket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.assertNull
@@ -87,6 +89,21 @@ internal class FakeSyncServer(val port: Int) {
     val booksRead = Channel<Unit>(Channel.UNLIMITED)
     @Volatile var syncChanges: ((since: String?) -> String)? = null
     val changesAsked = Channel<String>(Channel.UNLIMITED)
+
+    /** The ids `GET /api/spaces` lists; the space routes below answer for these and `404` for any other. */
+    @Volatile var spaces: List<String> = emptyList()
+
+    /** The schema of each space, [SYNC_SCHEMA] without one. */
+    val spaceSchemas = ConcurrentHashMap<String, String>()
+
+    /** What `GET /api/spaces/<id>/api/sync/changes` answers for the space, `404` without one. */
+    val spaceChanges = ConcurrentHashMap<String, (since: String?) -> String>()
+
+    /** Each catch-up of a space: its id and the `since` it was asked for, empty for none. */
+    val spaceChangesAsked = Channel<Pair<String, String>>(Channel.UNLIMITED)
+
+    /** The queries of the Books database of each space. */
+    val spaceBooksReads = ConcurrentHashMap<String, AtomicInteger>()
     private var server: EmbeddedServer<*, *>? = null
 
     fun start() {
@@ -126,6 +143,7 @@ internal class FakeSyncServer(val port: Int) {
                         call.respondText(answer(since), ContentType.Application.Json)
                     }
                 }
+                spaceRoutes()
                 post(BOOKS_QUERY) {
                     booksReads.incrementAndGet()
                     booksRead.send(Unit)
@@ -143,6 +161,37 @@ internal class FakeSyncServer(val port: Int) {
                 }
             }
         }.start(wait = false)
+    }
+
+    private fun Routing.spaceRoutes() {
+        get("/api/spaces") {
+            val listed = spaces.joinToString(",") {
+                """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""
+            }
+            call.respondText("""{"spaces":[$listed]}""", ContentType.Application.Json)
+        }
+        get("/api/spaces/{space}/api/schema") {
+            val space = call.parameters["space"].orEmpty()
+            if (space !in spaces) return@get call.respond(HttpStatusCode.NotFound)
+            call.respondText(spaceSchemas[space] ?: SYNC_SCHEMA, ContentType.Application.Json)
+        }
+        get("/api/spaces/{space}/api/sync/changes") {
+            val space = call.parameters["space"].orEmpty()
+            val since = call.request.queryParameters["since"]
+            spaceChangesAsked.send(space to since.orEmpty())
+            val answer = spaceChanges[space]
+            if (space !in spaces || answer == null) {
+                call.respond(HttpStatusCode.NotFound)
+            } else {
+                call.respondText(answer(since), ContentType.Application.Json)
+            }
+        }
+        post("/api/spaces/{space}$BOOKS_QUERY") {
+            val space = call.parameters["space"].orEmpty()
+            if (space !in spaces) return@post call.respond(HttpStatusCode.NotFound)
+            spaceBooksReads.getOrPut(space) { AtomicInteger() }.incrementAndGet()
+            call.respondText(BOOKS_PAGE, ContentType.Application.Json)
+        }
     }
 
     fun switchBooks(on: Boolean) {
