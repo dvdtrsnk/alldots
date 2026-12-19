@@ -28,7 +28,7 @@ data class OverviewCollectionItem(
  * pull to refresh reloads the content that is shown; a refresh that fails leaves that content as it was.
  * [transcriptsEnabled] is whether the Transcripts app module is switched on, which is what the Recordings row depends
  * on; [financeEnabled] is whether the Finance app module is switched on, which is what the Finance row depends on;
- * [habitsEnabled] is the same for Habits and its row. All are `false` until the window has learned the app modules.
+ * [habitsEnabled] and [appBlockingEnabled] are the same for Habits and App blocking and their rows. All are `false` until the window has learned the app modules.
  */
 data class OverviewState(
     val phase: OverviewPhase = OverviewPhase.LOADING,
@@ -47,4 +47,5 @@ data class OverviewState(
     val transcriptsEnabled: Boolean = false,
     val financeEnabled: Boolean = false,
     val habitsEnabled: Boolean = false,
+    val appBlockingEnabled: Boolean = false,
 )

@@ -53,6 +53,8 @@ enum AppDestination: Hashable {
     case sempProjectAgent(projectId: String)
     /// The health of Semp. The profile reaches it from its problems count.
     case sempStatus
+    /// The settings of App blocking. The Overview row and the module row of the app modules page reach it.
+    case appBlockingSettings
 
     /// The habits, on the stack of `tab`: the tracked task series with their streaks and days.
     case habits(tab: AppTab)
@@ -75,7 +77,7 @@ extension AppDestination {
              .mailCompose, .itemSheet: true
         case .pending, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
              .mailThread, .mailFolders, .projectMailSignals, .sempProjectAgent, .sempStatus,
-             .habits, .recordings, .transcript, .calendarAgenda: false
+             .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda: false
         }
     }
 }

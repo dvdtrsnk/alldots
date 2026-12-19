@@ -25,6 +25,7 @@ extension AppOverviewRouter: OverviewRouting {
         case .inbox: context.showInbox(in: .overview)
         case .mail: context.showMail(MailListStart(), in: .overview)
         case .recordings: context.push(.recordings(tab: .overview), in: .overview)
+        case .appBlocking: context.push(.appBlockingSettings, in: .overview)
         case .habits: context.push(.habits(tab: .overview), in: .overview)
         case .tasks: context.showTasks(TasksStart(), in: .overview)
         case .finance: pending(String(localized: "pending.finance"))

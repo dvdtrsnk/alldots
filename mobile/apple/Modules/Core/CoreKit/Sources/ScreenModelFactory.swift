@@ -104,6 +104,10 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     // MARK: - Habits
     func makeHabits() -> any HabitsScreenModel
 
+    // MARK: - App blocking
+    /// The settings of App blocking: the landing page and the wait of a pause, and what the pauses add up to.
+    func makeAppBlockingSettings() -> any AppBlockingSettingsScreenModel
+
     // MARK: - Recordings
     func makeRecordings() -> any RecordingsScreenModel
     /// The recorder of a recording that belongs to the event `eventId`, or to none.

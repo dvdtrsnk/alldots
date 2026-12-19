@@ -25,7 +25,8 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                     SharedSDK.AppModuleSwitch(key: .recipes, enabled: true),
                     SharedSDK.AppModuleSwitch(key: .transcripts, enabled: false),
                     SharedSDK.AppModuleSwitch(key: .finance, enabled: true),
-                    SharedSDK.AppModuleSwitch(key: .habits, enabled: false)
+                    SharedSDK.AppModuleSwitch(key: .habits, enabled: false),
+                    SharedSDK.AppModuleSwitch(key: .appBlocking, enabled: true)
                 ]
             )
         )
@@ -40,7 +41,8 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                     AppModuleSwitch(key: .recipes, enabled: true),
                     AppModuleSwitch(key: .transcripts, enabled: false),
                     AppModuleSwitch(key: .finance, enabled: true),
-                    AppModuleSwitch(key: .habits, enabled: false)
+                    AppModuleSwitch(key: .habits, enabled: false),
+                    AppModuleSwitch(key: .appBlocking, enabled: true)
                 ]
             )
         )
@@ -92,7 +94,7 @@ final class AppModulesSettingsMappingTests: XCTestCase {
 private var keyPairs: [(CoreKit.AppModuleKey, SharedSDK.AppModuleKey)] {
     [
         (.books, .books), (.movies, .movies), (.recipes, .recipes), (.transcripts, .transcripts),
-        (.finance, .finance), (.habits, .habits)
+        (.finance, .finance), (.habits, .habits), (.appBlocking, .appBlocking)
     ]
 }
 

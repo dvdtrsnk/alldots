@@ -617,7 +617,7 @@ decision and its rejected alternatives are in
 
 ## App modules
 
-An app module is an optional part of Alldots (Books, Movies/TV, Recipes, Transcripts, Finance, Habits) that the signed-in person
+An app module is an optional part of Alldots (Books, Movies/TV, Recipes, Transcripts, Finance, Habits, App blocking) that the signed-in person
 switches on or off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies, and the
 `systemDatabases` manifest declares Transcripts next to the core databases. Finance owns no database, so its switch is
 stored, listed and announced like any other and decides only what a client offers: it closes no database, and no
@@ -625,12 +625,31 @@ stored, listed and announced like any other and decides only what a client offer
 (`PUT`/`DELETE /api/tasks/series/:seriesId/habit`, `GET /api/habits`, `GET /api/habits/:seriesId`) with 403
 `app_module_disabled` (`requireAppModuleOn`, which reads the switch row `FOR SHARE`) and empties the habit summary of
 the Overview; its `task_habits` rows are kept and come back when it is switched on. That gate is not covered by the ADR below.
+App blocking owns no database in the catalog either, yet it has data: the `appBlocking` module manifest declares the
+system databases `appBlockingSettings` (one seeded item: `landingPage` `overview|calendar|journal`, `waitSeconds`,
+`returnMinutes`, `allowSkip`) and `appBlockingPauses` (append-only: `appName`, `appKey`, `day`, `waitedSeconds`, `openedTarget`,
+`openedAt`), and their `owner_module_id` values
+are not in the catalog entry's `databaseModuleIds`. A switched-off App blocking therefore does not close them to readers;
+it refuses every write to them (create, patch, trash) with 403 `app_module_disabled` from choke-point hooks
+(`appBlocking/appBlockingWriteHooks.ts`: a pre-write transform that calls `requireAppModuleOn`, then checks the merged
+properties, and an item delete hook that calls it), and the rows are kept and writable again when it is switched on.
+The same transform rejects a `landingPage` outside the options, a `waitSeconds` that is not an integer from 5 to 300,
+a `returnMinutes` that is not an integer from 0 to 720 (0 switches the return window off), an `allowSkip` that is not a boolean (seeded true: the person may go on to the
+blocked app before the wait is over), and a pause without
+`appName` or a calendar `day`, with a present `appKey` that is blank or longer than 200 characters, `waitedSeconds` not
+an integer from 0 to 86400 or a non-boolean `openedTarget`.
+`openedAt` is a system property (`owner: 'system'`, owner process `appBlockingPauses`, date with time) that the same
+pre-write transform stores, like any derived system field, on the server's clock when a
+write leaves `openedTarget` true on a pause that did not have it true; a later write keeps the first stamp, and a client
+that writes `openedAt` itself is refused as for any system property. The server's own `updatedAt` is not used for the
+return window because every later patch of the pause would move it. A client asks whether an app was opened within its
+`returnMinutes` by querying the pauses with that `appKey`, `openedTarget` true and `openedAt` newer than the cutoff. A switch of it publishes `appModules` and `overview` only, as for Finance and Habits.
 How a switched-off module that owns databases closes them to every reader is decided in
 [a disabled app module closes its databases to every reader](../adr/2026-12-10-a-disabled-app-module-closes-its-databases-to-every-reader.md).
 
 - **Catalog** (`data/appModules/appModuleCatalog.ts`). `APP_MODULES` is a constant, ordered list of
   `{ key, databaseModuleIds }`: a canonical camelCase key and the `owner_module_id` values of the databases the app
-  module owns (none for Finance and Habits). `AppModuleKey` is the union of the keys. `APP_MODULES_WITH_DATABASES` is the entries
+  module owns (none for Finance, Habits and App blocking). `AppModuleKey` is the union of the keys. `APP_MODULES_WITH_DATABASES` is the entries
   that own at least one database, in catalog order; the closed-database expression (`appModuleClosedSql`) is built from
   it, so an app module without a database closes nothing. The catalog is code, so adding an app module is a code change.
 - **Table**. `tenant_app_modules (tenant_id, module_key, enabled, updated_at)` holds one row per catalog key per
@@ -844,7 +863,7 @@ How a switched-off module that owns databases closes them to every reader is dec
   app module that owns no database). When a changed app module owns a database, it also refreshes the badge of the
   tenant's person, because the pending approvals the badge counts leave out those of a disabled app module: after commit
   a `badgeCounts` invalidation scoped to that person, and, in the call's own transaction, the debounced device badge
-  refresh job (`badge-refresh:<userId>`). A tenant without a person gets neither, and a change of Finance or Habits alone
+  refresh job (`badge-refresh:<userId>`). A tenant without a person gets neither, and a change of Finance, Habits or App blocking alone
   publishes `appModules` and `overview` only. A changed `transcripts` value also queues, in that same transaction, the
   recompute of people's last contact (the *Last contact* bullet below). A call that changes nothing, or whose
   transaction rolls back, publishes and queues nothing. Those `schema` invalidations carry `appModuleSwitch`, which

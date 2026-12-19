@@ -91,6 +91,7 @@ class HttpAppModulesRepositoryTest {
             AppModuleKey.TRANSCRIPTS to "transcripts",
             AppModuleKey.FINANCE to "finance",
             AppModuleKey.HABITS to "habits",
+            AppModuleKey.APP_BLOCKING to "appBlocking",
         )) {
             val recorder = recorder()
 

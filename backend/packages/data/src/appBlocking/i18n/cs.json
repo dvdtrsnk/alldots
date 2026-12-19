@@ -1,0 +1,19 @@
+{
+  "database.appBlockingSettings.name": "Nastavení blokování aplikací",
+  "property.appBlockingSettings.landingPage.name": "Úvodní stránka",
+  "property.appBlockingSettings.landingPage.option.overview": "Přehled",
+  "property.appBlockingSettings.landingPage.option.calendar": "Kalendář",
+  "property.appBlockingSettings.landingPage.option.journal": "Deník",
+  "property.appBlockingSettings.systemActive.name": "Systémově aktivní",
+  "property.appBlockingSettings.waitSeconds.name": "Čekání (sekundy)",
+  "property.appBlockingSettings.returnMinutes.name": "Okno pro návrat (minuty)",
+  "property.appBlockingSettings.allowSkip.name": "Povolit přeskočení čekání",
+
+  "database.appBlockingPauses.name": "Pauzy blokování aplikací",
+  "property.appBlockingPauses.appName.name": "Aplikace",
+  "property.appBlockingPauses.day.name": "Den",
+  "property.appBlockingPauses.waitedSeconds.name": "Čekání (sekundy)",
+  "property.appBlockingPauses.appKey.name": "Klíč aplikace",
+  "property.appBlockingPauses.openedTarget.name": "Aplikace otevřena",
+  "property.appBlockingPauses.openedAt.name": "Otevřena v"
+}

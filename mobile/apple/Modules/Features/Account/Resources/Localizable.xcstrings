@@ -1,6 +1,294 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "appBlocking.choices.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots shows this page while you wait."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots ukáže tuto stránku, zatímco čekáš."
+          }
+        }
+      }
+    },
+    "appBlocking.landing.calendar" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendar"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kalendář"
+          }
+        }
+      }
+    },
+    "appBlocking.landing.journal" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Journal"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deník"
+          }
+        }
+      }
+    },
+    "appBlocking.landing.overview" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overview"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přehled"
+          }
+        }
+      }
+    },
+    "appBlocking.landing.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open on"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevřít na"
+          }
+        }
+      }
+    },
+    "appBlocking.saveFailed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The change was not saved. The settings show what is stored."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Změnu se nepodařilo uložit. Nastavení ukazují uloženou hodnotu."
+          }
+        }
+      }
+    },
+    "appBlocking.setup.header" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcut"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkratka"
+          }
+        }
+      }
+    },
+    "appBlocking.setup.step1" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap Add shortcut. Shortcuts asks you to add the automation."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ťukni na Přidat zkratku. Zkratky se zeptají, jestli automatizaci přidat."
+          }
+        }
+      }
+    },
+    "appBlocking.setup.step2" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the apps to pause and turn on Run Immediately."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vyber aplikace, před kterými chceš pauzu, a zapni Spustit okamžitě."
+          }
+        }
+      }
+    },
+    "appBlocking.setup.step3" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For an app Alldots does not recognise, add the manual shortcut and type the app's name and link into its action."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "U aplikace, kterou Alldots nezná, přidej ruční zkratku a do její akce napiš název a odkaz aplikace."
+          }
+        }
+      }
+    },
+    "appBlocking.stats.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pause is resisted when the app was not opened after it."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza je odolaná, když se po ní aplikace neotevřela."
+          }
+        }
+      }
+    },
+    "appBlocking.stats.header" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statistics"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statistiky"
+          }
+        }
+      }
+    },
+    "appBlocking.stats.pauses" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauses"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauzy"
+          }
+        }
+      }
+    },
+    "appBlocking.stats.resisted" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resisted"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odolané"
+          }
+        }
+      }
+    },
+    "appBlocking.stats.time" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time resisted"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čas odolávání"
+          }
+        }
+      }
+    },
+    "appBlocking.stats.unavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The statistics are not available now."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statistiky teď nejsou dostupné."
+          }
+        }
+      }
+    },
+    "appBlocking.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App blocking"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blokování aplikací"
+          }
+        }
+      }
+    },
+    "appBlocking.wait.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wait before opening"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čekání před otevřením"
+          }
+        }
+      }
+    },
     "appearance.scheme.dark" : {
       "localizations" : {
         "en" : {
@@ -2069,6 +2357,38 @@
         }
       }
     },
+    "modules.appBlocking.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause before opening a distracting app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před otevřením rozptylující aplikace"
+          }
+        }
+      }
+    },
+    "modules.appBlocking.name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App blocking"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blokování aplikací"
+          }
+        }
+      }
+    },
     "modules.books.description" : {
       "localizations" : {
         "en" : {
@@ -3773,6 +4093,150 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Last 7 days"
+          }
+        }
+      }
+    },
+    "appBlocking.shortcut.add" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add shortcut"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat zkratku"
+          }
+        }
+      }
+    },
+    "appBlocking.shortcut.addManual" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add manual shortcut"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat ruční zkratku"
+          }
+        }
+      }
+    },
+    "appBlocking.shortcut.recognised" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apps Alldots recognises"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplikace, které Alldots zná"
+          }
+        }
+      }
+    },
+    "appBlocking.shortcut.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcuts asks you to add the automation. It comes without apps and without Run Immediately, so both are yours to set. The manual shortcut is for an app that is not in the list."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkratky se zeptají, jestli automatizaci přidat. Přijde bez aplikací a bez Spustit okamžitě, obojí nastavíš ty. Ruční zkratka je pro aplikaci, která není v seznamu."
+          }
+        }
+      }
+    },
+    "appBlocking.return.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return to an app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Návrat do aplikace"
+          }
+        }
+      }
+    },
+    "appBlocking.return.off" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vypnuto"
+          }
+        }
+      }
+    },
+    "appBlocking.return.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After you go on to an app, opening it again within this time skips the pause."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Když přejdeš do aplikace, její další otevření v tomto čase pauzu přeskočí."
+          }
+        }
+      }
+    },
+    "appBlocking.allowSkip.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow skipping the wait"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povolit přeskočení čekání"
+          }
+        }
+      }
+    },
+    "appBlocking.allowSkip.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When this is off, the way on to the app stays disabled until the wait is over."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Když je to vypnuté, cesta do aplikace zůstane vypnutá, dokud čekání neskončí."
           }
         }
       }

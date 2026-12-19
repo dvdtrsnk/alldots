@@ -265,13 +265,40 @@ async function databaseExists(worktree, registry, database) {
   }
 }
 
-/** A digest of the baseline migrations: when it changes the schema is not the one the database was made from. */
+/** The files that decide what a database is made of: the baseline migrations, the seed and the module manifests. */
+function schemaSources(worktree) {
+  const src = path.join(worktree, "backend", "packages", "data", "src");
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "__tests__" && entry.name !== "node_modules") walk(file);
+      } else if (isSchemaSource(path.relative(src, file))) {
+        found.push(file);
+      }
+    }
+  };
+  walk(src);
+  return found;
+}
+
+function isSchemaSource(relative) {
+  if (relative.startsWith(`db${path.sep}migrations${path.sep}`)) return true;
+  if (relative.startsWith(`seed${path.sep}`)) return relative.endsWith(".ts") || relative.endsWith(".json");
+  return relative.endsWith("Manifest.ts") || (relative.includes(`${path.sep}i18n${path.sep}`) && relative.endsWith(".json"));
+}
+
+/**
+ * A digest of what a database is made from: when it changes the database was made from other migrations, another seed
+ * or other module manifests, and a seeded database is never brought up to date, so the preview makes it again.
+ */
 function baselineDigest(worktree) {
-  const dir = path.join(worktree, "backend", "packages", "data", "src", "db", "migrations");
+  const src = path.join(worktree, "backend", "packages", "data", "src");
   const hash = createHash("sha256");
-  for (const name of readdirSync(dir).sort()) {
-    hash.update(name);
-    hash.update(readFileSync(path.join(dir, name)));
+  for (const file of schemaSources(worktree)) {
+    hash.update(path.relative(src, file));
+    hash.update(readFileSync(file));
   }
   return hash.digest("hex");
 }

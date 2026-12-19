@@ -25,6 +25,17 @@ enum AccountIdentifiers {
     static let modulesSwitchPrefix = "modules.switch."
     static let modulesConfirmOff = "modules.confirmOff"
     static let modulesCancelOff = "modules.cancelOff"
+    static let modulesAppBlockingSettings = "modules.appBlockingSettings"
+
+    static let appBlockingScreen = "appBlocking.screen"
+    static let appBlockingLanding = "appBlocking.landing"
+    static let appBlockingWait = "appBlocking.wait"
+    static let appBlockingReturn = "appBlocking.return"
+    static let appBlockingAllowSkip = "appBlocking.allowSkip"
+    static let appBlockingStats = "appBlocking.stats"
+    static let appBlockingAddShortcut = "appBlocking.addShortcut"
+    static let appBlockingAddManualShortcut = "appBlocking.addManualShortcut"
+    static let appBlockingRecognisedApps = "appBlocking.recognisedApps"
 
     static let usageScreen = "usage.screen"
     static let usagePeriodPrefix = "usage.period."

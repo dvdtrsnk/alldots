@@ -149,4 +149,26 @@ private final class RouteStackSpy: StackNavigating {
     }
 
     func dismissPresented() {}
+
+    @MainActor
+    func testTheModuleRowClosesTheSheetAndOpensTheAppBlockingSettingsOnTheOverviewStack() {
+        let context = NavigationContext()
+        let overview = RouteStackSpy()
+        context.register(overview, for: .overview)
+        let path = AccountPath(pages: [.page(.modules)])
+        var dismissals = 0
+        let router = AppAccountRouter(
+            path: path,
+            context: context,
+            dismissSheet: { dismissals += 1 },
+            requestPermission: {}
+        )
+        var requested: [AppTab] = []
+        let subscription = context.tabRequests.sink { requested.append($0) }
+        router.showAppBlockingSettings()
+        XCTAssertEqual(dismissals, 1)
+        XCTAssertEqual(overview.pushed, [.appBlockingSettings])
+        XCTAssertEqual(requested, [.overview])
+        subscription.cancel()
+    }
 }

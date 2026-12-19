@@ -12,6 +12,7 @@ enum class AppModuleKey(val wireKey: String, val ownsDatabases: Boolean = true) 
     TRANSCRIPTS("transcripts"),
     FINANCE("finance", ownsDatabases = false),
     HABITS("habits", ownsDatabases = false),
+    APP_BLOCKING("appBlocking", ownsDatabases = false),
     ;
 
     companion object {

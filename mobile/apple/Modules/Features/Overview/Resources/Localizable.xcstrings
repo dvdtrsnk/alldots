@@ -257,6 +257,22 @@
         }
       }
     },
+    "overview.row.appBlocking" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blokování aplikací"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App blocking"
+          }
+        }
+      }
+    },
     "overview.row.finance" : {
       "localizations" : {
         "cs" : {

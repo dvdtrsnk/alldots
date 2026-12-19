@@ -29,8 +29,11 @@ final class AppComposition: ObservableObject {
     var currentTab = AppTab.overview
     /// The models of the tabs not opened yet, made ahead so that they open on their content.
     let preparedTabs: PreparedTabModels
+    /// The pause before opening another app, which the process shares: one scene shows its strip.
+    let pause: AppPausePresenter
     /// The preview backend of a preview build: its check, the fallback to production and the sign-in of its test user.
     let preview = PreviewSupport()
+    let bannerStyle = BannerStyle()
 
     // MARK: - Init
     /// A scene's composition over the device services of the process, which `notifications` owns and every scene is
@@ -40,9 +43,14 @@ final class AppComposition: ObservableObject {
     }
 
     /// A composition over the given screen models; tests pass a factory whose session is already signed in.
-    init(models: any ScreenModelFactory, notifications: AppNotifications? = nil) {
+    init(
+        models: any ScreenModelFactory,
+        notifications: AppNotifications? = nil,
+        pause: AppPausePresenter = .shared
+    ) {
         let navigation = NavigationContext()
         self.models = models
+        self.pause = pause
         self.notifications = notifications
         self.navigation = navigation
         preparedTabs = PreparedTabModels(models: models)

@@ -196,6 +196,8 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeHabits() -> any HabitsScreenModel { real.makeHabits() }
 
+    func makeAppBlockingSettings() -> any AppBlockingSettingsScreenModel { real.makeAppBlockingSettings() }
+
     func makeRecordings() -> any RecordingsScreenModel { scriptedRecordings ?? real.makeRecordings() }
     func makeRecorder(eventId: String?) -> any RecorderScreenModel {
         scriptedRecorder ?? real.makeRecorder(eventId: eventId)

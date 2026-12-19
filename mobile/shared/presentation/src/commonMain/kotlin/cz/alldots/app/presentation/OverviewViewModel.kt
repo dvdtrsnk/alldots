@@ -39,6 +39,9 @@ class OverviewViewModel internal constructor(
         followAppModule(enabledAppModules, AppModuleKey.HABITS) { enabled ->
             update { it.copy(habitsEnabled = enabled) }
         }
+        followAppModule(enabledAppModules, AppModuleKey.APP_BLOCKING) { enabled ->
+            update { it.copy(appBlockingEnabled = enabled) }
+        }
         load(showWait = true)
     }
 
@@ -63,6 +66,7 @@ class OverviewViewModel internal constructor(
                     transcriptsEnabled = it.transcriptsEnabled,
                     financeEnabled = it.financeEnabled,
                     habitsEnabled = it.habitsEnabled,
+                    appBlockingEnabled = it.appBlockingEnabled,
                 )
             } else {
                 it.copy(refreshing = true)
@@ -86,7 +90,7 @@ class OverviewViewModel internal constructor(
 
 private fun OverviewState.after(result: RepositoryResult<Overview>?, account: SessionUser?): OverviewState =
     when (result) {
-        is RepositoryResult.Content -> result.value.toState(account, transcriptsEnabled, financeEnabled, habitsEnabled)
+        is RepositoryResult.Content -> result.value.toState(account, transcriptsEnabled, financeEnabled, habitsEnabled, appBlockingEnabled)
         is RepositoryResult.Failure -> failed(result.kind)
         null -> failed(null)
     }
@@ -102,6 +106,7 @@ private fun OverviewState.failed(kind: FailureKind?): OverviewState =
             transcriptsEnabled = transcriptsEnabled,
             financeEnabled = financeEnabled,
             habitsEnabled = habitsEnabled,
+            appBlockingEnabled = appBlockingEnabled,
         )
     }
 
@@ -110,6 +115,7 @@ private fun Overview.toState(
     transcriptsEnabled: Boolean,
     financeEnabled: Boolean,
     habitsEnabled: Boolean,
+    appBlockingEnabled: Boolean,
 ) = OverviewState(
     phase = OverviewPhase.CONTENT,
     accountEmail = account?.email,
@@ -127,4 +133,5 @@ private fun Overview.toState(
     transcriptsEnabled = transcriptsEnabled,
     financeEnabled = financeEnabled,
     habitsEnabled = habitsEnabled,
+    appBlockingEnabled = appBlockingEnabled,
 )

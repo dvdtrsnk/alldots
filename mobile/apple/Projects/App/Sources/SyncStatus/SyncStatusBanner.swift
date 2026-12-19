@@ -4,17 +4,18 @@ import SwiftUI
 
 /// The banner above the tabs of a signed-in scene: that the scene is offline, with how many changes wait to be sent,
 /// and how many changes the server refused, until they are dismissed; the line of the refused changes opens them, each
-/// to send once more or to discard. It shows nothing while the scene is online and
-/// no change was refused. A line comes down from the top of the screen and pushes the screen below down with it, and
-/// goes back up the same way.
+/// to send once more or to discard. It shows nothing while the scene is online and no change was refused. It is a
+/// `TopBanner`: it comes down from the top of the screen and goes back up, and refused changes alone can be swiped
+/// away.
 struct SyncStatusBanner: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: SyncStatusViewModel
 
     // MARK: - State
-    /// The lines shown, which follow the state in an animation that moves the screen below too.
+    /// The lines shown, kept while the banner leaves so that what goes is what was there.
     @State private var lines: [SyncStatusLine] = []
+    @State private var isPresented = false
     /// Whether the refused changes are open.
     @State private var showsRefused = false
 
@@ -26,18 +27,28 @@ struct SyncStatusBanner: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(lines, id: \.slot) { line in
-                row(line).transition(.move(edge: .top))
+        TopBanner(
+            isPresented: isPresented,
+            // Offline goes by itself when the scene is back online; only refused changes can be sent away.
+            isSwipeable: isPresented && lines.allSatisfy { if case .failed = $0 { true } else { false } },
+            plain: AnyShapeStyle(.bar),
+            onDismiss: { viewModel.dismissFailures() },
+            onGone: { lines = [] },
+            content: { _ in
+                VStack(spacing: 0) {
+                    ForEach(lines, id: \.slot) { line in
+                        row(line).transition(.opacity)
+                    }
+                }
             }
-        }
-        .frame(maxWidth: .infinity)
-        // A line coming or going is drawn only inside the banner, never over the status bar.
-        .clipped()
-        // The background reaches under the status bar; with no line it is clear, so the screen below draws there.
-        .background(.bar.opacity(lines.isEmpty ? 0 : 1))
+        )
         .onChange(of: SyncStatusLine.lines(for: viewModel.state), initial: true) { _, new in
-            withAnimation(.snappy(duration: 0.35)) { lines = new }
+            if new.isEmpty {
+                isPresented = false
+            } else {
+                withAnimation(TopBanner<EmptyView>.slide) { lines = new }
+                isPresented = true
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AppIdentifiers.syncStatus)
