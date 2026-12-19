@@ -31,17 +31,17 @@ final class DebugTriggerViewModel: ObservableObject {
         let date: Date
     }
 
-    // MARK: - Published Properties
-    @Published private(set) var permission = Permission.undecided
-    @Published private(set) var waiting: [Waiting] = []
-    @Published private(set) var busy = false
-    @Published var failure: Failure?
-
     // MARK: - Dependencies
     private let center: any LocalNotificationCenter
     private let now: @MainActor () -> Date
     private let title: String
     private let line: String
+
+    // MARK: - Published Properties
+    @Published private(set) var permission = Permission.undecided
+    @Published private(set) var waiting: [Waiting] = []
+    @Published private(set) var busy = false
+    @Published var failure: Failure?
 
     // MARK: - Init
     init(

@@ -374,8 +374,8 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   a code in parentheses, as the sleep plan's shortcut triggers do, so a shortcut can be tried without moving a night.
   The codes (`D-1` to `D-6`, `DebugTriggerPlan` in CoreKit) and the identifier prefix `debugtrigger.` have a form no
   real trigger has, so no real shortcut reacts to them and a reconcile never removes them. The app bundles one signed
-  shortcut per code (`Projects/App/Resources/DebugShortcuts`), whose filter is the body text `(D-1)`, and hands it to
-  Shortcuts like the sleep plan's.
+  shortcut per code (`Projects/App/Resources/DebugShortcuts`), whose filter is the body text of its own code, such as
+  `(D-1)`, and hands it to Shortcuts like the sleep plan's.
 - Reminders: the device plans them itself. `PlanDeviceReminders` (`shared/domain`) plans
   the 60 soonest reminders of the next seven days from the calendar timeline, the
   calendars, the notification preferences and the sleep plan that `LoadDeviceReminders`

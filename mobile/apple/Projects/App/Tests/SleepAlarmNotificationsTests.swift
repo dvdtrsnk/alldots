@@ -91,6 +91,28 @@ final class SleepAlarmNotificationsTests: XCTestCase {
         XCTAssertEqual(service.reminderReads, 2)
         window.close()
     }
+
+    @MainActor
+    func testASceneThatMovesToAnotherPersonRemovesWhatTheFirstLeftAndReconcilesForTheNext() async throws {
+        let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
+        let phase = UpkeepPhase()
+        let person = UpkeepPerson("first")
+        let window = try SceneWindow()
+
+        try await window.show(UpkeepScene(phase: phase, person: person, notifications: notifications))
+        try await eventually { service.alarmRuns.last == .sync }
+        let before = service.alarmRuns.count
+
+        person.account = "second"
+        try await eventually { service.alarmRuns.count > before && service.alarmRuns.last == .sync }
+
+        XCTAssertEqual(
+            Array(service.alarmRuns.dropFirst(before)),
+            [.removal, .sync],
+            "the alarms of the first person go before the next person's are planned"
+        )
+        window.close()
+    }
 }
 
 // MARK: - Helpers
@@ -100,15 +122,32 @@ private final class UpkeepPhase: ObservableObject {
     @Published var value = ScenePhase.active
 }
 
+@MainActor
+private final class UpkeepPerson: ObservableObject {
+
+    @Published var account: String
+
+    init(_ account: String) {
+        self.account = account
+    }
+}
+
 /// A view under the scene phase the test sets; a window of the test host is no SwiftUI scene.
 private struct UpkeepScene: View {
 
     @ObservedObject var phase: UpkeepPhase
+    @ObservedObject var person: UpkeepPerson
     let notifications: AppNotifications
+
+    init(phase: UpkeepPhase, person: UpkeepPerson = UpkeepPerson("person"), notifications: AppNotifications) {
+        self.phase = phase
+        self.person = person
+        self.notifications = notifications
+    }
 
     var body: some View {
         Color.clear
-            .modifier(NotificationUpkeep(notifications: notifications, account: "person"))
+            .modifier(NotificationUpkeep(notifications: notifications, account: person.account))
             .environment(\.scenePhase, phase.value)
     }
 }
