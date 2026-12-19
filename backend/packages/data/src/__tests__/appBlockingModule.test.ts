@@ -6,7 +6,7 @@ import { createChokePoint } from "../chokePoint/chokePoint.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
-import { ForbiddenError, ValidationError } from "../errors.js";
+import { DuplicateItemError, ForbiddenError, ValidationError } from "../errors.js";
 import { APP_BLOCKING_PAUSES_MODULE_ID, APP_BLOCKING_SETTINGS_MODULE_ID } from "../seed/appBlockingModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
@@ -178,6 +178,31 @@ describe("app blocking seed", () => {
 
     expect(error).toBeInstanceOf(ForbiddenError);
     expect(error).toMatchObject({ status: 403, details: { field: "systemActive" } });
+  });
+});
+
+describe("the settings database holds exactly one item", () => {
+  it("refuses a second settings item, also while the module is on, and keeps the seeded one", async () => {
+    await setAppModulesForTest(dataPool, tenant.tenantId, { appBlocking: true });
+
+    const error = await refusal(writes(tenant).create(tenant.settingsDatabaseId, { waitSeconds: 20 }));
+
+    expect(error).toBeInstanceOf(DuplicateItemError);
+    expect((await liveItems(tenant.tenantId, tenant.settingsDatabaseId)).map((item) => item.id)).toEqual([
+      tenant.settingsItemId,
+    ]);
+  });
+
+  it("refuses two concurrent creators of a settings item", async () => {
+    await setAppModulesForTest(dataPool, tenant.tenantId, { appBlocking: true });
+
+    const results = await Promise.allSettled([
+      writes(tenant).create(tenant.settingsDatabaseId, { waitSeconds: 20 }),
+      writes(tenant).create(tenant.settingsDatabaseId, { waitSeconds: 25 }),
+    ]);
+
+    expect(results.every((result) => result.status === "rejected")).toBe(true);
+    expect(await liveItems(tenant.tenantId, tenant.settingsDatabaseId)).toHaveLength(1);
   });
 });
 

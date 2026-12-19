@@ -1,6 +1,12 @@
 import { isCalendarDate } from "../calendar/eventValidationHook.js";
-import type { ItemDeleteHook, ItemPreWritePreparation, ItemPreWriteTransform } from "../chokePoint/hooks.js";
-import { ValidationError } from "../errors.js";
+import type {
+  ItemCreateHook,
+  ItemDeleteHook,
+  ItemPreWritePreparation,
+  ItemPreWriteTransform,
+} from "../chokePoint/hooks.js";
+import { requireSingleRow } from "../db/pool.js";
+import { DuplicateItemError, ValidationError } from "../errors.js";
 import {
   APP_BLOCKING_LANDING_PAGES,
   APP_BLOCKING_MAX_APP_KEY_LENGTH,
@@ -111,5 +117,22 @@ export const appBlockingItemDeleteHook: ItemDeleteHook = async ({ client, databa
     database.ownerModuleId === APP_BLOCKING_PAUSES_MODULE_ID
   ) {
     await requireAppModuleOn(client, "appBlocking");
+  }
+};
+
+/**
+ * The settings database holds exactly one item. Creators are serialized on a per-tenant advisory lock, then the
+ * count is read in a new statement: the new item is already inserted, so more than one means another creator
+ * committed first, and the refusal rolls the insert back.
+ */
+export const appBlockingItemCreateHook: ItemCreateHook = async ({ client, database }) => {
+  if (database.ownerModuleId !== APP_BLOCKING_SETTINGS_MODULE_ID) return;
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('appBlockingSettings:' || app_tenant_default()::text))");
+  const { rows } = await client.query<{ count: number }>(
+    "SELECT count(*)::int AS count FROM items WHERE database_id = $1 AND deleted_at IS NULL",
+    [database.id],
+  );
+  if (requireSingleRow(rows, "app blocking settings count").count > 1) {
+    throw new DuplicateItemError("The app blocking settings item already exists", { field: "appBlockingSettings" });
   }
 };

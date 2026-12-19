@@ -262,6 +262,7 @@ import {
 } from "./sleep/sleepWriteHooks.js";
 import { SLEEP_NIGHTS_MODULE_ID, SLEEP_PLANS_MODULE_ID, SLEEP_SETTINGS_MODULE_ID } from "./seed/sleepModuleKeys.js";
 import {
+  appBlockingItemCreateHook,
   appBlockingItemDeleteHook,
   appBlockingPreWriteTransform,
   prepareAppBlockingWrite,
@@ -389,6 +390,7 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
   calendarItemCreateHook,
   personBirthdayItemCreateHook,
   sleepItemCreateHook,
+  appBlockingItemCreateHook,
   // A wake day is in at most one plan; after the sleep validation hook.
   keepWakeDaysInOnePlan,
   // Every change of sleep data, or of the System settings time zone, enqueues the debounced resync push. After the
