@@ -25,7 +25,7 @@ extension SmokeFlowTests {
             first.waitForExistence(timeout: 15),
             "The server has no app modules, so the page shows its failure"
         )
-        for key in ["movies", "recipes", "transcripts", "finance", "habits"] {
+        for key in ["movies", "recipes", "transcripts", "finance", "habits", "appBlocking"] {
             let element = app.descendants(matching: .any)[AccountIdentifiers.modulesSwitchPrefix + key].firstMatch
             XCTAssertTrue(element.exists, "The Modules page must offer the switch of \(key)")
         }

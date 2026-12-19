@@ -268,6 +268,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "alldotsTickActionConfigSchema",
   "allowItemsForTurn",
   "anyUserExists",
+  "appBlockingModuleManifest",
   "appModuleClosedSql",
   "appendHistoryEntry",
   "appleNativeFullName",

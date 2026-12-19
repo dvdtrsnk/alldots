@@ -158,6 +158,47 @@ extension SceneWindow {
     #endif
 }
 
+#if os(macOS)
+    // MARK: - Accessibility
+    extension SceneWindow {
+
+        /// The accessibility identifiers of what the window shows, with what a sheet it presents shows too. Only macOS
+        /// answers: iOS builds the accessibility tree of a SwiftUI view for an assistive client only, so a test finds
+        /// nothing there.
+        var accessibilityIdentifiers: Set<String> {
+            Set(accessibilityElements().keys)
+        }
+
+        /// Presses the element with `identifier`; false when the window shows none.
+        @discardableResult
+        func press(_ identifier: String) -> Bool {
+            let element = accessibilityElements()[identifier] as? any NSAccessibilityProtocol
+            guard let element else { return false }
+            return element.accessibilityPerformPress()
+        }
+
+        private func accessibilityElements() -> [String: NSObject] {
+            var found: [String: NSObject] = [:]
+            for root in [window?.contentView, window?.attachedSheet?.contentView].compactMap({ $0 }) {
+                Self.collect(root, into: &found, depth: 0)
+            }
+            return found
+        }
+
+        private static func collect(_ object: NSObject, into found: inout [String: NSObject], depth: Int) {
+            guard depth < 60 else { return }
+            let element = object as? any NSAccessibilityProtocol
+            if let identifier = element?.accessibilityIdentifier(), !identifier.isEmpty, found[identifier] == nil {
+                found[identifier] = object
+            }
+            let children = (element?.accessibilityChildren() ?? []).compactMap { $0 as? NSObject }
+            for child in children + ((object as? NSView)?.subviews ?? []) {
+                collect(child, into: &found, depth: depth + 1)
+            }
+        }
+    }
+#endif
+
 /// Whether the shown view appeared.
 @MainActor
 private final class Appearance {

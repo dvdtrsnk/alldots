@@ -37,6 +37,7 @@ struct TabStack<Root: View>: View {
                 .onAppear { composition.navigation.register(navigator, for: tab) }
                 .onChange(of: navigator.count, initial: true) { _, count in
                     depth = StackDepth(stack: navigator.id, count: count)
+                    composition.bannerStyle.setDepth(count, for: tab)
                 }
         }
         .environment(\.stackDepth, depth)

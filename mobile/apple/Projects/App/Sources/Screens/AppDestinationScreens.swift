@@ -1,3 +1,4 @@
+import AccountFeature
 import CalendarFeature
 import CollectionsFeature
 import CoreKit
@@ -176,7 +177,8 @@ struct SleepDestination: View {
             .itemZoomDestination(ItemZoomID.sleep(night: night))
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
-             .projectMailSignals, .sempProjectAgent, .sempStatus, .recordings, .transcript, .calendarAgenda, .habits:
+             .projectMailSignals, .sempProjectAgent, .sempStatus, .appBlockingSettings, .recordings, .transcript,
+             .calendarAgenda, .habits:
             EmptyView()
         }
     }
@@ -208,6 +210,12 @@ struct ShellDestination: View {
             SempScreenFactory.status(
                 makeModel: { composition.models.makeSempStatus() },
                 router: composition.sempRouter
+            )
+        case .appBlockingSettings:
+            AccountScreenFactory.appBlockingSettings(
+                recognisedApps: AppBlockingCatalog.bundled.entries.count,
+                shortcutFile: { AppBlockingShortcutFile.staged($0) },
+                makeModel: { composition.models.makeAppBlockingSettings() }
             )
         case .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,

@@ -4,21 +4,31 @@ import SwiftUI
 /// number and the system alarms of the sleep plan are reconciled when the scene shows its tabs and each time it becomes
 /// active again, and a person never asked is asked for the permission to notify. A scene that becomes active also
 /// runs the shortcut that turns the Sleep Focus off when the alarm's Stop button asked for it. The reconcile belongs
-/// to the process, so a scene that leaves does not stop it.
+/// to the process, so a scene that leaves does not stop it. It tells the process whose tabs the scene shows before it
+/// reconciles, so the notifications and alarms of a person who was signed in before are gone by then.
 struct NotificationUpkeep: ViewModifier {
 
     // MARK: - Dependencies
     let notifications: AppNotifications?
+    /// The person the scene is signed in as, in `AppNotifications.account(of:)`'s terms.
+    let account: String
     @Environment(\.scenePhase)
     private var scenePhase
 
     // MARK: - Body
     func body(content: Content) -> some View {
-        content.onChange(of: scenePhase, initial: true) { _, phase in
-            guard phase == .active else { return }
-            SleepModeOffRunner.run()
-            notifications?.reconcile()
-            Task { await notifications?.askForPermissionIfUndecided() }
-        }
+        content
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                notifications?.signedIn(as: account)
+                guard phase == .active else { return }
+                SleepModeOffRunner.run()
+                notifications?.reconcile()
+                Task { await notifications?.askForPermissionIfUndecided() }
+            }
+            // The session of this scene moved to another person without the sign-in form showing between.
+            .onChange(of: account) { _, account in
+                notifications?.signedIn(as: account)
+                notifications?.reconcile()
+            }
     }
 }
