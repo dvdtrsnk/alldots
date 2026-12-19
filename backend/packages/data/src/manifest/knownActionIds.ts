@@ -19,6 +19,7 @@ import {
   FILES_TRANSCRIPTION_TRIGGER_ACTION_ID,
   TRANSCRIPTION_REQUEUE_SWEEP_ACTION_ID,
 } from "../transcription/transcriptionActions.js";
+import { APP_BLOCKING_PAUSES_MODULE_ID } from "../seed/appBlockingModuleKeys.js";
 import { EMAILS_MODULE_ID, FOLDERS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
@@ -53,6 +54,7 @@ export const KNOWN_HEARTBEAT_ACTION_IDS: ReadonlySet<string> = new Set([
 
 /** Hand-maintained like the list above: every `owner_process` the seeds write for system-owned properties. */
 export const KNOWN_OWNER_PROCESS_IDS: ReadonlySet<string> = new Set([
+  APP_BLOCKING_PAUSES_MODULE_ID,
   CALENDAR_MODULE_ID,
   EMAILS_MODULE_ID,
   FOLDERS_MODULE_ID,
