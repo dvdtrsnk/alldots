@@ -162,7 +162,8 @@ internal object QueuedWriteProjection {
         return element.rewritten(
             change = { node ->
                 if (node.isItem(id)) {
-                    JsonObject(node + ("properties" to JsonObject((node.objectAt("properties") ?: emptyMap()) + values)))
+                    val properties = (node.objectAt("properties") ?: emptyMap()) + values
+                    JsonObject(node + ("properties" to JsonObject(properties)))
                 } else {
                     node
                 }

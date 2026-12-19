@@ -66,16 +66,25 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
             changes.mapValues { (key, value) -> encodeValue(database.property(key)?.kind ?: PropertyKind.TEXT, value) },
         )
         // In a space the member's own values go to the personal route, after the rest.
-        val own = if (api.spaceId == null) emptySet() else changes.keys.filter { database.property(it)?.personal == true }
-        val shared = JsonObject(encoded - own.toSet())
-        if (shared.isEmpty() && own.isNotEmpty()) return decodeItem(sendPersonal(itemId, JsonObject(encoded)))
+        val own = if (api.spaceId == null) emptySet() else changes.keys.filterTo(mutableSetOf()) {
+            database.property(it)?.personal == true
+        }
+        val shared = JsonObject(encoded - own)
+        val response = when {
+            own.isEmpty() -> patch(itemId, version, shared)
+            shared.isEmpty() -> sendPersonal(itemId, JsonObject(encoded))
+            else -> patch(itemId, version, shared).takeIf { it is ApiResponse.Failure }
+                ?: sendPersonal(itemId, JsonObject(encoded - shared.keys))
+        }
+        return decodeItem(response)
+    }
+
+    private suspend fun patch(itemId: String, version: String, properties: JsonObject): ApiResponse {
         val body = buildJsonObject {
             put("ifVersion", version)
-            put("properties", shared)
+            put("properties", properties)
         }
-        val written = api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString())
-        if (own.isEmpty() || written is ApiResponse.Failure) return decodeItem(written)
-        return decodeItem(sendPersonal(itemId, JsonObject(encoded.filterKeys { it in own })))
+        return api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString())
     }
 
     private suspend fun sendPersonal(itemId: String, values: JsonObject): ApiResponse {

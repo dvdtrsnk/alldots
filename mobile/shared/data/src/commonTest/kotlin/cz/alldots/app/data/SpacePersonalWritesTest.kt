@@ -242,7 +242,8 @@ class SpacePersonalWritesTest {
         val projects = checkNotNull((reads.schema() as RepositoryResult.Content).value.database("projects"))
         val changes = mapOf("name" to FieldValue.Text("New"), "pinned" to FieldValue.Flag(true))
 
-        assertIs<RepositoryResult.Content<*>>(HttpCollectionWrites(api, reads).update(projects, PROJECT_ITEM, "v1", changes))
+        val written = HttpCollectionWrites(api, reads).update(projects, PROJECT_ITEM, "v1", changes)
+        assertIs<RepositoryResult.Content<*>>(written)
 
         assertEquals(
             listOf(

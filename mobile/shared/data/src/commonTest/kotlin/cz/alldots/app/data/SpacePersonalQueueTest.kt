@@ -61,9 +61,8 @@ class SpacePersonalQueueTest : QueueReplayFixture() {
         assertEquals("true", shown.getValue("notifications").toString())
         assertEquals("2", shown.getValue("manualOrder").toString())
         assertEquals("\"Task i1\"", shown.getValue("name").toString())
-        assertEquals(listOf(QueuedRoute.SET_PERSONAL.method to SPACE_A), layer.queued().writes.map {
-            HttpMethod.parse(it.method) to it.space
-        })
+        val queued = layer.queued().writes.map { HttpMethod.parse(it.method) to it.space }
+        assertEquals(listOf(QueuedRoute.SET_PERSONAL.method to SPACE_A), queued)
     }
 
     @Test fun `a queued personal write shows in the kept answers of its space for its item only`() = runTest {

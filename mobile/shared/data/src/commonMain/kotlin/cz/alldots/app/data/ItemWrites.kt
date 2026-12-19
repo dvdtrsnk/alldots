@@ -50,9 +50,11 @@ internal class ItemWrites(private val api: AuthenticatedApi) {
         databaseKey: String? = null,
     ): RepositoryResult<ItemDto> {
         val split = personal.split(databaseKey, properties)
-        if (split.personal.isEmpty()) return send(itemId, properties, ifVersion)
-        if (split.shared.isEmpty()) return setPersonal(itemId, split.personal)
-        return send(itemId, split.shared, ifVersion).then { setPersonal(itemId, split.personal) }
+        return when {
+            split.personal.isEmpty() -> send(itemId, properties, ifVersion)
+            split.shared.isEmpty() -> setPersonal(itemId, split.personal)
+            else -> send(itemId, split.shared, ifVersion).then { setPersonal(itemId, split.personal) }
+        }
     }
 
     /** `PUT /api/items/:id/personal`: the member's own [values] of the item's personal properties, `null` clears one. */

@@ -14,10 +14,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
-import kotlin.time.TestTimeSource
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
+import kotlin.time.TestTimeSource
 
 private val SESSION = StoredSession("https://s.example", "tok")
 private val JSON = headersOf(HttpHeaders.ContentType, "application/json")

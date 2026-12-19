@@ -23,15 +23,14 @@ internal class PersonalProperties(private val api: AuthenticatedApi) {
         return Split(JsonObject(own), JsonObject(properties - own.keys))
     }
 
-    private suspend fun keys(): Map<String, Set<String>> {
-        kept.load()?.let { return it }
+    private suspend fun keys(): Map<String, Set<String>> =
+        kept.load() ?: read()?.also { kept.store(it) } ?: emptyMap()
+
+    private suspend fun read(): Map<String, Set<String>>? {
         val schema = (api.send(HttpMethod.Get, "/api/schema").decode<SchemaDto>() as? RepositoryResult.Content)?.value
-            ?: return emptyMap()
-        val read = schema.databases.mapNotNull { database ->
+        return schema?.databases?.mapNotNull { database ->
             database.key?.let { key -> key to database.properties.filter { it.personal }.map { it.key }.toSet() }
-        }.toMap()
-        kept.store(read)
-        return read
+        }?.toMap()
     }
 
     /** [personal] is what the personal route takes, [shared] what the item write takes. */
