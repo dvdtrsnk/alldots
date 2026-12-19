@@ -66,11 +66,11 @@ class TasksViewModel internal constructor(
     start: TasksStart,
 ) : ScreenViewModel<TasksState, TasksAction, TasksEffect>(
     TasksState(
-        tab = start.tab,
+        tab = start.tab.availableTo(dependencies),
         hideDone = start.hideDone,
         projectId = start.projectId,
         includeSubprojects = start.includeSubprojects,
-        newTaskDate = start.tab.newTaskDate(today()),
+        newTaskDate = start.tab.availableTo(dependencies).newTaskDate(today()),
         inSpace = dependencies.access != null,
     ),
 ) {
@@ -166,7 +166,7 @@ class TasksViewModel internal constructor(
     /** Shows [tab]; the list of the tasks assigned to the person belongs to a space only. */
     private fun selectTab(tab: TasksTab) {
         val current = state.value
-        if (tab == current.tab || (tab == TasksTab.ASSIGNED_TO_ME && !current.inSpace)) return
+        if (tab == current.tab || tab.availableTo(dependencies) != tab) return
         update { it.copy(tab = tab, newTaskDate = tab.newTaskDate(today())) }
         load(Load.TAB)
     }
@@ -474,6 +474,10 @@ private suspend fun TasksDependencies.fetch(
         tasks.tasks(tab.scope(), assignee).map { Fetched(ready, it, habitSeries) }
     }
 }
+
+/** [this], or the list of everything when it is the tasks assigned to the person and there is no space directory. */
+private fun TasksTab.availableTo(dependencies: TasksDependencies): TasksTab =
+    if (this == TasksTab.ASSIGNED_TO_ME && dependencies.directory == null) TasksTab.ALL else this
 
 private const val LINGER_MILLIS = 1_500L
 

@@ -26,7 +26,7 @@ sealed interface FieldValue {
     data class Targets(val targets: List<RelationTarget>) : FieldValue
     data class File(val blob: BlobRef) : FieldValue
 
-    /** The user ids of the members a member property holds; at least one. */
+    /** The user ids of the members a member property holds; none clears the property. */
     data class Members(val userIds: List<String>) : FieldValue
 }
 

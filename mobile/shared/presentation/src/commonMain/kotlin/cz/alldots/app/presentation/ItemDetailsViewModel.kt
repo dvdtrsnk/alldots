@@ -308,6 +308,7 @@ class ItemDetailsViewModel internal constructor(
                     when (result) {
                         is RepositoryResult.Content -> {
                             names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
+                            ensureActive()
                             accept(result.value)
                             dependencies.undo.edited(current, result.value, change, following)
                         }

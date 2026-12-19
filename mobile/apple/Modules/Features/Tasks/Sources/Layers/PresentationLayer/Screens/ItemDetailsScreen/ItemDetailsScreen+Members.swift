@@ -44,7 +44,6 @@ extension ItemDetailsScreen {
             MemberPickerScreen(
                 viewModel: MemberPickerViewModel(model: makeMembers(state.assignees.map(\.userId))) { userIds in
                     viewModel.send(.setAssignees(userIds))
-                    showingMembers = false
                 }
             )
         }

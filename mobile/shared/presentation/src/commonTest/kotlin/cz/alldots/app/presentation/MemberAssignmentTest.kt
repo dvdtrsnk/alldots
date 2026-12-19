@@ -52,8 +52,11 @@ class MemberAssignmentTest : MainDispatcherTest() {
         return vm
     }
 
-    private fun TestScope.tasks(access: SpaceAccess?, directory: SpaceDirectory?) =
-        work.factory(access, directory).tasksViewModel({ WORK_TODAY }, TasksStart()).also { runCurrent() }
+    private fun TestScope.tasks(
+        access: SpaceAccess?,
+        directory: SpaceDirectory?,
+        start: TasksStart = TasksStart(),
+    ) = work.factory(access, directory).tasksViewModel({ WORK_TODAY }, start).also { runCurrent() }
 
     private fun ItemViewModel.assigneeField() = state.value.fields.first { it.propertyKey == "assignees" }
 
@@ -184,4 +187,22 @@ class MemberAssignmentTest : MainDispatcherTest() {
         assertEquals(listOf<Pair<TaskScope, String?>>(TaskScope.TODAY to null), work.taskQueries)
         vm.close()
     }
+
+    @Test fun `a list of the tasks assigned to me is not the start of a screen without a directory`() =
+        runTest(dispatcher) {
+            val start = TasksStart(tab = TasksTab.ASSIGNED_TO_ME)
+            val withoutAccess = tasks(null, null, start)
+            val withoutDirectory = tasks(accessAs(SpaceRole.EDITOR), null, start)
+
+            assertEquals(TasksTab.ALL, withoutAccess.state.value.tab)
+            assertEquals(TasksTab.ALL, withoutDirectory.state.value.tab)
+            withoutDirectory.onAction(TasksAction.SelectTab(TasksTab.ASSIGNED_TO_ME))
+            runCurrent()
+
+            assertEquals(TasksTab.ALL, withoutDirectory.state.value.tab)
+            assertEquals(TasksPhase.CONTENT, withoutDirectory.state.value.phase)
+            assertEquals(List<Pair<TaskScope, String?>>(2) { TaskScope.ALL to null }, work.taskQueries)
+            withoutAccess.close()
+            withoutDirectory.close()
+        }
 }
