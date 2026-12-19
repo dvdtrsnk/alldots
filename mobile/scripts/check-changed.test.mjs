@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { test } from "node:test";
-import { appleModule, commandsFor, gradleProjects, planFor } from "./check-changed.mjs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { appleModule, commandsFor, gradleProjects, planFor, runWithServer } from "./check-changed.mjs";
 
 const projects = gradleProjects(readFileSync(new URL("../settings.gradle.kts", import.meta.url), "utf8"));
 const context = { projects, appleTestsExist: () => true, exists: () => true, swiftSource: () => "" };
@@ -79,4 +81,74 @@ test("an Android feature runs its unit tests, its lint and the instrumented test
 
 test("documentation and review rules run only the architecture rules", () => {
   assert.deepEqual(names(["docs/verify.md", "android/review-rules/rules.md"]), ["node scripts/architecture.mjs"]);
+});
+
+const UI_TESTS = "Apple UI tests";
+const uiCommand = (paths) => commandsFor(planFor(paths, context), { iosSimulator: "SIM", androidSerial: "EMU" }).find(({ name }) => name === UI_TESTS);
+
+test("only the Apple UI tests command runs against a test server", () => {
+  const commands = commandsFor(planFor(["apple/Projects/App/Sources/AppScene.swift"], context), { iosSimulator: "SIM", androidSerial: "EMU" });
+  assert.deepEqual(commands.filter((command) => command.uiServer).map(({ name }) => name), [UI_TESTS]);
+  assert.equal(uiCommand(["apple/Projects/App/Sources/AppScene.swift"]).argv.includes("AlldotsUITests"), true);
+});
+
+describe("a command that needs the test server", () => {
+  const command = { name: UI_TESTS, cwd: "/apple", argv: ["xcodebuild", "test"], device: "ios", uiServer: true, env: { KEPT: "yes" } };
+  const values = { serverUrl: "http://127.0.0.1:4100", email: "e@x.test", password: "p", spaceName: "UI test space" };
+  const scratch = () => join(mkdtempSync(join(tmpdir(), "check-changed-test-")), "log");
+
+  test("runs after the server started, with its values in TEST_RUNNER_ variables, and stops it after a pass", async () => {
+    const events = [];
+    const outcome = await runWithServer(command, scratch(), 1000, {
+      start: async () => {
+        events.push("start");
+        return { values, stop: async () => events.push("stop") };
+      },
+      execute: async (started) => {
+        events.push("run");
+        assert.deepEqual(started.env, {
+          KEPT: "yes",
+          TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL: values.serverUrl,
+          TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL: values.email,
+          TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD: values.password,
+          TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME: values.spaceName,
+        });
+        return { passed: true, reason: "" };
+      },
+    });
+    assert.deepEqual(events, ["start", "run", "stop"]);
+    assert.equal(outcome.passed, true);
+  });
+
+  test("stops the server when the command fails or throws", async () => {
+    for (const execute of [async () => ({ passed: false, reason: "exit 65" }), async () => { throw new Error("spawn failed"); }]) {
+      let stopped = false;
+      const result = runWithServer(command, scratch(), 1000, { start: async () => ({ values, stop: async () => { stopped = true; } }), execute });
+      await result.catch(() => {});
+      assert.equal(stopped, true);
+    }
+  });
+
+  test("fails with the server's message, runs nothing and writes the message to the log, when the server does not start", async () => {
+    const log = scratch();
+    let ran = false;
+    const outcome = await runWithServer(command, log, 1000, {
+      start: async () => { throw new Error("ended with exit 1\nbackend is not built"); },
+      execute: async () => { ran = true; return { passed: true, reason: "" }; },
+    });
+    assert.equal(ran, false);
+    assert.equal(outcome.passed, false);
+    assert.equal(outcome.reason, "the test server did not start: ended with exit 1 | backend is not built");
+    assert.match(readFileSync(log, "utf8"), /the test server did not start/);
+  });
+
+  test("leaves a command without uiServer alone", async () => {
+    let started = false;
+    const outcome = await runWithServer({ ...command, uiServer: undefined }, scratch(), 1000, {
+      start: async () => { started = true; return { values, stop: async () => {} }; },
+      execute: async (given) => { assert.equal(given.env.TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL, undefined); return { passed: true, reason: "" }; },
+    });
+    assert.equal(started, false);
+    assert.equal(outcome.passed, true);
+  });
 });

@@ -87,7 +87,23 @@ let project = Project(
             ]),
             sources: ["Sources/**"],
             resources: ["Resources/**"],
-            scripts: [AlldotsProject.kotlinFrameworkScript(.embed)],
+            scripts: [
+                AlldotsProject.kotlinFrameworkScript(.embed),
+                // The one Info.plist is shared by both configurations, so the Debug build gets the exception for plain
+                // HTTP to this machine's loopback, which the UI tests' server needs, from a phase that edits the
+                // built plist; a Release build keeps the plist as written above.
+                .post(
+                    script: """
+                    [ "$CONFIGURATION" = "Debug" ] || exit 0
+                    plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+                    /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$plist" 2>/dev/null || true
+                    /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$plist"
+                    """,
+                    name: "Allow local networking in Debug",
+                    inputPaths: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"],
+                    basedOnDependencyAnalysis: false
+                ),
+            ],
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
                 .project(target: "Dependencies", path: "../../Modules/Core/Dependencies"),

@@ -54,6 +54,9 @@ let workspace = Workspace(
                     .testableTarget(target: .project(path: "Modules/Features/Tasks", target: "TasksFeatureTests")),
                     .testableTarget(target: .project(path: "Projects/App", target: "\(app)Tests")),
                 ],
+                // The tests run inside the app, which keeps its session, server choice and offline data in memory here
+                // (`UITestLaunch`) instead of restoring what a build on the same device or Mac stored.
+                arguments: .arguments(environmentVariables: ["ALLDOTS_UNIT_TEST_HOST": "1"]),
                 options: .options(language: "en", region: "US")
             ),
             runAction: .runAction(configuration: .debug),

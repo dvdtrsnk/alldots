@@ -6,10 +6,11 @@ extension SmokeFlowTests {
     /// The Spaces row of the profile sheet opens the page of the person's spaces, and a space's row, when the person
     /// has one, opens its settings. It reads and changes nothing. It needs a signed-in session, so it is skipped on a
     /// fresh simulator, and a server that answers `/api/spaces`, so it is skipped where the page shows its failure.
+    /// On the test server the one space is `UI test space`.
     @MainActor
     func testTheSpacesRowOfTheProfileSheetOpensTheSpacesAndTheSettingsOfOne() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()
@@ -28,5 +29,42 @@ extension SmokeFlowTests {
         spaceRows.firstMatch.tap()
         let settings = app.descendants(matching: .any)[SpacesIdentifiers.settingsScreen].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "A space's row must open its settings")
+    }
+
+    /// The overview's row of the space the person is a member of opens that space's overview, its Tasks row the tasks
+    /// of the space, and the task the test server seeded there opens its details. It reads and changes nothing. It
+    /// needs a signed-in session on a server that has the space named `UI test space` with a task in it, so it is
+    /// skipped where the person has no such space or no task in it.
+    @MainActor
+    func testTheOverviewRowOfASpaceOpensItsTasksAndTheDetailsOfATask() throws {
+        let app = XCUIApplication()
+        app.launchSignedIn()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no spaces")
+        let spaceRow = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", OverviewIdentifiers.spacePrefix))
+            .containing(NSPredicate(format: "label CONTAINS %@", UITestServer.spaceName))
+            .firstMatch
+        try XCTSkipUnless(
+            spaceRow.waitForExistence(timeout: 15),
+            "The person has no space named \(UITestServer.spaceName)"
+        )
+        spaceRow.tap()
+
+        let tasksRow = app.descendants(matching: .any)[OverviewIdentifiers.rowPrefix + "tasks"].firstMatch
+        XCTAssertTrue(tasksRow.waitForExistence(timeout: 10), "The overview of a space must offer its tasks")
+        tasksRow.tap()
+        let screen = app.descendants(matching: .any)[TasksIdentifiers.screen].firstMatch
+        XCTAssertTrue(screen.waitForExistence(timeout: 15), "The Tasks row must open the tasks of the space")
+        let taskRows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", TasksIdentifiers.rowPrefix))
+        try XCTSkipUnless(taskRows.firstMatch.waitForExistence(timeout: 15), "The space has no task to open")
+        taskRows.firstMatch.tap()
+
+        let details = app.descendants(matching: .any)[TasksIdentifiers.editorDetails].firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 10), "A tapped task must offer its details")
+        details.tap()
+        let sheet = app.descendants(matching: .any)[TasksIdentifiers.detailsScreen].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "The details button must open the task's details")
     }
 }

@@ -10,7 +10,7 @@ extension SmokeFlowTests {
     @MainActor
     func testTheFifthSignInWithTheDebugCodeOpensTheDebugMenuWhoseChoiceOutlivesARestart() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedOut()
         try openDebugMenu(app)
         let production = element(app, AuthIdentifiers.serverEnvironmentProduction)
         let development = element(app, AuthIdentifiers.serverEnvironmentDevelopment)
@@ -25,7 +25,7 @@ extension SmokeFlowTests {
         XCTAssertTrue(waitUntilGone(element(app, AuthIdentifiers.serverEnvironmentScreen)), "Done must close the menu")
 
         app.terminate()
-        app.launch()
+        app.launchSignedOut()
         try openDebugMenu(app)
         XCTAssertTrue(
             element(app, AuthIdentifiers.serverEnvironmentDevelopment).isSelected,
@@ -39,7 +39,7 @@ extension SmokeFlowTests {
     @MainActor
     func testAnotherEMailStartsTheDebugMenuCountOver() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedOut()
         let email = element(app, AuthIdentifiers.email)
         try XCTSkipUnless(email.waitForExistence(timeout: 15), "The app is signed in, so it shows no sign-in form")
         clear(email)
@@ -66,7 +66,7 @@ private extension SmokeFlowTests {
     @MainActor
     func restoreProduction() {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedOut()
         do {
             try openDebugMenu(app)
         } catch {
