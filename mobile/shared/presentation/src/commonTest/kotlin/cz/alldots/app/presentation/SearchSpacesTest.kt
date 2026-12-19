@@ -111,4 +111,19 @@ class SearchSpacesTest : MainDispatcherTest() {
         assertTrue(vm.state.value.unavailableSpaces.isEmpty())
         vm.close()
     }
+
+    @Test fun `a space lost before any query starts no search`() = runTest(dispatcher) {
+        val vm = viewModel()
+        runCurrent()
+
+        active = active.filterNot { it.space.id == FAMILY.id }
+        lost.tryEmit(FAMILY.id)
+        advanceTimeBy(DEBOUNCE)
+        runCurrent()
+
+        assertEquals(SearchPhase.RECENTS, vm.state.value.phase)
+        assertEquals(0, personal.calls)
+        assertEquals(0, family.calls)
+        vm.close()
+    }
 }

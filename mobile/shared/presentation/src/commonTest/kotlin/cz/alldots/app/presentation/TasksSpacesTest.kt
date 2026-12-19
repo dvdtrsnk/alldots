@@ -199,6 +199,21 @@ class TasksSpacesTest : MainDispatcherTest() {
         assertEquals(listOf("f1", "f3"), vm.state.value.spaceGroups.single().rows.map { it.id })
     }
 
+    @Test fun `a change the server reports in a space leaves another tab alone`() = runTest(dispatcher) {
+        family.today = RepositoryResult.Content(listOf(spaceTask("f1")))
+        val vm = tasks()
+        runCurrent()
+        vm.onAction(TasksAction.SelectTab(TasksTab.PLANNED))
+        runCurrent()
+        val loads = fake.taskQueries.size
+
+        changed.tryEmit(Unit)
+        runCurrent()
+
+        assertEquals(loads, fake.taskQueries.size)
+        assertTrue(vm.state.value.spaceGroups.isEmpty())
+    }
+
     @Test fun `the tenant of a listed task is its space`() = runTest(dispatcher) {
         family.today = RepositoryResult.Content(listOf(spaceTask("f1")))
 
