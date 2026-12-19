@@ -86,7 +86,8 @@ sealed interface CalendarItemEditStep {
  * are [accountName] and [accountAddress] when the server gave them, and carries the name and colour the provider gives
  * it ([remoteName], [remoteColor]). [name] and [color] are what the person set here, or the
  * provider's when nothing was set; [usesRemoteColor] says the colour is the provider's. A [readOnly] calendar takes no
- * new events. A calendar of a space ([tenant]) is shown, hidden and muted by each member for themselves only.
+ * new events. A calendar of a space ([tenant]) is shown, hidden and muted by each member for themselves only, and
+ * takes new events unless the member only reads the space ([memberReadOnly]).
  */
 data class CalendarInfo(
     val id: String,
@@ -108,13 +109,17 @@ data class CalendarInfo(
     /** The tenant the calendar is in; a space's calendar is named [spaceName]. */
     val tenant: Tenant = Tenant.Personal,
     val spaceName: String? = null,
+    val memberReadOnly: Boolean = false,
 ) {
     /**
-     * Whether a new event can be put on it: an own calendar, or a writable one of an internet account, of the person's
-     * own tenant.
+     * Whether a new event can be put on it: an own calendar or a writable one of an internet account of the person's
+     * own tenant, or an own calendar of a space the member may write to.
      */
     val takesNewEvents: Boolean
-        get() = tenant == Tenant.Personal && (kind == CalendarKind.OWN || (kind == CalendarKind.ACCOUNT && !readOnly))
+        get() = when (tenant) {
+            Tenant.Personal -> kind == CalendarKind.OWN || (kind == CalendarKind.ACCOUNT && !readOnly)
+            is Tenant.Space -> kind == CalendarKind.OWN && !memberReadOnly
+        }
 }
 
 /**
@@ -217,7 +222,8 @@ interface CalendarRepository : EventTaskRepository {
  * What a person types into the new item sheet; the schedule is judged by the server's write rules. [place],
  * [calendarId], [url], [alertMinutes] and [travelMinutes] belong to an event, [flagged] to a task; [notes] and
  * [repeat] to both. [alertMinutes] counts the minutes before the start, [travelMinutes] the travel before it.
- * [repeatEnd] is the last day a repeating event occurs on, `null` for a series without an end.
+ * [repeatEnd] is the last day a repeating event occurs on, `null` for a series without an end. [tenant] is where the
+ * item is created: the personal tenant, or a space, whose calendar [calendarId] names for an event.
  * [submissionKey] names the person's submission: the server creates at most one item per key, so sending the same
  * form again with the same key after a failure cannot create a second one.
  */
@@ -235,6 +241,7 @@ data class NewCalendarItem(
     val flagged: Boolean = false,
     val submissionKey: String,
     val repeatEnd: CalendarDay? = null,
+    val tenant: Tenant = Tenant.Personal,
 ) {
     companion object {
         /** An alert comes at most four weeks before the start, as the server allows. */

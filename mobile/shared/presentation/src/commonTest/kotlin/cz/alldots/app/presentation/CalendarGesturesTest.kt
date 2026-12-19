@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -265,6 +266,23 @@ class CalendarGesturesTest : MainDispatcherTest() {
         assertNull(vm.state.value.selectedItemId, "A task put into an event is no longer held on its own")
         vm.close()
     }
+
+    @Test fun `a task of a space is put into an event of its space and not into another tenant's`() =
+        runTest(dispatcher) {
+            val space = Tenant.Space("s1")
+            serve(MEETING.copy(tenant = space), INVOICE.copy(tenant = space), MEETING.copy(id = "own-meeting"))
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.Select("invoice"))
+            act(vm, CalendarAction.Gesture.DragMove("invoice", "2026-10-16", 10 * 60, false, "own-meeting"))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            assertTrue(repository.calls.none { it.startsWith("host") }, "${repository.calls}")
+
+            act(vm, CalendarAction.Gesture.Select("invoice"))
+            act(vm, CalendarAction.Gesture.DragMove("invoice", "2026-10-16", 10 * 60, false, "meeting"))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            assertTrue("host invoice meeting" in repository.calls, "${repository.calls}")
+            vm.close()
+        }
 
     @Test fun `dropping a repeating event somewhere else asks which occurrences it is for and writes nothing`() =
         runTest(dispatcher) {

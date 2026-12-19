@@ -76,8 +76,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
 
     /** The quick second tap on a task's check mark in [event]: the task will not be done there. */
     suspend fun skipInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
-        val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&
-            event.kind == CalendarEntryKind.EVENT
+        val fits = task.canSitIn(event)
         return if (fits) repository.skipTaskInEvent(task, event) else refused(false)
     }
 
@@ -99,6 +98,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
         event: CalendarEntry,
         formerEvents: List<CalendarEntry>,
     ): RepositoryResult<Unit> {
+        if (task.tenant != event.tenant) return refused(false)
         val out = pullOutOfEvents(task, task.schedule)
         if (out is RepositoryResult.Failure) return out
         val moved = putTaskInEvent(task, event)
@@ -108,9 +108,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
     }
 
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
-        val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&
-            event.kind == CalendarEntryKind.EVENT
-        return if (fits) repository.putTaskInEvent(task, event) else refused(false)
+        return if (task.canSitIn(event)) repository.putTaskInEvent(task, event) else refused(false)
     }
 
     /**
@@ -125,8 +123,8 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
             // Done or given up somewhere else: its state is changed there, not in this event.
             stateThere == EventTaskState.DONE_ELSEWHERE -> refused(true)
             stateThere == EventTaskState.DONE -> toggleDone(task.copy(status = CalendarEntry.STATUS_DONE))
-            task.isEditable && task.kind == CalendarEntryKind.TASK && event.kind == CalendarEntryKind.EVENT ->
-                repository.completeTaskInEvent(task, event)
+            task.isEditable && task.kind == CalendarEntryKind.TASK && event.kind == CalendarEntryKind.EVENT &&
+                task.tenant == event.tenant -> repository.completeTaskInEvent(task, event)
             else -> refused(false)
         }
     }
@@ -146,6 +144,11 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
         else -> refused(false)
     }
 }
+
+/** Whether an editable task may sit in the editable [event]: both are stored in the same tenant. */
+private fun CalendarEntry.canSitIn(event: CalendarEntry): Boolean =
+    isEditable && kind == CalendarEntryKind.TASK && event.isEditable && event.kind == CalendarEntryKind.EVENT &&
+        tenant == event.tenant
 
 /**
  * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]. Answers the id
@@ -223,6 +226,7 @@ internal fun NewCalendarItem.asEntry(id: String): CalendarEntry {
         place = place,
         readOnly = false,
         version = null,
+        tenant = tenant,
         seriesId = id.takeIf { repeats },
         occurrenceDate = schedule.date.takeIf { repeats },
         alertMinutes = alertMinutes,

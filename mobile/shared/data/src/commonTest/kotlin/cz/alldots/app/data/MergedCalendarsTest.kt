@@ -275,7 +275,7 @@ class MergedCalendarsTest {
         assertEquals(expected, calendar.window(DAY, LATER))
     }
 
-    @Test fun `a write goes to the tenant of its entry and a new item to the personal tenant`() = runTest {
+    @Test fun `a write goes to the tenant of its entry and a new item to the tenant its draft names`() = runTest {
         val inFamily = entry("e1").copy(tenant = Tenant.Space(SPACE_A))
         val schedule = CalendarSchedule(LATER, null, null, null)
 
@@ -286,6 +286,12 @@ class MergedCalendarsTest {
         calendar.create(
             NewCalendarItem(CalendarEntryKind.EVENT, "New", schedule, null, null, submissionKey = "k"),
         )
+        calendar.create(
+            NewCalendarItem(
+                CalendarEntryKind.TASK, "Shared", schedule, null, null, submissionKey = "k2",
+                tenant = Tenant.Space(SPACE_A),
+            ),
+        )
 
         assertEquals(
             listOf(
@@ -294,6 +300,7 @@ class MergedCalendarsTest {
                 "team done e1",
                 "family delete e1",
                 "personal create New",
+                "family create Shared",
             ),
             log,
         )
@@ -389,5 +396,16 @@ class MergedCalendarsTest {
                 ),
                 log,
             )
+        }
+
+    @Test fun `only the calendars of a space where the member is a viewer are marked read-only and take no new event`() =
+        runTest {
+            family.calendars = RepositoryResult.Content(listOf(calendarInfo("shared", "Home")))
+            team.calendars = RepositoryResult.Content(listOf(calendarInfo("viewed", "Board")))
+
+            val calendars = assertIs<RepositoryResult.Content<List<CalendarInfo>>>(catalog.calendars()).value
+
+            assertEquals(listOf(false, true), calendars.map { it.memberReadOnly })
+            assertEquals(listOf("shared"), calendars.filter { it.takesNewEvents }.map { it.id })
         }
 }

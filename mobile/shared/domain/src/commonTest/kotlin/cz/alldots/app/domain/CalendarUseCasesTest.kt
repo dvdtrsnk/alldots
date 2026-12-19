@@ -389,6 +389,25 @@ class CalendarUseCasesTest {
         assertEquals(listOf("host t ev"), repository.calls)
     }
 
+    @Test fun `a task and an event of different tenants are not put together`() = runTest {
+        val repository = RecordingCalendarRepository()
+        val edit = EditCalendarEntry(repository)
+        val inSpace = entry(id = "ev").copy(tenant = Tenant.Space("s1"))
+        val task = entry(id = "t", kind = CalendarEntryKind.TASK)
+        val refused = RepositoryResult.Failure(FailureKind.REJECTED)
+
+        assertEquals(refused, edit.putTaskInEvent(task, inSpace))
+        assertEquals(refused, edit.skipInEvent(task, inSpace))
+        assertEquals(refused, edit.moveToEvent(task, inSpace, listOf(entry(id = "e1"))))
+        val listing = inSpace.copy(tasks = listOf(EventTaskEntry("t", "t", EventTaskState.OPEN, null)))
+        assertEquals(refused, edit.toggleDoneInEvent(task, listing))
+        assertTrue(repository.calls.isEmpty(), "${repository.calls}")
+
+        val sameSpace = task.copy(tenant = Tenant.Space("s1"))
+        assertEquals(RepositoryResult.Content(Unit), edit.putTaskInEvent(sameSpace, inSpace))
+        assertEquals(listOf("host t ev"), repository.calls)
+    }
+
     @Test fun `an event's task checkbox completes reopens done locks done elsewhere toggles one not listed`() =
         runTest {
             val repository = RecordingCalendarRepository()

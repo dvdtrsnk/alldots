@@ -50,7 +50,7 @@ private val byTime = compareBy<CalendarEntry>({ it.date }, { it.timeFrom != null
  * per tenant, each answer kept apart by the tenant's api. The window merges the entries by time and keeps the
  * personal tenant's header (today, the time, the zone) and invitation count; a space whose read fails is left out and
  * named in [CalendarWindow.unavailableSpaces], while a failed personal read fails the window. A write goes to the
- * tenant of the entry it is for; a new item is the personal tenant's.
+ * tenant of the entry it is for; a new item is created in the tenant its draft names.
  */
 class MergedCalendarRepository(
     private val personal: CalendarRepository,
@@ -134,7 +134,11 @@ class MergedCalendarRepository(
     override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
         writer(task).pullTaskOutOfEvents(task, schedule)
 
-    override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> = personal.create(draft)
+    override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> =
+        when (val tenant = draft.tenant) {
+            Tenant.Personal -> personal.create(draft)
+            is Tenant.Space -> spaceOf(tenant.id).calendar.create(draft)
+        }
 }
 
 /**
@@ -208,9 +212,9 @@ class MergedCalendarAgendaRepository(
 }
 
 /**
- * The calendars of the personal tenant followed by those of every active space. A calendar is changed in its own
- * tenant; adding and deleting are the personal tenant's. A space whose calendars cannot be read is left out of the
- * list.
+ * The calendars of the personal tenant followed by those of every active space, each of a space marked read-only for a
+ * member who is a viewer there. A calendar is changed in its own tenant; adding and deleting are the personal tenant's.
+ * A space whose calendars cannot be read is left out of the list.
  */
 class MergedCalendarCatalogRepository(
     private val personal: CalendarCatalogRepository,
@@ -226,8 +230,13 @@ class MergedCalendarCatalogRepository(
             is RepositoryResult.Failure -> own
             is RepositoryResult.Content -> RepositoryResult.Content(
                 own.value + reads.flatMap { (space, read) ->
-                    (read as? RepositoryResult.Content)?.value.orEmpty()
-                        .map { it.copy(tenant = Tenant.Space(space.id), spaceName = space.name) }
+                    (read as? RepositoryResult.Content)?.value.orEmpty().map {
+                        it.copy(
+                            tenant = Tenant.Space(space.id),
+                            spaceName = space.name,
+                            memberReadOnly = space.role == SpaceRole.VIEWER,
+                        )
+                    }
                 },
             )
         }
