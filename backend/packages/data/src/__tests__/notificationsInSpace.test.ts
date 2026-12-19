@@ -347,6 +347,9 @@ describe("the push of a notification written in a space", () => {
     };
   }
 
+  // A Friday noon, outside every night of the default sleep plans.
+  const fridayNoon = () => new Date("2026-10-16T12:00:00+02:00");
+
   const fanOut = (space: Space, notificationId: string, sending: PushSenders, now?: () => Date): Promise<void> =>
     runInTenant(space.id, () =>
       handleNotificationFanoutTask(pool, { notificationId }, { ...sending, ...(now ? { now } : {}) }),
@@ -357,7 +360,7 @@ describe("the push of a notification written in a space", () => {
     const id = await inSpace(space, (client) => notify(client, space.editor.userId));
     const sending = senders();
 
-    await fanOut(space, id, sending, () => new Date("2026-10-16T12:00:00+02:00"));
+    await fanOut(space, id, sending, fridayNoon);
 
     expect(sending.sendWebPush.mock.calls.map(([target]) => target.endpoint)).toEqual([space.editor.webPushEndpoint]);
     expect(sending.sendApns.mock.calls.map(([target]) => target.deviceToken)).toEqual([space.editor.apnsToken]);
@@ -377,8 +380,8 @@ describe("the push of a notification written in a space", () => {
     const other = await inSpace(space, (client) => notify(client, space.viewer.userId));
     const sending = senders();
 
-    await fanOut(space, switchedOff, sending);
-    await fanOut(space, other, sending);
+    await fanOut(space, switchedOff, sending, fridayNoon);
+    await fanOut(space, other, sending, fridayNoon);
 
     expect(sending.sendWebPush.mock.calls.map(([target]) => target.endpoint)).toEqual([space.viewer.webPushEndpoint]);
   });
@@ -413,7 +416,7 @@ describe("the push of a notification written in a space", () => {
     await runAsSystem("test", () => leaveSpace(pool, space.id, space.viewer.userId));
     const sending = senders();
 
-    await fanOut(space, id, sending);
+    await fanOut(space, id, sending, fridayNoon);
 
     expect(sending.sendWebPush).not.toHaveBeenCalled();
     expect(sending.sendApns).not.toHaveBeenCalled();
