@@ -156,7 +156,7 @@ extension TasksScreen {
     var tabRow: some View {
         Section {
             Picker(selection: tab) {
-                ForEach(TasksTab.allCases, id: \.self) { tab in
+                ForEach(TasksTab.offered(inSpace: viewModel.state.inSpace), id: \.self) { tab in
                     Text(tab.title).tag(tab).accessibilityIdentifier(TasksIdentifiers.tabPrefix + tab.identifier)
                 }
             } label: {

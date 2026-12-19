@@ -14,7 +14,10 @@ struct FieldRowView: View {
 
     // MARK: - State
     @State private var draft = ""
+    @State private var isPickingMembers = false
     @FocusState private var focused: Bool
+    @Environment(\.memberPicker)
+    private var memberPicker
 
     // MARK: - Body
     var body: some View {
@@ -43,6 +46,12 @@ struct FieldRowView: View {
             if !isFocused { commitText() }
         }
         .onDisappear(perform: commitText)
+        .sheet(isPresented: $isPickingMembers) {
+            memberPicker(FieldRowView.memberIds(of: field.content)) { picked in
+                isPickingMembers = false
+                send(.edit(.setMembers(propertyKey: field.propertyKey, userIds: picked)))
+            }
+        }
     }
 }
 
@@ -68,6 +77,7 @@ private extension FieldRowView {
         case .checkbox: toggle
         case .relation: RelationValueView(field: field, send: send)
         case .file: readOnly
+        case .member: memberEditor
         }
     }
 
@@ -80,8 +90,39 @@ private extension FieldRowView {
                 }
             case .blob: FileValueView(field: field, format: format, send: send)
             case .choices(let options): choicePills(options)
+            case .members(let members): memberNames(members)
             default: Text(format.text(for: field.content) ?? "").multilineTextAlignment(.trailing)
             }
+        }
+    }
+}
+
+// MARK: - Members
+private extension FieldRowView {
+
+    /// The members' names; empty says so.
+    @ViewBuilder
+    func memberNames(_ members: [MemberView]) -> some View {
+        if members.isEmpty {
+            Text("field.empty", bundle: .module)
+                .foregroundStyle(Theme.Colors.secondaryText)
+                .multilineTextAlignment(.trailing)
+        } else {
+            Text(format.memberNames(members)).multilineTextAlignment(.trailing)
+        }
+    }
+
+    /// A member property the person may change opens the member picker; one they may not is plain text.
+    @ViewBuilder var memberEditor: some View {
+        let members = FieldRowView.members(of: field.content)
+        if FieldRowView.canPickMembers(field: field) {
+            Button { isPickingMembers = true } label: {
+                memberNames(members).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(CollectionsIdentifiers.memberPickerButtonPrefix + field.propertyKey)
+        } else {
+            memberNames(members)
         }
     }
 }
@@ -209,6 +250,25 @@ private extension FieldRowView {
         case .number(let number): format.draft(for: number)
         default: ""
         }
+    }
+}
+
+// MARK: - Members lookup
+extension FieldRowView {
+
+    /// Whether `field` is a member property the person may change, so its value opens the member picker.
+    static func canPickMembers(field: FieldView) -> Bool {
+        field.kind == .member && field.editable
+    }
+
+    /// The members a field holds; none for a field of any other content.
+    static func members(of content: FieldContent) -> [MemberView] {
+        if case .members(let members) = content { members } else { [] }
+    }
+
+    /// The user ids of the members a field holds, which the member picker starts with.
+    static func memberIds(of content: FieldContent) -> [String] {
+        members(of: content).map(\.userId)
     }
 }
 

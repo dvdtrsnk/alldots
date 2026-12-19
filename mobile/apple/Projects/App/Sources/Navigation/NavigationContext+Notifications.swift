@@ -10,8 +10,8 @@ extension NavigationContext {
         switch target {
         case .event(let id):
             whenShown(.calendar) { $0.showDetails(kind: .event, id: id, from: .calendar) }
-        case .task(let id):
-            whenShown(.calendar) { $0.showDetails(kind: .task, id: id, from: .calendar) }
+        case .task(let id, let spaceId):
+            whenShown(.calendar) { $0.showDetails(kind: .task, id: id, from: .calendar, space: spaceId) }
         case .invitations:
             whenShown(.calendar) { $0.presentSheet(.invitations, from: .calendar) }
         case .spaces:

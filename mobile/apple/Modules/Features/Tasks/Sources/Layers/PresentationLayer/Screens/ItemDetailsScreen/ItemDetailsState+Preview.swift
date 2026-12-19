@@ -22,6 +22,27 @@ extension ItemDetailsState {
         ScriptedInviteePickerScreenModel(state: InviteePickerState())
     }
 
+    /// The member picker of a preview: two active members and a former one, who stay assigned.
+    @MainActor
+    static func previewMembers(_ assigned: [String]) -> any MemberPickerScreenModel {
+        ScriptedMemberPickerScreenModel(state: .previewMembers)
+    }
+
+    /// A task of a space, assigned to an active and to a former member, with its attribution.
+    static var previewSpaceTask: ItemDetailsState {
+        var state = previewTask
+        state.inSpace = true
+        state.assignees = [
+            MemberView(userId: "u1", name: "Eva Nováková", former: false),
+            MemberView(userId: "u3", name: "petr@x.test", former: true)
+        ]
+        state.attribution = Attribution(
+            createdBy: MemberView(userId: "u1", name: "Eva Nováková", former: false),
+            lastChangedBy: MemberView(userId: "u2", name: "Karel Zlatý", former: false)
+        )
+        return state
+    }
+
     /// The canonical task of the boards, for previews.
     static var previewTask: ItemDetailsState {
         ItemDetailsState(

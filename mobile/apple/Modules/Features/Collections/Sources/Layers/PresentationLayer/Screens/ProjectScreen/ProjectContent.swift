@@ -39,6 +39,7 @@ struct ProjectContent: View {
             if let project = state.project {
                 SubprojectsSection(project: project, send: send, open: { show(.project($0)) })
             }
+            AttributionSection(state: state)
             RelatedSection(related: controls.related(state.related), send: send)
             // A project of a system module (it carries `systemActive`) is deactivated in its settings, never deleted.
             if controls.canEdit && field("systemActive")?.content ?? .empty == .empty {

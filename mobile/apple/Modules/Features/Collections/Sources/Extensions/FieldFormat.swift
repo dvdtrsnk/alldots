@@ -89,8 +89,29 @@ struct FieldFormat {
         case .clock(let time): self.time(time)
         case .choices(let options): options.map(\.label).joined(separator: ", ")
         case .targets(let targets): targets.map(\.title).joined(separator: ", ")
+        case .members(let members): members.isEmpty ? nil : memberNames(members)
         case .blob(_, let filename, _, _): filename
         }
+    }
+
+    /// The names of `members` joined by a comma; a former member's name says so.
+    func memberNames(_ members: [MemberView]) -> String {
+        members.map(memberName).joined(separator: ", ")
+    }
+
+    /// The name of one member of a space, marked when they left it.
+    func memberName(_ member: MemberView) -> String {
+        guard member.former else { return member.name }
+        return String(format: String(localized: "field.member.former", bundle: .module), locale: locale, member.name)
+    }
+
+    /// "Created by Anna" or "Last changed by Anna (former)".
+    func attribution(_ kind: AttributionLines.Line.Kind, _ member: MemberView) -> String {
+        let template = switch kind {
+        case .createdBy: String(localized: "attribution.createdBy", bundle: .module)
+        case .lastChangedBy: String(localized: "attribution.lastChangedBy", bundle: .module)
+        }
+        return String(format: template, locale: locale, memberName(member))
     }
 
     /// A number as a field starts editing from it: every fraction digit it has, no grouping.

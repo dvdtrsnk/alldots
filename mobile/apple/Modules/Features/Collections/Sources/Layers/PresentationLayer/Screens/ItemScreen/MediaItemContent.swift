@@ -45,6 +45,7 @@ struct MediaItemContent: View {
                     }
                 }
             }
+            AttributionSection(state: state)
             if controls.canEdit {
                 Section {
                     Button(role: .destructive) { send(.deletion(.request)) } label: {

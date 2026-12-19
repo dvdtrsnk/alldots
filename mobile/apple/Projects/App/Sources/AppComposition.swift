@@ -59,6 +59,13 @@ final class AppComposition: ObservableObject {
         return models.makeSpace(spaceId: space)
     }
 
+    /// The model of the member picker of the shared space `space`, marking the users `chosen`. The person's own data
+    /// has no members to pick, so there it is an empty picker no screen reaches.
+    func makeMemberPicker(in space: String?, chosen: [String]) -> any MemberPickerScreenModel {
+        guard let space else { return ScriptedMemberPickerScreenModel(state: MemberPickerState(phase: .content)) }
+        return models.makeSpace(spaceId: space).makeMemberPicker(chosen: chosen)
+    }
+
     /// The router of the overview of the shared space `space`, shown on the stack of `tab`.
     func overviewRouter(inSpace space: String, tab: AppTab) -> AppOverviewRouter {
         AppOverviewRouter(context: navigation, tab: tab, space: space)

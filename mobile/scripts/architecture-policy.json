@@ -77,7 +77,7 @@
     "module": ":shared:presentation",
     "baseClass": "ScreenViewModel",
     "leaseType": "SharedViewModelLease",
-    "appleOnly": ["LoginViewModel", "ServerEnvironmentViewModel", "PasswordResetViewModel", "SessionViewModel", "TasksViewModel", "ItemDetailsViewModel", "InviteePickerViewModel", "OverviewViewModel", "SearchViewModel", "CollectionViewModel", "ItemViewModel", "JournalViewModel", "SleepViewModel", "SempThreadViewModel", "SempChatsViewModel", "SempStatusViewModel", "SempRunViewModel", "SempApprovalsViewModel", "SempProjectAgentViewModel", "SempBubbleViewModel", "CalendarViewModel", "CalendarListViewModel", "InvitationsViewModel", "NewCalendarItemViewModel", "ProfileViewModel", "DevicesViewModel", "NotificationSettingsViewModel", "AppModulesSettingsViewModel", "AiUsageViewModel", "TrashViewModel", "InboxViewModel", "MailThreadsViewModel", "MailThreadViewModel", "MailComposeViewModel", "MailFoldersViewModel", "InternetAccountsViewModel", "InternetAccountViewModel", "HabitsViewModel", "RecordingsViewModel", "RecorderViewModel", "TranscriptViewModel", "MeetingViewModel", "InboxCaptureViewModel", "CalendarAgendaViewModel", "NoteEditorViewModel", "ProjectMailSignalsViewModel", "SyncStatusViewModel", "WakeSettingsViewModel", "WakeGuardViewModel", "DebugAlarmViewModel", "SpacesViewModel", "SpaceSettingsViewModel"],
+    "appleOnly": ["LoginViewModel", "ServerEnvironmentViewModel", "PasswordResetViewModel", "SessionViewModel", "TasksViewModel", "ItemDetailsViewModel", "InviteePickerViewModel", "OverviewViewModel", "SearchViewModel", "CollectionViewModel", "ItemViewModel", "JournalViewModel", "SleepViewModel", "SempThreadViewModel", "SempChatsViewModel", "SempStatusViewModel", "SempRunViewModel", "SempApprovalsViewModel", "SempProjectAgentViewModel", "SempBubbleViewModel", "CalendarViewModel", "CalendarListViewModel", "InvitationsViewModel", "NewCalendarItemViewModel", "ProfileViewModel", "DevicesViewModel", "NotificationSettingsViewModel", "AppModulesSettingsViewModel", "AiUsageViewModel", "TrashViewModel", "InboxViewModel", "MailThreadsViewModel", "MailThreadViewModel", "MailComposeViewModel", "MailFoldersViewModel", "InternetAccountsViewModel", "InternetAccountViewModel", "HabitsViewModel", "RecordingsViewModel", "RecorderViewModel", "TranscriptViewModel", "MeetingViewModel", "InboxCaptureViewModel", "CalendarAgendaViewModel", "NoteEditorViewModel", "ProjectMailSignalsViewModel", "SyncStatusViewModel", "WakeSettingsViewModel", "WakeGuardViewModel", "DebugAlarmViewModel", "SpacesViewModel", "SpaceSettingsViewModel", "MemberPickerViewModel"],
     "androidOnly": ["HomeViewModel", "DetailViewModel", "SettingsViewModel"]
   },
   "navigation": {
@@ -937,7 +937,19 @@
         "repeat.rule.yearWeekday.9 %@",
         "repeat.rule.yearWeekday.10 %@",
         "repeat.rule.yearWeekday.11 %@",
-        "repeat.rule.yearWeekday.12 %@"
+        "repeat.rule.yearWeekday.12 %@",
+        "attribution.createdBy",
+        "attribution.lastChangedBy",
+        "member.assignees.edit",
+        "member.assignees.none",
+        "member.assignees.title",
+        "member.former",
+        "member.picker.cancel",
+        "member.picker.done",
+        "member.picker.empty",
+        "member.picker.former",
+        "member.picker.title",
+        "tasks.tab.assignedToMe"
       ]
     },
     {
@@ -1176,7 +1188,10 @@
         "section.collapsed",
         "section.expanded",
         "section.noValue",
-        "section.unsorted"
+        "section.unsorted",
+        "attribution.createdBy",
+        "attribution.lastChangedBy",
+        "field.member.former"
       ]
     },
     {

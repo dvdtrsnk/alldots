@@ -139,10 +139,7 @@ class TasksViewModel internal constructor(
         if (isClosed) return
         if (readOnly && action.writes()) return
         when (action) {
-            is TasksAction.SelectTab -> if (action.tab != state.value.tab && action.tab.offeredIn(state.value)) {
-                update { it.copy(tab = action.tab, newTaskDate = action.tab.newTaskDate(today())) }
-                load(Load.TAB)
-            }
+            is TasksAction.SelectTab -> selectTab(action.tab)
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
             is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters,
             is TasksAction.Search,
@@ -166,10 +163,15 @@ class TasksViewModel internal constructor(
         }
     }
 
-    /** Whether [this] creates, edits, deletes or moves a task: a member who can only read has none of them. */
-    /** The list of the tasks assigned to the person belongs to a space only. */
-    private fun TasksTab.offeredIn(current: TasksState): Boolean = current.inSpace || this != TasksTab.ASSIGNED_TO_ME
+    /** Shows [tab]; the list of the tasks assigned to the person belongs to a space only. */
+    private fun selectTab(tab: TasksTab) {
+        val current = state.value
+        if (tab == current.tab || (tab == TasksTab.ASSIGNED_TO_ME && !current.inSpace)) return
+        update { it.copy(tab = tab, newTaskDate = tab.newTaskDate(today())) }
+        load(Load.TAB)
+    }
 
+    /** Whether [this] creates, edits, deletes or moves a task: a member who can only read has none of them. */
     private fun TasksAction.writes(): Boolean = when (this) {
         is TasksAction.SelectTab,
         TasksAction.ToggleHideDone,

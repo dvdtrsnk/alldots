@@ -24,6 +24,8 @@ struct ItemDetailsScreen<Principal: View>: View {
     let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
     /// Makes the model of the invitee picker of an event; the argument is its `ItemAttendance.invitesByMail`.
     let makeInvitees: @MainActor (Bool) -> any InviteePickerScreenModel
+    /// Makes the model of the member picker of a task of a space; the argument is the user ids assigned now.
+    let makeMembers: @MainActor ([String]) -> any MemberPickerScreenModel
 
     // MARK: - State
     @Environment(\.dismiss)
@@ -34,6 +36,7 @@ struct ItemDetailsScreen<Principal: View>: View {
     @State var skipping = false
     @State private var showingHistory = false
     @State var showingInvitees = false
+    @State var showingMembers = false
     /// The invitees the picker confirmed, asked for once it closed.
     @State var confirmedInvite: InviteeChange?
     /// The change of the invitees waiting for the choice between this event and all events.
@@ -52,11 +55,13 @@ struct ItemDetailsScreen<Principal: View>: View {
         viewModel: @autoclosure @escaping () -> ItemDetailsViewModel,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
         makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel,
+        makeMembers: @escaping @MainActor ([String]) -> any MemberPickerScreenModel,
         principal: Principal
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
         self.makeInvitees = makeInvitees
+        self.makeMembers = makeMembers
         self.principal = principal
     }
 
@@ -148,16 +153,19 @@ private extension ItemDetailsScreen {
             scheduleSection
             if let attendance = state.attendance, controls.offersAttendance { invitedSection(attendance) }
             relationsSection
+            if controls.showsAssignees && !isEvent { assigneesSection }
             if !state.hostEvents.isEmpty && controls.offersRecurrence { hostSection }
             if !state.files.isEmpty { filesSection }
             if controls.canEdit { deleteSection }
             if !isEvent && !state.history.isEmpty { historySection }
+            if controls.showsAttribution, let attribution = state.attribution { attributionSection(attribution) }
         }
         .groupedListStyle()
         .clearsFloatingControls()
         .readOnlyNotice(controls)
         .safeAreaInset(edge: .bottom) { attendanceBar }
         .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
+        .sheet(isPresented: $showingMembers) { memberPicker }
         .sheet(isPresented: $showingInvitees, onDismiss: inviteePickerClosed) {
             inviteePicker(invitesByMail: state.attendance?.invitesByMail ?? false)
         }
@@ -293,11 +301,13 @@ extension ItemDetailsScreen where Principal == EmptyView {
     init(
         viewModel: @autoclosure @escaping () -> ItemDetailsViewModel,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
-        makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel
+        makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel,
+        makeMembers: @escaping @MainActor ([String]) -> any MemberPickerScreenModel
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
         self.makeInvitees = makeInvitees
+        self.makeMembers = makeMembers
         principal = nil
     }
 }
@@ -360,7 +370,8 @@ private extension ItemDetailsScreen {
     ItemDetailsScreen(
         viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewTask)),
         makeNote: ItemDetailsState.previewNote,
-        makeInvitees: ItemDetailsState.previewInvitees
+        makeInvitees: ItemDetailsState.previewInvitees,
+        makeMembers: ItemDetailsState.previewMembers
     )
 }
 
@@ -368,6 +379,7 @@ private extension ItemDetailsScreen {
     ItemDetailsScreen(
         viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewEvent)),
         makeNote: ItemDetailsState.previewNote,
-        makeInvitees: ItemDetailsState.previewInvitees
+        makeInvitees: ItemDetailsState.previewInvitees,
+        makeMembers: ItemDetailsState.previewMembers
     )
 }

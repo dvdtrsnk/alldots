@@ -57,6 +57,12 @@ enum CollectionsIdentifiers {
     /// Followed by the property key.
     static let originPrefix = "item.origin."
     static let pickerSheet = "item.picker"
+    /// Followed by the property key, e.g. `item.members.assignee`: the value that opens the member picker.
+    static let memberPickerButtonPrefix = "item.members."
+    /// The line of an item of a space that names who created it.
+    static let createdByRow = "item.createdBy"
+    /// The line of an item of a space that names who last changed it.
+    static let lastChangedByRow = "item.lastChangedBy"
     /// Followed by the target's id, e.g. `item.picker.candidate.p1`.
     static let pickerCandidatePrefix = "item.picker.candidate."
     static let previewSheet = "item.preview"

@@ -37,6 +37,50 @@ final class NotificationNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testATaskOfASpaceOpensItsDetailsInThatSpaceAndAPersonalTaskInNone() {
+        let context = NavigationContext()
+        let calendar = NotificationStackSpy()
+        context.register(calendar, for: .calendar)
+
+        context.open(.task(id: "t1", spaceId: "s1"))
+        context.open(.task(id: "t2", spaceId: nil))
+
+        XCTAssertEqual(
+            calendar.sheets,
+            [
+                .details(ItemDetailsTarget(kind: .task, id: "t1", tab: .calendar, space: "s1")),
+                .details(ItemDetailsTarget(kind: .task, id: "t2", tab: .calendar))
+            ]
+        )
+    }
+
+    @MainActor
+    func testATaskOfALostSpaceClosesItsSheetAndTellsThePersonOnTheOverview() async throws {
+        let lost = ScriptedLostSpaces()
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.scriptedLostSpaces = lost
+        models.spaceModels["s1"] = space
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        try await eventually { scene.navigation.stack(for: .calendar) != nil }
+        scene.navigation.open(.task(id: "t1", spaceId: "s1"))
+        try await eventually { space.itemDetails == ["t1"] }
+
+        lost.send("s1")
+
+        try await eventually { scene.currentTab == .overview && scene.navigation.lostSpace.isShown }
+        XCTAssertEqual(scene.currentTab, .overview, "A lost space must leave the person on the Overview tab")
+        XCTAssertTrue(scene.navigation.lostSpace.isShown, "The person must be told that the space is gone")
+        XCTAssertNil(
+            (scene.navigation.stack(for: .calendar) as? NavigatorStackAdapter)?.navigator.presentingSheetOrCover,
+            "The task's sheet must close with its space"
+        )
+        window.close()
+    }
+
+    @MainActor
     func testATapBeforeTheCalendarIsShownOpensWhenItsStackRegistersOnce() {
         let context = NavigationContext()
         context.open(.invitations)

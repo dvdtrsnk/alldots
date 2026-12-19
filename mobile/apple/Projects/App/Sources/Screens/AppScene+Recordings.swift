@@ -51,7 +51,10 @@ extension AppScene {
             TasksScreenFactory.details(
                 makeModel: { composition.models(in: space).makeItemDetails(kind: target.kind, itemId: target.id) },
                 makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },
-                makeInvitees: { _ in ScriptedInviteePickerScreenModel(state: InviteePickerState()) },
+                pickers: ItemDetailsPickers(
+                    invitees: { _ in ScriptedInviteePickerScreenModel(state: InviteePickerState()) },
+                    members: { composition.makeMemberPicker(in: space, chosen: $0) }
+                ),
                 router: target.tab.map { composition.itemDetailsRouter(in: $0, space: space) }
             )
         } else if target.kind == .event, let tab = target.tab {
@@ -60,7 +63,10 @@ extension AppScene {
             TasksScreenFactory.details(
                 makeModel: { composition.models.makeItemDetails(kind: target.kind, itemId: target.id) },
                 makeNote: { composition.models.makeNoteEditor(source: $0) },
-                makeInvitees: { composition.models.makeInviteePicker(invitesByMail: $0) },
+                pickers: ItemDetailsPickers(
+                    invitees: { composition.models.makeInviteePicker(invitesByMail: $0) },
+                    members: { composition.makeMemberPicker(in: nil, chosen: $0) }
+                ),
                 router: target.tab.map { composition.itemDetailsRouter(in: $0) }
             )
         }

@@ -18,6 +18,29 @@ extension SharedDetailsMappingTests {
         }
     }
 
+    @MainActor
+    func testDetailsMapsTheAssigneesAndWhoCreatedAndLastChangedTheItem() {
+        let plain = Details.state(detailsState(.content))
+        XCTAssertEqual(plain.assignees, [])
+        XCTAssertNil(plain.attribution)
+
+        let shared = Details.state(
+            detailsState(
+                .content,
+                assignees: [SharedSDK.MemberView(userId: "u1", name: "Eva", former: false)],
+                attribution: SharedSDK.Attribution(
+                    createdBy: SharedSDK.MemberView(userId: "u1", name: "Eva", former: false),
+                    lastChangedBy: nil
+                )
+            )
+        )
+        XCTAssertEqual(shared.assignees, [MemberView(userId: "u1", name: "Eva", former: false)])
+        XCTAssertEqual(
+            shared.attribution,
+            Attribution(createdBy: MemberView(userId: "u1", name: "Eva", former: false), lastChangedBy: nil)
+        )
+    }
+
     func detailsState(
         _ phase: SharedSDK.ItemDetailsPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -55,7 +78,9 @@ extension SharedDetailsMappingTests {
         seriesEnd: String? = nil,
         askingScope: Bool = false,
         inSpace: Bool = false,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        assignees: [SharedSDK.MemberView] = [],
+        attribution: SharedSDK.Attribution? = nil
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase,
@@ -98,7 +123,9 @@ extension SharedDetailsMappingTests {
             sentAnswer: sentAnswer,
             canTrackHabit: true, habit: true, habitSaving: false,
             inSpace: inSpace,
-            readOnly: readOnly
+            readOnly: readOnly,
+            assignees: assignees,
+            attribution: attribution
         )
     }
 }

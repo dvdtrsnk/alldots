@@ -1,7 +1,9 @@
 package cz.alldots.app.presentation
 
 /** How a native screen draws and edits a property. */
-enum class FieldKind { TEXT, LONG_TEXT, NUMBER, SELECT, MULTI_SELECT, DATE, TIME, CHECKBOX, RELATION, FILE, URL, MEMBER }
+enum class FieldKind {
+    TEXT, LONG_TEXT, NUMBER, SELECT, MULTI_SELECT, DATE, TIME, CHECKBOX, RELATION, FILE, URL, MEMBER
+}
 
 /** A choice of a select property, its label already in the language of the signed-in person. */
 data class OptionView(val key: String, val label: String, val color: String?, val icon: String? = null)

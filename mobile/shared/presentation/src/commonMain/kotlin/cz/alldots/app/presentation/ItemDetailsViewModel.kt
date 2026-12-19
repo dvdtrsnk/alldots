@@ -229,7 +229,7 @@ class ItemDetailsViewModel internal constructor(
                     }
                 }
                 is RepositoryResult.Content -> {
-                    names = namesOf(result.value)
+                    names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
                     ensureActive()
                     item = result.value
                     publish()
@@ -250,7 +250,7 @@ class ItemDetailsViewModel internal constructor(
             if (pendingWrites > 0) return@launch
             when {
                 result is RepositoryResult.Content -> {
-                    names = namesOf(result.value)
+                    names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
                     ensureActive()
                     item = result.value
                     publish()
@@ -307,7 +307,7 @@ class ItemDetailsViewModel internal constructor(
                     dependencies.calendar.ended(shown, result)
                     when (result) {
                         is RepositoryResult.Content -> {
-                            names = namesOf(result.value)
+                            names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
                             accept(result.value)
                             dependencies.undo.edited(current, result.value, change, following)
                         }
@@ -400,17 +400,6 @@ class ItemDetailsViewModel internal constructor(
             if (found != null) choices = found
             publish(choicesFailed = found == null)
         }
-    }
-
-    /**
-     * The names of the members [written] mentions, from the members list read again only when it names someone the
-     * last one did not; the last names stay when the list cannot be read.
-     */
-    private suspend fun namesOf(written: WorkItem): MemberNames? {
-        val directory = dependencies.directory ?: return null
-        val mentioned = written.assignees + listOfNotNull(written.createdBy, written.lastEditedBy)
-        names?.takeIf { it.names(mentioned) }?.let { return it }
-        return directory.members()?.let(::MemberNames) ?: names
     }
 
     /** Shows the item; [asking] is whether the question of [ItemDetailsState.askingScope] is shown with it. */

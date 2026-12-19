@@ -1,7 +1,9 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
+import cz.alldots.app.domain.WorkItem
 
 /**
  * A member of a space as a screen names them: [name] is the display name, else the e-mail address. A [former] member
@@ -34,3 +36,13 @@ internal class MemberNames(members: List<SpaceMember>) {
         return if (created == null && changed == null) null else Attribution(created, changed)
     }
 }
+
+/**
+ * The names of the members [mentioned] names: [known] when it names them all, else the members list read again, and
+ * [known] when that cannot be read.
+ */
+internal suspend fun SpaceDirectory.namesFor(mentioned: Collection<String>, known: MemberNames?): MemberNames? =
+    if (known != null && known.names(mentioned)) known else members()?.let(::MemberNames) ?: known
+
+/** The users a task or event names: who it is assigned to, who created it and who last changed it. */
+internal fun WorkItem.mentionedUsers(): List<String> = assignees + listOfNotNull(createdBy, lastEditedBy)

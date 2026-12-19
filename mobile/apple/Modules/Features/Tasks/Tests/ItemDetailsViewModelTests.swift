@@ -39,7 +39,8 @@ final class ItemDetailsViewModelTests: XCTestCase {
             .removeFile("f1"), .unlink(.project), .relink(.people), .delete,
             .answerAttendance(.accept, onlyOccurrence: false), .answerAttendance(.tentative, onlyOccurrence: true),
             .invite([Invitee(address: "eva@x.test", name: nil, personId: nil)], onlyOccurrence: true, mailboxId: "m1"),
-            .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1")
+            .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1"),
+            .setAssignees(["u1", "u3"]), .setAssignees([])
         ]
         actions.forEach(viewModel.send)
         XCTAssertEqual(model.actions, actions)

@@ -126,7 +126,7 @@ class ItemViewModel internal constructor(
                 }
                 // An item read before the switch, arriving after it, is not shown.
                 is Answer.Done -> if (!finishIfSwitchedOff(AppModuleKey.owningDatabase(answered.value.database.key))) {
-                    names = namesOf(answered.value)
+                    names = directory?.namesFor(answered.value.item.mentionedUsers(), names) ?: names
                     ensureActive()
                     detail = answered.value
                     update { itemState(answered.value, it, project.includeSubprojects, readOnly, names) }
@@ -188,17 +188,6 @@ class ItemViewModel internal constructor(
                 writes.update(current.database, itemId, current.item.version, changes)
             }
         }
-    }
-
-    /**
-     * The names of the members [detail] mentions, from the members list read again only when it names someone the
-     * last one did not; the last names stay when the list cannot be read.
-     */
-    private suspend fun namesOf(detail: ItemDetail): MemberNames? {
-        val directory = directory ?: return null
-        val mentioned = detail.item.mentionedUsers()
-        names?.takeIf { it.names(mentioned) }?.let { return it }
-        return directory.members()?.let(::MemberNames) ?: names
     }
 
     /** [fields] as the item's detail shows them to a member who can only read, or can write again. */

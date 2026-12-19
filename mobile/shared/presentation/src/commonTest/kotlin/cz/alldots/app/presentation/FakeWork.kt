@@ -26,6 +26,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -47,6 +48,9 @@ fun aTask(
     flagged: Boolean = false,
     version: String = "v1",
     seriesId: String? = null,
+    assignees: List<String> = emptyList(),
+    createdBy: String? = null,
+    lastEditedBy: String? = null,
 ) = WorkItem(
     kind = ItemKind.TASK,
     id = id,
@@ -58,6 +62,9 @@ fun aTask(
     project = project,
     flagged = flagged,
     series = seriesId?.let { SeriesPlace(it, date.orEmpty()) },
+    assignees = assignees,
+    createdBy = createdBy,
+    lastEditedBy = lastEditedBy,
 )
 
 /**
@@ -66,6 +73,9 @@ fun aTask(
  */
 class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     var onTasks: suspend (TaskScope) -> RepositoryResult<List<WorkItem>> = { RepositoryResult.Content(emptyList()) }
+
+    /** When set, answers the task lists, with the member they are asked for, instead of [onTasks]. */
+    var onTasksOf: (suspend (TaskScope, String?) -> RepositoryResult<List<WorkItem>>)? = null
     var onCreate: suspend (
         NewTask
     ) -> RepositoryResult<WorkItem> = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
@@ -85,6 +95,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     var peopleAnswer: RepositoryResult<List<EntityRef>> = RepositoryResult.Content(listOf(EntityRef("u1", "Karel")))
 
     val scopes = mutableListOf<TaskScope>()
+
+    /** Every task list asked for, as `scope to assignee`. */
+    val taskQueries = mutableListOf<Pair<TaskScope, String?>>()
     val created = mutableListOf<NewTask>()
     val updates = mutableListOf<Pair<WorkItem, ItemChange>>()
     val deleted = mutableListOf<String>()
@@ -184,9 +197,10 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     }
 
     private val taskRepository = object : TaskRepository {
-        override suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>> {
+        override suspend fun tasks(scope: TaskScope, assignee: String?): RepositoryResult<List<WorkItem>> {
             scopes += scope
-            return onTasks(scope)
+            taskQueries += scope to assignee
+            return onTasksOf?.invoke(scope, assignee) ?: onTasks(scope)
         }
 
         override suspend fun create(task: NewTask): RepositoryResult<WorkItem> {
@@ -240,7 +254,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     /** The undo center the ViewModels of [factory] store their changes in. */
     val undo = UndoCenter()
 
-    fun factory(access: SpaceAccess? = null) = WorkViewModelFactory(
+    fun factory(access: SpaceAccess? = null, directory: SpaceDirectory? = null) = WorkViewModelFactory(
         taskRepository,
         itemRepository,
         catalogRepository,
@@ -251,6 +265,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         undo,
         enabledAppModules,
         access,
+        directory,
     )
 }
 

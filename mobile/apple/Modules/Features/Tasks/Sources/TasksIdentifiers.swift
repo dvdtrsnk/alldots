@@ -131,4 +131,17 @@ enum TasksIdentifiers {
     /// Followed by the picked address.
     static let inviteesSavePrefix = "invitees.save."
     static let inviteesSendLink = "invitees.sendLink"
+
+    /// The row of the Podrobnosti of a task that names the assignees; it opens the member picker for an editor.
+    static let assigneesRow = "taskDetails.assignees"
+    /// Followed by the assignee's user id.
+    static let assigneeNamePrefix = "taskDetails.assignees.name."
+    static let createdByRow = "taskDetails.createdBy"
+    static let lastChangedByRow = "taskDetails.lastChangedBy"
+
+    static let memberPickerScreen = "members.screen"
+    static let memberPickerCancel = "members.cancel"
+    static let memberPickerDone = "members.done"
+    /// Followed by the member's user id.
+    static let memberPickerRowPrefix = "members.row."
 }
