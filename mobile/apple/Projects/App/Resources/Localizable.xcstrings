@@ -1369,6 +1369,54 @@
         }
       }
     },
+    "intent.clearTrigger.code" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kód spouštěče"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trigger code"
+          }
+        }
+      }
+    },
+    "intent.clearTrigger.description" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odstraní z notifikačního centra notifikaci spouštěče spánku podle jeho kódu. Zkratky spouštěčů z Alldots touto akcí začínají."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removes the notification of a sleep trigger from the notification centre by its code. The trigger shortcuts from Alldots start with this action."
+          }
+        }
+      }
+    },
+    "intent.clearTrigger.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smazat notifikaci spouštěče"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear trigger notification"
+          }
+        }
+      }
+    },
     "intent.refresh.description" : {
       "localizations" : {
         "cs" : {
