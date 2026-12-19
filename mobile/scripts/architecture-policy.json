@@ -246,6 +246,9 @@
         "intent.refresh.description",
         "intent.refresh.done",
         "intent.refresh.signIn",
+        "intent.clearTrigger.title",
+        "intent.clearTrigger.description",
+        "intent.clearTrigger.code",
         "Refresh ${applicationName}",
         "Update ${applicationName}"
       ],

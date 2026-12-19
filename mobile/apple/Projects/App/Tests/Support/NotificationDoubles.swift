@@ -149,6 +149,7 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
     private(set) var authorizationRequests = 0
     private(set) var removed: [[String]] = []
     private(set) var deliveredRemovals = 0
+    var delivered: [LocalNotification] = []
     private(set) var scheduled: [LocalNotification] = []
     private(set) var badges: [Int] = []
 
@@ -178,8 +179,14 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
         pending.removeAll { identifiers.contains($0.identifier) }
     }
 
+    func delivered() async -> [LocalNotification] { delivered }
+
     func removeAllDelivered() {
         deliveredRemovals += 1
+    }
+
+    func removeDelivered(_ identifiers: [String]) {
+        delivered.removeAll { identifiers.contains($0.identifier) }
     }
 
     func schedule(_ notification: LocalNotification) async {
