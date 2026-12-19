@@ -25,6 +25,7 @@ import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -239,7 +240,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     /** The undo center the ViewModels of [factory] store their changes in. */
     val undo = UndoCenter()
 
-    fun factory() = WorkViewModelFactory(
+    fun factory(access: SpaceAccess? = null) = WorkViewModelFactory(
         taskRepository,
         itemRepository,
         catalogRepository,
@@ -249,6 +250,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         calendarChanges,
         undo,
         enabledAppModules,
+        access,
     )
 }
 

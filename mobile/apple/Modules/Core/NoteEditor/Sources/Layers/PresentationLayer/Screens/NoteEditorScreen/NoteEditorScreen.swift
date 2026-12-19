@@ -149,6 +149,7 @@ private extension NoteEditorScreen {
             if viewModel.variant == .full {
                 NoteEditorHeader(
                     state: state,
+                    isEditable: viewModel.canEdit,
                     trail: viewModel.trail,
                     hint: hint,
                     focusTitle: viewModel.focusTitle,
@@ -156,6 +157,7 @@ private extension NoteEditorScreen {
                     onFirstBlock: { if let first = state.blocks.first { viewModel.beginEditing(first.id, at: 0) } }
                 )
             }
+            if state.readOnly && viewModel.variant == .full { NoteReadOnlyNotice() }
             if let problem = state.problem { NoteProblemBanner(problem: problem) { viewModel.send(.dismissProblem) } }
             ForEach(NoteFolding.visible(state.blocks, folded: folded)) { block in
                 slot(block)
@@ -165,7 +167,7 @@ private extension NoteEditorScreen {
             }
                 .animation(.snappy(duration: 0.3), value: state.blocks.map(\.id))
                 .animation(.snappy(duration: 0.25), value: folded)
-            if !interaction.selecting { tapBelow }
+            if !interaction.selecting && viewModel.canEdit { tapBelow }
         }
         .padding(.horizontal, viewModel.variant == .full ? Theme.Spacing.medium : 0)
     }
@@ -186,7 +188,8 @@ private extension NoteEditorScreen {
             block: block,
             presentation: presentation(of: block),
             isEditing: viewModel.editingBlockId == block.id,
-            swipes: viewModel.variant.stylesBySwipe(block),
+            swipes: viewModel.canEdit && viewModel.variant.stylesBySwipe(block),
+            isInteractive: viewModel.canEdit,
             onDragged: {
                 interaction.dragged(
                     block,

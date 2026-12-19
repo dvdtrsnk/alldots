@@ -30,7 +30,8 @@ data class PropertyOption(val key: String, val label: String, val color: String?
 
 /**
  * One property of a database. [system] is true for a property the system or a module owns: the person does not
- * edit it. [targetDatabaseId] is set for a relation.
+ * edit it. [targetDatabaseId] is set for a relation. A [personal] property keeps one value per member in a space, which
+ * a member writes through the personal route even where they may edit nothing else.
  */
 data class CollectionProperty(
     val id: String,
@@ -41,6 +42,7 @@ data class CollectionProperty(
     val targetDatabaseId: String?,
     val system: Boolean,
     val filterable: Boolean,
+    val personal: Boolean = false,
 )
 
 /** An order by a property of the database, or by an item timestamp ([systemKey] is `createdAt` or `updatedAt`). */

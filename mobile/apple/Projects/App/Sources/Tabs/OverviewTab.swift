@@ -8,7 +8,7 @@ enum OverviewTab {
     @MainActor
     static func root(_ composition: AppComposition) -> some View {
         OverviewScreenFactory.overview(
-            makeModel: { composition.models.makeOverview() },
+            makeModel: { composition.makePersonalOverview() },
             makeSearch: { composition.models.makeSearch() },
             router: composition.overviewRouter
         )

@@ -87,7 +87,9 @@ extension SharedItemDetailsScreenModel {
             attendance: state.attendance.map(ItemAttendance.init),
             sentAnswer: state.sentAnswer.map(AttendanceReply.init),
             repeating: state.repeating,
-            askingScope: state.askingScope
+            askingScope: state.askingScope,
+            inSpace: state.inSpace,
+            readOnly: state.readOnly
         )
     }
 

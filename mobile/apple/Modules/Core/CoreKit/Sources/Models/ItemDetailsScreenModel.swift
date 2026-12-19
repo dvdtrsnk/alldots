@@ -82,6 +82,10 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// A change of an occurrence of a repeating event waits to be told whether it is for this occurrence alone or for
     /// the later ones too.
     public var askingScope: Bool
+    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
+    public var inSpace: Bool
+    /// The member can only read the space: the screen offers no create, edit, trash or reorder.
+    public var readOnly: Bool
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -123,7 +127,9 @@ public struct ItemDetailsState: Equatable, Sendable {
         attendance: ItemAttendance? = nil,
         sentAnswer: AttendanceReply? = nil,
         repeating: Bool = false,
-        askingScope: Bool = false
+        askingScope: Bool = false,
+        inSpace: Bool = false,
+        readOnly: Bool = false
     ) {
         self.phase = phase
         self.kind = kind
@@ -165,6 +171,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.sentAnswer = sentAnswer
         self.repeating = repeating
         self.askingScope = askingScope
+        self.inSpace = inSpace
+        self.readOnly = readOnly
     }
 }
 

@@ -24,6 +24,7 @@ struct ItemScreen: View {
             .inlineNavigationTitle()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.itemScreen)
+            .environment(\.spaceControls, SpaceControls(viewModel.state))
             .observing(leavingWhen: viewModel.state.deleted) { await viewModel.observe() }
             .onAppear {
                 viewModel.takeCurrentState()
@@ -62,6 +63,7 @@ private extension ItemScreen {
                 ItemContent(state: state, header: header, send: viewModel.send)
             }
         }
+        .readOnlyNotice(SpaceControls(state))
         .refreshesInBackground { viewModel.send(.refresh) }
         .sheet(isPresented: pickerBinding) {
             if let picker = state.picker { RelationPickerSheet(picker: picker, send: viewModel.send) }
@@ -112,6 +114,8 @@ struct ItemContent: View {
 
     // MARK: - State
     @State private var titleDraft = ""
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -125,12 +129,16 @@ struct ItemContent: View {
             Section(header: Text("item.page", bundle: .module)) {
                 PagePanel(page: state.page, placeholder: "item.page.placeholder", send: send)
             }
-            RelatedSection(related: state.related, send: send)
-            Section {
-                Button(role: .destructive) { send(.deletion(.request)) } label: { Text("item.delete", bundle: .module) }
+            RelatedSection(related: controls.related(state.related), send: send)
+            if controls.canEdit {
+                Section {
+                    Button(role: .destructive) { send(.deletion(.request)) } label: {
+                        Text("item.delete", bundle: .module)
+                    }
                     .listRowButton()
                     .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
+                }
             }
         }
         .onAppear { titleDraft = header.title }
@@ -152,6 +160,7 @@ private extension ItemContent {
             VStack(alignment: .leading, spacing: 2) {
                 TextField(text: $titleDraft) { Text("item.title.placeholder", bundle: .module) }
                     .font(.title2.weight(.semibold))
+                    .disabled(!controls.canEdit)
                     .onSubmit { send(.edit(.rename(titleDraft))) }
                     .accessibilityIdentifier(CollectionsIdentifiers.itemTitle)
                 Text(header.databaseName).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)

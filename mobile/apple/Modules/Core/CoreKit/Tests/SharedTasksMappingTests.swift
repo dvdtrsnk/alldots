@@ -19,6 +19,16 @@ final class SharedTasksMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTasksMapsWhetherTheyAreInASpaceAndWhetherTheMemberCanOnlyRead() {
+        let flags = [(false, false), (true, false), (true, true)]
+        for (inSpace, readOnly) in flags {
+            let state = Tasks.state(tasksState(.content, inSpace: inSpace, readOnly: readOnly))
+            XCTAssertEqual(state.inSpace, inSpace)
+            XCTAssertEqual(state.readOnly, readOnly)
+        }
+    }
+
+    @MainActor
     func testTasksMapsTheFilterTheCountsAndTheNotice() {
         let state = Tasks.state(
             tasksState(
@@ -262,7 +272,9 @@ private extension SharedTasksMappingTests {
         projectOptions: [SharedSDK.TaskFilterOption] = [],
         matchesNothing: Bool = false,
         notice: SharedSDK.FailureKind? = nil,
-        deleted: SharedSDK.DeletedTask? = nil
+        deleted: SharedSDK.DeletedTask? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false
     ) -> SharedSDK.TasksState {
         SharedSDK.TasksState(
             phase: phase,
@@ -284,7 +296,9 @@ private extension SharedTasksMappingTests {
             projectAllCount: 8,
             matchesNothing: matchesNothing,
             notice: notice,
-            deleted: deleted
+            deleted: deleted,
+            inSpace: inSpace,
+            readOnly: readOnly
         )
     }
 }

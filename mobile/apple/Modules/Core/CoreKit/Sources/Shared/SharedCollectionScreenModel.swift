@@ -69,7 +69,9 @@ extension SharedCollectionScreenModel {
             canUpload: state.canUpload,
             creating: state.creating,
             writeFailure: state.writeFailure.map(Failed.init),
-            tree: state.tree.map(tree)
+            tree: state.tree.map(tree),
+            inSpace: state.inSpace,
+            readOnly: state.readOnly
         )
     }
 

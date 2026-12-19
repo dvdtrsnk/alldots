@@ -47,7 +47,7 @@ extension TasksScreen {
     func reorderable(_ list: some View) -> some View {
         list.reorderArea(
             reorder,
-            isEnabled: session == nil && !searching && !isSearching,
+            isEnabled: session == nil && !searching && !isSearching && controls.canEdit,
             canNest: { row($0)?.nestTargets.contains($1) ?? false },
             canDrop: { $0.destination != .late || $0.from == .late },
             onMove: { move in

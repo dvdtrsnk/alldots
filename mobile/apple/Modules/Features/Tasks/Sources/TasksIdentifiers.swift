@@ -2,6 +2,8 @@
 enum TasksIdentifiers {
 
     static let screen = "tasks.screen"
+    /// The line that says the member can only read the space.
+    static let readOnlyNotice = "tasks.readOnly"
     static let historyButton = "tasks.details.history"
     static let historySheet = "tasks.history.sheet"
     static let historyClose = "tasks.history.close"

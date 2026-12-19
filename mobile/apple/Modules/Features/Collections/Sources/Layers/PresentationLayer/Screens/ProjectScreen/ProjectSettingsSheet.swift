@@ -15,6 +15,8 @@ struct ProjectSettingsSheet: View {
 
     // MARK: - State
     @State private var isChoosingTags = false
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -24,7 +26,7 @@ struct ProjectSettingsSheet: View {
                 deadlineSection
                 tagsSection
                 pinnedSection
-                mailSignalsSection
+                if controls.showsPersonalFeatures { mailSignalsSection }
             }
             .clearsFloatingControls()
             .sheet(isPresented: $isChoosingTags) {

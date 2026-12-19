@@ -1,12 +1,15 @@
 import CalendarFeature
 import CollectionsFeature
+import CoreKit
 import DesignSystem
 import InboxFeature
 import JournalFeature
 import NotesFeature
+import OverviewFeature
 import SempFeature
 import SleepFeature
 import SwiftUI
+import TasksFeature
 
 // Concrete views for destinations of `AppScene.destinationView`: opaque helper functions inside its large
 // conditional-content tree crash the Swift 6.4 compiler while it emits a reabstraction thunk.
@@ -57,6 +60,39 @@ struct NewItemSheet: View {
     }
 }
 
+/// The Tasks screen, started as `start` says, on the stack of `tab`; `space` is the shared space whose tasks it shows.
+struct TasksDestination: View {
+
+    let start: TasksStart
+    let tab: AppTab
+    let space: String?
+    let composition: AppComposition
+
+    var body: some View {
+        TasksScreenFactory.tasks(
+            makeModel: { composition.models(in: space).makeTasks(start: start) },
+            router: composition.tasksRouter(in: tab, space: space)
+        )
+    }
+}
+
+/// A collection of any database, narrowed by `target`, on the stack of `tab`; `space` is the shared space it is of.
+struct CollectionDestination: View {
+
+    let target: CollectionTarget
+    let tab: AppTab
+    let space: String?
+    let composition: AppComposition
+
+    var body: some View {
+        CollectionsScreenFactory.collection(
+            target,
+            makeModel: { composition.models(in: space).makeCollection(target: $0) },
+            router: composition.collectionsRouter(in: tab, space: space)
+        )
+    }
+}
+
 /// The page of notes of an item, on the stack of `tab`.
 struct NotesDestination: View {
 
@@ -65,6 +101,8 @@ struct NotesDestination: View {
     /// The titles of the pages above a subpage, outermost first; empty for a page of its own.
     let trail: [String]
     let focusTitle: Bool
+    /// The shared space the page belongs to, nil for a page of the person's own.
+    let space: String?
     let composition: AppComposition
 
     var body: some View {
@@ -73,9 +111,30 @@ struct NotesDestination: View {
             trail: trail,
             focusTitle: focusTitle,
             makeModel: {
-                composition.models.makeNoteEditor(source: .page(itemId: itemId, titleEditable: !trail.isEmpty))
+                composition.models(in: space)
+                    .makeNoteEditor(source: .page(itemId: itemId, titleEditable: !trail.isEmpty))
             },
-            router: composition.notesRouter(in: tab)
+            router: composition.notesRouter(in: tab, space: space)
+        )
+    }
+}
+
+/// The overview of a shared space, on the stack of `tab`, titled with the space's `name`. Its rows open the tasks, the
+/// projects and the collections of that space only.
+struct SpaceDestination: View {
+
+    let spaceId: String
+    let name: String
+    let tab: AppTab
+    let composition: AppComposition
+
+    var body: some View {
+        OverviewScreenFactory.overview(
+            title: name,
+            makeModel: { composition.models(in: spaceId).makeOverview() },
+            // A space's overview has no search: the screen never asks for the model.
+            makeSearch: { ScriptedSearchScreenModel(state: SearchState()) },
+            router: composition.overviewRouter(inSpace: spaceId, tab: tab)
         )
     }
 }
@@ -115,9 +174,9 @@ struct SleepDestination: View {
                 makeWakeSettings: { composition.models.makeWakeSettings() }
             )
             .itemZoomDestination(ItemZoomID.sleep(night: night))
-        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars, .invitations,
-             .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
-             .sempProjectAgent, .sempStatus, .recordings, .transcript, .calendarAgenda, .habits:
+        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars,
+             .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
+             .projectMailSignals, .sempProjectAgent, .sempStatus, .recordings, .transcript, .calendarAgenda, .habits:
             EmptyView()
         }
     }
@@ -150,7 +209,7 @@ struct ShellDestination: View {
                 makeModel: { composition.models.makeSempStatus() },
                 router: composition.sempRouter
             )
-        case .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
+        case .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
              .projectMailSignals, .recordings, .transcript, .calendarAgenda, .habits:
             EmptyView()

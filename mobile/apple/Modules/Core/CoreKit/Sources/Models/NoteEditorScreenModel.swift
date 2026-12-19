@@ -138,6 +138,8 @@ public struct NoteEditorState: Equatable, Sendable {
     public var caretRequest: Int
     /// The deepest indent a block may have.
     public var maxIndent: Int
+    /// The member can only read the space the page is in: the page offers no edit.
+    public var readOnly: Bool
 
     public init(
         phase: NoteEditorPhase,
@@ -151,7 +153,8 @@ public struct NoteEditorState: Equatable, Sendable {
         problem: NoteEditorProblem? = nil,
         caret: NoteEditorCaret? = nil,
         caretRequest: Int = 0,
-        maxIndent: Int
+        maxIndent: Int,
+        readOnly: Bool = false
     ) {
         self.phase = phase
         self.title = title
@@ -165,6 +168,7 @@ public struct NoteEditorState: Equatable, Sendable {
         self.caret = caret
         self.caretRequest = caretRequest
         self.maxIndent = maxIndent
+        self.readOnly = readOnly
     }
 }
 

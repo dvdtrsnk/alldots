@@ -1,6 +1,8 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -11,6 +13,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 private const val SPACES_PATH = "/api/spaces"
 private const val LOST_BUFFER = 16
+private const val FORBIDDEN_STATUS = 403
+private const val READ_ONLY_CODE = "space_read_only"
 
 /**
  * Which spaces the signed-in person is an active member of, as the device last read `GET /api/spaces` from the server.
@@ -34,6 +38,37 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     private fun lose(space: String) {
         epochs.store(epochs.load() + (space to epochOf(space) + 1))
+        while (true) {
+            val current = accesses.load()
+            if (accesses.compareAndSet(current, current - space)) return
+        }
+    }
+
+    private val accesses = AtomicReference<Map<String, SpaceAccess>>(emptyMap())
+
+    /** What the member may do in [space], the one object of the space until it is lost. */
+    fun accessOf(space: String): SpaceAccess {
+        while (true) {
+            val current = accesses.load()
+            current[space]?.let { return it }
+            val created = SpaceAccess { roleIn(space) }
+            if (accesses.compareAndSet(current, current + (space to created))) return created
+        }
+    }
+
+    private suspend fun roleIn(space: String): SpaceRole? {
+        val listed = (HttpSpacesRepository(api).spaces() as? RepositoryResult.Content)?.value ?: return null
+        return listed.firstOrNull { it.id == space }?.role
+    }
+
+    /**
+     * A write of [space] that the server refused as read-only ends what the member may do there. A space that was lost
+     * has no access any more, and a refusal that arrives late does not make a new one.
+     */
+    fun refused(response: ApiResponse.Failure, space: String?) {
+        if (space != null && response.status == FORBIDDEN_STATUS && response.errorCode() == READ_ONLY_CODE) {
+            accesses.load()[space]?.writeRefused()
+        }
     }
 
     private val lock = Mutex()

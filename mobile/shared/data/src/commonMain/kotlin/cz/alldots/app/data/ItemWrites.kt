@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -10,6 +11,8 @@ import kotlinx.serialization.json.put
 
 /** The writes of the generic item API that every collection of the app shares; see [ItemsApi] for the reads. */
 internal class ItemWrites(private val api: AuthenticatedApi) {
+    private val personal = PersonalProperties(api)
+
     /** `POST /api/databases/:id/items`, optionally with relations set in the same call. */
     suspend fun create(
         databaseId: String,
@@ -35,8 +38,32 @@ internal class ItemWrites(private val api: AuthenticatedApi) {
         return api.send(HttpMethod.Post, "/api/databases/$databaseId/items", body = body.toString()).decode()
     }
 
-    /** `PATCH /api/items/:id` of [properties], refused with [FailureKind.REJECTED] when [ifVersion] is stale. */
-    suspend fun patch(itemId: String, properties: JsonObject, ifVersion: String): RepositoryResult<ItemDto> {
+    /**
+     * `PATCH /api/items/:id` of [properties], refused with [FailureKind.REJECTED] when [ifVersion] is stale. In a space,
+     * the personal properties of the database [databaseKey] go to the member's own values instead
+     * ([setPersonal]), after the rest, and the answer is the item with both written.
+     */
+    suspend fun patch(
+        itemId: String,
+        properties: JsonObject,
+        ifVersion: String,
+        databaseKey: String? = null,
+    ): RepositoryResult<ItemDto> {
+        val split = personal.split(databaseKey, properties)
+        return when {
+            split.personal.isEmpty() -> send(itemId, properties, ifVersion)
+            split.shared.isEmpty() -> setPersonal(itemId, split.personal)
+            else -> send(itemId, split.shared, ifVersion).then { setPersonal(itemId, split.personal) }
+        }
+    }
+
+    /** `PUT /api/items/:id/personal`: the member's own [values] of the item's personal properties, `null` clears one. */
+    suspend fun setPersonal(itemId: String, values: JsonObject): RepositoryResult<ItemDto> {
+        val body = buildJsonObject { put("values", values) }
+        return api.send(HttpMethod.Put, "/api/items/$itemId/personal", body = body.toString()).decode()
+    }
+
+    private suspend fun send(itemId: String, properties: JsonObject, ifVersion: String): RepositoryResult<ItemDto> {
         val body = buildJsonObject {
             put("properties", properties)
             put("ifVersion", ifVersion)

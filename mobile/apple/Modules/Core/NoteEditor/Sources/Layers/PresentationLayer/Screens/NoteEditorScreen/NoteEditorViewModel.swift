@@ -26,6 +26,7 @@ final class NoteEditorViewModel: ObservableObject {
     private let model: any NoteEditorScreenModel
     private let router: any NoteEditorRouting
     private let onTextChanged: @MainActor (String) -> Void
+    private let isEditable: Bool
 
     // MARK: - Published Properties
     @Published private(set) var state: NoteEditorState
@@ -46,7 +47,8 @@ final class NoteEditorViewModel: ObservableObject {
         focusTitle: Bool = false,
         model: any NoteEditorScreenModel,
         router: any NoteEditorRouting,
-        onTextChanged: @escaping @MainActor (String) -> Void
+        onTextChanged: @escaping @MainActor (String) -> Void,
+        isEditable: Bool = true
     ) {
         self.variant = variant
         self.trail = trail
@@ -54,10 +56,14 @@ final class NoteEditorViewModel: ObservableObject {
         self.model = model
         self.router = router
         self.onTextChanged = onTextChanged
+        self.isEditable = isEditable
         state = model.state
     }
 
     // MARK: - Methods
+    /// Whether the note can be changed: its owner allows it and the member is not limited to reading the space.
+    var canEdit: Bool { isEditable && !state.readOnly }
+
     /// Applies shared state and routes shared effects until the editor's task is cancelled. A change is read as the
     /// model's current state, not the copy it came with: that copy can arrive after `send` already took a newer one,
     /// and showing it would undo what was typed since.
@@ -86,15 +92,19 @@ final class NoteEditorViewModel: ObservableObject {
     }
 
     func typing(_ typing: NoteEditorTyping) {
+        guard canEdit else { return }
         send(.typing(typing))
     }
 
     func edit(_ edit: NoteEditorBlockEdit) {
+        guard canEdit else { return }
         send(.blocks(edit))
     }
 
-    /// Starts editing `blockId` with the cursor `offset` units into its text.
+    /// Starts editing `blockId` with the cursor `offset` units into its text; a note that cannot be changed has no
+    /// block to edit.
     func beginEditing(_ blockId: String, at offset: Int) {
+        guard canEdit else { return }
         editingBlockId = blockId
         requests += 1
         caretTarget = NoteCaretTarget(blockId: blockId, offset: offset, request: requests)

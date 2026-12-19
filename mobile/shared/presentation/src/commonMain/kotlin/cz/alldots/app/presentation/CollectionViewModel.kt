@@ -10,6 +10,7 @@ import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.OpenedCollection
 import cz.alldots.app.domain.PropertyKind
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -48,7 +49,11 @@ class CollectionViewModel internal constructor(
     changes: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     undo: CollectionUndo? = null,
-) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(CollectionState()) {
+    private val access: SpaceAccess? = null,
+) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(
+    CollectionState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var inputs = Inputs()
     private var loaded: CollectionLoaded? = null
 
@@ -88,6 +93,10 @@ class CollectionViewModel internal constructor(
     )
 
     init {
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { it }
+        }
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,
@@ -98,8 +107,11 @@ class CollectionViewModel internal constructor(
         load()
     }
 
+    override val lifelong: (CollectionState) -> CollectionState
+        get() = { state -> state.copy(inSpace = access != null, readOnly = readOnly) }
+
     override fun onAction(action: CollectionAction) {
-        if (isClosed) return
+        if (action.ignoredBy(this, readOnly)) return
         when (action) {
             CollectionAction.Retry -> load()
             CollectionAction.Refresh -> query()

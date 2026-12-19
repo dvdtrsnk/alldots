@@ -45,6 +45,16 @@ extension NavigatorStackAdapter: StackNavigating {
     func dismissPresented() {
         navigator.dismissPresentedViews()
     }
+
+    func closeSpace(_ spaceId: String) -> Bool {
+        let holdsScreen = pushed.prefix(navigator.count).contains { $0?.space == spaceId }
+        let presentsSheet = (navigator.presentingSheetOrCover as? AppDestination)?.space == spaceId
+        guard holdsScreen || presentsSheet else { return false }
+        navigator.dismissPresentedViews()
+        navigator.popAll()
+        pushed = []
+        return true
+    }
 }
 
 // MARK: - Registration

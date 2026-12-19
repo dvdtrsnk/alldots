@@ -1,9 +1,23 @@
 import Foundation
 
-/// Creates one new screen model per call. The caller (a screen's ViewModel) owns the result; releasing
-/// it closes the shared ViewModel behind it.
+/// Creates the screen models whose content a person's own space and a shared space have in common: one new model per
+/// call, owned by the caller (a screen's ViewModel); releasing it closes the shared ViewModel behind it.
 @MainActor
-public protocol ScreenModelFactory: AnyObject, Sendable {
+public protocol ContentScreenModelFactory: AnyObject, Sendable {
+
+    func makeOverview() -> any OverviewScreenModel
+    func makeTasks(start: TasksStart) -> any TasksScreenModel
+    func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel
+    func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
+    func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
+    func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
+}
+
+/// Creates one new screen model per call. The caller (a screen's ViewModel) owns the result; releasing
+/// it closes the shared ViewModel behind it. The factory itself creates the models of the person's own data; a shared
+/// space has its own `makeSpace(spaceId:)`.
+@MainActor
+public protocol ScreenModelFactory: ContentScreenModelFactory {
 
     // MARK: - Live updates
     /// Connects the scene's sync socket with the signed-in session and keeps it connected, so the calendar, the
@@ -25,21 +39,13 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     /// The "Set a new password" form of a reset link: `token` is set at `serverUrl` (`https://host`), the server the
     /// link came from.
     func makePasswordReset(serverUrl: String, token: String) -> any PasswordResetScreenModel
-    func makeOverview() -> any OverviewScreenModel
     func makeSearch() -> any SearchScreenModel
-    func makeTasks(start: TasksStart) -> any TasksScreenModel
-    func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel
     /// The picker of whom to invite to an event; `invitesByMail` is the event's `ItemAttendance.invitesByMail`.
     func makeInviteePicker(invitesByMail: Bool) -> any InviteePickerScreenModel
-
-    // MARK: - Collections
-    func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
-    func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
 
     // Journal slice
     /// `initialDay` is the device's current day, `YYYY-MM-DD`; the server's answer names today.
     func makeJournal(initialDay: String) -> any JournalScreenModel
-    func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
     /// The capture row of the diary's Inbox.
     func makeInboxCapture() -> any InboxCaptureScreenModel
     /// The calendar as a list from `day` (`YYYY-MM-DD`) on.
@@ -79,6 +85,11 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     func makeSpaces() -> any SpacesScreenModel
     /// One space: its profile, members and invitations; `spaceId` is the id of the space.
     func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel
+    /// The screens of the shared space `spaceId`: its overview, tasks, collections, items and pages, over the space's
+    /// data only. `makeLostSpaces()` says when the person is no member of the space any more.
+    func makeSpace(spaceId: String) -> any ContentScreenModelFactory
+    /// The ids of the spaces the person lost, each once, after the device deleted what it kept of the space.
+    func makeLostSpaces() -> any LostSpacesModel
 
     // MARK: - Inbox
     func makeInbox() -> any InboxScreenModel

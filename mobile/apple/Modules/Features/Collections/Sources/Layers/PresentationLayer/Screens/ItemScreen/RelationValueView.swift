@@ -9,24 +9,37 @@ struct RelationValueView: View {
     // MARK: - Dependencies
     let field: FieldView
     let send: (ItemAction) -> Void
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: 6) {
             if case .targets(let targets) = field.content {
-                TargetChips(targets: targets, open: open, remove: remove)
+                TargetChips(targets: targets, open: open, remove: removal)
             }
-            Button { send(.picker(.open(propertyKey: field.propertyKey))) } label: {
-                Image(systemName: "plus.circle.fill").foregroundStyle(Theme.Colors.accent)
+            if isChangeable {
+                Button { send(.picker(.open(propertyKey: field.propertyKey))) } label: {
+                    Image(systemName: "plus.circle.fill").foregroundStyle(Theme.Colors.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("relation.add", bundle: .module))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("relation.add", bundle: .module))
         }
     }
 }
 
 // MARK: - Actions
 private extension RelationValueView {
+
+    /// Whether the relation can be changed: the property takes it and the member may edit.
+    var isChangeable: Bool { field.editable && controls.canEdit }
+
+    /// Taking a target away, offered while the relation can be changed.
+    var removal: ((FieldTarget) -> Void)? {
+        guard isChangeable else { return nil }
+        return { target in remove(target) }
+    }
 
     func open(_ target: FieldTarget) {
         send(.navigate(.openTarget(id: target.id, databaseKey: target.databaseKey)))

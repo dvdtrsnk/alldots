@@ -23,7 +23,7 @@ private const val NO_CONTENT_STATUS = 204
 internal object QueuedAnswers {
     /** The ids whose kept objects [answer] reads for [request]: the item changed, the series, the related items. */
     fun lookups(route: QueuedRoute, request: ApiRequest): List<String> = when (route) {
-        QueuedRoute.PATCH_ITEM -> listOfNotNull(segment(request.path, ITEM_SEGMENT))
+        QueuedRoute.PATCH_ITEM, QueuedRoute.SET_PERSONAL -> listOfNotNull(segment(request.path, ITEM_SEGMENT))
         QueuedRoute.OCCURRENCE -> listOfNotNull(segment(request.path, SERIES_SEGMENT))
         QueuedRoute.CREATE_ITEM -> createRelations(body(request)).flatMap { (_, targets) -> targets }
         else -> emptyList()
@@ -65,7 +65,8 @@ internal object QueuedAnswers {
         earlier: List<ApiRequest> = emptyList(),
     ): ApiResponse.Success = when (route) {
         QueuedRoute.CREATE_ITEM -> created(request, newId.orEmpty(), queuedAt, kept)
-        QueuedRoute.PATCH_ITEM -> patched(request, queuedAt, kept)
+        QueuedRoute.PATCH_ITEM -> patched(request, queuedAt, kept, "properties")
+        QueuedRoute.SET_PERSONAL -> patched(request, queuedAt, kept, "values")
         QueuedRoute.OCCURRENCE -> occurrence(request, newId.orEmpty(), queuedAt, kept)
         QueuedRoute.PERIOD_PAGE -> ApiResponse.Success(OK_STATUS, buildJsonObject { put("itemId", newId) }.toString())
         QueuedRoute.SLEEP_NIGHT -> QueuedSettingsAnswers.sleepNight(request)
@@ -149,9 +150,15 @@ internal object QueuedAnswers {
         return ApiResponse.Success(CREATED_STATUS, item.toString())
     }
 
-    private fun patched(request: ApiRequest, queuedAt: String, kept: Map<String, JsonObject>): ApiResponse.Success {
+    /** The kept item with the change in the [field] of the request's body (`properties`, or the `values` of a member). */
+    private fun patched(
+        request: ApiRequest,
+        queuedAt: String,
+        kept: Map<String, JsonObject>,
+        field: String,
+    ): ApiResponse.Success {
         val id = segment(request.path, ITEM_SEGMENT).orEmpty()
-        val change = body(request)["properties"] as? JsonObject ?: JsonObject(emptyMap())
+        val change = body(request)[field] as? JsonObject ?: JsonObject(emptyMap())
         val before = kept[id]
         val properties = JsonObject((before?.get("properties") as? JsonObject).orEmpty() + change)
         val item = JsonObject(

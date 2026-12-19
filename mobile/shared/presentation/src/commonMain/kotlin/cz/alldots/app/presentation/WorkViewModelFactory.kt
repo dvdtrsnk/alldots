@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TaskRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -32,9 +33,10 @@ class WorkViewModelFactory(
     calendarChanges: CalendarChanges = CalendarChanges(),
     undo: UndoCenter = UndoCenter(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    access: SpaceAccess? = null,
 ) {
     private val tasksDependencies =
-        TasksDependencies(tasks, items, catalog, changes, details.habits, undo, enabledAppModules)
+        TasksDependencies(tasks, items, catalog, changes, details.habits, undo, enabledAppModules, access)
     private val detailsDependencies =
         ItemDetailsDependencies(
             catalog,
@@ -44,6 +46,7 @@ class WorkViewModelFactory(
             calendarChanges,
             ItemUndo(items, undo),
             enabledAppModules,
+            access,
         )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */

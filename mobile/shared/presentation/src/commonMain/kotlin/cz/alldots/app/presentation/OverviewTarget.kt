@@ -14,6 +14,9 @@ sealed interface OverviewTarget {
     data object Profile : OverviewTarget
     data object AllProjects : OverviewTarget
 
+    /** The overview of the shared space [spaceId]. */
+    data class Space(val spaceId: String) : OverviewTarget
+
     data class Project(val id: String) : OverviewTarget
     data class Collection(val ownerModuleId: String, val databaseId: String) : OverviewTarget
 }

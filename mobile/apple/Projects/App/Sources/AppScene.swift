@@ -143,6 +143,9 @@ private extension AppScene {
         .onAppear { composition.currentTab = selectedTab.wrappedValue }
         .onChange(of: selectedTab.wrappedValue) { _, tab in composition.currentTab = tab }
         .onReceive(composition.navigation.tabRequests) { tab in selectedTab.wrappedValue = tab }
+        // The screens of a space the person loses close, for as long as the tabs are on screen.
+        .task { await composition.watchLostSpaces() }
+        .modifier(LostSpaceNotice(presentation: composition.navigation.lostSpace))
         // Once the first tab is on screen, the other tabs read their content ahead of being opened.
         .task {
             // Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
@@ -175,20 +178,22 @@ private extension AppScene {
         switch destination {
         case .pending, .profile, .sempProjectAgent, .sempStatus:
             ShellDestination(destination: destination, composition: composition)
-        case .tasks(let start, let tab):
-            TasksScreenFactory.tasks(
-                makeModel: { composition.models.makeTasks(start: start) },
-                router: composition.tasksRouter(in: tab)
-            )
+        case .space(let spaceId, let name, let tab):
+            SpaceDestination(spaceId: spaceId, name: name, tab: tab, composition: composition)
+        case .tasks(let start, let tab, let space):
+            TasksDestination(start: start, tab: tab, space: space, composition: composition)
         case .details(let target): Self.detailsView(target, composition: composition)
-        case .collection(let target, let tab):
-            CollectionsScreenFactory.collection(
-                target,
-                makeModel: { composition.models.makeCollection(target: $0) },
-                router: composition.collectionsRouter(in: tab)
+        case .collection(let target, let tab, let space):
+            CollectionDestination(target: target, tab: tab, space: space, composition: composition)
+        case .notes(let itemId, let tab, let trail, let focusTitle, let space):
+            NotesDestination(
+                itemId: itemId,
+                tab: tab,
+                trail: trail,
+                focusTitle: focusTitle,
+                space: space,
+                composition: composition
             )
-        case .notes(let itemId, let tab, let trail, let focusTitle):
-            NotesDestination(itemId: itemId, tab: tab, trail: trail, focusTitle: focusTitle, composition: composition)
         case .inbox(let tab):
             InboxDestination(tab: tab, composition: composition)
         case .recordings, .transcript:
@@ -198,17 +203,17 @@ private extension AppScene {
                 makeModel: { composition.models.makeHabits() },
                 router: composition.habitsRouter(in: tab)
             )
-        case .collectionItem(let itemId, let databaseKey, let tab):
+        case .collectionItem(let itemId, let databaseKey, let tab, let space):
             CollectionsScreenFactory.item(
                 itemId: itemId,
-                makeModel: { composition.models.makeItem(itemId: itemId, databaseKey: databaseKey) },
-                router: composition.collectionsRouter(in: tab)
+                makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
+                router: composition.collectionsRouter(in: tab, space: space)
             )
-        case .itemSheet(let itemId, let databaseKey, let tab):
+        case .itemSheet(let itemId, let databaseKey, let tab, let space):
             CollectionsScreenFactory.itemSheet(
                 itemId: itemId,
-                makeModel: { composition.models.makeItem(itemId: itemId, databaseKey: databaseKey) },
-                router: AppCollectionsRouter(context: composition.navigation, tab: tab, closesSheet: true)
+                makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
+                router: AppCollectionsRouter(context: composition.navigation, tab: tab, closesSheet: true, space: space)
             )
         case .sleepPlan, .sleepNight:
             SleepDestination(destination: destination, composition: composition)
@@ -236,8 +241,8 @@ private extension AppScene {
                 makeModel: { composition.models.makeCalendarAgenda(from: $0) },
                 router: composition.calendarRouter
             )
-        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
-             .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
+        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
+             .sleepNight, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
              .sempProjectAgent, .sempStatus, .recordings, .transcript, .habits:
             EmptyView()
         }
@@ -276,9 +281,9 @@ private extension AppScene {
             AnyView(
                 MailScreenFactory.projectSignals { composition.models.makeProjectMailSignals(projectId: projectId) }
             )
-        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
-             .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus, .recordings,
-             .transcript, .calendarAgenda, .habits:
+        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
+             .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus,
+             .recordings, .transcript, .calendarAgenda, .habits:
             AnyView(EmptyView())
         }
     }

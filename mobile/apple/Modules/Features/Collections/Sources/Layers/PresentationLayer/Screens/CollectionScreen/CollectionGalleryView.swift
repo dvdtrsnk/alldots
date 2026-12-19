@@ -81,7 +81,7 @@ private extension CollectionGalleryView {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(CollectionsIdentifiers.rowPrefix + row.id)
-        .dropTarget(appearance.sempTarget(of: row))
+        .sempDropTarget(of: row, appearance)
     }
 
     func badgeTile(_ row: CollectionRow) -> some View {
@@ -107,7 +107,7 @@ private extension CollectionGalleryView {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(CollectionsIdentifiers.rowPrefix + row.id)
-        .dropTarget(appearance.sempTarget(of: row))
+        .sempDropTarget(of: row, appearance)
     }
 
     func subtitle(_ row: CollectionRow) -> String? {

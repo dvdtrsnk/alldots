@@ -27,6 +27,7 @@ import cz.alldots.app.data.HttpInboxRepository
 import cz.alldots.app.data.HttpOverviewRepository
 import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSearchRepository
+import cz.alldots.app.data.HttpSpacesRepository
 import cz.alldots.app.data.InMemoryPlaceholderRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.data.OfflineWarmup
@@ -250,6 +251,8 @@ class HomeSDK(
         auth,
         auth.api.changes.events,
         auth.api.enabledAppModules,
+        HttpSpacesRepository(auth.api),
+        auth.api.lostSpaces,
     )
 
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.

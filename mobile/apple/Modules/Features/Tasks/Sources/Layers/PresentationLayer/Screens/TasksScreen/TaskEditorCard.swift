@@ -24,6 +24,8 @@ struct TaskEditorCard: View {
     private var reduceMotion
     /// False for a moment after a new card appears: its surface and everything but the circle and the title fade in.
     @State private var revealed: Bool
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Init
     init(
@@ -149,7 +151,7 @@ private extension TaskEditorCard {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Theme.Spacing.small) {
                 TaskDateButton(draft: $draft, picked: refocus)
-                if draft.date != nil { TaskTimeButton(draft: $draft, picked: refocus) }
+                if draft.date != nil && controls.offersDayTime { TaskTimeButton(draft: $draft, picked: refocus) }
                 TaskProjectButton(draft: $draft, projects: projects, picked: refocus)
                 flagButton
             }

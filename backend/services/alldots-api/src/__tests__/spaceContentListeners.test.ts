@@ -279,6 +279,60 @@ describe("the content listeners in a space", () => {
     });
   });
 
+  describe("the schema's personal flag", () => {
+    const schemaBody = z.object({
+      databases: z.array(
+        z.object({
+          key: z.string().nullable(),
+          properties: z.array(z.object({ key: z.string(), personal: z.boolean() })),
+        }),
+      ),
+    });
+
+    // The flags the seed stored for one tenant, as "<database>.<property>" in order.
+    async function seededPersonal(tenantId: string): Promise<string[]> {
+      const { rows } = await adminPool.query<{ name: string }>(
+        `SELECT d.key || '.' || p.key AS name
+           FROM properties p JOIN databases d ON d.id = p.database_id
+          WHERE p.tenant_id = $1 AND p.personal
+          ORDER BY name`,
+        [tenantId],
+      );
+      return rows.map((row) => row.name);
+    }
+
+    function publishedPersonal(body: unknown): string[] {
+      return schemaBody
+        .parse(body)
+        .databases.flatMap((database) =>
+          database.properties
+            .filter((property) => property.personal)
+            .map((property) => `${database.key}.${property.key}`),
+        )
+        .sort();
+    }
+
+    it("marks exactly the properties the seed marks personal in a personal tenant", async () => {
+      const response = await fetch(`${baseUrl}/api/schema`, { headers: stranger.headers });
+      expect(response.status).toBe(200);
+
+      const seeded = await seededPersonal(stranger.tenantId);
+      expect(seeded).toEqual(expect.arrayContaining(["projects.pinned", "tasks.manualOrder", "tasks.alarm"]));
+      expect(publishedPersonal(await response.json())).toEqual(seeded);
+    });
+
+    it("marks exactly the properties the seed marks personal in a space, the private notes included", async () => {
+      const response = await inSpace(space, space.viewer, "GET", "/schema");
+      expect(response.status).toBe(200);
+
+      const seeded = await seededPersonal(space.id);
+      expect(seeded).toEqual(
+        expect.arrayContaining(["projects.pinned", "projects.privateNote", "tasks.notifications", "tasks.privateNote"]),
+      );
+      expect(publishedPersonal(await response.json())).toEqual(seeded);
+    });
+  });
+
   describe("an editor's page Markdown", () => {
     it("replaces and inserts in the space, with the document row in the space tenant", async () => {
       const itemId = await createTask(space.editor);

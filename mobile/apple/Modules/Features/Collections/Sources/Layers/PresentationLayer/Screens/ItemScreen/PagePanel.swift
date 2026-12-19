@@ -13,12 +13,14 @@ struct PagePanel: View {
 
     // MARK: - State
     @State private var isEditing = false
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             content
-            if page.status == .ready || page.status == .saving {
+            if (page.status == .ready || page.status == .saving) && controls.canEdit {
                 Button { isEditing = true } label: {
                     Label { Text("page.edit", bundle: .module) } icon: { Image(systemName: "square.and.pencil") }
                 }

@@ -1,6 +1,10 @@
 /// Accessibility identifiers of the Collections feature's elements.
 enum CollectionsIdentifiers {
 
+    // MARK: - Space
+    /// The line that says the member can only read the space.
+    static let readOnlyNotice = "space.readOnly"
+
     // MARK: - Collection
     static let searchButton = "collection.search"
     static let searchField = "collection.searchField"

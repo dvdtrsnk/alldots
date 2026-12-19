@@ -223,6 +223,10 @@ public struct ItemState: Equatable, Sendable {
     public var deleted: Bool
     /// The colours a choice can be given, in the order they are offered.
     public var swatches: [CalendarSwatch]
+    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
+    public var inSpace: Bool
+    /// The member can only read the space: the screen offers no create, edit, trash or reorder.
+    public var readOnly: Bool
 
     public init(
         phase: ItemPhase = .loading,
@@ -239,7 +243,9 @@ public struct ItemState: Equatable, Sendable {
         writeFailure: ItemWriteFailure? = nil,
         choiceFailure: ItemWriteFailure? = nil,
         deleted: Bool = false,
-        swatches: [CalendarSwatch] = []
+        swatches: [CalendarSwatch] = [],
+        inSpace: Bool = false,
+        readOnly: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -256,6 +262,8 @@ public struct ItemState: Equatable, Sendable {
         self.choiceFailure = choiceFailure
         self.deleted = deleted
         self.swatches = swatches
+        self.inSpace = inSpace
+        self.readOnly = readOnly
     }
 }
 

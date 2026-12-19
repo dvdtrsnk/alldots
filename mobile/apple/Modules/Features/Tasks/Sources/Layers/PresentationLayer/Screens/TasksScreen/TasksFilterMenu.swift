@@ -38,7 +38,7 @@ struct TasksFilterMenu: View {
                 Label { Text("tasks.filter.flagged", bundle: .module) } icon: { Image(systemName: "flag") }
             }
             .accessibilityIdentifier(TasksIdentifiers.filterFlagged)
-            if state.habitsEnabled {
+            if state.habitsEnabled && !state.inSpace {
                 Toggle(isOn: habits) {
                     Label { Text("tasks.filter.habits", bundle: .module) } icon: { Image(systemName: "flame") }
                 }

@@ -1,0 +1,53 @@
+import CoreKit
+
+/// The screen models of one shared space, scripted, which remember what was asked of them: a test sees from which
+/// factory a screen of the space got its model.
+@MainActor
+final class RecordingSpaceModels: ContentScreenModelFactory {
+
+    // MARK: - Properties
+    /// The overview of the space; a test scripts the rows it raises.
+    let overview: ScriptedOverviewScreenModel
+    private(set) var overviews = 0
+    private(set) var tasks: [TasksStart] = []
+    private(set) var itemDetails: [String] = []
+    private(set) var collections: [CollectionTarget] = []
+    private(set) var items: [String] = []
+    private(set) var notes: [NoteEditorSource] = []
+
+    // MARK: - Init
+    init(overview: ScriptedOverviewScreenModel = ScriptedOverviewScreenModel(state: .loading)) {
+        self.overview = overview
+    }
+
+    // MARK: - Protocol conformance
+    func makeOverview() -> any OverviewScreenModel {
+        overviews += 1
+        return overview
+    }
+
+    func makeTasks(start: TasksStart) -> any TasksScreenModel {
+        tasks.append(start)
+        return ScriptedTasksScreenModel(state: TasksState(inSpace: true))
+    }
+
+    func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
+        itemDetails.append(itemId)
+        return ScriptedItemDetailsScreenModel(state: ItemDetailsState(kind: kind, inSpace: true))
+    }
+
+    func makeCollection(target: CollectionTarget) -> any CollectionScreenModel {
+        collections.append(target)
+        return ScriptedCollectionScreenModel(state: CollectionState(inSpace: true))
+    }
+
+    func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel {
+        items.append(itemId)
+        return ScriptedItemScreenModel(state: ItemState(inSpace: true))
+    }
+
+    func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
+        notes.append(source)
+        return ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading, maxIndent: 5))
+    }
+}

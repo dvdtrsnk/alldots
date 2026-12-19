@@ -433,6 +433,22 @@
         }
       }
     },
+    "overview.section.spaces" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílené prostory"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared spaces"
+          }
+        }
+      }
+    },
     "overview.title" : {
       "localizations" : {
         "cs" : {

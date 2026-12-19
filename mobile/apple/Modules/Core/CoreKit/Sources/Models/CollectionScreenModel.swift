@@ -250,6 +250,10 @@ public struct CollectionState: Equatable, Sendable {
     /// What the whole Projects database, whose projects nest, keeps besides its sections: the "Move under..." choice
     /// and the last refused move. The nested rows are in each section's `tree`.
     public var tree: ProjectTreeView?
+    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
+    public var inSpace: Bool
+    /// The member can only read the space: the screen offers no create, edit, trash or reorder.
+    public var readOnly: Bool
 
     public init(
         phase: CollectionPhase = .loading,
@@ -274,7 +278,9 @@ public struct CollectionState: Equatable, Sendable {
         canUpload: Bool = false,
         creating: Bool = false,
         writeFailure: Failed? = nil,
-        tree: ProjectTreeView? = nil
+        tree: ProjectTreeView? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -299,6 +305,8 @@ public struct CollectionState: Equatable, Sendable {
         self.creating = creating
         self.writeFailure = writeFailure
         self.tree = tree
+        self.inSpace = inSpace
+        self.readOnly = readOnly
     }
 }
 

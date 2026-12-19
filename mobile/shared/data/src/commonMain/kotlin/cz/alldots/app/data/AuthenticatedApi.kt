@@ -5,6 +5,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.SpaceAccess
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
@@ -82,6 +83,9 @@ class AuthenticatedApi(
         root = parent
         this.spaceId = spaceId
     }
+
+    /** What the member may do in the space [spaceId]: the one object of the space until the device loses it. */
+    fun spaceAccess(spaceId: String): SpaceAccess = spaces.accessOf(spaceId)
 
     /** How many times the device lost the space [spaceId]: a part that keeps something of it in memory ends with it. */
     fun spaceEpoch(spaceId: String): Int = spaces.epochOf(spaceId)
@@ -245,7 +249,10 @@ class AuthenticatedApi(
             request.bodyContentType,
             request.requestTimeoutMillis,
         )
-        if (response is ApiResponse.Failure) spaces.refreshAfter(response.status, request.space)
+        if (response is ApiResponse.Failure) {
+            spaces.refused(response, request.space)
+            spaces.refreshAfter(response.status, request.space)
+        }
         return response
     }
 

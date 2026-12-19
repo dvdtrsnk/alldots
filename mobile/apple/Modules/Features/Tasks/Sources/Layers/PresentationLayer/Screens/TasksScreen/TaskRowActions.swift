@@ -14,11 +14,13 @@ struct TaskRowActions: ViewModifier {
 
     // MARK: - State
     @State private var confirmingDelete = false
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     func body(content: Content) -> some View {
         content
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            .swipeActions(edge: .trailing, allowsFullSwipe: controls.canEdit) {
                 deleteButton
                 flagButton
                 detailsButton
@@ -28,7 +30,7 @@ struct TaskRowActions: ViewModifier {
                 nestingButtons
                 flagButton
                 detailsButton
-                Divider()
+                if controls.canEdit { Divider() }
                 deleteButton
             }
             .accessibilityActions {
@@ -56,7 +58,9 @@ private extension TaskRowActions {
 
     /// Deletes at once, which the system shows by taking the row away, or asks first and leaves the row in place.
     @ViewBuilder var deleteButton: some View {
-        if asksBeforeDelete {
+        if !controls.canEdit {
+            EmptyView()
+        } else if asksBeforeDelete {
             Button { confirmingDelete = true } label: { deleteLabel }
                 .tint(Theme.Colors.destructive)
                 .accessibilityIdentifier(TasksIdentifiers.deletePrefix + row.id)
@@ -71,16 +75,18 @@ private extension TaskRowActions {
         Label { Text("tasks.row.delete", bundle: .module) } icon: { Image(systemName: "trash") }
     }
 
-    var flagButton: some View {
-        Button { send(.flag(taskId: row.id, flagged: !row.flagged)) } label: {
-            Label {
-                Text(row.flagged ? "tasks.row.unflag" : "tasks.row.flag", bundle: .module)
-            } icon: {
-                Image(systemName: row.flagged ? "flag.slash" : "flag")
+    @ViewBuilder var flagButton: some View {
+        if controls.canEdit {
+            Button { send(.flag(taskId: row.id, flagged: !row.flagged)) } label: {
+                Label {
+                    Text(row.flagged ? "tasks.row.unflag" : "tasks.row.flag", bundle: .module)
+                } icon: {
+                    Image(systemName: row.flagged ? "flag.slash" : "flag")
+                }
             }
+            .tint(.orange)
+            .accessibilityIdentifier(TasksIdentifiers.flagPrefix + row.id)
         }
-        .tint(.orange)
-        .accessibilityIdentifier(TasksIdentifiers.flagPrefix + row.id)
     }
 
     var detailsButton: some View {
@@ -92,7 +98,7 @@ private extension TaskRowActions {
     }
 
     @ViewBuilder var nestingButtons: some View {
-        if row.canIndent {
+        if row.canIndent && controls.canEdit {
             Button { send(.indent(taskId: row.id)) } label: {
                 Label {
                     Text("tasks.row.indent", bundle: .module)
@@ -103,7 +109,7 @@ private extension TaskRowActions {
             .tint(Theme.Colors.accent)
             .accessibilityIdentifier(TasksIdentifiers.indentPrefix + row.id)
         }
-        if row.canOutdent {
+        if row.canOutdent && controls.canEdit {
             Button { send(.outdent(taskId: row.id)) } label: {
                 Label {
                     Text("tasks.row.outdent", bundle: .module)

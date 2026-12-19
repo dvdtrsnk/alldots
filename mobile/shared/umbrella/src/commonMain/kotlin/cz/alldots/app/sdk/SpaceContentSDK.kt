@@ -55,6 +55,9 @@ class SpaceContentSDK internal constructor(
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
 
+    /** What the member may do in the space; a screen of it offers no edit while it can only read. */
+    private val access = api.spaceAccess(spaceId)
+
     /** Emits once when the space is gone from the person's spaces, after what the device kept of it was deleted. */
     val lost: Flow<Unit> = lostSpaces.filter { it == spaceId }.map { }
 
@@ -64,6 +67,7 @@ class SpaceContentSDK internal constructor(
         InMemoryRecentSearches(),
         auth,
         api.changes.events,
+        inSpace = true,
     )
 
     private val workViewModels = WorkViewModelFactory(
@@ -79,6 +83,7 @@ class SpaceContentSDK internal constructor(
         CalendarChanges(),
         undo,
         emptyFlow(),
+        access,
     )
 
     /** The generic collection screens of the space: any of its databases' items, and one item of it. */
@@ -90,11 +95,12 @@ class SpaceContentSDK internal constructor(
             emptyFlow(),
             work.details,
             undo,
+            access,
         ),
     )
 
     /** The note editor of the space's pages. */
-    val noteEditor: NoteEditorSDK = NoteEditorSDK(api, pageChanges, undo)
+    val noteEditor: NoteEditorSDK = NoteEditorSDK(api, pageChanges, undo, access)
 
     /** The overview of the space: its pinned projects and its collections. */
     fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()

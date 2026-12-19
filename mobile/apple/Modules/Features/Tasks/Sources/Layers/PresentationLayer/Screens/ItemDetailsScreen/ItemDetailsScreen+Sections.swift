@@ -23,13 +23,16 @@ extension ItemDetailsScreen {
         }
     }
 
-    private var hasNoEnd: Bool { state.timeFrom != nil && state.timeTo == nil }
+    private var hasNoEnd: Bool { controls.offersDayTime && state.timeFrom != nil && state.timeTo == nil }
 
     /// Shown only while the Reminder row is, so the footer never explains a row that is not there.
     private var ringsAsAlarm: Bool { state.date != nil && state.reminder == .alarm }
 
     /// Shown only while the Repeat row is, so the footer never explains a row that is not there.
-    private var repeatLock: RepeatLock? { state.date != nil ? state.repeatLock : nil }
+    private var repeatLock: RepeatLock? {
+        guard state.date != nil, controls.offersRecurrence else { return nil }
+        return state.repeatLock
+    }
 
     @ViewBuilder private var taskRows: some View {
         LabeledContent {
@@ -42,11 +45,12 @@ extension ItemDetailsScreen {
                 // A repeating task keeps its day; its repeat is turned off first, under Repeat.
                 .disabled(state.repeats != .never)
             }
+            .disabled(!controls.canEdit)
         } label: {
             rowLabel("details.date", symbol: "calendar", tint: .red)
         }
         .accessibilityIdentifier(TasksIdentifiers.detailsDate)
-        if state.date != nil {
+        if state.date != nil && controls.offersDayTime {
             LabeledContent {
                 HStack(spacing: Theme.Spacing.small) {
                     if state.timeFrom != nil { timePicker(.start) }
@@ -55,11 +59,12 @@ extension ItemDetailsScreen {
                     }
                     .labelsHidden()
                 }
+                .disabled(!controls.canEdit)
             } label: {
                 rowLabel("details.time", symbol: "clock", tint: .blue)
             }
         }
-        if state.timeFrom != nil {
+        if state.timeFrom != nil && controls.offersDayTime {
             LabeledContent {
                 HStack(spacing: Theme.Spacing.small) {
                     if state.timeTo != nil { timePicker(.end) }
@@ -68,32 +73,39 @@ extension ItemDetailsScreen {
                     }
                     .labelsHidden()
                 }
+                .disabled(!controls.canEdit)
             } label: {
                 rowLabel("details.timeEnd", symbol: "clock.badge.checkmark", tint: .indigo, detail: lastsText)
             }
         }
         if state.date != nil {
-            Group {
-                if state.repeatLock == nil {
-                    NavigationLink(value: ItemDetailsPage.repeats) { repeatRow }
-                } else {
-                    // A locked repeat is read only: no chevron, greyed, explained in the footer.
-                    repeatRow.foregroundStyle(.secondary)
-                }
-            }
-            .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
-            if state.canTrackHabit { habitRow }
-            if state.canSkipOccurrence {
-                Button {
-                    skipping = true
-                    viewModel.send(.skipOccurrence)
-                } label: {
-                    rowLabel("details.skipOccurrence", symbol: "forward.end", tint: .orange)
-                }
-                .listRowButton()
-                .accessibilityIdentifier(TasksIdentifiers.detailsSkipOccurrence)
-            }
+            if controls.offersRecurrence { recurrenceRows }
             reminderRow
+        }
+    }
+
+    /// The repeat, the habit and the skip of an occurrence, which a task of a space has none of.
+    @ViewBuilder private var recurrenceRows: some View {
+        Group {
+            if state.repeatLock == nil {
+                NavigationLink(value: ItemDetailsPage.repeats) { repeatRow }
+                    .disabled(!controls.canEdit)
+            } else {
+                // A locked repeat is read only: no chevron, greyed, explained in the footer.
+                repeatRow.foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
+        if state.canTrackHabit { habitRow.disabled(!controls.canEdit) }
+        if state.canSkipOccurrence && controls.canEdit {
+            Button {
+                skipping = true
+                viewModel.send(.skipOccurrence)
+            } label: {
+                rowLabel("details.skipOccurrence", symbol: "forward.end", tint: .orange)
+            }
+            .listRowButton()
+            .accessibilityIdentifier(TasksIdentifiers.detailsSkipOccurrence)
         }
     }
 
@@ -228,6 +240,7 @@ extension ItemDetailsScreen {
                         rowLabel("details.project", symbol: "folder", tint: .purple)
                     }
                 }
+                .disabled(!controls.canEdit)
                 .accessibilityIdentifier(TasksIdentifiers.detailsProject)
             }
             linked(subject: .people, link: state.peopleLink) {
@@ -238,6 +251,7 @@ extension ItemDetailsScreen {
                         rowLabel("details.people", symbol: "person.2", tint: .teal)
                     }
                 }
+                .disabled(!controls.canEdit)
                 .accessibilityIdentifier(TasksIdentifiers.detailsPeople)
             }
             if isEvent { companyRow }
@@ -252,7 +266,7 @@ extension ItemDetailsScreen {
     ) -> some View {
         HStack(spacing: Theme.Spacing.small) {
             row()
-            if let link, let value = subject.linkedValue, link.state != .derived {
+            if let link, let value = subject.linkedValue, link.state != .derived, controls.canEdit {
                 LinkPill(
                     subject: subject,
                     link: link,
@@ -278,6 +292,7 @@ extension ItemDetailsScreen {
         Toggle(isOn: Binding(get: { state.flagged }, set: { viewModel.send(.setFlagged($0)) })) {
             rowLabel("details.flag", symbol: "flag.fill", tint: .orange)
         }
+        .disabled(!controls.canEdit)
     }
 
     /// The label of a row: the icon tile, the title and, under it, a line of detail.
@@ -288,51 +303,6 @@ extension ItemDetailsScreen {
         } icon: {
             IconTile(symbol: symbol, tint: tint)
         }
-    }
-}
-
-// MARK: - Hosts and files
-extension ItemDetailsScreen {
-
-    var hostSection: some View {
-        Section {
-            ForEach(state.hostEvents) { event in
-                Label {
-                    Text(inEventText(event.title))
-                } icon: {
-                    Image(systemName: "calendar")
-                }
-            }
-        } footer: {
-            Text("details.inEvent.hint", bundle: .module)
-        }
-    }
-
-    var filesSection: some View {
-        Section {
-            ForEach(state.files) { file in
-                HStack(spacing: Theme.Spacing.small) {
-                    Image(systemName: "doc").foregroundStyle(Theme.Colors.secondaryText)
-                    Text(file.title)
-                    Spacer()
-                    Button { viewModel.send(.removeFile(file.id)) } label: {
-                        Image(systemName: "minus.circle").foregroundStyle(Theme.Colors.destructive)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(removeFileLabel(file.title))
-                }
-            }
-        } header: {
-            Text("details.files", bundle: .module)
-        }
-    }
-
-    private func inEventText(_ title: String) -> String {
-        String(format: String(localized: "details.inEvent", bundle: .module), locale: .current, title)
-    }
-
-    private func removeFileLabel(_ name: String) -> String {
-        String(format: String(localized: "details.removeFile", bundle: .module), locale: .current, name)
     }
 }
 

@@ -853,6 +853,22 @@
         }
       }
     },
+    "noteEditor.readOnly" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento prostor můžete jen číst"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can only read this space"
+          }
+        }
+      }
+    },
     "noteEditor.selection.all" : {
       "localizations" : {
         "en" : {

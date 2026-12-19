@@ -11,6 +11,7 @@ import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -47,6 +48,7 @@ internal class TasksDependencies(
     val habits: HabitsRepository,
     val undo: UndoCenter,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    val access: SpaceAccess? = null,
 )
 
 /**
@@ -67,8 +69,11 @@ class TasksViewModel internal constructor(
         projectId = start.projectId,
         includeSubprojects = start.includeSubprojects,
         newTaskDate = start.tab.newTaskDate(today()),
+        inSpace = dependencies.access != null,
     ),
 ) {
+    private var readOnly = dependencies.access?.readOnly?.value == true
+
     private var loaded: List<WorkItem> = emptyList()
     private var catalog = TasksCatalog()
 
@@ -98,6 +103,10 @@ class TasksViewModel internal constructor(
     }
 
     init {
+        followReadOnly(dependencies.access) { only ->
+            readOnly = only
+            update { it }
+        }
         load(Load.SCREEN)
         followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
             update { shaped(it.copy(habitsEnabled = enabled)) }
@@ -121,8 +130,12 @@ class TasksViewModel internal constructor(
         }
     }
 
+    override val lifelong: (TasksState) -> TasksState
+        get() = { state -> state.copy(inSpace = dependencies.access != null, readOnly = readOnly) }
+
     override fun onAction(action: TasksAction) {
         if (isClosed) return
+        if (readOnly && action.writes()) return
         when (action) {
             is TasksAction.SelectTab -> if (action.tab != state.value.tab) {
                 update { it.copy(tab = action.tab, newTaskDate = action.tab.newTaskDate(today())) }
@@ -149,6 +162,37 @@ class TasksViewModel internal constructor(
             }
             TasksAction.DismissNotice -> update { it.copy(notice = null) }
         }
+    }
+
+    /** Whether [this] creates, edits, deletes or moves a task: a member who can only read has none of them. */
+    private fun TasksAction.writes(): Boolean = when (this) {
+        is TasksAction.SelectTab,
+        TasksAction.ToggleHideDone,
+        is TasksAction.SetProject,
+        is TasksAction.SetFlaggedOnly,
+        is TasksAction.SetHabitsOnly,
+        is TasksAction.SetIncludeSubprojects,
+        TasksAction.ClearFilters,
+        TasksAction.Retry,
+        TasksAction.Refresh,
+        is TasksAction.Search,
+        is TasksAction.OpenDetails,
+        TasksAction.DismissNotice,
+        -> false
+        is TasksAction.ToggleDone,
+        is TasksAction.SkipTask,
+        is TasksAction.Rename,
+        is TasksAction.SetNotes,
+        is TasksAction.FlagTask,
+        is TasksAction.DeleteTask,
+        is TasksAction.Batch,
+        is TasksAction.IndentTask,
+        is TasksAction.OutdentTask,
+        is TasksAction.Reschedule,
+        is TasksAction.MoveToProject,
+        is TasksAction.MoveTask,
+        is TasksAction.Add,
+        -> true
     }
 
     /** While Habits is off no row is marked and the habit filter is off with it, whatever it was set to. */

@@ -10,7 +10,8 @@ public enum NoteEditorFactory {
     /// page just made from an empty block. `onTextChanged` receives the Markdown of a note kept as text
     /// (`NoteEditorSource.text`) after each change, and `text` is the Markdown its owner holds now: a change of it made
     /// elsewhere is shown in place unless a change of the note has not reached the owner yet. `focus` tells the screen
-    /// around the note when a block is edited and lets it end the editing.
+    /// around the note when a block is edited and lets it end the editing. A note with `isEditable` false cannot be
+    /// changed whatever the shared layer says; a note whose state is read-only cannot be either.
     public static func editor(
         variant: NoteEditorVariant,
         trail: [String] = [],
@@ -19,7 +20,8 @@ public enum NoteEditorFactory {
         makeModel: @escaping @MainActor () -> any NoteEditorScreenModel,
         router: any NoteEditorRouting,
         onTextChanged: @escaping @MainActor (String) -> Void = { _ in },
-        text: String? = nil
+        text: String? = nil,
+        isEditable: Bool = true
     ) -> some View {
         NoteEditorScreen(
             viewModel: NoteEditorViewModel(
@@ -28,7 +30,8 @@ public enum NoteEditorFactory {
                 focusTitle: focusTitle,
                 model: makeModel(),
                 router: router,
-                onTextChanged: onTextChanged
+                onTextChanged: onTextChanged,
+                isEditable: isEditable
             ),
             focus: focus,
             text: text

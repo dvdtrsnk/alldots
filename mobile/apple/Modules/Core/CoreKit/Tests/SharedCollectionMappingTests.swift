@@ -177,6 +177,18 @@ final class SharedCollectionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testCollectionMapsWhetherItIsInASpaceAndWhetherTheMemberCanOnlyRead() {
+        let flags = [(false, false), (true, false), (true, true)]
+        for (inSpace, readOnly) in flags {
+            let state = SharedCollectionScreenModel.state(
+                treeState(picker: nil, refusal: nil, inSpace: inSpace, readOnly: readOnly)
+            )
+            XCTAssertEqual(state.inSpace, inSpace)
+            XCTAssertEqual(state.readOnly, readOnly)
+        }
+    }
+
+    @MainActor
     func testCollectionMapsAFailureAndTheInitialState() {
         let failed = SharedSDK.CollectionState(
             phase: .error,
@@ -201,7 +213,9 @@ final class SharedCollectionMappingTests: XCTestCase {
             canUpload: false,
             creating: false,
             writeFailure: nil,
-            tree: nil
+            tree: nil,
+            inSpace: false,
+            readOnly: false
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -252,14 +266,10 @@ private extension SharedCollectionMappingTests {
             filterSheet: sheet(),
             sectionsMovable: true,
             activeFilterCount: 2,
-            hasMore: true,
-            loadingMore: true,
-            refreshing: true,
-            canCreate: true,
-            canUpload: true,
-            creating: true,
+            hasMore: true, loadingMore: true, refreshing: true,
+            canCreate: true, canUpload: true, creating: true,
             writeFailure: SharedSDK.Failed(kind: nil),
-            tree: nil
+            tree: nil, inSpace: false, readOnly: false
         )
     }
 
@@ -304,7 +314,9 @@ private extension SharedCollectionMappingTests {
     /// The Projects database's state with that section and the given picker and refusal.
     func treeState(
         picker: SharedSDK.MovePicker?,
-        refusal: SharedSDK.ProjectTreeRefusal?
+        refusal: SharedSDK.ProjectTreeRefusal?,
+        inSpace: Bool = false,
+        readOnly: Bool = false
     ) -> SharedSDK.CollectionState {
         let section = treeSection()
         let tree = SharedSDK.ProjectTreeView(picker: picker, refusal: refusal)
@@ -324,14 +336,12 @@ private extension SharedCollectionMappingTests {
             filterSheet: nil,
             sectionsMovable: false,
             activeFilterCount: 0,
-            hasMore: false,
-            loadingMore: false,
-            refreshing: false,
-            canCreate: false,
-            canUpload: false,
-            creating: false,
+            hasMore: false, loadingMore: false, refreshing: false,
+            canCreate: false, canUpload: false, creating: false,
             writeFailure: nil,
-            tree: tree
+            tree: tree,
+            inSpace: inSpace,
+            readOnly: readOnly
         )
     }
 

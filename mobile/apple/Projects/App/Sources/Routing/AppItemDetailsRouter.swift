@@ -1,18 +1,21 @@
 import TasksFeature
 
 /// Routes of the Podrobnosti sheet presented over the stack of one tab: an attendee's person closes the sheet, also an
-/// event sheet whose page's stack covers the tab, and opens on the tab's own stack.
+/// event sheet whose page's stack covers the tab, and opens on the tab's own stack. The sheet of an item of a shared
+/// space opens the person in that space.
 @MainActor
 final class AppItemDetailsRouter {
 
     // MARK: - Dependencies
     private let context: NavigationContext
     private let tab: AppTab
+    private let space: String?
 
     // MARK: - Init
-    init(context: NavigationContext, tab: AppTab) {
+    init(context: NavigationContext, tab: AppTab, space: String? = nil) {
         self.context = context
         self.tab = tab
+        self.space = space
     }
 }
 
@@ -21,6 +24,6 @@ extension AppItemDetailsRouter: ItemDetailsRouting {
 
     func showPerson(personId: String) {
         context.leaveSheets(in: tab)
-        context.showItem(itemId: personId, databaseKey: "people", from: tab)
+        context.showItem(itemId: personId, databaseKey: "people", from: tab, space: space)
     }
 }

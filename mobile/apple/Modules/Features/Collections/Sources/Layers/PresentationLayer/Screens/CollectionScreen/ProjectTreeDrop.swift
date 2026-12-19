@@ -8,15 +8,21 @@ extension View {
     /// Lets a project of a section be dragged onto another project, another section or the top level; the drag shows
     /// the row as it is drawn, on the card behind it, which is behind the whole row and not behind this view. `began`
     /// is told when the drag lifts.
+    @ViewBuilder
     func projectDraggable(
         _ project: ProjectTreeRow,
         in section: CollectionSection,
+        isEnabled: Bool = true,
         began: @escaping () -> Void
     ) -> some View {
-        draggable(CollectionItemTransfer.lifted(project, in: section, began: began)) {
-            self.padding(.horizontal, Theme.Spacing.medium)
-                .frame(minHeight: Theme.Layout.rowHeight)
-                .background(Theme.Colors.card)
+        if isEnabled {
+            draggable(CollectionItemTransfer.lifted(project, in: section, began: began)) {
+                self.padding(.horizontal, Theme.Spacing.medium)
+                    .frame(minHeight: Theme.Layout.rowHeight)
+                    .background(Theme.Colors.card)
+            }
+        } else {
+            self
         }
     }
 
@@ -25,13 +31,19 @@ extension View {
     /// drop and lights up, and `moves` what the dropped projects ask for. A view the dragged project may not land on
     /// still answers the drag, with no drop (`ProjectDropAnswer`), so that the drag is not left to the section around
     /// it.
+    @ViewBuilder
     func projectDropDestination(
         isTargeted: Binding<Bool>,
+        isEnabled: Bool = true,
         accepts: @escaping () -> Bool,
         moves: @escaping ([CollectionItemTransfer]) -> [CollectionAction],
         send: @escaping (CollectionAction) -> Void
     ) -> some View {
-        modifier(ProjectDrop(isTargeted: isTargeted, accepts: accepts, moves: moves, send: send))
+        if isEnabled {
+            modifier(ProjectDrop(isTargeted: isTargeted, accepts: accepts, moves: moves, send: send))
+        } else {
+            self
+        }
     }
 }
 

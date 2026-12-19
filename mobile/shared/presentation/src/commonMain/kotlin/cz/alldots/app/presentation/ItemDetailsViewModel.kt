@@ -23,6 +23,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.pathMatches
 import kotlinx.coroutines.CancellationException
@@ -49,6 +50,7 @@ internal class ItemDetailsDependencies(
     val calendar: CalendarChanges,
     val undo: ItemUndo,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    val access: SpaceAccess? = null,
 ) {
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
@@ -85,7 +87,9 @@ class ItemDetailsViewModel internal constructor(
     private val kind: ItemKind,
     private val itemId: String,
     private val dependencies: ItemDetailsDependencies,
-) : ScreenViewModel<ItemDetailsState, ItemDetailsAction, ItemDetailsEffect>(ItemDetailsState(kind = kind)) {
+) : ScreenViewModel<ItemDetailsState, ItemDetailsAction, ItemDetailsEffect>(
+    ItemDetailsState(kind = kind, inSpace = dependencies.access != null),
+) {
     private var item: WorkItem? = null
     private var choices: Choices? = null
     private var loadJob: Job? = null
@@ -123,7 +127,13 @@ class ItemDetailsViewModel internal constructor(
     /** Whether the Habits app module is on; the habit switch is offered only then. */
     private var habitsEnabled = false
 
+    private var readOnly = dependencies.access?.readOnly?.value == true
+
     init {
+        followReadOnly(dependencies.access) { only ->
+            readOnly = only
+            update { it }
+        }
         followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
             habitsEnabled = enabled
             if (enabled) habit?.refresh()
@@ -135,8 +145,11 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
+    override val lifelong: (ItemDetailsState) -> ItemDetailsState
+        get() = { state -> state.copy(inSpace = dependencies.access != null, readOnly = readOnly) }
+
     override fun onAction(action: ItemDetailsAction) {
-        if (isClosed) return
+        if (action.ignoredBy(this, readOnly)) return
         when (action) {
             ItemDetailsAction.Retry -> load(silent = false)
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }

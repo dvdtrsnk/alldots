@@ -78,13 +78,15 @@ struct OriginMenu: View {
     let send: (ItemAction) -> Void
     let change: () -> Void
     let close: () -> Void
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             Text(title).font(.headline)
             Text(explanation).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText)
-            if origin.kind != .derived {
+            if origin.kind != .derived && controls.canEdit {
                 Divider()
                 actions
             }
