@@ -60,11 +60,10 @@ final class NoteEditorViewModel: ObservableObject {
         state = model.state
     }
 
-    // MARK: - Derived
+    // MARK: - Methods
     /// Whether the note can be changed: its owner allows it and the member is not limited to reading the space.
     var canEdit: Bool { isEditable && !state.readOnly }
 
-    // MARK: - Methods
     /// Applies shared state and routes shared effects until the editor's task is cancelled. A change is read as the
     /// model's current state, not the copy it came with: that copy can arrive after `send` already took a newer one,
     /// and showing it would undo what was typed since.

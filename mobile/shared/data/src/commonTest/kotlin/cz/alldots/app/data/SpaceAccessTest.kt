@@ -8,25 +8,20 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 private val SESSION = StoredSession("https://s.example", "tok")
 private val JSON = headersOf(HttpHeaders.ContentType, "application/json")
-private val REPLAY_WAIT = 5.seconds
 private const val PERSONAL_BODY = """{"values":{"notifications":true}}"""
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -139,8 +134,8 @@ class SpaceAccessTest {
             assertEquals(false, access.readOnly.value)
             layer.observed(success())
 
-            val ended = withContext(Dispatchers.Default) { withTimeout(REPLAY_WAIT) { access.readOnly.first { it } } }
-            assertEquals(true, ended)
+            // The replay sends through the HTTP engine, which answers on a thread of its own, so the test waits for it.
+            assertEquals(true, access.readOnly.first { it })
         }
 
     @Test fun `the access of a space the device lost is a new one that can write again`() = runTest {
@@ -157,5 +152,18 @@ class SpaceAccessTest {
         val after = api.spaceAccess(SPACE_A)
         assertNotSame(before, after)
         assertEquals(false, after.readOnly.value)
+    }
+
+    @Test fun `a refusal that arrives after the space was lost leaves no read-only access behind`() = runTest {
+        roles = mapOf(SPACE_A to "editor")
+        val api = api()
+        assertEquals(setOf(SPACE_A), api.spaces.refresh())
+        api.spaceAccess(SPACE_A)
+        roles = emptyMap()
+        assertEquals(emptySet(), api.spaces.refresh())
+
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+
+        assertEquals(false, api.spaceAccess(SPACE_A).readOnly.value)
     }
 }

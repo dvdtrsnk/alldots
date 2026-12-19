@@ -61,10 +61,13 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         return listed.firstOrNull { it.id == space }?.role
     }
 
-    /** A write of [space] that the server refused as read-only ends what the member may do there. */
+    /**
+     * A write of [space] that the server refused as read-only ends what the member may do there. A space that was lost
+     * has no access any more, and a refusal that arrives late does not make a new one.
+     */
     fun refused(response: ApiResponse.Failure, space: String?) {
         if (space != null && response.status == FORBIDDEN_STATUS && response.errorCode() == READ_ONLY_CODE) {
-            accessOf(space).writeRefused()
+            accesses.load()[space]?.writeRefused()
         }
     }
 
