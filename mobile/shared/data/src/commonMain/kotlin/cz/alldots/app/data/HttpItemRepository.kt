@@ -192,6 +192,10 @@ internal class HttpItemRepository(
         is ItemChange.Reschedule,
         is ItemChange.Arrange,
         is ItemChange.Assignees,
+        is ItemChange.Alert,
+        is ItemChange.Travel,
+        is ItemChange.Response,
+        is ItemChange.PrivateNote,
         -> writes.patch(item.id, change.properties(item.kind), item.version, WorkKeys.databaseKey(item.kind)).map { }
         is ItemChange.Repeat -> setRepeat(item, change)
         is ItemChange.SeriesEnd -> RepositoryResult.Failure(FailureKind.REJECTED)
@@ -238,6 +242,10 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
         is ItemChange.Reschedule -> schedule.properties(kind)
         is ItemChange.Assignees ->
             mapOf(WorkKeys.ASSIGNEES to if (userIds.isEmpty()) JsonNull else JsonArray(userIds.map(::JsonPrimitive)))
+        is ItemChange.Alert -> mapOf(WorkKeys.ALERT_MINUTES to minutes.toJson())
+        is ItemChange.Travel -> mapOf(WorkKeys.TRAVEL_MINUTES to minutes.toJson())
+        is ItemChange.Response -> mapOf(WorkKeys.RESPONSE to response?.wireName().toJson())
+        is ItemChange.PrivateNote -> mapOf(WorkKeys.PRIVATE_NOTE to JsonPrimitive(text))
         is ItemChange.Arrange ->
             mapOf(WorkKeys.MANUAL_ORDER to JsonPrimitive(order)) + schedule?.properties(kind).orEmpty()
         is ItemChange.Repeat,

@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
@@ -95,4 +96,13 @@ data class ItemDetailsState(
     val assignees: List<MemberView> = emptyList(),
     /** Who created the item and who last changed it, in a space; `null` outside one or when neither is named. */
     val attribution: Attribution? = null,
+    /**
+     * The member's own values of an event of a space, which only they see and write: minutes before the start an alert
+     * comes and travel takes (`null` for none), their answer to it (`null` before they gave one) and their private
+     * note. Empty for a task and outside a space.
+     */
+    val alertMinutes: Int? = null,
+    val travelMinutes: Int? = null,
+    val response: EventResponse? = null,
+    val privateNote: String = "",
 )

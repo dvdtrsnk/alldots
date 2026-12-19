@@ -4,6 +4,7 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
 import cz.alldots.app.domain.WorkItem
@@ -12,7 +13,7 @@ import cz.alldots.app.domain.singleLineTitle
 /** What an edit of the Podrobnosti sheet asks the server to change; `null` for an edit that changes nothing. */
 internal object ItemDetailsChanges {
     fun of(action: ItemDetailsAction, item: WorkItem): ItemChange? =
-        field(action, item) ?: reminder(action, item) ?: relation(action, item) ?: schedule(action, item)
+        field(action, item) ?: reminder(action, item) ?: own(action, item) ?: relation(action, item) ?: schedule(action, item)
 
     private fun field(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SetTitle ->
@@ -37,7 +38,8 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, ItemDetailsAction.Delete,
         ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
         is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
-        is ItemDetailsAction.SetAssignees,
+        is ItemDetailsAction.SetAssignees, is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel,
+        is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote,
         -> null
     }
 
@@ -46,6 +48,21 @@ internal object ItemDetailsChanges {
         (action as? ItemDetailsAction.SetReminder)?.let { ItemChange.Reminder(it.reminder) }?.takeIf {
             item.kind == ItemKind.TASK && item.schedule.date != null && it.reminder != item.reminder
         }
+
+    /** The member's own values of an event of a space; an alert and a travel time keep the ranges of a new event's. */
+    private fun own(action: ItemDetailsAction, item: WorkItem): ItemChange? = when {
+        action is ItemDetailsAction.SetAlert -> ItemChange.Alert(action.minutes)
+            .takeIf { action.minutes != item.alertMinutes && action.minutes.within(0..NewCalendarItem.MAX_ALERT_MINUTES) }
+        action is ItemDetailsAction.SetTravel -> ItemChange.Travel(action.minutes)
+            .takeIf { action.minutes != item.travelMinutes && action.minutes.within(NewCalendarItem.TRAVEL_MINUTES) }
+        action is ItemDetailsAction.SetResponse ->
+            ItemChange.Response(action.response).takeIf { action.response != item.response }
+        action is ItemDetailsAction.SetPrivateNote ->
+            ItemChange.PrivateNote(action.text).takeIf { action.text != item.privateNote }
+        else -> null
+    }
+
+    private fun Int?.within(range: IntRange): Boolean = this == null || this in range
 
     private fun relation(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SelectProject -> ItemChange.Project(action.projectId)
@@ -70,7 +87,8 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetSeriesEnd, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
         ItemDetailsAction.SkipOccurrence, ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing,
         is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
-        is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
+        is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAlert,
+        is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote,
         -> null
     }
 
@@ -96,7 +114,8 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.RemoveFile, is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
             ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance,
             is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
-            is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAssignees,
+            is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAssignees, is ItemDetailsAction.SetAlert,
+            is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }

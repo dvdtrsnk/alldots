@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkState
 import cz.alldots.app.core.ProjectRef
@@ -30,6 +31,15 @@ private val PRESETS = mapOf(
     "monthly" to TaskRepeat.MONTHLY,
     "yearly" to TaskRepeat.YEARLY,
 )
+
+private val RESPONSES = mapOf(
+    "accepted" to EventResponse.ACCEPTED,
+    "tentative" to EventResponse.TENTATIVE,
+    "declined" to EventResponse.DECLINED,
+)
+
+/** The stored key of [this] answer. */
+internal fun EventResponse.wireName(): String = RESPONSES.entries.first { it.value == this }.key
 
 /** The stored key of [status]. */
 internal fun TaskStatus.wireName(): String = STATUSES.entries.first { it.value == this }.key
@@ -84,6 +94,10 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         assignees = properties.texts(WorkKeys.ASSIGNEES),
         createdBy = createdBy,
         lastEditedBy = lastEditedBy,
+        alertMinutes = properties.number(WorkKeys.ALERT_MINUTES)?.toInt(),
+        travelMinutes = properties.number(WorkKeys.TRAVEL_MINUTES)?.toInt(),
+        response = RESPONSES[properties.text(WorkKeys.RESPONSE)],
+        privateNote = properties.text(WorkKeys.PRIVATE_NOTE).orEmpty(),
     )
 }
 

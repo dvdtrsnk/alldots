@@ -102,7 +102,8 @@ class ItemDetailsViewModel internal constructor(
 
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: ItemChange? = null
-    private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT) {
+    // An event of a space has no meeting: its attendance, invitations and participants stay personal.
+    private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT && dependencies.access == null) {
         EventAttendanceFlow(
             dependencies.attendance,
             viewModelScope,
@@ -131,6 +132,9 @@ class ItemDetailsViewModel internal constructor(
     private var habitsEnabled = false
 
     private var readOnly = dependencies.access?.readOnly?.value == true
+
+    /** Whether the sheet is the member's own view of an event of a space, where their personal values live. */
+    private val ownsValues = kind == ItemKind.EVENT && dependencies.access != null
 
     init {
         followReadOnly(dependencies.access) { only ->
@@ -176,6 +180,9 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             -> edit(action)
+            is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse,
+            is ItemDetailsAction.SetPrivateNote,
+            -> if (ownsValues) edit(action)
         }
     }
 
@@ -460,6 +467,10 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Reminder -> copy(reminder = change.reminder)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
     is ItemChange.Assignees -> copy(assignees = change.userIds)
+    is ItemChange.Alert -> copy(alertMinutes = change.minutes)
+    is ItemChange.Travel -> copy(travelMinutes = change.minutes)
+    is ItemChange.Response -> copy(response = change.response)
+    is ItemChange.PrivateNote -> copy(privateNote = change.text)
     is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     ItemChange.SkipOccurrence,
@@ -495,6 +506,10 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     is ItemChange.Flagged,
     is ItemChange.Reminder,
     is ItemChange.Assignees,
+    is ItemChange.Alert,
+    is ItemChange.Travel,
+    is ItemChange.Response,
+    is ItemChange.PrivateNote,
     is ItemChange.Arrange,
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,
@@ -572,5 +587,9 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         company = company,
         projectLink = projectLink,
         peopleLink = peopleLink,
+        alertMinutes = alertMinutes,
+        travelMinutes = travelMinutes,
+        response = response,
+        privateNote = privateNote,
     )
 }

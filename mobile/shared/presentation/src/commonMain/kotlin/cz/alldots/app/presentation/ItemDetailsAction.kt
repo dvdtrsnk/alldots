@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.LinkedValue
 import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.TaskReminder
@@ -74,6 +75,18 @@ sealed interface ItemDetailsAction {
 
     /** Assigns a task of a space to exactly these members, from the member picker; an empty list assigns none. */
     data class SetAssignees(val userIds: List<String>) : ItemDetailsAction
+
+    /** The member's own alert before an event of a space, in minutes; `null` for none. */
+    data class SetAlert(val minutes: Int?) : ItemDetailsAction
+
+    /** The member's own travel time before an event of a space, in minutes; `null` for none. */
+    data class SetTravel(val minutes: Int?) : ItemDetailsAction
+
+    /** The member's own answer to an event of a space; `null` takes it back. */
+    data class SetResponse(val response: EventResponse?) : ItemDetailsAction
+
+    /** The member's private note on an event of a space. */
+    data class SetPrivateNote(val text: String) : ItemDetailsAction
 
     /** Stops the project or the people following their source. */
     data class Unlink(val value: LinkedValue) : ItemDetailsAction
