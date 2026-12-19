@@ -49,6 +49,7 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "event series end",
@@ -57,6 +58,7 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "event series split",
@@ -65,6 +67,7 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "event page ensure",

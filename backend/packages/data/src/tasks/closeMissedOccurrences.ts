@@ -126,5 +126,5 @@ export async function closeMissedOccurrence(
     },
     { allowedSystemKeys: ["seriesId", "occurrenceDate", "recurrence"], systemOwnerProcess: TASKS_MODULE_ID },
   );
-  if (!preserveFuture) await moveTaskRecurrenceToItem(client, properties.seriesId, created.id);
+  if (!preserveFuture) await moveTaskRecurrenceToItem(client, properties.seriesId, created.id, series.itemId);
 }

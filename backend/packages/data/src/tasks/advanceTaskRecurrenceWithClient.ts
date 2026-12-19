@@ -70,7 +70,8 @@ function isCalendarDate(value: unknown): value is string {
  * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) is passed over to the date
  *   after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date.
  * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`/`alarm`
- *   and the completed occurrence's `flagged`/`description`. The series row, carried edges and value-link sources
+ *   (in a space, which has no template `notifications` and `alarm`, none) and the completed occurrence's
+ *   `flagged`/`description`. The series row, carried edges and value-link sources
  *   move to it; the template is unchanged.
  *
  * All writes go through the choke point's own functions, so idempotency, ownership checks, triggers and rollup
@@ -119,7 +120,7 @@ export async function advanceTaskRecurrenceWithClient(
     const stored = await findSeriesOccurrence(client, input.databaseId, seriesId, nextDate);
     if (stored === null) break;
     if (stored.status === "notDone") {
-      await moveTaskRecurrenceToItem(client, seriesId, stored.id);
+      await moveTaskRecurrenceToItem(client, seriesId, stored.id, input.itemId);
       return null;
     }
     after = nextDate;
@@ -143,7 +144,7 @@ export async function advanceTaskRecurrenceWithClient(
     },
     { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID },
   );
-  await moveTaskRecurrenceToItem(client, seriesId, newItem.id);
+  await moveTaskRecurrenceToItem(client, seriesId, newItem.id, input.itemId);
   await copyCarriedRelationEdges(client, input.databaseId, input.itemId, newItem.id);
   await moveValueLinkItemSources(client, input.itemId, newItem.id);
   return newItem;
