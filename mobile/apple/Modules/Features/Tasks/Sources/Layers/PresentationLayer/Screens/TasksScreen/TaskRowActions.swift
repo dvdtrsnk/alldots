@@ -20,7 +20,7 @@ struct TaskRowActions: ViewModifier {
     // MARK: - Body
     func body(content: Content) -> some View {
         content
-            .swipeActions(edge: .trailing, allowsFullSwipe: controls.canEdit) {
+            .swipeActions(edge: .trailing, allowsFullSwipe: controls.canEdit && row.canDelete) {
                 deleteButton
                 flagButton
                 detailsButton
@@ -58,7 +58,7 @@ private extension TaskRowActions {
 
     /// Deletes at once, which the system shows by taking the row away, or asks first and leaves the row in place.
     @ViewBuilder var deleteButton: some View {
-        if !controls.canEdit || row.spaceId != nil {
+        if !controls.canEdit || !row.canDelete {
             EmptyView()
         } else if asksBeforeDelete {
             Button { confirmingDelete = true } label: { deleteLabel }

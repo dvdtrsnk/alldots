@@ -169,6 +169,7 @@ final class SharedTasksMappingTests: XCTestCase {
                 hasSubtasks: false,
                 spaceId: nil,
                 readOnly: false,
+                canDelete: true,
                 canIndent: false,
                 nestTargets: [],
                 canOutdent: false
@@ -194,7 +195,7 @@ final class SharedTasksMappingTests: XCTestCase {
                 id: id, title: "Water", notes: "", done: false, flagged: false, date: "2026-10-16", timeFrom: nil,
                 timeTo: nil, movedFrom: nil, projectId: nil, projectTitle: nil, projectColor: nil, repeat: .none,
                 repeatRule: nil, habit: false, overdue: false, missed: false, skipped: false, fromSubproject: false,
-                depth: 0, parentTrail: [], hasSubtasks: false, spaceId: spaceId, readOnly: readOnly,
+                depth: 0, parentTrail: [], hasSubtasks: false, spaceId: spaceId, readOnly: readOnly, canDelete: false,
                 canIndent: false, nestTargets: [], canOutdent: false
             )
         }
@@ -217,12 +218,14 @@ final class SharedTasksMappingTests: XCTestCase {
         XCTAssertEqual(state.spaceGroups.map(\.readOnly), [false, true])
         XCTAssertEqual(state.spaceGroups.flatMap(\.rows).map(\.spaceId), ["s1", "s2"])
         XCTAssertEqual(state.spaceGroups.flatMap(\.rows).map(\.readOnly), [false, true])
+        XCTAssertEqual(state.spaceGroups.flatMap(\.rows).map(\.canDelete), [false, false])
         XCTAssertEqual(state.unavailableSpaces, ["Club"])
         XCTAssertEqual(Tasks.state(tasksState(.content)).spaceGroups, [])
         let personal = Tasks.state(
             tasksState(.content, groups: [SharedSDK.TaskGroup(kind: .today, rows: [fullKotlinRow()])])
         )
         XCTAssertNil(personal.groups[0].rows[0].spaceId)
+        XCTAssertTrue(personal.groups[0].rows[0].canDelete)
     }
 
     @MainActor
@@ -291,6 +294,7 @@ private extension SharedTasksMappingTests {
             hasSubtasks: true,
             spaceId: nil,
             readOnly: false,
+            canDelete: true,
             canIndent: true,
             nestTargets: ["t2"],
             canOutdent: true

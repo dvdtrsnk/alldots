@@ -79,7 +79,10 @@ internal fun TasksState.withSpaces(
             .filter { !flaggedOnly || it.flagged }
             .filter { needle.isEmpty() || it.holds(needle) }
             .filter { !hideDone || !it.isClosed || it.id in lingering }
-            .map { it.toRow(day, null, emptyMap()).copy(spaceId = list.space.id, readOnly = list.readOnly) }
+            .map {
+                it.toRow(day, null, emptyMap())
+                    .copy(spaceId = list.space.id, readOnly = list.readOnly, canDelete = false)
+            }
         rows.takeIf { it.isNotEmpty() }?.let { SpaceTaskGroup(list.space.id, list.space.name, list.readOnly, it) }
     }
     return copy(

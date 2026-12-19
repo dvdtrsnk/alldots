@@ -53,6 +53,8 @@ data class TaskRow(
     val spaceId: String? = null,
     /** The member can only read the space the task is in: the row offers no change. */
     val readOnly: Boolean = false,
+    /** The task can be deleted from the list it is shown in; a task of a space is deleted in its space only. */
+    val canDelete: Boolean = true,
     /** The task can become a subtask of the task shown above it on its level. */
     val canIndent: Boolean = false,
     /** The tasks of its group it can be dropped onto to become their subtask. */

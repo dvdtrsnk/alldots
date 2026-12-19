@@ -877,7 +877,7 @@ Today, search and the device's reminders follow the same tenants. The Today filt
 active space for the tasks of today in the member's day (`todayOfMember`: the Today filter and `timelineVisibility`
 `shown`, or no value and the member among the `assignees`); the rows are kept in `TasksState.spaceGroups`, one group per
 space named by it and below the personal ones, carry their tenant and are written in their space (a viewer's are not
-written, and a delete does nothing for them); a space that fails is named in `unavailableSpaces` and a lost one's rows
+written; `TaskRow.canDelete` is `false` for them and a delete does nothing); a space that fails is named in `unavailableSpaces` and a lost one's rows
 leave. A space's task or event offers the switch "In my day" (`ItemChange.InMyDay`, `PUT /api/items/:id/personal` with
 `timelineVisibility`), which a viewer can set. `SearchEverywhere` (`shared/domain`) sends the query to the personal
 tenant and to each active space and merges the groups; a result carries its tenant and the space's name, opens in its

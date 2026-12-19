@@ -91,6 +91,8 @@ class TasksSpacesTest : MainDispatcherTest() {
             assertEquals(listOf("f2", "f1"), state.spaceGroups[0].rows.map { it.id })
             assertEquals(listOf(FAMILY.id, FAMILY.id), state.spaceGroups[0].rows.map { it.spaceId })
             assertEquals(listOf(false, true), state.spaceGroups.map { it.readOnly })
+            assertEquals(listOf(true), state.groups.flatMap { it.rows }.map { it.canDelete })
+            assertEquals(listOf(false, false), state.spaceGroups[0].rows.map { it.canDelete })
             assertEquals(listOf("u1"), family.askedFor)
             assertTrue(state.unavailableSpaces.isEmpty())
         }

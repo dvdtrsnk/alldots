@@ -88,6 +88,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let spaceId: String?
     /// The task is a viewer's in its space: it does not change.
     public let readOnly: Bool
+    /// The task can be deleted from the list it is shown in.
+    public let canDelete: Bool
 
     public init(
         id: String,
@@ -116,7 +118,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         nestTargets: [String] = [],
         canOutdent: Bool = false,
         spaceId: String? = nil,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        canDelete: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -145,6 +148,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.canOutdent = canOutdent
         self.spaceId = spaceId
         self.readOnly = readOnly
+        self.canDelete = canDelete
     }
 }
 

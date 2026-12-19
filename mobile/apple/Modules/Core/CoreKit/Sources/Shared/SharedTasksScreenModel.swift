@@ -142,7 +142,8 @@ extension SharedTasksScreenModel {
             nestTargets: row.nestTargets,
             canOutdent: row.canOutdent,
             spaceId: row.spaceId,
-            readOnly: row.readOnly
+            readOnly: row.readOnly,
+            canDelete: row.canDelete
         )
     }
 
