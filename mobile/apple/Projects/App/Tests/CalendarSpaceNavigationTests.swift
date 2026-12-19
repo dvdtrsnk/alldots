@@ -45,12 +45,17 @@ final class CalendarSpaceNavigationTests: XCTestCase {
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         scene.navigation.select(.calendar)
-        _ = try await registeredStack(.calendar, of: scene)
+        let calendar = try await registeredStack(.calendar, of: scene)
 
         scene.calendarRouter.showDetails(itemId: "t1", kind: .task, day: "2026-10-16", space: "s1")
         try await eventually { space.itemDetails == ["t1"] }
 
         XCTAssertEqual(space.itemDetailKinds, [.task])
+        XCTAssertEqual(
+            calendar.navigator.presentingSheetOrCover as? AppDestination,
+            .details(ItemDetailsTarget(kind: .task, id: "t1", tab: .calendar, space: "s1")),
+            "A space task opens as its Podrobnosti on the calendar's stack"
+        )
         XCTAssertEqual(models.ownContentModels, ["overview"])
         window.close()
     }
