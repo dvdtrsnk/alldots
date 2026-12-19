@@ -296,8 +296,9 @@ empties the write registries.
 - A property marked `personal` (`properties.personal`, set by the seed only, never by a property write) holds one value
   per member in a space and an ordinary item value in a personal tenant. The seed marks Projects `pinned` and
   `pinnedOrder`, Tasks `manualOrder`, `notifications` and `alarm`, Events `alertMinutes` and `travelMinutes`, the
-  calendars' `notify` and `hidden`, and, in a space only, the Events `response` and a `privateNote` on Projects, Tasks
-  and Events. `GET /api/schema` publishes the flag as `personal` on every property, in a personal tenant and in a
+  calendars' `notify` and `hidden`, and, in a space only, the Events `response`, a `privateNote` on Projects, Tasks
+  and Events and the `timelineVisibility` of Tasks and Events (a select, `shown` or `hidden`, with no default, which
+  puts one Task or Event into or out of the member's own calendar day). `GET /api/schema` publishes the flag as `personal` on every property, in a personal tenant and in a
   space. A space's value is a row of `member_property_values`, keyed by tenant, user, item and property, and is
   never in `items.properties`. A member who set none reads the property's `config.default`, else no value; a `null`
   write deletes the member's row. The space's calendar `notify` defaults to `true`.

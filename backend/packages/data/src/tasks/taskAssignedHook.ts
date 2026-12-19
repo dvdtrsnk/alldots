@@ -9,7 +9,7 @@ const ASSIGNEES_KEY = "assignees";
 
 const assigneesSchema = z.array(z.uuid()).nullable();
 
-function assigneesOf(value: unknown): readonly string[] {
+export function assigneesOf(value: unknown): readonly string[] {
   return assigneesSchema.parse(value ?? null) ?? [];
 }
 

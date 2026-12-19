@@ -7709,6 +7709,8 @@ interface SpaceRowIds extends StableSpaceRows {
   eventId: string;
   /** A series of events on weekdays from Monday 12 October 2026, which is its own event. */
   eventSeriesId: string;
+  /** A calendar of the tenant that holds no Event. */
+  calendarId: string;
 }
 
 type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion" | "pageBlockId" | "pageEtag" | "notificationIds">;
@@ -7927,6 +7929,10 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
         recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] },
       },
     });
+    const calendar = await chokePoint.createItem({
+      databaseId: moduleDatabaseId("calendars"),
+      properties: { name: "Space calendar" },
+    });
     return {
       taskId: task.id,
       hostedTaskId: hostedTask.id,
@@ -7935,6 +7941,7 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       taskSeriesId,
       eventId: event.id,
       eventSeriesId: eventSeries.id,
+      calendarId: calendar.id,
       ...stable,
       notificationId: ownersNotification,
       notificationIds: notifications.ids,
@@ -8002,6 +8009,21 @@ const SPACE_CASES: Record<string, SpaceCase> = {
     success: 200,
     slots: [],
     build: () => GET("/api/calendar/reminders?from=2026-10-16T00%3A00%3A00Z"),
+  },
+  "calendar timeline": {
+    success: 200,
+    slots: [],
+    build: () => GET("/api/calendar/timeline?from=2026-10-16&to=2026-10-22"),
+  },
+  "calendar agenda": {
+    success: 200,
+    slots: [],
+    build: () => GET("/api/calendar/agenda?from=2026-10-16&direction=forward"),
+  },
+  "calendar cancellation impact": {
+    success: 200,
+    slots: ["calendarId"],
+    build: (ids) => GET(`/api/calendar/calendars/${ids.calendarId}/cancellation-impact`),
   },
   "visit notification": {
     success: 200,
