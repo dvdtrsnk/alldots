@@ -174,11 +174,11 @@ private extension NewItemFormView {
 
 // MARK: - Task
 private extension NewItemFormView {
+
     /// The spaces a task can be put in.
     var spaces: [NewItemSpace] {
         groups.compactMap(\.space)
     }
-
 
     @ViewBuilder var taskFields: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
