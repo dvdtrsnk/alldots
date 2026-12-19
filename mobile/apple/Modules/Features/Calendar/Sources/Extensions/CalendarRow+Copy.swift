@@ -33,6 +33,7 @@ extension CalendarRow {
     /// The hint under the notifications switch of the detail page.
     var hint: String {
         switch (systemKey, group) {
+        case (_, .space): String(localized: "calendars.detail.hint.space", table: "Sheets", bundle: .module)
         case ("tasks", _): String(localized: "calendars.detail.hint.tasks", table: "Sheets", bundle: .module)
         case ("birthdays", _): String(localized: "calendars.detail.hint.birthdays", table: "Sheets", bundle: .module)
         case (_, .subscription):

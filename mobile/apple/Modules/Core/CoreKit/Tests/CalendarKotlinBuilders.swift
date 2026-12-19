@@ -14,7 +14,8 @@ enum CalendarKotlin {
         end: Int32? = 660,
         tasks: [SharedSDK.CalendarEventTask] = [],
         trace: SharedSDK.CalendarTraceOutcome? = nil,
-        repeating: Bool = true
+        repeating: Bool = true,
+        spaceId: String? = nil
     ) -> SharedSDK.CalendarItem {
         SharedSDK.CalendarItem(
             id: id,
@@ -44,7 +45,8 @@ enum CalendarKotlin {
             traceNote: "2026-10-15",
             timeFrom: start.map { KotlinInt(int: $0) },
             timeTo: end.map { KotlinInt(int: $0) },
-            repeating: repeating
+            repeating: repeating,
+            spaceId: spaceId
         )
     }
 
@@ -94,7 +96,8 @@ enum CalendarKotlin {
         sleepDrag: SharedSDK.CalendarSleepDrag? = nil,
         clipboard: SharedSDK.CalendarClipboard? = nil,
         problemFailure: SharedSDK.FailureKind? = nil,
-        askingScope: String? = nil
+        askingScope: String? = nil,
+        unavailableSpaces: [String] = []
     ) -> SharedSDK.CalendarState {
         SharedSDK.CalendarState(
             phase: phase,
@@ -115,7 +118,8 @@ enum CalendarKotlin {
             busy: true,
             problem: true,
             problemFailure: problemFailure,
-            askingScope: askingScope
+            askingScope: askingScope,
+            unavailableSpaces: unavailableSpaces
         )
     }
 
@@ -126,7 +130,7 @@ enum CalendarKotlin {
         SharedSDK.CalendarRow(
             id: "c1", name: "Work", color: "#007AFF", hidden: true, notify: false, group: group,
             systemKey: systemKey, isDefault: true, canRename: false, canDelete: true, accountId: nil, readOnly: false,
-            remoteName: nil, remoteColor: nil, usesRemoteColor: false
+            remoteName: nil, remoteColor: nil, usesRemoteColor: false, spaceId: nil, canRecolor: true
         )
     }
 
@@ -134,7 +138,15 @@ enum CalendarKotlin {
         SharedSDK.CalendarRow(
             id: "g1", name: "Family", color: "#0B8043", hidden: false, notify: true, group: .account,
             systemKey: nil, isDefault: false, canRename: true, canDelete: false, accountId: "m1", readOnly: true,
-            remoteName: "Rodina", remoteColor: "#16A765", usesRemoteColor: true
+            remoteName: "Rodina", remoteColor: "#16A765", usesRemoteColor: true, spaceId: nil, canRecolor: true
+        )
+    }
+
+    static func spaceRow() -> SharedSDK.CalendarRow {
+        SharedSDK.CalendarRow(
+            id: "k1", name: "Family", color: "#0B8043", hidden: false, notify: true, group: .space,
+            systemKey: nil, isDefault: false, canRename: false, canDelete: false, accountId: nil, readOnly: false,
+            remoteName: nil, remoteColor: nil, usesRemoteColor: false, spaceId: "s1", canRecolor: false
         )
     }
 
@@ -145,13 +157,14 @@ enum CalendarKotlin {
         SharedSDK.CalendarListState(
             phase: phase,
             failure: failure,
-            calendars: [row()],
+            calendars: [row(), spaceRow()],
             accounts: [
                 SharedSDK.CalendarAccountSection(
                     id: "m1", name: "Gmail", provider: "gmail", status: .needsConsent, address: "me@gmail.com"
                 ),
                 SharedSDK.CalendarAccountSection(id: "", name: nil, provider: nil, status: nil, address: nil)
             ],
+            spaces: [SharedSDK.CalendarSpaceSection(id: "s1", name: "Home")],
             swatches: [SharedSDK.CalendarSwatch(key: "red", hex: "#FF3B30")],
             detailId: "c1",
             impact: SharedSDK.CalendarImpact(calendarId: "c1", eventCount: 4, recipientCount: 2, cancellationCount: 1),

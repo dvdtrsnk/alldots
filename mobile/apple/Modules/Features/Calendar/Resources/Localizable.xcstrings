@@ -761,6 +761,22 @@
         }
       }
     },
+    "calendar.spaces.unavailable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst: %@. Jejich položky zatím chybí."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load: %@. Their items are left out for now."
+          }
+        }
+      }
+    },
     "calendar.task.doneIn" : {
       "localizations" : {
         "cs" : {

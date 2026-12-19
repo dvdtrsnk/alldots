@@ -64,7 +64,8 @@ public enum CalendarAction: Equatable, Sendable {
 
 public enum CalendarEffect: Equatable, Sendable {
 
-    case openDetails(itemId: String, kind: CalendarItemKind, day: String)
+    /// `spaceId` is the shared space the item belongs to, nil for the person's own.
+    case openDetails(itemId: String, kind: CalendarItemKind, day: String, spaceId: String? = nil)
     case openCalendars
     case openInvitations
     /// A new item on `day`, starting at `startMinutes` of the day when it is given.

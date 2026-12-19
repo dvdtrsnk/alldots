@@ -38,6 +38,21 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertTrue(state.problem)
         XCTAssertEqual(state.problemFailure, .rejected)
         XCTAssertNil(SharedCalendarScreenModel.state(CalendarKotlin.state(.content)).problemFailure)
+        XCTAssertEqual(state.unavailableSpaces, [])
+    }
+
+    func testStateMapsTheSpacesLeftOutAndTheSpaceOfAnItem() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16",
+            items: [CalendarKotlin.item(), CalendarKotlin.item(id: "e2", key: "s1:e2", spaceId: "s1")],
+            sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(
+            CalendarKotlin.state(.content, days: [day], unavailableSpaces: ["Family", "Team"])
+        )
+        XCTAssertEqual(state.unavailableSpaces, ["Family", "Team"])
+        XCTAssertEqual(state.days.first?.items.map(\.spaceId), [nil, "s1"])
+        XCTAssertEqual(state.days.first?.items.map(\.key), ["series@2026-10-16", "s1:e2"])
     }
 
     // MARK: - Days and items
@@ -264,8 +279,12 @@ final class SharedCalendarMappingTests: XCTestCase {
     func testEffectsMapEveryCase() {
         typealias Model = SharedCalendarScreenModel
         XCTAssertEqual(
-            Model.effect(SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .task, day: "2026-10-16")),
+            Model.effect(SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .task, day: "2026-10-16", spaceId: nil)),
             .openDetails(itemId: "e1", kind: .task, day: "2026-10-16")
+        )
+        XCTAssertEqual(
+            Model.effect(SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .event, day: "2026-10-16", spaceId: "s1")),
+            .openDetails(itemId: "e1", kind: .event, day: "2026-10-16", spaceId: "s1")
         )
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenCalendars.shared), .openCalendars)
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenInvitations.shared), .openInvitations)

@@ -60,8 +60,8 @@ final class CalendarNavigationTests: XCTestCase {
         let calendar = CalendarStackSpy()
         context.register(calendar, for: .calendar)
         let router = AppCalendarRouter(context: context)
-        router.showDetails(itemId: "e1", kind: .event, day: "2026-10-16")
-        router.showDetails(itemId: "t1", kind: .task, day: "2026-10-16")
+        router.showDetails(itemId: "e1", kind: .event, day: "2026-10-16", space: nil)
+        router.showDetails(itemId: "t1", kind: .task, day: "2026-10-16", space: nil)
         XCTAssertEqual(
             calendar.sheets,
             [.details(ItemDetailsTarget(kind: .event, id: "e1")), .details(ItemDetailsTarget(kind: .task, id: "t1"))]
@@ -72,14 +72,36 @@ final class CalendarNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningAnItemOfASpacePresentsItsPodrobnostiInThatSpace() {
+        let context = NavigationContext()
+        let calendar = CalendarStackSpy()
+        context.register(calendar, for: .calendar)
+        let router = AppCalendarRouter(context: context)
+        router.showDetails(itemId: "e1", kind: .event, day: "2026-10-16", space: "s1")
+        router.showDetails(itemId: "t1", kind: .task, day: "2026-10-16", space: "s1")
+        XCTAssertEqual(
+            calendar.sheets,
+            [
+                .details(ItemDetailsTarget(kind: .event, id: "e1", space: "s1")),
+                .details(ItemDetailsTarget(kind: .task, id: "t1", space: "s1"))
+            ]
+        )
+        guard case .details(let event) = calendar.sheets.first else { return XCTFail("No sheet") }
+        XCTAssertEqual(event.space, "s1", "The target carries the space; == alone would not tell the spaces apart")
+        XCTAssertNotEqual(
+            ItemDetailsTarget(kind: .event, id: "e1", space: "s1"), ItemDetailsTarget(kind: .event, id: "e1")
+        )
+    }
+
+    @MainActor
     func testKindsWithoutADetailsSheetOpenNothing() {
         let context = NavigationContext()
         let calendar = CalendarStackSpy()
         context.register(calendar, for: .calendar)
         let router = AppCalendarRouter(context: context)
-        router.showDetails(itemId: "b1", kind: .birthday, day: "2026-10-16")
-        router.showDetails(itemId: "h1", kind: .holiday, day: "2026-10-16")
-        router.showDetails(itemId: "s1", kind: .sleep, day: "2026-10-16")
+        router.showDetails(itemId: "b1", kind: .birthday, day: "2026-10-16", space: nil)
+        router.showDetails(itemId: "h1", kind: .holiday, day: "2026-10-16", space: nil)
+        router.showDetails(itemId: "s1", kind: .sleep, day: "2026-10-16", space: nil)
         XCTAssertTrue(calendar.pushed.isEmpty)
         XCTAssertTrue(calendar.sheets.isEmpty)
     }

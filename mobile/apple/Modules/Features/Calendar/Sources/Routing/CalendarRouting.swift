@@ -7,8 +7,9 @@ public protocol CalendarRouting: AnyObject {
 
     // MARK: - Details
     /// Opens the details ("Podrobnosti") of an event or a task on `day` (`YYYY-MM-DD`). `itemId` is the id of a
-    /// stored item or an occurrence id of a series (`<seriesId>@<day>`).
-    func showDetails(itemId: String, kind: CalendarItemKind, day: String)
+    /// stored item or an occurrence id of a series (`<seriesId>@<day>`). `space` is the shared space the item belongs
+    /// to, nil for the person's own.
+    func showDetails(itemId: String, kind: CalendarItemKind, day: String, space: String?)
 
     // MARK: - Sheets
     /// Opens the calendars sheet: which calendars show, their colours and notifications.
@@ -38,7 +39,7 @@ public protocol CalendarRouting: AnyObject {
 final class PreviewCalendarRouter: CalendarRouting {
 
     // MARK: - Methods
-    func showDetails(itemId: String, kind: CalendarItemKind, day: String) {}
+    func showDetails(itemId: String, kind: CalendarItemKind, day: String, space: String?) {}
 
     func showCalendars() {}
 

@@ -109,9 +109,12 @@ data class CalendarInfo(
     val tenant: Tenant = Tenant.Personal,
     val spaceName: String? = null,
 ) {
-    /** Whether a new event can be put on it: an own calendar, or a writable one of an internet account. */
+    /**
+     * Whether a new event can be put on it: an own calendar, or a writable one of an internet account, of the person's
+     * own tenant.
+     */
     val takesNewEvents: Boolean
-        get() = kind == CalendarKind.OWN || (kind == CalendarKind.ACCOUNT && !readOnly)
+        get() = tenant == Tenant.Personal && (kind == CalendarKind.OWN || (kind == CalendarKind.ACCOUNT && !readOnly))
 }
 
 /**

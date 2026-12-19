@@ -2,9 +2,9 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The calendars sheet: the calendars grouped by where they come from, those of internet accounts under their account,
-/// each shown or hidden with one tap, and the settings of one calendar on a page inside the sheet, opened by the shared
-/// state's `detailId`. Pulling the list refreshes it and asks for the accounts' calendars to be synced. The sheet sits
+/// The calendars sheet: the calendars grouped by where they come from, those of internet accounts under their account
+/// and those of shared spaces under their space, each shown or hidden with one tap, and the settings of one calendar
+/// on a page inside the sheet, opened by the shared state's `detailId`. Pulling the list refreshes it and asks for the accounts' calendars to be synced. The sheet sits
 /// in the app's navigation stack and closes itself.
 struct CalendarListScreen: View {
 
@@ -89,6 +89,7 @@ private extension CalendarListScreen {
         List {
             group(.own, title: Text("calendars.group.own", tableName: "Sheets", bundle: .module))
             ForEach(state.accounts) { accountSection($0) }
+            ForEach(state.spaces) { spaceSection($0) }
             group(.system, title: Text("calendars.group.system", tableName: "Sheets", bundle: .module))
             group(.subscription, title: Text("calendars.group.subscription", tableName: "Sheets", bundle: .module))
             Section {
@@ -135,6 +136,19 @@ private extension CalendarListScreen {
                 ForEach(rows) { CalendarListRow(calendar: $0, send: send) }
             } header: {
                 CalendarAccountHeader(account: account)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func spaceSection(_ space: CalendarSpaceSection) -> some View {
+        let rows = state.calendars.filter { $0.group == .space && $0.spaceId == space.id }
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { CalendarListRow(calendar: $0, send: send) }
+            } header: {
+                Text(space.name)
+                    .accessibilityIdentifier(CalendarSheetIdentifiers.calendarSpace(space.id))
             }
         }
     }

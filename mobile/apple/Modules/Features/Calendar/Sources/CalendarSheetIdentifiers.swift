@@ -33,6 +33,9 @@ enum CalendarSheetIdentifiers {
     /// The header of an internet account's calendars, by the account's id.
     static func calendarAccount(_ id: String) -> String { "calendars.account.\(id)" }
 
+    /// The header of a shared space's calendars, by the space's id.
+    static func calendarSpace(_ id: String) -> String { "calendars.space.\(id)" }
+
     // MARK: - Invitations
     static let invitationsScreen = "invitations.screen"
     static let invitationsDone = "invitations.done"

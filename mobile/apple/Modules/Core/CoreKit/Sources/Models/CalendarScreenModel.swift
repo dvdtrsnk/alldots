@@ -125,6 +125,8 @@ public struct CalendarItem: Equatable, Sendable {
     public let timeTo: Int?
     /// One occurrence of a repeating event: a change or a removal asks whether it is for the later ones too.
     public let repeating: Bool
+    /// The shared space the item belongs to, nil for the person's own.
+    public let spaceId: String?
 
     public init(
         id: String,
@@ -154,7 +156,8 @@ public struct CalendarItem: Equatable, Sendable {
         traceNote: String? = nil,
         timeFrom: Int? = nil,
         timeTo: Int? = nil,
-        repeating: Bool = false
+        repeating: Bool = false,
+        spaceId: String? = nil
     ) {
         self.id = id
         self.key = key ?? id
@@ -184,6 +187,7 @@ public struct CalendarItem: Equatable, Sendable {
         self.timeFrom = timeFrom
         self.timeTo = timeTo
         self.repeating = repeating
+        self.spaceId = spaceId
     }
 }
 
@@ -274,6 +278,7 @@ public struct CalendarClipboard: Equatable, Sendable {
 /// side), `monthGrid` the 42 days of the month view in order, `months` the twelve months of the selected year.
 /// `nowMinutes` is the time of day on `today`, in `timezone`, the IANA zone of the server every time of the state is
 /// in (empty until the server first answers). `problem` is true after a write that failed, with `problemFailure`.
+/// `unavailableSpaces` are the names of the shared spaces whose entries are left out because they could not be read.
 public struct CalendarState: Equatable, Sendable {
 
     public var phase: CalendarPhase
@@ -296,6 +301,7 @@ public struct CalendarState: Equatable, Sendable {
     /// The repeating event whose dropped move waits for the person to say which occurrences it is for; the event is
     /// shown where it was dropped meanwhile.
     public var askingScope: String?
+    public var unavailableSpaces: [String]
 
     public init(
         phase: CalendarPhase,
@@ -315,7 +321,8 @@ public struct CalendarState: Equatable, Sendable {
         busy: Bool = false,
         problem: Bool = false,
         problemFailure: FailureKind? = nil,
-        askingScope: String? = nil
+        askingScope: String? = nil,
+        unavailableSpaces: [String] = []
     ) {
         self.phase = phase
         self.zoom = zoom
@@ -335,5 +342,6 @@ public struct CalendarState: Equatable, Sendable {
         self.problem = problem
         self.problemFailure = problemFailure
         self.askingScope = askingScope
+        self.unavailableSpaces = unavailableSpaces
     }
 }

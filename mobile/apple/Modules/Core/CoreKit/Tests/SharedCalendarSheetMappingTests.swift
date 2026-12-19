@@ -23,11 +23,18 @@ final class SharedCalendarSheetMappingTests: XCTestCase {
         let state = SharedCalendarListScreenModel.state(CalendarKotlin.listState(.content))
         XCTAssertEqual(
             state.calendars,
-            [CoreKit.CalendarRow(
-                id: "c1", name: "Work", color: "#007AFF", hidden: true, notify: false, group: .own, systemKey: nil,
-                isDefault: true, canRename: false, canDelete: true
-            )]
+            [
+                CoreKit.CalendarRow(
+                    id: "c1", name: "Work", color: "#007AFF", hidden: true, notify: false, group: .own, systemKey: nil,
+                    isDefault: true, canRename: false, canDelete: true
+                ),
+                CoreKit.CalendarRow(
+                    id: "k1", name: "Family", color: "#0B8043", group: .space, canRename: false, canDelete: false,
+                    spaceId: "s1", canRecolor: false
+                )
+            ]
         )
+        XCTAssertEqual(state.spaces, [CoreKit.CalendarSpaceSection(id: "s1", name: "Home")])
         XCTAssertEqual(
             state.accounts,
             [
@@ -49,8 +56,8 @@ final class SharedCalendarSheetMappingTests: XCTestCase {
     }
 
     func testCalendarGroupsMapOneToOne() {
-        let groups: [SharedSDK.CalendarGroup] = [.own, .system, .subscription, .account]
-        XCTAssertEqual(groups.map { CoreKit.CalendarGroup($0) }, [.own, .system, .subscription, .account])
+        let groups: [SharedSDK.CalendarGroup] = [.own, .system, .subscription, .account, .space]
+        XCTAssertEqual(groups.map { CoreKit.CalendarGroup($0) }, [.own, .system, .subscription, .account, .space])
     }
 
     func testAnAccountRowMapsItsAccountAndProviderValues() {

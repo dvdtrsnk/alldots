@@ -44,15 +44,17 @@ final class CalendarAgendaViewModel: ObservableObject {
     }
 
     func open(_ entry: CalendarAgendaEntry) {
-        model.send(.open(id: entry.id))
+        model.send(.open(key: entry.key))
     }
 
     // MARK: - Private
     private func route(_ effect: CalendarAgendaEffect) {
         switch effect {
-        case .openDetails(let kind, let id):
-            let day = (state.days + state.matches).first { $0.entries.contains { $0.id == id } }?.day ?? ""
-            router.showDetails(itemId: id, kind: kind == .event ? .event : .task, day: day)
+        case .openDetails(let kind, let id, let spaceId):
+            let day = (state.days + state.matches).first {
+                $0.entries.contains { $0.id == id && $0.spaceId == spaceId }
+            }?.day ?? ""
+            router.showDetails(itemId: id, kind: kind == .event ? .event : .task, day: day, space: spaceId)
         }
     }
 }
