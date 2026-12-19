@@ -7,7 +7,9 @@ import SwiftUI
 public enum OverviewScreenFactory {
 
     // MARK: - Screens
+    /// `title` is the name of the space when the overview is the one of a space, and nil for the personal overview.
     public static func overview(
+        title: String? = nil,
         makeModel: @escaping @MainActor () -> any OverviewScreenModel,
         makeSearch: @escaping @MainActor () -> any SearchScreenModel,
         router: any OverviewRouting
@@ -15,7 +17,8 @@ public enum OverviewScreenFactory {
         OverviewScreen(
             viewModel: OverviewViewModel(model: makeModel(), router: router),
             makeSearch: makeSearch,
-            router: router
+            router: router,
+            title: title
         )
     }
 }

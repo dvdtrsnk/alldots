@@ -3584,6 +3584,22 @@
         }
       }
     },
+    "space.readOnly" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento prostor můžete jen číst"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can only read this space"
+          }
+        }
+      }
+    },
     "task.movedFrom" : {
       "localizations" : {
         "cs" : {

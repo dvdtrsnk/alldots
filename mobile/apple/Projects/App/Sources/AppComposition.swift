@@ -51,6 +51,33 @@ final class AppComposition: ObservableObject {
         journalRouter = AppJournalRouter(context: navigation)
     }
 
+    // MARK: - Spaces
+    /// The factory of the models of the screens that show the shared space `space`, or the person's own when `space` is
+    /// nil: a screen of a space gets every model from it, so that none is made over the person's own data.
+    func models(in space: String?) -> any ContentScreenModelFactory {
+        guard let space else { return models }
+        return models.makeSpace(spaceId: space)
+    }
+
+    /// The router of the overview of the shared space `space`, shown on the stack of `tab`.
+    func overviewRouter(inSpace space: String, tab: AppTab) -> AppOverviewRouter {
+        AppOverviewRouter(context: navigation, tab: tab, space: space)
+    }
+
+    /// Closes the screens of each space the person loses, until the surrounding task ends with the scene: the person
+    /// left it, was removed from it or it was deleted.
+    func watchLostSpaces() async {
+        let lost = models.makeLostSpaces()
+        for await id in lost.ids() { navigation.closeSpace(id) }
+    }
+
+    /// The model of the personal overview, whose rows of spaces the router reads the name of the space it opens from.
+    func makePersonalOverview() -> any OverviewScreenModel {
+        let model = models.makeOverview()
+        overviewRouter.follow(model)
+        return model
+    }
+
     // MARK: - Semp
     /// The router of the bubble and of the Semp pages on a tab's stack: it opens the chat on the page it is asked for.
     private(set) lazy var sempRouter = AppSempRouter(
@@ -87,18 +114,18 @@ final class AppComposition: ObservableObject {
     }
 
     /// The router of a Collections screen that sits on the stack of `tab`.
-    func collectionsRouter(in tab: AppTab) -> AppCollectionsRouter {
-        AppCollectionsRouter(context: navigation, tab: tab)
+    func collectionsRouter(in tab: AppTab, space: String? = nil) -> AppCollectionsRouter {
+        AppCollectionsRouter(context: navigation, tab: tab, space: space)
     }
 
     /// The router of a Tasks screen that sits on the stack of `tab`; it opens Podrobnosti over that stack.
-    func tasksRouter(in tab: AppTab) -> AppTasksRouter {
-        AppTasksRouter(context: navigation, tab: tab)
+    func tasksRouter(in tab: AppTab, space: String? = nil) -> AppTasksRouter {
+        AppTasksRouter(context: navigation, tab: tab, space: space)
     }
 
     /// The router of a Podrobnosti sheet presented over the stack of `tab`.
-    func itemDetailsRouter(in tab: AppTab) -> AppItemDetailsRouter {
-        AppItemDetailsRouter(context: navigation, tab: tab)
+    func itemDetailsRouter(in tab: AppTab, space: String? = nil) -> AppItemDetailsRouter {
+        AppItemDetailsRouter(context: navigation, tab: tab, space: space)
     }
 
     /// The router of a recordings, transcript or event page screen that sits on the stack of `tab`.
@@ -116,7 +143,7 @@ final class AppComposition: ObservableObject {
     }
 
     /// The router of a notes screen that sits on the stack of `tab`.
-    func notesRouter(in tab: AppTab) -> AppNotesRouter {
-        AppNotesRouter(context: navigation, tab: tab)
+    func notesRouter(in tab: AppTab, space: String? = nil) -> AppNotesRouter {
+        AppNotesRouter(context: navigation, tab: tab, space: space)
     }
 }

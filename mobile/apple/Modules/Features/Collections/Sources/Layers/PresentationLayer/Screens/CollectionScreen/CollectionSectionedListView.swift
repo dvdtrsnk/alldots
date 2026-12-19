@@ -26,6 +26,8 @@ struct CollectionSectionedListView: View {
 
     // MARK: - State
     @State private var dragged = DraggedProject()
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -46,7 +48,7 @@ struct CollectionSectionedListView: View {
         }
         .background(Theme.Colors.groupedBackground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if sections.hasNestedProjects {
+            if sections.hasNestedProjects && controls.canEdit {
                 ProjectTopLevelZone(sections: sections, dragged: dragged, send: dropped)
             }
         }
@@ -73,7 +75,7 @@ private extension CollectionSectionedListView {
                 section: section,
                 format: appearance.format,
                 isExpanded: isExpanded,
-                edit: section.kind == .option ? { edit(section) } : nil
+                edit: section.kind == .option && controls.canEdit ? { edit(section) } : nil
             ) {
                 withAnimation { collapsed.formSymmetricDifference([section.id]) }
             }
@@ -83,7 +85,7 @@ private extension CollectionSectionedListView {
             }
         }
         .contentShape(Rectangle())
-        .sectionDropDestination(section, send: dropped)
+        .sectionDropDestination(section, isEnabled: controls.canEdit, send: dropped)
     }
 
     @ViewBuilder
@@ -106,7 +108,7 @@ private extension CollectionSectionedListView {
                     .padding(.horizontal, Theme.Spacing.medium)
                     .frame(minHeight: Theme.Layout.rowHeight)
                     .background(Theme.Colors.card)
-                    .sectionDraggable(row, in: section)
+                    .sectionDraggable(row, in: section, isEnabled: controls.canEdit)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))

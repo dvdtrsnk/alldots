@@ -15,12 +15,16 @@ struct SubprojectsSection: View {
     /// How far each level below the project moves a row to the right, as in the list of projects.
     private static let indent: CGFloat = 16
 
+    @Environment(\.spaceControls)
+    private var controls
+
     // MARK: - Body
     var body: some View {
         if !project.subprojects.isEmpty {
             Section {
                 ForEach(project.subprojects) { line in row(line) }
                 Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
+                    .disabled(!controls.canEdit)
                     .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
             } header: {
                 header

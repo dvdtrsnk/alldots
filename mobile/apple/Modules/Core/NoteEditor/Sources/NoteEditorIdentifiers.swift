@@ -4,6 +4,7 @@ enum NoteEditorIdentifiers {
     static let editor = "noteEditor"
     static let title = "noteEditor.title"
     static let tapBelow = "noteEditor.tapBelow"
+    static let readOnlyNotice = "noteEditor.readOnly"
     static let done = "noteEditor.done"
     static let linkAddress = "noteEditor.link.address"
     static let selectionBar = "noteEditor.selectionBar"

@@ -6,13 +6,27 @@ import SwiftUI
 extension View {
 
     /// Lets `row` of `section` be dragged to another section; the drag shows the row as it is drawn.
-    func sectionDraggable(_ row: CollectionRow, in section: CollectionSection) -> some View {
-        draggable(CollectionItemTransfer(row, in: section)) { self }
+    @ViewBuilder
+    func sectionDraggable(_ row: CollectionRow, in section: CollectionSection, isEnabled: Bool = true) -> some View {
+        if isEnabled {
+            draggable(CollectionItemTransfer(row, in: section)) { self }
+        } else {
+            self
+        }
     }
 
     /// Takes the rows dropped on this section into it, tinted while a drag is over it.
-    func sectionDropDestination(_ section: CollectionSection, send: @escaping (CollectionAction) -> Void) -> some View {
-        modifier(CollectionSectionDrop(section: section, send: send))
+    @ViewBuilder
+    func sectionDropDestination(
+        _ section: CollectionSection,
+        isEnabled: Bool = true,
+        send: @escaping (CollectionAction) -> Void
+    ) -> some View {
+        if isEnabled {
+            modifier(CollectionSectionDrop(section: section, send: send))
+        } else {
+            self
+        }
     }
 }
 

@@ -1,0 +1,104 @@
+import CoreKit
+import DesignSystem
+import SwiftUI
+
+/// What the Tasks and Podrobnosti screens offer in a shared space. A member who can only read keeps every control that
+/// reads and the ones that set their own reminder and alarm; a space has no recurrence, habits, events, times of day,
+/// invitations or Semp.
+struct SpaceControls: Equatable {
+
+    // MARK: - Properties
+    let inSpace: Bool
+    let readOnly: Bool
+
+    // MARK: - Init
+    init(inSpace: Bool = false, readOnly: Bool = false) {
+        self.inSpace = inSpace
+        self.readOnly = readOnly
+    }
+
+    init(_ state: TasksState) {
+        self.init(inSpace: state.inSpace, readOnly: state.readOnly)
+    }
+
+    init(_ state: ItemDetailsState) {
+        self.init(inSpace: state.inSpace, readOnly: state.readOnly)
+    }
+
+    // MARK: - Derived
+    /// Whether the person may create, change, tick off, move or delete a task.
+    var canEdit: Bool { !readOnly }
+
+    /// Whether a tap on a task opens its Podrobnosti rather than the card that edits it.
+    var tapOpensDetails: Bool { readOnly }
+
+    /// Whether repeats, habits, skipped occurrences and the events that complete a task are offered.
+    var offersRecurrence: Bool { !inSpace }
+
+    /// Whether a task can be given a time of day, which the calendar needs.
+    var offersDayTime: Bool { !inSpace }
+
+    /// Whether invitations and the answer to one are offered.
+    var offersAttendance: Bool { !inSpace }
+
+    /// Whether a task can be dropped on the Semp bubble.
+    var offersSemp: Bool { !inSpace }
+}
+
+// MARK: - Environment
+extension EnvironmentValues {
+
+    @Entry var spaceControls = SpaceControls()
+}
+
+// MARK: - Notice
+/// The line a screen shows while the member can only read the space.
+struct ReadOnlyNotice: View {
+
+    // MARK: - Body
+    var body: some View {
+        Label { Text("space.readOnly", bundle: .module) } icon: { Image(systemName: "eye") }
+            .font(.footnote)
+            .foregroundStyle(Theme.Colors.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Theme.Spacing.medium)
+            .padding(.vertical, Theme.Spacing.small)
+            .background(.bar)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(TasksIdentifiers.readOnlyNotice)
+    }
+}
+
+// MARK: - Modifiers
+extension View {
+
+    /// Shows the read-only notice above this screen while `controls` say the member can only read.
+    func readOnlyNotice(_ controls: SpaceControls) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            if controls.readOnly { ReadOnlyNotice() }
+        }
+    }
+
+    /// Makes this view an object the Semp bubble can be dropped on, except in a space, which has no Semp.
+    func sempDropTarget(_ payload: SempTarget) -> some View {
+        modifier(SempDropTarget(payload: payload))
+    }
+}
+
+private struct SempDropTarget: ViewModifier {
+
+    // MARK: - Dependencies
+    let payload: SempTarget
+    @Environment(\.spaceControls)
+    private var controls
+
+    // MARK: - Body
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if controls.offersSemp {
+            content.dropTarget(payload)
+        } else {
+            content
+        }
+    }
+}

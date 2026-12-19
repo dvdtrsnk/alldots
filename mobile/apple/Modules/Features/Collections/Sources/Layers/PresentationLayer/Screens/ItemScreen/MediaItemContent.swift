@@ -15,6 +15,8 @@ struct MediaItemContent: View {
     // MARK: - State
     @State private var titleDraft = ""
     @FocusState private var isEditingTitle: Bool
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -43,11 +45,15 @@ struct MediaItemContent: View {
                     }
                 }
             }
-            Section {
-                Button(role: .destructive) { send(.deletion(.request)) } label: { Text("item.delete", bundle: .module) }
+            if controls.canEdit {
+                Section {
+                    Button(role: .destructive) { send(.deletion(.request)) } label: {
+                        Text("item.delete", bundle: .module)
+                    }
                     .listRowButton()
                     .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
+                }
             }
         }
         .onAppear { titleDraft = header.title }
@@ -65,6 +71,7 @@ private extension MediaItemContent {
                 TextField(text: $titleDraft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
                     .font(.title2.weight(.semibold))
                     .focused($isEditingTitle)
+                    .disabled(!controls.canEdit)
                     .singleLineTitle($titleDraft) { renameTitle() }
                     .accessibilityIdentifier(CollectionsIdentifiers.itemTitle)
                 if let meta {

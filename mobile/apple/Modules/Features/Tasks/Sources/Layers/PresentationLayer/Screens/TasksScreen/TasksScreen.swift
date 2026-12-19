@@ -63,6 +63,7 @@ struct TasksScreen: View {
         content
             .navigationTitle(Text("tasks.title", bundle: .module))
             .navigationSubtitle(subtitle)
+            .environment(\.spaceControls, controls)
             .alert(
                 Text("tasks.notice.title", bundle: .module),
                 isPresented: noticeShown,
@@ -104,7 +105,7 @@ extension TasksScreen {
                         Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
                     }
                     if showsNothingMatches { nothingMatches }
-                    if !searching && !isSearching { addRows }
+                    if !searching && !isSearching && controls.canEdit { addRows }
                 }
                 .listStyle(.plain)
                 .environment(\.defaultMinListRowHeight, 1)
@@ -113,6 +114,7 @@ extension TasksScreen {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             )
             .scrollDismissesKeyboard(.interactively)
+            .readOnlyNotice(controls)
             .animation(.default, value: viewModel.state.groups)
             .animation(.default, value: session?.target)
             .refreshesInBackground {
@@ -349,6 +351,8 @@ extension TasksScreen {
             set: { session?.draft = $0 }
         )
     }
+
+    var controls: SpaceControls { SpaceControls(viewModel.state) }
 
     var searching: Bool { !viewModel.state.search.isEmpty }
 

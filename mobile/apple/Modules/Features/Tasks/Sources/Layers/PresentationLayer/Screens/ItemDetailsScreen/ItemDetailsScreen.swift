@@ -123,6 +123,7 @@ struct ItemDetailsScreen<Principal: View>: View {
         .onChange(of: viewModel.state.date) { skipping = false }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.detailsScreen)
+        .environment(\.spaceControls, controls)
         .task { await viewModel.observe() }
     }
 }
@@ -145,15 +146,16 @@ private extension ItemDetailsScreen {
         List {
             titleSection
             scheduleSection
-            if let attendance = state.attendance { invitedSection(attendance) }
+            if let attendance = state.attendance, controls.offersAttendance { invitedSection(attendance) }
             relationsSection
-            if !state.hostEvents.isEmpty { hostSection }
+            if !state.hostEvents.isEmpty && controls.offersRecurrence { hostSection }
             if !state.files.isEmpty { filesSection }
-            deleteSection
+            if controls.canEdit { deleteSection }
             if !isEvent && !state.history.isEmpty { historySection }
         }
         .groupedListStyle()
         .clearsFloatingControls()
+        .readOnlyNotice(controls)
         .safeAreaInset(edge: .bottom) { attendanceBar }
         .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
         .sheet(isPresented: $showingInvitees, onDismiss: inviteePickerClosed) {
@@ -170,6 +172,7 @@ private extension ItemDetailsScreen {
                     Text("details.titlePlaceholder", bundle: .module)
                 }
                 .font(.title3.weight(.semibold))
+                .disabled(!controls.canEdit)
                 .strikethrough(state.done || state.skipped)
                 .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
                 .focused($focus, equals: .title)
@@ -189,7 +192,8 @@ private extension ItemDetailsScreen {
                 makeModel: { makeNote(.text(state.description)) },
                 router: NoSubpagesRouter(),
                 onTextChanged: { viewModel.send(.setDescription($0)) },
-                text: state.description
+                text: state.description,
+                isEditable: controls.canEdit
             )
         }
         .onChange(of: focus) { old, _ in
@@ -203,6 +207,7 @@ private extension ItemDetailsScreen {
                 .font(.title2)
                 .foregroundStyle(markColor)
         })
+        .disabled(!controls.canEdit)
         .accessibilityLabel(Text(isClosed ? "details.markOpen" : "details.markDone", bundle: .module))
         .accessibilityAddTraits(isClosed ? .isSelected : [])
         .accessibilityAction(named: Text("tasks.row.skip", bundle: .module)) { viewModel.send(.skip) }
@@ -301,6 +306,7 @@ extension ItemDetailsScreen where Principal == EmptyView {
 extension ItemDetailsScreen {
 
     var state: ItemDetailsState { viewModel.state }
+    var controls: SpaceControls { SpaceControls(state) }
     var isEvent: Bool { state.kind == .event }
 }
 

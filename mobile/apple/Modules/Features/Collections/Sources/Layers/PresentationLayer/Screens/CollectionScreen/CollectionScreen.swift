@@ -43,6 +43,7 @@ struct CollectionScreen: View {
         content
             .navigationTitle(viewModel.state.header?.name ?? "")
             .navigationSubtitle(selectedQuickFilterLabel)
+            .environment(\.spaceControls, controls)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.collectionScreen)
             .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
@@ -71,6 +72,7 @@ private extension CollectionScreen {
         let state = viewModel.state
         let isDimmed = isSearching && query.isEmpty && !isClosingSearch
         return items(state)
+            .readOnlyNotice(controls)
             .overlay {
                 if isSearching && !query.isEmpty && state.phase == .empty {
                     ContentUnavailableView.search(text: query)
@@ -95,7 +97,7 @@ private extension CollectionScreen {
                     )
                     .padding(.bottom, keyboardLift)
                     .transition(.opacity)
-                } else if state.canCreate || state.canUpload {
+                } else if (state.canCreate || state.canUpload) && controls.canEdit {
                     HStack {
                         Spacer()
                         addButton(state)
@@ -303,6 +305,8 @@ private extension CollectionScreen {
 
 // MARK: - Actions
 private extension CollectionScreen {
+
+    var controls: SpaceControls { SpaceControls(viewModel.state) }
 
     func expansion(of section: CollectionSection) -> Binding<Bool> {
         Binding(

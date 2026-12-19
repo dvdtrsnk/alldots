@@ -8,6 +8,7 @@ enum OverviewIdentifiers {
     static let rowPrefix = "overview.row."
     static let projectPrefix = "overview.project."
     static let collectionPrefix = "overview.collection."
+    static let spacePrefix = "overview.space."
 
     static let searchScreen = "search.screen"
     static let searchField = "search.field"

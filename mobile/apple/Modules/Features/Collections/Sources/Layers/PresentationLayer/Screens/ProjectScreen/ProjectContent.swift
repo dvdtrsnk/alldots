@@ -17,6 +17,8 @@ struct ProjectContent: View {
     @State private var titleDraft = ""
     @FocusState private var isEditingTitle: Bool
     @State private var isShowingSettings = false
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -26,8 +28,10 @@ struct ProjectContent: View {
                 PagePanel(page: state.page, placeholder: "project.notes.placeholder", send: send)
                 destination("project.notes.open", symbol: "doc.text", to: .notes)
             }
-            Section {
-                destination("project.agent", symbol: "sparkles", to: .agent)
+            if controls.showsPersonalFeatures {
+                Section {
+                    destination("project.agent", symbol: "sparkles", to: .agent)
+                }
             }
             Section(header: Text("project.tasks", bundle: .module)) {
                 destination("project.tasks.all", symbol: "checkmark.circle", to: .tasks)
@@ -35,9 +39,9 @@ struct ProjectContent: View {
             if let project = state.project {
                 SubprojectsSection(project: project, send: send, open: { show(.project($0)) })
             }
-            RelatedSection(related: state.related, send: send)
+            RelatedSection(related: controls.related(state.related), send: send)
             // A project of a system module (it carries `systemActive`) is deactivated in its settings, never deleted.
-            if field("systemActive")?.content ?? .empty == .empty {
+            if controls.canEdit && field("systemActive")?.content ?? .empty == .empty {
                 Section {
                     Button(role: .destructive) { send(.deletion(.request)) } label: {
                         Text("item.delete", bundle: .module)
@@ -84,6 +88,7 @@ private extension ProjectContent {
             TextField(text: $titleDraft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
                 .font(.largeTitle.bold())
                 .focused($isEditingTitle)
+                .disabled(!controls.canEdit)
                 .singleLineTitle($titleDraft) { renameTitle() }
                 .accessibilityIdentifier(CollectionsIdentifiers.itemTitle)
             if let deadline {

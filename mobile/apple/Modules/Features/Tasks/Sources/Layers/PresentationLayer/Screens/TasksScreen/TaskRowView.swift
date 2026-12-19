@@ -15,6 +15,8 @@ struct TaskRowView: View {
     let toggle: () -> Void
     let skip: () -> Void
     let beginEdit: () -> Void
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -38,7 +40,7 @@ struct TaskRowView: View {
         .padding(.leading, Self.indentWidth * CGFloat(row.depth))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.rowPrefix + row.id)
-        .dropTarget(SempTarget(kind: .task, title: row.title, meta: dropMeta, itemId: row.id))
+        .sempDropTarget(SempTarget(kind: .task, title: row.title, meta: dropMeta, itemId: row.id))
     }
 }
 
@@ -53,6 +55,7 @@ private extension TaskRowView {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 28, height: 28)
         }
+        .disabled(!controls.canEdit)
         .accessibilityLabel(checkLabel)
         .accessibilityAddTraits(isClosed ? .isSelected : [])
         .accessibilityAction(named: Text("tasks.row.skip", bundle: .module), skip)
@@ -62,7 +65,7 @@ private extension TaskRowView {
     /// When the task is, the tasks it is a subtask of, the project it is in and how it repeats; nothing for a task
     /// with none of them.
     @ViewBuilder var detailLine: some View {
-        let hasRepeat = !repeatText.isEmpty || row.habit
+        let hasRepeat = (!repeatText.isEmpty || row.habit) && controls.offersRecurrence
         if !whenText.isEmpty || hasRepeat || row.projectTitle != nil || !row.parentTrail.isEmpty {
             HStack(spacing: 6) {
                 if !whenText.isEmpty { Text(whenText).font(.subheadline).foregroundStyle(metaStyle) }

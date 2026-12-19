@@ -1,3 +1,4 @@
+import CoreKit
 import DesignSystem
 import RecordingsFeature
 import SwiftUI
@@ -21,9 +22,9 @@ extension AppScene {
                 makeModel: { composition.models.makeTranscript(transcriptId: recordingId) },
                 router: composition.recordingsRouter(in: tab)
             )
-        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
-             .calendars, .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
-             .projectMailSignals, .sempProjectAgent, .sempStatus, .calendarAgenda, .habits:
+        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
+             .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders,
+             .mailCompose, .projectMailSignals, .sempProjectAgent, .sempStatus, .calendarAgenda, .habits:
             EmptyView()
         }
     }
@@ -44,7 +45,16 @@ extension AppScene {
     @MainActor
     @ViewBuilder
     private static func detailsContent(_ target: ItemDetailsTarget, composition: AppComposition) -> some View {
-        if target.kind == .event, let tab = target.tab {
+        if let space = target.space {
+            // A shared space has no events, so its sheet is always the Podrobnosti of a task, which has no invitees:
+            // the picker opens only from an event's attendance.
+            TasksScreenFactory.details(
+                makeModel: { composition.models(in: space).makeItemDetails(kind: target.kind, itemId: target.id) },
+                makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },
+                makeInvitees: { _ in ScriptedInviteePickerScreenModel(state: InviteePickerState()) },
+                router: target.tab.map { composition.itemDetailsRouter(in: $0, space: space) }
+            )
+        } else if target.kind == .event, let tab = target.tab {
             EventSheet(target: target, tab: tab, composition: composition)
         } else {
             TasksScreenFactory.details(

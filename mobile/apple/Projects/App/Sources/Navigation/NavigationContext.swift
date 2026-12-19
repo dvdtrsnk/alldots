@@ -22,6 +22,8 @@ final class NavigationContext {
     let passwordReset = PasswordResetPresentation()
     /// The window's debug menu sheet, which `openDebugMenu()` opens.
     let serverEnvironment = ServerEnvironmentPresentation()
+    /// The window's notice that the space it showed is gone, which `closeSpace(_:)` raises.
+    let lostSpace = LostSpacePresentation()
 }
 
 // MARK: - Stack registration
@@ -111,6 +113,20 @@ extension NavigationContext {
             stacks[tab] = own
         }
         stacks[tab]?.dismissPresented()
+    }
+
+    /// Closes every screen and sheet of the shared space `id` the person lost, on every stack that holds one, shows
+    /// the Overview tab and raises the notice that the space is gone. Screens of another space and the person's own
+    /// stay open; when no stack held a screen of the space, nothing changes.
+    func closeSpace(_ id: String) {
+        // The stacks under a sheet's own stack too: a screen of the space may sit under the sheet.
+        var closed = false
+        for stack in covered.values.flatMap({ $0 }).compactMap({ $0 }) + Array(stacks.values) {
+            closed = stack.closeSpace(id) || closed
+        }
+        guard closed else { return }
+        select(.overview)
+        lostSpace.isShown = true
     }
 
     /// Dismisses the sheets presented over every registered stack, the window's "Set a new password" sheet and its

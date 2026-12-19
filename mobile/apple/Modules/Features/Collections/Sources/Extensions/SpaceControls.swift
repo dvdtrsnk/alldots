@@ -1,0 +1,98 @@
+import CoreKit
+import DesignSystem
+import SwiftUI
+
+/// What the screens of a collection or an item offer in a shared space. A member who can only read keeps every control
+/// that reads and the ones that set their own reminder, alarm, pin and private note (those fields say so themselves
+/// through `FieldView.editable`); a space has no mail, no mail signals, no Semp.
+struct SpaceControls: Equatable {
+
+    // MARK: - Properties
+    let inSpace: Bool
+    let readOnly: Bool
+
+    // MARK: - Init
+    init(inSpace: Bool = false, readOnly: Bool = false) {
+        self.inSpace = inSpace
+        self.readOnly = readOnly
+    }
+
+    init(_ state: CollectionState) {
+        self.init(inSpace: state.inSpace, readOnly: state.readOnly)
+    }
+
+    init(_ state: ItemState) {
+        self.init(inSpace: state.inSpace, readOnly: state.readOnly)
+    }
+
+    // MARK: - Derived
+    /// Whether the person may create, rename, move, upload, delete or write a page.
+    var canEdit: Bool { !readOnly }
+
+    /// Whether the mail of a project, the signals that mark it and the agent that works in it are offered.
+    var showsPersonalFeatures: Bool { !inSpace }
+
+    /// The collections connected to an item that a space has: its mail threads are not among them.
+    func related(_ related: [RelatedView]) -> [RelatedView] {
+        showsPersonalFeatures ? related : related.filter { $0.databaseKey != DatabaseKey.threads }
+    }
+}
+
+// MARK: - Environment
+extension EnvironmentValues {
+
+    @Entry var spaceControls = SpaceControls()
+}
+
+// MARK: - Notice
+/// The line a screen shows while the member can only read the space.
+struct ReadOnlyNotice: View {
+
+    // MARK: - Body
+    var body: some View {
+        Label { Text("space.readOnly", bundle: .module) } icon: { Image(systemName: "eye") }
+            .font(.footnote)
+            .foregroundStyle(Theme.Colors.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Theme.Spacing.medium)
+            .padding(.vertical, Theme.Spacing.small)
+            .background(.bar)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(CollectionsIdentifiers.readOnlyNotice)
+    }
+}
+
+// MARK: - Modifiers
+extension View {
+
+    /// Makes `row` an object the Semp bubble can be dropped on, except in a space, which has no Semp.
+    func sempDropTarget(of row: CollectionRow, _ appearance: CollectionAppearance) -> some View {
+        modifier(SempDropTarget(row: row, appearance: appearance))
+    }
+
+    /// Shows the read-only notice above this screen while `controls` say the member can only read.
+    func readOnlyNotice(_ controls: SpaceControls) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            if controls.readOnly { ReadOnlyNotice() }
+        }
+    }
+}
+
+private struct SempDropTarget: ViewModifier {
+
+    // MARK: - Dependencies
+    let row: CollectionRow
+    let appearance: CollectionAppearance
+    @Environment(\.spaceControls)
+    private var controls
+
+    // MARK: - Body
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if controls.showsPersonalFeatures {
+            content.dropTarget(appearance.sempTarget(of: row))
+        } else {
+            content
+        }
+    }
+}

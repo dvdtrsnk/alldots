@@ -6,9 +6,22 @@ import SwiftUI
 /// waits for the person; the Journal has its own tab.
 enum OverviewRows {
 
+    // MARK: - Sections
+    /// The cards of the overview in the order they are shown: each with the key of its title and its rows, none for a
+    /// card without a row. The overview of a space has the Tasks row, the projects and the collections, and the
+    /// personal one lists the shared spaces below its collections.
+    static func sections(_ content: OverviewContent) -> [OverviewSection] {
+        [
+            OverviewSection(titleKey: "overview.section.main", rows: main(content)),
+            OverviewSection(titleKey: "overview.section.projects", rows: projects(content)),
+            OverviewSection(titleKey: "overview.section.collections", rows: collections(content)),
+            OverviewSection(titleKey: "overview.section.spaces", rows: spaces(content))
+        ].filter { !$0.rows.isEmpty }
+    }
+
     // MARK: - Main
     static func main(_ content: OverviewContent) -> [OverviewRow] {
-        communication(content) + planning(content)
+        content.inSpace ? [tasks] : communication(content) + planning(content)
     }
 
     private static func communication(_ content: OverviewContent) -> [OverviewRow] {
@@ -50,16 +63,18 @@ enum OverviewRows {
     }
 
     private static func planning(_ content: OverviewContent) -> [OverviewRow] {
-        [
-            OverviewRow(
-                id: "tasks",
-                symbol: "checkmark.circle",
-                tile: .tile("#007AFF"),
-                title: Text("overview.row.tasks", bundle: .module),
-                target: .tasks,
-                identifier: OverviewIdentifiers.rowPrefix + "tasks"
-            )
-        ] + habits(content) + finance(content)
+        [tasks] + habits(content) + finance(content)
+    }
+
+    private static var tasks: OverviewRow {
+        OverviewRow(
+            id: "tasks",
+            symbol: "checkmark.circle",
+            tile: .tile("#007AFF"),
+            title: Text("overview.row.tasks", bundle: .module),
+            target: .tasks,
+            identifier: OverviewIdentifiers.rowPrefix + "tasks"
+        )
     }
 
     /// The Habits row, which belongs to the Habits app module and is shown once the person tracks a habit, running or
@@ -141,6 +156,22 @@ enum OverviewRows {
         }
     }
 
+    // MARK: - Spaces
+    /// A row for each shared space, which opens the overview of that space. A space has none of its own.
+    static func spaces(_ content: OverviewContent) -> [OverviewRow] {
+        guard !content.inSpace else { return [] }
+        return content.spaces.map { space in
+            OverviewRow(
+                id: space.id,
+                symbol: "person.2",
+                tile: .tile("#5856D6"),
+                title: Text(verbatim: space.name),
+                target: .space(id: space.id),
+                identifier: OverviewIdentifiers.spacePrefix + space.id
+            )
+        }
+    }
+
     // MARK: - Words
     /// The words of a project's status, or nil for a status the app does not know.
     static func status(_ key: String?) -> String? {
@@ -161,4 +192,13 @@ extension Color {
     static func tile(_ hex: String?, fallback: Color = .gray) -> Color {
         Color(hex: hex) ?? fallback
     }
+}
+
+/// A card of the overview: the key of its title in the module's catalog and its rows.
+struct OverviewSection: Identifiable {
+
+    let titleKey: String
+    let rows: [OverviewRow]
+
+    var id: String { titleKey }
 }

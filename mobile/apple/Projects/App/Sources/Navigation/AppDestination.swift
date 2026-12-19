@@ -9,20 +9,24 @@ enum AppDestination: Hashable {
     case pending(title: String)
     /// The profile and settings of the account, presented as a sheet; it opens on `opening`, pushed over the profile.
     case profile(opening: [ProfileSheetPage] = [])
-    /// The Tasks screen, started as `start` says, on the stack of `tab`.
-    case tasks(TasksStart, tab: AppTab)
+    /// The overview of the shared space `spaceId`, called `name`, on the stack of `tab`. The screens it opens carry the
+    /// space, so that their models come from the space and never from the person's own data.
+    case space(spaceId: String, name: String, tab: AppTab)
+    /// The Tasks screen, started as `start` says, on the stack of `tab`; `space` is the shared space whose tasks it
+    /// shows, nil for the person's own.
+    case tasks(TasksStart, tab: AppTab, space: String? = nil)
     /// The Podrobnosti sheet of a task, or the sheet of an event with its Podrobnosti and its page; it is presented
     /// over the stack that asked for it.
     case details(ItemDetailsTarget)
     /// A collection of any database (Projects, People, Companies, Events, Files), narrowed by its target, on the
     /// stack of `tab`.
-    case collection(CollectionTarget, tab: AppTab)
+    case collection(CollectionTarget, tab: AppTab, space: String? = nil)
     /// The detail of an item of any database on the stack of `tab`; `databaseKey` is its database's canonical key, if
     /// the caller knows it.
-    case collectionItem(itemId: String, databaseKey: String?, tab: AppTab)
+    case collectionItem(itemId: String, databaseKey: String?, tab: AppTab, space: String? = nil)
     /// The detail of an item presented as a sheet over the stack of `tab`, for the databases whose items the design
     /// opens in place (companies, files, books, films, recipes, health records); what it opens goes onto that stack.
-    case itemSheet(itemId: String, databaseKey: String?, tab: AppTab)
+    case itemSheet(itemId: String, databaseKey: String?, tab: AppTab, space: String? = nil)
     /// The sleep plan sheet; `night` is the evening (`YYYY-MM-DD`) whose ring it shows, or nil.
     case sleepPlan(night: String?)
     /// The sheet of one night (`YYYY-MM-DD`), which opens on that night.
@@ -36,7 +40,7 @@ enum AppDestination: Hashable {
     /// The page of notes of an item (a project or a subpage), on the stack of `tab`. A subpage has the
     /// titles of the pages above it in `trail`, outermost first; `focusTitle` when it was just made from an empty
     /// block.
-    case notes(itemId: String, tab: AppTab, trail: [String] = [], focusTitle: Bool = false)
+    case notes(itemId: String, tab: AppTab, trail: [String] = [], focusTitle: Bool = false, space: String? = nil)
     /// The Inbox, on the stack of `tab`.
     case inbox(tab: AppTab)
 
@@ -73,9 +77,26 @@ extension AppDestination {
         switch self {
         case .profile, .details, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem,
              .mailCompose, .itemSheet: true
-        case .pending, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
+        case .pending, .space, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
              .mailThread, .mailFolders, .projectMailSignals, .sempProjectAgent, .sempStatus,
              .habits, .recordings, .transcript, .calendarAgenda: false
+        }
+    }
+}
+
+// MARK: - Space
+extension AppDestination {
+
+    /// The shared space the destination belongs to, or nil for a screen of the person's own data.
+    var space: String? {
+        switch self {
+        case .space(let spaceId, _, _): spaceId
+        case .tasks(_, _, let space), .collection(_, _, let space), .collectionItem(_, _, _, let space),
+             .itemSheet(_, _, _, let space), .notes(_, _, _, _, let space): space
+        case .details(let target): target.space
+        case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox, .mailList,
+             .mailThread, .mailFolders, .mailCompose, .projectMailSignals, .sempProjectAgent, .sempStatus, .habits,
+             .recordings, .transcript, .calendarAgenda: nil
         }
     }
 }

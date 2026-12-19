@@ -8,6 +8,8 @@ struct NoteEditorHeader: View {
 
     // MARK: - Dependencies
     let state: NoteEditorState
+    /// Whether the title can be changed, which also needs the page to allow it.
+    var isEditable = true
     /// The titles of the pages above this one, outermost first.
     let trail: [String]
     /// What the meta line says instead while blocks are edited or selected.
@@ -25,7 +27,7 @@ struct NoteEditorHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !trail.isEmpty { breadcrumb }
-            if state.titleEditable {
+            if state.titleEditable && isEditable {
                 TextField(text: $title) { Text("noteEditor.title.placeholder", bundle: .module) }
                     .font(.largeTitle.bold())
                     .focused($isTitleFocused)
@@ -130,5 +132,20 @@ private extension NoteProblemBanner {
         case .reloaded: String(localized: "noteEditor.problem.reloaded", bundle: .module)
         case .failed(let kind): FailureKind.message(for: kind)
         }
+    }
+}
+
+/// The line above the blocks of a page of a shared space that the member can only read.
+struct NoteReadOnlyNotice: View {
+
+    // MARK: - Body
+    var body: some View {
+        Label { Text("noteEditor.readOnly", bundle: .module) } icon: { Image(systemName: "eye") }
+            .font(.footnote)
+            .foregroundStyle(Theme.Colors.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Theme.Spacing.small)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(NoteEditorIdentifiers.readOnlyNotice)
     }
 }

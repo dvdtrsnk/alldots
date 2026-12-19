@@ -46,6 +46,16 @@ final class SignedInModels: ScreenModelFactory {
     /// which deployment is chosen and when a sign-in ends.
     var scriptedServerEnvironment: ScriptedServerEnvironmentScreenModel?
     var scriptedLogin: ScriptedLoginScreenModel?
+    /// When set, the person's own overview is this scripted model, so that a test decides which spaces it lists.
+    var scriptedOverview: ScriptedOverviewScreenModel?
+    /// The factories of the shared spaces a test scripts by their id; the other spaces are real.
+    var spaceModels: [String: any ContentScreenModelFactory] = [:]
+    /// When set, the scene's lost spaces are these scripted ones, so that a test decides when a space is lost.
+    var scriptedLostSpaces: ScriptedLostSpaces?
+    /// The ids of the spaces whose factory was asked for, in order.
+    private(set) var spaceIds: [String] = []
+    /// The screen models of the person's own data that were made, by kind, in order: a screen of a space makes none.
+    private(set) var ownContentModels: [String] = []
 
     // MARK: - Protocol conformance
     func startLiveUpdates() {
@@ -74,18 +84,28 @@ final class SignedInModels: ScreenModelFactory {
         return real.makePasswordReset(serverUrl: serverUrl, token: token)
     }
 
-    func makeOverview() -> any OverviewScreenModel { real.makeOverview() }
+    func makeOverview() -> any OverviewScreenModel {
+        ownContentModels.append("overview")
+        return scriptedOverview ?? real.makeOverview()
+    }
 
-    func makeSpace(spaceId: String) -> any ContentScreenModelFactory { real.makeSpace(spaceId: spaceId) }
+    func makeSpace(spaceId: String) -> any ContentScreenModelFactory {
+        spaceIds.append(spaceId)
+        return spaceModels[spaceId] ?? real.makeSpace(spaceId: spaceId)
+    }
 
-    func makeLostSpaces() -> any LostSpacesModel { real.makeLostSpaces() }
+    func makeLostSpaces() -> any LostSpacesModel { scriptedLostSpaces ?? real.makeLostSpaces() }
 
     func makeSearch() -> any SearchScreenModel { real.makeSearch() }
 
-    func makeTasks(start: TasksStart) -> any TasksScreenModel { real.makeTasks(start: start) }
+    func makeTasks(start: TasksStart) -> any TasksScreenModel {
+        ownContentModels.append("tasks")
+        return real.makeTasks(start: start)
+    }
 
     func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
-        real.makeItemDetails(kind: kind, itemId: itemId)
+        ownContentModels.append("details")
+        return real.makeItemDetails(kind: kind, itemId: itemId)
     }
 
     func makeInviteePicker(invitesByMail: Bool) -> any InviteePickerScreenModel {
@@ -93,11 +113,13 @@ final class SignedInModels: ScreenModelFactory {
     }
 
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel {
-        scriptedCollections[target] ?? real.makeCollection(target: target)
+        ownContentModels.append("collection")
+        return scriptedCollections[target] ?? real.makeCollection(target: target)
     }
 
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel {
-        scriptedItems[itemId] ?? scriptedItem ?? real.makeItem(itemId: itemId, databaseKey: databaseKey)
+        ownContentModels.append("item")
+        return scriptedItems[itemId] ?? scriptedItem ?? real.makeItem(itemId: itemId, databaseKey: databaseKey)
     }
 
     func makeJournal(initialDay: String) -> any JournalScreenModel {
@@ -106,7 +128,8 @@ final class SignedInModels: ScreenModelFactory {
     }
 
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
-        scriptedNotes[source] ?? real.makeNoteEditor(source: source)
+        ownContentModels.append("note")
+        return scriptedNotes[source] ?? real.makeNoteEditor(source: source)
     }
 
     func makeInboxCapture() -> any InboxCaptureScreenModel { real.makeInboxCapture() }

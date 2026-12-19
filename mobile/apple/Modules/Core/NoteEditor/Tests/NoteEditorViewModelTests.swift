@@ -129,6 +129,62 @@ final class NoteEditorViewModelTests: XCTestCase {
         XCTAssertTrue(model.actions.isEmpty, "Taking the state is not an action of the shared ViewModel")
     }
 
+    // MARK: - Read only
+    private func edits(
+        _ state: NoteEditorState,
+        isEditable: Bool = true
+    ) -> (viewModel: NoteEditorViewModel, model: ScriptedNoteEditorScreenModel) {
+        let model = ScriptedNoteEditorScreenModel(state: state)
+        let viewModel = NoteEditorViewModel(
+            variant: .full,
+            model: model,
+            router: NoSubpagesRouter(),
+            onTextChanged: { _ in },
+            isEditable: isEditable
+        )
+        return (viewModel, model)
+    }
+
+    func testANoteTheMemberCanOnlyReadTakesNoTypingNoEditAndNoCursor() {
+        let blocks = [NoteEditorBlock(id: "a", type: .text)]
+        let cases: [(name: String, state: NoteEditorState, isEditable: Bool)] = [
+            ("state read only", NoteEditorState(phase: .content, blocks: blocks, maxIndent: 5, readOnly: true), true),
+            ("owner read only", NoteEditorState(phase: .content, blocks: blocks, maxIndent: 5), false)
+        ]
+        for (name, state, isEditable) in cases {
+            let (viewModel, model) = edits(state, isEditable: isEditable)
+            XCTAssertFalse(viewModel.canEdit, name)
+            viewModel.beginEditing("a", at: 0)
+            viewModel.typing(.setRuns(blockId: "a", runs: [NoteEditorRun("x")]))
+            viewModel.edit(.delete(blockIds: ["a"]))
+            XCTAssertNil(viewModel.editingBlockId, name)
+            XCTAssertTrue(model.actions.isEmpty, name)
+        }
+    }
+
+    func testAnEditorsNoteTakesTypingEditsAndTheCursor() {
+        let state = NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5)
+        let (viewModel, model) = edits(state)
+        XCTAssertTrue(viewModel.canEdit)
+        viewModel.beginEditing("a", at: 0)
+        viewModel.edit(.delete(blockIds: ["a"]))
+        XCTAssertEqual(viewModel.editingBlockId, "a")
+        XCTAssertEqual(model.actions, [.blocks(.delete(blockIds: ["a"]))])
+    }
+
+    func testTheNoteBecomesReadOnlyWhenTheSharedLayerSaysSoAndKeepsLookingAtItsContent() {
+        let state = NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5)
+        let (viewModel, model) = edits(state)
+        var refused = state
+        refused.readOnly = true
+        model.publish(refused)
+        viewModel.takeCurrentState()
+        XCTAssertFalse(viewModel.canEdit)
+        XCTAssertEqual(viewModel.state.blocks.count, 1)
+        viewModel.send(.retry)
+        XCTAssertEqual(model.actions, [.retry], "Reading and retrying are still sent")
+    }
+
     private func eventually(_ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<200 {
             if condition() { return }
