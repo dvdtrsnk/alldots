@@ -5,9 +5,24 @@ import SwiftUI
 /// sheet from the answer of a failed open (`ShareLink` needs a tap), so that sheet is a UIKit view controller, reached
 /// through `import SwiftUI` and wrapped in `#if os(iOS)`.
 @MainActor
-enum ShortcutImporter {
+public enum ShortcutImporter {
 
-    static func open(_ url: URL, using openURL: OpenURLAction) {
+    /// Copies the shortcut file `source` into a temporary folder named `folder` under the name `name`, as Shortcuts
+    /// names an imported shortcut after its file. Nil when the copy failed.
+    public nonisolated static func stage(_ source: URL, as name: String, in folder: String) -> URL? {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
+        let target = directory.appendingPathComponent(name).appendingPathExtension(source.pathExtension)
+        do {
+            try? FileManager.default.removeItem(at: directory)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: source, to: target)
+            return target
+        } catch {
+            return nil
+        }
+    }
+
+    public static func open(_ url: URL, using openURL: OpenURLAction) {
         openURL(url) { opened in
             #if os(iOS)
             if !opened { share(url) }

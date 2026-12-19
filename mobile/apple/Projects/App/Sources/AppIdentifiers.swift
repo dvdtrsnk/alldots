@@ -59,4 +59,14 @@ enum AppIdentifiers {
     /// The cancel button of one alarm; the alarm's id follows.
     static let debugAlarmCancelPrefix = "debug.alarm.cancel."
     static let debugAlarmCancelAll = "debug.alarm.cancelAll"
+    static let debugTriggerCode = "debug.trigger.code"
+    static let debugTriggerRequestPermission = "debug.trigger.permission.request"
+    static let debugTriggerIn10s = "debug.trigger.in10s"
+    static let debugTriggerIn1m = "debug.trigger.in1m"
+    static let debugTriggerIn5m = "debug.trigger.in5m"
+    static let debugTriggerTime = "debug.trigger.time"
+    static let debugTriggerSchedule = "debug.trigger.schedule"
+    static let debugTriggerAddShortcut = "debug.trigger.shortcut.add"
+    static let debugTriggerCancelPrefix = "debug.trigger.cancel."
+    static let debugTriggerCancelAll = "debug.trigger.cancelAll"
 }
