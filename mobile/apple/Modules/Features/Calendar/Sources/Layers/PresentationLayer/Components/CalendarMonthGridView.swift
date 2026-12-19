@@ -158,13 +158,17 @@ final class CalendarMonthGridView: UIScrollView, UIScrollViewDelegate {
         let range = extraRange.map { min($0.lowerBound, screen.lowerBound)...max($0.upperBound, screen.upperBound) }
             ?? screen
         var wanted = Set<WeekKey>()
+        var placed = Set<String>()
         let width = bounds.width / 7
         for (index, month) in months.enumerated() {
             let monthWeeks = weeks(of: month)
             let top = tops[index]
             let bottom = top + Self.labelHeight + CGFloat(monthWeeks.count) * rowHeight
             guard bottom >= range.lowerBound, top <= range.upperBound else { continue }
-            if !isMorphing || labels[month] != nil { placeLabel(month, top: top, width: width) }
+            if !isMorphing || labels[month] != nil {
+                placeLabel(month, top: top, width: width)
+                placed.insert(month)
+            }
             for week in monthWeeks.indices {
                 let rowTop = top + Self.labelHeight + CGFloat(week) * rowHeight
                 guard rowTop + rowHeight >= range.lowerBound, rowTop <= range.upperBound else { continue }
@@ -179,6 +183,12 @@ final class CalendarMonthGridView: UIScrollView, UIScrollViewDelegate {
         }
         if !isMorphing {
             for (key, row) in rows where !wanted.contains(key) { recycle(row, key: key) }
+            // A name keeps the place it was given, so one whose month left the range would stay at that place in the
+            // content while the weeks grow or shrink around it, and cross the weeks of other months.
+            for (month, label) in labels where !placed.contains(month) {
+                label.removeFromSuperview()
+                labels[month] = nil
+            }
         }
         reportMeasures()
     }
