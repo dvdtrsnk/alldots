@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-ede2c97e-29d8-4a8b-a5cc-f1d71acea4dd"
 title: "[shared-spaces-4 05/08] Show every space's calendar in the Apple Calendar tab"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-63df3d36-babe-435b-8689-93c1b0eafe51"
 assignees: []
 milestone: null
 createdAt: "2026-12-19T11:01:03.691Z"
-updatedAt: "2026-12-19T11:17:15.605Z"
-closedAt: null
+updatedAt: "2026-12-19T15:16:53.884Z"
+closedAt: "2026-12-19T15:16:53.884Z"
 source: null
 approval: {"specSha256":"da77c118369dc1e1cc4f2fbc350370f5c68e8adb8f65607576e0e32973d26ff1","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-19T11:17:15.605Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"9b36b7e9ca50e268738ed09fdcb0e9f8e5b412cd","at":"2026-12-19T15:16:53.884Z"}
 ---
 **Blocked by:** sp-3a2e8184-4a09-4125-862c-4a8e39baf695, sp-6fab72be-407a-4cad-981d-55b79474f838
 
