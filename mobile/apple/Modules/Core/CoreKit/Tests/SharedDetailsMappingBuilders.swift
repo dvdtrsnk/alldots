@@ -49,7 +49,7 @@ extension SharedDetailsMappingTests {
         XCTAssertNil(plain.response)
         XCTAssertEqual(plain.privateNote, "")
 
-        let answers: [(SharedSDK.EventResponse, EventResponse)] = [
+        let answers: [(SharedSDK.EventResponse, CoreKit.EventResponse)] = [
             (.accepted, .accepted), (.tentative, .tentative), (.declined, .declined)
         ]
         for (shared, native) in answers {
@@ -80,7 +80,7 @@ extension SharedDetailsMappingTests {
         XCTAssertEqual(travel.minutes?.intValue, 45)
         let noTravel = try XCTUnwrap(Details.action(.setTravel(nil)) as? SharedSDK.ItemDetailsActionSetTravel)
         XCTAssertNil(noTravel.minutes)
-        let answers: [(EventResponse, SharedSDK.EventResponse)] = [
+        let answers: [(CoreKit.EventResponse, SharedSDK.EventResponse)] = [
             (.accepted, .accepted), (.tentative, .tentative), (.declined, .declined)
         ]
         for (native, shared) in answers {
