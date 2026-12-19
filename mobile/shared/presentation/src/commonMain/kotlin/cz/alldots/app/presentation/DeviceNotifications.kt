@@ -59,7 +59,8 @@ enum class DeviceResync { REMINDERS, SLEEP_ALARMS }
 sealed interface NotificationTarget {
     data class Event(val eventId: String) : NotificationTarget
 
-    data class Task(val taskId: String) : NotificationTarget
+    /** A personal task; with a [spaceId] a task of that space, which a notification of the space names. */
+    data class Task(val taskId: String, val spaceId: String? = null) : NotificationTarget
 
     data object Invitations : NotificationTarget
 
@@ -138,7 +139,8 @@ class DeviceNotifications internal constructor(
     /**
      * Where a notification with [payload] (its custom keys with their string values) leads: an invitation opens
      * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task, and
-     * a notification whose link (`link_href`) is the page of the space invitations or of the spaces opens the spaces.
+     * a notification whose link (`link_href`) is the page of the space invitations or of the spaces opens the spaces,
+     * and one whose link is the page of a task opens that task, in the space `space_id` names when it names one.
      * `null` for a notification that leads nowhere in particular.
      */
     fun target(payload: Map<String, String>): NotificationTarget? {
@@ -149,7 +151,9 @@ class DeviceNotifications internal constructor(
             named(INVITATION_ID) != null -> NotificationTarget.Invitations
             eventId != null -> NotificationTarget.Event(eventId)
             taskId != null -> NotificationTarget.Task(taskId)
-            linkedPage(named(LINK_HREF)) in SPACES_PAGES -> NotificationTarget.Spaces
+            linkParameter(named(LINK_HREF), PAGE) in SPACES_PAGES -> NotificationTarget.Spaces
+            linkParameter(named(LINK_HREF), PAGE) == TASK_PAGE -> linkParameter(named(LINK_HREF), ID)
+                ?.let { NotificationTarget.Task(it, named(SPACE_ID)) }
             else -> null
         }
     }
@@ -173,6 +177,10 @@ class DeviceNotifications internal constructor(
         const val EVENT_ID = "event_id"
         const val TASK_ID = "task_id"
         const val LINK_HREF = "link_href"
+        const val SPACE_ID = "space_id"
+        const val PAGE = "page"
+        const val ID = "id"
+        const val TASK_PAGE = "task"
         const val KIND = "kind"
         const val REMINDERS_RESYNC = "remindersResync"
         const val SLEEP_RESYNC = "sleepResync"
@@ -182,9 +190,10 @@ class DeviceNotifications internal constructor(
     }
 }
 
-/** The value of the `page` parameter in the query of [href], or `null` when it has none. */
-private fun linkedPage(href: String?): String? =
-    href?.substringAfter('?', "")?.split('&')?.firstOrNull { it.startsWith("page=") }?.removePrefix("page=")
+/** The value of the parameter [name] in the query of [href], or `null` when it has none or an empty one. */
+private fun linkParameter(href: String?, name: String): String? =
+    href?.substringAfter('?', "")?.split('&')?.firstOrNull { it.startsWith("$name=") }?.removePrefix("$name=")
+        ?.takeIf { it.isNotEmpty() }
 
 private fun UpcomingReminder.toDeviceReminder() = DeviceReminder(
     identifier = key,

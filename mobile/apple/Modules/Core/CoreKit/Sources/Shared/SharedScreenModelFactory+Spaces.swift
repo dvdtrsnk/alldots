@@ -11,7 +11,7 @@ extension SharedScreenModelFactory {
         SharedSpaceSettingsScreenModel(sdk.spaces.spaceSettingsViewModel(spaceId: spaceId))
     }
 
-    public func makeSpace(spaceId: String) -> any ContentScreenModelFactory {
+    public func makeSpace(spaceId: String) -> any SpaceScreenModelFactory {
         SharedSpaceScreenModelFactory(sdk.space(spaceId: spaceId))
     }
 

@@ -90,7 +90,9 @@ final class SharedTasksMappingTests: XCTestCase {
 
     @MainActor
     func testTasksMapsEveryTab() {
-        let tabs: [(SharedSDK.TasksTab, CoreKit.TasksTab)] = [(.today, .today), (.planned, .planned), (.all, .all)]
+        let tabs: [(SharedSDK.TasksTab, CoreKit.TasksTab)] = [
+            (.today, .today), (.planned, .planned), (.all, .all), (.assignedToMe, .assignedToMe)
+        ]
         for (shared, native) in tabs {
             XCTAssertEqual(Tasks.state(tasksState(.content, tab: shared)).tab, native)
             XCTAssertEqual(native.shared, shared)

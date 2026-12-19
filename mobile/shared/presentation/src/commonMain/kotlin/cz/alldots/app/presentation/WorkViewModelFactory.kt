@@ -7,6 +7,7 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -34,9 +35,10 @@ class WorkViewModelFactory(
     undo: UndoCenter = UndoCenter(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     access: SpaceAccess? = null,
+    private val directory: SpaceDirectory? = null,
 ) {
     private val tasksDependencies =
-        TasksDependencies(tasks, items, catalog, changes, details.habits, undo, enabledAppModules, access)
+        TasksDependencies(tasks, items, catalog, changes, details.habits, undo, enabledAppModules, access, directory)
     private val detailsDependencies =
         ItemDetailsDependencies(
             catalog,
@@ -47,11 +49,16 @@ class WorkViewModelFactory(
             ItemUndo(items, undo),
             enabledAppModules,
             access,
+            directory,
         )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =
         TasksViewModel(tasksDependencies, today, start)
+
+    /** One new ViewModel per call: picks members of the space, [initial] the user ids that start marked. */
+    fun memberPickerViewModel(directory: SpaceDirectory, initial: List<String>): MemberPickerViewModel =
+        MemberPickerViewModel(directory, initial)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun itemDetailsViewModel(kind: ItemKind, itemId: String): ItemDetailsViewModel =

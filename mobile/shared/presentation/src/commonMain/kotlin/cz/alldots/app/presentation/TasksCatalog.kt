@@ -29,8 +29,9 @@ internal fun TasksState.after(action: TasksAction): TasksState = when (action) {
     else -> this
 }
 
-/** The day a task added on [this] tab starts on: today, except on the tab of every task, where it has no day. */
-internal fun TasksTab.newTaskDate(today: String): String? = if (this == TasksTab.ALL) null else today
+/** The day a task added on [this] tab starts on: today, except on the tabs of every task, where it has no day. */
+internal fun TasksTab.newTaskDate(today: String): String? =
+    if (this == TasksTab.ALL || this == TasksTab.ASSIGNED_TO_ME) null else today
 
 /**
  * [this] with the groups, counts and options that [loaded], its filter, its search and its tab give on [today]. A task

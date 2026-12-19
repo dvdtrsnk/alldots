@@ -29,9 +29,11 @@ final class DeviceNotificationsTests: XCTestCase {
     @MainActor
     func testEveryTargetMaps() {
         let event = SharedSDK.NotificationTargetEvent(eventId: "e1")
-        let task = SharedSDK.NotificationTargetTask(taskId: "t1")
+        let task = SharedSDK.NotificationTargetTask(taskId: "t1", spaceId: nil)
+        let spaceTask = SharedSDK.NotificationTargetTask(taskId: "t2", spaceId: "s1")
         XCTAssertEqual(SharedDeviceNotifications.target(event), .event(id: "e1"))
         XCTAssertEqual(SharedDeviceNotifications.target(task), .task(id: "t1"))
+        XCTAssertEqual(SharedDeviceNotifications.target(spaceTask), .task(id: "t2", spaceId: "s1"))
         XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetInvitations.shared), .invitations)
         XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetSpaces.shared), .spaces)
     }
@@ -161,6 +163,11 @@ final class DeviceNotificationsTests: XCTestCase {
         XCTAssertEqual(notifications.target(of: ["invitation_id": "i1"]), .invitations)
         XCTAssertEqual(notifications.target(of: ["link_href": "/?page=spaces"]), .spaces)
         XCTAssertNil(notifications.target(of: ["link_href": "/approvals"]))
+        XCTAssertEqual(
+            notifications.target(of: ["link_href": "/?page=task&id=t9", "space_id": "s1"]),
+            .task(id: "t9", spaceId: "s1")
+        )
+        XCTAssertEqual(notifications.target(of: ["link_href": "/?page=task&id=t9"]), .task(id: "t9", spaceId: nil))
         let reminder = DeviceReminder(
             identifier: "t1:x",
             kind: .task,

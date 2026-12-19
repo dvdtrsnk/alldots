@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
@@ -11,6 +12,7 @@ import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -45,11 +47,13 @@ class ItemViewModel internal constructor(
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val undo: CollectionUndo? = null,
     private val access: SpaceAccess? = null,
+    private val directory: SpaceDirectory? = null,
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
     ItemState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
 ) {
     private var readOnly = access?.readOnly?.value == true
     private var detail: ItemDetail? = null
+    private var names: MemberNames? = null
     private var loadJob: Job? = null
     private var writeJob: Job? = null
     private val host = FlowHost<ItemState, ItemEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
@@ -122,8 +126,10 @@ class ItemViewModel internal constructor(
                 }
                 // An item read before the switch, arriving after it, is not shown.
                 is Answer.Done -> if (!finishIfSwitchedOff(AppModuleKey.owningDatabase(answered.value.database.key))) {
+                    names = directory?.namesFor(answered.value.item.mentionedUsers(), names) ?: names
+                    ensureActive()
                     detail = answered.value
-                    update { itemState(answered.value, it, project.includeSubprojects, readOnly) }
+                    update { itemState(answered.value, it, project.includeSubprojects, readOnly, names) }
                     if (quiet) page.reread() else page.load()
                 }
             }
@@ -138,6 +144,8 @@ class ItemViewModel internal constructor(
                 write(action.propertyKey, mapOf(action.propertyKey to action.number?.let { FieldValue.Number(it) }))
             is ItemAction.Edit.SetFlag ->
                 write(action.propertyKey, mapOf(action.propertyKey to FieldValue.Flag(action.on)))
+            is ItemAction.Edit.SetMembers ->
+                write(action.propertyKey, mapOf(action.propertyKey to FieldValue.Members(action.userIds.distinct())))
             is ItemAction.Edit.SetChoices ->
                 write(action.propertyKey, mapOf(action.propertyKey to choiceValue(action.keys))) {
                     project.offerClose(action.propertyKey, action.keys)
@@ -184,7 +192,7 @@ class ItemViewModel internal constructor(
 
     /** [fields] as the item's detail shows them to a member who can only read, or can write again. */
     private fun fieldsOf(fields: List<FieldView>): List<FieldView> =
-        detail?.let { it.item.fieldViews(it.database, readOnly) } ?: fields
+        detail?.let { it.item.fieldViews(it.database, readOnly, names) } ?: fields
 
     /** Whether the person cannot write the property here: it is system-owned, derived, or not in the item's database. */
     private fun isBlocked(current: ItemDetail, propertyKey: String): Boolean =
@@ -241,6 +249,7 @@ private fun ItemAction.editsOthers(): Boolean = when (this) {
     is ItemAction.Edit.Unlink,
     is ItemAction.Edit.Relink,
     is ItemAction.Edit.RemoveTarget,
+    is ItemAction.Edit.SetMembers,
     -> true
     ItemAction.Retry,
     ItemAction.Refresh,
@@ -255,3 +264,7 @@ private fun ItemAction.editsOthers(): Boolean = when (this) {
     is ItemAction.Edit.SetChoices,
     -> false
 }
+
+/** The user ids an item names: the members of its member properties, its creator and who last changed it. */
+private fun CollectionItem.mentionedUsers(): List<String> =
+    values.values.filterIsInstance<FieldValue.Members>().flatMap { it.userIds } + listOfNotNull(createdBy, lastEditedBy)

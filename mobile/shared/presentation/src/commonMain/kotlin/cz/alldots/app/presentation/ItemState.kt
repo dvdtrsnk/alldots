@@ -125,4 +125,6 @@ data class ItemState(
     val inSpace: Boolean = false,
     /** The member can only read: only the personal properties of the item can be set, nothing else is edited. */
     val readOnly: Boolean = false,
+    /** Who created the item and who last changed it, in a space; `null` outside one or when neither is named. */
+    val attribution: Attribution? = null,
 )

@@ -16,6 +16,7 @@ internal fun itemState(
     previous: ItemState,
     includeSubprojects: Boolean = true,
     readOnly: Boolean = false,
+    names: MemberNames? = null,
 ): ItemState {
     val database = detail.database
     val title = (database.title?.let { detail.item.values[it.key] } as? FieldValue.Text)?.text.orEmpty()
@@ -31,7 +32,8 @@ internal fun itemState(
             color = database.color,
             title = title,
         ),
-        fields = detail.item.fieldViews(database, readOnly),
+        fields = detail.item.fieldViews(database, readOnly, names),
+        attribution = names?.attribution(detail.item.createdBy, detail.item.lastEditedBy),
         related = detail.related.map {
             val related = it.database
             RelatedView(related.id, related.key, related.name, related.icon, related.color, it.count)

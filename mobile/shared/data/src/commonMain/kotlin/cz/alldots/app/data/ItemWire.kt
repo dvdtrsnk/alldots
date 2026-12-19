@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -24,6 +25,8 @@ internal data class ItemDto(
     val links: Map<String, ValueLinkDto> = emptyMap(),
     val derived: DerivedDto? = null,
     val version: String = "",
+    val createdBy: String? = null,
+    val lastEditedBy: String? = null,
 )
 
 /** The item at the other end of a relation. A [hidden] target is one the reader may not see: its id only. */
@@ -80,6 +83,10 @@ internal data class DatabasePageDto(val databases: List<DatabaseDto> = emptyList
 internal fun JsonObject.text(
     key: String
 ): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+/** The strings of an array property, empty when it is missing, `null` or not an array. */
+internal fun JsonObject.texts(key: String): List<String> =
+    (this[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { v -> v.isString }?.contentOrNull }
 
 /** A boolean property, `false` when it is missing or not a boolean. */
 internal fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull ?: false

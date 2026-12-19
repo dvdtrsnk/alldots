@@ -16,9 +16,9 @@ internal class HttpTaskRepository(
     private val items: ItemsApi,
     private val writes: ItemWrites,
 ) : TaskRepository {
-    override suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>> =
+    override suspend fun tasks(scope: TaskScope, assignee: String?): RepositoryResult<List<WorkItem>> =
         items.databaseId(WorkKeys.TASKS).then { database ->
-            val query = ItemQuery(filter = TaskFilters.forScope(scope), relations = WorkKeys.listRelations)
+            val query = ItemQuery(filter = TaskFilters.forScope(scope, assignee), relations = WorkKeys.listRelations)
             items.queryAll(database, query).map { found -> found.map { it.toWorkItem(ItemKind.TASK) } }
         }
 

@@ -23,6 +23,8 @@ internal fun decodeValue(kind: PropertyKind, element: JsonElement): FieldValue? 
     PropertyKind.CHECKBOX -> (element as? JsonPrimitive)?.booleanOrNull?.let { FieldValue.Flag(it) }
     PropertyKind.SELECT -> text(element)?.let { FieldValue.Choices(listOf(it)) }
     PropertyKind.MULTI_SELECT -> (element as? JsonArray)?.mapNotNull(::text)?.let { FieldValue.Choices(it) }
+    PropertyKind.MEMBER ->
+        (element as? JsonArray)?.mapNotNull(::text)?.takeIf { it.isNotEmpty() }?.let { FieldValue.Members(it) }
     PropertyKind.RELATION, PropertyKind.FILE, PropertyKind.IMAGE, PropertyKind.OTHER -> null
 }
 
@@ -38,5 +40,6 @@ internal fun encodeValue(kind: PropertyKind, value: FieldValue?): JsonElement = 
     is FieldValue.Choices ->
         if (kind == PropertyKind.MULTI_SELECT) JsonArray(value.keys.map(::JsonPrimitive))
         else value.keys.firstOrNull()?.let(::JsonPrimitive) ?: JsonNull
+    is FieldValue.Members -> if (value.userIds.isEmpty()) JsonNull else JsonArray(value.userIds.map(::JsonPrimitive))
     is FieldValue.Targets, is FieldValue.File -> JsonNull
 }

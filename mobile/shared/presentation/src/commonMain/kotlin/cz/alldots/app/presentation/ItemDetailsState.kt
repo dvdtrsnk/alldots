@@ -91,4 +91,8 @@ data class ItemDetailsState(
     val inSpace: Boolean = false,
     /** The member can only read: the sheet offers no edit but the reminder and the alarm. */
     val readOnly: Boolean = false,
+    /** The members a task of a space is assigned to, by name; always empty for an event and outside a space. */
+    val assignees: List<MemberView> = emptyList(),
+    /** Who created the item and who last changed it, in a space; `null` outside one or when neither is named. */
+    val attribution: Attribution? = null,
 )

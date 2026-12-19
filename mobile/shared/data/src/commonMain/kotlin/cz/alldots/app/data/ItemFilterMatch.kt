@@ -52,7 +52,7 @@ internal object ItemFilterMatch {
         when (type) {
             "equals" -> equal(value, node["value"])
             "not_equals" -> !equal(value, node["value"])
-            "in" -> ((node["value"] as? JsonArray) ?: emptyList()).any { equal(value, it) }
+            "in" -> ((node["value"] as? JsonArray) ?: emptyList()).any { listed(value, it) }
             "is_empty" -> isEmpty(value)
             "is_not_empty" -> !isEmpty(value)
             "date_relative" -> node["endProperty"] == null && inRange(value, node.text("preset"), today)
@@ -66,6 +66,10 @@ internal object ItemFilterMatch {
         "relation_is_not_empty" -> targets.isNotEmpty()
         else -> null
     }
+
+    /** Whether [value], or any element of it when it is a list (a member property), equals [expected]. */
+    private fun listed(value: JsonElement?, expected: JsonElement?): Boolean =
+        if (value is JsonArray) value.any { equal(it, expected) } else equal(value, expected)
 
     private fun equal(value: JsonElement?, expected: JsonElement?): Boolean {
         val actual = value as? JsonPrimitive

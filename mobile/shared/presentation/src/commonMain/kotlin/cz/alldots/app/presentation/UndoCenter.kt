@@ -175,6 +175,7 @@ private fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
     is ItemChange.Flagged -> ItemChange.Flagged(flagged)
     is ItemChange.Reminder -> ItemChange.Reminder(reminder)
     is ItemChange.Reschedule -> ItemChange.Reschedule(schedule)
+    is ItemChange.Assignees -> ItemChange.Assignees(assignees)
     ItemChange.WontDo,
     is ItemChange.Arrange,
     is ItemChange.Repeat,

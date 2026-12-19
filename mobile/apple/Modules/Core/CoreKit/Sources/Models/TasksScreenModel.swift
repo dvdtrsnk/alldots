@@ -1,11 +1,12 @@
 import Foundation
 
-/// The three lists of the Tasks screen.
+/// The lists of the Tasks screen; `assignedToMe` is the one of a shared space, beside `all`.
 public enum TasksTab: Equatable, Hashable, Sendable, CaseIterable {
 
     case today
     case planned
     case all
+    case assignedToMe
 }
 
 /// The groups of a task list, by the day the task is on.

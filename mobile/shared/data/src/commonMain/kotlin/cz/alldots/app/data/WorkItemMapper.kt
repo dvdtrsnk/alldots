@@ -81,6 +81,9 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         trail = if (kind == ItemKind.TASK) properties.trail() else null,
         series = properties.seriesPlace(),
         seriesEnd = seriesEnd.takeIf { kind == ItemKind.EVENT && rule != null },
+        assignees = properties.texts(WorkKeys.ASSIGNEES),
+        createdBy = createdBy,
+        lastEditedBy = lastEditedBy,
     )
 }
 

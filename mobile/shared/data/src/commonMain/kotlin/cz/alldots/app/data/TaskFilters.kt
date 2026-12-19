@@ -44,7 +44,12 @@ internal object TaskFilters {
      * other lists, and so a project's tasks, list every open task wherever it sits, so a task put into an event stays
      * on its project.
      */
-    fun forScope(scope: TaskScope): JsonObject = when (scope) {
+    fun forScope(scope: TaskScope, assignee: String? = null): JsonObject {
+        val tasks = forScope(scope)
+        return if (assignee == null) tasks else Filter.and(tasks, Filter.oneOf(WorkKeys.ASSIGNEES, listOf(assignee)))
+    }
+
+    private fun forScope(scope: TaskScope): JsonObject = when (scope) {
         TaskScope.TODAY -> Filter.and(visible(), today())
         TaskScope.PLANNED -> Filter.or(
             Filter.and(Filter.equals("status", "notDone"), Filter.isNotEmpty("effectiveDate")),

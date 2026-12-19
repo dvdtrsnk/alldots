@@ -49,7 +49,7 @@ final class SignedInModels: ScreenModelFactory {
     /// When set, the person's own overview is this scripted model, so that a test decides which spaces it lists.
     var scriptedOverview: ScriptedOverviewScreenModel?
     /// The factories of the shared spaces a test scripts by their id; the other spaces are real.
-    var spaceModels: [String: any ContentScreenModelFactory] = [:]
+    var spaceModels: [String: any SpaceScreenModelFactory] = [:]
     /// When set, the scene's lost spaces are these scripted ones, so that a test decides when a space is lost.
     var scriptedLostSpaces: ScriptedLostSpaces?
     /// The ids of the spaces whose factory was asked for, in order.
@@ -89,7 +89,7 @@ final class SignedInModels: ScreenModelFactory {
         return scriptedOverview ?? real.makeOverview()
     }
 
-    func makeSpace(spaceId: String) -> any ContentScreenModelFactory {
+    func makeSpace(spaceId: String) -> any SpaceScreenModelFactory {
         spaceIds.append(spaceId)
         return spaceModels[spaceId] ?? real.makeSpace(spaceId: spaceId)
     }

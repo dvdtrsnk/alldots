@@ -78,7 +78,10 @@ private extension EventSheet {
                 composition.models.makeItemDetails(kind: target.kind, itemId: target.id)
             },
             makeNote: { [composition] in composition.models.makeNoteEditor(source: $0) },
-            makeInvitees: { [composition] in composition.models.makeInviteePicker(invitesByMail: $0) },
+            pickers: ItemDetailsPickers(
+                invitees: { [composition] in composition.models.makeInviteePicker(invitesByMail: $0) },
+                members: { [composition] in composition.makeMemberPicker(in: nil, chosen: $0) }
+            ),
             router: composition.itemDetailsRouter(in: tab),
             principal: switcher
         )

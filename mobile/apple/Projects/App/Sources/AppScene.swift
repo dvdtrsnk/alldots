@@ -207,12 +207,14 @@ private extension AppScene {
             CollectionsScreenFactory.item(
                 itemId: itemId,
                 makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
+                memberPicker: Self.memberPicker(in: space, composition: composition),
                 router: composition.collectionsRouter(in: tab, space: space)
             )
         case .itemSheet(let itemId, let databaseKey, let tab, let space):
             CollectionsScreenFactory.itemSheet(
                 itemId: itemId,
                 makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
+                memberPicker: Self.memberPicker(in: space, composition: composition),
                 router: AppCollectionsRouter(context: composition.navigation, tab: tab, closesSheet: true, space: space)
             )
         case .sleepPlan, .sleepNight:
@@ -285,6 +287,26 @@ private extension AppScene {
              .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus,
              .recordings, .transcript, .calendarAgenda, .habits:
             AnyView(EmptyView())
+        }
+    }
+}
+
+// MARK: - Member picker
+extension AppScene {
+
+    /// The picker of the members of the space `space` that an item screen opens over a member property.
+    @MainActor
+    static func memberPicker(
+        in space: String?,
+        composition: AppComposition
+    ) -> @MainActor (_ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void) -> AnyView {
+        { chosen, confirmed in
+            AnyView(
+                TasksScreenFactory.memberPicker(
+                    makeModel: { composition.makeMemberPicker(in: space, chosen: chosen) },
+                    confirmed: confirmed
+                )
+            )
         }
     }
 }

@@ -18,6 +18,7 @@ import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -190,6 +191,7 @@ internal class HttpItemRepository(
         is ItemChange.Reminder,
         is ItemChange.Reschedule,
         is ItemChange.Arrange,
+        is ItemChange.Assignees,
         -> writes.patch(item.id, change.properties(item.kind), item.version, WorkKeys.databaseKey(item.kind)).map { }
         is ItemChange.Repeat -> setRepeat(item, change)
         is ItemChange.SeriesEnd -> RepositoryResult.Failure(FailureKind.REJECTED)
@@ -234,6 +236,8 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
             WorkKeys.ALARM to JsonPrimitive(reminder == TaskReminder.ALARM),
         )
         is ItemChange.Reschedule -> schedule.properties(kind)
+        is ItemChange.Assignees ->
+            mapOf(WorkKeys.ASSIGNEES to if (userIds.isEmpty()) JsonNull else JsonArray(userIds.map(::JsonPrimitive)))
         is ItemChange.Arrange ->
             mapOf(WorkKeys.MANUAL_ORDER to JsonPrimitive(order)) + schedule?.properties(kind).orEmpty()
         is ItemChange.Repeat,

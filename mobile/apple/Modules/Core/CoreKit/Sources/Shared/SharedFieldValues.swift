@@ -8,6 +8,25 @@ extension FieldOption {
     }
 }
 
+// MARK: - Shared members
+extension MemberView {
+
+    init(_ member: SharedSDK.MemberView) {
+        self.init(userId: member.userId, name: member.name, former: member.former)
+    }
+}
+
+// MARK: - Shared attribution
+extension Attribution {
+
+    init(_ attribution: SharedSDK.Attribution) {
+        self.init(
+            createdBy: attribution.createdBy.map(MemberView.init),
+            lastChangedBy: attribution.lastChangedBy.map(MemberView.init)
+        )
+    }
+}
+
 // MARK: - Shared targets
 extension FieldTarget {
 
@@ -38,6 +57,7 @@ extension FieldKind {
         case .relation: self = .relation
         case .file: self = .file
         case .url: self = .url
+        case .member: self = .member
         }
     }
 }
@@ -56,6 +76,7 @@ extension FieldContent {
         case .link(let link): self = .link(link.url)
         case .choices(let choices): self = .choices(choices.options.map(FieldOption.init))
         case .targets(let targets): self = .targets(targets.targets.map(FieldTarget.init))
+        case .members(let members): self = .members(members.members.map(MemberView.init))
         case .blob(let blob):
             self = .blob(blobId: blob.blobId, filename: blob.filename, mimeType: blob.mimeType, byteSize: blob.byteSize)
         }

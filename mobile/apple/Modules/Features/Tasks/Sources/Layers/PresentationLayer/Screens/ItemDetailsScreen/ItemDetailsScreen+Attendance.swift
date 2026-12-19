@@ -113,6 +113,7 @@ extension ItemDetailsState {
     ItemDetailsScreen(
         viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewMeeting)),
         makeNote: ItemDetailsState.previewNote,
-        makeInvitees: ItemDetailsState.previewInvitees
+        makeInvitees: ItemDetailsState.previewInvitees,
+        makeMembers: ItemDetailsState.previewMembers
     )
 }

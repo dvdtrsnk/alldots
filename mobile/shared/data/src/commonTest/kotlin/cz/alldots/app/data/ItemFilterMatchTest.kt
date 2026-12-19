@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -25,6 +26,22 @@ class ItemFilterMatchTest {
 
     private fun matches(filter: String, on: JsonObject = task, today: CalendarDay = FILTER_TODAY) =
         ItemFilterMatch.matches(node(filter), on, today)
+
+    @Test fun `in matches a list property when any of its members is listed`() {
+        val cases = listOf(
+            """["a","b"]""" to listOf("""["b"]""" to true, """["c"]""" to false, """["c","a"]""" to true),
+            "[]" to listOf("""["a"]""" to false),
+            "null" to listOf("""["a"]""" to false),
+        )
+        for ((assignees, filters) in cases) {
+            val assigned = item("""{"id":"t1","properties":{"assignees":$assignees}}""")
+            for ((listed, expected) in filters) {
+                val filter = """{"type":"in","property":"assignees","value":$listed}"""
+                assertEquals(expected, matches(filter, assigned), "$assignees in $listed")
+            }
+        }
+        assertFalse(matches("""{"type":"in","property":"assignees","value":["a"]}""", item("""{"id":"t1"}""")))
+    }
 
     @Test fun `no filter matches every item`() {
         assertTrue(ItemFilterMatch.matches(null, task, FILTER_TODAY))

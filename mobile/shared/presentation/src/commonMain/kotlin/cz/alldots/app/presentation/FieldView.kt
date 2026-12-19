@@ -1,7 +1,9 @@
 package cz.alldots.app.presentation
 
 /** How a native screen draws and edits a property. */
-enum class FieldKind { TEXT, LONG_TEXT, NUMBER, SELECT, MULTI_SELECT, DATE, TIME, CHECKBOX, RELATION, FILE, URL }
+enum class FieldKind {
+    TEXT, LONG_TEXT, NUMBER, SELECT, MULTI_SELECT, DATE, TIME, CHECKBOX, RELATION, FILE, URL, MEMBER
+}
 
 /** A choice of a select property, its label already in the language of the signed-in person. */
 data class OptionView(val key: String, val label: String, val color: String?, val icon: String? = null)
@@ -33,6 +35,9 @@ sealed interface FieldContent {
     data class Link(val url: String) : FieldContent
     data class Choices(val options: List<OptionView>) : FieldContent
     data class Targets(val targets: List<TargetView>) : FieldContent
+
+    /** The members of a space a member property holds, by name. */
+    data class Members(val members: List<MemberView>) : FieldContent
     data class Blob(val blobId: String, val filename: String?, val mimeType: String, val byteSize: Long) : FieldContent
 }
 

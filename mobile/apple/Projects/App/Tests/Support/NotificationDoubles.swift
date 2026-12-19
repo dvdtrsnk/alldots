@@ -75,7 +75,7 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmS
 
     func target(of payload: [String: String]) -> NotificationTarget? {
         if let event = payload["event_id"] { return .event(id: event) }
-        if let task = payload["task_id"] { return .task(id: task) }
+        if let task = payload["task_id"] { return .task(id: task, spaceId: payload["space_id"]) }
         return nil
     }
 

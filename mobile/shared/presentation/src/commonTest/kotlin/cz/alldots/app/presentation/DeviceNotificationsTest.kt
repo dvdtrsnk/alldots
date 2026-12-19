@@ -184,6 +184,28 @@ class DeviceNotificationsTest {
         for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
     }
 
+    @Test fun `a tapped assignment names the task and the space it is in`() {
+        val cases: List<Pair<Map<String, String>, NotificationTarget?>> = listOf(
+            mapOf(
+                "link_href" to "?page=task&id=T1",
+                "space_id" to "S1",
+                "space_name" to "Rodina",
+                "notification_id" to "n1",
+            ) to NotificationTarget.Task("T1", "S1"),
+            mapOf("link_href" to "/?x=1&id=T1&page=task", "space_id" to "S1") to NotificationTarget.Task("T1", "S1"),
+            mapOf("link_href" to "?page=task&id=T1") to NotificationTarget.Task("T1", null),
+            mapOf("link_href" to "?page=task&id=T1", "space_id" to "") to NotificationTarget.Task("T1", null),
+            mapOf("link_href" to "?page=task&id=T1", "space_id" to " ") to NotificationTarget.Task("T1", null),
+            mapOf("task_id" to "T2", "link_href" to "?page=task&id=T1", "space_id" to "S1") to
+                NotificationTarget.Task("T2"),
+            mapOf("link_href" to "?page=task", "space_id" to "S1") to null,
+            mapOf("link_href" to "?page=task&id=", "space_id" to "S1") to null,
+            mapOf("link_href" to "?page=tasks&id=T1", "space_id" to "S1") to null,
+        )
+        val notifications = notifications()
+        for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
+    }
+
     @Test fun `the payload of a reminder leads back to its item`() {
         val notifications = notifications()
         val event = DeviceReminder("e1:a", DeviceReminderKind.EVENT, "e1", "Dinner", "f", "s")

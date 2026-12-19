@@ -24,6 +24,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.pathMatches
 import kotlinx.coroutines.CancellationException
@@ -51,6 +52,7 @@ internal class ItemDetailsDependencies(
     val undo: ItemUndo,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     val access: SpaceAccess? = null,
+    val directory: SpaceDirectory? = null,
 ) {
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
@@ -92,6 +94,7 @@ class ItemDetailsViewModel internal constructor(
 ) {
     private var item: WorkItem? = null
     private var choices: Choices? = null
+    private var names: MemberNames? = null
     private var loadJob: Job? = null
     private var choicesJob: Job? = null
     private val writes = Mutex()
@@ -171,7 +174,7 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
-            is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
+            is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             -> edit(action)
         }
     }
@@ -226,6 +229,8 @@ class ItemDetailsViewModel internal constructor(
                     }
                 }
                 is RepositoryResult.Content -> {
+                    names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
+                    ensureActive()
                     item = result.value
                     publish()
                     meeting?.load()
@@ -245,6 +250,8 @@ class ItemDetailsViewModel internal constructor(
             if (pendingWrites > 0) return@launch
             when {
                 result is RepositoryResult.Content -> {
+                    names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
+                    ensureActive()
                     item = result.value
                     publish()
                     meeting?.load()
@@ -300,6 +307,8 @@ class ItemDetailsViewModel internal constructor(
                     dependencies.calendar.ended(shown, result)
                     when (result) {
                         is RepositoryResult.Content -> {
+                            names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
+                            ensureActive()
                             accept(result.value)
                             dependencies.undo.edited(current, result.value, change, following)
                         }
@@ -413,6 +422,8 @@ class ItemDetailsViewModel internal constructor(
                 habit = habitsEnabled && habit?.tracked == true,
                 habitSaving = habit?.saving ?: false,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
+                assignees = names?.views(current.assignees).orEmpty(),
+                attribution = names?.attribution(current.createdBy, current.lastEditedBy),
             )
         }
     }
@@ -448,6 +459,7 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Flagged -> copy(flagged = change.flagged)
     is ItemChange.Reminder -> copy(reminder = change.reminder)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
+    is ItemChange.Assignees -> copy(assignees = change.userIds)
     is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     ItemChange.SkipOccurrence,
@@ -482,6 +494,7 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     is ItemChange.Description,
     is ItemChange.Flagged,
     is ItemChange.Reminder,
+    is ItemChange.Assignees,
     is ItemChange.Arrange,
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,

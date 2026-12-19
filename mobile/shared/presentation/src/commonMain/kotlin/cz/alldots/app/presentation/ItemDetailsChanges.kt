@@ -37,6 +37,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, ItemDetailsAction.Delete,
         ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
         is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
+        is ItemDetailsAction.SetAssignees,
         -> null
     }
 
@@ -57,6 +58,8 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.RemoveFile -> ItemChange.RemoveFile(action.fileId)
         is ItemDetailsAction.Unlink -> ItemChange.Unlink(action.value)
         is ItemDetailsAction.Relink -> ItemChange.Relink(action.value)
+        is ItemDetailsAction.SetAssignees -> ItemChange.Assignees(action.userIds.distinct())
+            .takeIf { item.kind == ItemKind.TASK && it.userIds.toSet() != item.assignees.toSet() }
         ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
         is ItemDetailsAction.SearchProjects,
         is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -93,7 +96,7 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.RemoveFile, is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
             ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance,
             is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
-            is ItemDetailsAction.SetHabit,
+            is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAssignees,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }

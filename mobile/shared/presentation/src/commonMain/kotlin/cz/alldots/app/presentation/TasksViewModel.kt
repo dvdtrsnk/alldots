@@ -12,6 +12,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -49,6 +50,7 @@ internal class TasksDependencies(
     val undo: UndoCenter,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     val access: SpaceAccess? = null,
+    val directory: SpaceDirectory? = null,
 )
 
 /**
@@ -64,11 +66,11 @@ class TasksViewModel internal constructor(
     start: TasksStart,
 ) : ScreenViewModel<TasksState, TasksAction, TasksEffect>(
     TasksState(
-        tab = start.tab,
+        tab = start.tab.availableTo(dependencies),
         hideDone = start.hideDone,
         projectId = start.projectId,
         includeSubprojects = start.includeSubprojects,
-        newTaskDate = start.tab.newTaskDate(today()),
+        newTaskDate = start.tab.availableTo(dependencies).newTaskDate(today()),
         inSpace = dependencies.access != null,
     ),
 ) {
@@ -137,10 +139,7 @@ class TasksViewModel internal constructor(
         if (isClosed) return
         if (readOnly && action.writes()) return
         when (action) {
-            is TasksAction.SelectTab -> if (action.tab != state.value.tab) {
-                update { it.copy(tab = action.tab, newTaskDate = action.tab.newTaskDate(today())) }
-                load(Load.TAB)
-            }
+            is TasksAction.SelectTab -> selectTab(action.tab)
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
             is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters,
             is TasksAction.Search,
@@ -162,6 +161,14 @@ class TasksViewModel internal constructor(
             }
             TasksAction.DismissNotice -> update { it.copy(notice = null) }
         }
+    }
+
+    /** Shows [tab]; the list of the tasks assigned to the person belongs to a space only. */
+    private fun selectTab(tab: TasksTab) {
+        val current = state.value
+        if (tab == current.tab || tab.availableTo(dependencies) != tab) return
+        update { it.copy(tab = tab, newTaskDate = tab.newTaskDate(today())) }
+        load(Load.TAB)
     }
 
     /** Whether [this] creates, edits, deletes or moves a task: a member who can only read has none of them. */
@@ -459,9 +466,18 @@ private suspend fun TasksDependencies.fetch(
     }
     return prepared.then { ready ->
         val habitSeries = if (habitsEnabled) habits.runningSeries() else emptySet()
-        tasks.tasks(tab.scope()).map { Fetched(ready, it, habitSeries) }
+        val assignee = if (tab == TasksTab.ASSIGNED_TO_ME) {
+            directory?.me ?: return@then RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        } else {
+            null
+        }
+        tasks.tasks(tab.scope(), assignee).map { Fetched(ready, it, habitSeries) }
     }
 }
+
+/** [this], or the list of everything when it is the tasks assigned to the person and there is no space directory. */
+private fun TasksTab.availableTo(dependencies: TasksDependencies): TasksTab =
+    if (this == TasksTab.ASSIGNED_TO_ME && dependencies.directory == null) TasksTab.ALL else this
 
 private const val LINGER_MILLIS = 1_500L
 
@@ -471,7 +487,7 @@ private const val UNDO_MILLIS = 5_000L
 private fun TasksTab.scope(): TaskScope = when (this) {
     TasksTab.TODAY -> TaskScope.TODAY
     TasksTab.PLANNED -> TaskScope.PLANNED
-    TasksTab.ALL -> TaskScope.ALL
+    TasksTab.ALL, TasksTab.ASSIGNED_TO_ME -> TaskScope.ALL
 }
 
 /**

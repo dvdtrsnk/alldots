@@ -48,12 +48,20 @@ public enum CollectionsScreenFactory {
     // MARK: - Items
     /// The detail of any item: its properties, its page and the collections connected to it. A project has the
     /// layout of a project, with its notes, agent, tasks and related collections.
+    ///
+    /// `memberPicker` builds the screen that picks members of a space for a member property: it receives the user ids
+    /// chosen now and calls `confirmed` with the ones the person chose. A personal item has no member property.
     public static func item(
         itemId: String,
         makeModel: @escaping @MainActor () -> any ItemScreenModel,
+        memberPicker: @escaping @MainActor (_ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void)
+            -> AnyView,
         router: any CollectionsRouting
     ) -> some View {
-        ItemScreen(viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router))
+        ItemScreen(
+            viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router),
+            memberPicker: memberPicker
+        )
     }
 
     /// The same detail in a sheet of its own, with a button that closes it: how the items of companies, files, books,
@@ -61,10 +69,15 @@ public enum CollectionsScreenFactory {
     public static func itemSheet(
         itemId: String,
         makeModel: @escaping @MainActor () -> any ItemScreenModel,
+        memberPicker: @escaping @MainActor (_ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void)
+            -> AnyView,
         router: any CollectionsRouting
     ) -> some View {
         ItemSheet {
-            ItemScreen(viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router))
+            ItemScreen(
+                viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router),
+                memberPicker: memberPicker
+            )
         }
     }
 }

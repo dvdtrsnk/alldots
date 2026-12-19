@@ -227,6 +227,8 @@ public struct ItemState: Equatable, Sendable {
     public var inSpace: Bool
     /// The member can only read the space: the screen offers no create, edit, trash or reorder.
     public var readOnly: Bool
+    /// Who created the item and who last changed it, in a space; nil outside one or when neither is named.
+    public var attribution: Attribution?
 
     public init(
         phase: ItemPhase = .loading,
@@ -245,7 +247,8 @@ public struct ItemState: Equatable, Sendable {
         deleted: Bool = false,
         swatches: [CalendarSwatch] = [],
         inSpace: Bool = false,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        attribution: Attribution? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -264,6 +267,7 @@ public struct ItemState: Equatable, Sendable {
         self.swatches = swatches
         self.inSpace = inSpace
         self.readOnly = readOnly
+        self.attribution = attribution
     }
 }
 
@@ -289,6 +293,8 @@ public enum ItemAction: Equatable, Sendable {
         case setNumber(propertyKey: String, number: Double?)
         case setFlag(propertyKey: String, isOn: Bool)
         case setChoices(propertyKey: String, keys: [String])
+        /// Writes a member property: exactly these members (user ids), from the member picker; none clears it.
+        case setMembers(propertyKey: String, userIds: [String])
         /// Adds a new choice named `label` to a select or multi-select and sets it on the item, a multi-select keeping
         /// the choices it holds; a blank name changes nothing.
         case addChoice(propertyKey: String, label: String)

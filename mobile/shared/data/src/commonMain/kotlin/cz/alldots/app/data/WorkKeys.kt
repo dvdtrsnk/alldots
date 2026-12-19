@@ -35,6 +35,7 @@ internal object WorkKeys {
     const val FILES = "files"
     const val HOST_EVENTS = "hostEvents"
     const val COMPANY = "company"
+    const val ASSIGNEES = "assignees"
 
     fun databaseKey(kind: ItemKind): String = if (kind == ItemKind.TASK) TASKS else EVENTS
 

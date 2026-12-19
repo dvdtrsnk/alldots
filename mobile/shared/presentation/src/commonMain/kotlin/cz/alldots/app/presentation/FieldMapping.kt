@@ -23,6 +23,7 @@ internal fun CollectionProperty.fieldKind(): FieldKind? = when (kind) {
     PropertyKind.RELATION -> FieldKind.RELATION
     PropertyKind.FILE, PropertyKind.IMAGE -> FieldKind.FILE
     PropertyKind.URL -> FieldKind.URL
+    PropertyKind.MEMBER -> FieldKind.MEMBER
     PropertyKind.TITLE, PropertyKind.COLOR, PropertyKind.OTHER -> null
 }
 
@@ -30,7 +31,11 @@ internal fun CollectionProperty.optionViews(): List<OptionView> =
     options.map { OptionView(it.key, it.label, it.color, it.icon) }
 
 /** The content of [value] for [property]; a property without a value is [FieldContent.Empty]. */
-internal fun contentOf(property: CollectionProperty, value: FieldValue?): FieldContent = when (value) {
+internal fun contentOf(
+    property: CollectionProperty,
+    value: FieldValue?,
+    names: MemberNames? = null,
+): FieldContent = when (value) {
     null -> FieldContent.Empty
     is FieldValue.Text -> textContent(property.kind, value.text)
     is FieldValue.Number -> FieldContent.Number(value.number)
@@ -46,6 +51,8 @@ internal fun contentOf(property: CollectionProperty, value: FieldValue?): FieldC
     is FieldValue.Targets ->
         if (value.targets.isEmpty()) FieldContent.Empty
         else FieldContent.Targets(value.targets.map { TargetView(it.id, it.databaseKey, it.title, it.color) })
+    is FieldValue.Members ->
+        names?.views(value.userIds).orEmpty().let { if (it.isEmpty()) FieldContent.Empty else FieldContent.Members(it) }
     is FieldValue.File ->
         FieldContent.Blob(value.blob.blobId, value.blob.filename, value.blob.mimeType, value.blob.byteSize)
 }
@@ -79,10 +86,14 @@ internal fun ValueOrigin.toView(): OriginView? {
  * The properties of an item a detail screen shows, in the database's order: every property a person can read, with
  * the system-owned ones only once they hold a value, and relations only for the [contextRelations].
  */
-internal fun CollectionItem.fieldViews(database: CollectionDatabase, readOnly: Boolean = false): List<FieldView> =
+internal fun CollectionItem.fieldViews(
+    database: CollectionDatabase,
+    readOnly: Boolean = false,
+    names: MemberNames? = null,
+): List<FieldView> =
     database.properties.mapNotNull { property ->
         val kind = property.fieldKind() ?: return@mapNotNull null
-        val content = contentOf(property, values[property.key])
+        val content = contentOf(property, values[property.key], names)
         val origin = origins[property.key]?.toView()
         val hidden = (property.kind == PropertyKind.RELATION && property.key !in CONTEXT_RELATIONS) ||
             (property.system && content == FieldContent.Empty)

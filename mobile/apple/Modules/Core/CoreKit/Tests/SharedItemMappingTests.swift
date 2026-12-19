@@ -58,6 +58,25 @@ final class SharedItemMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testItemMapsWhoCreatedAndLastChangedIt() {
+        XCTAssertNil(SharedItemScreenModel.state(fullState()).attribution)
+        let eva = SharedSDK.MemberView(userId: "u1", name: "Eva", former: false)
+        let karel = SharedSDK.MemberView(userId: "u2", name: "Karel", former: true)
+
+        let mapped = SharedItemScreenModel.state(
+            fullState(attribution: SharedSDK.Attribution(createdBy: eva, lastChangedBy: karel))
+        )
+
+        XCTAssertEqual(
+            mapped.attribution,
+            Attribution(
+                createdBy: MemberView(userId: "u1", name: "Eva", former: false),
+                lastChangedBy: MemberView(userId: "u2", name: "Karel", former: true)
+            )
+        )
+    }
+
+    @MainActor
     func testItemMapsThePreviewThePickerAndTheDeletion() {
         let mapped = SharedItemScreenModel.state(fullState())
         XCTAssertEqual(
@@ -158,7 +177,8 @@ final class SharedItemMappingTests: XCTestCase {
             deleted: false,
             swatches: [],
             inSpace: false,
-            readOnly: false
+            readOnly: false,
+            attribution: nil
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -195,7 +215,8 @@ final class SharedItemMappingTests: XCTestCase {
             deleted: false,
             swatches: [],
             inSpace: false,
-            readOnly: false
+            readOnly: false,
+            attribution: nil
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -238,7 +259,11 @@ private extension SharedItemMappingTests {
         )
     }
 
-    func fullState(inSpace: Bool = false, readOnly: Bool = false) -> SharedSDK.ItemState {
+    func fullState(
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        attribution: SharedSDK.Attribution? = nil
+    ) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
             failure: nil,
@@ -281,7 +306,8 @@ private extension SharedItemMappingTests {
             deleted: true,
             swatches: [SharedSDK.CalendarSwatch(key: "green", hex: "#34C759")],
             inSpace: inSpace,
-            readOnly: readOnly
+            readOnly: readOnly,
+            attribution: attribution
         )
     }
 

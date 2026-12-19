@@ -43,6 +43,16 @@ struct SpaceControls: Equatable {
 
     /// Whether a task can be dropped on the Semp bubble.
     var offersSemp: Bool { !inSpace }
+
+    /// Whether a task shows who it is assigned to: a personal task has no one to assign it to.
+    var showsAssignees: Bool { inSpace }
+
+    /// Whether the person may change the assignees, which opens the member picker. A member who can only read sees
+    /// the names and has no way to the picker.
+    var canAssign: Bool { inSpace && !readOnly }
+
+    /// Whether the item shows who created and last changed it: only an item of a space has more than one person.
+    var showsAttribution: Bool { inSpace }
 }
 
 // MARK: - Environment

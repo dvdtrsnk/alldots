@@ -63,7 +63,8 @@ extension SharedItemScreenModel {
             deleted: state.deleted,
             swatches: state.swatches.map(CalendarSwatch.init),
             inSpace: state.inSpace,
-            readOnly: state.readOnly
+            readOnly: state.readOnly,
+            attribution: state.attribution.map(Attribution.init)
         )
     }
 
@@ -107,6 +108,7 @@ extension SharedItemScreenModel {
             SharedSDK.ItemActionEditSetNumber(propertyKey: key, number: number.map { KotlinDouble(double: $0) })
         case .setFlag(let key, let isOn): SharedSDK.ItemActionEditSetFlag(propertyKey: key, on: isOn)
         case .setChoices(let key, let keys): SharedSDK.ItemActionEditSetChoices(propertyKey: key, keys: keys)
+        case .setMembers(let key, let userIds): SharedSDK.ItemActionEditSetMembers(propertyKey: key, userIds: userIds)
         case .addChoice(let key, let label): SharedSDK.ItemActionEditAddChoice(propertyKey: key, label: label)
         case .renameChoice(let property, let key, let label):
             SharedSDK.ItemActionEditRenameChoice(propertyKey: property, key: key, label: label)

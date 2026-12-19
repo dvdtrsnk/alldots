@@ -86,7 +86,8 @@ public struct TaskAlarmOutcome: Equatable, Sendable {
 public enum NotificationTarget: Equatable, Sendable {
 
     case event(id: String)
-    case task(id: String)
+    /// A personal task; with a `spaceId`, the task of that space a notification of the space names.
+    case task(id: String, spaceId: String? = nil)
     case invitations
     /// The spaces page of the profile: an invitation to a space or another change of one.
     case spaces

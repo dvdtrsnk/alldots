@@ -3,7 +3,7 @@ import CoreKit
 /// The screen models of one shared space, scripted, which remember what was asked of them: a test sees from which
 /// factory a screen of the space got its model.
 @MainActor
-final class RecordingSpaceModels: ContentScreenModelFactory {
+final class RecordingSpaceModels: SpaceScreenModelFactory {
 
     // MARK: - Properties
     /// The overview of the space; a test scripts the rows it raises.
@@ -14,6 +14,7 @@ final class RecordingSpaceModels: ContentScreenModelFactory {
     private(set) var collections: [CollectionTarget] = []
     private(set) var items: [String] = []
     private(set) var notes: [NoteEditorSource] = []
+    private(set) var memberPickers: [[String]] = []
 
     // MARK: - Init
     init(overview: ScriptedOverviewScreenModel = ScriptedOverviewScreenModel(state: .loading)) {
@@ -49,5 +50,10 @@ final class RecordingSpaceModels: ContentScreenModelFactory {
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
         notes.append(source)
         return ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading, maxIndent: 5))
+    }
+
+    func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel {
+        memberPickers.append(chosen)
+        return ScriptedMemberPickerScreenModel(state: MemberPickerState())
     }
 }

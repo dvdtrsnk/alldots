@@ -8,13 +8,18 @@ struct ItemScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: ItemViewModel
+    private let memberPicker: MemberPickerBuilder
 
     // MARK: - State
     @State private var hasAppeared = false
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> ItemViewModel) {
+    init(
+        viewModel: @autoclosure @escaping () -> ItemViewModel,
+        memberPicker: @escaping MemberPickerBuilder = { _, _ in AnyView(EmptyView()) }
+    ) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.memberPicker = memberPicker
     }
 
     // MARK: - Body
@@ -25,6 +30,7 @@ struct ItemScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.itemScreen)
             .environment(\.spaceControls, SpaceControls(viewModel.state))
+            .environment(\.memberPicker, memberPicker)
             .observing(leavingWhen: viewModel.state.deleted) { await viewModel.observe() }
             .onAppear {
                 viewModel.takeCurrentState()
@@ -126,6 +132,7 @@ struct ItemContent: View {
                     FieldRowView(field: field, fields: state.fields, format: FieldFormat(), send: send)
                 }
             }
+            AttributionSection(state: state)
             Section(header: Text("item.page", bundle: .module)) {
                 PagePanel(page: state.page, placeholder: "item.page.placeholder", send: send)
             }

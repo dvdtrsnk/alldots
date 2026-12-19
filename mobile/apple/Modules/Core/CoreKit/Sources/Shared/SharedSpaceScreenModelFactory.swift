@@ -15,7 +15,7 @@ public final class SharedSpaceScreenModelFactory {
 }
 
 // MARK: - Protocol conformance
-extension SharedSpaceScreenModelFactory: ContentScreenModelFactory {
+extension SharedSpaceScreenModelFactory: SpaceScreenModelFactory {
 
     public func makeOverview() -> any OverviewScreenModel {
         SharedOverviewScreenModel(space.overviewViewModel())
@@ -39,6 +39,10 @@ extension SharedSpaceScreenModelFactory: ContentScreenModelFactory {
 
     public func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel {
         SharedItemScreenModel(space.collections.itemViewModel(itemId: itemId, databaseKeyHint: databaseKey))
+    }
+
+    public func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel {
+        SharedMemberPickerScreenModel(space.memberPickerViewModel(chosen: chosen))
     }
 
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {

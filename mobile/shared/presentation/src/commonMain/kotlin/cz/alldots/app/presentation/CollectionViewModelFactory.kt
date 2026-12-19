@@ -8,6 +8,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -27,6 +28,7 @@ class CollectionViewModelFactory(
     items: ItemRepository? = null,
     undo: UndoCenter? = null,
     private val access: SpaceAccess? = null,
+    private val directory: SpaceDirectory? = null,
 ) {
     private val collectionUndo = if (items != null && undo != null) CollectionUndo(reads, writes, items, undo) else null
 
@@ -56,5 +58,6 @@ class CollectionViewModelFactory(
             switchedOff,
             collectionUndo,
             access,
+            directory,
         )
 }
