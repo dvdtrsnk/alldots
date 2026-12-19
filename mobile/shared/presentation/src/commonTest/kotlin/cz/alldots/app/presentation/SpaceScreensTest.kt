@@ -166,7 +166,7 @@ class SpaceScreensTest : MainDispatcherTest() {
         editor.close()
     }
 
-    @Test fun `a viewer changes nothing of a sheet but its reminder, a personal value`() = runTest(dispatcher) {
+    @Test fun `a viewer changes nothing of a sheet but its reminder as a personal value`() = runTest(dispatcher) {
         val viewer = details(accessOf(SpaceRole.VIEWER))
         assertTrue(viewer.state.value.readOnly)
         viewer.onAction(ItemDetailsAction.SetTitle("Renamed"))

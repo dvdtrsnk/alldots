@@ -87,7 +87,7 @@ class SpaceApiTest {
     private suspend fun AuthenticatedApi.sendRoute(route: Triple<HttpMethod, String, String?>) =
         send(route.first, route.second, listOf("x" to "1"), route.third)
 
-    @Test fun `a request of a space reaches its space form with the method, query and body of its personal form`() =
+    @Test fun `a request of a space reaches its space form with the method and query and body of its personal form`() =
         runTest {
             val api = api()
             val inSpace = api.inSpace(SPACE_A)

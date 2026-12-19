@@ -64,7 +64,7 @@ class SpaceAccessTest {
         assertNotSame(api.spaceAccess(SPACE_A), api.spaceAccess(SPACE_B))
     }
 
-    @Test fun `a viewer can only read and an editor and an owner can write, as the spaces list says`() = runTest {
+    @Test fun `a viewer can only read while an editor and an owner can write as the spaces list says`() = runTest {
         val cases = listOf("viewer" to true, "editor" to false, "owner" to false)
         cases.forEach { (role, readOnly) ->
             roles = mapOf(SPACE_A to role)
