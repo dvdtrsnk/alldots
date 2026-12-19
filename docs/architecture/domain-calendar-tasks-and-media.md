@@ -235,8 +235,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - `applyMemberDay` (`calendar/timelineMemberDay.ts`) runs once after the sources. A Task entry (a Task, its traces
     and its occurrences, a virtual occurrence following its series' Task) is kept when the member's
     `timelineVisibility` of the Task is `shown`, or is empty and the Task's `assignees` contain the member. An Event
-    entry is dropped when the member's value is `hidden`: an occurrence item's own value, else its series' value, and
-    a virtual occurrence's the series'. Hidden calendars stay a display preference that the clients apply.
+    entry is dropped when the member's value is `hidden`: an occurrence item's own value, else its series' value; a
+    virtual occurrence has the value of its series. Hidden calendars stay a display preference that the clients apply.
   - A personal tenant's timeline and agenda are not filtered, and its reminder values are the stored ones.
 - A companion Event (one with `subscribedEventKey`, see *Event pages*) is never a timeline entry: the subscribed
   event it is the page of is.
