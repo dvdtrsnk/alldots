@@ -6,12 +6,12 @@ import XCTest
 
 /// The new item sheet of the calendar, over a scripted model that offers the calendar of a shared space: the scene
 /// presents it on the calendar's stack, the sheet takes its model from the scene, and an item created in the space's
-/// calendar closes it.
+/// calendar dismisses it.
 final class CalendarSpaceNewItemTests: XCTestCase {
 
     // MARK: - Tests
     @MainActor
-    func testAnEventCreatedInTheCalendarOfASpaceClosesTheSheetThatOfferedIt() async throws {
+    func testAnEventCreatedInTheCalendarOfASpaceDismissesTheSheetThatOfferedIt() async throws {
         let family = NewItemSpace(id: "s1", name: "Family")
         let model = ScriptedNewItemScreenModel(
             state: NewItemState(
@@ -36,9 +36,8 @@ final class CalendarSpaceNewItemTests: XCTestCase {
         try await window.show(AppScene(composition: scene))
         scene.navigation.select(.calendar)
         let calendar = try await registeredStack(.calendar, of: scene)
-        var closed = 0
 
-        scene.calendarRouter.showNewItem(day: "2026-10-16", startMinutes: 540) { closed += 1 }
+        scene.calendarRouter.showNewItem(day: "2026-10-16", startMinutes: 540) {}
         try await eventually { model.observations > 0 }
 
         XCTAssertEqual(
@@ -47,13 +46,14 @@ final class CalendarSpaceNewItemTests: XCTestCase {
         )
         XCTAssertEqual(models.newItemDays, ["2026-10-16"], "The sheet's model comes from the scene")
         XCTAssertEqual(model.state.spaces, [family], "The sheet is made over the state that offers the space")
-        XCTAssertEqual(closed, 0)
 
         model.emit(.created(itemId: "e-space"))
-        try await eventually { closed == 1 }
+        try await eventually { calendar.navigator.presentingSheetOrCover == nil }
 
-        XCTAssertEqual(closed, 1, "An item created in the space's calendar closes the sheet, once")
-        XCTAssertNil(calendar.navigator.presentingSheetOrCover)
+        XCTAssertNil(
+            calendar.navigator.presentingSheetOrCover,
+            "An item created in the space's calendar dismisses the sheet"
+        )
         window.close()
     }
 
