@@ -88,14 +88,14 @@ extension SharedItemDetailsScreenModel {
             sentAnswer: state.sentAnswer.map(AttendanceReply.init),
             repeating: state.repeating,
             askingScope: state.askingScope,
-            inSpace: state.inSpace,
-            readOnly: state.readOnly,
+            inSpace: state.inSpace, readOnly: state.readOnly,
             assignees: state.assignees.map(MemberView.init),
             attribution: state.attribution.map(Attribution.init),
             alertMinutes: state.alertMinutes.map { Int(truncating: $0) },
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
             response: state.response.map(EventResponse.init),
-            privateNote: state.privateNote
+            privateNote: state.privateNote,
+            inMyDay: state.inMyDay?.boolValue
         )
     }
 
@@ -167,6 +167,7 @@ extension ItemDetailsAction {
             SharedSDK.ItemDetailsActionSetTravel(minutes: minutes.map { KotlinInt(int: Int32($0)) })
         case .setResponse(let response): SharedSDK.ItemDetailsActionSetResponse(response: response?.shared)
         case .setPrivateNote(let text): SharedSDK.ItemDetailsActionSetPrivateNote(text: text)
+        case .setInMyDay(let enabled): SharedSDK.ItemDetailsActionSetInMyDay(on: enabled)
         case .unlink(let value): SharedSDK.ItemDetailsActionUnlink(value: value.shared)
         case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared

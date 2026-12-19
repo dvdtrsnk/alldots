@@ -89,7 +89,7 @@ final class SpaceScreensNavigationTests: XCTestCase {
         collections.showCollection(.whole(databaseKey: "projects", databaseId: nil))
         collections.showProjectTasks(projectId: "p1", includeSubprojects: true)
         collections.showProjectNotes(projectId: "p1")
-        AppTasksRouter(context: context, tab: .overview, space: "s1").showDetails(taskId: "t2")
+        AppTasksRouter(context: context, tab: .overview, space: "s1").showDetails(taskId: "t2", spaceId: nil)
         AppNotesRouter(context: context, tab: .overview, space: "s1")
             .showPage(itemId: "n1", trail: ["Notes"], focusTitle: true)
         AppItemDetailsRouter(context: context, tab: .overview, space: "s1").showPerson(personId: "pe1")
@@ -268,7 +268,7 @@ final class SpaceScreensNavigationTests: XCTestCase {
 
 // MARK: - Spies
 @MainActor
-private final class SpaceStackSpy: StackNavigating {
+final class SpaceStackSpy: StackNavigating {
 
     // MARK: - Properties
     var pushed: [AppDestination] = []

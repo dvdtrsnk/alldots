@@ -8,8 +8,8 @@ extension NavigationContext {
     /// was launched by the tap; the route then waits until the tab appears.
     func open(_ target: NotificationTarget) {
         switch target {
-        case .event(let id):
-            whenShown(.calendar) { $0.showDetails(kind: .event, id: id, from: .calendar) }
+        case .event(let id, let spaceId):
+            whenShown(.calendar) { $0.showDetails(kind: .event, id: id, from: .calendar, space: spaceId) }
         case .task(let id, let spaceId):
             whenShown(.calendar) { $0.showDetails(kind: .task, id: id, from: .calendar, space: spaceId) }
         case .invitations:

@@ -705,6 +705,38 @@
         }
       }
     },
+    "details.inMyDay" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V mém dni"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In my day"
+          }
+        }
+      }
+    },
+    "details.inMyDay.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazí to v Dnes a v kalendáři. Tuto volbu vidíte jen vy."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows it in Today and on your calendar. Only you see this choice."
+          }
+        }
+      }
+    },
     "details.invited" : {
       "localizations" : {
         "cs" : {
@@ -5164,6 +5196,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tasks"
+          }
+        }
+      }
+    },
+    "tasks.unavailableSpaces" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úkoly těchto prostorů se nezobrazují, protože neodpověděly: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tasks of these spaces are not shown, because they did not answer: %@"
           }
         }
       }

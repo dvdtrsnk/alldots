@@ -65,7 +65,7 @@ final class WorkNavigationTests: XCTestCase {
         composition.navigation.register(overview, for: .overview)
         composition.navigation.register(journal, for: .journal)
 
-        composition.tasksRouter(in: .journal).showDetails(taskId: "t9")
+        composition.tasksRouter(in: .journal).showDetails(taskId: "t9", spaceId: nil)
 
         XCTAssertEqual(
             journal.presentingSheetOrCover as? AppDestination,

@@ -74,17 +74,21 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmS
     func badge() async -> Int? { badge }
 
     func target(of payload: [String: String]) -> NotificationTarget? {
-        if let event = payload["event_id"] { return .event(id: event) }
+        if let event = payload["event_id"] { return .event(id: event, spaceId: payload["space_id"]) }
         if let task = payload["task_id"] { return .task(id: task, spaceId: payload["space_id"]) }
         return nil
     }
 
     func userInfo(of reminder: DeviceReminder) -> [String: String] {
         switch reminder.kind {
-        case .event: ["event_id": reminder.itemId]
-        case .task: ["task_id": reminder.itemId]
+        case .event: ["event_id": reminder.itemId].merging(spaceEntry(of: reminder)) { $1 }
+        case .task: ["task_id": reminder.itemId].merging(spaceEntry(of: reminder)) { $1 }
         case .bedtime: [:]
         }
+    }
+
+    private func spaceEntry(of reminder: DeviceReminder) -> [String: String] {
+        reminder.spaceId.map { ["space_id": $0] } ?? [:]
     }
 
     func resync(of payload: [String: String]) -> DeviceResync? {

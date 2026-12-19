@@ -93,6 +93,17 @@ extension SharedDetailsMappingTests {
         XCTAssertEqual(note.text, "Mine")
     }
 
+    @MainActor
+    func testDetailsMapsWhetherAnItemOfASpaceIsInTheMembersDay() throws {
+        XCTAssertNil(Details.state(detailsState(.content)).inMyDay)
+        XCTAssertEqual(Details.state(detailsState(.content, inMyDay: true)).inMyDay, true)
+        XCTAssertEqual(Details.state(detailsState(.content, inMyDay: false)).inMyDay, false)
+        let enabled = try XCTUnwrap(Details.action(.setInMyDay(true)) as? SharedSDK.ItemDetailsActionSetInMyDay)
+        XCTAssertTrue(enabled.on)
+        let disabled = try XCTUnwrap(Details.action(.setInMyDay(false)) as? SharedSDK.ItemDetailsActionSetInMyDay)
+        XCTAssertFalse(disabled.on)
+    }
+
     func detailsState(
         _ phase: SharedSDK.ItemDetailsPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -136,7 +147,8 @@ extension SharedDetailsMappingTests {
         alertMinutes: Int32? = nil,
         travelMinutes: Int32? = nil,
         response: SharedSDK.EventResponse? = nil,
-        privateNote: String = ""
+        privateNote: String = "",
+        inMyDay: Bool? = nil
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase,
@@ -185,7 +197,8 @@ extension SharedDetailsMappingTests {
             alertMinutes: alertMinutes.map { KotlinInt(int: $0) },
             travelMinutes: travelMinutes.map { KotlinInt(int: $0) },
             response: response,
-            privateNote: privateNote
+            privateNote: privateNote,
+            inMyDay: inMyDay.map { KotlinBoolean(bool: $0) }
         )
     }
 }

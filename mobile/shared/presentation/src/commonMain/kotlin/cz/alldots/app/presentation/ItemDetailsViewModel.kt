@@ -26,6 +26,7 @@ import cz.alldots.app.domain.ScheduleRules
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.pathMatches
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -180,14 +181,20 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse,
-            is ItemDetailsAction.SetPrivateNote,
+            is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
             -> edit(action)
         }
     }
 
     private fun edit(action: ItemDetailsAction) {
         val current = item ?: return
-        val change = ItemDetailsChanges.of(action, current, ownValues = ownsValues) ?: return
+        val change = ItemDetailsChanges.of(
+            action,
+            current,
+            ownValues = ownsValues,
+            inMyDay = dependencies.access != null,
+            me = dependencies.directory?.me,
+        ) ?: return
         if (current.asksScope(change)) {
             scoped = change
             update { it.copy(askingScope = true) }
@@ -430,6 +437,7 @@ class ItemDetailsViewModel internal constructor(
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
                 assignees = names?.views(current.assignees).orEmpty(),
                 attribution = names?.attribution(current.createdBy, current.lastEditedBy),
+                inMyDay = current.isInDayOf(dependencies.directory?.me).takeIf { dependencies.access != null },
             )
         }
     }

@@ -121,6 +121,7 @@ private extension SearchScreen {
         case .searching where state.groups.isEmpty:
             EmptyView()
         case .searching, .results:
+            unavailableSpaces(state.unavailableSpaces)
             groups(state.groups)
         case .empty:
             StatusView(.empty(message: Text("search.empty", bundle: .module), systemImage: "magnifyingglass"))
@@ -165,6 +166,21 @@ private extension SearchScreen {
         Text("search.hint.body", bundle: .module)
             .font(.footnote)
             .foregroundStyle(Theme.Colors.secondaryText)
+    }
+
+    @ViewBuilder
+    func unavailableSpaces(_ names: [String]) -> some View {
+        if !names.isEmpty {
+            let format = String(localized: "search.unavailableSpaces", bundle: .module)
+            Label(
+                String(format: format, locale: .current, names.formatted(.list(type: .and))),
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(.footnote)
+            .foregroundStyle(Theme.Colors.secondaryText)
+            .padding(.vertical, Theme.Spacing.small)
+            .accessibilityIdentifier(OverviewIdentifiers.unavailableSpaces)
+        }
     }
 
     func groups(_ groups: [SearchGroup]) -> some View {

@@ -163,8 +163,12 @@ final class SharedTasksActionMappingTests: XCTestCase {
     @MainActor
     func testTasksMapsEachEffect() {
         XCTAssertEqual(
-            Tasks.effect(SharedSDK.TasksEffectOpenDetails(taskId: "t1")),
+            Tasks.effect(SharedSDK.TasksEffectOpenDetails(taskId: "t1", spaceId: nil)),
             .openDetails(taskId: "t1")
+        )
+        XCTAssertEqual(
+            Tasks.effect(SharedSDK.TasksEffectOpenDetails(taskId: "t2", spaceId: "s1")),
+            .openDetails(taskId: "t2", spaceId: "s1")
         )
     }
 }

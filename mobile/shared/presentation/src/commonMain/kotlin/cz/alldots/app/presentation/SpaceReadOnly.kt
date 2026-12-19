@@ -44,6 +44,7 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.SetTravel,
     is ItemDetailsAction.SetResponse,
     is ItemDetailsAction.SetPrivateNote,
+    is ItemDetailsAction.SetInMyDay,
     -> true
     ItemDetailsAction.Delete,
     ItemDetailsAction.DeleteFollowing,

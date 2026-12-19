@@ -21,7 +21,7 @@ final class AppTasksRouter {
 // MARK: - Protocol conformance
 extension AppTasksRouter: TasksRouting {
 
-    func showDetails(taskId: String) {
-        context.showDetails(kind: .task, id: taskId, from: tab, space: space)
+    func showDetails(taskId: String, spaceId: String?) {
+        context.showDetails(kind: .task, id: taskId, from: tab, space: spaceId ?? space)
     }
 }

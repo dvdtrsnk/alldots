@@ -96,5 +96,6 @@ sealed interface TasksAction {
 }
 
 sealed interface TasksEffect {
-    data class OpenDetails(val taskId: String) : TasksEffect
+    /** Opens the task; a task of a shared space opens in the space [spaceId]. */
+    data class OpenDetails(val taskId: String, val spaceId: String? = null) : TasksEffect
 }

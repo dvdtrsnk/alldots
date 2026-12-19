@@ -55,6 +55,42 @@ final class NotificationNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testAnEventOfASpaceOpensItsDetailsInThatSpaceAndAPersonalEventInNone() {
+        let context = NavigationContext()
+        let calendar = NotificationStackSpy()
+        context.register(calendar, for: .calendar)
+
+        context.open(.event(id: "e1", spaceId: "s1"))
+        context.open(.event(id: "e2", spaceId: nil))
+
+        XCTAssertEqual(
+            calendar.sheets,
+            [
+                .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .calendar, space: "s1")),
+                .details(ItemDetailsTarget(kind: .event, id: "e2", tab: .calendar))
+            ]
+        )
+    }
+
+    @MainActor
+    func testATappedEventReminderOfASpaceOpensTheEventOverTheModelOfThatSpace() async throws {
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.spaceModels["s1"] = space
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene, selectedTab: .calendar))
+        try await eventually { scene.navigation.stack(for: .calendar) != nil }
+
+        scene.navigation.open(.event(id: "e1", spaceId: "s1"))
+
+        try await eventually { space.itemDetails == ["e1"] }
+        XCTAssertEqual(space.itemDetailKinds, [.event])
+        XCTAssertFalse(models.ownContentModels.contains("details"), "The details must not be made over own data")
+        window.close()
+    }
+
+    @MainActor
     func testATaskOfALostSpaceClosesItsSheetAndTellsThePersonOnTheOverview() async throws {
         let lost = ScriptedLostSpaces()
         let space = RecordingSpaceModels()

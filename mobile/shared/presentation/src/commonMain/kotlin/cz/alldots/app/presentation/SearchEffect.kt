@@ -11,5 +11,7 @@ sealed interface SearchEffect {
         val databaseKey: String?,
         val journalType: String?,
         val journalPeriod: String?,
+        /** The space the match is in; `null` for a personal match. */
+        val spaceId: String? = null,
     ) : SearchEffect
 }

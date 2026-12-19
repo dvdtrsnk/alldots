@@ -89,7 +89,7 @@ internal fun TasksState.shaped(
     )
 }
 
-private fun WorkItem.holds(needle: String): Boolean =
+internal fun WorkItem.holds(needle: String): Boolean =
     listOf(title, description, project?.title.orEmpty()).any { foldForSearch(it).contains(needle) }
 
 /**
@@ -102,13 +102,13 @@ private fun TasksState.chosenOutsideCatalog(catalog: TasksCatalog, loaded: List<
 }
 
 /** Done or skipped: a task that is no longer open. */
-private val WorkItem.isClosed: Boolean get() = status == TaskStatus.DONE || status == TaskStatus.WONT_DO
+internal val WorkItem.isClosed: Boolean get() = status == TaskStatus.DONE || status == TaskStatus.WONT_DO
 
 /**
  * A task's row. The project's colour is the project's own, as the filter options and the catalog give it, so one
  * project looks the same on every row; a project outside the catalog keeps the colour the task came with.
  */
-private fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?, ownColors: Map<String, String?>): TaskRow {
+internal fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?, ownColors: Map<String, String?>): TaskRow {
     val moved = effectiveDate
     val day = moved ?: schedule.date
     val planned = schedule.date

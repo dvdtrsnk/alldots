@@ -167,6 +167,9 @@ final class SharedTasksMappingTests: XCTestCase {
                 depth: 0,
                 parentTrail: [],
                 hasSubtasks: false,
+                spaceId: nil,
+                readOnly: false,
+                canDelete: true,
                 canIndent: false,
                 nestTargets: [],
                 canOutdent: false
@@ -183,6 +186,46 @@ final class SharedTasksMappingTests: XCTestCase {
         XCTAssertTrue(map(true).fromSubproject)
         XCTAssertEqual(map(true).projectTitle, "Painting")
         XCTAssertFalse(map(false).fromSubproject)
+    }
+
+    @MainActor
+    func testTasksMapsTheTasksOfEachSpaceAndTheSpacesThatDidNotAnswer() {
+        let row = { (id: String, spaceId: String, readOnly: Bool) in
+            SharedSDK.TaskRow(
+                id: id, title: "Water", notes: "", done: false, flagged: false, date: "2026-10-16", timeFrom: nil,
+                timeTo: nil, movedFrom: nil, projectId: nil, projectTitle: nil, projectColor: nil, repeat: .none,
+                repeatRule: nil, habit: false, overdue: false, missed: false, skipped: false, fromSubproject: false,
+                depth: 0, parentTrail: [], hasSubtasks: false, spaceId: spaceId, readOnly: readOnly, canDelete: false,
+                canIndent: false, nestTargets: [], canOutdent: false
+            )
+        }
+        let state = Tasks.state(
+            tasksState(
+                .content,
+                spaceGroups: [
+                    SharedSDK.SpaceTaskGroup(
+                        spaceId: "s1", spaceName: "Family", readOnly: false, rows: [row("t1", "s1", false)]
+                    ),
+                    SharedSDK.SpaceTaskGroup(
+                        spaceId: "s2", spaceName: "Team", readOnly: true, rows: [row("t2", "s2", true)]
+                    )
+                ],
+                unavailableSpaces: ["Club"]
+            )
+        )
+        XCTAssertEqual(state.spaceGroups.map(\.spaceId), ["s1", "s2"])
+        XCTAssertEqual(state.spaceGroups.map(\.spaceName), ["Family", "Team"])
+        XCTAssertEqual(state.spaceGroups.map(\.readOnly), [false, true])
+        XCTAssertEqual(state.spaceGroups.flatMap(\.rows).map(\.spaceId), ["s1", "s2"])
+        XCTAssertEqual(state.spaceGroups.flatMap(\.rows).map(\.readOnly), [false, true])
+        XCTAssertEqual(state.spaceGroups.flatMap(\.rows).map(\.canDelete), [false, false])
+        XCTAssertEqual(state.unavailableSpaces, ["Club"])
+        XCTAssertEqual(Tasks.state(tasksState(.content)).spaceGroups, [])
+        let personal = Tasks.state(
+            tasksState(.content, groups: [SharedSDK.TaskGroup(kind: .today, rows: [fullKotlinRow()])])
+        )
+        XCTAssertNil(personal.groups[0].rows[0].spaceId)
+        XCTAssertTrue(personal.groups[0].rows[0].canDelete)
     }
 
     @MainActor
@@ -249,6 +292,9 @@ private extension SharedTasksMappingTests {
             depth: 2,
             parentTrail: ["Finance", "Faktury"],
             hasSubtasks: true,
+            spaceId: nil,
+            readOnly: false,
+            canDelete: true,
             canIndent: true,
             nestTargets: ["t2"],
             canOutdent: true
@@ -270,6 +316,8 @@ private extension SharedTasksMappingTests {
         newTaskDate: String? = nil,
         saving: Bool = false,
         groups: [SharedSDK.TaskGroup] = [],
+        spaceGroups: [SharedSDK.SpaceTaskGroup] = [],
+        unavailableSpaces: [String] = [],
         openCount: Int32 = 0,
         projectOptions: [SharedSDK.TaskFilterOption] = [],
         matchesNothing: Bool = false,
@@ -293,6 +341,8 @@ private extension SharedTasksMappingTests {
             newTaskDate: newTaskDate,
             saving: saving,
             groups: groups,
+            spaceGroups: spaceGroups,
+            unavailableSpaces: unavailableSpaces,
             openCount: openCount,
             projectOptions: projectOptions,
             projectAllCount: 8,

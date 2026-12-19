@@ -49,6 +49,12 @@ data class TaskRow(
     val parentTrail: List<String> = emptyList(),
     /** Tasks are stored below this one: deleting it deletes them too. */
     val hasSubtasks: Boolean = false,
+    /** The id of the space the task of a space is in, `null` for a personal task; such a task opens and changes there. */
+    val spaceId: String? = null,
+    /** The member can only read the space the task is in: the row offers no change. */
+    val readOnly: Boolean = false,
+    /** The task can be deleted from the list it is shown in; a task of a space is deleted in its space only. */
+    val canDelete: Boolean = true,
     /** The task can become a subtask of the task shown above it on its level. */
     val canIndent: Boolean = false,
     /** The tasks of its group it can be dropped onto to become their subtask. */
@@ -61,6 +67,17 @@ data class TaskRow(
 data class DeletedTask(val id: String, val title: String)
 
 data class TaskGroup(val kind: TaskSectionKind, val rows: List<TaskRow>)
+
+/**
+ * The tasks of today that a shared space holds in the member's day, in the order the space's query answered; the Today
+ * tab lists one group below the personal ones for each space. [readOnly] is a viewer, whose rows do not change.
+ */
+data class SpaceTaskGroup(
+    val spaceId: String,
+    val spaceName: String,
+    val readOnly: Boolean,
+    val rows: List<TaskRow>,
+)
 
 /**
  * One choice of the filter sheet and the number of tasks it leaves. [ancestors] are the names above the project, the
@@ -80,7 +97,8 @@ data class TaskFilterOption(
  * leaves, grouped by day, and [matchesNothing] says a filter or the [search] text hid every task. [switching] is a
  * tab whose tasks are still on their way, while the list shows the ones it had. [newTaskDate] is the day a task added
  * here starts on (`null` is no day). [saving] is a task being created or changed that the server has not answered
- * yet. [notice] is a failed write; the list shows what the server holds again. [deleted] is the task deleted last,
+ * yet. [spaceGroups] list the tasks of the spaces the person is in, [unavailableSpaces] the spaces that did not
+ * answer. [notice] is a failed write; the list shows what the server holds again. [deleted] is the task deleted last,
  * offered back for a moment.
  */
 data class TasksState(
@@ -99,6 +117,10 @@ data class TasksState(
     val newTaskDate: String? = null,
     val saving: Boolean = false,
     val groups: List<TaskGroup> = emptyList(),
+    /** The Today tab's tasks of each shared space, below [groups]; empty on every other tab. */
+    val spaceGroups: List<SpaceTaskGroup> = emptyList(),
+    /** The names of the spaces whose tasks could not be read; the list shows the others and says so. */
+    val unavailableSpaces: List<String> = emptyList(),
     val openCount: Int = 0,
     val projectOptions: List<TaskFilterOption> = emptyList(),
     val projectAllCount: Int = 0,

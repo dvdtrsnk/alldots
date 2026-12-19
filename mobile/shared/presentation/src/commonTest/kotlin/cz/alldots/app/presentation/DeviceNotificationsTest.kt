@@ -178,6 +178,9 @@ class DeviceNotificationsTest {
             mapOf("link_href" to "?page=spaces-archive") to null,
             mapOf("link_href" to "") to null,
             mapOf("event_id" to "e1", "link_href" to "?page=spaces") to NotificationTarget.Event("e1"),
+            mapOf("event_id" to "e1", "space_id" to "S1") to NotificationTarget.Event("e1", "S1"),
+            mapOf("event_id" to "e1", "space_id" to " ") to NotificationTarget.Event("e1"),
+            mapOf("task_id" to "t1", "space_id" to "S1") to NotificationTarget.Task("t1", "S1"),
             emptyMap<String, String>() to null,
         )
         val notifications = notifications()
@@ -197,7 +200,7 @@ class DeviceNotificationsTest {
             mapOf("link_href" to "?page=task&id=T1", "space_id" to "") to NotificationTarget.Task("T1", null),
             mapOf("link_href" to "?page=task&id=T1", "space_id" to " ") to NotificationTarget.Task("T1", null),
             mapOf("task_id" to "T2", "link_href" to "?page=task&id=T1", "space_id" to "S1") to
-                NotificationTarget.Task("T2"),
+                NotificationTarget.Task("T2", "S1"),
             mapOf("link_href" to "?page=task", "space_id" to "S1") to null,
             mapOf("link_href" to "?page=task&id=", "space_id" to "S1") to null,
             mapOf("link_href" to "?page=tasks&id=T1", "space_id" to "S1") to null,
@@ -212,6 +215,15 @@ class DeviceNotificationsTest {
         val task = DeviceReminder("t1:b", DeviceReminderKind.TASK, "t1", "Call", "f", "s")
         assertEquals(NotificationTarget.Event("e1"), notifications.target(notifications.payload(event)))
         assertEquals(NotificationTarget.Task("t1"), notifications.target(notifications.payload(task)))
+    }
+
+    @Test fun `the payload of a space reminder leads back to its item in the space`() {
+        val notifications = notifications()
+        val event = DeviceReminder("e1:a", DeviceReminderKind.EVENT, "e1", "Dinner", "f", "s", spaceId = "S1")
+        val task = DeviceReminder("t1:b", DeviceReminderKind.TASK, "t1", "Call", "f", "s", spaceId = "S1")
+        assertEquals("S1", notifications.payload(event)["space_id"])
+        assertEquals(NotificationTarget.Event("e1", "S1"), notifications.target(notifications.payload(event)))
+        assertEquals(NotificationTarget.Task("t1", "S1"), notifications.target(notifications.payload(task)))
     }
 
     @Test fun `a silent push asks for the reminders or the sleep alarms by its kind`() {

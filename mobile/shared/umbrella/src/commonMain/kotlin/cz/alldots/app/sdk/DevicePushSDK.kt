@@ -19,8 +19,12 @@ import cz.alldots.app.data.HttpAppPreferencesRepository
 import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSleepRepository
+import cz.alldots.app.data.HttpSpacesRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.SpaceReminderCalendar
+import cz.alldots.app.domain.SpaceReminderCalendars
+import cz.alldots.app.domain.map
 import cz.alldots.app.presentation.AppPreferencesSync
 import cz.alldots.app.presentation.AppPreferencesSyncFactory
 import cz.alldots.app.presentation.DebugAlarms
@@ -33,6 +37,8 @@ import cz.alldots.app.presentation.TaskAlarmSync
 import cz.alldots.app.presentation.TaskAlarmSyncFactory
 import cz.alldots.app.presentation.WakeMissions
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 
 /**
  * The notifications of the whole process rather than of one window: the APNs token, the reminders the device
@@ -41,7 +47,8 @@ import kotlinx.coroutines.flow.emptyFlow
  * [appPreferencesStorage] holds as this device's copy. The app creates one per process. Its calls go out with the
  * session in [sessionStorage], the same store every window's [HomeSDK] signs in to. A rejected session is left for the
  * windows to notice; this SDK signs no one out. [subscriptions] is shared with the windows' [HomeSDK], whose sign-out
- * revokes the subscription it holds.
+ * revokes the subscription it holds. The reminders and the alarms are planned from the person's own calendar and from
+ * the calendar of each space they are in; a space they lose takes its reminders out of the next plan.
  *
  * With [dataDirectory], the directory the windows keep their data in, its reads go through the process's
  * [OfflineLayer] of it, as a system entry point's do: the reminders and the alarms are planned from what the device
@@ -69,6 +76,14 @@ class DevicePushSDK(
     private val sleep = HttpSleepRepository(api)
     private val preferences = HttpAccountNotificationRepository(api)
     private val calendar = HttpCalendarRepository(api, CalendarChanges())
+    private val spacesRepository = HttpSpacesRepository(api)
+
+    /** The calendar of each space the person is an active member of, read over the space's own api. */
+    private val spaceCalendars = SpaceReminderCalendars {
+        spacesRepository.spaces().map { spaces ->
+            spaces.map { SpaceReminderCalendar(it, HttpCalendarRepository(api.inSpace(it.id), CalendarChanges())) }
+        }
+    }
 
     val notifications: DeviceNotifications = DeviceNotificationsFactory(
         HttpPushRepository(api),
@@ -76,7 +91,8 @@ class DevicePushSDK(
         calendar,
         sleep,
         subscriptions,
-        offline?.keptMayHaveChanged ?: emptyFlow(),
+        merge(offline?.keptMayHaveChanged ?: emptyFlow(), api.lostSpaces.map { }),
+        spaceCalendars,
     ).deviceNotifications()
 
     /** The wake settings and missions of this device, which every window's [HomeSDK] is given to guard them. */
@@ -86,8 +102,9 @@ class DevicePushSDK(
         .sleepAlarmSync()
 
     /** The alarms of the reminders of tasks that ring as an alarm, through the same [alarms], ledger and lock. */
-    val taskAlarms: TaskAlarmSync = TaskAlarmSyncFactory(calendar, sleep, preferences, alarms, sleepAlarmLedger, wake)
-        .taskAlarmSync()
+    val taskAlarms: TaskAlarmSync =
+        TaskAlarmSyncFactory(calendar, sleep, preferences, alarms, sleepAlarmLedger, wake, spaceCalendars)
+            .taskAlarmSync()
 
     /** Keeps the appearance and layout preferences on the server and the device's copy in step. */
     val appPreferences: AppPreferencesSync =

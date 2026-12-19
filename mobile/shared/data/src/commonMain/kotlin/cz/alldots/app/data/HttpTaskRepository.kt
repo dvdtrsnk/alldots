@@ -22,6 +22,12 @@ internal class HttpTaskRepository(
             items.queryAll(database, query).map { found -> found.map { it.toWorkItem(ItemKind.TASK) } }
         }
 
+    override suspend fun todayOfMember(userId: String): RepositoryResult<List<WorkItem>> =
+        items.databaseId(WorkKeys.TASKS).then { database ->
+            val query = ItemQuery(filter = TaskFilters.todayOfMember(userId), relations = WorkKeys.listRelations)
+            items.queryAll(database, query).map { found -> found.map { it.toWorkItem(ItemKind.TASK) } }
+        }
+
     override suspend fun create(task: NewTask): RepositoryResult<WorkItem> =
         items.databaseId(WorkKeys.TASKS).then { database ->
             val properties = buildJsonObject {

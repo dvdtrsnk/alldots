@@ -9,6 +9,7 @@ import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.core.ValueLink
 
 /** When something happens: a [date] with an optional start and end time (no start time means all day). */
@@ -71,6 +72,10 @@ data class WorkItem(
     val travelMinutes: Int? = null,
     val response: EventResponse? = null,
     val privateNote: String = "",
+    /** The member's own value of whether the item of a space is in their day; `null` leaves it to the rule. */
+    val timelineVisibility: TimelineVisibility? = null,
+    /** The tenant the item was read from; the personal tenant for an item read outside a space. */
+    val tenant: Tenant = Tenant.Personal,
 ) {
     /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
     val isUnstoredOccurrence: Boolean get() = '@' in id
@@ -91,6 +96,16 @@ data class WorkItem(
 
     /** Whether this task may be a subtask or have subtasks: the server keeps repeating tasks out of task trees. */
     val canJoinTaskTree: Boolean get() = repeat == TaskRepeat.NONE
+}
+
+/**
+ * Whether the item of a space is in the day of the member [userId]: their own value of it, else the rule, which holds
+ * a task assigned to them and every event.
+ */
+fun WorkItem.isInDayOf(userId: String?): Boolean = when (timelineVisibility) {
+    TimelineVisibility.SHOWN -> true
+    TimelineVisibility.HIDDEN -> false
+    null -> kind == ItemKind.EVENT || (userId != null && userId in assignees)
 }
 
 /** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */
@@ -169,6 +184,9 @@ sealed interface ItemChange {
 
     /** The member's private note on an event of a space. */
     data class PrivateNote(val text: String) : OwnValue
+
+    /** Whether the item of a space is in the member's day: `true` writes `shown`, `false` `hidden`. */
+    data class InMyDay(val shown: Boolean) : OwnValue
     data class Unlink(val value: LinkedValue) : ItemChange
     data class Relink(val value: LinkedValue) : ItemChange
 }

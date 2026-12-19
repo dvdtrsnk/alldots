@@ -7,6 +7,35 @@ import XCTest
 extension OverviewMappingTests {
 
     @MainActor
+    func testSearchMapsTheSpaceAResultIsInAndTheSpacesThatDidNotAnswer() throws {
+        let result = SharedSDK.SearchResultItem(
+            key: "s1:t1",
+            itemId: "t1",
+            threadId: nil,
+            databaseKey: "tasks",
+            title: "Invoice",
+            subtitle: [],
+            snippet: nil,
+            journalType: nil,
+            journalPeriod: nil,
+            spaceId: "s1",
+            spaceName: "Family"
+        )
+        let state = SharedSearchScreenModel.state(
+            searchState(
+                .results,
+                groups: [SharedSDK.SearchGroupItem(type: .task, total: 1, results: [result])],
+                unavailableSpaces: ["Team"]
+            )
+        )
+        let mapped = try XCTUnwrap(state.groups.first?.results.first)
+        XCTAssertEqual(mapped.spaceId, "s1")
+        XCTAssertEqual(mapped.spaceName, "Family")
+        XCTAssertEqual(state.unavailableSpaces, ["Team"])
+        XCTAssertEqual(SharedSearchScreenModel.state(searchState(.recents)).unavailableSpaces, [])
+    }
+
+    @MainActor
     func testOverviewMapsTheSpacesAndWhetherItIsTheOverviewOfASpace() {
         let spaces = [
             SharedSDK.OverviewSpaceItem(id: "s1", name: "Family"), SharedSDK.OverviewSpaceItem(id: "s2", name: "Work")
@@ -64,8 +93,16 @@ extension OverviewMappingTests {
         failure: SharedSDK.FailureKind? = nil,
         scope: SharedSDK.SearchGroupType? = nil,
         recents: [String] = [],
-        groups: [SharedSDK.SearchGroupItem] = []
+        groups: [SharedSDK.SearchGroupItem] = [],
+        unavailableSpaces: [String] = []
     ) -> SharedSDK.SearchState {
-        SharedSDK.SearchState(phase: phase, failure: failure, scope: scope, recents: recents, groups: groups)
+        SharedSDK.SearchState(
+            phase: phase,
+            failure: failure,
+            scope: scope,
+            recents: recents,
+            groups: groups,
+            unavailableSpaces: unavailableSpaces
+        )
     }
 }

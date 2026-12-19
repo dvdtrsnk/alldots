@@ -88,6 +88,7 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         travelMinutes = properties.number(WorkKeys.TRAVEL_MINUTES)?.toInt(),
         response = eventResponseOf(properties.text(WorkKeys.RESPONSE)),
         privateNote = properties.text(WorkKeys.PRIVATE_NOTE).orEmpty(),
+        timelineVisibility = timelineVisibilityOf(properties.text(WorkKeys.TIMELINE_VISIBILITY)),
     )
 }
 

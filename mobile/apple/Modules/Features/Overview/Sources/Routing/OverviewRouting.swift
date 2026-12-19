@@ -10,6 +10,8 @@ public struct SearchResultLink: Equatable, Sendable {
     /// The period type (`day`, `week`, ...) and key of a journal result.
     public let journalType: String?
     public let journalPeriod: String?
+    /// The shared space the result is in; `nil` for a personal one.
+    public let spaceId: String?
 
     public init(
         type: SearchGroupType,
@@ -17,7 +19,8 @@ public struct SearchResultLink: Equatable, Sendable {
         threadId: String?,
         databaseKey: String?,
         journalType: String?,
-        journalPeriod: String?
+        journalPeriod: String?,
+        spaceId: String? = nil
     ) {
         self.type = type
         self.itemId = itemId
@@ -25,6 +28,7 @@ public struct SearchResultLink: Equatable, Sendable {
         self.databaseKey = databaseKey
         self.journalType = journalType
         self.journalPeriod = journalPeriod
+        self.spaceId = spaceId
     }
 }
 

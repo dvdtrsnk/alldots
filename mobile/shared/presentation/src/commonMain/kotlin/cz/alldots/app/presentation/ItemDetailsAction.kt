@@ -88,6 +88,9 @@ sealed interface ItemDetailsAction {
     /** The member's private note on an event of a space. */
     data class SetPrivateNote(val text: String) : ItemDetailsAction
 
+    /** Puts the item of a space in the member's day or takes it out, as the member's `timelineVisibility`. */
+    data class SetInMyDay(val on: Boolean) : ItemDetailsAction
+
     /** Stops the project or the people following their source. */
     data class Unlink(val value: LinkedValue) : ItemDetailsAction
 

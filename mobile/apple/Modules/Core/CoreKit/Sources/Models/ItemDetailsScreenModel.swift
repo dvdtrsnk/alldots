@@ -97,6 +97,9 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var travelMinutes: Int?
     public var response: EventResponse?
     public var privateNote: String
+    /// Whether a task or event of a space is in the member's day, by the rule and their own value; `nil` for an item
+    /// that is not one of a space, which offers no such switch.
+    public var inMyDay: Bool?
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -146,7 +149,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         alertMinutes: Int? = nil,
         travelMinutes: Int? = nil,
         response: EventResponse? = nil,
-        privateNote: String = ""
+        privateNote: String = "",
+        inMyDay: Bool? = nil
     ) {
         self.phase = phase
         self.kind = kind
@@ -196,6 +200,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.travelMinutes = travelMinutes
         self.response = response
         self.privateNote = privateNote
+        self.inMyDay = inMyDay
     }
 }
 
@@ -293,6 +298,8 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setResponse(EventResponse?)
     /// The member's private note on an event of a space.
     case setPrivateNote(String)
+    /// Puts a task or event of a space in the member's day or takes it out of it, as the member's own choice.
+    case setInMyDay(Bool)
     /// Stops the project or the people following their source.
     case unlink(LinkedValue)
     /// Makes the project or the people follow their source again.
