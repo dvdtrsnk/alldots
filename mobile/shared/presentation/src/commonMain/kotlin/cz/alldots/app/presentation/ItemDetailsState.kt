@@ -87,4 +87,8 @@ data class ItemDetailsState(
     val habit: Boolean = false,
     /** The habit switch is being saved. */
     val habitSaving: Boolean = false,
+    /** The item is one of a shared space, which offers no recurrence, habit, host event, day time or calendar. */
+    val inSpace: Boolean = false,
+    /** The member can only read: the sheet offers no edit but the reminder and the alarm. */
+    val readOnly: Boolean = false,
 )

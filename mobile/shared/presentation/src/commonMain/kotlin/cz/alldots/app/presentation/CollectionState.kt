@@ -169,4 +169,8 @@ data class CollectionState(
     val creating: Boolean = false,
     val writeFailure: Failed? = null,
     val tree: ProjectTreeView? = null,
+    /** The collection is one of a shared space, which offers no mail, agent or mail signals of a project. */
+    val inSpace: Boolean = false,
+    /** The member can only read: the collection takes no create, upload, move or change of a section. */
+    val readOnly: Boolean = false,
 )

@@ -10,6 +10,7 @@ import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -43,7 +44,11 @@ class ItemViewModel internal constructor(
     changes: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val undo: CollectionUndo? = null,
-) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(ItemState()) {
+    private val access: SpaceAccess? = null,
+) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
+    ItemState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var detail: ItemDetail? = null
     private var loadJob: Job? = null
     private var writeJob: Job? = null
@@ -58,6 +63,10 @@ class ItemViewModel internal constructor(
     }
 
     init {
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { s -> s.copy(fields = fieldsOf(s.fields)) }
+        }
         reloadOnChanges(changes) { onAction(ItemAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,
@@ -68,8 +77,12 @@ class ItemViewModel internal constructor(
         load(quiet = false)
     }
 
+    override val lifelong: (ItemState) -> ItemState
+        get() = { state -> state.copy(inSpace = access != null, readOnly = readOnly) }
+
     override fun onAction(action: ItemAction) {
         if (isClosed) return
+        if (readOnly && action.editsOthers()) return
         when (action) {
             ItemAction.Retry -> load(quiet = false)
             ItemAction.Refresh -> load(quiet = true)
@@ -110,7 +123,7 @@ class ItemViewModel internal constructor(
                 // An item read before the switch, arriving after it, is not shown.
                 is Answer.Done -> if (!finishIfSwitchedOff(AppModuleKey.owningDatabase(answered.value.database.key))) {
                     detail = answered.value
-                    update { itemState(answered.value, it, project.includeSubprojects) }
+                    update { itemState(answered.value, it, project.includeSubprojects, readOnly) }
                     if (quiet) page.reread() else page.load()
                 }
             }
@@ -154,6 +167,7 @@ class ItemViewModel internal constructor(
     private fun write(propertyKey: String?, changes: Map<String, FieldValue?>, afterDone: () -> Unit = {}) {
         val current = detail
         if (current == null || changes.isEmpty()) return
+        if (readOnly && changes.keys.any { current.database.property(it)?.personal != true }) return
         if (changes.keys.any { isBlocked(current, it) }) {
             update { it.copy(writeFailure = ItemWriteFailure(propertyKey, FailureKind.REJECTED)) }
         } else {
@@ -167,6 +181,10 @@ class ItemViewModel internal constructor(
             }
         }
     }
+
+    /** [fields] as the item's detail shows them to a member who can only read, or can write again. */
+    private fun fieldsOf(fields: List<FieldView>): List<FieldView> =
+        detail?.let { it.item.fieldViews(it.database, readOnly) } ?: fields
 
     /** Whether the person cannot write the property here: it is system-owned, derived, or not in the item's database. */
     private fun isBlocked(current: ItemDetail, propertyKey: String): Boolean =
@@ -208,4 +226,32 @@ class ItemViewModel internal constructor(
             load(quiet = true)
         }
     }
+}
+
+/**
+ * Whether [this] changes something of the item that is not the member's own: a member who can only read does none of
+ * it, and writes the personal properties (pin, private note, reminder, alarm) through [ItemAction.Edit] instead.
+ */
+private fun ItemAction.editsOthers(): Boolean = when (this) {
+    is ItemAction.Picker,
+    is ItemAction.Project,
+    is ItemAction.Deletion,
+    is ItemAction.Page.Save,
+    is ItemAction.Edit.Choice,
+    is ItemAction.Edit.Unlink,
+    is ItemAction.Edit.Relink,
+    is ItemAction.Edit.RemoveTarget,
+    -> true
+    ItemAction.Retry,
+    ItemAction.Refresh,
+    ItemAction.DismissWriteFailure,
+    ItemAction.Page.Reload,
+    is ItemAction.Preview,
+    is ItemAction.Navigate,
+    is ItemAction.Edit.Rename,
+    is ItemAction.Edit.SetText,
+    is ItemAction.Edit.SetNumber,
+    is ItemAction.Edit.SetFlag,
+    is ItemAction.Edit.SetChoices,
+    -> false
 }

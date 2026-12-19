@@ -79,7 +79,7 @@ internal fun ValueOrigin.toView(): OriginView? {
  * The properties of an item a detail screen shows, in the database's order: every property a person can read, with
  * the system-owned ones only once they hold a value, and relations only for the [contextRelations].
  */
-internal fun CollectionItem.fieldViews(database: CollectionDatabase): List<FieldView> =
+internal fun CollectionItem.fieldViews(database: CollectionDatabase, readOnly: Boolean = false): List<FieldView> =
     database.properties.mapNotNull { property ->
         val kind = property.fieldKind() ?: return@mapNotNull null
         val content = contentOf(property, values[property.key])
@@ -93,7 +93,8 @@ internal fun CollectionItem.fieldViews(database: CollectionDatabase): List<Field
             kind = kind,
             content = content,
             options = property.optionViews(),
-            editable = !property.system && origin?.kind != OriginKind.DERIVED && kind != FieldKind.FILE,
+            editable = !property.system && origin?.kind != OriginKind.DERIVED && kind != FieldKind.FILE &&
+                (!readOnly || property.personal),
             origin = origin,
         )
     }

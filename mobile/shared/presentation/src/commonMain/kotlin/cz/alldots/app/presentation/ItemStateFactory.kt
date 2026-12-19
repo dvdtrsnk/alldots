@@ -11,7 +11,12 @@ import cz.alldots.app.domain.ProjectContext
  * the offer to close subprojects, as long as one of them is still active. [includeSubprojects] is what the detail's
  * related collections were read with.
  */
-internal fun itemState(detail: ItemDetail, previous: ItemState, includeSubprojects: Boolean = true): ItemState {
+internal fun itemState(
+    detail: ItemDetail,
+    previous: ItemState,
+    includeSubprojects: Boolean = true,
+    readOnly: Boolean = false,
+): ItemState {
     val database = detail.database
     val title = (database.title?.let { detail.item.values[it.key] } as? FieldValue.Text)?.text.orEmpty()
     return previous.copy(
@@ -26,7 +31,7 @@ internal fun itemState(detail: ItemDetail, previous: ItemState, includeSubprojec
             color = database.color,
             title = title,
         ),
-        fields = detail.item.fieldViews(database),
+        fields = detail.item.fieldViews(database, readOnly),
         related = detail.related.map {
             val related = it.database
             RelatedView(related.id, related.key, related.name, related.icon, related.color, it.count)

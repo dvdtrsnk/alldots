@@ -6,6 +6,7 @@ import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.RecentSearches
 import cz.alldots.app.domain.RememberRecentSearch
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SpacesRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -24,9 +25,13 @@ class OverviewViewModelFactory(
     private val auth: AuthRepository,
     private val changes: Flow<Unit> = emptyFlow(),
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    private val spaces: SpacesRepository? = null,
+    private val lostSpaces: Flow<String> = emptyFlow(),
+    private val inSpace: Boolean = false,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
-    fun overviewViewModel(): OverviewViewModel = OverviewViewModel(loadOverview, auth, changes, enabledAppModules)
+    fun overviewViewModel(): OverviewViewModel =
+        OverviewViewModel(loadOverview, auth, changes, enabledAppModules, spaces, lostSpaces, inSpace)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun searchViewModel(): SearchViewModel = SearchViewModel(search, RememberRecentSearch(recents), recents)

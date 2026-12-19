@@ -74,6 +74,8 @@ data class NoteEditorState(
     val caret: NoteEditorCaret? = null,
     val caretRequest: Int = 0,
     val maxIndent: Int = NOTE_MAX_INDENT,
+    /** The member can only read: the page takes no edit, title change or subpage. */
+    val readOnly: Boolean = false,
 )
 
 sealed interface NoteEditorAction {

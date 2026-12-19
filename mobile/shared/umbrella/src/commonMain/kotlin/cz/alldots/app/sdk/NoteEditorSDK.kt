@@ -3,6 +3,7 @@ package cz.alldots.app.sdk
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.HttpJournalRepository
 import cz.alldots.app.data.HttpNotePageRepository
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.note.PageChanges
 import cz.alldots.app.presentation.NoteEditorSource
 import cz.alldots.app.presentation.NoteEditorViewModel
@@ -14,7 +15,12 @@ import cz.alldots.app.presentation.UndoCenter
  * [pages] names it, and again on every change of the window's items. A page that is not found after an app module that
  * owns databases was switched off since it opened leaves its screen.
  */
-class NoteEditorSDK internal constructor(api: AuthenticatedApi, pages: PageChanges, undo: UndoCenter) {
+class NoteEditorSDK internal constructor(
+    api: AuthenticatedApi,
+    pages: PageChanges,
+    undo: UndoCenter,
+    access: SpaceAccess? = null,
+) {
     private val viewModels = HttpJournalRepository(api).let { journal ->
         NoteEditorViewModelFactory(
             HttpNotePageRepository(api, journal),
@@ -23,6 +29,7 @@ class NoteEditorSDK internal constructor(api: AuthenticatedApi, pages: PageChang
             api.changes.events,
             api.switchedOffAppModules,
             undo,
+            access,
         )
     }
 

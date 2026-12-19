@@ -106,6 +106,10 @@ data class TasksState(
     val notice: FailureKind? = null,
     /** The task deleted last, offered back for a moment; `null` when there is none. */
     val deleted: DeletedTask? = null,
+    /** The tasks are those of a shared space, which offers no recurrence, habit, host event, day time or calendar. */
+    val inSpace: Boolean = false,
+    /** The member can only read: the list offers no create, edit, delete or reorder. */
+    val readOnly: Boolean = false,
 ) {
     val filterActive: Boolean get() = projectId != null || flaggedOnly || habitsOnly
 }

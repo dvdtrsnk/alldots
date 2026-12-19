@@ -7,6 +7,7 @@ import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.OpenCollection
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -25,6 +26,7 @@ class CollectionViewModelFactory(
     private val switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     items: ItemRepository? = null,
     undo: UndoCenter? = null,
+    private val access: SpaceAccess? = null,
 ) {
     private val collectionUndo = if (items != null && undo != null) CollectionUndo(reads, writes, items, undo) else null
 
@@ -38,6 +40,7 @@ class CollectionViewModelFactory(
             changes,
             switchedOff,
             collectionUndo,
+            access,
         )
 
     /** One new ViewModel per call; the caller owns it. [databaseKeyHint] is the key of the item's database. */
@@ -52,5 +55,6 @@ class CollectionViewModelFactory(
             changes,
             switchedOff,
             collectionUndo,
+            access,
         )
 }

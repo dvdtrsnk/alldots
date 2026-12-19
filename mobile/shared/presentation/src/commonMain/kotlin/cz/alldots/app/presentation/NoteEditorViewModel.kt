@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.PageBlockType
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.note.NotePageRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -34,7 +35,11 @@ class NoteEditorViewModel internal constructor(
     itemChanges: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     undo: NoteUndo? = null,
-) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(NoteEditorState()) {
+    access: SpaceAccess? = null,
+) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(
+    NoteEditorState(readOnly = access?.readOnly?.value == true),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var lastId = 0
     private val newId: () -> String = { "note-${++lastId}" }
     private val host = FlowHost<NoteEditorState, NoteEditorEffect>(
@@ -60,6 +65,10 @@ class NoteEditorViewModel internal constructor(
     private val subpages = NoteSubpageFlow(host, store, pages, newId, undo)
 
     init {
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { it }
+        }
         followSwitchedOff(switchedOff)
         store.load()
         // A page the server holds a newer version of is read again in place, unless a change waits to be written.
@@ -68,8 +77,12 @@ class NoteEditorViewModel internal constructor(
         viewModelScope.launch { itemChanges.collect { store.reread() } }
     }
 
+    override val lifelong: (NoteEditorState) -> NoteEditorState
+        get() = { state -> state.copy(readOnly = readOnly) }
+
     override fun onAction(action: NoteEditorAction) {
         if (isClosed) return
+        if (readOnly && !action.reads()) return
         when (action) {
             NoteEditorAction.Retry -> store.load()
             NoteEditorAction.Refresh -> store.reread()
@@ -108,3 +121,8 @@ class NoteEditorViewModel internal constructor(
 
     private fun isEditable(): Boolean = state.value.phase == NoteEditorPhase.CONTENT && !state.value.working
 }
+
+/** What a member who can only read may still do with the page: look at it, read it again and open a subpage. */
+private fun NoteEditorAction.reads(): Boolean =
+    this == NoteEditorAction.Retry || this == NoteEditorAction.Refresh || this == NoteEditorAction.DismissProblem ||
+        this == NoteEditorAction.Flush || this is NoteEditorAction.ShowText || this is NoteEditorAction.OpenPage

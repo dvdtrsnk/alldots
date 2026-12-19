@@ -154,7 +154,8 @@ class SpaceContentLiveSDKTest {
 
             withTimeout(SPACE_WAIT_MILLIS) { lost.await() }
             assertNotSame(before, sdk.space(OWN_SPACE))
-            assertEquals(1, server.asked.count { it == "/api/spaces" })
+            // One read of the list is the collection screen's role, the other the membership check of the missing space.
+            assertEquals(2, server.asked.count { it == "/api/spaces" })
             assertTrue("/api/overview" !in server.asked)
         }
 }
