@@ -45,7 +45,9 @@ extension SmokeFlowTests {
             "The calendars must list the calendar of the space named \(UITestServer.spaceName)"
         )
         option.tap()
-        app.descendants(matching: .any)["newItem.add"].firstMatch.tap()
+        let addButton = app.descendants(matching: .any)["newItem.add"].firstMatch
+        XCTAssertTrue(addButton.waitForExistence(timeout: 5), "The new event must offer to be added")
+        addButton.tap()
 
         let block = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendar.item.", title))
@@ -53,6 +55,8 @@ extension SmokeFlowTests {
         XCTAssertTrue(block.waitForExistence(timeout: 15), "The new event must show on the day")
         block.press(forDuration: 1.2)
         let delete = app.descendants(matching: .any)["calendar.menu.delete"].firstMatch
-        if delete.waitForExistence(timeout: 5) { delete.tap() }
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "The event must offer its menu so the test can delete it")
+        delete.tap()
+        XCTAssertTrue(block.waitForNonExistence(timeout: 15), "The deleted event must leave the calendar")
     }
 }
