@@ -61,7 +61,9 @@ extension SharedItemScreenModel {
             writeFailure: state.writeFailure.map(writeFailure),
             choiceFailure: state.choiceFailure.map(writeFailure),
             deleted: state.deleted,
-            swatches: state.swatches.map(CalendarSwatch.init)
+            swatches: state.swatches.map(CalendarSwatch.init),
+            inSpace: state.inSpace,
+            readOnly: state.readOnly
         )
     }
 

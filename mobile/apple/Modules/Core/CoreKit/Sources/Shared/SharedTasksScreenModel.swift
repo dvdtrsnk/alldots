@@ -66,7 +66,18 @@ extension SharedTasksScreenModel {
             projectAllCount: Int(state.projectAllCount),
             matchesNothing: state.matchesNothing,
             notice: state.notice.map(FailureKind.init),
-            deleted: state.deleted.map { DeletedTask(id: $0.id, title: $0.title) }
+            deleted: state.deleted.map { DeletedTask(id: $0.id, title: $0.title) },
+            inSpace: state.inSpace,
+            readOnly: state.readOnly
+        )
+    }
+
+    static func start(_ start: TasksStart) -> SharedSDK.TasksStart {
+        SharedSDK.TasksStart(
+            tab: start.tab.shared,
+            hideDone: start.hideDone,
+            projectId: start.projectId,
+            includeSubprojects: start.includeSubprojects
         )
     }
 

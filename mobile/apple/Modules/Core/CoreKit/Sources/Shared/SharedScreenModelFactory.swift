@@ -117,13 +117,9 @@ extension SharedScreenModelFactory: ScreenModelFactory {
     }
 
     public func makeTasks(start: TasksStart) -> any TasksScreenModel {
-        let shared = SharedSDK.TasksStart(
-            tab: start.tab.shared,
-            hideDone: start.hideDone,
-            projectId: start.projectId,
-            includeSubprojects: start.includeSubprojects
+        SharedTasksScreenModel(
+            sdk.tasksViewModel(today: { IsoDay.today() }, start: SharedTasksScreenModel.start(start))
         )
-        return SharedTasksScreenModel(sdk.tasksViewModel(today: { IsoDay.today() }, start: shared))
     }
 
     public func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {

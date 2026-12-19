@@ -30,6 +30,13 @@ final class SharedNoteEditorMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testWhetherTheMemberCanOnlyReadTheNoteReachesTheState() {
+        for readOnly in [false, true] {
+            XCTAssertEqual(SharedNoteEditorScreenModel.state(noteState(readOnly: readOnly)).readOnly, readOnly)
+        }
+    }
+
+    @MainActor
     func testTheDeepestIndentOfTheNoteReachesTheState() {
         let state = SharedSDK.NoteEditorState(
             phase: .content,
@@ -45,8 +52,29 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             problemFailure: nil,
             caret: nil,
             caretRequest: 0,
-            maxIndent: 3
+            maxIndent: 3,
+            readOnly: false
         )
         XCTAssertEqual(SharedNoteEditorScreenModel.state(state).maxIndent, 3)
+    }
+
+    private func noteState(readOnly: Bool) -> SharedSDK.NoteEditorState {
+        SharedSDK.NoteEditorState(
+            phase: .content,
+            failure: nil,
+            title: "Note",
+            titleEditable: false,
+            blocks: [],
+            wordCount: 0,
+            lastEditedAt: nil,
+            saving: false,
+            working: false,
+            problem: nil,
+            problemFailure: nil,
+            caret: nil,
+            caretRequest: 0,
+            maxIndent: 3,
+            readOnly: readOnly
+        )
     }
 }

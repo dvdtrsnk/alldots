@@ -226,6 +226,10 @@ public struct TasksState: Equatable, Sendable {
     public var notice: FailureKind?
     /// The task deleted last, offered back for a moment.
     public var deleted: DeletedTask?
+    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
+    public var inSpace: Bool
+    /// The member can only read the space: the screen offers no create, edit, trash or reorder.
+    public var readOnly: Bool
 
     public init(
         phase: TasksPhase = .loading,
@@ -247,7 +251,9 @@ public struct TasksState: Equatable, Sendable {
         projectAllCount: Int = 0,
         matchesNothing: Bool = false,
         notice: FailureKind? = nil,
-        deleted: DeletedTask? = nil
+        deleted: DeletedTask? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false
     ) {
         self.phase = phase
         self.tab = tab
@@ -269,6 +275,8 @@ public struct TasksState: Equatable, Sendable {
         self.matchesNothing = matchesNothing
         self.notice = notice
         self.deleted = deleted
+        self.inSpace = inSpace
+        self.readOnly = readOnly
     }
 }
 

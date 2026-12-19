@@ -36,10 +36,24 @@ public struct OverviewCollection: Equatable, Sendable, Identifiable {
     }
 }
 
+/// A shared space of the person, listed below the rows of the personal overview.
+public struct OverviewSpace: Equatable, Sendable, Identifiable {
+
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
 /// What the overview shows once it is loaded. `refreshing` is true while a pull to refresh reloads it.
 /// `transcriptsEnabled` is whether the Transcripts app module is switched on, which the Recordings row depends on.
 /// `financeEnabled` is whether the Finance app module is switched on, which the Finance row depends on.
 /// `habitsEnabled` is the same for the Habits app module and its row.
+/// `spaces` are the shared spaces below the rows of the personal overview; `inSpace` is whether this overview is the
+/// one of a space, which has no Inbox, mail, search, habits, recordings or profile.
 public struct OverviewContent: Equatable, Sendable {
 
     public var refreshing: Bool
@@ -58,6 +72,8 @@ public struct OverviewContent: Equatable, Sendable {
     public var transcriptsEnabled: Bool
     public var financeEnabled: Bool
     public var habitsEnabled: Bool
+    public var spaces: [OverviewSpace]
+    public var inSpace: Bool
 
     public init(
         refreshing: Bool = false,
@@ -73,7 +89,9 @@ public struct OverviewContent: Equatable, Sendable {
         collections: [OverviewCollection] = [],
         transcriptsEnabled: Bool = false,
         financeEnabled: Bool = false,
-        habitsEnabled: Bool = false
+        habitsEnabled: Bool = false,
+        spaces: [OverviewSpace] = [],
+        inSpace: Bool = false
     ) {
         self.refreshing = refreshing
         self.accountEmail = accountEmail
@@ -89,6 +107,8 @@ public struct OverviewContent: Equatable, Sendable {
         self.transcriptsEnabled = transcriptsEnabled
         self.financeEnabled = financeEnabled
         self.habitsEnabled = habitsEnabled
+        self.spaces = spaces
+        self.inSpace = inSpace
     }
 }
 
@@ -112,6 +132,8 @@ public enum OverviewTarget: Equatable, Sendable {
     case allProjects
     case project(id: String)
     case collection(ownerModuleId: String, databaseId: String)
+    /// The overview of the shared space `id`.
+    case space(id: String)
 }
 
 public enum OverviewAction: Equatable, Sendable {

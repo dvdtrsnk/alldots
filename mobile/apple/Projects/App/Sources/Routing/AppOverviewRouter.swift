@@ -28,6 +28,7 @@ extension AppOverviewRouter: OverviewRouting {
         case .habits: context.push(.habits(tab: .overview), in: .overview)
         case .tasks: context.showTasks(TasksStart(), in: .overview)
         case .finance: pending(String(localized: "pending.finance"))
+        case .space: break
         case .allProjects:
             context.push(.collection(.whole(databaseKey: "projects", databaseId: nil), tab: .overview), in: .overview)
         case .project(let id):

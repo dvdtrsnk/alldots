@@ -156,12 +156,24 @@ final class SharedItemMappingTests: XCTestCase {
             writeFailure: nil,
             choiceFailure: nil,
             deleted: false,
-            swatches: []
+            swatches: [],
+            inSpace: false,
+            readOnly: false
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
             ProjectView(parent: nil, subprojects: [], includeSubprojects: true, closeOffer: nil, closing: false)
         )
+    }
+
+    @MainActor
+    func testItemMapsWhetherItIsInASpaceAndWhetherTheMemberCanOnlyRead() {
+        let flags = [(false, false), (true, false), (true, true)]
+        for (inSpace, readOnly) in flags {
+            let state = SharedItemScreenModel.state(fullState(inSpace: inSpace, readOnly: readOnly))
+            XCTAssertEqual(state.inSpace, inSpace)
+            XCTAssertEqual(state.readOnly, readOnly)
+        }
     }
 
     @MainActor
@@ -181,7 +193,9 @@ final class SharedItemMappingTests: XCTestCase {
             writeFailure: SharedSDK.ItemWriteFailure(propertyKey: nil, kind: nil),
             choiceFailure: nil,
             deleted: false,
-            swatches: []
+            swatches: [],
+            inSpace: false,
+            readOnly: false
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -224,7 +238,7 @@ private extension SharedItemMappingTests {
         )
     }
 
-    func fullState() -> SharedSDK.ItemState {
+    func fullState(inSpace: Bool = false, readOnly: Bool = false) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
             failure: nil,
@@ -265,7 +279,9 @@ private extension SharedItemMappingTests {
             writeFailure: SharedSDK.ItemWriteFailure(propertyKey: "status", kind: .rejected),
             choiceFailure: SharedSDK.ItemWriteFailure(propertyKey: "tags", kind: .unavailable),
             deleted: true,
-            swatches: [SharedSDK.CalendarSwatch(key: "green", hex: "#34C759")]
+            swatches: [SharedSDK.CalendarSwatch(key: "green", hex: "#34C759")],
+            inSpace: inSpace,
+            readOnly: readOnly
         )
     }
 

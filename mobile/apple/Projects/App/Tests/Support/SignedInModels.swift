@@ -76,6 +76,10 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeOverview() -> any OverviewScreenModel { real.makeOverview() }
 
+    func makeSpace(spaceId: String) -> any ContentScreenModelFactory { real.makeSpace(spaceId: spaceId) }
+
+    func makeLostSpaces() -> any LostSpacesModel { real.makeLostSpaces() }
+
     func makeSearch() -> any SearchScreenModel { real.makeSearch() }
 
     func makeTasks(start: TasksStart) -> any TasksScreenModel { real.makeTasks(start: start) }
