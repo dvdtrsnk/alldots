@@ -63,7 +63,7 @@ final class NotificationNavigationTests: XCTestCase {
         models.spaceModels["s1"] = space
         let window = try SceneWindow()
         let scene = AppComposition(models: models)
-        try await window.show(AppScene(composition: scene))
+        try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         try await eventually { scene.navigation.stack(for: .calendar) != nil }
         scene.navigation.open(.task(id: "t1", spaceId: "s1"))
         try await eventually { space.itemDetails == ["t1"] }
