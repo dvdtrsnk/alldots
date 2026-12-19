@@ -114,6 +114,19 @@ final class SleepModeOffTests: XCTestCase {
         XCTAssertFalse(off.takeRequest(at: now))
     }
 
+    func testResettingForgetsTheSwitchAndARequestThatWaits() throws {
+        let off = try store()
+        off.isEnabled = true
+        off.request(at: now)
+
+        off.reset()
+
+        XCTAssertFalse(off.isEnabled)
+        XCTAssertFalse(off.takeRequest(at: now))
+        off.isEnabled = true
+        XCTAssertFalse(off.takeRequest(at: now), "the request that waited is gone, not only hidden by the switch")
+    }
+
     func testTheURLRunsTheShortcutByItsName() throws {
         let url = try XCTUnwrap(SleepModeOff.url)
         let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)

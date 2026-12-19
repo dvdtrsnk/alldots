@@ -359,9 +359,17 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   allowed, iOS asks APNs for the token (`AppDelegate`), and the token is registered
   for the build's environment; the subscription id is kept in the user defaults
   (`DefaultsPushSubscriptionStorage`). Signing out revokes it with the session it
-  ends, before the logout (`HttpAuthRepository`'s `endingSession`), and removes the
-  scheduled and delivered reminders, the badge and the sleep alarms. The revoke and the logout run to
+  ends, before the logout (`HttpAuthRepository`'s `endingSession`). The revoke and the logout run to
   their end even when the screen that signed out is already closed.
+- Session change: `AppNotifications.signedOut()` removes the scheduled and delivered notifications, the
+  badge, the sleep and task alarms, the device's copy of the preferences and of the Sleep Focus switch, and a
+  tapped notification that waits. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
+  for it, so signing in at once does not cancel it; it first ends the run of the ended session. No reconcile
+  runs while nobody is signed in, and the first reconcile of the next session waits for a removal in progress. A
+  signed-in scene reports the person it shows (`signedIn(as:)`, `AppNotifications.account(of:)`); the device
+  remembers the last one, and a person who is someone else than it gets the same removal before anything is
+  planned, so a missed sign-out cannot leave one person's alarms for the next. A person who signs in asks APNs for
+  the device's token again. The alarms of the debug tool are the one thing it keeps, as `PlanSleepAlarms` does.
 - Reminders: the device plans them itself. `PlanDeviceReminders` (`shared/domain`) plans
   the 60 soonest reminders of the next seven days from the calendar timeline, the
   calendars, the notification preferences and the sleep plan that `LoadDeviceReminders`

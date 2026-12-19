@@ -29,6 +29,15 @@ public final class SleepModeOff: @unchecked Sendable {
         set { defaults.set(newValue, forKey: enabledKey) }
     }
 
+    /// Forgets the switch and a request that waits, so the next person's alarm does not run the shortcut of the one
+    /// who signed out.
+    public func reset() {
+        lock.withLock {
+            defaults.removeObject(forKey: enabledKey)
+            defaults.removeObject(forKey: requestKey)
+        }
+    }
+
     /// Notes that the alarm stopped; answers whether the shortcut is to run, which it is only when the person turned
     /// it on.
     @discardableResult
