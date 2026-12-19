@@ -16,6 +16,7 @@ extension MemberView {
     }
 }
 
+// MARK: - Shared attribution
 extension Attribution {
 
     init(_ attribution: SharedSDK.Attribution) {

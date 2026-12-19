@@ -226,22 +226,6 @@ private extension AppScene {
         }
     }
 
-    /// The picker of the members of the space `space` that an item screen opens over a member property.
-    @MainActor
-    static func memberPicker(
-        in space: String?,
-        composition: AppComposition
-    ) -> @MainActor (_ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void) -> AnyView {
-        { chosen, confirmed in
-            AnyView(
-                TasksScreenFactory.memberPicker(
-                    makeModel: { composition.makeMemberPicker(in: space, chosen: chosen) },
-                    confirmed: confirmed
-                )
-            )
-        }
-    }
-
     /// The screens and sheets the Calendar tab opens.
     @ViewBuilder
     static func calendarView(_ destination: AppDestination, composition: AppComposition) -> some View {
@@ -303,6 +287,26 @@ private extension AppScene {
              .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus,
              .recordings, .transcript, .calendarAgenda, .habits:
             AnyView(EmptyView())
+        }
+    }
+}
+
+// MARK: - Member picker
+extension AppScene {
+
+    /// The picker of the members of the space `space` that an item screen opens over a member property.
+    @MainActor
+    static func memberPicker(
+        in space: String?,
+        composition: AppComposition
+    ) -> @MainActor (_ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void) -> AnyView {
+        { chosen, confirmed in
+            AnyView(
+                TasksScreenFactory.memberPicker(
+                    makeModel: { composition.makeMemberPicker(in: space, chosen: chosen) },
+                    confirmed: confirmed
+                )
+            )
         }
     }
 }
