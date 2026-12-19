@@ -4,7 +4,7 @@ import XCTest
 
 @testable import CalendarFeature
 
-/// A month's name lies where its month begins; once the weeks change height it never stays where the month used to begin.
+/// A month's name lies where its month begins; once the weeks change height it never stays where the month began.
 @MainActor
 final class CalendarMonthLabelTests: XCTestCase {
 
@@ -18,15 +18,19 @@ final class CalendarMonthLabelTests: XCTestCase {
             grid.relayHeights()
             grid.layOutVisible()
 
-            let screen = grid.contentOffset.y...(grid.contentOffset.y + grid.bounds.height)
+            let screen = grid.contentOffset.y - CalendarMonthGridView.buffer...(
+                grid.contentOffset.y + grid.bounds.height + CalendarMonthGridView.buffer
+            )
             for label in grid.subviews.compactMap({ $0 as? UILabel }) {
-                let index = grid.tops.firstIndex(of: label.frame.minY)
-                XCTAssertNotNil(index, "A name lies away from every month's top at height \(height)")
-                let bottom = label.frame.minY + CalendarMonthGridView.labelHeight
+                guard let index = grid.tops.firstIndex(of: label.frame.minY) else {
+                    XCTFail("A name lies away from every month's top at height \(height)")
+                    continue
+                }
+                let weeks = CGFloat(grid.weeks(of: grid.months[index]).count)
+                let bottom = label.frame.minY + CalendarMonthGridView.labelHeight + weeks * height
                 XCTAssertTrue(
-                    bottom >= screen.lowerBound - CalendarMonthGridView.buffer
-                        && label.frame.minY <= screen.upperBound + CalendarMonthGridView.buffer,
-                    "A name lies outside the laid out range at height \(height)"
+                    bottom >= screen.lowerBound && label.frame.minY <= screen.upperBound,
+                    "A name belongs to a month outside the laid out range at height \(height)"
                 )
             }
         }

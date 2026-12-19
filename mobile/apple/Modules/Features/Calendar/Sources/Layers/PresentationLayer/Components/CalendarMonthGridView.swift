@@ -201,14 +201,6 @@ final class CalendarMonthGridView: UIScrollView, UIScrollViewDelegate {
     }
 
     // MARK: - Scroll
-    /// The month whose weeks are at the top of the screen.
-    var topMonth: String? {
-        let line = contentOffset.y + 1
-        let index = tops.lastIndex { $0 + Self.labelHeight <= line } ?? tops.indices.first
-        guard let index else { return nil }
-        return months[index]
-    }
-
     /// Scrolls `offset` to the top, along the system's scroll animation when `animated`.
     func scroll(to offset: CGFloat, animated: Bool) {
         guard abs(offset - contentOffset.y) > 0.5 else { return }
@@ -250,14 +242,6 @@ final class CalendarMonthGridView: UIScrollView, UIScrollViewDelegate {
         isAnimatingScroll = false
         rest()
     }
-
-    // MARK: - Constants
-    /// Months laid out on each side of the one they were laid out for; laid out again when the screen nears an end.
-    static let monthsAround = 18
-    /// The height of a month's short name above its first week.
-    static let labelHeight: CGFloat = 34
-    /// How far beyond the screen the weeks are laid out, so a quick scroll finds them ready.
-    static let buffer: CGFloat = 200
 
     private var reportedTop: String?
 }
