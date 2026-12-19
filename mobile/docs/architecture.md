@@ -426,6 +426,13 @@ flow: every screen that reloads after a write of its window reloads after such a
 page again in place, and an open note reads its page again in place, keeping the ids of the blocks the new version
 leaves unchanged or changes in place (`docs/adr/2026-12-05-mobile-screens-that-follow-their-window-follow-item-changes-elsewhere.md`). `notification` frames raise by kind: `calendar_invitation`
 raises `INVITATIONS`, `mail_sync_error` and `mail_sync_stalled` raise `MAIL_ACCOUNTS`.
+The socket follows every tenant of the person: on each connect it reads the spaces list, catches up the personal tenant
+and each listed space with a cursor of its own (`GET /api/spaces/<id>/api/sync/changes`; the cursor of a space that is
+lost is dropped), and reads each tenant's schema for the database keys of its frames. A frame with a `spaceId` makes
+stale the kept answers and pages of that space only (`KeptChange.InSpace`; a `Naming` change without a space concerns the
+personal answers only) and raises the topics of that space (`SyncChanges` keeps a revision per `Tenant` and topic, which
+`SpaceContentSDK` follows for its space); a frame without one behaves as it does for the personal tenant. The `appModules`
+frames and the app module switches are the personal tenant's.
 A switch of an app module, which is an `appModules` frame (any device switched one on or off) or the window's own
 successful `PATCH /api/app-modules`, drops what the window kept of the databases it closed or reopened
 (`AuthenticatedApi.appModulesSwitched`, `docs/adr/2026-12-10-mobile-a-switch-of-an-app-module-empties-what-the-device-kept.md`).
@@ -811,6 +818,21 @@ frame, an app module switch and a frame the client does not read make everything
 reads `GET /api/sync/changes` since the cursor of the last connect of the account and hands what changed to
 `OfflineLayer.connected`; the first connect, a `reset` and a failed read make everything stale. The connect still
 raises every topic.
+
+A shared space's content is kept apart from the personal tenant's
+(`docs/adr/2026-12-19-mobile-a-spaces-content-is-kept-apart-and-deleted-when-the-space-is-lost.md`). An `ApiRequest`
+(`shared/data`) carries its tenant, `space`, `null` for the personal one; its `path` is always the personal form, so the
+offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
+is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
+is refused in a space as `NOT_FOUND` without being sent. The key of a kept answer, a queued write and a kept page, the
+cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
+space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
+A queued write is projected onto the kept answers of its own scope only and replayed to its space's path. The space
+list (`SpaceMembership`) is read on each socket connect and whenever a request of a space answers `404`; for each space
+that the list does not have, and the device knew or kept something of, `OfflineLayer.forgetSpaces` deletes its answers,
+pages and cursor, drops its queued writes as refused and `SpaceMembership.lost` emits its id, which the screens of
+`SpaceContentSDK` end on, and `HomeSDK.space` answers a new `SpaceContentSDK` after a loss. A list that cannot be read, or a `404` for a space the list still has, deletes
+nothing.
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
 `HomeSDK(cacheDirectory:)` names (Apple: the caches directory for the Keychain session store, none for the in-memory

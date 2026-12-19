@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 private const val DB = "0d6e3a2c-1111-4c8a-9b7e-000000000001"
+private const val SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 private const val ITEM = "0d6e3a2c-1111-4c8a-9b7e-000000000002"
 
 class SyncFrameTest {
@@ -143,5 +144,17 @@ class SyncFrameTest {
     @Test fun `the socket address follows the scheme of the server`() {
         assertEquals("wss://s.example/api/sync", socketUrl("https://s.example", "/api/sync"))
         assertEquals("ws://127.0.0.1:8080/api/sync", socketUrl("http://127.0.0.1:8080", "/api/sync"))
+    }
+
+    @Test fun `a frame names the space it is of and a frame without one is of the personal tenant`() {
+        val spaced = item.replace("{\"type\"", "{\"spaceId\":\"$SPACE\",\"type\"")
+        assertEquals(SpaceFrame(SPACE, SyncFrame.DatabaseChanged(DB, ITEM)), parseSpaceFrame(spaced))
+        assertEquals(SpaceFrame(null, SyncFrame.DatabaseChanged(DB, ITEM)), parseSpaceFrame(item))
+        assertEquals(SyncFrame.DatabaseChanged(DB, ITEM), parseSyncFrame(spaced))
+        val schema = """{"spaceId":"$SPACE","type":"invalidate","scope":"schema"}"""
+        assertEquals(SpaceFrame(SPACE, null), parseSpaceFrame(schema))
+        assertEquals(SpaceFrame(null, null), parseSpaceFrame("not json"))
+        val numeric = item.replace("{\"type\"", "{\"spaceId\":7,\"type\"")
+        assertEquals(SpaceFrame(null, SyncFrame.DatabaseChanged(DB, ITEM)), parseSpaceFrame(numeric))
     }
 }

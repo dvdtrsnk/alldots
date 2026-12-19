@@ -20,7 +20,7 @@ internal const val MAX_SETTLED_WRITES = 200
 /**
  * One write of the offline set that waits for the server: the request as the repository built it, the id made on the
  * device for what it creates ([newId], `null` when it creates nothing), how often it was sent without an answer the
- * server could act on, and when it was queued.
+ * server could act on, when it was queued, and the shared [space] it is for (`null` for the personal tenant).
  */
 @Serializable
 internal data class QueuedWrite(
@@ -34,6 +34,7 @@ internal data class QueuedWrite(
     val newId: String? = null,
     val attempts: Int = 0,
     val queuedAt: String,
+    val space: String? = null,
 ) {
     fun toRequest(): ApiRequest = ApiRequest(
         method = HttpMethod.parse(method),
@@ -42,6 +43,7 @@ internal data class QueuedWrite(
         body = body,
         extraHeaders = headers.mapNotNull { pair -> if (pair.size == 2) pair[0] to pair[1] else null },
         bodyContentType = contentType?.let(ContentType::parse) ?: ContentType.Application.Json,
+        space = space,
     )
 
     companion object {
@@ -55,6 +57,7 @@ internal data class QueuedWrite(
             headers = request.extraHeaders.map { (name, value) -> listOf(name, value) },
             newId = newId,
             queuedAt = queuedAt,
+            space = request.space,
         )
     }
 }
@@ -108,6 +111,7 @@ private val EMPTY_QUEUE = QueueState(emptyList(), emptyMap(), emptyMap(), emptyL
  * (docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md). A file that cannot be decoded,
  * or names another version or account, reads as an empty queue.
  */
+@Suppress("TooManyFunctions") // The one owner of the queue file: each way it changes is a function.
 internal class KeptQueue(private val store: OfflineStore) {
     private var held: QueueState? = null
 
@@ -115,8 +119,10 @@ internal class KeptQueue(private val store: OfflineStore) {
     suspend fun state(account: String): QueueState? = store.using(account, keeping = false) { load(account) }
 
     /** Appends [write] at the end. */
-    suspend fun append(account: String, write: QueuedWrite): QueueState? =
-        change(account) { it.copy(writes = it.writes + write) }
+    suspend fun append(account: String, write: QueuedWrite): QueueState? = change(account) {
+        write.space?.let { space -> store.spaces.note(account, space) }
+        it.copy(writes = it.writes + write)
+    }
 
     /**
      * Removes the answered [write] and remembers it as acknowledged; [serverId] is the server's id of what it created.
@@ -147,9 +153,45 @@ internal class KeptQueue(private val store: OfflineStore) {
             it.copy(
                 writes = it.writes.filterNot { queued -> queued.id == write.id },
                 dropped = dropped,
-                failures = it.failures + failure,
+                failures = if (it.failures.any { recorded -> recorded.id == failure.id }) {
+                    it.failures
+                } else {
+                    it.failures + failure
+                },
             )
         }
+
+    /**
+     * Removes every write that waits for the space [space] and records each as refused with [kind], at [at]; what they
+     * would have created is dropped with them. Returns the queue after it and the ids of the writes removed, which are
+     * the ones that were queued when the removal happened.
+     */
+    suspend fun dropSpace(
+        account: String,
+        space: String,
+        kind: FailureKind,
+        at: String,
+    ): Pair<QueueState, List<String>>? {
+        var removed = emptyList<String>()
+        val next = change(account) { state ->
+            val doomed = state.writes.filter { it.space == space }
+            removed = doomed.map { it.id }
+            state.copy(
+                writes = state.writes - doomed.toSet(),
+                dropped = state.dropped + doomed.mapNotNull { write -> write.newId?.let { it to kind } },
+                failures = state.failures + doomed.map { write ->
+                    QueuedWriteFailure(
+                        route = QueuedRoute.of(HttpMethod.parse(write.method), write.path)?.template ?: write.method,
+                        kind = kind,
+                        at = at,
+                        write = write,
+                        change = QueuedRoute.of(HttpMethod.parse(write.method), write.path)?.change ?: ChangeKind.OTHER,
+                    )
+                },
+            )
+        }
+        return next?.let { it to removed }
+    }
 
     /** Counts one more attempt of [write] that the server could not act on. */
     suspend fun attempted(account: String, write: QueuedWrite): QueueState? = change(account) { state ->

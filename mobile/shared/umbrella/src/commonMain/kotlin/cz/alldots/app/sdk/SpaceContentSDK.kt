@@ -1,0 +1,115 @@
+package cz.alldots.app.sdk
+
+import cz.alldots.app.core.ItemKind
+import cz.alldots.app.data.AuthenticatedApi
+import cz.alldots.app.data.HttpCollectionReads
+import cz.alldots.app.data.HttpCollectionWrites
+import cz.alldots.app.data.HttpHabitsRepository
+import cz.alldots.app.data.HttpSearchRepository
+import cz.alldots.app.data.HttpSpaceOverviewRepository
+import cz.alldots.app.data.WorkData
+import cz.alldots.app.domain.AuthRepository
+import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.InMemoryRecentSearches
+import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.LoadOverview
+import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.note.PageChanges
+import cz.alldots.app.presentation.CollectionViewModelFactory
+import cz.alldots.app.presentation.DetailRepositories
+import cz.alldots.app.presentation.ItemDetailsViewModel
+import cz.alldots.app.presentation.OverviewViewModel
+import cz.alldots.app.presentation.OverviewViewModelFactory
+import cz.alldots.app.presentation.TasksStart
+import cz.alldots.app.presentation.TasksViewModel
+import cz.alldots.app.presentation.UndoCenter
+import cz.alldots.app.presentation.WorkViewModelFactory
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+
+/**
+ * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
+ * what they request, keep, queue and reload on is the space's and no other tenant's. A route of a family that stays
+ * personal (the tasks routes, the calendar, mail, the Inbox, Semp, the journal, sleep and habits) is not sent from
+ * here; [HomeSDK.space] hands it out.
+ *
+ * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
+ * the space's screens end on it.
+ */
+@Suppress("LongParameterList") // The composition root hands over each part a space shares with the window.
+class SpaceContentSDK internal constructor(
+    val spaceId: String,
+    api: AuthenticatedApi,
+    auth: AuthRepository,
+    syncChanges: SyncChanges,
+    pageChanges: PageChanges,
+    undo: UndoCenter,
+    lostSpaces: Flow<String>,
+) {
+    private val reads = HttpCollectionReads(api)
+    private val work = WorkData(api)
+
+    /** Emits once when the space is gone from the person's spaces, after what the device kept of it was deleted. */
+    val lost: Flow<Unit> = lostSpaces.filter { it == spaceId }.map { }
+
+    private val overviewViewModels = OverviewViewModelFactory(
+        LoadOverview(HttpSpaceOverviewRepository(api)),
+        SearchEverything(HttpSearchRepository(api)),
+        InMemoryRecentSearches(),
+        auth,
+        api.changes.events,
+    )
+
+    private val workViewModels = WorkViewModelFactory(
+        work.tasks,
+        work.details,
+        work.catalog,
+        api.changes,
+        DetailRepositories(work.attendance, HttpHabitsRepository(api)),
+        merge(
+            syncChanges.changes(SyncTopic.CALENDAR, Tenant.Space(spaceId)),
+            syncChanges.changes(SyncTopic.INVITATIONS, Tenant.Space(spaceId)),
+        ),
+        CalendarChanges(),
+        undo,
+        emptyFlow(),
+    )
+
+    /** The generic collection screens of the space: any of its databases' items, and one item of it. */
+    val collections: CollectionSDK = CollectionSDK(
+        CollectionViewModelFactory(
+            reads,
+            HttpCollectionWrites(api, reads),
+            api.changes.events,
+            emptyFlow(),
+            work.details,
+            undo,
+        ),
+    )
+
+    /** The note editor of the space's pages. */
+    val noteEditor: NoteEditorSDK = NoteEditorSDK(api, pageChanges, undo)
+
+    /** The overview of the space: its pinned projects and its collections. */
+    fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
+
+    /** The tasks of the space. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
+    fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =
+        workViewModels.tasksViewModel(today, start)
+
+    /** The Podrobnosti sheet of the task or event [itemId] of the space. */
+    fun itemDetailsViewModel(kind: ItemKind, itemId: String): ItemDetailsViewModel =
+        workViewModels.itemDetailsViewModel(kind, itemId)
+
+    internal companion object {
+        /** The changes of the space's screens: what its own writes announce and what the server reports for it. */
+        fun changes(offlineChanges: Flow<Unit>, syncChanges: SyncChanges, spaceId: String): ItemChanges =
+            ItemChanges(merge(offlineChanges, syncChanges.changes(SyncTopic.ITEMS, Tenant.Space(spaceId))))
+    }
+}

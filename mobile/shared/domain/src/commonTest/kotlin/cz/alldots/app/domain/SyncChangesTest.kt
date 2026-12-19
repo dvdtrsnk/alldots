@@ -47,4 +47,25 @@ class SyncChangesTest {
         runCurrent()
         assertEquals(1, received)
     }
+
+    @Test fun `a raise in a tenant reaches the collectors of that tenant only`() = runTest {
+        val changes = SyncChanges()
+        val tenants = listOf(Tenant.Personal, Tenant.Space("a"), Tenant.Space("b"))
+        val received = tenants.associateWith { 0 }.toMutableMap()
+        tenants.forEach { tenant ->
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                changes.changes(SyncTopic.ITEMS, tenant).collect { received[tenant] = received.getValue(tenant) + 1 }
+            }
+        }
+        runCurrent()
+
+        changes.raise(setOf(SyncTopic.ITEMS), Tenant.Space("a"))
+        runCurrent()
+        assertEquals(mapOf(Tenant.Personal to 0, Tenant.Space("a") to 1, Tenant.Space("b") to 0), received)
+
+        changes.raise(setOf(SyncTopic.ITEMS))
+        changes.raise(setOf(SyncTopic.CALENDAR), Tenant.Space("b"))
+        runCurrent()
+        assertEquals(mapOf(Tenant.Personal to 1, Tenant.Space("a") to 1, Tenant.Space("b") to 0), received)
+    }
 }

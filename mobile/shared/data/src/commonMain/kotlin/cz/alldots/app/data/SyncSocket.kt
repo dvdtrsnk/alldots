@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.note.PageChanges
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.HttpMethod
@@ -104,8 +105,14 @@ class SyncSocket internal constructor(
 
     private var job: Job? = null
 
-    /** The account key and the cursor of the last catch-up that was answered. */
-    private var caughtUp: Pair<String, String>? = null
+    /** The account key the cursors belong to. */
+    private var cursorsOf: String? = null
+
+    /** The cursor of the last catch-up that was answered, by the space it is of (`null` for the personal tenant). */
+    private val cursors = HashMap<String?, String>()
+
+    /** The canonical key of every database by its id, by the space they are of; `null` when a schema cannot be read. */
+    private val databaseKeys = HashMap<String?, Map<String, String>?>()
 
     /** Connects, and stays connected until [stop]; does nothing while it already runs. */
     fun start() {
@@ -132,30 +139,19 @@ class SyncSocket internal constructor(
     }
 
     private suspend fun listen(session: DefaultClientWebSocketSession) = coroutineScope {
-        // First of all, as for a frame: connected() ends an offline state and tells the windows to read again, and what
-        // they then read must not be an answer that a switch made while the socket was away closed.
-        api.loadedAppModules.refresh(appModulesReadTimeoutMillis)
-        offline?.connected(catchUp())
-        val databases = databaseKeys()
-        changes.raise(SyncTopic.entries.toSet())
-        val raised = Channel<Set<SyncTopic>>(Channel.UNLIMITED)
-        launch {
-            for (first in raised) {
-                delay(coalesceMillis)
-                val topics = first.toMutableSet()
-                while (true) topics += raised.tryReceive().getOrNull() ?: break
-                changes.raise(topics)
-            }
-        }
+        connected()
+        val raised = Channel<Pair<String?, Set<SyncTopic>>>(Channel.UNLIMITED)
+        launch { coalesce(raised) }
+        val forgetting = launch { api.spaces.lost.collect { space -> cursors.remove(space) } }
         var loading = launch { loadAppModules() }
         try {
             for (frame in session.incoming) {
                 if (frame !is Frame.Text) continue
-                val parsed = parseSyncFrame(frame.readText())
+                val (space, parsed) = parseSpaceFrame(frame.readText())
                 // First of all: frameArrived tells the windows when it ends an offline state, and what they then read
                 // must not be an answer that this frame closed. The list is read after the switch, so that the device
                 // keeps a list that was read after the frame (the echo of this window's own switch comes this way too).
-                if (parsed is SyncFrame.AppModulesChanged) {
+                if (parsed is SyncFrame.AppModulesChanged && space == null) {
                     api.loadedAppModules.switchedByFrame(appModulesReadTimeoutMillis)
                     // A read that failed leaves the list the screens follow as it was, so it is read again, the backoff
                     // starting anew: the loop that may still be waiting is replaced by one that has just begun.
@@ -164,14 +160,46 @@ class SyncSocket internal constructor(
                         loading = launch { loadAppModules() }
                     }
                 }
-                offline?.frameArrived(parsed.keptChange())
+                offline?.frameArrived(parsed.keptChange(space))
                 if (parsed is SyncFrame.PageChanged) pages.changed(parsed.itemId)
-                val topics = parsed?.topics(databases).orEmpty()
-                if (topics.isNotEmpty()) raised.trySend(topics)
+                val topics = parsed?.topics(keysOf(space)).orEmpty()
+                if (topics.isNotEmpty()) raised.trySend(space to topics)
             }
         } finally {
             raised.close()
             loading.cancel()
+            forgetting.cancel()
+        }
+    }
+
+    /**
+     * What a connect does before the first frame: the app modules the window loaded are compared first, as for a
+     * frame, because [OfflineLayer.connected] ends an offline state and tells the windows to read again, and what they
+     * then read must not be an answer that a switch made while the socket was away closed. Then the spaces list is
+     * read, every listed tenant is caught up, and every topic of each is raised.
+     */
+    private suspend fun connected() {
+        api.loadedAppModules.refresh(appModulesReadTimeoutMillis)
+        val spaces = (api.spaces.refresh(requestTimeoutMillis = appModulesReadTimeoutMillis) ?: api.spaces.active)
+            .orEmpty().sorted()
+        cursors.keys.retainAll(spaces.toSet() + null)
+        offline?.connected(catchUp(null), spaces.map { catchUp(it) })
+        databaseKeys.clear()
+        (listOf(null) + spaces).forEach { space -> databaseKeys[space] = readDatabaseKeys(space) }
+        changes.raise(SyncTopic.entries.toSet())
+        spaces.forEach { changes.raise(SyncTopic.entries.toSet(), Tenant.Space(it)) }
+    }
+
+    /** Raises what [raised] collects, after [coalesceMillis], once for each tenant. */
+    private suspend fun coalesce(raised: Channel<Pair<String?, Set<SyncTopic>>>) {
+        for (first in raised) {
+            delay(coalesceMillis)
+            val topics = hashMapOf(first.first to first.second.toMutableSet())
+            while (true) {
+                val (space, more) = raised.tryReceive().getOrNull() ?: break
+                topics.getOrPut(space) { mutableSetOf() } += more
+            }
+            topics.forEach { (space, raise) -> changes.raise(raise, space.tenant()) }
         }
     }
 
@@ -205,23 +233,32 @@ class SyncSocket internal constructor(
      * server answers `reset` and when the read fails, which keeps the cursor as it was. The read starts once the socket
      * is open, so a change the socket was not there for is either answered or arrives as a frame.
      */
-    private suspend fun catchUp(): KeptChange {
+    private suspend fun catchUp(space: String?): KeptChange {
         val account = api.session()?.let(::accountKey)
-        if (offline == null || account == null) return KeptChange.Everything
-        val since = caughtUp?.takeIf { it.first == account }?.second
+        if (offline == null || account == null) return KeptChange.Everything.inSpace(space)
+        if (cursorsOf != account) {
+            cursorsOf = account
+            cursors.clear()
+        }
+        val since = cursors[space]
         val path = if (since == null) CHANGES_PATH else "$CHANGES_PATH?since=$since"
-        val read = api.readFromServer(path, appModulesReadTimeoutMillis).decode<SyncChangesAnswer>()
+        val tenant = space?.let(api::inSpace) ?: api
+        val read = tenant.readFromServer(path, appModulesReadTimeoutMillis).decode<SyncChangesAnswer>()
         val answer = (read as? RepositoryResult.Content)?.value?.takeIf { CURSOR.matches(it.cursor) }
-        answer?.let { caughtUp = account to it.cursor }
+        answer?.let { cursors[space] = it.cursor }
         return when {
-            answer == null || since == null || answer.reset -> KeptChange.Everything
-            else -> keptChangeOf(answer.changes)
+            answer == null || since == null || answer.reset -> KeptChange.Everything.inSpace(space)
+            else -> keptChangeOf(answer.changes, space)
         }
     }
 
+    /** The canonical keys of the databases of the tenant of [space]; a space met only now by one of its frames. */
+    private suspend fun keysOf(space: String?): Map<String, String>? =
+        if (space in databaseKeys) databaseKeys[space] else readDatabaseKeys(space).also { databaseKeys[space] = it }
+
     /** The canonical key of every database of the tenant by its id, or `null` when the schema cannot be read. */
-    private suspend fun databaseKeys(): Map<String, String>? =
-        when (val schema = api.send(HttpMethod.Get, "/api/schema").decode<SyncSchema>()) {
+    private suspend fun readDatabaseKeys(space: String?): Map<String, String>? =
+        when (val schema = (space?.let(api::inSpace) ?: api).send(HttpMethod.Get, "/api/schema").decode<SyncSchema>()) {
             is RepositoryResult.Failure -> null
             is RepositoryResult.Content ->
                 schema.value.databases
@@ -235,3 +272,5 @@ private data class SyncSchema(val databases: List<SyncSchemaDatabase>)
 
 @Serializable
 private data class SyncSchemaDatabase(val databaseId: String, val key: String? = null)
+
+private fun String?.tenant(): Tenant = if (this == null) Tenant.Personal else Tenant.Space(this)

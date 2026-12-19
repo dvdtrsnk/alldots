@@ -297,13 +297,15 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
     ): ApiResponse {
         val ids = queued?.ids.orEmpty()
         val settled = queued?.settled.orEmpty().filter { it.seq > acknowledged }.map { it.write }
-        val writes = (settled + queued?.writes.orEmpty()).mapNotNull { it.pending(ids) }
+        val writes = (settled + queued?.writes.orEmpty())
+            .filter { it.space == read.space }
+            .mapNotNull { it.pending(ids) }
         val day = CalendarDay.parse(today())
         if (writes.isEmpty() || day == null) return answer
         val related = writes.flatMap(::relatedIds).distinct().mapNotNull { id ->
-            store.answers.newestObject(account, id)?.let { id to it }
+            store.answers.newestObject(account, id, read.space)?.let { id to it }
         }.toMap()
-        val databases = databases(account)
+        val databases = databases(account, read.space)
         val created = writes.mapNotNull { write ->
             val made = write.newId?.takeIf { write.route == QueuedRoute.CREATE_ITEM } ?: return@mapNotNull null
             val item =
@@ -317,8 +319,8 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
     }
 
     /** The database ids of the kept `GET /api/schema`, by canonical key; none when it is not kept. */
-    private suspend fun databases(account: String): Map<String, String> {
-        val schema = store.answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH).key())
+    private suspend fun databases(account: String, space: String?): Map<String, String> {
+        val schema = store.answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
         val databases = schema?.let { parseJsonObject(it.body)?.get("databases") as? JsonArray } ?: emptyList()
         return databases.mapNotNull { element ->
             val database = element as? JsonObject

@@ -86,6 +86,7 @@ internal fun nextReplayDelayMillis(attempt: Int, random: () -> Double): Long {
  * and its caller waits up to [QUEUED_WRITE_WAIT] for its own answer. A write that waits answers what [QueuedAnswers]
  * makes up. [replayer] sends the queue.
  */
+@Suppress("TooManyFunctions") // The one place that settles every state a queued write can come to.
 internal class OfflineWrites(
     private val store: OfflineStore,
     private val scope: CoroutineScope,
@@ -183,6 +184,16 @@ internal class OfflineWrites(
         replaySoon()
     }
 
+    /**
+     * The person lost the space [space]: the writes of the account signed in that wait for it are refused, each as
+     * not found, and a caller that waits for one gets that answer.
+     */
+    suspend fun dropSpace(account: String, space: String) {
+        val (next, removed) = store.queue.dropSpace(account, space, FailureKind.NOT_FOUND, clock.now()) ?: return
+        mutableStatus.value = next.status()
+        removed.forEach { waiters.complete(it, ApiResponse.Failure(FailureKind.NOT_FOUND, NOT_FOUND_STATUS)) }
+    }
+
     /** The store forgot every queue: nothing waits and nothing failed any more. */
     fun cleared() {
         mutableStatus.value = QueueStatus(0, emptyList())
@@ -246,11 +257,13 @@ private suspend fun OfflineStore.madeUp(
     queue: QueueState,
 ): ApiResponse {
     val kept = QueuedAnswers.lookups(route, request).mapNotNull { id ->
-        answers.newestObject(account, id)?.let { id to it }
+        answers.newestObject(account, id, request.space)?.let { id to it }
     }.toMap()
-    val read = QueuedAnswers.readOf(route)?.let { answers.answer(account, it.key()) }
+    val read = QueuedAnswers.readOf(route)?.let { answers.answer(account, it.copy(space = request.space).key()) }
     val unshown = queue.settled.filter { it.seq > (read?.acknowledged ?: 0) }.map { it.write } + queue.writes
-    val earlier = unshown.filter { it.id != write.id && it.method == write.method && it.path == write.path }
+    val earlier = unshown.filter {
+        it.id != write.id && it.method == write.method && it.path == write.path && it.space == write.space
+    }
         .map { it.toRequest() }
     return QueuedAnswers.answer(route, request, write.newId, write.queuedAt, kept, parseJsonObject(read?.body), earlier)
 }
@@ -366,7 +379,7 @@ internal class QueueReplayer(
 
     /** Reads the item of a `PATCH` refused as stale and sends the change once more against its current version. */
     private suspend fun retryWithVersion(replaying: Replaying, request: ApiRequest): Boolean {
-        val reading = ApiRequest(HttpMethod.Get, request.path)
+        val reading = ApiRequest(HttpMethod.Get, request.path, space = request.space)
         val current = replaying.sender.send(reading)
         val outcome = replayOutcome(reading, current, retried = true)
         // A read without an answer does not make the process offline: the change just answered, and flipping the state
@@ -408,7 +421,9 @@ internal class QueueReplayer(
         val title = queued?.let { route ->
             val request = write.toRequest()
             val named = segment(request.path, PATH_ITEM_SEGMENT)
-            val kept = named?.let { id -> store.answers.newestObject(replaying.account, id)?.let { mapOf(id to it) } }
+            val kept = named?.let { id ->
+                store.answers.newestObject(replaying.account, id, write.space)?.let { mapOf(id to it) }
+            }
             QueuedAnswers.title(route, request, kept.orEmpty())
         }
         val failure = QueuedWriteFailure(

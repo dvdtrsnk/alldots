@@ -84,17 +84,23 @@ private fun databaseTopics(key: String?): Set<SyncTopic> {
     return if (key in MAIL_DATABASE_KEYS) named else named + SyncTopic.ITEMS
 }
 
+/** A text frame of the server: the shared space it is of, `null` for the personal tenant's, and what it announces. */
+internal data class SpaceFrame(val spaceId: String?, val frame: SyncFrame?)
+
 /**
  * Parses one text frame of the server with the field checks of the web client's `parseServerFrame` for the frames
  * kept here. Returns `null` for anything else, which the caller drops without breaking the connection.
  */
-internal fun parseSyncFrame(raw: String): SyncFrame? {
+internal fun parseSyncFrame(raw: String): SyncFrame? = parseSpaceFrame(raw).frame
+
+/** [parseSyncFrame] with the `spaceId` a frame of a shared space carries. */
+internal fun parseSpaceFrame(raw: String): SpaceFrame {
     val root = try {
         ApiJson.parseToJsonElement(raw) as? JsonObject
     } catch (_: SerializationException) {
         null
     }
-    return root?.let(::frameOf)
+    return SpaceFrame(root?.text("spaceId"), root?.let(::frameOf))
 }
 
 private fun frameOf(root: JsonObject): SyncFrame? =

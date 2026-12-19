@@ -78,8 +78,11 @@ import cz.alldots.app.presentation.WorkViewModelFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * Native SDK and composition root of the screens. Its owner decides which screens share its data:
@@ -115,6 +118,8 @@ import kotlinx.coroutines.flow.merge
  * reaches every screen that follows the writes of the window, the app modules settings among them. Switching an app
  * module on or off raises every topic, so all of those read again.
  */
+@OptIn(ExperimentalAtomicApi::class)
+@Suppress("TooManyFunctions") // The composition root of the window, with the entry of each space.
 class HomeSDK(
     sessionStorage: SessionStorage = InMemorySessionStorage(),
     device: DeviceInfo =
@@ -175,6 +180,42 @@ class HomeSDK(
 
     /** The shared spaces of the person: the list with its invitations, and the settings of one space. */
     val spaces: SpacesSDK = SpacesSDK.create(auth.api)
+
+    /**
+     * The id of each space the person lost, once, after the device deleted what it kept of it: the sync socket reads
+     * the spaces list again on every connect, and so does a request of a space that the server answers `404`.
+     */
+    val lostSpaces: Flow<String> get() = auth.api.lostSpaces
+
+    private val spaceContents = AtomicReference<Map<String, Pair<Int, SpaceContentSDK>>>(emptyMap())
+
+    /**
+     * The content of the space [spaceId]: its overview, collections, tasks and note editor, over repositories bound to
+     * that space. The same object is returned until the space is lost ([lostSpaces]), after which a new one is made, so
+     * nothing the lost one kept in memory is shown for the space the person joins again.
+     */
+    fun space(spaceId: String): SpaceContentSDK {
+        while (true) {
+            val current = spaceContents.load()
+            val epoch = auth.api.spaceEpoch(spaceId)
+            current[spaceId]?.takeIf { it.first == epoch }?.let { return it.second }
+            val changes = SpaceContentSDK.changes(offline?.changes ?: emptyFlow(), syncChanges, spaceId)
+            val created = SpaceContentSDK(
+                spaceId,
+                auth.api.inSpace(spaceId, changes),
+                auth,
+                syncChanges,
+                pageChanges,
+                undo,
+                lostSpaces,
+            )
+            if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
+                auth.api.spaceEpoch(spaceId) == epoch
+            ) {
+                return created
+            }
+        }
+    }
 
     // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
     private val work = WorkData(auth.api)
