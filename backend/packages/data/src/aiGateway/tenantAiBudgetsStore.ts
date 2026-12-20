@@ -120,3 +120,13 @@ export async function getCurrentTenantAiBudget(client: Queryable): Promise<Tenan
     monthlyCapUsd: row.monthly_cap_usd === null ? null : Number(row.monthly_cap_usd),
   };
 }
+
+/**
+ * The personal tenant of the active owner of the space in scope, whose budget pays for the space's AI calls. `null`
+ * for a space without an active owner, for a personal tenant and outside a tenant scope. Goes through the router
+ * function `ai_space_owner_tenant()`, since `alldots_side` cannot read `tenant_memberships`.
+ */
+export async function getSpaceOwnerTenantId(client: Queryable): Promise<string | null> {
+  const { rows } = await client.query<{ tenant_id: string | null }>("SELECT ai_space_owner_tenant() AS tenant_id");
+  return rows[0]?.tenant_id ?? null;
+}
