@@ -9,6 +9,7 @@ import cz.alldots.app.domain.SearchResult
 import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.SpaceSearches
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -111,6 +112,27 @@ class SearchSpacesTest : MainDispatcherTest() {
         assertTrue(vm.state.value.unavailableSpaces.isEmpty())
         vm.close()
     }
+
+    @Test fun `a space that did not answer leaves the notice when it is lost, before the next search answers`() =
+        runTest(dispatcher) {
+            val pending = ScriptedSearchRepository({ tasks(1, task("p1", "Invoice")) }, { awaitCancellation() })
+            val vm = overviewFactory(
+                search = pending,
+                lostSpaces = lost,
+                spaceSearches = SpaceSearches { active },
+            ).searchViewModel()
+            vm.type("invoice")
+            advanceTimeBy(DEBOUNCE)
+            runCurrent()
+            assertEquals(listOf("Tým"), vm.state.value.unavailableSpaces)
+
+            lost.tryEmit(TEAM.id)
+            runCurrent()
+
+            assertEquals(SearchPhase.SEARCHING, vm.state.value.phase)
+            assertTrue(vm.state.value.unavailableSpaces.isEmpty())
+            vm.close()
+        }
 
     @Test fun `a space lost before any query starts no search`() = runTest(dispatcher) {
         val vm = viewModel()

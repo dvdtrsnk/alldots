@@ -347,11 +347,17 @@ async function createOwnerAndContent(serverUrl, setupToken, owner) {
     body: { email: owner.email, password: owner.password, platform: "ios", deviceId: randomUUID(), deviceName: "UI test", deviceKind: "iphone" },
   });
   const created = await request(serverUrl, "POST", "/api/spaces", { token: login.token, body: { name: SPACE_NAME } });
-  await createSpaceContent(serverUrl, login.token, created.space.id);
+  await createSpaceContent(serverUrl, login.token, created.space, login.user.id);
 }
 
-/** One project and one task in the space, through the space's own path of the item API. */
-async function createSpaceContent(serverUrl, token, spaceId) {
+/** Today's date, as `YYYY-MM-DD`, in the time zone `timeZone`. */
+export function dayInTimeZone(timeZone, now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+/** One project in the space and its task, dated today in the space's time zone and assigned to the owner. */
+async function createSpaceContent(serverUrl, token, space, ownerId) {
+  const spaceId = space.id;
   const base = `/api/spaces/${spaceId}`;
   const catalog = await request(serverUrl, "GET", `${base}/api/databases`, { token });
   const databaseOf = (key) => {
@@ -366,7 +372,7 @@ async function createSpaceContent(serverUrl, token, spaceId) {
   await request(serverUrl, "POST", `${base}/api/databases/${databaseOf("tasks")}/items`, {
     token,
     body: {
-      properties: { name: TASK_TITLE, status: "notDone" },
+      properties: { name: TASK_TITLE, status: "notDone", date: dayInTimeZone(space.timezone), assignees: [ownerId] },
       relations: [{ propertyKey: "project", targetItemIds: [project.id] }],
     },
   });
