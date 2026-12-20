@@ -564,6 +564,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/transcriptions",
       handlerExport: "createCreateTranscriptionRouteHandler",
+      space: "write",
       // The existing-job check and the enqueue must commit together (dedup).
       justification: "transactional-semantics",
     },
@@ -572,6 +573,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/transcriptions/:id/rerun",
       handlerExport: "createRerunTranscriptionRouteHandler",
+      space: "write",
       // The `locked` check and the enqueue commit together (a locked row is never rerun); no item is written.
       justification: "transactional-semantics",
     },
@@ -580,6 +582,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcripts",
       handlerExport: "createTranscriptListRouteHandler",
+      space: "read",
       // The recordings lists: joins each transcript with its event, pairing card, open speaker cards and
       // automation state in one statement.
       justification: "single-consumer-read",
@@ -589,6 +592,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcripts/:id",
       handlerExport: "createTranscriptDetailRouteHandler",
+      space: "read",
       justification: "single-consumer-read",
     },
     {
@@ -596,6 +600,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/transcripts/:id",
       handlerExport: "createTranscriptDeleteRouteHandler",
+      space: "write",
       // The transcript, its source Files item and its open cards change together in one transaction.
       justification: "transactional-semantics",
     },
@@ -604,6 +609,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcripts/:id/speakers",
       handlerExport: "createTranscriptSpeakersRouteHandler",
+      space: "read",
       // A transcript's speaker labels: computed segment keys joined with `speakers` edge metadata and People names.
       justification: "single-consumer-read",
     },
@@ -612,6 +618,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcript-summaries",
       handlerExport: "createTranscriptSummariesRouteHandler",
+      space: "read",
       // The journal day: counts the transcripts of each of the day's events in one statement.
       justification: "single-consumer-read",
     },
@@ -620,6 +627,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/transcripts/:id/action-items/:actionItemId/state",
       handlerExport: "createTranscriptActionItemStateRouteHandler",
+      space: "write",
       // Action-item check, owner lookup and state write commit together under the transcript's row lock; the
       // state is no item property.
       justification: "transactional-semantics",
@@ -656,6 +664,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/events/:id/tasks",
       handlerExport: "createEventTasksRouteHandler",
+      space: "read",
       // An Event's task rows: each task's state relative to the Event plus open and total counts.
       justification: "single-consumer-read",
     },
@@ -702,6 +711,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/pages/:ref",
       handlerExport: "createEnsureEventPageRouteHandler",
+      space: "read",
       // The lookup of an event's page and its create commit together under the occurrence's or the subscribed
       // event's advisory lock.
       justification: "transactional-semantics",
@@ -711,6 +721,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/transcripts/:id/action-items/:actionItemId/task",
       handlerExport: "createTranscriptActionItemTaskRouteHandler",
+      space: "write",
       // The live-task check, the task with its `sourceEvents` edge and the `added` state commit together under
       // the transcript's row lock.
       justification: "transactional-semantics",
@@ -720,6 +731,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/transcripts/:id/action-items/:actionItemId/task",
       handlerExport: "createTranscriptActionItemTaskRemoveRouteHandler",
+      space: "write",
       // Trashing the task and removing the `added` state commit together under the transcript's row lock.
       justification: "transactional-semantics",
     },
@@ -728,6 +740,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/events/:id/transcript-action-items",
       handlerExport: "createEventTranscriptActionItemsRouteHandler",
+      space: "read",
       // An Event's task proposals: every transcript's rendered action items with their states and the tenant's
       // own person.
       justification: "single-consumer-read",
@@ -737,6 +750,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/transcripts/:id/speakers/:speaker",
       handlerExport: "createTranscriptSpeakerAssignRouteHandler",
+      space: "write",
       // Removing the key's old edge, the new edge, the Event participant edge and settling the speaker's card
       // commit together under the transcript's row lock.
       justification: "transactional-semantics",
@@ -746,6 +760,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcripts/:id/speaker-candidates",
       handlerExport: "createTranscriptSpeakerCandidatesRouteHandler",
+      space: "read",
       // The speaker picker: the Event's participants with invitation state, mapped speaker and the tenant's own person.
       justification: "single-consumer-read",
     },

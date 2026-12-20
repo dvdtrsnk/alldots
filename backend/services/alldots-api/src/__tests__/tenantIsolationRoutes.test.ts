@@ -63,6 +63,7 @@ import {
   claimSempMessage,
   createSempChatThread,
   createUser,
+  ensureItemAutomation,
   finishAgentRun,
   finishSempMessageTurn,
   generateOpaqueToken,
@@ -7748,6 +7749,12 @@ interface SpaceRowIds extends StableSpaceRows {
   eventSeriesId: string;
   /** A calendar of the tenant that holds no Event. */
   calendarId: string;
+  /** A Files item holding audio that no transcription was asked for. */
+  fileItemId: string;
+  /** A transcript of its own Files item and automation, linked to `eventId`, with one speaker and one action item. */
+  transcriptId: string;
+  /** A person of the tenant, for the speaker routes. */
+  personId: string;
 }
 
 type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion" | "pageBlockId" | "pageEtag" | "notificationIds">;
@@ -7970,7 +7977,63 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       databaseId: moduleDatabaseId("calendars"),
       properties: { name: "Space calendar" },
     });
+    const filesDatabaseId = moduleDatabaseId("files");
+    const transcriptsDatabaseId = moduleDatabaseId("transcripts");
+    const audioFile = await chokePoint.createItem({
+      databaseId: filesDatabaseId,
+      properties: { name: "Space audio", file: { blobId: stable.blobId } },
+    });
+    const sourceFile = (
+      await ingestUploadedFile(pool, {
+        filesDatabaseId,
+        filename: "space-recording.mp3",
+        contentType: "audio/mpeg",
+        source: Readable.from([Buffer.from(`ID3 audio of ${randomUUID()}`)]),
+        storageKeyPrefix: "files",
+        maxBytes: 1024,
+        storage: filesStorage,
+      })
+    ).item;
+    const person = await chokePoint.createItem({
+      databaseId: moduleDatabaseId("people"),
+      properties: { name: "Space speaker" },
+    });
+    const transcriptId = await withTransaction(pool, async (client) => {
+      // The link and the status belong to the transcription process, the segments and notes are computed values.
+      const item = await createItemWithClient(
+        client,
+        {
+          databaseId: transcriptsDatabaseId,
+          properties: { name: "Space transcript", status: "done", link: transcriptionSourceLink(sourceFile.id) },
+        },
+        { allowedSystemKeys: ["status", "link"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
+      );
+      await writeComputed(client, transcriptsDatabaseId, item.id, TRANSCRIPT_SEGMENTS_COMPUTED_KEY, [
+        { speaker: "SPEAKER_00", text: "Welcome to the space meeting.", startsAt: 0, endsAt: 2 },
+      ]);
+      await writeComputed(client, transcriptsDatabaseId, item.id, TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY, {
+        title: "Space transcript",
+        summary: "",
+        shortSummary: "",
+        decisions: [],
+        actionItems: [{ text: "Send the notes", ownerSpeaker: null, due: "2026-10-23", startsAt: null }],
+      });
+      await ensureItemAutomation(client, item.id);
+      return item.id;
+    });
+    const eventRelation = (await chokePoint.listProperties(transcriptsDatabaseId)).find(
+      (candidate) => candidate.key === "event",
+    );
+    if (!eventRelation) throw new Error("The tenant's Transcripts has no event relation");
+    await chokePoint.createRelation({
+      relationPropertyId: eventRelation.id,
+      callerItemId: transcriptId,
+      targetItemId: event.id,
+    });
     return {
+      fileItemId: audioFile.id,
+      transcriptId,
+      personId: person.id,
       taskId: task.id,
       hostedTaskId: hostedTask.id,
       dayTimeTaskId: dayTimeTask.id,
@@ -8013,6 +8076,9 @@ async function spaceFootprint(tenantId: string): Promise<string> {
     "blobs",
     "member_property_values",
     "space_calendar_feeds",
+    "item_automation",
+    "recording_requests",
+    "transcript_action_item_states",
   ];
   const rows: unknown[] = [];
   for (const table of tables) {
@@ -8048,6 +8114,80 @@ const SPACE_CASES: Record<string, SpaceCase> = {
     slots: [],
     build: () => GET("/api/calendar/reminders?from=2026-10-16T00%3A00%3A00Z"),
   },
+  "recording upload": {
+    success: 201,
+    slots: [],
+    build: () => ({
+      method: "POST",
+      path: "/api/recordings",
+      body: `ID3 recording ${randomUUID()}`,
+      headers: { "Content-Type": "audio/mpeg", "X-Filename": "space.mp3" },
+    }),
+  },
+  "create transcription": {
+    success: 202,
+    slots: ["fileItemId"],
+    build: (ids) => POST("/api/transcriptions", { fileItemId: ids.fileItemId }),
+  },
+  "transcription rerun": {
+    success: 202,
+    slots: ["transcriptId"],
+    build: (ids) => POST(`/api/transcriptions/${ids.transcriptId}/rerun`, {}),
+  },
+  "transcript list": { success: 200, slots: [], build: () => GET("/api/transcripts") },
+  "transcript detail": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => GET(`/api/transcripts/${ids.transcriptId}`),
+  },
+  "transcript delete": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => DELETE(`/api/transcripts/${ids.transcriptId}`),
+  },
+  "transcript speakers": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => GET(`/api/transcripts/${ids.transcriptId}/speakers`),
+  },
+  "transcript speaker candidates": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => GET(`/api/transcripts/${ids.transcriptId}/speaker-candidates`),
+  },
+  "transcript speaker assign": {
+    success: 200,
+    slots: ["transcriptId", "personId"],
+    build: (ids) => PUT(`/api/transcripts/${ids.transcriptId}/speakers/SPEAKER_00`, { personId: ids.personId }),
+  },
+  "transcript summaries": {
+    success: 200,
+    slots: ["eventId"],
+    foreignStatus: 200,
+    build: (ids) => GET(`/api/transcript-summaries?eventIds=${ids.eventId}`),
+  },
+  "transcript action item state": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => PUT(`/api/transcripts/${ids.transcriptId}/action-items/0/state`, { state: "noted" }),
+  },
+  "transcript action item task create": {
+    success: 201,
+    slots: ["transcriptId"],
+    build: (ids) => POST(`/api/transcripts/${ids.transcriptId}/action-items/0/task`, {}),
+  },
+  "transcript action item task remove": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => DELETE(`/api/transcripts/${ids.transcriptId}/action-items/0/task`),
+  },
+  "event transcript action items": {
+    success: 200,
+    slots: ["eventId"],
+    build: (ids) => GET(`/api/events/${ids.eventId}/transcript-action-items`),
+  },
+  "event tasks": { success: 200, slots: ["eventId"], build: (ids) => GET(`/api/events/${ids.eventId}/tasks`) },
+  "event page ensure": { success: 200, slots: ["eventId"], build: (ids) => POST(`/api/events/pages/${ids.eventId}`) },
   "calendar feed link status": { success: 200, slots: [], build: () => GET("/api/calendar/feed-link") },
   "calendar feed link replace": { success: 200, slots: [], build: () => POST("/api/calendar/feed-link", {}) },
   "calendar feed link revoke": { success: 204, slots: [], build: () => DELETE("/api/calendar/feed-link") },

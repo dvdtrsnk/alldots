@@ -30,6 +30,7 @@ import type { ItemRow } from "../types.js";
 import { PROCESSING_PROPOSALS_RELATION_CONTEXT } from "./transcriptEventMatch.js";
 import { listTranscriptSpeakers, TRANSCRIPT_SPEAKERS_PROPERTY_KEY } from "./transcriptionSpeakerEdges.js";
 import { isTranscriptsAppModuleClosed } from "./transcriptsAppModule.js";
+import { listSpaceSpeakerPeople } from "./spaceSpeakerPeople.js";
 
 export interface SpeakerSuggestionCandidate {
   id: string;
@@ -120,6 +121,7 @@ export async function readSpeakerSuggestionContext(
   const ownPersonId = await getSelfPersonId(client);
   const ids = new Set(statuses.keys());
   if (ownPersonId) ids.add(ownPersonId);
+  for (const person of (await listSpaceSpeakerPeople(client)) ?? []) ids.add(person.id);
   const participants = await itemsStore.getItemsByIds(client, [...ids]);
   const candidates = participants.flatMap((person) => {
     const rawName = person.properties.name;

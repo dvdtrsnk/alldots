@@ -24,7 +24,7 @@ import {
   enqueueTranscriptionJob,
   ensureItemAutomation,
   findIdempotentReplay,
-  getTenantOwnerUserId,
+  getActiveMemberOrOwnerUserId,
   getItemById,
   getSystemTimezone,
   getDatabaseByModuleId,
@@ -837,7 +837,8 @@ function isBudgetRejection(err: unknown): boolean {
  * Records a failed attempt in one transaction. While retries remain only `item_automation.error`
  * is written. A permanent failure also sets `status = error`, writes one `automation_error`
  * notification keyed by the cumulative attempt count (replay-safe) and raises the `transcription`
- * problem. A `done` transcript records the failure in `item_automation` only. Missing or trashed
+ * problem, both for the user who created the recording while they are an active member and else for the tenant's
+ * owner. A `done` transcript records the failure in `item_automation` only. Missing or trashed
  * targets mark an unlocked automation `error`/`deleted`.
  */
 async function recordTranscriptionFailure(
@@ -881,9 +882,9 @@ async function recordTranscriptionFailure(
     },
     { allowedSystemKeys: ["status"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
   );
-  const userId = await getTenantOwnerUserId(client);
+  const userId = await getActiveMemberOrOwnerUserId(client, source.createdBy);
   if (!userId) {
-    logger.warn({ transcriptId }, "No owner to notify about a permanent transcription failure");
+    logger.warn({ transcriptId }, "No recipient to notify about a permanent transcription failure");
     return "recorded";
   }
   await writeNotification(client, {

@@ -388,7 +388,6 @@ describe("requests in a space", () => {
     const personalOnly: [string, string, string][] = [
       ["the account profile", "GET", "/account/profile"],
       ["the space list", "GET", "/spaces"],
-      ["the recordings listener", "POST", "/recordings"],
       ["the notifications listener", "GET", "/notifications"],
       ["an unknown path", "GET", "/nothing-here"],
     ];
