@@ -19,6 +19,7 @@ import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { readTime } from "./eventTime.js";
 import {
+  EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
@@ -29,6 +30,7 @@ import { shiftDays } from "./recurrenceExpansion.js";
 import type { Schedule } from "./timelineRead.js";
 
 export {
+  EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
@@ -182,6 +184,16 @@ function isProviderFieldWriter(writer: WriterIdentity): boolean {
   );
 }
 
+/** `cancelled` is the calendar sync's alone; the calendar binding's writes never carry it. */
+function assertCancelledWriter(values: Record<string, unknown>, writer: WriterIdentity): void {
+  if (
+    Object.hasOwn(values, EVENT_CANCELLED_PROPERTY_KEY) &&
+    !(writer.writerKind === "system" && writer.systemProcess === "calendarSync")
+  ) {
+    throw ownerViolation(EVENT_CANCELLED_PROPERTY_KEY);
+  }
+}
+
 function ownerViolation(key: string): ForbiddenError {
   return new ForbiddenError(
     `Property '${key}' is written only by the calendar sync`,
@@ -204,6 +216,7 @@ function namedKeys(values: Record<string, unknown>): (typeof SYNCED_EVENT_PROPER
  */
 export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, properties, writer }) => {
   if (!isEventsDatabase(database)) return;
+  assertCancelledWriter(properties, writer);
   const keys = namedKeys(properties).filter((key) => properties[key] !== null);
   if (keys.length === 0) return;
   if (!isProviderFieldWriter(writer)) {
@@ -221,6 +234,7 @@ export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, prop
  */
 export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item, propertiesPatch, writer }) => {
   if (!isEventsDatabase(database)) return;
+  assertCancelledWriter(propertiesPatch, writer);
   const keys = namedKeys(propertiesPatch);
   if (keys.length === 0) return;
   if (!isProviderFieldWriter(writer)) {

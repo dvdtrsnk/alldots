@@ -19,19 +19,53 @@ const bindingRow = z.object({
   private_details: z.boolean(),
 });
 
-/** The binding of a space Event; `null` when it has none. */
+/** The binding of a space Event; `null` when it has none. With `lock`, the row stays as it is until the transaction ends. */
 export async function getSpaceEventBinding(
   client: Pool | PoolClient,
   spaceId: string,
   eventId: string,
+  options: { lock?: "share" } = {},
 ): Promise<SpaceEventBinding | null> {
   const { rows } = await client.query<Record<string, unknown>>(
-    "SELECT state, user_id, private_details FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2",
+    `SELECT state, user_id, private_details FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2
+     ${options.lock === "share" ? "FOR SHARE" : ""}`,
     [spaceId, eventId],
   );
   if (rows[0] === undefined) return null;
   const row = bindingRow.parse(rows[0]);
   return { state: row.state, userId: row.user_id, privateDetails: row.private_details };
+}
+
+export interface SpaceEventBindingKey {
+  spaceId: string;
+  /** The space Event the binding is of: the series master for a series. */
+  eventId: string;
+}
+
+const bindingKeyRow = bindingRow.extend({ tenant_id: z.uuid(), event_id: z.uuid() });
+
+/** The bindings of `keys`, by `${spaceId}:${eventId}`; a key with no binding is absent. */
+export async function listSpaceEventBindings(
+  client: Pool | PoolClient,
+  keys: readonly SpaceEventBindingKey[],
+): Promise<Map<string, SpaceEventBinding>> {
+  if (keys.length === 0) return new Map();
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT b.tenant_id, b.event_id, b.state, b.user_id, b.private_details
+       FROM space_event_bindings b
+       JOIN unnest($1::uuid[], $2::uuid[]) AS k(tenant_id, event_id)
+         ON b.tenant_id = k.tenant_id AND b.event_id = k.event_id`,
+    [keys.map((key) => key.spaceId), keys.map((key) => key.eventId)],
+  );
+  return new Map(
+    rows.map((raw) => {
+      const row = bindingKeyRow.parse(raw);
+      return [
+        `${row.tenant_id}:${row.event_id}`,
+        { state: row.state, userId: row.user_id, privateDetails: row.private_details },
+      ];
+    }),
+  );
 }
 
 /** A binding that already exists is left as it is, which is what a retried attach relies on. */
@@ -85,5 +119,24 @@ export async function detachUserFromSpaceEventBindings(
 /** Erases every binding of the space; the purge calls it before it deletes the space's memberships. */
 export async function deleteSpaceEventBindings(client: PoolClient, spaceId: string): Promise<number> {
   const result = await client.query("DELETE FROM space_event_bindings WHERE tenant_id = $1", [spaceId]);
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Ends the member's active bindings of `keys`: the account the Event was bound to is gone or no longer lists its
+ * calendar. A key of another member, or already ended, changes nothing. Returns how many ended.
+ */
+export async function endSpaceEventBindings(
+  client: Pool | PoolClient,
+  userId: string,
+  keys: readonly SpaceEventBindingKey[],
+): Promise<number> {
+  if (keys.length === 0) return 0;
+  const result = await client.query(
+    `UPDATE space_event_bindings b SET state = 'ended', ended_at = now()
+       FROM unnest($2::uuid[], $3::uuid[]) AS k(tenant_id, event_id)
+      WHERE b.tenant_id = k.tenant_id AND b.event_id = k.event_id AND b.user_id = $1 AND b.state = 'active'`,
+    [userId, keys.map((key) => key.spaceId), keys.map((key) => key.eventId)],
+  );
   return result.rowCount ?? 0;
 }

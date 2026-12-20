@@ -81,18 +81,21 @@ export async function lockActiveMemberUserIds(client: PoolClient, userIds: reado
 
 /**
  * The user's role in the tenant, `null` unless the tenant is an `active` space and the membership is `active`. A
- * personal tenant, an unknown id and a user without a membership are the same `null`.
+ * personal tenant, an unknown id and a user without a membership are the same `null`. With `lock`, a membership
+ * change waits for the transaction, so the role read stays the member's until it ends.
  */
 export async function getActiveSpaceMembership(
   client: Pool | PoolClient,
   tenantId: string,
   userId: string,
+  options: { lock?: "share" } = {},
 ): Promise<{ role: MembershipRole } | null> {
   const { rows } = await client.query<{ role: unknown }>(
     `SELECT m.role
        FROM tenant_memberships m
        JOIN tenants t ON t.id = m.tenant_id
-      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.state = 'active' AND t.kind = 'space' AND t.status = 'active'`,
+      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.state = 'active' AND t.kind = 'space' AND t.status = 'active'
+      ${options.lock === "share" ? "FOR SHARE OF m" : ""}`,
     [tenantId, userId],
   );
   const row = rows[0];
