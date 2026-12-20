@@ -3,8 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// The settings of a project: its status, its deadline (which a long-term project does not have), its tags, chosen
-/// on a sheet of their own, whether it is pinned to the overview, and the entry to its mail signals, which opens on
-/// the project's stack once the sheet is closed.
+/// on a sheet of their own, whether it is pinned to the overview, and the entries to its mail signals and to Semp's
+/// settings in the project, which open on the project's stack once the sheet is closed.
 struct ProjectSettingsSheet: View {
 
     // MARK: - Dependencies
@@ -12,6 +12,7 @@ struct ProjectSettingsSheet: View {
     let send: (ItemAction) -> Void
     let close: () -> Void
     let openMailSignals: () -> Void
+    let openAgent: () -> Void
 
     // MARK: - State
     @State private var isChoosingTags = false
@@ -25,6 +26,7 @@ struct ProjectSettingsSheet: View {
                 tagsSection
                 pinnedSection
                 mailSignalsSection
+                agentSection
             }
             .clearsFloatingControls()
             .sheet(isPresented: $isChoosingTags) {
@@ -165,6 +167,22 @@ private extension ProjectSettingsSheet {
             .accessibilityIdentifier(CollectionsIdentifiers.projectMailSignals)
         } footer: {
             Text("project.settings.mailSignals.footer", bundle: .module)
+        }
+    }
+
+    var agentSection: some View {
+        Section {
+            Button(action: openAgent) {
+                HStack {
+                    Label { Text("project.agent", bundle: .module) } icon: { Image(systemName: "sparkles") }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .listRowButton()
+            .foregroundStyle(.primary)
+            .accessibilityIdentifier(CollectionsIdentifiers.projectAgent)
         }
     }
 

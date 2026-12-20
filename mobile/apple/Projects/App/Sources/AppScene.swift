@@ -215,12 +215,14 @@ private extension AppScene {
             CollectionsScreenFactory.item(
                 itemId: itemId,
                 makeModel: { composition.models.makeItem(itemId: itemId, databaseKey: databaseKey) },
+                makeNote: { composition.models.makeNoteEditor(source: $0) },
                 router: composition.collectionsRouter(in: tab)
             )
         case .itemSheet(let itemId, let databaseKey, let tab):
             CollectionsScreenFactory.itemSheet(
                 itemId: itemId,
                 makeModel: { composition.models.makeItem(itemId: itemId, databaseKey: databaseKey) },
+                makeNote: { composition.models.makeNoteEditor(source: $0) },
                 router: AppCollectionsRouter(context: composition.navigation, tab: tab, closesSheet: true)
             )
         case .sleepPlan, .sleepNight:

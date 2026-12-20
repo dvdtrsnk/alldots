@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import NoteEditor
 import SwiftUI
 
 /// The detail of one item of any database: its title, its properties with the origin of every value that comes from
@@ -8,13 +9,19 @@ struct ItemScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: ItemViewModel
+    /// Makes the model of the notes a project shows on its page.
+    private let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
 
     // MARK: - State
     @State private var hasAppeared = false
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> ItemViewModel) {
+    init(
+        viewModel: @autoclosure @escaping () -> ItemViewModel,
+        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    ) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.makeNote = makeNote
     }
 
     // MARK: - Body
@@ -55,7 +62,13 @@ private extension ItemScreen {
     func loaded(_ state: ItemState, _ header: ItemHeader) -> some View {
         Group {
             if header.databaseKey == DatabaseKey.projects {
-                ProjectContent(state: state, header: header, send: viewModel.send, show: viewModel.showProject)
+                ProjectContent(
+                    state: state,
+                    header: header,
+                    send: viewModel.send,
+                    show: viewModel.showProject,
+                    makeNote: makeNote
+                )
             } else if DatabaseKey.isMedia(header.databaseKey) {
                 MediaItemContent(state: state, header: header, send: viewModel.send)
             } else {

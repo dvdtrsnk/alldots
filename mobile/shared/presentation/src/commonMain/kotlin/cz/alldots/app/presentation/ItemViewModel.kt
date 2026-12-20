@@ -142,7 +142,7 @@ class ItemViewModel internal constructor(
             is ItemAction.Navigate.OpenTarget -> emit(ItemEffect.OpenItem(action.id, action.databaseKey))
             is ItemAction.Navigate.OpenRelated ->
                 detail?.related?.firstOrNull { it.database.id == action.databaseId }?.let {
-                    emit(ItemEffect.OpenCollection(it.database.id, it.database.key, it.filter?.json))
+                    emit(ItemEffect.OpenCollection(it.database.id, it.database.key, it.filter?.json, it.relationKey))
                 }
         }
     }
