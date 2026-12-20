@@ -39,7 +39,9 @@ public struct SpaceInvitationRow: Equatable, Sendable, Identifiable {
 
 /// One space: its profile, its active members and, for the owner only, the invitations that wait for an answer. Only
 /// the owner changes the profile and manages the space; any other member leaves. `invitationSent` is the one
-/// confirmation of an invitation, the same whether or not the address has an account.
+/// confirmation of an invitation, the same whether or not the address has an account. Every member has their own
+/// calendar feed link of the space: `feedLinkActive` says whether they have one, since `feedLinkCreatedAt` (an ISO 8601
+/// time); `feedLinkUrl` is the full address of the link they have just made, which the server shows only once.
 public struct SpaceSettingsState: Equatable, Sendable {
 
     public var phase: SpaceSettingsPhase
@@ -54,6 +56,9 @@ public struct SpaceSettingsState: Equatable, Sendable {
     public var working: Bool
     public var writeFailure: SpaceFailure?
     public var invitationSent: Bool
+    public var feedLinkActive: Bool
+    public var feedLinkCreatedAt: String?
+    public var feedLinkUrl: String?
 
     public init(
         phase: SpaceSettingsPhase = .loading,
@@ -66,7 +71,10 @@ public struct SpaceSettingsState: Equatable, Sendable {
         invitations: [SpaceInvitationRow] = [],
         working: Bool = false,
         writeFailure: SpaceFailure? = nil,
-        invitationSent: Bool = false
+        invitationSent: Bool = false,
+        feedLinkActive: Bool = false,
+        feedLinkCreatedAt: String? = nil,
+        feedLinkUrl: String? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -79,6 +87,9 @@ public struct SpaceSettingsState: Equatable, Sendable {
         self.working = working
         self.writeFailure = writeFailure
         self.invitationSent = invitationSent
+        self.feedLinkActive = feedLinkActive
+        self.feedLinkCreatedAt = feedLinkCreatedAt
+        self.feedLinkUrl = feedLinkUrl
     }
 }
 
@@ -98,6 +109,12 @@ public enum SpaceSettingsAction: Equatable, Sendable {
     /// Deletes the space; nothing is sent unless `name` is exactly the name shown.
     case delete(name: String)
     case leave
+    /// Makes the member's calendar feed link when they have none.
+    case createFeedLink
+    /// Makes a new link in place of the member's active one, which stops working.
+    case replaceFeedLink
+    /// Ends the member's active link.
+    case revokeFeedLink
     case dismissFailure
 }
 

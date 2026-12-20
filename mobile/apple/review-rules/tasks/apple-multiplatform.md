@@ -63,8 +63,9 @@ finding of this task.
    `MessageComposer.swift` (the system message composer, a view controller
    SwiftUI has no view for), the Sleep feature's `ShortcutImporter.swift` (the
    share sheet offered when a failed open of a `.shortcut` file answers, which
-   `ShareLink` cannot present without a tap) and `TriggerCodePasteboard.swift`
-   (the pasteboard, which SwiftUI cannot write). Any other UIKit use, or one of these files grown beyond what its
+   `ShareLink` cannot present without a tap), `TriggerCodePasteboard.swift` and
+   the Spaces feature's `FeedLinkPasteboard.swift` (the pasteboard, which
+   SwiftUI cannot write). Any other UIKit use, or one of these files grown beyond what its
    comment names, is this finding.
 7. A `Button` that is a whole `List` row without `.listRowButton()` — low: on
    macOS it stays a small bordered push button that reacts only on its

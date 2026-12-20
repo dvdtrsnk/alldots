@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// One space. The owner edits its profile, invites, revokes, changes roles, removes members, hands the space over and
-/// deletes it; any other member reads the profile and the members and leaves.
+/// deletes it; any other member reads the profile and the members and leaves. Every member manages their own calendar
+/// feed link.
 struct SpaceSettingsScreen: View {
 
     // MARK: - Dependencies
@@ -93,6 +94,11 @@ private extension SpaceSettingsScreen {
         Form {
             profile
             members
+            SpaceCalendarFeedSection(
+                viewModel: viewModel,
+                replace: { confirmation = .replaceFeedLink },
+                revoke: { confirmation = .revokeFeedLink }
+            )
             if viewModel.isOwner {
                 invitations
                 invite
@@ -268,6 +274,8 @@ private extension SpaceSettingsScreen {
         case .remove(let member): viewModel.remove(member)
         case .transfer(let member): viewModel.transferOwnership(to: member)
         case .leave: viewModel.leave()
+        case .replaceFeedLink: viewModel.replaceFeedLink()
+        case .revokeFeedLink: viewModel.revokeFeedLink()
         }
     }
 
@@ -302,11 +310,13 @@ private enum SpaceConfirmation {
     case remove(SpaceMemberRow)
     case transfer(SpaceMemberRow)
     case leave
+    case replaceFeedLink
+    case revokeFeedLink
 
     var isDestructive: Bool {
         switch self {
-        case .remove, .leave: true
-        case .transfer: false
+        case .remove, .leave, .revokeFeedLink: true
+        case .transfer, .replaceFeedLink: false
         }
     }
 
@@ -326,6 +336,10 @@ private enum SpaceConfirmation {
             )
         case .leave:
             String(localized: "spaceSettings.leave.confirm", bundle: .module)
+        case .replaceFeedLink:
+            String(localized: "spaceSettings.feed.replace.confirm", bundle: .module)
+        case .revokeFeedLink:
+            String(localized: "spaceSettings.feed.revoke.confirm", bundle: .module)
         }
     }
 
@@ -334,6 +348,8 @@ private enum SpaceConfirmation {
         case .remove: String(localized: "spaceSettings.remove", bundle: .module)
         case .transfer: String(localized: "spaceSettings.transfer", bundle: .module)
         case .leave: String(localized: "spaceSettings.leave", bundle: .module)
+        case .replaceFeedLink: String(localized: "spaceSettings.feed.replace", bundle: .module)
+        case .revokeFeedLink: String(localized: "spaceSettings.feed.revoke", bundle: .module)
         }
     }
 }

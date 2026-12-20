@@ -225,6 +225,198 @@
         }
       }
     },
+    "spaceSettings.feed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendar feed"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kalendářový odběr"
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.active" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your link has been active since %@."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Váš odkaz je aktivní od %@."
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.activeUnknown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have an active link."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máte aktivní odkaz."
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.copy" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopírovat"
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.create" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create link"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vytvořit odkaz"
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.inactive" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have no link."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nemáte žádný odkaz."
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.once" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This address is shown only now. Copy it or subscribe before you leave the page."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tato adresa se zobrazí jen teď. Zkopírujte ji nebo se přihlaste k odběru, než stránku opustíte."
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.replace" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace link"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nahradit odkaz"
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.replace.confirm" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace your link? The old link stops working."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nahradit váš odkaz? Starý odkaz přestane fungovat."
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.revoke" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoke link"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit odkaz"
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.revoke.confirm" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoke your link? Calendars that use it stop updating."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit váš odkaz? Kalendáře, které jej používají, se přestanou aktualizovat."
+          }
+        }
+      }
+    },
+    "spaceSettings.feed.subscribe" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscribe in Calendar"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přihlásit k odběru v Kalendáři"
+          }
+        }
+      }
+    },
     "spaceSettings.invitations" : {
       "localizations" : {
         "en" : {
