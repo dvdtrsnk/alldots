@@ -20,6 +20,7 @@ import {
   removeUserFromSpaces,
 } from "./membershipsStore.js";
 import { detachUsersFromSpaces } from "./spaceMemberErasure.js";
+import { deleteSpaceCalendarFeeds } from "./spaceCalendarFeedsStore.js";
 import { deleteSpaceInvitations } from "./spaceInvitations.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
 
@@ -259,8 +260,9 @@ async function finalise(ctx: PurgeContext): Promise<void> {
       users.map((user) => user.id),
     );
     if (blocking > 0) throw new Error(`Tenant purge waits for ${blocking} space memberships of its users to end`);
-    // Invitations first: they reference the memberships of the member that sent them.
+    // Invitations and calendar feed links first: they reference memberships.
     await deleteSpaceInvitations(client, ctx.tenantId);
+    await deleteSpaceCalendarFeeds(client, ctx.tenantId);
     await deleteTenantMemberships(client, ctx.tenantId);
     for (const user of users) {
       const email = normalizeEmail(user.email);

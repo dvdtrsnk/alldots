@@ -216,10 +216,11 @@ describe("user references of tenant tables", () => {
     ["items", "last_edited_by"],
     ["member_property_values", "user_id"],
     ["project_agent_guidance", "owner_user_id"],
+    ["space_calendar_feeds", "user_id"],
     ["space_invitations", "invited_by"],
   ];
 
-  it("names tenant_memberships (tenant_id, user_id) in all fifteen keys, with the delete behavior they had", async () => {
+  it("names tenant_memberships (tenant_id, user_id) in all sixteen keys, with the delete behavior they had", async () => {
     const { rows } = await adminPool.query<{ table_name: string; column_name: string; delete_rule: string }>(
       `SELECT c.relname::text AS table_name, a.attname::text AS column_name, k.confdeltype::text AS delete_rule
          FROM pg_constraint k

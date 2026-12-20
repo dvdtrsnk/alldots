@@ -8,6 +8,11 @@ import { NEXT_OCCURRENCE_REFRESH_ACTION_ID } from "./nextOccurrenceRefreshAction
 
 export { createCalendarTimelineRouteHandler } from "./timelineRouteHandler.js";
 export { createCalendarAgendaRouteHandler } from "./agendaRouteHandler.js";
+export {
+  createCalendarFeedLinkReplaceRouteHandler,
+  createCalendarFeedLinkRevokeRouteHandler,
+  createCalendarFeedLinkStatusRouteHandler,
+} from "./spaceCalendarFeedLinkRouteHandlers.js";
 export { calendarSendEventInvitationPayloadSchema, handleCalendarSendEventInvitation } from "./eventInvitationJob.js";
 export { calendarSendInvitationReplyPayloadSchema, handleCalendarSendInvitationReply } from "./invitationReplyJob.js";
 export { createCalendarCancellationImpactRouteHandler } from "./cancellationImpactRouteHandler.js";
@@ -146,6 +151,33 @@ export const manifest: ModuleManifest = {
       space: "read",
       // Counts what a calendar deletion affects for the confirmation dialog.
       justification: "single-consumer-read",
+    },
+    {
+      name: "calendarFeedLinkStatus",
+      method: "GET",
+      path: "/api/calendar/feed-link",
+      handlerExport: "createCalendarFeedLinkStatusRouteHandler",
+      space: "read",
+      // Reports whether the member's own feed link exists; the link's row is in no database.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "calendarFeedLinkReplace",
+      method: "POST",
+      path: "/api/calendar/feed-link",
+      handlerExport: "createCalendarFeedLinkReplaceRouteHandler",
+      space: "read",
+      // Stores the new token's hash in place of the old one and shows the token once.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "calendarFeedLinkRevoke",
+      method: "DELETE",
+      path: "/api/calendar/feed-link",
+      handlerExport: "createCalendarFeedLinkRevokeRouteHandler",
+      space: "read",
+      // Deletes the member's own link row.
+      justification: "transactional-semantics",
     },
     {
       name: "respondToInvitation",

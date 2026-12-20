@@ -617,6 +617,19 @@ async function expectAEmailLikeUnknown(build: (email: string) => Request): Promi
   expect(masked(known, [a.member.email])).toEqual(masked(unknown, [unknownEmail]));
 }
 
+/** The personal form of a calendar feed link route is a 404 for every caller, and makes no link. */
+async function expectFeedLinkRoutePersonalFormRefused(request: Request): Promise<void> {
+  for (const tenant of [a, b]) {
+    const answer = await send(tenant.member, request);
+    expect([tenant.member.email, answer.status]).toEqual([tenant.member.email, 404]);
+    const { rows } = await adminPool.query<{ n: string }>(
+      "SELECT count(*) AS n FROM space_calendar_feeds WHERE user_id = $1",
+      [tenant.member.userId],
+    );
+    expect(rows[0]?.n).toBe("0");
+  }
+}
+
 /** `text` holds every one of `present` and none of `absent`. */
 function expectText(text: string, present: readonly string[], absent: readonly string[]): void {
   expect({
@@ -2500,6 +2513,23 @@ const ROUTE_CASES: Record<string, RouteCase> = {
         value: [{ subscriptionId, clientState: "not-the-client-state", changeType: "updated" }],
       }),
     );
+  },
+  "calendar feed": async () => {
+    // A member of a space of their own makes a link and reads it; once revoked, its token answers like one never made.
+    const member = await newSpaceMember();
+    const spaceId = readString(await sendOk(member, POST("/api/spaces", { name: "Feed probe" })), "space", "id");
+    const inSpace = (request: Request): Request => inSpaceForm(spaceId, request);
+    const path = readString(await sendOk(member, inSpace(POST("/api/calendar/feed-link", {}))), "path");
+    const live = await send(null, GET(path));
+    expect(live.status).toBe(200);
+    expect(live.headers["content-type"]).toBe("text/calendar; charset=utf-8");
+    expectNoneOf(live.text, [...a.ids, ...b.ids], "a calendar feed of another space");
+    await sendOk(member, inSpace(DELETE("/api/calendar/feed-link")));
+    const token = path.slice(path.lastIndexOf("/") + 1);
+
+    const answer = await expectForeign404(null, [token], ([value]) => GET(`/api/calendar/feeds/${value}`));
+    const unknown = await send(null, GET(`/api/calendar/feeds/${randomBytes(32).toString("base64url")}`));
+    expect(answer.text).toBe(unknown.text);
   },
 
   // --- account -----------------------------------------------------------------------------
@@ -5231,6 +5261,10 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       expect(body).toEqual({ id: mailboxItemId, queued: true, runAt: expect.any(String) });
     }
   },
+  // The link belongs to a member of a space, so every caller's personal form is a 404 that writes nothing.
+  "calendar feed link status": () => expectFeedLinkRoutePersonalFormRefused(GET("/api/calendar/feed-link")),
+  "calendar feed link replace": () => expectFeedLinkRoutePersonalFormRefused(POST("/api/calendar/feed-link", {})),
+  "calendar feed link revoke": () => expectFeedLinkRoutePersonalFormRefused(DELETE("/api/calendar/feed-link")),
   // A's calendar holds more of everything than B's, so a leaked count would show in B's answer.
   "calendar cancellation impact": async () => {
     const seed = async (tenant: TenantFixture, eventCount: number): Promise<{ calendarId: string; ids: string[] }> => {
@@ -7978,6 +8012,7 @@ async function spaceFootprint(tenantId: string): Promise<string> {
     "doc_updates",
     "blobs",
     "member_property_values",
+    "space_calendar_feeds",
   ];
   const rows: unknown[] = [];
   for (const table of tables) {
@@ -8013,6 +8048,9 @@ const SPACE_CASES: Record<string, SpaceCase> = {
     slots: [],
     build: () => GET("/api/calendar/reminders?from=2026-10-16T00%3A00%3A00Z"),
   },
+  "calendar feed link status": { success: 200, slots: [], build: () => GET("/api/calendar/feed-link") },
+  "calendar feed link replace": { success: 200, slots: [], build: () => POST("/api/calendar/feed-link", {}) },
+  "calendar feed link revoke": { success: 204, slots: [], build: () => DELETE("/api/calendar/feed-link") },
   "calendar timeline": {
     success: 200,
     slots: [],

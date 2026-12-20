@@ -223,7 +223,7 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
     // decides who a sign-in is, external_sign_in_states holds the PKCE verifiers of sign-ins in flight, and
     // external_sign_in_handoffs the codes an app redeems for a session, external_sign_in_completions the codes an app
     // redeems for a link or a re-authentication, email_change_tokens the links that change an account's email.
-    // tenant_memberships decides which tenants a user may enter; space_invitations is what grants a membership.
+    // tenant_memberships decides which tenants a user may enter; space_invitations is what grants a membership; space_calendar_feeds holds the hashes of calendar link tokens.
     const NO_ACCESS_FOR_SIDE_TABLES = new Set([
       "agent_run_mcp_credentials",
       "push_subscriptions",
@@ -240,6 +240,7 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
       "external_sign_in_completions",
       "tenant_memberships",
       "space_invitations",
+      "space_calendar_feeds",
     ]);
     // tenant_deletions is the purge tombstone: alldots_data only inserts.
     const NO_DELETE_TABLES = new Set(["tenant_ai_budgets", "admin_audit_log", "tenant_deletions"]);

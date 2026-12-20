@@ -31,7 +31,7 @@ function invalid(field: string, message: string): ValidationError {
 }
 
 /** TEXT value escaping of RFC 5545 section 3.3.11; other control characters are dropped. */
-function escapeText(value: string): string {
+export function escapeText(value: string): string {
   return value
     .replace(/\r\n|\r|\n/g, "\n")
     .replace(/[^\P{Cc}\n]/gu, "")
@@ -62,7 +62,7 @@ function fold(line: string): string {
   return parts.join("\r\n ");
 }
 
-function formatUtc(instant: DateTime): string {
+export function formatUtc(instant: DateTime): string {
   return instant.toUTC().toFormat("yyyyMMdd'T'HHmmss'Z'");
 }
 
@@ -96,7 +96,7 @@ function checkIdentity(input: { uid: string; sequence: number }): void {
   if (input.uid.length === 0) throw invalid("uid", "'uid' must not be empty");
 }
 
-function toCalendarText(lines: string[]): string {
+export function toCalendarText(lines: string[]): string {
   return lines.map(fold).join("\r\n") + "\r\n";
 }
 

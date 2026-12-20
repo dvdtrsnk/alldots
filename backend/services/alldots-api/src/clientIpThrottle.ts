@@ -12,6 +12,8 @@ import { isIPv4, isIPv6 } from "node:net";
  * Microsoft Graph mail change notification. `externalSignInStart` starts a Google or Microsoft sign-in,
  * `externalSignInCallback` is that provider's redirect target and `externalSignInHandoff` an app's redemption of the
  * code that callback handed it. `emailChangeConfirm` is the confirmation of an email change by its mailed link.
+ * `calendarFeed` is a read of a space calendar feed by its link's token, counted per hash of the token, not per client
+ * address.
  */
 export type ThrottledAction =
   | "login"
@@ -31,6 +33,7 @@ export type ThrottledAction =
   | "spaceCreate"
   | "spaceInvite"
   | "mailOauthCallback"
+  | "calendarFeed"
   | "calendarWebhook"
   | "mailWebhook";
 
@@ -61,6 +64,8 @@ export const CLIENT_IP_THROTTLE_LIMITS: Record<ThrottledAction, ClientIpThrottle
   spaceCreate: { maxEvents: 20, windowSeconds: 24 * 60 * 60 },
   spaceInvite: { maxEvents: 50, windowSeconds: 24 * 60 * 60 },
   mailOauthCallback: { maxEvents: 30, windowSeconds: 15 * 60 },
+  // A calendar app refreshes a subscription every few minutes at most.
+  calendarFeed: { maxEvents: 30, windowSeconds: 15 * 60 },
   // A provider delivers every subscribed account's notifications from a few addresses, so the
   // budget is per minute and well above one user's edit rate.
   calendarWebhook: { maxEvents: 300, windowSeconds: 60 },
@@ -123,7 +128,7 @@ export function throttleKeyForIp(ip: string): string {
     .join(":")}::/64`;
 }
 
-/** The actions keyed by the user id as is; every other action by client address via `throttleKeyForIp`. */
+/** The actions keyed by their subject as is, a user id or a token hash; every other action by client address via `throttleKeyForIp`. */
 const PER_USER_ACTIONS: ReadonlySet<ThrottledAction> = new Set([
   "emailChangeRequest",
   "mailboxCredentialVerification",
@@ -133,6 +138,7 @@ const PER_USER_ACTIONS: ReadonlySet<ThrottledAction> = new Set([
   "mailSignalPreview",
   "spaceCreate",
   "spaceInvite",
+  "calendarFeed",
 ]);
 
 function throttleKey(action: ThrottledAction, subject: string): string {

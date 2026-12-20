@@ -36,6 +36,7 @@ import {
 } from "../tenancy/membershipsStore.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
+import { replaceMemberCalendarFeed } from "../tenancy/spaceCalendarFeedsStore.js";
 import { inviteToSpace } from "../tenancy/spaceInvitations.js";
 import { transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
@@ -125,7 +126,16 @@ async function tablesHolding(tenantId: string): Promise<string[]> {
 
 const globalRowsOf = async (spaceId: string): Promise<number> =>
   (await scalar("SELECT count(*) AS n FROM tenant_memberships WHERE tenant_id = $1", [spaceId])) +
-  (await scalar("SELECT count(*) AS n FROM space_invitations WHERE tenant_id = $1", [spaceId]));
+  (await scalar("SELECT count(*) AS n FROM space_invitations WHERE tenant_id = $1", [spaceId])) +
+  (await scalar("SELECT count(*) AS n FROM space_calendar_feeds WHERE tenant_id = $1", [spaceId]));
+
+/** The member's calendar feed link of the space, as the link route makes it. */
+const giveFeedLink = (spaceId: string, member: Member): Promise<Date> =>
+  runAsSystem("test", () =>
+    withTransaction(pool, (client) =>
+      replaceMemberCalendarFeed(client, spaceId, member.userId, `hash-${randomUUID()}`),
+    ),
+  );
 
 /** An item written in the space through the choke point, in a database made for it. */
 async function createSpaceItem(spaceId: string): Promise<void> {
@@ -218,6 +228,8 @@ describe("deleting spaces and the accounts of their members", () => {
         }),
       );
       await createSpaceItem(spaceId);
+      await giveFeedLink(spaceId, owner);
+      await giveFeedLink(spaceId, editor);
 
       await deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: "Family" });
 
@@ -342,6 +354,9 @@ describe("deleting spaces and the accounts of their members", () => {
       await join_(otherSpaceId, member, "viewer");
       await createSpaceItem(spaceId);
       const itemsBefore = await spaceItemCount(spaceId);
+      await giveFeedLink(spaceId, member);
+      await giveFeedLink(otherSpaceId, member);
+      await giveFeedLink(spaceId, owner);
 
       // What the member left behind in the space.
       await runInTenant(spaceId, async () => {
@@ -404,6 +419,9 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(await membershipOf(spaceId, member)).toEqual({ role: "editor", state: "removed" });
       expect(await membershipOf(otherSpaceId, member)).toEqual({ role: "viewer", state: "removed" });
       expect(await statusOf(spaceId)).toBe("active");
+      expect(await scalar("SELECT count(*) AS n FROM space_calendar_feeds WHERE user_id = $1", [member.userId])).toBe(
+        0,
+      );
 
       await purge();
 
@@ -414,6 +432,7 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(await statusOf(spaceId)).toBe("active");
       expect(await spaceItemCount(spaceId)).toBe(itemsBefore);
       expect(await membershipOf(spaceId, owner)).toEqual({ role: "owner", state: "active" });
+      expect(await scalar("SELECT count(*) AS n FROM space_calendar_feeds WHERE tenant_id = $1", [spaceId])).toBe(1);
       await runInTenant(spaceId, async () => {
         for (const table of ["notifications", "push_deliveries", "notification_preferences", "app_preferences"]) {
           const { rows } = await pool.query<{ n: string }>(`SELECT count(*) AS n FROM ${escapeIdentifier(table)}`);
@@ -564,7 +583,7 @@ describe("deleting spaces and the accounts of their members", () => {
         ORDER BY 1`,
     );
     // Deleted with the member: notifications, notification_preferences, app_preferences, member_property_values,
-    // mail_oauth_states (cascade).
+    // mail_oauth_states (cascade), space_calendar_feeds (when the membership ends).
     // Named after the space's owner: agent_runs.actor_user_id, project_agent_guidance.owner_user_id,
     // space_invitations.invited_by. Cleared: approval_requests.decided_by, agent_guidance_drift_findings.resolved_by.
     // Cleared: docs.last_edited_by_user, items.created_by, items.last_edited_by.
@@ -583,6 +602,7 @@ describe("deleting spaces and the accounts of their members", () => {
       "notifications.user_id",
       "project_agent_guidance.owner_user_id",
       "semp_problems.user_id",
+      "space_calendar_feeds.user_id",
       "space_invitations.invited_by",
       "tenant_exports.requested_by",
     ]);

@@ -3242,6 +3242,26 @@ CREATE INDEX sessions_user_id_idx ON public.sessions USING btree (user_id);
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.sessions TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- space_calendar_feeds
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.space_calendar_feeds (
+    tenant_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.space_calendar_feeds IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.space_calendar_feeds
+    ADD CONSTRAINT space_calendar_feeds_pkey PRIMARY KEY (tenant_id, user_id);
+
+CREATE UNIQUE INDEX space_calendar_feeds_token_hash_key ON public.space_calendar_feeds USING btree (token_hash);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- space_invitations
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4292,6 +4312,12 @@ ALTER TABLE ONLY public.semp_threads
 
 ALTER TABLE ONLY public.sessions
     ADD CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.space_calendar_feeds
+    ADD CONSTRAINT space_calendar_feeds_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.space_calendar_feeds
+    ADD CONSTRAINT space_calendar_feeds_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.space_invitations
     ADD CONSTRAINT space_invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.users(id);
