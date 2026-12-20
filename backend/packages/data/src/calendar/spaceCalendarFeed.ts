@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInSpace } from "@alldots/shared";
+import { hashToken } from "../auth/token.js";
 import { getCalendarClock, wallClockToInstant, type CalendarClock } from "../calendarTime.js";
 import { withTransaction } from "../db/pool.js";
 import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
@@ -121,13 +122,13 @@ export async function readSpaceCalendarFeed(client: PoolClient, at: Date): Promi
 }
 
 /**
- * The feed of the link with this token hash, read as the link's member; `null` for a hash no link has and for a member
+ * The feed of the link with this token, read as the link's member; `null` for a token no link has and for a member
  * who is no longer an `active` member of an `active` space. A membership that ends after the check but before the
  * read is a `NotFoundError` from the read's transaction.
  */
-export async function serveSpaceCalendarFeed(pool: Pool, tokenHash: string, at: Date): Promise<string | null> {
+export async function serveSpaceCalendarFeed(pool: Pool, token: string, at: Date): Promise<string | null> {
   const member = await runAsSystem("calendarFeedLink", async () => {
-    const owner = await findCalendarFeedOwner(pool, tokenHash);
+    const owner = await findCalendarFeedOwner(pool, hashToken(token));
     if (owner === null) return null;
     const membership = await getActiveSpaceMembership(pool, owner.tenantId, owner.userId);
     return membership === null ? null : { tenantId: owner.tenantId, userId: owner.userId, role: membership.role };

@@ -26,5 +26,5 @@ The Task asks for `STATUS:CANCELLED` for a cancelled event. An Event has no stat
 
 ## For the next issues
 
-- The unknown-token throttle keys share `ClientIpThrottle`'s in-memory store with other actions.
+- The throttle of the feed listener is its own `ClientIpThrottle` instance: it holds only `calendarFeed` keys and its eviction cannot reach another listener's keys.
 - `hashToken` was already exported from `@alldots/data`.

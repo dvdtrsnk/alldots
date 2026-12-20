@@ -46,7 +46,7 @@ export function createCalendarFeedRequestListener(pool: Pool, options: CalendarF
     }
     let calendar: string | null;
     try {
-      calendar = await serveSpaceCalendarFeed(pool, tokenHash, new Date());
+      calendar = await serveSpaceCalendarFeed(pool, token, new Date());
     } catch (err) {
       if (!(err instanceof NotFoundError)) throw err;
       calendar = null;

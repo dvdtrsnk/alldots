@@ -14,7 +14,7 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
-import { serveSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
+import { readSpaceCalendarFeed, serveSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import {
   createCalendarFeedLinkReplaceRouteHandler,
   createCalendarFeedLinkRevokeRouteHandler,
@@ -124,7 +124,7 @@ async function createLink(caller: Caller): Promise<string> {
   return linkSchema.parse(answer.body).path.split("/").pop()!;
 }
 
-const feedOf = (token: string): Promise<string | null> => serveSpaceCalendarFeed(pool, hashToken(token), AT);
+const feedOf = (token: string): Promise<string | null> => serveSpaceCalendarFeed(pool, token, AT);
 
 async function readFeed(token: string): Promise<ICAL.Component[]> {
   const text = await feedOf(token);
@@ -373,6 +373,18 @@ describe("a link that ended", () => {
     expect(await feedRows(space.id, leaver)).toBe(0);
     expect(await feedRows(space.id, removed)).toBe(0);
     expect(await feedRows(space.id, stays)).toBe(1);
+  });
+
+  it("refuses the read of a member whose membership ended after the link was looked up", async () => {
+    const space = await newSpace();
+    await runAsSystem("test", () => leaveSpace(pool, space.id, space.editor.userId));
+
+    await expect(
+      inSpace(space.editor, () => withTransaction(pool, (client) => readSpaceCalendarFeed(client, AT))),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      inSpace(space.owner, () => withTransaction(pool, (client) => readSpaceCalendarFeed(client, AT))),
+    ).resolves.toContain("BEGIN:VCALENDAR");
   });
 
   it("is not made again by a former member joining back", async () => {

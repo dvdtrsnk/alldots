@@ -269,7 +269,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   series carries the series Event's `UID` and a `RECURRENCE-ID` of the start the rule gave it (its `occurrenceDate` at
   the series' own time and zone). `DTSTART` and `DTEND` are UTC instants, or dates for an all-day Event (`DTEND` the day
   after its last day); `DTSTAMP` is the entry's `updatedAt`; `STATUS:CANCELLED` is written for an entry whose `status`
-  is `cancelled`, which an Event entry never carries today: a cancelled occurrence is a trashed item, absent from the
+  is `cancelled`, which an Event entry does not carry: a cancelled occurrence is a trashed item, absent from the
   timeline and so from the feed.
 - The feed's token is in the URL path and lives until it is replaced or revoked, or the member's membership ends
   (see *Secret links* in `tenancy-and-security.md`).
