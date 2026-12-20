@@ -137,7 +137,7 @@ class RecordingsSDKTest {
         assertEquals(1, player.released)
     }
 
-    @Test fun `a space hands out its own recordings recorder and transcript, each call a new ViewModel`() =
+    @Test fun `a space hands out its recordings screens and each call is a new ViewModel`() =
         runTest(dispatcher) {
             val space = HomeSDK().space("space-1")
             assertNotSame(space.recordingsViewModel(), space.recordingsViewModel())
