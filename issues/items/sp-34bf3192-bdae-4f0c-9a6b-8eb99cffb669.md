@@ -5,15 +5,15 @@ title: "[shared-spaces-5 03/08] Serve a member's calendar feed of a space"
 kind: "implementation"
 state: "open"
 stateReason: null
-labels: ["spec:proposed"]
+labels: ["spec:approved"]
 parent: "sp-d67c6628-1b53-4d47-a4a0-fd6185c67c39"
 assignees: []
 milestone: null
 createdAt: "2026-12-20T02:42:49.370Z"
-updatedAt: "2026-12-20T02:42:49.370Z"
+updatedAt: "2026-12-20T02:53:43.323Z"
 closedAt: null
 source: null
-approval: null
+approval: {"specSha256":"9574af25dad6e88d21978a59a70120846bb2e56cc190197e47dc605b05157935","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-20T02:53:43.323Z"}
 resolution: null
 ---
 **Blocked by:** none
