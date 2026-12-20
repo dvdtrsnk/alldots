@@ -74,6 +74,13 @@ final class AppComposition: ObservableObject {
         return models.makeSpace(spaceId: space).makeMemberPicker(chosen: chosen)
     }
 
+    /// The picker of whom to invite to an event, which an event of a shared space has none of: there it is an empty
+    /// picker no screen reaches, for the person's own data and a space share the sheet.
+    func makeInviteePicker(in space: String?, invitesByMail: Bool) -> any InviteePickerScreenModel {
+        guard space == nil else { return ScriptedInviteePickerScreenModel(state: InviteePickerState()) }
+        return models.makeInviteePicker(invitesByMail: invitesByMail)
+    }
+
     /// The router of the overview of the shared space `space`, shown on the stack of `tab`.
     func overviewRouter(inSpace space: String, tab: AppTab) -> AppOverviewRouter {
         AppOverviewRouter(context: navigation, tab: tab, space: space)

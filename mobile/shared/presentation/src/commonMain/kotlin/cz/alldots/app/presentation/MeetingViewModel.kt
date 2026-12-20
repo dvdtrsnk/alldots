@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.MeetingTaskStatus
 import cz.alldots.app.domain.ItemRepository
@@ -11,6 +12,7 @@ import cz.alldots.app.domain.MeetingTask
 import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TranscriptRepository
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
@@ -40,7 +42,8 @@ private class MeetingData(
  * (`MeetingRepository.page`), and every read, task and note after it uses that event, which stays the same when the
  * calendar event moves or changes. A change is a request and the page is read again after it, so what is shown is
  * what the server holds. While a recording of the event is being processed the page reads again on its own. A newer
- * read supersedes the one before it.
+ * read supersedes the one before it. In a shared space ([access]) the page is the space's, Transcripts is on, and a
+ * member who can only read adds and finishes nothing; a page the server refuses them stays refused.
  */
 class MeetingViewModel internal constructor(
     private val eventId: String,
@@ -50,21 +53,36 @@ class MeetingViewModel internal constructor(
     private val transcripts: TranscriptRepository,
     changes: Flow<Unit> = emptyFlow(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
-) : ScreenViewModel<MeetingState, MeetingAction, MeetingEffect>(MeetingState()) {
+    private val access: SpaceAccess? = null,
+) : ScreenViewModel<MeetingState, MeetingAction, MeetingEffect>(
+    MeetingState(
+        transcriptsEnabled = access != null,
+        inSpace = access != null,
+        readOnly = access?.readOnly?.value == true,
+    ),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var loadJob: Job? = null
     private var pollJob: Job? = null
 
     /** The event that is the page, once the server named it. */
     private var pageId: String? = null
 
+    override val lifelong: (MeetingState) -> MeetingState
+        get() = { state -> state.copy(inSpace = access != null, readOnly = readOnly) }
+
     init {
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { it }
+        }
         reloadOnChanges(changes) { onAction(MeetingAction.Refresh) }
         followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS, ::transcriptsSwitched)
         read(showWait = true)
     }
 
     override fun onAction(action: MeetingAction) {
-        if (isClosed) return
+        if (action.ignoredBy(this, readOnly)) return
         when (action) {
             MeetingAction.Retry -> read(showWait = true)
             MeetingAction.Refresh -> {
@@ -140,7 +158,13 @@ class MeetingViewModel internal constructor(
                         if (it.phase == MeetingPhase.CONTENT) {
                             it.copy(refreshing = false)
                         } else {
-                            MeetingState(MeetingPhase.ERROR, result.kind, transcriptsEnabled = it.transcriptsEnabled)
+                            MeetingState(
+                                MeetingPhase.ERROR,
+                                result.kind,
+                                transcriptsEnabled = it.transcriptsEnabled,
+                                pageRefused = result.kind == FailureKind.UNAUTHORIZED &&
+                                    access?.readOnly?.value == true,
+                            )
                         }
                 }
             }
@@ -259,3 +283,14 @@ private fun MeetingData.toState(current: MeetingState): MeetingState = current.c
     },
     recordings = if (current.transcriptsEnabled) recordings.map { it.toRow() } else emptyList(),
 )
+
+/** Whether the page [screen] drops this action: it is closed, or the member can only read and the action writes. */
+private fun MeetingAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean {
+    val writes = when (this) {
+        is MeetingAction.ToggleTask, is MeetingAction.AddTask, is MeetingAction.AddSuggestion -> true
+        MeetingAction.Retry, MeetingAction.Refresh, is MeetingAction.OpenTask, is MeetingAction.OpenRecording,
+        MeetingAction.OpenNotes, MeetingAction.OpenDetails, MeetingAction.DismissFailure,
+        -> false
+    }
+    return screen.isClosed || (readOnly && writes)
+}

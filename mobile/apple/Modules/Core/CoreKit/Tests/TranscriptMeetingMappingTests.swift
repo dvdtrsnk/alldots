@@ -143,6 +143,20 @@ final class TranscriptMeetingMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testMeetingMapsTheSpaceItIsInWhetherTheMemberCanOnlyReadAndWhetherTheServerRefusedThePage() {
+        let own = SharedMeetingScreenModel.state(meetingState())
+        XCTAssertFalse(own.inSpace)
+        XCTAssertFalse(own.readOnly)
+        XCTAssertFalse(own.pageRefused)
+        let viewer = SharedMeetingScreenModel.state(
+            meetingState(phase: .error, failure: .unauthorized, inSpace: true, readOnly: true, pageRefused: true)
+        )
+        XCTAssertTrue(viewer.inSpace)
+        XCTAssertTrue(viewer.readOnly)
+        XCTAssertTrue(viewer.pageRefused)
+    }
+
+    @MainActor
     func testMeetingMapsEveryPhaseEveryActionAndEveryEffect() {
         typealias Model = SharedMeetingScreenModel
         let phases: [(SharedSDK.MeetingPhase, CoreKit.MeetingPhase)] = [
@@ -243,7 +257,10 @@ private func actionRow(
 private func meetingState(
     phase: SharedSDK.MeetingPhase = .content,
     failure: SharedSDK.FailureKind? = nil,
-    transcriptsEnabled: Bool = false
+    transcriptsEnabled: Bool = false,
+    inSpace: Bool = false,
+    readOnly: Bool = false,
+    pageRefused: Bool = false
 ) -> SharedSDK.MeetingState {
     let statuses: [SharedSDK.MeetingTaskStatus] = [.open, .missed, .done, .doneElsewhere, .moved]
     return SharedSDK.MeetingState(
@@ -277,6 +294,9 @@ private func meetingState(
         recordings: [recordingRow(status: .done, pairing: .event)],
         working: true,
         writeFailure: SharedSDK.Failed(kind: nil),
-        transcriptsEnabled: transcriptsEnabled
+        transcriptsEnabled: transcriptsEnabled,
+        inSpace: inSpace,
+        readOnly: readOnly,
+        pageRefused: pageRefused
     )
 }

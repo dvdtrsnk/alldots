@@ -10,7 +10,9 @@ import TasksFeature
 /// between an event and a task. It opens on the page its target names. Each page is made the first time it is shown
 /// and stays as it was while the other one is in front. The page has its own stack: while the sheet shows it, the
 /// stack covers the one of the tab the sheet was presented over, so a transcript or the notes the page opens are
-/// pushed inside the sheet.
+/// pushed inside the sheet. The sheet of an event of a shared space has both pages in the space, and its page has no
+/// people, invitations or attendance; when the server refuses the member that page, the sheet shows its Podrobnosti
+/// alone.
 struct EventSheet: View {
 
     // MARK: - Dependencies
@@ -26,6 +28,8 @@ struct EventSheet: View {
     @State private var made: Set<EventSheetPage>
     /// The navigator of the page's own stack, once the page has been shown.
     @State private var pageNavigator: Navigator?
+    /// Whether the server refused the member the page of the event, which leaves the sheet with its Podrobnosti.
+    @State private var pageRefused = false
 
     // MARK: - Init
     init(target: ItemDetailsTarget, tab: AppTab, composition: AppComposition) {
@@ -40,7 +44,7 @@ struct EventSheet: View {
     var body: some View {
         ZStack {
             if made.contains(.details) { layer(.details) { details } }
-            if made.contains(.page) { layer(.page) { eventPage } }
+            if made.contains(.page) && !pageRefused { layer(.page) { eventPage } }
         }
         .onDisappear {
             if let pageNavigator { composition.navigation.uncover(tab, from: pageNavigator) }
@@ -51,15 +55,18 @@ struct EventSheet: View {
 // MARK: - Subviews
 private extension EventSheet {
 
-    /// The switch between the two pages; the page switched to is made when it is first shown.
-    var switcher: some View {
-        EventSheetSwitch(page: Binding(
-            get: { page },
-            set: { new in
-                made.insert(new)
-                page = new
-            }
-        ))
+    /// The switch between the two pages, which the sheet whose page was refused has no use for; the page switched to
+    /// is made when it is first shown.
+    @ViewBuilder var switcher: some View {
+        if !pageRefused {
+            EventSheetSwitch(page: Binding(
+                get: { page },
+                set: { new in
+                    made.insert(new)
+                    page = new
+                }
+            ))
+        }
     }
 
     /// `content`, in front while `shown` is the page, and hidden from touch and accessibility while it is not.
@@ -75,21 +82,27 @@ private extension EventSheet {
     var details: some View {
         TasksScreenFactory.details(
             makeModel: { [composition, target] in
-                composition.models.makeItemDetails(kind: target.kind, itemId: target.id)
+                composition.models(in: target.space).makeItemDetails(kind: target.kind, itemId: target.id)
             },
-            makeNote: { [composition] in composition.models.makeNoteEditor(source: $0) },
+            makeNote: { [composition, target] in composition.models(in: target.space).makeNoteEditor(source: $0) },
             pickers: ItemDetailsPickers(
-                invitees: { [composition] in composition.models.makeInviteePicker(invitesByMail: $0) },
-                members: { [composition] in composition.makeMemberPicker(in: nil, chosen: $0) }
+                invitees: { [composition, target] in
+                    composition.makeInviteePicker(in: target.space, invitesByMail: $0)
+                },
+                members: { [composition, target] in composition.makeMemberPicker(in: target.space, chosen: $0) }
             ),
-            router: composition.itemDetailsRouter(in: tab),
+            router: composition.itemDetailsRouter(in: tab, space: target.space),
             principal: switcher
         )
     }
 
     var eventPage: some View {
         ManagedNavigationStack { navigator in
-            Self.meeting(eventId: target.id, tab: tab, composition: composition)
+            Self.meeting(target: target, tab: tab, composition: composition) {
+                made.insert(.details)
+                page = .details
+                pageRefused = true
+            }
                 .toolbar {
                     PlainToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { Image(systemName: "xmark") }
@@ -105,12 +118,34 @@ private extension EventSheet {
         }
     }
 
-    /// The event's page, whose routes go onto the stack of `tab`, which the page's own stack covers.
-    static func meeting(eventId: String, tab: AppTab, composition: AppComposition) -> some View {
-        RecordingsScreenFactory.meeting(
-            makeModel: { composition.models.makeMeeting(eventId: eventId) },
-            makeRecorder: { composition.models.makeRecorder(eventId: eventId) },
-            router: composition.recordingsRouter(in: tab)
-        )
+    /// The event's page, whose routes go onto the stack of `tab`, which the page's own stack covers. The page of an
+    /// event of a shared space is made over that space's models. `pageRefused` runs when the server refuses the
+    /// member the page.
+    @ViewBuilder
+    static func meeting(
+        target: ItemDetailsTarget,
+        tab: AppTab,
+        composition: AppComposition,
+        pageRefused: @escaping @MainActor () -> Void
+    ) -> some View {
+        if let space = target.space {
+            RecordingsScreenFactory.meeting(
+                makeModel: { [id = target.id] in
+                    composition.models.makeSpace(spaceId: space).makeMeeting(eventId: id)
+                },
+                makeRecorder: { [id = target.id] in
+                    composition.models.makeSpace(spaceId: space).makeRecorder(eventId: id)
+                },
+                router: composition.recordingsRouter(in: tab, space: space),
+                pageRefused: pageRefused
+            )
+        } else {
+            RecordingsScreenFactory.meeting(
+                makeModel: { [id = target.id] in composition.models.makeMeeting(eventId: id) },
+                makeRecorder: { [id = target.id] in composition.models.makeRecorder(eventId: id) },
+                router: composition.recordingsRouter(in: tab),
+                pageRefused: pageRefused
+            )
+        }
     }
 }

@@ -11,6 +11,8 @@ enum UITestServer {
     static let spaceName = value("ALLDOTS_UI_TEST_SPACE_NAME") ?? "UI test space"
     /// The title of the task the server seeded in that space, dated today and assigned to the owner.
     static let taskTitle = "UI test task"
+    /// The title of the all-day event the server seeded in that space's calendar, dated today.
+    static let eventTitle = "UI test event"
 
     /// Whether the runner has the address and the sign-in of a test server.
     static var isAvailable: Bool { serverUrl != nil && email != nil && password != nil }

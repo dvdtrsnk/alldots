@@ -18,7 +18,11 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     private(set) var notes: [NoteEditorSource] = []
     private(set) var memberPickers: [[String]] = []
     private(set) var recordings = 0
-    private(set) var recorders = 0
+    private(set) var recorders: [String?] = []
+    /// What the page of an event shows; a test scripts a page the server refused.
+    var meetingState = MeetingState(phase: .content, title: "Space meeting", inSpace: true)
+    /// The event of each page asked for, in order.
+    private(set) var meetings: [String] = []
     private(set) var transcripts: [String] = []
 
     // MARK: - Init
@@ -63,14 +67,19 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
         return ScriptedRecordingsScreenModel(state: RecordingsState())
     }
 
-    func makeRecorder() -> any RecorderScreenModel {
-        recorders += 1
+    func makeRecorder(eventId: String?) -> any RecorderScreenModel {
+        recorders.append(eventId)
         return ScriptedRecorderScreenModel(state: RecorderState())
     }
 
     func makeTranscript(transcriptId: String) -> any TranscriptScreenModel {
         transcripts.append(transcriptId)
         return ScriptedTranscriptScreenModel(state: TranscriptState(inSpace: true))
+    }
+
+    func makeMeeting(eventId: String) -> any MeetingScreenModel {
+        meetings.append(eventId)
+        return ScriptedMeetingScreenModel(state: meetingState)
     }
 
     func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel {

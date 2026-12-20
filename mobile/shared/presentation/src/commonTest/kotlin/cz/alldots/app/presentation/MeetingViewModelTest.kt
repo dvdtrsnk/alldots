@@ -10,6 +10,7 @@ import cz.alldots.app.core.PlaybackSource
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RecordingPairing
 import cz.alldots.app.core.RecordingStatus
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
@@ -19,6 +20,7 @@ import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TranscriptCandidate
 import cz.alldots.app.domain.TranscriptDetail
 import cz.alldots.app.domain.TranscriptRepository
@@ -28,6 +30,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -161,6 +164,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         recordings: List<ScriptedStep<List<RecordingEntry>>> =
             listOf({ RepositoryResult.Content(listOf(recording())) }),
         enabledAppModules: Flow<Set<AppModuleKey>> = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS)),
+        access: SpaceAccess? = null,
     ): Setup {
         val eventCalls = CallScript(events)
         val recordingCalls = CallScript(recordings)
@@ -169,6 +173,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
             MeetingViewModel(
                 ref, ScriptedEvents(eventCalls), meeting, ScriptedEventRecordings(recordingCalls), tasks,
                 enabledAppModules = enabledAppModules,
+                access = access,
             )
         return Setup(meeting, eventCalls, recordingCalls, tasks, vm)
     }
@@ -616,4 +621,79 @@ class MeetingViewModelTest : MainDispatcherTest() {
         assertEquals("Moved meeting", vm.state.value.title)
         vm.close()
     }
+
+    @Test fun `the page of a space's event treats transcripts as on and says it is of a space`() = runTest(dispatcher) {
+        val s = setup(enabledAppModules = emptyFlow(), access = SpaceAccess { SpaceRole.EDITOR })
+        assertTrue(s.vm.state.value.inSpace)
+        runCurrent()
+
+        val state = s.vm.state.value
+        assertEquals(MeetingPhase.CONTENT, state.phase)
+        assertTrue(state.transcriptsEnabled)
+        assertTrue(state.inSpace)
+        assertFalse(state.readOnly)
+        assertEquals(listOf("ev-1"), s.meeting.pageRefs)
+        assertEquals(listOf("Prepare wireframes"), state.suggestions.map { it.text })
+        assertEquals(listOf("tr-1"), state.recordings.map { it.id })
+
+        s.vm.onAction(MeetingAction.AddTask("Call back"))
+        runCurrent()
+        assertEquals(listOf("add:ev-1:Call back"), s.meeting.writes)
+        s.vm.close()
+    }
+
+    @Test fun `the page of an event outside a space is not of one`() = runTest(dispatcher) {
+        val s = setup()
+        runCurrent()
+        assertFalse(s.vm.state.value.inSpace)
+        assertFalse(s.vm.state.value.readOnly)
+        s.vm.close()
+    }
+
+    @Test fun `a viewer reads the page of a space's event and adds and changes nothing`() = runTest(dispatcher) {
+        val s = setup(access = SpaceAccess { SpaceRole.VIEWER })
+        runCurrent()
+        assertTrue(s.vm.state.value.readOnly)
+        assertEquals(listOf("t1", "t2", "t3", "t4"), s.vm.state.value.tasks.map { it.id })
+
+        s.vm.onAction(MeetingAction.AddTask("Call back"))
+        s.vm.onAction(MeetingAction.ToggleTask("t1"))
+        s.vm.onAction(MeetingAction.AddSuggestion("tr-1", 0))
+        runCurrent()
+
+        assertEquals(emptyList(), s.meeting.writes)
+        assertEquals(emptyList(), s.tasks.writes)
+        assertEquals(1, s.events.calls)
+        s.vm.close()
+    }
+
+    @Test fun `a page the server refuses a viewer stays refused while an editor's failure is only retried`() =
+        runTest(dispatcher) {
+            val viewer = SpaceAccess { SpaceRole.VIEWER }
+            val refused = setup(
+                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(FailureKind.UNAUTHORIZED) })),
+                access = viewer,
+            )
+            runCurrent()
+            assertEquals(MeetingPhase.ERROR, refused.vm.state.value.phase)
+            assertTrue(refused.vm.state.value.pageRefused)
+            refused.vm.close()
+
+            val editor = setup(
+                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(FailureKind.UNAUTHORIZED) })),
+                access = SpaceAccess { SpaceRole.EDITOR },
+            )
+            runCurrent()
+            assertEquals(MeetingPhase.ERROR, editor.vm.state.value.phase)
+            assertFalse(editor.vm.state.value.pageRefused)
+            editor.vm.close()
+
+            val unreadable = setup(
+                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(UNREADABLE) })),
+                access = viewer,
+            )
+            runCurrent()
+            assertFalse(unreadable.vm.state.value.pageRefused)
+            unreadable.vm.close()
+        }
 }

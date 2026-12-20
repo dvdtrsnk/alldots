@@ -77,7 +77,9 @@ public struct MeetingPersonRow: Equatable, Sendable, Identifiable {
 
 /// The page of an event. `date` and `endDate` are `YYYY-MM-DD`, `timeFrom` and `timeTo` `HH:MM`; no `timeFrom` is an
 /// all-day event. `transcriptsEnabled` is whether the Transcripts app module is switched on, which the suggestions, the
-/// recordings and the recorder depend on.
+/// recordings and the recorder depend on. `inSpace` is the page of an event of a shared space and `readOnly` a member
+/// of it who can only read; `pageRefused` is a page the server refused that member, whose event then shows only its
+/// Podrobnosti.
 public struct MeetingState: Equatable, Sendable {
 
     public var phase: MeetingPhase
@@ -99,6 +101,9 @@ public struct MeetingState: Equatable, Sendable {
     public var working: Bool
     public var writeFailure: Failed?
     public var transcriptsEnabled: Bool
+    public var inSpace: Bool
+    public var readOnly: Bool
+    public var pageRefused: Bool
 
     public init(
         phase: MeetingPhase = .loading,
@@ -119,7 +124,10 @@ public struct MeetingState: Equatable, Sendable {
         recordings: [RecordingRow] = [],
         working: Bool = false,
         writeFailure: Failed? = nil,
-        transcriptsEnabled: Bool = false
+        transcriptsEnabled: Bool = false,
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        pageRefused: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -140,6 +148,9 @@ public struct MeetingState: Equatable, Sendable {
         self.working = working
         self.writeFailure = writeFailure
         self.transcriptsEnabled = transcriptsEnabled
+        self.inSpace = inSpace
+        self.readOnly = readOnly
+        self.pageRefused = pageRefused
     }
 }
 

@@ -29,6 +29,7 @@ const DEFAULT_BACKEND = join(MOBILE, "..", "backend");
 const SPACE_NAME = "UI test space";
 const PROJECT_NAME = "UI test project";
 const TASK_TITLE = "UI test task";
+const EVENT_TITLE = "UI test event";
 const HTTP_TIMEOUT_MS = 30_000;
 const HEALTH_TIMEOUT_MS = 90_000;
 
@@ -355,27 +356,34 @@ export function dayInTimeZone(timeZone, now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
-/** One project in the space and its task, dated today in the space's time zone and assigned to the owner. */
-async function createSpaceContent(serverUrl, token, space, ownerId) {
+/**
+ * One project in the space, its task and an all-day event, each dated today in the space's time zone; the task is
+ * assigned to the owner and the event is in the space's default calendar.
+ */
+export async function createSpaceContent(serverUrl, token, space, ownerId, send = request) {
   const spaceId = space.id;
   if (typeof space.timezone !== "string") throw new Error("the created space has no time zone");
   const base = `/api/spaces/${spaceId}`;
-  const catalog = await request(serverUrl, "GET", `${base}/api/databases`, { token });
+  const catalog = await send(serverUrl, "GET", `${base}/api/databases`, { token });
   const databaseOf = (key) => {
     const found = catalog.databases.find((database) => database.key === key);
     if (!found) throw new Error(`the space has no ${key} database`);
     return found.id;
   };
-  const project = await request(serverUrl, "POST", `${base}/api/databases/${databaseOf("projects")}/items`, {
+  const project = await send(serverUrl, "POST", `${base}/api/databases/${databaseOf("projects")}/items`, {
     token,
     body: { properties: { name: PROJECT_NAME, status: "inProgress" } },
   });
-  await request(serverUrl, "POST", `${base}/api/databases/${databaseOf("tasks")}/items`, {
+  await send(serverUrl, "POST", `${base}/api/databases/${databaseOf("tasks")}/items`, {
     token,
     body: {
       properties: { name: TASK_TITLE, status: "notDone", date: dayInTimeZone(space.timezone), assignees: [ownerId] },
       relations: [{ propertyKey: "project", targetItemIds: [project.id] }],
     },
+  });
+  await send(serverUrl, "POST", `${base}/api/databases/${databaseOf("events")}/items`, {
+    token,
+    body: { properties: { name: EVENT_TITLE, date: dayInTimeZone(space.timezone) } },
   });
 }
 

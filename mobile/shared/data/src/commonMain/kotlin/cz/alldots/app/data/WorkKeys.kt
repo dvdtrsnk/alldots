@@ -47,9 +47,14 @@ internal object WorkKeys {
     /** The relations a task list expands: the project and the parent task. */
     val listRelations: Map<String, List<String>> = mapOf(PROJECT to emptyList(), PARENT to emptyList())
 
-    /** The relations the Podrobnosti sheet expands. */
+    /** The relations the Podrobnosti sheet expands; an event has no parent, which only a task or a project has. */
     fun detailRelations(kind: ItemKind): Map<String, List<String>> = when (kind) {
         ItemKind.TASK -> listRelations + mapOf(PEOPLE to emptyList(), FILES to emptyList(), HOST_EVENTS to emptyList())
-        ItemKind.EVENT -> listRelations + mapOf(PEOPLE to emptyList(), FILES to emptyList(), COMPANY to emptyList())
+        ItemKind.EVENT -> mapOf(
+            PROJECT to emptyList(),
+            PEOPLE to emptyList(),
+            FILES to emptyList(),
+            COMPANY to emptyList(),
+        )
     }
 }

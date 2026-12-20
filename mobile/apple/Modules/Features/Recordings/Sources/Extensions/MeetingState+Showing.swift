@@ -4,7 +4,8 @@ import CoreKit
 extension MeetingState {
 
     /// Whether the page of the event lists its recordings, with the way to record or import one. They belong to the
-    /// Transcripts app module and are left out while it is switched off.
+    /// Transcripts app module and are left out while it is switched off. A member who can only read sees them but has
+    /// no way to record or import one.
     var showsRecordings: Bool { transcriptsEnabled }
 
     /// Whether the page carries the recorder. It belongs to the Transcripts app module and is left out while that is
@@ -12,8 +13,16 @@ extension MeetingState {
     /// take that is open, a file on its way, a file that failed to upload and is kept on the device. A recorder that
     /// failed without a file, or that is idle, only offers a new take, so it goes.
     func showsRecorder(_ recorder: RecorderState) -> Bool {
-        transcriptsEnabled || recorder.holdsATake
+        (transcriptsEnabled && offersChanges) || recorder.holdsATake
     }
+
+    /// Whether the page offers to record, import, add a task or finish one. A member of a space who can only read
+    /// has none of it.
+    var offersChanges: Bool { !readOnly }
+
+    /// Whether the page lists the people of the event and has a way to its notes. An event of a space keeps its
+    /// people, invitations and attendance personal, and its notes are not opened from the space.
+    var showsPeopleAndNotes: Bool { !inSpace }
 }
 
 // MARK: - Take in hand

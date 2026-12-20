@@ -141,7 +141,8 @@ class RecordingsSDKTest {
         runTest(dispatcher) {
             val space = HomeSDK().space("space-1")
             assertNotSame(space.recordingsViewModel(), space.recordingsViewModel())
-            assertNotSame(space.recorderViewModel(), space.recorderViewModel())
+            assertNotSame(space.recorderViewModel(null), space.recorderViewModel("e"))
+            assertNotSame(space.meetingViewModel("e"), space.meetingViewModel("e"))
             assertNotSame(space.transcriptViewModel("t"), space.transcriptViewModel("t"))
             val list = space.recordingsViewModel()
             runCurrent()
@@ -154,7 +155,7 @@ class RecordingsSDKTest {
             val recorder = MuteRecorder()
             val player = SilentPlayer()
             val space = HomeSDK(recorder = recorder, player = player).space("space-1")
-            val recorderModel = space.recorderViewModel()
+            val recorderModel = space.recorderViewModel(null)
             runCurrent()
             recorderModel.onAction(RecorderAction.Start)
             assertEquals(1, recorder.asked)

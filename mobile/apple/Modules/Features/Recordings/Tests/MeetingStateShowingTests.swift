@@ -30,8 +30,40 @@ final class MeetingStateShowingTests: XCTestCase {
         }
     }
 
+    // MARK: - Space
+    func testAViewersPageOfASpaceEventHasNoRecorderUnlessItHoldsATakeOnlyItCanEnd() {
+        for recorder in RecorderInHand.every {
+            XCTAssertEqual(
+                page(transcriptsEnabled: true, inSpace: true, readOnly: true).showsRecorder(recorder.state),
+                recorder.holdsATake,
+                "viewer, \(recorder.name)"
+            )
+            XCTAssertTrue(
+                page(transcriptsEnabled: true, inSpace: true, readOnly: false).showsRecorder(recorder.state),
+                "editor, \(recorder.name)"
+            )
+        }
+    }
+
+    func testAViewerOffersNoChangeAndAnEditorsPageDoes() {
+        XCTAssertFalse(page(transcriptsEnabled: true, inSpace: true, readOnly: true).offersChanges)
+        XCTAssertTrue(page(transcriptsEnabled: true, inSpace: true, readOnly: false).offersChanges)
+        XCTAssertTrue(page(transcriptsEnabled: true).offersChanges)
+    }
+
+    func testTheEventOfASpaceListsNeitherItsPeopleNorItsNotes() {
+        XCTAssertFalse(page(transcriptsEnabled: true, inSpace: true).showsPeopleAndNotes)
+        XCTAssertTrue(page(transcriptsEnabled: true).showsPeopleAndNotes)
+    }
+
     // MARK: - Helpers
-    private func page(transcriptsEnabled: Bool) -> MeetingState {
-        MeetingState(phase: .content, title: "Client meeting", transcriptsEnabled: transcriptsEnabled)
+    private func page(transcriptsEnabled: Bool, inSpace: Bool = false, readOnly: Bool = false) -> MeetingState {
+        MeetingState(
+            phase: .content,
+            title: "Client meeting",
+            transcriptsEnabled: transcriptsEnabled,
+            inSpace: inSpace,
+            readOnly: readOnly
+        )
     }
 }
