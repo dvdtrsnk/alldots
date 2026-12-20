@@ -131,8 +131,8 @@ class HomeSDK(
     sessionStorage: SessionStorage = InMemorySessionStorage(),
     device: DeviceInfo =
         DeviceInfo(AppPlatform.IOS, "00000000-0000-4000-8000-000000000000", "Device", "iphone", "0", "0"),
-    recorder: AudioRecorder = UnavailableAudioRecorder(),
-    player: AudioPlayer = UnavailableAudioPlayer(),
+    private val recorder: AudioRecorder = UnavailableAudioRecorder(),
+    private val player: AudioPlayer = UnavailableAudioPlayer(),
     pushSubscriptions: PushSubscriptionStorage = InMemoryPushSubscriptionStorage(),
     cacheDirectory: String? = null,
     dataDirectory: String? = null,
@@ -217,6 +217,8 @@ class HomeSDK(
                 undo,
                 lostSpaces,
                 calendarChanges,
+                recorder,
+                player,
             )
             if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
                 auth.api.spaceEpoch(spaceId) == epoch

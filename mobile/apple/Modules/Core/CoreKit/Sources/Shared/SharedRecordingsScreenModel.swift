@@ -50,7 +50,8 @@ extension SharedRecordingsScreenModel {
             phase: phase(state.phase),
             failure: state.failure.map(FailureKind.init),
             refreshing: state.refreshing,
-            recordings: state.recordings.map(RecordingRow.init)
+            recordings: state.recordings.map(RecordingRow.init),
+            readOnly: state.readOnly
         )
     }
 

@@ -11,22 +11,59 @@ extension AppScene {
     @ViewBuilder
     static func recordingsDestinationView(_ destination: AppDestination, composition: AppComposition) -> some View {
         switch destination {
-        case .recordings(let tab):
-            RecordingsScreenFactory.recordings(
-                makeModel: { composition.models.makeRecordings() },
-                makeRecorder: { composition.models.makeRecorder(eventId: nil) },
-                router: composition.recordingsRouter(in: tab)
-            )
-        case .transcript(let recordingId, let tab):
-            RecordingsScreenFactory.transcript(
-                makeModel: { composition.models.makeTranscript(transcriptId: recordingId) },
-                router: composition.recordingsRouter(in: tab)
-            )
+        case .recordings(let tab, let space):
+            recordingsView(tab: tab, space: space, composition: composition)
+        case .transcript(let recordingId, let tab, let space):
+            transcriptView(recordingId: recordingId, tab: tab, space: space, composition: composition)
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders,
              .mailCompose, .projectMailSignals, .sempProjectAgent, .sempStatus, .appBlockingSettings, .calendarAgenda,
              .habits:
             EmptyView()
+        }
+    }
+}
+
+// MARK: - Recordings of a space
+private extension AppScene {
+
+    /// The recordings of the shared space `space`, or the person's own when it is nil; a space's models come from the
+    /// space, so none is made over the person's own data.
+    @ViewBuilder
+    static func recordingsView(tab: AppTab, space: String?, composition: AppComposition) -> some View {
+        if let space {
+            RecordingsScreenFactory.recordings(
+                makeModel: { composition.models.makeSpace(spaceId: space).makeRecordings() },
+                makeRecorder: { composition.models.makeSpace(spaceId: space).makeRecorder() },
+                router: composition.recordingsRouter(in: tab, space: space)
+            )
+        } else {
+            RecordingsScreenFactory.recordings(
+                makeModel: { composition.models.makeRecordings() },
+                makeRecorder: { composition.models.makeRecorder(eventId: nil) },
+                router: composition.recordingsRouter(in: tab)
+            )
+        }
+    }
+
+    /// The transcript of a recording of the shared space `space`, or of the person's own when it is nil.
+    @ViewBuilder
+    static func transcriptView(
+        recordingId: String,
+        tab: AppTab,
+        space: String?,
+        composition: AppComposition
+    ) -> some View {
+        if let space {
+            RecordingsScreenFactory.transcript(
+                makeModel: { composition.models.makeSpace(spaceId: space).makeTranscript(transcriptId: recordingId) },
+                router: composition.recordingsRouter(in: tab, space: space)
+            )
+        } else {
+            RecordingsScreenFactory.transcript(
+                makeModel: { composition.models.makeTranscript(transcriptId: recordingId) },
+                router: composition.recordingsRouter(in: tab)
+            )
         }
     }
 }

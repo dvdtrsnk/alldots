@@ -28,6 +28,24 @@ final class SharedSpaceScreenModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheRecordingsRecorderAndTranscriptOfASpaceAreTheBridgesOfItsKotlinViewModels() throws {
+        let space = isolatedFactory().makeSpace(spaceId: "s1")
+        XCTAssertNotNil(space.makeRecordings() as? SharedRecordingsScreenModel)
+        XCTAssertNotNil(space.makeRecorder() as? SharedRecorderScreenModel)
+        let transcript = try XCTUnwrap(space.makeTranscript(transcriptId: "r1") as? SharedTranscriptScreenModel)
+        XCTAssertTrue(transcript.state.inSpace)
+        XCTAssertFalse(transcript.state.readOnly)
+    }
+
+    @MainActor
+    func testTheTranscriptOfThePersonalFactoryIsNotInASpace() throws {
+        let transcript = try XCTUnwrap(
+            isolatedFactory().makeTranscript(transcriptId: "r1") as? SharedTranscriptScreenModel
+        )
+        XCTAssertFalse(transcript.state.inSpace)
+    }
+
+    @MainActor
     func testTheScreensOfThePersonalFactoryAreNotInASpace() throws {
         let factory = isolatedFactory()
         XCTAssertFalse(try XCTUnwrap(factory.makeTasks(start: TasksStart()) as? SharedTasksScreenModel).state.inSpace)

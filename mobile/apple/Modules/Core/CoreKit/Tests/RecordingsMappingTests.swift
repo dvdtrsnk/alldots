@@ -15,7 +15,9 @@ final class RecordingsMappingTests: XCTestCase {
             (.loading, .loading), (.content, .content), (.error, .error)
         ]
         for (shared, expected) in phases {
-            let state = SharedSDK.RecordingsState(phase: shared, failure: nil, refreshing: false, recordings: [])
+            let state = SharedSDK.RecordingsState(
+                phase: shared, failure: nil, refreshing: false, recordings: [], readOnly: false
+            )
             XCTAssertEqual(SharedRecordingsScreenModel.state(state).phase, expected)
         }
         let statuses: [(SharedSDK.RecordingStatus?, CoreKit.RecordingStatus?)] = [
@@ -40,11 +42,13 @@ final class RecordingsMappingTests: XCTestCase {
                 phase: .error,
                 failure: .unavailable,
                 refreshing: true,
-                recordings: [recordingRow(status: .processing, pairing: .processing)]
+                recordings: [recordingRow(status: .processing, pairing: .processing)],
+                readOnly: true
             )
         )
         XCTAssertEqual(state.failure, .unavailable)
         XCTAssertTrue(state.refreshing)
+        XCTAssertTrue(state.readOnly)
         let row = state.recordings[0]
         XCTAssertEqual(row.id, "r1")
         XCTAssertEqual(row.name, "Client meeting")

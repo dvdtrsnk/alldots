@@ -23,12 +23,16 @@ data class RecordingRow(
             pairing == RecordingPairing.PROCESSING
 }
 
-/** [refreshing] is true while a [RecordingsAction.Refresh] reads again with the list on screen. */
+/**
+ * [refreshing] is true while a [RecordingsAction.Refresh] reads again with the list on screen. [readOnly] is a member
+ * of a space who can only read, which has no recorder.
+ */
 data class RecordingsState(
     val phase: RecordingsPhase = RecordingsPhase.LOADING,
     val failure: FailureKind? = null,
     val refreshing: Boolean = false,
     val recordings: List<RecordingRow> = emptyList(),
+    val readOnly: Boolean = false,
 )
 
 sealed interface RecordingsAction {

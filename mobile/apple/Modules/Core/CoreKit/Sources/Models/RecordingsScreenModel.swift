@@ -67,17 +67,21 @@ public struct RecordingsState: Equatable, Sendable {
     public var failure: FailureKind?
     public var refreshing: Bool
     public var recordings: [RecordingRow]
+    /// A member of a space who can only read, which has no recorder.
+    public var readOnly: Bool
 
     public init(
         phase: RecordingsPhase = .loading,
         failure: FailureKind? = nil,
         refreshing: Bool = false,
-        recordings: [RecordingRow] = []
+        recordings: [RecordingRow] = [],
+        readOnly: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
         self.refreshing = refreshing
         self.recordings = recordings
+        self.readOnly = readOnly
     }
 }
 

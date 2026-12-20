@@ -32,6 +32,8 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         )
         XCTAssertEqual(state.writeFailure, Failed(kind: .rejected))
         XCTAssertTrue(state.working)
+        XCTAssertTrue(state.inSpace)
+        XCTAssertTrue(state.readOnly)
     }
 
     @MainActor
@@ -62,7 +64,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
                 summary: nil, decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
                 speakerMenu: nil, candidates: [], player: SharedSDK.TranscriptPlayer(
                     available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
-                ), working: false, writeFailure: nil
+                ), working: false, writeFailure: nil, inSpace: false, readOnly: false
             )
             let mapped = SharedTranscriptScreenModel.state(state)
             XCTAssertEqual(mapped.phase, expected)
@@ -215,7 +217,9 @@ private func transcriptState() -> SharedSDK.TranscriptState {
             available: true, failed: false, playing: true, position: 12.5, duration: 100, rate: 1.5
         ),
         working: true,
-        writeFailure: SharedSDK.Failed(kind: .rejected)
+        writeFailure: SharedSDK.Failed(kind: .rejected),
+        inSpace: true,
+        readOnly: true
     )
 }
 

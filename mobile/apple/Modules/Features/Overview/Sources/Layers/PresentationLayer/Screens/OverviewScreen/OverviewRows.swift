@@ -8,8 +8,8 @@ enum OverviewRows {
 
     // MARK: - Sections
     /// The cards of the overview in the order they are shown: each with the key of its title and its rows, none for a
-    /// card without a row. The overview of a space has the Tasks row, the projects and the collections, and the
-    /// personal one lists the shared spaces below its collections.
+    /// card without a row. The overview of a space has the Tasks and Recordings rows, the projects and the
+    /// collections, and the personal one lists the shared spaces below its collections.
     static func sections(_ content: OverviewContent) -> [OverviewSection] {
         [
             OverviewSection(titleKey: "overview.section.main", rows: main(content)),
@@ -21,7 +21,7 @@ enum OverviewRows {
 
     // MARK: - Main
     static func main(_ content: OverviewContent) -> [OverviewRow] {
-        content.inSpace ? [tasks] : communication(content) + planning(content)
+        content.inSpace ? [tasks, recordingsRow] : communication(content) + planning(content)
     }
 
     private static func communication(_ content: OverviewContent) -> [OverviewRow] {
@@ -47,19 +47,22 @@ enum OverviewRows {
         ] + recordings(content)
     }
 
-    /// The Recordings row, which belongs to the Transcripts app module.
+    /// The Recordings row of the person's own overview, which belongs to the Transcripts app module.
     private static func recordings(_ content: OverviewContent) -> [OverviewRow] {
-        guard content.transcriptsEnabled else { return [] }
-        return [
-            OverviewRow(
-                id: "recordings",
-                symbol: "mic",
-                tile: .tile("#1C1C1E"),
-                title: Text("overview.row.recordings", bundle: .module),
-                target: .recordings,
-                identifier: OverviewIdentifiers.rowPrefix + "recordings"
-            )
-        ]
+        content.transcriptsEnabled ? [recordingsRow] : []
+    }
+
+    /// The Recordings row. A space's overview always has it: its Transcripts app module is on from the space's
+    /// provisioning and nothing switches it.
+    private static var recordingsRow: OverviewRow {
+        OverviewRow(
+            id: "recordings",
+            symbol: "mic",
+            tile: .tile("#1C1C1E"),
+            title: Text("overview.row.recordings", bundle: .module),
+            target: .recordings,
+            identifier: OverviewIdentifiers.rowPrefix + "recordings"
+        )
     }
 
     private static func planning(_ content: OverviewContent) -> [OverviewRow] {

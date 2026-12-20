@@ -1,6 +1,5 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.PlaybackSource
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TranscriptCandidate
@@ -56,9 +55,6 @@ class HttpTranscriptRepository(private val api: AuthenticatedApi) : TranscriptRe
     override suspend fun removeTask(transcriptId: String, actionItemId: Int): RepositoryResult<Unit> =
         api.send(HttpMethod.Delete, "/api/transcripts/$transcriptId/action-items/$actionItemId/task").ignoreBody()
 
-    override suspend fun playback(blobId: String): RepositoryResult<PlaybackSource> {
-        val session = api.session() ?: return RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
-        val url = "${session.serverUrl}/api/blobs/$blobId"
-        return RepositoryResult.Content(PlaybackSource(url, "Bearer ${session.token}"))
-    }
+    override suspend fun playback(blobId: String): RepositoryResult<PlaybackSource> =
+        api.playbackSource("/api/blobs/$blobId")
 }

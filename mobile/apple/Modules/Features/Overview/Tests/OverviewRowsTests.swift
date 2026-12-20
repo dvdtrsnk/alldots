@@ -142,7 +142,7 @@ final class OverviewRowsTests: XCTestCase {
         XCTAssertTrue(OverviewRows.spaces(OverviewContent()).isEmpty)
     }
 
-    func testTheOverviewOfASpaceHasTheTasksPinnedProjectsAllProjectsAndTheCollectionsAndNothingElse() {
+    func testTheOverviewOfASpaceHasTheTasksTheRecordingsPinnedProjectsAllProjectsAndTheCollectionsAndNothingElse() {
         let content = OverviewContent(
             accountEmail: "me@example.test",
             inboxPending: 4,
@@ -168,18 +168,28 @@ final class OverviewRowsTests: XCTestCase {
         let targets = sections.flatMap(\.rows).map(\.target)
         XCTAssertEqual(
             targets,
-            [.tasks, .allProjects, .project(id: "p1"), .collection(ownerModuleId: "files", databaseId: "d1")]
+            [
+                .tasks, .recordings, .allProjects, .project(id: "p1"),
+                .collection(ownerModuleId: "files", databaseId: "d1")
+            ]
         )
-        let forbidden: [OverviewTarget] = [.inbox, .mail, .recordings, .habits, .finance, .profile, .space(id: "s1")]
+        let forbidden: [OverviewTarget] = [.inbox, .mail, .habits, .finance, .profile, .space(id: "s1")]
         for target in forbidden {
             XCTAssertFalse(targets.contains(target), "\(target) is not offered in a space")
         }
         XCTAssertEqual(sections.flatMap(\.rows).map(\.trailing).filter { $0 != .none }, [])
     }
 
-    func testAnEmptySpaceStillOffersItsTasksAndAllProjects() {
+    func testASpaceOffersItsRecordingsWhateverTheTranscriptsSwitchOfThePersonSays() {
+        for transcripts in [true, false] {
+            let content = OverviewContent(transcriptsEnabled: transcripts, inSpace: true)
+            XCTAssertEqual(OverviewRows.main(content).map(\.target), [.tasks, .recordings], "\(transcripts)")
+        }
+    }
+
+    func testAnEmptySpaceStillOffersItsTasksItsRecordingsAndAllProjects() {
         let sections = OverviewRows.sections(OverviewContent(inSpace: true))
-        XCTAssertEqual(sections.flatMap(\.rows).map(\.target), [.tasks, .allProjects])
+        XCTAssertEqual(sections.flatMap(\.rows).map(\.target), [.tasks, .recordings, .allProjects])
     }
 
     // MARK: - Search scopes

@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 private val TAKE = CapturedAudio("/tmp/take.m4a", "take.m4a", "audio/mp4", "2026-10-16T10:00:00+02:00", 42)
 
 /** A device recorder that logs every call; [allowed] and [starts] script the microphone, [stopped] the file. */
-private class LoggedRecorder(
+internal class LoggedRecorder(
     var allowed: Boolean = true,
     var starts: Boolean = true,
     var stopped: CapturedAudio? = TAKE,
@@ -74,7 +74,7 @@ private class LoggedRecorder(
     }
 }
 
-private class UploadingRecordings(private val uploads: List<ScriptedStep<Unit>>) : RecordingsRepository {
+internal class UploadingRecordings(private val uploads: List<ScriptedStep<Unit>>) : RecordingsRepository {
     val calls = CallScript(uploads)
     val sent = mutableListOf<Pair<String, String?>>()
 

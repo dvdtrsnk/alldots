@@ -100,7 +100,7 @@ extension SmokeFlowTests {
 }
 
 // MARK: - Helpers
-private extension XCUIApplication {
+extension XCUIApplication {
 
     /// Waits for `element` and swipes the screen up until it can be tapped, at most ten times: a row below the screen
     /// is not in the accessibility tree before it is scrolled to, and one the app still loads appears while waiting.

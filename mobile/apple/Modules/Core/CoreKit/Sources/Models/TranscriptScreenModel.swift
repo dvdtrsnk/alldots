@@ -167,6 +167,10 @@ public struct TranscriptState: Equatable, Sendable {
     public var player: TranscriptPlayer
     public var working: Bool
     public var writeFailure: Failed?
+    /// A transcript of a shared space, whose event has no page to open.
+    public var inSpace: Bool
+    /// A member of a space who can only read: no speaker is named and no action item is taken up.
+    public var readOnly: Bool
 
     public init(
         phase: TranscriptPhase = .loading,
@@ -193,7 +197,9 @@ public struct TranscriptState: Equatable, Sendable {
         candidates: [TranscriptCandidateRow] = [],
         player: TranscriptPlayer = TranscriptPlayer(),
         working: Bool = false,
-        writeFailure: Failed? = nil
+        writeFailure: Failed? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -220,6 +226,8 @@ public struct TranscriptState: Equatable, Sendable {
         self.player = player
         self.working = working
         self.writeFailure = writeFailure
+        self.inSpace = inSpace
+        self.readOnly = readOnly
     }
 }
 

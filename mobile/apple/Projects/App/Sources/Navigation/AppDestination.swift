@@ -62,10 +62,12 @@ enum AppDestination: Hashable {
 
     /// The habits, on the stack of `tab`: the tracked task series with their streaks and days.
     case habits(tab: AppTab)
-    /// The recordings, on the stack of `tab`: the list and the recorder of a recording without an event.
-    case recordings(tab: AppTab)
-    /// The transcript of the recording `recordingId`, on the stack of `tab`.
-    case transcript(recordingId: String, tab: AppTab)
+    /// The recordings, on the stack of `tab`: the list and the recorder of a recording without an event; `space` is the
+    /// shared space whose recordings they are, nil for the person's own.
+    case recordings(tab: AppTab, space: String? = nil)
+    /// The transcript of the recording `recordingId`, on the stack of `tab`; `space` is the shared space it belongs to,
+    /// nil for the person's own.
+    case transcript(recordingId: String, tab: AppTab, space: String? = nil)
 
     /// The calendar as a list from `day` (`YYYY-MM-DD`) on, on the Calendar tab's stack.
     case calendarAgenda(day: String, searching: Bool = false)
@@ -94,11 +96,12 @@ extension AppDestination {
         switch self {
         case .space(let spaceId, _, _): spaceId
         case .tasks(_, _, let space), .collection(_, _, let space), .collectionItem(_, _, _, let space),
-             .itemSheet(_, _, _, let space), .notes(_, _, _, _, let space): space
+             .itemSheet(_, _, _, let space), .notes(_, _, _, _, let space), .recordings(_, let space),
+             .transcript(_, _, let space): space
         case .details(let target): target.space
         case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox, .mailList,
              .mailThread, .mailFolders, .mailCompose, .projectMailSignals, .sempProjectAgent, .sempStatus,
-             .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda: nil
+             .appBlockingSettings, .habits, .calendarAgenda: nil
         }
     }
 }
