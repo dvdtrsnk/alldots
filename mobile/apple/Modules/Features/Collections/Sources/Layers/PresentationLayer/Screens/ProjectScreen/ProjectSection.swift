@@ -1,45 +1,54 @@
 import DesignSystem
 import SwiftUI
 
+/// How big a heading of a project's page is, the way the toggle headings of a note nest: each level is smaller than the
+/// one it sits in and its content starts under the title of its heading.
+enum ProjectHeadingLevel {
+
+    case one
+    case two
+    case three
+
+    // MARK: - Font
+    var font: Font {
+        switch self {
+        case .one: .title2.weight(.bold)
+        case .two: .title3.weight(.bold)
+        case .three: .headline.weight(.bold)
+        }
+    }
+}
+
 /// The heading of a section of a project's page, as the diary's sections have it: a bold title with an optional count.
 struct ProjectHeading: View {
 
     // MARK: - Dependencies
     let title: Text
     var count: Int?
-    var isMinor = false
-    var isGroup = false
+    var level = ProjectHeadingLevel.one
     var isDimmed = false
 
     // MARK: - Init
-    init(title: LocalizedStringKey, count: Int? = nil, isGroup: Bool = false) {
-        self.init(text: Text(title, bundle: .module), count: count, isMinor: false, isGroup: isGroup)
+    init(title: LocalizedStringKey, count: Int? = nil, level: ProjectHeadingLevel = .one) {
+        self.init(text: Text(title, bundle: .module), count: count, level: level)
     }
 
-    init(verbatim title: String, count: Int? = nil, isMinor: Bool = false, isDimmed: Bool = false) {
-        self.init(text: Text(verbatim: title), count: count, isMinor: isMinor, isDimmed: isDimmed)
+    init(verbatim title: String, count: Int? = nil, level: ProjectHeadingLevel, isDimmed: Bool = false) {
+        self.init(text: Text(verbatim: title), count: count, level: level, isDimmed: isDimmed)
     }
 
-    private init(text: Text, count: Int?, isMinor: Bool, isGroup: Bool = false, isDimmed: Bool = false) {
+    private init(text: Text, count: Int?, level: ProjectHeadingLevel, isDimmed: Bool = false) {
         title = text
         self.count = count
-        self.isMinor = isMinor
-        self.isGroup = isGroup
+        self.level = level
         self.isDimmed = isDimmed
-    }
-
-    /// The main sections have the diary's heading, what they lead to a smaller one and a group inside a section the
-    /// smallest.
-    private var font: Font {
-        if isGroup { return .subheadline.weight(.bold) }
-        return isMinor ? .headline.weight(.bold) : .title2.weight(.bold)
     }
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
             title
-                .font(font)
+                .font(level.font)
                 .tracking(-0.3)
                 .foregroundStyle(isDimmed ? Theme.Colors.secondaryText : Color.primary)
             if let count {
@@ -53,15 +62,15 @@ struct ProjectHeading: View {
     }
 }
 
-/// A section of a project's page that its heading opens and closes with the diary's chevron, its rows straight on the
-/// page without a card.
+/// A section of a project's page that its heading opens and closes with the diary's chevron, its content straight on
+/// the page without a card. The content of a section that holds headings starts under its title (`indentsContent`).
 struct ProjectSection<Content: View>: View {
 
     // MARK: - Dependencies
     let title: LocalizedStringKey
     var count: Int?
-    /// A group inside another section, with the smallest heading.
-    var isGroup = false
+    var level = ProjectHeadingLevel.one
+    var indentsContent = true
     @Binding var isOpen: Bool
     let identifier: String
     @ViewBuilder let content: Content
@@ -74,7 +83,7 @@ struct ProjectSection<Content: View>: View {
             } label: {
                 HStack(spacing: Theme.Spacing.medium) {
                     ChevronSlot(symbol: "chevron.right", rotation: .degrees(isOpen ? 90 : 0))
-                    ProjectHeading(title: title, count: count, isGroup: isGroup)
+                    ProjectHeading(title: title, count: count, level: level)
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
@@ -84,7 +93,16 @@ struct ProjectSection<Content: View>: View {
                 Text(isOpen ? "project.section.expanded" : "project.section.collapsed", bundle: .module)
             )
             .accessibilityIdentifier(identifier)
-            if isOpen { content }
+            if isOpen {
+                if indentsContent {
+                    HStack(alignment: .top, spacing: Theme.Spacing.medium) {
+                        ChevronSlot(symbol: "chevron.right").hidden()
+                        content.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    content
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

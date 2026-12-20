@@ -119,7 +119,7 @@ private extension ProjectContent {
                 verbatim: collection.name,
                 // swiftlint:disable:next empty_count
                 count: collection.count > 0 ? collection.count : nil,
-                isMinor: true
+                level: .two
             ),
             identifier: CollectionsIdentifiers.relatedPrefix + collection.databaseId
         ) { send(.navigate(.openRelated(databaseId: collection.databaseId))) }
@@ -129,6 +129,7 @@ private extension ProjectContent {
     var contentSection: some View {
         ProjectSection(
             title: "project.content",
+            indentsContent: false,
             isOpen: binding(.content),
             identifier: CollectionsIdentifiers.projectContent
         ) {

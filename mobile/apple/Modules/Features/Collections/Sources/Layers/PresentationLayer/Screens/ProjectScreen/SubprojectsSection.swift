@@ -21,7 +21,7 @@ struct SubprojectsSection: View {
         if !project.subprojects.isEmpty {
             ProjectSection(
                 title: "project.subprojects",
-                isGroup: true,
+                level: .two,
                 isOpen: $isOpen,
                 identifier: CollectionsIdentifiers.projectSubprojects
             ) {
@@ -45,7 +45,7 @@ private extension SubprojectsSection {
         ProjectLinkHeading(
             heading: ProjectHeading(
                 verbatim: line.project.title,
-                isMinor: true,
+                level: .three,
                 isDimmed: line.project.closed
             ),
             identifier: CollectionsIdentifiers.subprojectPrefix + line.id
