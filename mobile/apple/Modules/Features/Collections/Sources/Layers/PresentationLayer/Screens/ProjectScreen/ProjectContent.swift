@@ -42,14 +42,6 @@ struct ProjectContent: View {
                     identifier: CollectionsIdentifiers.projectTasks,
                     open: { show(.tasks) }
                 )
-                if let project = state.project {
-                    SubprojectsSection(
-                        project: project,
-                        isOpen: binding(.subprojects),
-                        send: send,
-                        open: { show(.project($0)) }
-                    )
-                }
                 relatedSection
                 contentSection
             }
@@ -92,19 +84,29 @@ struct ProjectContent: View {
 private extension ProjectContent {
 
     /// The collections that can point at the project, each with the number of its items there; the tasks and the
-    /// subprojects have sections of their own.
+    /// subprojects are in a group of their own.
     var collections: [RelatedView] {
         state.related.filter { $0.databaseKey != DatabaseKey.tasks && $0.databaseKey != DatabaseKey.projects }
     }
 
+    var hasSubprojects: Bool { !(state.project?.subprojects.isEmpty ?? true) }
+
     @ViewBuilder var relatedSection: some View {
-        if !collections.isEmpty {
+        if !collections.isEmpty || hasSubprojects {
             ProjectSection(
                 title: "item.related",
                 isOpen: binding(.related),
                 identifier: CollectionsIdentifiers.projectRelated
             ) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+                    if let project = state.project {
+                        SubprojectsSection(
+                            project: project,
+                            isOpen: binding(.subprojects),
+                            send: send,
+                            open: { show(.project($0)) }
+                        )
+                    }
                     ForEach(collections) { collection in relatedRow(collection) }
                 }
             }

@@ -8,29 +8,38 @@ struct ProjectHeading: View {
     let title: Text
     var count: Int?
     var isMinor = false
+    var isGroup = false
     var isDimmed = false
 
     // MARK: - Init
-    init(title: LocalizedStringKey, count: Int? = nil, isMinor: Bool = false) {
-        self.init(text: Text(title, bundle: .module), count: count, isMinor: isMinor)
+    init(title: LocalizedStringKey, count: Int? = nil, isGroup: Bool = false) {
+        self.init(text: Text(title, bundle: .module), count: count, isMinor: false, isGroup: isGroup)
     }
 
     init(verbatim title: String, count: Int? = nil, isMinor: Bool = false, isDimmed: Bool = false) {
         self.init(text: Text(verbatim: title), count: count, isMinor: isMinor, isDimmed: isDimmed)
     }
 
-    private init(text: Text, count: Int?, isMinor: Bool, isDimmed: Bool = false) {
+    private init(text: Text, count: Int?, isMinor: Bool, isGroup: Bool = false, isDimmed: Bool = false) {
         title = text
         self.count = count
         self.isMinor = isMinor
+        self.isGroup = isGroup
         self.isDimmed = isDimmed
+    }
+
+    /// The main sections have the diary's heading, what they lead to a smaller one and a group inside a section the
+    /// smallest.
+    private var font: Font {
+        if isGroup { return .subheadline.weight(.bold) }
+        return isMinor ? .headline.weight(.bold) : .title2.weight(.bold)
     }
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
             title
-                .font(isMinor ? .headline.weight(.bold) : .title2.weight(.bold))
+                .font(font)
                 .tracking(-0.3)
                 .foregroundStyle(isDimmed ? Theme.Colors.secondaryText : Color.primary)
             if let count {
@@ -51,6 +60,8 @@ struct ProjectSection<Content: View>: View {
     // MARK: - Dependencies
     let title: LocalizedStringKey
     var count: Int?
+    /// A group inside another section, with the smallest heading.
+    var isGroup = false
     @Binding var isOpen: Bool
     let identifier: String
     @ViewBuilder let content: Content
@@ -63,7 +74,7 @@ struct ProjectSection<Content: View>: View {
             } label: {
                 HStack(spacing: Theme.Spacing.medium) {
                     ChevronSlot(symbol: "chevron.right", rotation: .degrees(isOpen ? 90 : 0))
-                    ProjectHeading(title: title, count: count)
+                    ProjectHeading(title: title, count: count, isGroup: isGroup)
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
