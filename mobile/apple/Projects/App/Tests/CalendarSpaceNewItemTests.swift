@@ -31,7 +31,7 @@ final class CalendarSpaceNewItemTests: XCTestCase {
         )
         let models = SignedInModels()
         models.scriptedNewItem = model
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         scene.navigation.select(.calendar)

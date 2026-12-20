@@ -15,7 +15,7 @@ final class AppBlockingSettingsSceneTests: XCTestCase {
     func testTheTwoButtonsAskForTheirShortcutAndTheCountOfAppsIsShown() async throws {
         var asked: [AppBlockingShortcutKind] = []
         let model = ScriptedAppBlockingSettingsScreenModel(state: AppBlockingSettingsState(phase: .ready))
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         try await window.show(
             NavigationStack {
                 AccountScreenFactory.appBlockingSettings(

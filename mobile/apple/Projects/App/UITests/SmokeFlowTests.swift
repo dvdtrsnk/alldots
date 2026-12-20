@@ -68,13 +68,15 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     /// The profile sheet's debug menu offers the deployments the app signs in to, the choice the sign-in form's hidden
-    /// menu offers too. It needs a signed-in session, so it is skipped on a fresh simulator.
+    /// menu offers too, and a session signed in to the test server has that server's deployment, the preview, chosen.
+    /// It needs the test server of the runner, so it is skipped without one.
     @MainActor
     func testTheDebugMenuOfTheProfileSheetOffersTheDeployments() throws {
+        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
         let app = XCUIApplication()
-        app.launchSignedOut()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
-        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
+        XCTAssertTrue(profile.waitForExistence(timeout: 30), "The app must sign in to the test server")
         profile.tap()
         let debugOpen = app.descendants(matching: .any)[AppIdentifiers.debugOpen].firstMatch
         XCTAssertTrue(debugOpen.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
@@ -85,11 +87,12 @@ final class SmokeFlowTests: XCTestCase {
         let production = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentProduction].firstMatch
         let development = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentDevelopment].firstMatch
         XCTAssertTrue(production.waitForExistence(timeout: 10), "The debug menu must offer production")
+        let preview = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentPreview].firstMatch
         XCTAssertTrue(development.exists, "The debug menu must offer development")
-        XCTAssertTrue(
-            production.isSelected || development.isSelected,
-            "One of the deployments must be the chosen one"
-        )
+        XCTAssertTrue(preview.exists, "The debug menu must offer the preview the test server selects")
+        XCTAssertTrue(preview.isSelected, "The test server's deployment must be the chosen one")
+        XCTAssertFalse(production.isSelected, "Production must not be chosen")
+        XCTAssertFalse(development.isSelected, "Development must not be chosen")
     }
 
     /// Semp's button sits apart from the tabs at the trailing end of the tab bar, with the bubble docked over it: a

@@ -9,6 +9,8 @@ enum UITestServer {
     static let password = value("ALLDOTS_UI_TEST_PASSWORD")
     /// The name of the one space the server holds; flows that open a space look for it by this name.
     static let spaceName = value("ALLDOTS_UI_TEST_SPACE_NAME") ?? "UI test space"
+    /// The title of the task the server seeded in that space, dated today and assigned to the owner.
+    static let taskTitle = "UI test task"
 
     /// Whether the runner has the address and the sign-in of a test server.
     static var isAvailable: Bool { serverUrl != nil && email != nil && password != nil }

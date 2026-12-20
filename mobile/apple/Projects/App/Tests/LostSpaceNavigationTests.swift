@@ -17,7 +17,7 @@ final class LostSpaceNavigationTests: XCTestCase {
         models.scriptedLostSpaces = lost
         models.spaceModels["s1"] = space
         models.spaceModels["s2"] = RecordingSpaceModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(.overview, of: scene)
@@ -62,7 +62,7 @@ final class LostSpaceNavigationTests: XCTestCase {
         let lost = ScriptedLostSpaces()
         let models = SignedInModels()
         models.scriptedLostSpaces = lost
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -81,7 +81,7 @@ final class LostSpaceNavigationTests: XCTestCase {
         let lost = ScriptedLostSpaces()
         let models = SignedInModels()
         models.scriptedLostSpaces = lost
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         let calendar = try await registeredStack(.calendar, of: scene)

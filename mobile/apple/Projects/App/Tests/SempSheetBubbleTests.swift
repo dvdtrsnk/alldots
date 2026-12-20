@@ -14,7 +14,7 @@ final class SempSheetBubbleTests: XCTestCase {
     func testADestinationThatIsNoSheetKeepsTheRegistryItInherits() async throws {
         let composition = AppComposition(models: SignedInModels())
         let probe = RegistryProbe()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
 
         try await window.show(
             RegistryReader(probe: probe)
@@ -31,7 +31,7 @@ final class SempSheetBubbleTests: XCTestCase {
     func testASheetGetsARegistryOfItsOwn() async throws {
         let composition = AppComposition(models: SignedInModels())
         let probe = RegistryProbe()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
 
         try await window.show(
             RegistryReader(probe: probe)
