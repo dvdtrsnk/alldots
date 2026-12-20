@@ -70,8 +70,8 @@ struct NoteBlockEditor: View {
             .onAppear {
                 appearedAt = .now
                 layOut(block.runs, keepingCursor: false)
-                place(caretTarget)
-                isFocused = true
+                place(caretTarget, focusing: false)
+                takeFocus(after: Self.handoffTakes)
             }
             .onDisappear {
                 // The editor goes away: an edit still waiting is read now, while its block is still shown.
@@ -102,10 +102,11 @@ private extension NoteBlockEditor {
 // MARK: - Private
 private extension NoteBlockEditor {
 
-    /// How long after it appeared an editor takes a loss of focus as the handoff from the editor before it, and how
-    /// long after that loss the focus is taken again.
+    /// The editor takes the focus a moment after it appeared, once the editor before it has let go of it. How long
+    /// after it appeared a loss of focus is still that handoff, and how long after such a loss the focus is retaken.
     static var handoff: TimeInterval { 0.8 }
-    static var handoffSettles: Duration { .milliseconds(350) }
+    static var handoffSettles: Duration { .milliseconds(60) }
+    static var handoffTakes: Duration { .milliseconds(50) }
 
     /// The cursor or selection as offsets into the block's text, the sentinel left out.
     var cursor: (start: Int, end: Int) {
@@ -238,20 +239,25 @@ private extension NoteBlockEditor {
     /// while this one took it. Then the focus is taken again once that is over, and the loss is not an end of editing.
     func blurred() {
         guard Date.now.timeIntervalSince(appearedAt) < Self.handoff else { return onBlur() }
+        takeFocus(after: Self.handoffSettles)
+    }
+
+    /// Takes the focus once `delay` has passed, unless a wait for it is already running.
+    func takeFocus(after delay: Duration) {
         guard refocus == nil else { return }
         refocus = Task { @MainActor in
-            try? await Task.sleep(for: Self.handoffSettles)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             refocus = nil
             isFocused = true
         }
     }
 
-    func place(_ target: NoteCaretTarget?) {
+    func place(_ target: NoteCaretTarget?, focusing: Bool = true) {
         guard let target, target.blockId == block.id else { return }
         if NoteText.editedRuns(text) != block.runs { layOut(block.runs, keepingCursor: false) }
         moveCursor(to: target.offset)
-        isFocused = true
+        if focusing { isFocused = true }
     }
 
     func moveCursor(to offset: Int) {
