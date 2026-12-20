@@ -79,7 +79,8 @@ The server today:
 6. **Tests.** Integration tests: create, replace and revoke a link as an editor and as a viewer; the feed of a member
    lists the space's events and occurrences and leaves out an event the member hid and every task; an old token after a
    replace, a revoked token, an unknown token and the token of a member who left or was removed answer the same 404; a
-   second member's link reads that member's day; the personal form of the link routes answers 404; `SPACE_CASES` entries
+   second member's link reads that member's day; the space's deletion and the account purge leave no row of the
+   member; reads past the rate limit are refused; the personal form of the link routes answers 404; `SPACE_CASES` entries
    for the three link routes; a parsed feed has the escaped fields and `RECURRENCE-ID` of a series' occurrence.
 
 ## Touches
@@ -112,7 +113,9 @@ The server today:
 - A viewer and an editor each create a link; `GET .../feed-link` reports it active; reading each link answers
   `text/calendar` with the space's events in that member's day and no task, alarm or personal value.
 - After `POST` replaces a link, the old token answers 404; after `DELETE`, the token answers 404; after the member leaves
-  or is removed, their token answers 404; the 404 bodies are identical to an unknown token's.
+  or is removed, their token answers 404; the 404 bodies are identical to an unknown token's; after the space's deletion
+  or the member's account purge no `space_calendar_feeds` row of that member and space remains.
+- Repeated reads of one token past the limit are refused as rate-limited.
 - An occurrence of a repeating space event appears with its series' `UID` and its `RECURRENCE-ID`; an event the member
   set to `hidden` is absent from their feed and present in another member's.
 - The personal form of the three link routes answers 404, and `tenantIsolationRoutes.test.ts` covers their space form.
