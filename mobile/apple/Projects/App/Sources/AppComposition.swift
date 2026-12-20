@@ -143,8 +143,8 @@ final class AppComposition: ObservableObject {
         AppItemDetailsRouter(context: navigation, tab: tab, space: space)
     }
 
-    /// The router of a recordings, transcript or event page screen that sits on the stack of `tab`; `space` is the shared
-    /// space whose recordings the screen shows.
+    /// The router of a recordings, transcript or event page screen that sits on the stack of `tab`; `space` is the
+    /// shared space whose recordings the screen shows.
     func recordingsRouter(in tab: AppTab, space: String? = nil) -> AppRecordingsRouter {
         AppRecordingsRouter(context: navigation, tab: tab, space: space)
     }

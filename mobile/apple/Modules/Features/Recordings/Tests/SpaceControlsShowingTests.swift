@@ -22,10 +22,17 @@ final class SpaceControlsShowingTests: XCTestCase {
 
     // MARK: - Changes
     func testATranscriptOffersChangesUnlessTheMemberCanOnlyRead() {
-        let cases: [(inSpace: Bool, readOnly: Bool, offers: Bool, opensEvent: Bool, explainsSemp: Bool)] = [
-            (false, false, true, true, true),
-            (true, false, true, false, false),
-            (true, true, false, false, false)
+        struct Case {
+            let inSpace: Bool
+            let readOnly: Bool
+            let offers: Bool
+            let opensEvent: Bool
+            let explainsSemp: Bool
+        }
+        let cases = [
+            Case(inSpace: false, readOnly: false, offers: true, opensEvent: true, explainsSemp: true),
+            Case(inSpace: true, readOnly: false, offers: true, opensEvent: false, explainsSemp: false),
+            Case(inSpace: true, readOnly: true, offers: false, opensEvent: false, explainsSemp: false)
         ]
         for row in cases {
             let state = TranscriptState(inSpace: row.inSpace, readOnly: row.readOnly)

@@ -4,8 +4,8 @@ import OverviewFeature
 
 /// Routes of the Overview feature, on the stack of `tab`. Screens that later waves build open as a notice that names
 /// what was asked for, so that no row is a dead end; the profile opens as a sheet. The router of a shared space's
-/// overview opens the tasks, the recordings, the projects and the collections of that space, and nothing else: a space has no Inbox,
-/// mail, habits, finance, search or profile, so those routes do nothing there.
+/// overview opens the tasks, the recordings, the projects and the collections of that space, and nothing else: a space
+/// has no Inbox, mail, habits, finance, search or profile, so those routes do nothing there.
 @MainActor
 final class AppOverviewRouter {
 
