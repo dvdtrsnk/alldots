@@ -126,9 +126,9 @@ async function resolveMaster(client: PoolClient, eventsDatabaseId: string, event
 async function listLiveExceptionIds(client: PoolClient, eventsDatabaseId: string, masterId: string): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items
-      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'${EVENT_SERIES_ID_PROPERTY_KEY}' = $2
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$3 = $2
       ORDER BY id`,
-    [eventsDatabaseId, masterId],
+    [eventsDatabaseId, masterId, EVENT_SERIES_ID_PROPERTY_KEY],
   );
   return rows.map((row) => row.id);
 }

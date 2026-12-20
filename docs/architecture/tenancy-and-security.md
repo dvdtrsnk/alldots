@@ -103,10 +103,12 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   the member's account is erased, and has a key to the member's row of `tenant_memberships`. It holds no content. Only
   `alldots_data` holds a privilege on it. `endMembership` ends the member's active rows in the transaction that
   ends the membership, a change of role to `viewer` ends them, the erasure of a deleted account's membership of a
-  space detaches them, and the purge of a space deletes them before it deletes the space's memberships.
+  space keeps them, ended, with `user_id` null, and the purge of a space deletes them before it deletes the space's memberships.
 - The attach operation is the one write that spans two tenants: one transaction in the member's personal tenant, one
   in the space, each in its own scope and in sequence, never one transaction over both. Its personal side is reached
-  through the session's user (`inPersonalTenantOf`), never through an id from the request.
+  through the session's user (`inPersonalTenantOf`), never through an id from the request. `GET /api/events/:id/binding`
+  is served in the space form only (`read`) and answers a member the binding of a space Event, 404 for an Event without
+  one and in the personal form.
 - Invitations go to addresses, and an address that has no account gets the same answer as one that has: the
   inviting route answers 202 `{ ok: true }` for every valid input, records the invitation in both cases, and mails
   the address after the commit only when an account has it. An address that is already an active member, the

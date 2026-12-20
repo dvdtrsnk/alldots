@@ -11,17 +11,13 @@ import { getSpaceEventBinding, insertActiveSpaceEventBinding } from "../calendar
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { createInvitation } from "../calendar/__tests__/invitationFixtures.js";
-import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { calendarEventPushJobKey } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
-import { storeCredential } from "../credentials/externalCredentialsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
-import { ensureMailAccountSyncState } from "../mail/mailAccountSyncStateStore.js";
-import { writeMailboxAddresses } from "../mail/mailboxAddresses.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
@@ -33,9 +29,13 @@ import {
   removeSpaceMember,
   transferSpaceOwnership,
 } from "../tenancy/spaceMembers.js";
-import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
+import {
+  FakeCalendarProvider,
+  remoteEvent,
+  runAccountSyncPass,
+  syncAccountCalendars,
+} from "../testSupport/accountCalendarFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
-import type { RemoteEvent } from "../calendar/sync/adapter.js";
 
 // Attaching an Event of a member's account calendar to a space: what moves, what is refused, the retry after a failure
 // between the two tenants, the sync that leaves a bound Event alone and the memberships that end a binding.
@@ -118,32 +118,13 @@ async function databaseId(tenantId: string, moduleId: string): Promise<string> {
   return database.id;
 }
 
-function remote(
-  remoteId: string,
-  fields: Parameters<typeof remoteFields>[0],
-  extra: Partial<RemoteEvent> = {},
-): RemoteEvent {
-  return {
-    remoteId,
-    href: `/cal/work/${remoteId}.ics`,
-    etag: `"${remoteId}-1"`,
-    seriesRemoteId: null,
-    fields: remoteFields(fields),
-    organizer: null,
-    attendees: [],
-    icalUid: `${remoteId}@provider.example`,
-    sequence: 3,
-    ...extra,
-  };
-}
-
 function provider(): FakeCalendarProvider {
   const fake = new FakeCalendarProvider();
   fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
   fake.addCalendar({ remoteId: "holidays", url: null, name: "Holidays", color: null, readOnly: true, ctag: null });
   fake.putEvent(
     "work",
-    remote("lunch", {
+    remoteEvent("lunch", {
       name: "Lunch",
       date: "2026-11-26",
       timeFrom: "12:00",
@@ -155,11 +136,11 @@ function provider(): FakeCalendarProvider {
     }),
   );
   for (const id of ["private", "retry", "synced", "invited", "linked", "refused"]) {
-    fake.putEvent("work", remote(id, { name: id, date: "2026-11-27", timeFrom: "09:00", timeTo: "10:00" }));
+    fake.putEvent("work", remoteEvent(id, { name: id, date: "2026-11-27", timeFrom: "09:00", timeTo: "10:00" }));
   }
   fake.putEvent(
     "work",
-    remote("standup", {
+    remoteEvent("standup", {
       name: "Standup",
       date: "2026-11-18",
       timeFrom: "09:00",
@@ -171,7 +152,7 @@ function provider(): FakeCalendarProvider {
   );
   fake.putEvent(
     "work",
-    remote(
+    remoteEvent(
       "standup-2026-11-25",
       {
         name: "Standup (late)",
@@ -184,43 +165,8 @@ function provider(): FakeCalendarProvider {
       { seriesRemoteId: "standup" },
     ),
   );
-  fake.putEvent("holidays", remote("new-year", { name: "New Year", date: "2027-01-01" }));
+  fake.putEvent("holidays", remoteEvent("new-year", { name: "New Year", date: "2027-01-01" }));
   return fake;
-}
-
-async function syncAccount(tenantId: string, userId: string, fake: FakeCalendarProvider): Promise<string> {
-  const mailboxes = await databaseId(tenantId, "mailboxes");
-  const accountId = await inTenant(tenantId, async (client) => {
-    const mailbox = await createChokePoint(pool).createItem({
-      databaseId: mailboxes,
-      properties: { name: "Work", provider: "generic", mailEnabled: true, calendarsEnabled: false },
-    });
-    await writeMailboxAddresses(client, {
-      mailboxesDatabaseId: mailboxes,
-      mailboxItemId: mailbox.id,
-      address: "me@example.test",
-    });
-    await storeCredential(client, { itemId: mailbox.id, credentialType: "plain_password", plaintext: "s3cret" });
-    await ensureMailAccountSyncState(client, { itemId: mailbox.id, syncMode: "imap" });
-    return mailbox.id;
-  });
-  await runInTenant(tenantId, () =>
-    chokePoint.updateItem(
-      { databaseId: mailboxes, itemId: accountId, propertiesPatch: { calendarsEnabled: true } },
-      userId,
-      userId,
-      USER_WRITER,
-    ),
-  );
-  await runPass(tenantId, accountId, fake);
-  return accountId;
-}
-
-async function runPass(tenantId: string, accountId: string, fake: FakeCalendarProvider) {
-  const result = await runInTenant(tenantId, () =>
-    handleCalendarAccountSyncTask(pool, { accountItemId: accountId }, { adapters: fake.registry() }),
-  );
-  expect(result?.kind).toBe("applied");
 }
 
 const idRow = z.object({ id: z.uuid() });
@@ -319,7 +265,7 @@ describe("attaching an account calendar Event to a space", () => {
     const outsider = await newUser();
     const space = await newSpace(editor.userId, [{ userId: viewer.userId, role: "viewer" }]);
     const fake = provider();
-    const accountId = await syncAccount(editor.tenantId, editor.userId, fake);
+    const accountId = await syncAccountCalendars(pool, editor.tenantId, editor.userId, fake);
     const projectsDatabase = await databaseId(space, PROJECTS_MODULE_ID);
     const project = await inSpace(space, editor.userId, "owner", () =>
       chokePoint.createItem({ databaseId: projectsDatabase, properties: { name: "Plan" } }),
@@ -528,20 +474,20 @@ describe("attaching an account calendar Event to a space", () => {
 
     world.fake.putEvent(
       "work",
-      remote(
+      remoteEvent(
         "synced",
         { name: "synced (moved)", date: "2026-11-28", timeFrom: "09:00", timeTo: "10:00" },
         { etag: '"synced-2"' },
       ),
     );
-    await runPass(world.editor.tenantId, world.accountId, world.fake);
+    await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
     expect(await personalEvents()).toBe(0);
     expect(await count("SELECT count(*)::int AS n FROM event_remote_state WHERE remote_id = 'synced'", [])).toBe(0);
 
     await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE tenant_id = $1", [
       world.editor.tenantId,
     ]);
-    await runPass(world.editor.tenantId, world.accountId, world.fake);
+    await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
     expect(await personalEvents()).toBe(0);
     expect(await count("SELECT count(*)::int AS n FROM event_remote_state WHERE remote_id = 'synced'", [])).toBe(0);
     expect(

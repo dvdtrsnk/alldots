@@ -299,8 +299,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   project edge are no-ops the second time. The personal transaction share-locks the calendar and locks the Events,
   and refuses with `409` when an Event's version or provider snapshot, or the set of live exceptions of the series,
   differs from the plan: the Event is not removed unless it is as the plan read it.
-- The move: each remote state leaves `event_remote_state` for `bound_event_remote_state` (the same columns plus
-  `space_tenant_id` and `space_event_id`, a tenant table keyed by `(calendar_item_id, remote_id)`), and the personal
+- The move: each remote state leaves `event_remote_state` for `bound_event_remote_state` (`remote_id`, `remote_href`,
+  `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
+  plus `space_tenant_id` and `space_event_id`; a tenant table), and the personal
   Event is deleted and purged at once, exceptions before their series, so the trash holds nothing to restore. The
   sync skips a remote event that has a bound state: it neither creates a personal Event for it on an incremental or
   a full pass nor treats it as deleted. Pushing a bound Event back to the provider is not part of the binding.
