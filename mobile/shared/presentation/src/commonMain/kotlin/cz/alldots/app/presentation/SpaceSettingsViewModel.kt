@@ -46,7 +46,7 @@ class SpaceSettingsViewModel internal constructor(
                 write(shows = { it.url }) { spaces.replaceFeedLink(spaceId) }
             }
             SpaceSettingsAction.RevokeFeedLink -> if (current.canMakeFeedLink(active = true)) {
-                write { spaces.revokeFeedLink(spaceId) }
+                write(revokesFeedLink = true) { spaces.revokeFeedLink(spaceId) }
             }
             else -> if (current.role == SpaceRole.OWNER) onOwnerAction(action, current)
         }
@@ -133,12 +133,14 @@ class SpaceSettingsViewModel internal constructor(
     /**
      * Runs a write; [endsScreen] says that its success leaves the person without the space, so the screen ends
      * without reading it again, [invites] that its success is the confirmation of an invitation, and [shows] the
-     * address of a feed link its success made, which the state then shows once.
+     * address of a feed link its success made, which the state then shows once, and [revokesFeedLink] that its
+     * success ended the member's feed link.
      */
     private fun <T> write(
         endsScreen: Boolean = false,
         invites: Boolean = false,
         shows: (T) -> String? = { null },
+        revokesFeedLink: Boolean = false,
         call: suspend () -> RepositoryResult<SpaceOutcome<T>>,
     ) {
         if (state.value.working) return
@@ -161,12 +163,13 @@ class SpaceSettingsViewModel internal constructor(
             when (val read = readSpace()) {
                 is SpaceRead.Gone -> endScreen()
                 is SpaceRead.Failed -> update {
-                    it.copy(
-                        working = false,
-                        writeFailure = read.failure,
-                        feedLinkActive = it.feedLinkActive || address != null,
-                        feedLinkUrl = address ?: it.feedLinkUrl,
-                    )
+                    val state = it.copy(working = false, writeFailure = read.failure)
+                    when {
+                        revokesFeedLink ->
+                            state.copy(feedLinkActive = false, feedLinkCreatedAt = null, feedLinkUrl = null)
+                        address != null -> state.copy(feedLinkActive = true, feedLinkUrl = address)
+                        else -> state
+                    }
                 }
                 is SpaceRead.Done -> update { read.state.copy(invitationSent = invites, feedLinkUrl = address) }
             }

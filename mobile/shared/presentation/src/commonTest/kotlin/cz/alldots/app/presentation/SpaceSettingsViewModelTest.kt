@@ -431,6 +431,29 @@ class SpaceSettingsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a revoked link is gone from the state when reading the space again fails after the write`() =
+        runTest(dispatcher) {
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            runCurrent()
+            vm.onAction(SpaceSettingsAction.CreateFeedLink)
+            runCurrent()
+            assertEquals(true, vm.state.value.feedLinkActive)
+            spaces.feedLinkRead = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+            vm.onAction(SpaceSettingsAction.RevokeFeedLink)
+            runCurrent()
+
+            val state = vm.state.value
+            assertEquals(SpaceSettingsPhase.CONTENT, state.phase)
+            assertEquals(SpaceFailure(FailureKind.UNAVAILABLE), state.writeFailure)
+            assertEquals(false, state.feedLinkActive)
+            assertEquals(null, state.feedLinkCreatedAt)
+            assertEquals(null, state.feedLinkUrl)
+            assertEquals(false, state.working)
+            vm.close()
+        }
+
     @Test fun `a feed link that cannot be read fails the load and a lost space ends the screen`() =
         runTest(dispatcher) {
             val spaces = FakeSpaces()
