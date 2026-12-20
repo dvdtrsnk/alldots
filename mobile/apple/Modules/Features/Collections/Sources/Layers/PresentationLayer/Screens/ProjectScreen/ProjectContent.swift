@@ -113,12 +113,16 @@ private extension ProjectContent {
         }
     }
 
+    /// What the badge of a related collection shows: its number of items, nothing for a collection with none.
+    static func badge(of total: Int) -> Int? {
+        total == 0 ? nil : total
+    }
+
     func relatedRow(_ collection: RelatedView) -> some View {
         ProjectLinkHeading(
             heading: ProjectHeading(
                 verbatim: collection.name,
-                // swiftlint:disable:next empty_count
-                count: collection.count > 0 ? collection.count : nil,
+                count: Self.badge(of: collection.count),
                 level: .two
             ),
             identifier: CollectionsIdentifiers.relatedPrefix + collection.databaseId

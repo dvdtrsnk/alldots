@@ -593,6 +593,20 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `opening a related collection with nothing in it carries the relation that holds the project`() =
+        runTest(dispatcher) {
+            arrange()
+            fake.schemaAnswer = { RepositoryResult.Content(testSchema.copy(databases = testSchema.databases + eventsDb)) }
+            val vm = open()
+            vm.onAction(ItemAction.Navigate.OpenRelated(EVENTS))
+            val received = mutableListOf<ItemEffect>()
+            val collector = launch { vm.effects.collect { received += it } }
+            runCurrent()
+            collector.cancel()
+            assertEquals(listOf<ItemEffect>(ItemEffect.OpenCollection(EVENTS, "events", null, "project")), received)
+            vm.close()
+        }
+
     @Test fun `a refresh keeps the item on screen and a newer read supersedes an older one`() = runTest(dispatcher) {
         arrange()
         val vm = open()
