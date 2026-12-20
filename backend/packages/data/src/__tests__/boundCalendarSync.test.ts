@@ -172,7 +172,7 @@ async function personalEventId(world: World, remoteId: string): Promise<string> 
   return idRow.parse(rows[0]).id;
 }
 
-async function personalName(world: World, remoteId: string): Promise<string | undefined> {
+async function personalName(world: World, remoteId: string): Promise<string> {
   const { rows } = await admin.query("SELECT properties->>'name' AS name FROM items WHERE tenant_id = $1 AND id = $2", [
     world.member.tenantId,
     await personalEventId(world, remoteId),
