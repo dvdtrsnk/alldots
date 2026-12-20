@@ -1,4 +1,5 @@
 import CoreKit
+import NoteEditor
 import SwiftUI
 
 /// The screens of the Collections feature. A screen calls `makeModel` once, when SwiftUI creates its `@StateObject`,
@@ -47,13 +48,15 @@ public enum CollectionsScreenFactory {
 
     // MARK: - Items
     /// The detail of any item: its properties, its page and the collections connected to it. A project has the
-    /// layout of a project, with its notes, agent, tasks and related collections.
+    /// layout of a project, with its tasks, its subprojects, the collections that can point at it and its notes, which
+    /// `makeNote` makes the model of.
     public static func item(
         itemId: String,
         makeModel: @escaping @MainActor () -> any ItemScreenModel,
+        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
         router: any CollectionsRouting
     ) -> some View {
-        ItemScreen(viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router))
+        ItemScreen(viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router), makeNote: makeNote)
     }
 
     /// The same detail in a sheet of its own, with a button that closes it: how the items of companies, files, books,
@@ -61,10 +64,11 @@ public enum CollectionsScreenFactory {
     public static func itemSheet(
         itemId: String,
         makeModel: @escaping @MainActor () -> any ItemScreenModel,
+        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
         router: any CollectionsRouting
     ) -> some View {
         ItemSheet {
-            ItemScreen(viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router))
+            ItemScreen(viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router), makeNote: makeNote)
         }
     }
 }

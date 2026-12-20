@@ -9,6 +9,7 @@ struct SubprojectsSection: View {
 
     // MARK: - Dependencies
     let project: ProjectView
+    @Binding var isOpen: Bool
     let send: (ItemAction) -> Void
     let open: (String) -> Void
 
@@ -18,14 +19,22 @@ struct SubprojectsSection: View {
     // MARK: - Body
     var body: some View {
         if !project.subprojects.isEmpty {
-            Section {
-                ForEach(project.subprojects) { line in row(line) }
-                Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
-                    .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
-            } header: {
-                header
-            } footer: {
-                Text("project.onlyThis.footer", bundle: .module)
+            ProjectSection(
+                title: "project.subprojects",
+                isOpen: $isOpen,
+                identifier: CollectionsIdentifiers.projectSubprojects
+            ) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                    ForEach(project.subprojects) { line in
+                        row(line)
+                        Divider()
+                    }
+                    Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
+                        .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
+                    Text("project.onlyThis.footer", bundle: .module)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.Colors.secondaryText)
+                }
             }
         }
     }
@@ -33,13 +42,6 @@ struct SubprojectsSection: View {
 
 // MARK: - Subviews
 private extension SubprojectsSection {
-
-    var header: some View {
-        HStack {
-            Text("project.subprojects", bundle: .module)
-        }
-        .accessibilityIdentifier(CollectionsIdentifiers.projectSubprojects)
-    }
 
     func row(_ line: SubprojectLine) -> some View {
         Button { open(line.id) } label: {
@@ -58,8 +60,7 @@ private extension SubprojectsSection {
             .padding(.leading, Self.indent * CGFloat(line.depth - 1))
             .contentShape(Rectangle())
         }
-        .listRowButton()
-        .foregroundStyle(.primary)
+        .buttonStyle(.plain)
         .accessibilityLabel(Text(label(of: line)))
         .accessibilityIdentifier(CollectionsIdentifiers.subprojectPrefix + line.id)
     }
@@ -90,7 +91,7 @@ extension SubprojectsSection {
 
 // MARK: - Preview
 #Preview {
-    List {
+    ScrollView {
         SubprojectsSection(
             project: ProjectView(
                 parent: nil,
@@ -105,8 +106,10 @@ extension SubprojectsSection {
                 closeOffer: nil,
                 closing: false
             ),
+            isOpen: .constant(true),
             send: { _ in },
             open: { _ in }
         )
+        .padding()
     }
 }

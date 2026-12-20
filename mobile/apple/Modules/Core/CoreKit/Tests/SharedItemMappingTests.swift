@@ -200,10 +200,26 @@ final class SharedItemMappingTests: XCTestCase {
             effect(SharedSDK.ItemEffectOpenItem(itemId: "a", databaseKey: nil)),
             .openItem(itemId: "a", databaseKey: nil)
         )
-        let filtered = SharedSDK.ItemEffectOpenCollection(databaseId: "f", databaseKey: "files", filterJson: "{}")
-        XCTAssertEqual(effect(filtered), .openCollection(databaseId: "f", databaseKey: "files", filterJson: "{}"))
-        let bare = SharedSDK.ItemEffectOpenCollection(databaseId: "f", databaseKey: nil, filterJson: nil)
-        XCTAssertEqual(effect(bare), .openCollection(databaseId: "f", databaseKey: nil, filterJson: nil))
+        let filtered = SharedSDK.ItemEffectOpenCollection(
+            databaseId: "f",
+            databaseKey: "files",
+            filterJson: "{}",
+            relationKey: nil
+        )
+        XCTAssertEqual(
+            effect(filtered),
+            .openCollection(databaseId: "f", databaseKey: "files", filterJson: "{}", relationKey: nil)
+        )
+        let bare = SharedSDK.ItemEffectOpenCollection(
+            databaseId: "f",
+            databaseKey: nil,
+            filterJson: nil,
+            relationKey: "projects"
+        )
+        XCTAssertEqual(
+            effect(bare),
+            .openCollection(databaseId: "f", databaseKey: nil, filterJson: nil, relationKey: "projects")
+        )
         XCTAssertEqual(effect(SharedSDK.ItemEffectClose.shared), .close)
     }
 }

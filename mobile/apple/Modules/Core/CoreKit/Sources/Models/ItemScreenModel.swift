@@ -348,7 +348,7 @@ public enum ItemEffect: Equatable, Sendable {
 
     case openItem(itemId: String, databaseKey: String?)
     /// Open the collection of the items a related collection holds; `filterJson` is passed back to the collection.
-    case openCollection(databaseId: String, databaseKey: String?, filterJson: String?)
+    case openCollection(databaseId: String, databaseKey: String?, filterJson: String?, relationKey: String?)
     /// The item was deleted; its screen is to be closed.
     case close
 }

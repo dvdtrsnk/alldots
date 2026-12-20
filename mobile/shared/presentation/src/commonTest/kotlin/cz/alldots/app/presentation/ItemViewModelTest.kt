@@ -585,7 +585,7 @@ class ItemViewModelTest : MainDispatcherTest() {
         collector.cancel()
         assertEquals(
             listOf(
-                ItemEffect.OpenCollection(FILES, "files", """{"type":"relation_contains"}"""),
+                ItemEffect.OpenCollection(FILES, "files", """{"type":"relation_contains"}""", null),
                 ItemEffect.OpenItem("person-1", "people"),
             ),
             received,

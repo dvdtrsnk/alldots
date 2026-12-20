@@ -53,11 +53,6 @@ extension AppCollectionsRouter: CollectionsRouting {
         context.showTasks(TasksStart(tab: .all, projectId: projectId, includeSubprojects: includeSubprojects), in: tab)
     }
 
-    func showProjectNotes(projectId: String) {
-        leaveSheet()
-        context.push(.notes(itemId: projectId, tab: tab), in: tab)
-    }
-
     func showProjectAgent(projectId: String) {
         leaveSheet()
         context.push(.sempProjectAgent(projectId: projectId), in: tab)
