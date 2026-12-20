@@ -23,14 +23,15 @@ final class AppModuleKeyPresentationTests: XCTestCase {
             AppModuleKey.allCases.map { AccountIdentifiers.modulesSwitchPrefix + $0.identifier },
             [
                 "modules.switch.books", "modules.switch.movies", "modules.switch.recipes",
-                "modules.switch.transcripts", "modules.switch.finance", "modules.switch.habits"
+                "modules.switch.transcripts", "modules.switch.finance", "modules.switch.habits",
+                "modules.switch.appBlocking"
             ]
         )
     }
 
     func testTheNamesAreThoseOfTheAppModules() {
         XCTAssertEqual(AppModuleKey.allCases.map(\.name), [
-            "Books", "Movies/TV", "Recipes", "Transcripts", "Finance", "Habits"
+            "Books", "Movies/TV", "Recipes", "Transcripts", "Finance", "Habits", "App blocking"
         ])
     }
 
@@ -41,8 +42,9 @@ final class AppModuleKeyPresentationTests: XCTestCase {
             "modules.movies.name", "modules.movies.description", "modules.recipes.name",
             "modules.recipes.description", "modules.transcripts.name", "modules.transcripts.description",
             "modules.finance.name", "modules.finance.description", "modules.habits.name", "modules.habits.description",
+            "modules.appBlocking.name", "modules.appBlocking.description",
             "modules.off.title", "modules.off.message", "modules.off.confirm", "modules.off.cancel"
-        ]
+        ] + Self.appBlockingKeys
         for key in keys {
             let text = czech.localizedString(forKey: key, value: nil, table: nil)
             XCTAssertNotEqual(text, key, "\(key) has no Czech text")
@@ -54,6 +56,17 @@ final class AppModuleKeyPresentationTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    private static let appBlockingKeys = [
+        "appBlocking.title", "appBlocking.landing.title", "appBlocking.landing.overview",
+        "appBlocking.landing.calendar", "appBlocking.landing.journal", "appBlocking.wait.title",
+        "appBlocking.choices.footer", "appBlocking.saveFailed", "appBlocking.setup.header", "appBlocking.setup.step1",
+        "appBlocking.setup.step2", "appBlocking.setup.step3", "appBlocking.stats.header", "appBlocking.stats.pauses",
+        "appBlocking.stats.resisted", "appBlocking.stats.time", "appBlocking.stats.unavailable",
+        "appBlocking.stats.footer", "appBlocking.return.title", "appBlocking.return.off", "appBlocking.return.footer",
+        "appBlocking.allowSkip.title", "appBlocking.allowSkip.footer", "appBlocking.shortcut.add",
+        "appBlocking.shortcut.addManual", "appBlocking.shortcut.recognised", "appBlocking.shortcut.footer"
+    ]
+
     private func czechBundle() throws -> Bundle {
         let path = try XCTUnwrap(Bundle.module.path(forResource: "cs", ofType: "lproj"))
         return try XCTUnwrap(Bundle(path: path))

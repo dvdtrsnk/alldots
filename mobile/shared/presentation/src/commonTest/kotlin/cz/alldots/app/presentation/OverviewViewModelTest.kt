@@ -30,6 +30,7 @@ private val FOLLOWED_APPS = listOf(
     FollowedApp(AppModuleKey.TRANSCRIPTS) { it.copy(transcriptsEnabled = true) },
     FollowedApp(AppModuleKey.FINANCE) { it.copy(financeEnabled = true) },
     FollowedApp(AppModuleKey.HABITS) { it.copy(habitsEnabled = true) },
+    FollowedApp(AppModuleKey.APP_BLOCKING) { it.copy(appBlockingEnabled = true) },
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)

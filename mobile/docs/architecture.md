@@ -359,9 +359,23 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   allowed, iOS asks APNs for the token (`AppDelegate`), and the token is registered
   for the build's environment; the subscription id is kept in the user defaults
   (`DefaultsPushSubscriptionStorage`). Signing out revokes it with the session it
-  ends, before the logout (`HttpAuthRepository`'s `endingSession`), and removes the
-  scheduled and delivered reminders, the badge and the sleep alarms. The revoke and the logout run to
+  ends, before the logout (`HttpAuthRepository`'s `endingSession`). The revoke and the logout run to
   their end even when the screen that signed out is already closed.
+- Session change: `AppNotifications.signedOut()` removes the scheduled and delivered notifications, the
+  badge, the sleep and task alarms, the device's copy of the preferences and of the Sleep Focus switch, and a
+  tapped notification that waits. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
+  for it, so signing in at once does not cancel it; it first ends the run of the ended session. No reconcile
+  runs while nobody is signed in, and the first reconcile of the next session waits for a removal in progress. A
+  signed-in scene reports the person it shows (`signedIn(as:)`, `AppNotifications.account(of:)`); the device
+  remembers the last one, and a person who is someone else than it gets the same removal before anything is
+  planned, so a missed sign-out cannot leave one person's alarms for the next. A person who signs in asks APNs for
+  the device's token again. The alarms of the debug tool are the one thing it keeps, as `PlanSleepAlarms` does.
+- Debug shortcut triggers: the debug alarm screen posts a local notification at a chosen moment whose body ends with
+  a code in parentheses, as the sleep plan's shortcut triggers do, so a shortcut can be tried without moving a night.
+  The codes (`D-1` to `D-6`, `DebugTriggerPlan` in CoreKit) and the identifier prefix `debugtrigger.` have a form no
+  real trigger has, so no real shortcut reacts to them and a reconcile never removes them. The app bundles one signed
+  shortcut per code (`Projects/App/Resources/DebugShortcuts`), whose filter is the body text of its own code, such as
+  `(D-1)`, and hands it to Shortcuts like the sleep plan's.
 - Reminders: the device plans them itself. `PlanDeviceReminders` (`shared/domain`) plans
   the 60 soonest reminders of the next seven days from the calendar timeline, the
   calendars, the notification preferences and the sleep plan that `LoadDeviceReminders`
@@ -537,6 +551,47 @@ also owns no database: while it is off the Overview has no Habits row (`Overview
 sheet of a task offers no habit switch and reads no habit (`ItemDetailsState.canTrackHabit`), the Tasks screen marks no
 row and offers no habits filter (`TasksState.habitsEnabled`; a set filter is reset), and an open Habits screen ends
 (`HabitsEffect.Close`, through `finishWhenSwitchedOff`). The habits themselves stay on the server.
+App blocking (`AppModuleKey.APP_BLOCKING`, wire key `appBlocking`) is the fourth and also owns no database. It is the
+pause before another app opens, started by a Shortcuts automation the person creates by hand ("App is opened", "Run
+Immediately") around the Apple app's "Pause before opening an app" action. Its settings (`AppBlockingSettingsViewModel`:
+landing page, wait, return window and `allowSkip`, which says whether the way on to the app is open during the wait, default
+on, also when the server cannot be read) and its pauses live on the server; `AppBlockingSDK` also answers the headless calls
+the action makes (`isEnabled`, `pauseSettings`, `startPause`, `endPause`, `wasOpenedRecently`), which never throw. While the app module is off the Apple app's Modules page offers no way to its settings
+(`AppModulesSettingsState.appBlockingEnabled`, read from the list the switches show): on, tapping the module's row closes the profile sheet, shows the Overview and pushes
+the settings page `AppBlockingSettingsScreen` onto its stack, as the row of the Overview does (`OverviewTarget.AppBlocking`,
+shown while `OverviewState.appBlockingEnabled`); the open page ends (`AppBlockingSettingsEffect.Close`, through
+`finishWhenSwitchedOff`) when the module is switched off, and `PauseBeforeAppIntent` answers
+without opening anything. Android has no screen for it. On Apple the action is two
+intents: `PauseBeforeAppIntent` (background; builds its own `HomeSDK` over the Keychain session, `SharedAppBlockingPauses`)
+answers `ShowAppPauseIntent` (foreground, not discoverable) unless the module is off, the window of `PauseGrace` of that app, 8 seconds held only in
+the memory of the process after a pause let the person through and used up by the first run that finds it, is open, or the
+return window of that app is open. The return window is the server setting `returnMinutes` (0, the default, is off; the
+choices are `AppBlockingRules.returnChoices`): for that many minutes after the person was let through to an app, opening it
+again skips the pause, for known apps and for the manual action alike. It is asked of the server (`wasOpenedRecently(appKey)`,
+answered from the pauses the server stamped when they ended as opened) because the background process that runs the intent
+starts fresh and Alldots is ended by the system, so nothing in memory survives; the order of a run is the grace, the module
+check, then the return window, so a run inside the grace costs no request and the window costs the settings read plus one
+read of the pauses only while it is on. A pause is kept under the app key, the bundle id of the catalog entry that has the
+name and otherwise the normalised name (`AppBlockingCatalog.appKey(forName:)`, carried in `AppPausePresenter.Session`), and
+an app the catalog lacks is not paused by the catalog action, so it has no return window there. The recency compares the
+server's stamp with the device clock, so a stamp up to 2 minutes ahead of the device still counts and a later one does not;
+a check that fails answers false and the pause is shown. The 8 second grace stays in front of it as the free, requestless
+answer to the run that opening the app starts. `ShowAppPauseIntent` starts the process's
+`AppPausePresenter`, which the first active scene claims (`PauseChipHost`, above the tabs, hidden while the wake guard
+covers the window): that scene selects the landing tab and shows `PauseStrip` over a `PauseTimer`. The strip is one full-width flat line (no inset, border or corner radius),
+"Continue to <app>", whose background is the loader (an accent fill growing from the leading edge with no padding), and swiping it up dismisses it; the line is enabled
+during the wait only when the session's `allowSkip` (read from `pauseSettings()` when the pause begins) is on, and always
+once the wait is over, when it swells once with a success haptic. The pause is recorded once it ends: opened (the line, which
+starts the grace window before the app opens) or resisted (the close button, or a minute idle after the wait). The shipped automation passes "Get Current App" to
+`PauseCurrentAppIntent`, which looks the name up in the bundled `AppBlockingCatalog` (`Resources/AppBlockingCatalog.json`,
+generated by `mobile/scripts/app-blocking-catalog/build.mjs`; names compared by one normalisation, NFD without marks,
+lower case, letters and digits only) and answers `ShowAppPauseIntent` with the app's links, opened scheme first, then
+universal link, else the person stays, or `ShowUnknownAppIntent` for a name the catalog lacks, which the first active scene
+shows as `UnknownAppScreen` (`UnknownAppPresenter`); `PauseBeforeAppIntent` stays as the manual mechanism. The signed
+`AppBlockingAutomatic.shortcut` and `AppBlockingManual.shortcut` (`mobile/scripts/app-blocking-shortcuts/generate.py`)
+carry the trigger "App is opened" without apps and are added from the settings page through the app-injected file
+closure of `AccountScreenFactory.appBlockingSettings`. The decision is in
+`docs/adr/2026-12-18-mobile-app-blocking-pauses-through-a-shortcuts-automation.md`.
 
 A write the server refuses with `403` and the error code `app_module_disabled`, because it names a database of a
 switched-off app module (an upload of a recording while Transcripts is off), reads as `FailureKind.NOT_FOUND` and not
@@ -756,7 +811,7 @@ two platforms differ:
 | `apple/Modules/Core/DesignSystem/Sources/DocumentScanner.swift`, `ScanDocument.swift`, `View+DocumentScanner.swift` | the system document scanner, iOS only: `DocumentScanner.swift`, wrapped whole in `#if os(iOS)`, is the app's first UIKit view controller, a `UIViewControllerRepresentable` over VisionKit's `VNDocumentCameraViewController`, which SwiftUI has no view for, reached through `import SwiftUI` and the one file that imports `VisionKit` (`docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md`). It sits in DesignSystem so that both the app and a feature can show it, and reports the scanned pages, a cancel or a failure through closures. `ScanDocument` makes the pages one PDF with PDFKit (`Scan YYYY-MM-DD HH-mm.pdf`, `application/pdf`) and answers `isScannerSupported`, false on macOS and wherever VisionKit has no scanner. `documentScanner(isPresented:onFinish:onFail:)` shows it full screen on iOS and nothing on macOS. Two places show it: for `ScanIntoInboxIntent`, which `AddToInboxIntent` opens when Scan is picked as the type, `ScanPresenter` in `apple/Projects/App/Sources/Intents/` (one per process) holds the request and writes the finished scan and `ScanPresentation` shows the scanner over the one active scene that claims it; in the diary, the Journal feature's `JournalCaptureRow` offers Scan document in its attachment menu when `isScannerSupported` and attaches the PDF with source camera, as a picked file is attached |
 | `apple/Modules/Core/DesignSystem/Sources/MessageComposer.swift`, `View+MessageComposer.swift` | the system message composer, iOS only: `MessageComposer.swift`, wrapped whole in `#if os(iOS)`, is the app's second UIKit view controller, a `UIViewControllerRepresentable` over MessageUI's `MFMessageComposeViewController`, which SwiftUI has no view for, reached through `import SwiftUI` and the one file that imports `MessageUI` (`docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md`). `MessageDraft` holds the recipient and the text and answers `canSend`, false on macOS and wherever the device cannot send messages; `messageComposer(draft:)` shows the composer as a sheet on iOS and nothing on macOS. One place shows it: the Tasks feature's invitee picker offers "Send Link in Messages" for a person or number without an e-mail address when `canSend`, with the Event's title, day, time and place as the text |
 | `apple/Projects/App/Sources/Background/CaptureBackgroundTasks.swift`, `CaptureBackgroundTask.swift`, `CaptureSending.swift`, `apple/Projects/App/Tests/CaptureBackgroundTasksTests.swift` | the background sending of the Inbox captures waiting in the outbox (`docs/adr/2026-11-27-apple-app-sends-waiting-inbox-captures-from-background-tasks.md`): the two `BGTaskScheduler` tasks, their scheduling and the only `import BackgroundTasks` are iOS only and wrapped whole in `#if os(iOS)`, because macOS has no `BGTaskScheduler` for apps; `CaptureSending` builds for both and sends when the app becomes active, and only on iOS schedules the tasks after a capture and when the app moves to the background |
-| `apple/Modules/Features/Sleep/Sources/Layers/PresentationLayer/Screens/SleepScreen/ShortcutImporter.swift`, `TriggerCodePasteboard.swift` | the Sleep feature's two platform files, both reached through `import SwiftUI` and never `import UIKit` or `import AppKit`. `ShortcutImporter` opens a `.shortcut` file with SwiftUI's `openURL` on both platforms; on iOS, when the system refuses to open it, `#if os(iOS)` presents a `UIActivityViewController` that offers Shortcuts, because SwiftUI cannot present a share sheet from the answer of a failed open (`ShareLink` needs a tap). `TriggerCodePasteboard` writes a trigger's code to `UIPasteboard` on iOS and `NSPasteboard` on macOS, because SwiftUI has no API that writes the pasteboard |
+| `apple/Modules/Core/DesignSystem/Sources/ShortcutImporter.swift`, `apple/Modules/Features/Sleep/Sources/Layers/PresentationLayer/Screens/SleepScreen/TriggerCodePasteboard.swift` | two platform files, both reached through `import SwiftUI` and never `import UIKit` or `import AppKit`. `ShortcutImporter` (used by the Sleep and Account features and the app) opens a `.shortcut` file with SwiftUI's `openURL` on both platforms; on iOS, when the system refuses to open it, `#if os(iOS)` presents a `UIActivityViewController` that offers Shortcuts, because SwiftUI cannot present a share sheet from the answer of a failed open (`ShareLink` needs a tap). `TriggerCodePasteboard` writes a trigger's code to `UIPasteboard` on iOS and `NSPasteboard` on macOS, because SwiftUI has no API that writes the pasteboard |
 | `scripts/kmp-framework` | `SDK_NAME` selects the Kotlin target (`iphoneos`: `IosArm64`, `iphonesimulator`: `IosSimulatorArm64`, `macosx`: `MacosArm64`) and the embed folder (`.app/Frameworks` or `.app/Contents/Frameworks`) |
 | `build-logic/src/main/kotlin/alldots.kmp.gradle.kts` | the `macosArm64` target is built for `macosMinimum`, the iOS targets for `iosMinimum` |
 

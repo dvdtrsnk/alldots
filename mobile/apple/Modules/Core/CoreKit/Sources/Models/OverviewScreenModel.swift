@@ -51,7 +51,7 @@ public struct OverviewSpace: Equatable, Sendable, Identifiable {
 /// What the overview shows once it is loaded. `refreshing` is true while a pull to refresh reloads it.
 /// `transcriptsEnabled` is whether the Transcripts app module is switched on, which the Recordings row depends on.
 /// `financeEnabled` is whether the Finance app module is switched on, which the Finance row depends on.
-/// `habitsEnabled` is the same for the Habits app module and its row.
+/// `habitsEnabled` and `appBlockingEnabled` are the same for the Habits and App blocking app modules and their rows.
 /// `spaces` are the shared spaces below the rows of the personal overview; `inSpace` is whether this overview is the
 /// one of a space, which has no Inbox, mail, search, habits, recordings or profile.
 public struct OverviewContent: Equatable, Sendable {
@@ -72,6 +72,7 @@ public struct OverviewContent: Equatable, Sendable {
     public var transcriptsEnabled: Bool
     public var financeEnabled: Bool
     public var habitsEnabled: Bool
+    public var appBlockingEnabled: Bool
     public var spaces: [OverviewSpace]
     public var inSpace: Bool
 
@@ -90,6 +91,7 @@ public struct OverviewContent: Equatable, Sendable {
         transcriptsEnabled: Bool = false,
         financeEnabled: Bool = false,
         habitsEnabled: Bool = false,
+        appBlockingEnabled: Bool = false,
         spaces: [OverviewSpace] = [],
         inSpace: Bool = false
     ) {
@@ -107,6 +109,7 @@ public struct OverviewContent: Equatable, Sendable {
         self.transcriptsEnabled = transcriptsEnabled
         self.financeEnabled = financeEnabled
         self.habitsEnabled = habitsEnabled
+        self.appBlockingEnabled = appBlockingEnabled
         self.spaces = spaces
         self.inSpace = inSpace
     }
@@ -128,6 +131,8 @@ public enum OverviewTarget: Equatable, Sendable {
     case tasks
     case habits
     case finance
+    /// The settings of App blocking.
+    case appBlocking
     case profile
     case allProjects
     case project(id: String)

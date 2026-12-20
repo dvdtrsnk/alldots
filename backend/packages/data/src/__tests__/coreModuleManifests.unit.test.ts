@@ -206,6 +206,7 @@ describe("declared quick filters, default sorts and collection and picker filter
       "calendar",
       "recipes",
       "sleep",
+      "appBlocking",
     ]);
     const databases = await loadViewHintManifests();
     expect(declaredFilters(databases).length).toBeGreaterThan(20);

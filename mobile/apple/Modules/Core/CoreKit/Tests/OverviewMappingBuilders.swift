@@ -63,6 +63,7 @@ extension OverviewMappingTests {
         transcriptsEnabled: Bool = false,
         financeEnabled: Bool = false,
         habitsEnabled: Bool = false,
+        appBlockingEnabled: Bool = false,
         spaces: [SharedSDK.OverviewSpaceItem] = [],
         inSpace: Bool = false
     ) -> SharedSDK.OverviewState {
@@ -83,6 +84,7 @@ extension OverviewMappingTests {
             transcriptsEnabled: transcriptsEnabled,
             financeEnabled: financeEnabled,
             habitsEnabled: habitsEnabled,
+            appBlockingEnabled: appBlockingEnabled,
             spaces: spaces,
             inSpace: inSpace
         )

@@ -9,6 +9,7 @@ public enum AppModuleKey: Equatable, Hashable, Sendable, CaseIterable {
     case transcripts
     case finance
     case habits
+    case appBlocking
 }
 
 public enum AppModulesSettingsPhase: Equatable, Sendable {

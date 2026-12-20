@@ -11,6 +11,7 @@ sealed interface OverviewTarget {
     data object Tasks : OverviewTarget
     data object Habits : OverviewTarget
     data object Finance : OverviewTarget
+    data object AppBlocking : OverviewTarget
     data object Profile : OverviewTarget
     data object AllProjects : OverviewTarget
 

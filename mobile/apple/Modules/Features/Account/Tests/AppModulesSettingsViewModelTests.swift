@@ -9,7 +9,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testStartsFromTheCurrentStateAndRepublishesChanges() async throws {
         let model = ScriptedAppModulesSettingsScreenModel(state: AppModulesSettingsState())
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         XCTAssertEqual(viewModel.state.phase, .loading)
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
@@ -22,7 +22,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testRetryIsForwardedToTheModel() {
         let model = ScriptedAppModulesSettingsScreenModel(state: AppModulesSettingsState(phase: .error))
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         viewModel.retry()
         XCTAssertEqual(model.actions, [.retry])
     }
@@ -31,7 +31,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testSwitchingAnAppModuleOnIsSentAtOnceWithoutAskingFirst() {
         let model = Self.model(books: false, movies: false, recipes: false)
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         for key in AppModuleKey.allCases {
             viewModel.set(key, enabled: true)
         }
@@ -43,7 +43,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testSwitchingAnAppModuleOffAsksFirstAndSendsNothing() {
         let model = Self.model(books: true, movies: true, recipes: true)
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         viewModel.set(.recipes, enabled: false)
         XCTAssertEqual(viewModel.confirmingOff, .recipes)
         XCTAssertEqual(model.actions, [], "Nothing is sent before the person confirms")
@@ -52,7 +52,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testConfirmingSendsTheSwitchOffOnceAndClosesTheQuestion() {
         let model = Self.model(books: true, movies: true, recipes: true)
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         viewModel.set(.recipes, enabled: false)
         viewModel.confirmOff()
         viewModel.confirmOff()
@@ -63,7 +63,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testCancellingSendsNothingAndAConfirmationAfterItSendsNothingEither() {
         let model = Self.model(books: true, movies: true, recipes: true)
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         viewModel.set(.books, enabled: false)
         viewModel.cancelOff()
         XCTAssertNil(viewModel.confirmingOff)
@@ -74,7 +74,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testAskingAboutAnotherAppModuleReplacesTheQuestion() {
         let model = Self.model(books: true, movies: true, recipes: true)
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         viewModel.set(.books, enabled: false)
         viewModel.set(.movies, enabled: false)
         viewModel.confirmOff()
@@ -85,7 +85,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testARefusedChangeIsShownUntilItIsDismissedAlsoWhenRaisedBeforeObservation() async throws {
         let model = Self.model(books: true, movies: true, recipes: true)
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         XCTAssertNil(viewModel.failure)
         model.emit(.failed(.unavailable))
         let observer = Task { await viewModel.observe() }
@@ -99,7 +99,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
     @MainActor
     func testAnUnexpectedFailureIsShownWithoutAKind() async throws {
         let model = Self.model(books: true, movies: true, recipes: true)
-        let viewModel = AppModulesSettingsViewModel(model: model)
+        let viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
         model.emit(.failed(nil))
@@ -115,7 +115,7 @@ final class AppModulesSettingsViewModelTests: XCTestCase {
         do {
             let model = ScriptedAppModulesSettingsScreenModel(state: AppModulesSettingsState())
             weakModel = model
-            viewModel = AppModulesSettingsViewModel(model: model)
+            viewModel = AppModulesSettingsViewModel(model: model, router: RouterSpy())
         }
         XCTAssertNotNil(weakModel)
         viewModel = nil

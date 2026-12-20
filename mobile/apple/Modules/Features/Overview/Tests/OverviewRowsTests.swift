@@ -57,6 +57,15 @@ final class OverviewRowsTests: XCTestCase {
         XCTAssertFalse(OverviewContent().habitsEnabled)
     }
 
+    func testTheAppBlockingRowFollowsItsAppModuleAndOpensItsSettings() {
+        XCTAssertFalse(OverviewContent().appBlockingEnabled)
+        XCTAssertFalse(OverviewRows.main(OverviewContent()).contains { $0.target == .appBlocking })
+
+        let enabled = OverviewRows.main(OverviewContent(appBlockingEnabled: true))
+        XCTAssertEqual(enabled.map(\.target), [.inbox, .mail, .tasks, .appBlocking])
+        XCTAssertEqual(enabled.last?.identifier, OverviewIdentifiers.rowPrefix + "appBlocking")
+    }
+
     // MARK: - Projects, collections
     func testProjectRowsOpenTheirProjectAndNameItsStatus() {
         let content = OverviewContent(projects: [

@@ -13,6 +13,7 @@ extension AppModuleKey {
         case .transcripts: String(localized: "modules.transcripts.name", bundle: .module)
         case .finance: String(localized: "modules.finance.name", bundle: .module)
         case .habits: String(localized: "modules.habits.name", bundle: .module)
+        case .appBlocking: String(localized: "modules.appBlocking.name", bundle: .module)
         }
     }
 
@@ -25,6 +26,7 @@ extension AppModuleKey {
         case .transcripts: String(localized: "modules.transcripts.description", bundle: .module)
         case .finance: String(localized: "modules.finance.description", bundle: .module)
         case .habits: String(localized: "modules.habits.description", bundle: .module)
+        case .appBlocking: String(localized: "modules.appBlocking.description", bundle: .module)
         }
     }
 
@@ -38,6 +40,7 @@ extension AppModuleKey {
         case .transcripts: "waveform"
         case .finance: "creditcard"
         case .habits: "flame"
+        case .appBlocking: "hand.raised.fill"
         }
     }
 
@@ -49,6 +52,7 @@ extension AppModuleKey {
         case .transcripts: .teal
         case .finance: .green
         case .habits: .red
+        case .appBlocking: .purple
         }
     }
 
@@ -61,6 +65,7 @@ extension AppModuleKey {
         case .transcripts: "transcripts"
         case .finance: "finance"
         case .habits: "habits"
+        case .appBlocking: "appBlocking"
         }
     }
 }

@@ -634,8 +634,7 @@ export * from "./inbox/attachmentExtraction.js";
 export { proposeRecipe, type RecipeProposalPorts } from "./inbox/recipeExtraction.js";
 export { CALENDAR_MODULE_ID } from "./calendar/calendarModuleId.js";
 export { manifest as calendarModuleManifest, createCalendarTimelineTool } from "./calendar/calendarModuleManifest.js";
-export { manifest as recipesModuleManifest } from "./recipes/recipesModuleManifest.js";
-export { manifest as sleepModuleManifest } from "./sleep/sleepModuleManifest.js";
+export * from "./moduleManifestExports.js";
 export {
   resolveSleepNights,
   type ResolvedSleepNight,

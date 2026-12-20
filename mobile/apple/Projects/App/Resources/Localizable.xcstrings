@@ -953,6 +953,438 @@
         }
       }
     },
+    "debug.trigger.cancelAll" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit všechny spouštěče"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel all triggers"
+          }
+        }
+      }
+    },
+    "debug.trigger.code" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kód"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code"
+          }
+        }
+      }
+    },
+    "debug.trigger.empty" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Žádné ladicí spouštěče"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No debug triggers"
+          }
+        }
+      }
+    },
+    "debug.trigger.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepovedlo se"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not done"
+          }
+        }
+      }
+    },
+    "debug.trigger.failure.inThePast" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten čas už minul, takže se nic neodešle."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That time has passed, so nothing is posted."
+          }
+        }
+      }
+    },
+    "debug.trigger.failure.notAllowed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifikace nejsou pro Alldots povolené. Nejdřív je povol."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifications are not allowed for Alldots. Allow them first."
+          }
+        }
+      }
+    },
+    "debug.trigger.failure.shortcutMissing" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento build nemá pro ten kód žádnou zkratku."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build holds no shortcut for that code."
+          }
+        }
+      }
+    },
+    "debug.trigger.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pošle notifikaci stejně jako spouštěče plánu spánku, ale s kódem ve tvaru (D-1), který žádný skutečný spouštěč nepoužívá, takže zkratku vyzkoušíš bez přesouvání noci. Zkratky reagují na notifikace, které přijdou, když je aplikace na pozadí nebo je telefon zamčený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posts a notification like the triggers of the sleep plan do, with a code of the form (D-1) that no real trigger uses, so you can try a shortcut without moving a night. Shortcuts reacts to notifications that arrive while the app is in the background or the phone is locked."
+          }
+        }
+      }
+    },
+    "debug.trigger.in10s" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslat za 10 sekund"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post in 10 seconds"
+          }
+        }
+      }
+    },
+    "debug.trigger.in1m" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslat za 1 minutu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post in 1 minute"
+          }
+        }
+      }
+    },
+    "debug.trigger.in5m" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslat za 5 minut"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post in 5 minutes"
+          }
+        }
+      }
+    },
+    "debug.trigger.list" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čekají na odeslání"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting to be posted"
+          }
+        }
+      }
+    },
+    "debug.trigger.new" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V přesný čas"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At an exact time"
+          }
+        }
+      }
+    },
+    "debug.trigger.notification.line" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ladicí spouštěč"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debug trigger"
+          }
+        }
+      }
+    },
+    "debug.trigger.notification.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ladicí spouštěč Alldots"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots debug trigger"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifikace"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifications"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.allowed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povolené"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allowed"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.denied" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepovolené"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not allowed"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.denied.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifikace nejsou pro Alldots povolené. Povol je v Nastavení a pak spouštěč pošli."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifications are not allowed for Alldots. Allow them in Settings, then post a trigger."
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.request" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povolit notifikace"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Notifications"
+          }
+        }
+      }
+    },
+    "debug.trigger.permission.undecided" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatím nezeptáno"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not asked yet"
+          }
+        }
+      }
+    },
+    "debug.trigger.schedule" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslat v tento čas"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post at this time"
+          }
+        }
+      }
+    },
+    "debug.trigger.shortcut.add" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat zkratku %@ do Zkratek"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the shortcut %@ to Shortcuts"
+          }
+        }
+      }
+    },
+    "debug.trigger.shortcut.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkratky ji přidají vypnutou. Otevři Zkratky, Automatizace, zapni „Když dostanu notifikaci od Alldots“ a své akce dej pod poznámku. Reaguje jen na kód %@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcuts adds it switched off. Open Shortcuts, Automation, switch on “When I get a notification from Alldots” and put your actions below the note. It reacts only to the code %@."
+          }
+        }
+      }
+    },
+    "debug.trigger.shortcut.name" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – Ladicí spouštěč (%@)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – Debug trigger (%@)"
+          }
+        }
+      }
+    },
+    "debug.trigger.time" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čas"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time"
+          }
+        }
+      }
+    },
+    "debug.trigger.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spouštěče zkratek"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcut triggers"
+          }
+        }
+      }
+    },
     "debug.row.alarms" : {
       "localizations" : {
         "cs" : {
@@ -974,13 +1406,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vyzkoušej na tomto zařízení budíky a vstávání s kódem"
+            "value" : "Vyzkoušej budíky, vstávání s kódem a spouštěče zkratek na tomto zařízení"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Try the alarms and the wake missions on this device"
+            "value" : "Try the alarms, the wake missions and the shortcut triggers on this device"
           }
         }
       }
@@ -1365,6 +1797,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Scan"
+          }
+        }
+      }
+    },
+    "intent.clearTrigger.code" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kód spouštěče"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trigger code"
+          }
+        }
+      }
+    },
+    "intent.clearTrigger.description" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odstraní z notifikačního centra notifikaci spouštěče spánku podle jeho kódu. Zkratky spouštěčů z Alldots touto akcí začínají."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removes the notification of a sleep trigger from the notification centre by its code. The trigger shortcuts from Alldots start with this action."
+          }
+        }
+      }
+    },
+    "intent.clearTrigger.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smazat notifikaci spouštěče"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear trigger notification"
           }
         }
       }
@@ -2749,6 +3229,614 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Time to wake up"
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause before opening an app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před otevřením aplikace"
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.shortTitle" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause before an app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před aplikací"
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauses before an app you chose opens. Use it in a Shortcuts automation that runs when that app is opened."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozastaví otevření aplikace, kterou jsi vybral(a). Použij ji v automatizaci Zkratek, která se spustí při otevření té aplikace."
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.appName" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App name"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Název aplikace"
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.appName.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The name shown in the pause and kept with the statistics."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Název, který se ukáže v pauze a uloží se do statistik."
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.appLink" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link to open the app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odkaz pro otevření aplikace"
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.appLink.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional. A link that opens the app when you go on. Leave it empty and the next action of the Shortcut opens the app."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volitelné. Odkaz, který otevře aplikaci, až budeš pokračovat. Když ho nevyplníš, aplikaci otevře další akce Zkratky."
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.skipped" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opening without a pause."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevírám bez pauzy."
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.opening" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausing before opening."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před otevřením."
+          }
+        }
+      }
+    },
+    "intent.pauseBeforeApp.stayed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You stayed in Alldots."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zůstáváš v Alldots."
+          }
+        }
+      }
+    },
+    "intent.showAppPause.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the pause"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukázat pauzu"
+          }
+        }
+      }
+    },
+    "pause.chip.ready" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The pause is over"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza skončila"
+          }
+        }
+      }
+    },
+    "pause.chip.continue" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokračovat"
+          }
+        }
+      }
+    },
+    "pause.chip.close" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stay in Alldots"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zůstat v Alldots"
+          }
+        }
+      }
+    },
+    "intent.pauseCurrentApp.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause before the current app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před aktuální aplikací"
+          }
+        }
+      }
+    },
+    "intent.pauseCurrentApp.shortTitle" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause the current app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před aktuální aplikací"
+          }
+        }
+      }
+    },
+    "intent.pauseCurrentApp.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauses before the app that started the Shortcuts automation. Pass it the output of Get Current App in an automation that runs when an app is opened."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozastaví otevření aplikace, která spustila automatizaci Zkratek. Předej jí výstup akce Získat aktuální aplikaci v automatizaci, která se spustí při otevření aplikace."
+          }
+        }
+      }
+    },
+    "intent.pauseCurrentApp.appName" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuální aplikace"
+          }
+        }
+      }
+    },
+    "intent.pauseCurrentApp.appName.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The name that Get Current App returns."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Název, který vrací akce Získat aktuální aplikaci."
+          }
+        }
+      }
+    },
+    "intent.pauseCurrentApp.nothing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no app to pause."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Není žádná aplikace k pozastavení."
+          }
+        }
+      }
+    },
+    "intent.pauseCurrentApp.unknown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots does not know this app yet."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots tuto aplikaci zatím nezná."
+          }
+        }
+      }
+    },
+    "intent.showAppPause.opensNothing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing opens the app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nic aplikaci neotevře"
+          }
+        }
+      }
+    },
+    "intent.showUnknownApp.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the unknown app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukázat neznámou aplikaci"
+          }
+        }
+      }
+    },
+    "pause.chip.done" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hotovo"
+          }
+        }
+      }
+    },
+    "appBlocking.shortcut.name.automatic" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – Pause before apps"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – Pauza před aplikacemi"
+          }
+        }
+      }
+    },
+    "appBlocking.shortcut.name.manual" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – Pause before one app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – Pauza před jednou aplikací"
+          }
+        }
+      }
+    },
+    "unknownApp.navigationTitle" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown app"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neznámá aplikace"
+          }
+        }
+      }
+    },
+    "unknownApp.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This app isn't in Alldots' list yet"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tato aplikace zatím není v seznamu Alldots"
+          }
+        }
+      }
+    },
+    "unknownApp.explanation" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots can't open it after the pause by itself, so this app has to be added by hand. It takes one automation in Shortcuts."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots ji po pauze neumí otevřít sám, takže se tato aplikace musí přidat ručně. Stačí jedna automatizace ve Zkratkách."
+          }
+        }
+      }
+    },
+    "unknownApp.name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone reports this name"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefon hlásí tento název"
+          }
+        }
+      }
+    },
+    "unknownApp.step1" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Shortcuts, open Automation and create “When an app is opened”. Choose the app and turn on Run Immediately."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ve Zkratkách otevři Automatizace a vytvoř „Při otevření aplikace“. Vyber aplikaci a zapni Spustit okamžitě."
+          }
+        }
+      }
+    },
+    "unknownApp.step2" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the action “Pause before opening an app” from Alldots."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidej akci „Pauza před otevřením aplikace“ z Alldots."
+          }
+        }
+      }
+    },
+    "unknownApp.step3" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type the app's name, as shown above, and its link, such as instagram://, into the action's two fields."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Do dvou polí akce napiš název aplikace, jak je uvedený výše, a její odkaz, například instagram://."
+          }
+        }
+      }
+    },
+    "unknownApp.addShortcut" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add shortcut"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat zkratku"
+          }
+        }
+      }
+    },
+    "unknownApp.openShortcuts" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Shortcuts"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevřít Zkratky"
+          }
+        }
+      }
+    },
+    "unknownApp.close" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zavřít"
+          }
+        }
+      }
+    },
+    "pause.chip.continueTo %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue to %@"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokračovat do %@"
+          }
+        }
+      }
+    },
+    "pause.chip.secondsLeft %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld seconds left"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zbývá %lld s"
           }
         }
       }

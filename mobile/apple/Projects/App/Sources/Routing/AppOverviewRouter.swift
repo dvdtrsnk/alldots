@@ -45,6 +45,7 @@ extension AppOverviewRouter: OverviewRouting {
         case .inbox: context.showInbox(in: tab)
         case .mail: context.showMail(MailListStart(), in: tab)
         case .recordings: context.push(.recordings(tab: tab), in: tab)
+        case .appBlocking: context.push(.appBlockingSettings, in: tab)
         case .habits: context.push(.habits(tab: tab), in: tab)
         case .tasks: context.showTasks(TasksStart(), in: tab)
         case .finance: pending(String(localized: "pending.finance"))
@@ -119,7 +120,7 @@ private extension AppOverviewRouter {
                 ),
                 in: tab
             )
-        case .inbox, .mail, .recordings, .habits, .finance, .profile, .space: break
+        case .inbox, .mail, .recordings, .habits, .finance, .appBlocking, .profile, .space: break
         }
     }
 }

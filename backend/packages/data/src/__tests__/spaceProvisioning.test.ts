@@ -214,6 +214,7 @@ describe("space provisioning", () => {
         [spaceId],
       );
       expect(appModules.rows).toEqual([
+        { module_key: "appBlocking", enabled: false },
         { module_key: "books", enabled: false },
         { module_key: "finance", enabled: false },
         { module_key: "habits", enabled: false },

@@ -1,0 +1,19 @@
+{
+  "database.appBlockingSettings.name": "App blocking settings",
+  "property.appBlockingSettings.landingPage.name": "Landing page",
+  "property.appBlockingSettings.landingPage.option.overview": "Overview",
+  "property.appBlockingSettings.landingPage.option.calendar": "Calendar",
+  "property.appBlockingSettings.landingPage.option.journal": "Journal",
+  "property.appBlockingSettings.systemActive.name": "System active",
+  "property.appBlockingSettings.waitSeconds.name": "Wait (seconds)",
+  "property.appBlockingSettings.returnMinutes.name": "Return window (minutes)",
+  "property.appBlockingSettings.allowSkip.name": "Allow skipping the wait",
+
+  "database.appBlockingPauses.name": "App blocking pauses",
+  "property.appBlockingPauses.appName.name": "App",
+  "property.appBlockingPauses.day.name": "Day",
+  "property.appBlockingPauses.waitedSeconds.name": "Waited (seconds)",
+  "property.appBlockingPauses.appKey.name": "App key",
+  "property.appBlockingPauses.openedTarget.name": "Opened the app",
+  "property.appBlockingPauses.openedAt.name": "Opened at"
+}

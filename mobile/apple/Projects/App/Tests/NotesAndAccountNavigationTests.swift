@@ -127,6 +127,28 @@ final class NotesAndAccountNavigationTests: XCTestCase {
         XCTAssertTrue(path.pages.isEmpty, "The status is not a page of the sheet's own stack")
         subscription.cancel()
     }
+
+    @MainActor
+    func testTheModuleRowClosesTheSheetAndOpensTheAppBlockingSettingsOnTheOverviewStack() {
+        let context = NavigationContext()
+        let overview = RouteStackSpy()
+        context.register(overview, for: .overview)
+        let path = AccountPath(pages: [.page(.modules)])
+        var dismissals = 0
+        let router = AppAccountRouter(
+            path: path,
+            context: context,
+            dismissSheet: { dismissals += 1 },
+            requestPermission: {}
+        )
+        var requested: [AppTab] = []
+        let subscription = context.tabRequests.sink { requested.append($0) }
+        router.showAppBlockingSettings()
+        XCTAssertEqual(dismissals, 1)
+        XCTAssertEqual(overview.pushed, [.appBlockingSettings])
+        XCTAssertEqual(requested, [.overview])
+        subscription.cancel()
+    }
 }
 
 // MARK: - Spies

@@ -61,12 +61,20 @@ private extension AppModulesSettingsScreen {
                     AppModuleRow(
                         module: module,
                         confirmingOff: confirmingOff(module.key),
-                        onConfirmOff: viewModel.confirmOff
-                    ) { viewModel.set(module.key, enabled: $0) }
+                        onConfirmOff: viewModel.confirmOff,
+                        onChange: { viewModel.set(module.key, enabled: $0) },
+                        onOpen: opening(module.key)
+                    )
                 }
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// What tapping a module's row does: the module with settings of its own, while it is on, opens them.
+    func opening(_ key: AppModuleKey) -> (() -> Void)? {
+        guard key == .appBlocking, viewModel.state.appBlockingEnabled else { return nil }
+        return { viewModel.openAppBlockingSettings() }
     }
 
     /// Each native dialog is presented by the switch that requested it.
@@ -90,10 +98,12 @@ private extension AppModulesSettingsScreen {
                         modules: [
                             AppModuleSwitch(key: .books, enabled: true),
                             AppModuleSwitch(key: .movies, enabled: false),
-                            AppModuleSwitch(key: .recipes, enabled: true)
+                            AppModuleSwitch(key: .recipes, enabled: true),
+                            AppModuleSwitch(key: .appBlocking, enabled: true)
                         ]
                     )
-                )
+                ),
+                router: PreviewAccountRouter()
             )
         )
     }

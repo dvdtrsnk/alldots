@@ -74,6 +74,7 @@ extension SharedAppModulesSettingsScreenModel {
         case .transcripts: .transcripts
         case .finance: .finance
         case .habits: .habits
+        case .appBlocking: .appBlocking
         }
     }
 
@@ -85,6 +86,7 @@ extension SharedAppModulesSettingsScreenModel {
         case .transcripts: .transcripts
         case .finance: .finance
         case .habits: .habits
+        case .appBlocking: .appBlocking
         }
     }
 

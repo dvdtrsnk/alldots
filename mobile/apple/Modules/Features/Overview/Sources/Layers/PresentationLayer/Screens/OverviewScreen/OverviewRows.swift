@@ -63,7 +63,7 @@ enum OverviewRows {
     }
 
     private static func planning(_ content: OverviewContent) -> [OverviewRow] {
-        [tasks] + habits(content) + finance(content)
+        [tasks] + habits(content) + finance(content) + appBlocking(content)
     }
 
     private static var tasks: OverviewRow {
@@ -107,6 +107,21 @@ enum OverviewRows {
                 title: Text("overview.row.finance", bundle: .module),
                 target: .finance,
                 identifier: OverviewIdentifiers.rowPrefix + "finance"
+            )
+        ]
+    }
+
+    /// The App blocking row, which belongs to the App blocking app module and opens its settings.
+    private static func appBlocking(_ content: OverviewContent) -> [OverviewRow] {
+        guard content.appBlockingEnabled else { return [] }
+        return [
+            OverviewRow(
+                id: "appBlocking",
+                symbol: "hand.raised.fill",
+                tile: .tile("#AF52DE"),
+                title: Text("overview.row.appBlocking", bundle: .module),
+                target: .appBlocking,
+                identifier: OverviewIdentifiers.rowPrefix + "appBlocking"
             )
         ]
     }

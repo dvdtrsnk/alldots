@@ -79,6 +79,7 @@ extension SharedOverviewScreenModel {
             transcriptsEnabled: state.transcriptsEnabled,
             financeEnabled: state.financeEnabled,
             habitsEnabled: state.habitsEnabled,
+            appBlockingEnabled: state.appBlockingEnabled,
             spaces: state.spaces.map { OverviewSpace(id: $0.id, name: $0.name) },
             inSpace: state.inSpace
         )
@@ -100,6 +101,7 @@ extension SharedOverviewScreenModel {
         case .tasks: .tasks
         case .habits: .habits
         case .finance: .finance
+        case .appBlocking: .appBlocking
         case .profile: .profile
         case .allProjects: .allProjects
         case .space(let space): .space(id: space.spaceId)
@@ -117,6 +119,7 @@ extension SharedOverviewScreenModel {
         case .tasks: SharedSDK.OverviewTargetTasks.shared
         case .habits: SharedSDK.OverviewTargetHabits.shared
         case .finance: SharedSDK.OverviewTargetFinance.shared
+        case .appBlocking: SharedSDK.OverviewTargetAppBlocking.shared
         case .profile: SharedSDK.OverviewTargetProfile.shared
         case .allProjects: SharedSDK.OverviewTargetAllProjects.shared
         case .space(let id): SharedSDK.OverviewTargetSpace(spaceId: id)

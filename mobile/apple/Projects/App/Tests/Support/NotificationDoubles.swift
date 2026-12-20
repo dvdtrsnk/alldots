@@ -21,6 +21,11 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmS
     private let changes = AsyncStream<Void>.makeStream()
     var alarmResult: SleepAlarmSyncResult? = .synced
     private(set) var alarmRuns: [AlarmRun] = []
+    /// Whether a removal of the sleep alarms waits for `releaseRemoval()` after it started.
+    var holdsRemoval = false
+    private var heldRemovals: [CheckedContinuation<Void, Never>] = []
+    /// Whether a removal of the sleep alarms ran in a cancelled task.
+    private(set) var removalSawCancellation = false
     /// What a run of the task alarms answers: the reminders whose alarm the device holds.
     var taskAlarmOutcome: TaskAlarmOutcome? = TaskAlarmOutcome(result: .synced, ringing: [])
     private(set) var taskAlarmRuns: [AlarmRun] = []
@@ -105,8 +110,18 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmS
     }
 
     func removeSleepAlarms() async -> SleepAlarmSyncResult? {
+        if Task.isCancelled { removalSawCancellation = true }
         alarmRuns.append(.removal)
+        if holdsRemoval {
+            await withCheckedContinuation { heldRemovals.append($0) }
+        }
         return alarmResult
+    }
+
+    func releaseRemoval() {
+        holdsRemoval = false
+        heldRemovals.forEach { $0.resume() }
+        heldRemovals = []
     }
 
     func syncAppPreferences() async -> AppPreferencesSyncResult? {
@@ -153,6 +168,7 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
     private(set) var authorizationRequests = 0
     private(set) var removed: [[String]] = []
     private(set) var deliveredRemovals = 0
+    var delivered: [LocalNotification] = []
     private(set) var scheduled: [LocalNotification] = []
     private(set) var badges: [Int] = []
 
@@ -182,8 +198,14 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
         pending.removeAll { identifiers.contains($0.identifier) }
     }
 
+    func delivered() async -> [LocalNotification] { delivered }
+
     func removeAllDelivered() {
         deliveredRemovals += 1
+    }
+
+    func removeDelivered(_ identifiers: [String]) {
+        delivered.removeAll { identifiers.contains($0.identifier) }
     }
 
     func schedule(_ notification: LocalNotification) async {
