@@ -271,7 +271,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   series carries the series Event's `UID` and a `RECURRENCE-ID` of the start the rule gave it (its `occurrenceDate` at
   the series' own time and zone). `DTSTART` and `DTEND` are UTC instants, or dates for an all-day Event (`DTEND` the day
   after its last day); `DTSTAMP` is the entry's `updatedAt`; `STATUS:CANCELLED` is written for an entry whose `status`
-  is `cancelled`, which an Event entry does not carry: a cancelled occurrence is a trashed item, absent from the
+  is `cancelled`, which an Event entry carries when its `cancelled` property is set (an Event of a calendar binding the
+  provider deleted, see *Calendar bindings*); a cancelled occurrence of a series is a trashed item, absent from the
   timeline and so from the feed.
 - The feed's token is in the URL path and lives until it is replaced or revoked, or the member's membership ends
   (see *Secret links* in `tenancy-and-security.md`).
@@ -303,8 +304,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
   plus `space_tenant_id` and `space_event_id`; a tenant table), and the personal
   Event is deleted and purged at once, exceptions before their series, so the trash holds nothing to restore. The
-  sync skips a remote event that has a bound state: it neither creates a personal Event for it on an incremental or
-  a full pass nor treats it as deleted. Pushing a bound Event back to the provider is not part of the binding.
+  sync does not write a personal Event for a remote event that has a bound state, on an incremental or a full pass;
+  it applies the remote event to the space Event instead (below). Pushing a bound Event back to the provider is not
+  part of the binding.
 - Every write of the attach is the system writer `CALENDAR_BINDING_WRITER` (`systemProcess: "calendarBinding"`). Like
   the sync writer it records no push, may write the provider-owned fields (`timeZone`, `recurrenceRule`,
   `exceptionDates`, `recurrenceId`) and keeps the supplied `icalUid` and `icalSequence` on create.
@@ -314,6 +316,39 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `viewer`; an ownership transfer leaves them. The purge of a space deletes its rows; the erasure of a deleted
   account keeps them, ended, with `user_id` null. `GET /api/events/:id/binding` (space form, `read`) answers
   `{ state, userId, privateDetails }` to any member, and 404 for an Event without a binding.
+- **The binding's sync.** The member's pass (`applyCalendarSync`) treats the remote events of
+  `bound_event_remote_state` apart from the personal Events (`calendar/sync/boundEventSync.ts`). The states count as
+  known to the provider (`listEventRemoteRefs`, so a full fetch that no longer lists one deletes it and CalDAV's ETag
+  comparison sees it). The prepare step classifies each state by its binding in `space_event_bindings`: a state of an
+  `active` binding of the tenant's own user is live; a state with an ended, missing or foreign binding, or an exception
+  whose series has no state, is deleted, and its remote event is treated as one the sync does not know, so the pass
+  creates it as a personal Event of the calendar, from the provider's answer or, when the provider sent nothing, from
+  the stored snapshot. Each live state's change then runs before the Event batches, one change at a time, in two
+  transactions in sequence: the space transaction (`runInSpace` as the binding's member, which must still be an owner or
+  editor, under a share lock on the binding row, so ending the binding waits for the write or finds nothing to write),
+  then a member-tenant transaction under the account's sync guard that stores `remote_href`, `etag` and `base_snapshot`.
+  A binding that ended between the two steps deletes the state and writes the remote event as a personal Event.
+  - A changed remote event writes to the space Event, as `CALENDAR_SYNC_WRITER` acting for the member, the fields
+    `providerChanges` yields against the stored snapshot that the Event does not already hold, so a pass repeated after a
+    failure between the transactions writes the same values once. `alertMinutes` is never written (it is the member's
+    personal value in a space), and with `privateDetails` neither are `description` and `url`. A space Event in the
+    trash is not written. An unchanged snapshot writes nothing, and one whose address alone changed updates only the
+    state.
+  - A new exception of a bound series becomes an occurrence item of the space series (`seriesId`, `recurrenceId`, the
+    series' `project` edge) created under the key `calendarBoundSync:<calendar id>:<remote id>`, with a state of its own.
+  - A deletion of a bound remote event (a provider deletion, a full fetch that no longer lists it, or a cancellation the
+    adapter reports as a deletion) sets `cancelled` on its space Event and, for a series master or a single Event, on
+    the exceptions of its series too, ends the binding (`state` `ended`) and deletes the states of the series. The
+    Event is not trashed, keeps its edges, and no `calendar_event_cancelled` notice is written. The Event entry of the
+    timeline then has the status `cancelled` and the feed writes `STATUS:CANCELLED`. A deleted exception is marked and its own state deleted; the binding stays.
+  - `cancelled` is a checkbox of Events, system-owned (owner process `calendar`), written only by the calendar sync
+    (`syncedEventFields.ts` refuses any other writer with 403 `owner_violation`, as it does the provider's fields for
+    writers other than the sync and the binding). Nothing clears it.
+  - The account or calendar going away ends the binding: `stopCalendarAccountSync` (a Mailbox removed or its
+    `calendarsEnabled` switched off) and the apply of a pass in which the provider no longer lists a calendar end the
+    active bindings of its bound remote events (of the tenant's own user) and delete their states; the account cleanup
+    job does it for the calendar it trashes as well. The space Events stay as they are, live and not cancelled, and
+    the cleanup trashes none of them.
 
 ### Subscribed events
 

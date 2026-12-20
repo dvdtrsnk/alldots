@@ -356,10 +356,14 @@ interface BatchOutcome {
  *
  * Calendars: a new remote calendar becomes an account calendar with its `account` edge and a remote state without
  * cursor, so a pass that ends early leaves it tracked; a known one gets changed remote fields; one no longer listed
- * loses its remote state and the cleanup is queued. A full fetch deletes the stored Events of the window it did not
- * list that it was made against (`knownRemoteIds`), so an Event stored since, by a push, stays; Events outside the
- * window stay. A remote event bound to a space Event (`bound_event_remote_state`) is dropped from the fetched upserts, so
- * the pass creates no Event for it; it is not in `event_remote_state`, so a full fetch never deletes it either.
+ * loses its remote state, the bindings of its Events attached to a space end and the cleanup is queued. A full fetch
+ * deletes the stored Events of the window it did not list that it was made against (`knownRemoteIds`), so an Event
+ * stored since, by a push, stays; Events outside the window stay.
+ *
+ * A remote event bound to a space Event (`bound_event_remote_state`) never becomes a personal Event: the prepare step
+ * sets its changes, new exceptions and deletions apart (`boundEventSync.ts`), and each is applied to the space Event
+ * and then stored in the member's tenant, in two transactions, before the Event batches. A state whose binding ended
+ * is deleted and its remote event is applied as one the pass does not know.
  *
  * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, and
  * re-reads the remote state of its Events. An Event whose snapshot equals the fetched one writes nothing; one whose

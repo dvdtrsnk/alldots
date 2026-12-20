@@ -126,9 +126,7 @@ export async function endBoundEventBindings(client: PoolClient, rows: readonly B
         .map((row) => ({ spaceId: row.spaceTenantId, eventId: row.spaceEventId })),
     );
   }
-  for (const calendarItemId of new Set(rows.map((row) => row.calendarItemId))) {
-    await deleteBoundEventRemoteStatesOfCalendars(client, [calendarItemId]);
-  }
+  await deleteBoundEventRemoteStatesOfCalendars(client, [...new Set(rows.map((row) => row.calendarItemId))]);
 }
 
 /** What a provider's answer does to a bound Event; `live` is the state of the remote event the change is about. */

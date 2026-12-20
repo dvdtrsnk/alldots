@@ -449,7 +449,9 @@ describe("the member's calendar sync applied to a bound space Event", () => {
     const timeline = await inSpace(shared, "editor", (client) =>
       readCalendarTimeline(client, { ...TIMELINE_RANGE, shape: "full", includeSleep: false }),
     );
-    expect(timeline.items.filter((item) => item.id === eventId).map((item) => item.status)).toEqual(["cancelled"]);
+    expect(timeline.items.filter((item) => item.id === eventId)).toMatchObject([
+      { kind: "event", status: "cancelled" },
+    ]);
     const feed = await inSpace(shared, "editor", (client) => readSpaceCalendarFeed(client, FEED_AT));
     expect(feed).toContain("STATUS:CANCELLED");
   });
