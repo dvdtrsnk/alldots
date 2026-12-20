@@ -65,6 +65,12 @@ credentials, wrapped keys or grant rows (`external_credentials`, `tenant_keys`, 
 tenancy rules list them as the accepted remainder
 (`docs/architecture/tenancy-and-security.md`).
 
+The calendar side table `bound_event_remote_state` is a tenant table (row-level security,
+`alldots:tenancy=tenant`) with `SELECT, INSERT, UPDATE, DELETE` granted to `alldots_side`, like
+`event_remote_state`: it holds the provider ids and etags of a calendar Event that was attached to a
+space, and the calendar sync workers keep using it through the side role. Its counterpart
+`space_event_bindings` is an identity table (below) and has no `alldots_side` grant.
+
 ## Identity tables
 
 `users`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
