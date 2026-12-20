@@ -162,7 +162,8 @@ class MeetingViewModel internal constructor(
                                 MeetingPhase.ERROR,
                                 result.kind,
                                 transcriptsEnabled = it.transcriptsEnabled,
-                                pageRefused = result.kind == FailureKind.UNAUTHORIZED && access?.readOnly?.value == true,
+                                pageRefused = result.kind == FailureKind.UNAUTHORIZED &&
+                                    access?.readOnly?.value == true,
                             )
                         }
                 }

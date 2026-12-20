@@ -423,7 +423,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `a refused write leaves the page and dismissing it clears the failure`() = runTest(dispatcher) {
-        val s = setup(meeting = ScriptedMeeting(write = { RepositoryResult.Failure(FailureKind.UNAUTHORIZED) }))
+        val s = setup(meeting = ScriptedMeeting(write = { RepositoryResult.Failure(FailureKind.REJECTED) }))
         runCurrent()
         val loaded = s.vm.state.value
         s.vm.onAction(MeetingAction.ToggleTask("t1"))
