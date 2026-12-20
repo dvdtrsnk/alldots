@@ -105,40 +105,23 @@ private extension ProjectContent {
                 isOpen: binding(.related),
                 identifier: CollectionsIdentifiers.projectRelated
             ) {
-                ProjectCard {
-                    ForEach(Array(collections.enumerated()), id: \.element.id) { index, collection in
-                        if index > 0 { Divider().padding(.leading, RowTile.textInset) }
-                        relatedRow(collection)
-                    }
+                VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+                    ForEach(collections) { collection in relatedRow(collection) }
                 }
             }
         }
     }
 
     func relatedRow(_ collection: RelatedView) -> some View {
-        Button { send(.navigate(.openRelated(databaseId: collection.databaseId))) } label: {
-            HStack(spacing: Theme.Spacing.medium) {
-                RowTile(
-                    symbol: CollectionIcon.symbol(for: collection.icon),
-                    color: Color(hex: collection.color) ?? Theme.Colors.accent
-                )
-                Text(collection.name)
-                Spacer(minLength: 0)
+        ProjectLinkHeading(
+            heading: ProjectHeading(
+                verbatim: collection.name,
                 // swiftlint:disable:next empty_count
-                if collection.count > 0 {
-                    Text("\(collection.count)").foregroundStyle(Theme.Colors.secondaryText).monospacedDigit()
-                }
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, Theme.Spacing.medium)
-            .frame(minHeight: Theme.Layout.rowHeight)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(CollectionsIdentifiers.relatedPrefix + collection.databaseId)
+                count: collection.count > 0 ? collection.count : nil,
+                isMinor: true
+            ),
+            identifier: CollectionsIdentifiers.relatedPrefix + collection.databaseId
+        ) { send(.navigate(.openRelated(databaseId: collection.databaseId))) }
     }
 
     /// The notes of the project, edited in place.

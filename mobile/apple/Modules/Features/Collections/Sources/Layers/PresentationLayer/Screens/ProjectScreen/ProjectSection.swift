@@ -5,14 +5,34 @@ import SwiftUI
 struct ProjectHeading: View {
 
     // MARK: - Dependencies
-    let title: LocalizedStringKey
+    let title: Text
     var count: Int?
     var isMinor = false
+    var isDimmed = false
+
+    // MARK: - Init
+    init(title: LocalizedStringKey, count: Int? = nil, isMinor: Bool = false) {
+        self.init(text: Text(title, bundle: .module), count: count, isMinor: isMinor)
+    }
+
+    init(verbatim title: String, count: Int? = nil, isMinor: Bool = false, isDimmed: Bool = false) {
+        self.init(text: Text(verbatim: title), count: count, isMinor: isMinor, isDimmed: isDimmed)
+    }
+
+    private init(text: Text, count: Int?, isMinor: Bool, isDimmed: Bool = false) {
+        title = text
+        self.count = count
+        self.isMinor = isMinor
+        self.isDimmed = isDimmed
+    }
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
-            Text(title, bundle: .module).font(isMinor ? .headline.weight(.bold) : .title2.weight(.bold)).tracking(-0.3)
+            title
+                .font(isMinor ? .headline.weight(.bold) : .title2.weight(.bold))
+                .tracking(-0.3)
+                .foregroundStyle(isDimmed ? Theme.Colors.secondaryText : Color.primary)
             if let count {
                 Text(String(count))
                     .font(.subheadline.weight(.semibold))
@@ -61,20 +81,31 @@ struct ProjectSection<Content: View>: View {
     }
 }
 
-/// The heading of a section that leads to a screen of its own: two chevrons in the place of the open and close one.
+/// The heading of what leads to a screen of its own: two chevrons in the place of the open and close one.
 struct ProjectLinkHeading: View {
 
     // MARK: - Dependencies
-    let title: LocalizedStringKey
+    let heading: ProjectHeading
     let identifier: String
     let open: () -> Void
+
+    // MARK: - Init
+    init(title: LocalizedStringKey, identifier: String, open: @escaping () -> Void) {
+        self.init(heading: ProjectHeading(title: title), identifier: identifier, open: open)
+    }
+
+    init(heading: ProjectHeading, identifier: String, open: @escaping () -> Void) {
+        self.heading = heading
+        self.identifier = identifier
+        self.open = open
+    }
 
     // MARK: - Body
     var body: some View {
         Button(action: open) {
             HStack(spacing: Theme.Spacing.medium) {
                 ChevronSlot(symbol: "chevron.right.2")
-                ProjectHeading(title: title)
+                heading
                 Spacer(minLength: 0)
             }
             .contentShape(.rect)
@@ -104,40 +135,5 @@ private struct ChevronSlot: View {
         Image(systemName: name)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Theme.Colors.secondaryText)
-    }
-}
-
-/// A group of rows on a rounded card, the way the overview groups its rows; `Divider`s between rows start under the
-/// text of `RowTile` rows.
-struct ProjectCard<Content: View>: View {
-
-    // MARK: - Dependencies
-    @ViewBuilder let content: Content
-
-    // MARK: - Body
-    var body: some View {
-        VStack(spacing: 0) { content }
-            .background(Theme.Colors.groupedBackground, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
-    }
-}
-
-/// The colored tile with a white symbol the overview gives each of its rows.
-struct RowTile: View {
-
-    // MARK: - Dependencies
-    let symbol: String
-    let color: Color
-
-    /// The room the tile and its gap take, where the text of its row begins.
-    static let textInset: CGFloat = Theme.Spacing.medium + 30 + Theme.Spacing.medium
-
-    // MARK: - Body
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .frame(width: 30, height: 30)
-            .background(color, in: .rect(cornerRadius: 8))
-            .accessibilityHidden(true)
     }
 }

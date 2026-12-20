@@ -25,21 +25,13 @@ struct SubprojectsSection: View {
                 isOpen: $isOpen,
                 identifier: CollectionsIdentifiers.projectSubprojects
             ) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                    ProjectCard {
-                        ForEach(project.subprojects) { line in
-                            row(line)
-                            Divider().padding(.leading, Theme.Spacing.medium)
-                        }
-                        Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
-                            .padding(.horizontal, Theme.Spacing.medium)
-                            .frame(minHeight: Theme.Layout.rowHeight)
-                            .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
-                    }
+                VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+                    ForEach(project.subprojects) { line in row(line) }
+                    Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
+                        .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
                     Text("project.onlyThis.footer", bundle: .module)
                         .font(.footnote)
                         .foregroundStyle(Theme.Colors.secondaryText)
-                        .padding(.horizontal, Theme.Spacing.medium)
                 }
             }
         }
@@ -50,27 +42,16 @@ struct SubprojectsSection: View {
 private extension SubprojectsSection {
 
     func row(_ line: SubprojectLine) -> some View {
-        Button { open(line.id) } label: {
-            HStack(spacing: Theme.Spacing.small) {
-                Circle()
-                    .fill(Color(hex: line.project.color) ?? Theme.Colors.accent)
-                    .frame(width: 10, height: 10)
-                Text(line.project.title)
-                    .foregroundStyle(line.project.closed ? Theme.Colors.secondaryText : Color.primary)
-                Spacer(minLength: 0)
-                if line.project.closed {
-                    Image(systemName: "checkmark.circle").foregroundStyle(Theme.Colors.secondaryText)
-                }
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
-            }
+        ProjectLinkHeading(
+            heading: ProjectHeading(
+                verbatim: line.project.title,
+                isMinor: true,
+                isDimmed: line.project.closed
+            ),
+            identifier: CollectionsIdentifiers.subprojectPrefix + line.id
+        ) { open(line.id) }
             .padding(.leading, Self.indent * CGFloat(line.depth - 1))
-            .padding(.horizontal, Theme.Spacing.medium)
-            .frame(minHeight: Theme.Layout.rowHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(label(of: line)))
-        .accessibilityIdentifier(CollectionsIdentifiers.subprojectPrefix + line.id)
+            .accessibilityLabel(Text(label(of: line)))
     }
 
     /// The project's name, with that it is closed when it is, worded as one string so a translation can order it.
