@@ -56,7 +56,7 @@ final class SpaceControlsShowingTests: XCTestCase {
     private func rendering(of row: TranscriptActionRow, readOnly: Bool) -> CGImage? {
         let model = ScriptedTranscriptScreenModel(state: TranscriptState(inSpace: true, readOnly: readOnly))
         let screen = TranscriptScreen(viewModel: TranscriptViewModel(model: model, router: RouterSpy()))
-        let renderer = ImageRenderer(content: screen.actionButton(row).padding())
+        let renderer = ImageRenderer(content: screen.actionButton(row))
         renderer.scale = 1
         _ = renderer.cgImage
         return renderer.cgImage
