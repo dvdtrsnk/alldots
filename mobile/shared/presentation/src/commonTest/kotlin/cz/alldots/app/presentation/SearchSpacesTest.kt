@@ -113,7 +113,7 @@ class SearchSpacesTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a space that did not answer leaves the notice when it is lost, before the next search answers`() =
+    @Test fun `a space that did not answer leaves the notice when it is lost before the next search answers`() =
         runTest(dispatcher) {
             val pending = ScriptedSearchRepository({ tasks(1, task("p1", "Invoice")) }, { awaitCancellation() })
             val vm = overviewFactory(
