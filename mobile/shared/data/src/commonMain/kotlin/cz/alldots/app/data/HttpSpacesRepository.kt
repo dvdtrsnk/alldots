@@ -4,6 +4,8 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceFeedLink
+import cz.alldots.app.domain.SpaceFeedLinkCreated
 import cz.alldots.app.domain.SpaceInvitation
 import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
@@ -87,6 +89,23 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
             body = buildJsonObject { put("userId", userId) }.toString(),
         ).spaceOutcome { ignoreBody() }
 
+    override suspend fun feedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLink>> =
+        api.send(HttpMethod.Get, feedLinkPath(spaceId)).spaceOutcome {
+            decode<SpaceFeedLinkDto>().then { RepositoryResult.Content(SpaceFeedLink(it.active, it.createdAt)) }
+        }
+
+    override suspend fun replaceFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLinkCreated>> {
+        val serverUrl = api.session()?.serverUrl ?: return RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        return api.send(HttpMethod.Post, feedLinkPath(spaceId)).spaceOutcome {
+            decode<SpaceFeedLinkCreatedDto>().then {
+                RepositoryResult.Content(SpaceFeedLinkCreated(serverUrl.trimEnd('/') + it.path, it.createdAt))
+            }
+        }
+    }
+
+    override suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> =
+        api.send(HttpMethod.Delete, feedLinkPath(spaceId)).spaceOutcome { ignoreBody() }
+
     override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Post, "/api/spaces/$spaceId/leave").spaceOutcome { ignoreBody() }
 
@@ -100,6 +119,9 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/decline").spaceOutcome { ignoreBody() }
 }
+
+/** The member's feed link of a space, which a space serves in its own form like any route of its calendar. */
+private fun feedLinkPath(spaceId: String) = "/api/spaces/$spaceId/api/calendar/feed-link"
 
 /** [this] mapped by [transform], which answers `null` for a row the app cannot read: then the whole list is unreadable. */
 private fun <T, R : Any> List<T>.mapAll(transform: (T) -> R?): RepositoryResult<List<R>> {

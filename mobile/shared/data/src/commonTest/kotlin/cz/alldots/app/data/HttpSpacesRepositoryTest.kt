@@ -7,6 +7,8 @@ import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceFeedLink
+import cz.alldots.app.domain.SpaceFeedLinkCreated
 import cz.alldots.app.domain.SpaceInvitation
 import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
@@ -177,6 +179,49 @@ class HttpSpacesRepositoryTest {
         }
     }
 
+    @Test fun `the feed link of a space is read made and ended in the path of the space`() = runTest {
+        val read = recorder(body = """{"active":true,"createdAt":"2026-12-20T10:00:00.000Z"}""")
+        assertEquals(
+            SpaceFeedLink(active = true, createdAt = "2026-12-20T10:00:00.000Z"),
+            repository(read).feedLink("s1").done(),
+        )
+        val inactive = recorder(body = """{"active":false,"createdAt":null}""")
+        assertEquals(SpaceFeedLink(active = false, createdAt = null), repository(inactive).feedLink("s1").done())
+
+        val made = recorder(body = """{"path":"/api/calendar/feeds/tok","createdAt":"2026-12-20T11:00:00.000Z"}""")
+        assertEquals(
+            SpaceFeedLinkCreated("https://s.example/api/calendar/feeds/tok", "2026-12-20T11:00:00.000Z"),
+            repository(made).replaceFeedLink("s1").done(),
+        )
+
+        val ended = recorder(HttpStatusCode.NoContent, "")
+        repository(ended).revokeFeedLink("s1").done()
+
+        val routes = listOf(read, made, ended).map { it.requests.single() }
+        assertEquals(
+            listOf(
+                "GET /api/spaces/s1/api/calendar/feed-link",
+                "POST /api/spaces/s1/api/calendar/feed-link",
+                "DELETE /api/spaces/s1/api/calendar/feed-link",
+            ),
+            routes.map { "${it.method.value} ${it.url.encodedPath}" },
+        )
+        assertEquals(listOf("", "", ""), listOf(read, made, ended).map { it.bodies.single().decodeToString() })
+    }
+
+    @Test fun `a feed link answer the app cannot read is invalid data and the address needs a session`() = runTest {
+        assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repository(recorder(body = "{}")).feedLink("s1"))
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.INVALID_DATA),
+            repository(recorder(body = """{"path":"/x"}""")).replaceFeedLink("s1"),
+        )
+
+        val signedOut = recorder(body = """{"path":"/x","createdAt":"c"}""")
+        signedOut.storage.save(null)
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAUTHORIZED), repository(signedOut).replaceFeedLink("s1"))
+        assertEquals(emptyList(), signedOut.requests)
+    }
+
     @Test fun `the invitations addressed to the person are read`() = runTest {
         val recorder = recorder(body = OFFERS)
 
@@ -225,6 +270,9 @@ class HttpSpacesRepositoryTest {
                 repository.leave("s1"),
                 repository.accept("o1"),
                 repository.decline("o1"),
+                repository.feedLink("s1"),
+                repository.replaceFeedLink("s1"),
+                repository.revokeFeedLink("s1"),
             )
             answers.forEach { assertEquals(SpaceOutcome.Refused(refusal), it.content(), code) }
         }
@@ -315,6 +363,8 @@ class HttpSpacesRepositoryOfflineTest {
             repository.leave("s1"),
             repository.accept("o1"),
             repository.decline("o1"),
+            repository.replaceFeedLink("s1"),
+            repository.revokeFeedLink("s1"),
         )
 
         writes.forEach { assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), it) }
@@ -336,6 +386,8 @@ class HttpSpacesRepositoryOfflineTest {
             HttpMethod.Post to "/api/spaces/s1/leave",
             HttpMethod.Post to "/api/space-invitations/o1/accept",
             HttpMethod.Post to "/api/space-invitations/o1/decline",
+            HttpMethod.Post to "/api/spaces/s1/api/calendar/feed-link",
+            HttpMethod.Delete to "/api/spaces/s1/api/calendar/feed-link",
         )
 
         assertEquals(writes.map { null }, writes.map { (method, path) -> QueuedRoute.of(method, path) })

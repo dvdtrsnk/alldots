@@ -5,6 +5,7 @@ import cz.alldots.app.core.SpaceRefusal
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceFeedLink
 import cz.alldots.app.domain.SpaceInvitation
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
@@ -38,6 +39,15 @@ class SpaceSettingsViewModel internal constructor(
             SpaceSettingsAction.Retry -> load()
             SpaceSettingsAction.DismissFailure -> update { it.copy(writeFailure = null) }
             SpaceSettingsAction.Leave -> leave(current)
+            SpaceSettingsAction.CreateFeedLink -> if (current.canMakeFeedLink(active = false)) {
+                write(shows = { it.url }) { spaces.replaceFeedLink(spaceId) }
+            }
+            SpaceSettingsAction.ReplaceFeedLink -> if (current.canMakeFeedLink(active = true)) {
+                write(shows = { it.url }) { spaces.replaceFeedLink(spaceId) }
+            }
+            SpaceSettingsAction.RevokeFeedLink -> if (current.canMakeFeedLink(active = true)) {
+                write { spaces.revokeFeedLink(spaceId) }
+            }
             else -> if (current.role == SpaceRole.OWNER) onOwnerAction(action, current)
         }
     }
@@ -59,7 +69,13 @@ class SpaceSettingsViewModel internal constructor(
             is SpaceSettingsAction.Remove,
             is SpaceSettingsAction.TransferOwnership,
             -> onMemberAction(action, current)
-            SpaceSettingsAction.Retry, SpaceSettingsAction.DismissFailure, SpaceSettingsAction.Leave -> Unit
+            SpaceSettingsAction.Retry,
+            SpaceSettingsAction.DismissFailure,
+            SpaceSettingsAction.Leave,
+            SpaceSettingsAction.CreateFeedLink,
+            SpaceSettingsAction.ReplaceFeedLink,
+            SpaceSettingsAction.RevokeFeedLink,
+            -> Unit
         }
     }
 
@@ -82,6 +98,9 @@ class SpaceSettingsViewModel internal constructor(
             SpaceSettingsAction.Retry,
             SpaceSettingsAction.DismissFailure,
             SpaceSettingsAction.Leave,
+            SpaceSettingsAction.CreateFeedLink,
+            SpaceSettingsAction.ReplaceFeedLink,
+            SpaceSettingsAction.RevokeFeedLink,
             -> Unit
         }
     }
@@ -113,31 +132,36 @@ class SpaceSettingsViewModel internal constructor(
 
     /**
      * Runs a write; [endsScreen] says that its success leaves the person without the space, so the screen ends
-     * without reading it again, and [invites] that its success is the confirmation of an invitation.
+     * without reading it again, [invites] that its success is the confirmation of an invitation, and [shows] the
+     * address of a feed link its success made, which the state then shows once.
      */
-    private fun write(
+    private fun <T> write(
         endsScreen: Boolean = false,
         invites: Boolean = false,
-        call: suspend () -> RepositoryResult<SpaceOutcome<*>>,
+        shows: (T) -> String? = { null },
+        call: suspend () -> RepositoryResult<SpaceOutcome<T>>,
     ) {
         if (state.value.working) return
         update { it.copy(working = true, writeFailure = null, invitationSent = false) }
         viewModelScope.launch {
             val written = spaceWrite(call)
             ensureActive()
-            if (written is SpaceWrite.Failed) {
-                if (written.failure.refusal == SpaceRefusal.NOT_FOUND) {
-                    endScreen()
-                } else {
-                    update { it.copy(working = false, writeFailure = written.failure) }
+            val address = when (written) {
+                is SpaceWrite.Done -> shows(written.value)
+                is SpaceWrite.Failed -> {
+                    if (written.failure.refusal == SpaceRefusal.NOT_FOUND) {
+                        endScreen()
+                    } else {
+                        update { it.copy(working = false, writeFailure = written.failure) }
+                    }
+                    return@launch
                 }
-                return@launch
             }
             if (endsScreen) return@launch endScreen()
             when (val read = readSpace()) {
                 is SpaceRead.Gone -> endScreen()
                 is SpaceRead.Failed -> update { it.copy(working = false, writeFailure = read.failure) }
-                is SpaceRead.Done -> update { read.state.copy(invitationSent = invites) }
+                is SpaceRead.Done -> update { read.state.copy(invitationSent = invites, feedLinkUrl = address) }
             }
         }
     }
@@ -164,11 +188,16 @@ class SpaceSettingsViewModel internal constructor(
         } else {
             SpaceWrite.Done(emptyList())
         }
+        val feedLink = spaceWrite { spaces.feedLink(spaceId) }
         return when (members) {
             is SpaceWrite.Failed -> members.failure.toRead()
             is SpaceWrite.Done -> when (invitations) {
                 is SpaceWrite.Failed -> invitations.failure.toRead()
-                is SpaceWrite.Done -> SpaceRead.Done(space.toState(members.value, invitations.value))
+                is SpaceWrite.Done -> when (feedLink) {
+                    is SpaceWrite.Failed -> feedLink.failure.toRead()
+                    is SpaceWrite.Done ->
+                        SpaceRead.Done(space.toState(members.value, invitations.value, feedLink.value))
+                }
             }
         }
     }
@@ -189,7 +218,15 @@ private fun SpaceFailure.toRead(): SpaceRead =
 private fun SpaceSettingsState.manages(userId: String): Boolean =
     members.any { it.userId == userId && it.role != SpaceRole.OWNER }
 
-private fun Space.toState(members: List<SpaceMember>, invitations: List<SpaceInvitation>) = SpaceSettingsState(
+/** Whether the member's feed link is [active] now, which is what a replace and a revoke need and a create needs not. */
+private fun SpaceSettingsState.canMakeFeedLink(active: Boolean): Boolean =
+    role != null && feedLinkActive == active
+
+private fun Space.toState(
+    members: List<SpaceMember>,
+    invitations: List<SpaceInvitation>,
+    feedLink: SpaceFeedLink,
+) = SpaceSettingsState(
     phase = SpaceSettingsPhase.CONTENT,
     role = role,
     name = name,
@@ -198,4 +235,6 @@ private fun Space.toState(members: List<SpaceMember>, invitations: List<SpaceInv
     members = members.filter { it.state == SpaceMemberState.ACTIVE }
         .map { SpaceMemberRow(it.userId, it.displayName.ifBlank { it.email }, it.role) },
     invitations = invitations.map { SpaceInvitationRow(it.id, it.email, it.role) },
+    feedLinkActive = feedLink.active,
+    feedLinkCreatedAt = feedLink.createdAt,
 )

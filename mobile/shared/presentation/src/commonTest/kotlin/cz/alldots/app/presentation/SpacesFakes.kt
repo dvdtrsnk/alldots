@@ -5,6 +5,8 @@ import cz.alldots.app.core.SpaceRefusal
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceFeedLink
+import cz.alldots.app.domain.SpaceFeedLinkCreated
 import cz.alldots.app.domain.SpaceInvitation
 import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
@@ -38,10 +40,13 @@ class FakeSpaces(
     var invitations: List<SpaceInvitation> =
         listOf(SpaceInvitation("i1", "a@example.com", SpaceRole.EDITOR, "c", "e")),
 ) : SpacesRepository {
+    var feedLink = SpaceFeedLink(active = false, createdAt = null)
+    var feedLinkRead: RepositoryResult<SpaceOutcome<SpaceFeedLink>>? = null
     var refusal: SpaceRefusal? = null
     var failure: FailureKind? = null
     var spacesStep: (suspend () -> RepositoryResult<List<Space>>)? = null
     val writes = mutableListOf<String>()
+    private var feedLinkMade = 0
     var spaceReadCancellations = 0
         private set
 
@@ -123,6 +128,19 @@ class FakeSpaces(
             }
         }
         spaces = spaces.map { if (it.id == spaceId) it.copy(role = SpaceRole.EDITOR) else it }
+    }
+
+    override suspend fun feedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLink>> =
+        feedLinkRead ?: RepositoryResult.Content(SpaceOutcome.Done(feedLink))
+
+    override suspend fun replaceFeedLink(spaceId: String) = write("feedLink $spaceId") {
+        feedLinkMade += 1
+        feedLink = SpaceFeedLink(active = true, createdAt = "2026-12-20T10:00:0$feedLinkMade.000Z")
+        SpaceFeedLinkCreated("https://s.example/api/calendar/feeds/token$feedLinkMade", feedLink.createdAt.orEmpty())
+    }
+
+    override suspend fun revokeFeedLink(spaceId: String) = write("revokeFeedLink $spaceId") {
+        feedLink = SpaceFeedLink(active = false, createdAt = null)
     }
 
     override suspend fun leave(spaceId: String) = write("leave $spaceId") {

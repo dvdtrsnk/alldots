@@ -14,7 +14,9 @@ data class SpaceInvitationRow(val id: String, val email: String, val role: Space
  * One space: its profile, its active members and, for [role] [SpaceRole.OWNER] only, the invitations that wait for an
  * answer. Only the owner changes the profile and manages the space; any other member leaves. [working] is true while
  * a write runs; [writeFailure] is the last one that failed; [invitationSent] is the one confirmation of an invitation,
- * the same whether or not the address has an account.
+ * the same whether or not the address has an account. Every member has their own calendar feed link of the space:
+ * [feedLinkActive] says whether they have one, since [feedLinkCreatedAt]; [feedLinkUrl] is the full address of the link
+ * they have just made, which the server shows only once, so it is kept until the next write succeeds.
  */
 data class SpaceSettingsState(
     val phase: SpaceSettingsPhase = SpaceSettingsPhase.LOADING,
@@ -28,6 +30,9 @@ data class SpaceSettingsState(
     val working: Boolean = false,
     val writeFailure: SpaceFailure? = null,
     val invitationSent: Boolean = false,
+    val feedLinkActive: Boolean = false,
+    val feedLinkCreatedAt: String? = null,
+    val feedLinkUrl: String? = null,
 )
 
 sealed interface SpaceSettingsAction {
@@ -53,6 +58,15 @@ sealed interface SpaceSettingsAction {
     data class Delete(val name: String) : SpaceSettingsAction
 
     data object Leave : SpaceSettingsAction
+
+    /** Makes the member's calendar feed link when they have none. */
+    data object CreateFeedLink : SpaceSettingsAction
+
+    /** Makes a new link in place of the member's active one, which stops working. */
+    data object ReplaceFeedLink : SpaceSettingsAction
+
+    /** Ends the member's active link. */
+    data object RevokeFeedLink : SpaceSettingsAction
 
     data object DismissFailure : SpaceSettingsAction
 }

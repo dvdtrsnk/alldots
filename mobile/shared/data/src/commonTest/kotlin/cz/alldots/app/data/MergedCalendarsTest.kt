@@ -20,6 +20,8 @@ import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceFeedLink
+import cz.alldots.app.domain.SpaceFeedLinkCreated
 import cz.alldots.app.domain.SpaceInvitation
 import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
@@ -98,6 +100,13 @@ private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRe
 
     override suspend fun transferOwnership(spaceId: String, userId: String): RepositoryResult<SpaceOutcome<Unit>> =
         unused()
+
+    override suspend fun feedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLink>> = unused()
+
+    override suspend fun replaceFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLinkCreated>> =
+        unused()
+
+    override suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
     override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
