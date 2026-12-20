@@ -58,6 +58,28 @@ final class LostSpaceNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testALostSpaceClosesItsRecordingsAndTheTranscriptOfARecording() async throws {
+        let lost = ScriptedLostSpaces()
+        let models = SignedInModels()
+        models.scriptedLostSpaces = lost
+        models.spaceModels["s1"] = RecordingSpaceModels()
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+        scene.navigation.push(.recordings(tab: .overview, space: "s1"), in: .overview)
+        scene.navigation.push(.transcript(recordingId: "r1", tab: .overview, space: "s1"), in: .overview)
+        try await eventually { overview.navigator.count == 2 }
+
+        lost.send("s1")
+
+        try await eventually { overview.top == nil }
+        XCTAssertEqual(overview.navigator.count, 0, "The lost space's recordings and transcript must close")
+        XCTAssertTrue(scene.navigation.lostSpace.isShown, "The person must be told that the space is gone")
+        window.close()
+    }
+
+    @MainActor
     func testTheNoticeOfALostSpaceShowsOverTheScene() async throws {
         let lost = ScriptedLostSpaces()
         let models = SignedInModels()

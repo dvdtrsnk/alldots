@@ -96,11 +96,12 @@ extension AppDestination {
         switch self {
         case .space(let spaceId, _, _): spaceId
         case .tasks(_, _, let space), .collection(_, _, let space), .collectionItem(_, _, _, let space),
-             .itemSheet(_, _, _, let space), .notes(_, _, _, _, let space): space
+             .itemSheet(_, _, _, let space), .notes(_, _, _, _, let space), .recordings(_, let space),
+             .transcript(_, _, let space): space
         case .details(let target): target.space
         case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox, .mailList,
              .mailThread, .mailFolders, .mailCompose, .projectMailSignals, .sempProjectAgent, .sempStatus,
-             .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda: nil
+             .appBlockingSettings, .habits, .calendarAgenda: nil
         }
     }
 }
