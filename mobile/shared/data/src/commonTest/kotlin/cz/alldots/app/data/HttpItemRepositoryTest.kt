@@ -138,6 +138,14 @@ class HttpItemRepositoryTest {
         assertEquals("/api/items/ev1", requests.single().url.encodedPath)
     }
 
+    @Test fun `an event expands the relations an event has and not the parent of a task`() = runTest {
+        val repo = repository { json(task("ev1", "notDone", "2026-12-12").replace("db-task", "db-ev")) }
+        repo.load(ItemKind.EVENT, "ev1")
+
+        val expanded = requests.first().url.parameters.names().filter { it.startsWith("relations.") }.toSet()
+        assertEquals(setOf("relations.project", "relations.people", "relations.files", "relations.company"), expanded)
+    }
+
     private suspend fun changed(change: ItemChange): Pair<HttpRequestData, String> {
         val repo = repository { request ->
             if (request.url.encodedPath.startsWith("/api/tasks/")) {
