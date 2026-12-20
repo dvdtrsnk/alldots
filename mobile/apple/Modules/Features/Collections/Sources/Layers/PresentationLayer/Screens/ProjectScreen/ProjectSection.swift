@@ -8,6 +8,9 @@ struct ProjectHeading: View {
     let title: LocalizedStringKey
     var count: Int?
 
+    /// The room of the chevron before a heading, whichever chevron it is, so every title starts at the same place.
+    static let chevronWidth: CGFloat = 26
+
     // MARK: - Body
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
@@ -45,6 +48,7 @@ struct ProjectSection<Content: View>: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.Colors.secondaryText)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .frame(width: ProjectHeading.chevronWidth, alignment: .leading)
                     ProjectHeading(title: title, count: count)
                     Spacer(minLength: 0)
                 }
@@ -76,6 +80,7 @@ struct ProjectLinkHeading: View {
                 Image(systemName: "chevron.right.2")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.Colors.secondaryText)
+                    .frame(width: ProjectHeading.chevronWidth, alignment: .leading)
                 ProjectHeading(title: title)
                 Spacer(minLength: 0)
             }
