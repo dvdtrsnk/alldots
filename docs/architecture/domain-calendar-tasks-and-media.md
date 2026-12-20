@@ -15,10 +15,12 @@ agents, approvals and the AI gateway in [agents-approvals-and-ai.md](agents-appr
 ### Tenancy
 
 - Calendars, Events and invitations are private to their tenant: no cross-tenant reads, writes or calendar sharing.
+  The one operation that crosses tenants is attaching an Event of an account calendar to a space (*Calendar bindings*
+  below), which creates a new Event in the space and removes the personal one; nothing is shared between the two.
 - Meetings arrive by email invitation (iMIP, `calendar/invitationIngestAction.ts`), except for an internet account
   with Calendars on, whose invitations come from its synced calendars (`calendar/sync/syncedInvitations.ts`) and whose
   e-mails the iMIP ingest skips; external calendars arrive by ICS subscription (`calendar/subscribedEventsImport.ts`), read-only, and through internet accounts, synced both ways.
-  All stay inside one tenant.
+  Each stays inside one tenant until a member attaches it to a space.
 - An internet account's calendar is a Calendars row of `kind` `account` linked to its Mailboxes item by the
   `Calendars.account` ↔ `Mailboxes.calendars` relation (one-to-many). Its remote identity lives in tenant side tables
   keyed by item: `calendar_remote_state` (per calendar: `remote_id`, `remote_url`, `sync_token`, `ctag`,
@@ -274,6 +276,45 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - The feed's token is in the URL path and lives until it is replaced or revoked, or the member's membership ends
   (see *Secret links* in `tenancy-and-security.md`).
 
+### Calendar bindings
+
+- `POST /api/events/:id/attach-to-space` (personal form only) moves an Event of the member's internet account calendar
+  into a space they write in: body `{ spaceId, projectId, privateDetails }`, answer `{ spaceId, eventId }`. `:id` is an
+  Event, or an occurrence or exception id of a series, which attaches the whole series. The user is the session's; the
+  space must be one where they are an `active` `owner` or `editor` (404 for a non-member, `403 space_read_only` for a
+  viewer). The Event must have an `event_remote_state` in a calendar of `kind` `account` that is not `readOnly`, no
+  `Invitations.event` edge and no `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge;
+  otherwise the answer is `409 event_not_attachable` with `details.reason` `notAccountCalendar`, `readOnlyCalendar`,
+  `invitation` or `linkedContent`. `projectId` is `null` or a live Projects item of the space (`400
+  validation_failed`, `field: projectId`).
+- The attach is three transactions, one per scope, in sequence: it reads and checks the plan in the member's personal
+  tenant; creates the space Events, their `project` edge and the binding in the space as the member; then, in the
+  personal tenant, moves the remote states and removes the personal Events. The space Events carry the shared content
+  (the properties the sync stores, `recurrence` and `recurrenceEnd`, and for an exception `seriesId` and
+  `recurrenceId`), `icalUid` and `icalSequence` from the provider's snapshot, and the member's own `alertMinutes` and
+  `travelMinutes` as personal values. With `privateDetails`, `description` and `url` are not copied and become the
+  member's `privateNote` instead.
+- The space Events are created under the idempotency key `calendarBinding:<personal Event id>`, so a retry after a
+  failure between the scopes finds them, refreshes their content and finishes the move; the binding insert and the
+  project edge are no-ops the second time. The personal transaction share-locks the calendar and locks the Events,
+  and refuses with `409` when an Event's version or provider snapshot, or the set of live exceptions of the series,
+  differs from the plan: the Event is not removed unless it is as the plan read it.
+- The move: each remote state leaves `event_remote_state` for `bound_event_remote_state` (`remote_id`, `remote_href`,
+  `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
+  plus `space_tenant_id` and `space_event_id`; a tenant table), and the personal
+  Event is deleted and purged at once, exceptions before their series, so the trash holds nothing to restore. The
+  sync skips a remote event that has a bound state: it neither creates a personal Event for it on an incremental or
+  a full pass nor treats it as deleted. Pushing a bound Event back to the provider is not part of the binding.
+- Every write of the attach is the system writer `CALENDAR_BINDING_WRITER` (`systemProcess: "calendarBinding"`). Like
+  the sync writer it records no push, may write the provider-owned fields (`timeZone`, `recurrenceRule`,
+  `exceptionDates`, `recurrenceId`) and keeps the supplied `icalUid` and `icalSequence` on create.
+- `space_event_bindings` (global) holds one row per attached Event or series master: `state` `active` or `ended`,
+  the member (`user_id`) and `private_details`. Its member's rows end (`state = 'ended'`, `ended_at` set) in the
+  transaction that ends the membership (leaving, removal, an account's deletion) and when the member's role changes to
+  `viewer`; an ownership transfer leaves them. The purge of a space deletes its rows; the erasure of a deleted
+  account keeps them, ended, with `user_id` null. `GET /api/events/:id/binding` (space form, `read`) answers
+  `{ state, userId, privateDetails }` to any member, and 404 for an Event without a binding.
+
 ### Subscribed events
 
 - A master row stores `recurrenceRule` (RRULE text), `exceptionDates`; an override row stores `recurrenceId`. Rows are
@@ -322,7 +363,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 ### Internet account calendar sync
 
 Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calendar_remote_state` and
-`event_remote_state` (`calendarSyncStore.ts` is their only writer), of `calendar_push_channels`
+`event_remote_state` and `bound_event_remote_state` (`calendarSyncStore.ts` is their only writer), of `calendar_push_channels`
 (`calendarPushChannelsStore.ts`) and the only writer as `CALENDAR_SYNC_WRITER`.
 
 - **Adapters.** `adapter.ts` is the contract: `listCalendars`, `fetchChanges(calendar, cursor, { window, known })` →

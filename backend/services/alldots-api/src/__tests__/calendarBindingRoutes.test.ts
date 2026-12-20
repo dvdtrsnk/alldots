@@ -1,0 +1,341 @@
+import { createServer, type Server } from "node:http";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { runInTenant } from "@alldots/shared";
+import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  FakeCalendarProvider,
+  remoteEvent,
+  syncAccountCalendars,
+} from "@alldots/data/testSupport/accountCalendarFixture";
+import {
+  createSpace,
+  createUser,
+  hashPassword,
+  loadFullModuleRegistry,
+  LocalFsBlobStorageWriter,
+  login,
+  provisionTenant,
+  type PasswordResetMailer,
+  type SpaceInvitationMailer,
+} from "@alldots/data";
+import { createDispatcher } from "../app.js";
+
+// Attaching an Event of an account calendar to a space and reading its binding, through the real dispatcher on a
+// runtime role pool.
+
+const PASSWORD = "s3cret-password";
+const noopMailer: PasswordResetMailer = { async sendPasswordResetEmail() {} };
+const spaceMailer: SpaceInvitationMailer = { async sendSpaceInvitationEmail() {} };
+const moduleRegistry = await loadFullModuleRegistry();
+
+const errorBody = z.object({
+  error: z.object({ code: z.string(), details: z.record(z.string(), z.unknown()).nullish() }),
+});
+const attached = z.object({ spaceId: z.string(), eventId: z.string() });
+const binding = z.object({ state: z.string(), userId: z.string().nullable(), privateDetails: z.boolean() });
+const idList = z.object({ id: z.string() });
+const offers = z.object({ invitations: z.array(z.object({ id: z.string(), role: z.string() })) });
+const databases = z.object({ databases: z.array(z.object({ id: z.string(), key: z.string().nullable() })) });
+const itemList = z.object({
+  items: z.array(z.object({ id: z.string(), properties: z.record(z.string(), z.unknown()) })),
+});
+
+interface Caller {
+  userId: string;
+  tenantId: string;
+  email: string;
+  headers: Record<string, string>;
+}
+
+type Method = "GET" | "POST" | "PUT";
+
+describe("calendar binding routes", () => {
+  let adminPool: Pool;
+  let runtimePool: Pool;
+  let server: Server;
+  let baseUrl: string;
+  let member: Caller;
+  let viewer: Caller;
+  let outsider: Caller;
+  let spaceId: string;
+  let projectId: string;
+  const events = new Map<string, string>();
+
+  beforeAll(async () => {
+    adminPool = getTestPool();
+    runtimePool = await createRuntimeRolePool(adminPool, "alldots_data");
+    await resetDatabase(adminPool);
+    const dispatch = await createDispatcher(runtimePool, {
+      passwordResetMailer: noopMailer,
+      spaceInvitationMailer: spaceMailer,
+      appBaseUrl: "https://alldots.example.test",
+      setupToken: "unused-setup-token",
+      moduleRegistry,
+      blobStorage: new LocalFsBlobStorageWriter(join(tmpdir(), `alldots-test-blobs-${randomUUID()}`)),
+      maxFileSizeBytes: 10 * 1024 * 1024,
+    });
+    server = createServer(dispatch);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
+    baseUrl = `http://127.0.0.1:${address.port}`;
+
+    [member, viewer, outsider] = [await newCaller(), await newCaller(), await newCaller()];
+    spaceId = await createSpace(runtimePool, { ownerUserId: member.userId, name: "Family" });
+    await joinAsViewer(viewer);
+
+    const fake = new FakeCalendarProvider();
+    fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
+    fake.addCalendar({ remoteId: "holidays", url: null, name: "Holidays", color: null, readOnly: true, ctag: null });
+    for (const remoteId of ["lunch", "private", "refused", "hosted"]) {
+      fake.putEvent(
+        "work",
+        remoteEvent(remoteId, {
+          name: remoteId,
+          date: "2026-11-26",
+          timeFrom: "12:00",
+          timeTo: "13:00",
+          description: "Bring the slides",
+          url: "https://example.test/lunch",
+          alertMinutes: 15,
+        }),
+      );
+    }
+    fake.putEvent("holidays", remoteEvent("new-year", { name: "New Year", date: "2027-01-01" }));
+    await syncAccountCalendars(runtimePool, member.tenantId, member.userId, fake);
+    for (const remoteId of ["lunch", "private", "refused", "hosted", "new-year"]) {
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+        [member.tenantId, remoteId],
+      );
+      events.set(remoteId, idList.parse(rows[0]).id);
+    }
+    projectId = idList.parse(
+      await (
+        await call(
+          member,
+          "POST",
+          `/api/spaces/${spaceId}/api/databases/${await databaseOf(member, spaceId, "projects")}/items`,
+          {
+            properties: { name: "Plan" },
+          },
+        )
+      ).json(),
+    ).id;
+  }, 180_000);
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+    await runtimePool?.end();
+  });
+
+  async function newCaller(): Promise<Caller> {
+    const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
+    const email = `${randomUUID()}@example.test`;
+    const user = await createUser(adminPool, {
+      tenantId,
+      email,
+      passwordHash: await hashPassword(PASSWORD),
+      locale: "en",
+    });
+    await provisionTenant(runtimePool, tenantId);
+    const { token } = await runInTenant(tenantId, () =>
+      login(adminPool, { email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" }),
+    );
+    return {
+      userId: user.id,
+      tenantId,
+      email,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    };
+  }
+
+  const call = (caller: Caller, method: Method, path: string, body?: unknown): Promise<Response> =>
+    fetch(`${baseUrl}${path}`, {
+      method,
+      headers: caller.headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  async function joinAsViewer(invitee: Caller): Promise<void> {
+    expect(
+      (await call(member, "POST", `/api/spaces/${spaceId}/invitations`, { email: invitee.email, role: "viewer" }))
+        .status,
+    ).toBe(202);
+    const offer = offers.parse(await (await call(invitee, "GET", "/api/space-invitations")).json()).invitations[0];
+    if (!offer) throw new Error("The invitation was not offered");
+    expect((await call(invitee, "POST", `/api/space-invitations/${offer.id}/accept`)).status).toBe(200);
+  }
+
+  async function databaseOf(caller: Caller, space: string | null, key: string): Promise<string> {
+    const path = space === null ? "/api/databases" : `/api/spaces/${space}/api/databases`;
+    const list = databases.parse(await (await call(caller, "GET", path)).json()).databases;
+    const found = list.find((database) => database.key === key);
+    if (!found) throw new Error(`no ${key} database`);
+    return found.id;
+  }
+
+  const attach = (caller: Caller, eventId: string, body: Record<string, unknown> = {}) =>
+    call(caller, "POST", `/api/events/${eventId}/attach-to-space`, {
+      spaceId,
+      projectId: null,
+      privateDetails: false,
+      ...body,
+    });
+
+  async function refusal(response: Response): Promise<[number, string, unknown]> {
+    const { error } = errorBody.parse(await response.json());
+    return [response.status, error.code, error.details?.reason];
+  }
+
+  const footprint = async (): Promise<unknown[]> => [
+    (
+      await adminPool.query("SELECT count(*)::int AS n FROM items WHERE tenant_id = ANY($1)", [
+        [member.tenantId, spaceId],
+      ])
+    ).rows[0],
+    (await adminPool.query("SELECT count(*)::int AS n FROM space_event_bindings WHERE tenant_id = $1", [spaceId]))
+      .rows[0],
+    (
+      await adminPool.query("SELECT count(*)::int AS n FROM bound_event_remote_state WHERE tenant_id = $1", [
+        member.tenantId,
+      ])
+    ).rows[0],
+  ];
+
+  it("attaches an Event with a project and answers its binding to every member", async () => {
+    const response = await attach(member, events.get("lunch")!, { projectId });
+    const result = attached.parse(await response.json());
+    expect(response.status).toBe(200);
+    expect(result.spaceId).toBe(spaceId);
+
+    for (const reader of [member, viewer]) {
+      const read = await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/binding`);
+      expect(read.status).toBe(200);
+      expect(binding.parse(await read.json())).toEqual({
+        state: "active",
+        userId: member.userId,
+        privateDetails: false,
+      });
+    }
+    const space = itemList.parse(
+      await (
+        await call(
+          member,
+          "POST",
+          `/api/spaces/${spaceId}/api/databases/${await databaseOf(member, spaceId, "events")}/query`,
+          {},
+        )
+      ).json(),
+    );
+    expect(space.items.find((item) => item.id === result.eventId)?.properties).toMatchObject({
+      name: "lunch",
+      description: "Bring the slides",
+      icalUid: "lunch@provider.example",
+    });
+    const personal = await call(member, "GET", `/api/items/${events.get("lunch")}`);
+    expect(personal.status).toBe(404);
+  });
+
+  it("keeps the description and link private with privateDetails", async () => {
+    const result = attached.parse(
+      await (await attach(member, events.get("private")!, { privateDetails: true })).json(),
+    );
+
+    const space = itemList.parse(
+      await (
+        await call(
+          member,
+          "POST",
+          `/api/spaces/${spaceId}/api/databases/${await databaseOf(member, spaceId, "events")}/query`,
+          {},
+        )
+      ).json(),
+    );
+    const event = space.items.find((item) => item.id === result.eventId);
+    expect(event?.properties.description ?? null).toBeNull();
+    expect(event?.properties.url ?? null).toBeNull();
+    const read = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/binding`);
+    expect(binding.parse(await read.json()).privateDetails).toBe(true);
+  });
+
+  it("answers a binding of an Event that has none, and the personal form, with 404", async () => {
+    const own = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${randomUUID()}/binding`);
+    const personal = await call(member, "GET", `/api/events/${randomUUID()}/binding`);
+
+    expect(await refusal(own)).toEqual([404, "not_found", undefined]);
+    expect(personal.status).toBe(404);
+  });
+
+  describe("refusals change nothing", () => {
+    it.each([
+      ["a viewer", () => viewer, () => ({}), 403, "space_read_only"],
+      ["a user who is no member", () => outsider, () => ({}), 404, "not_found"],
+      ["an unknown space", () => member, () => ({ spaceId: randomUUID() }), 404, "not_found"],
+      ["a project of no space", () => member, () => ({ projectId: randomUUID() }), 400, "validation_failed"],
+    ])("%s", async (_name, who, body, status, code) => {
+      const before = await footprint();
+
+      const response = await attach(who(), events.get("refused")!, body());
+
+      expect(response.status).toBe(status);
+      expect(errorBody.parse(await response.json()).error.code).toBe(code);
+      expect(await footprint()).toEqual(before);
+    });
+
+    it("an Event of a read-only account calendar", async () => {
+      const before = await footprint();
+
+      expect(await refusal(await attach(member, events.get("new-year")!))).toEqual([
+        409,
+        "event_not_attachable",
+        "readOnlyCalendar",
+      ]);
+      expect(await footprint()).toEqual(before);
+    });
+
+    it("an Event that is not of an account calendar", async () => {
+      const eventsDatabase = await databaseOf(member, null, "events");
+      const local = idList.parse(
+        await (
+          await call(member, "POST", `/api/databases/${eventsDatabase}/items`, {
+            properties: { name: "Local", date: "2026-12-01" },
+          })
+        ).json(),
+      );
+      const before = await footprint();
+
+      expect(await refusal(await attach(member, local.id))).toEqual([
+        409,
+        "event_not_attachable",
+        "notAccountCalendar",
+      ]);
+      expect(await footprint()).toEqual(before);
+    });
+
+    it("an Event that hosts a task", async () => {
+      const tasks = await databaseOf(member, null, "tasks");
+      const task = idList.parse(
+        await (
+          await call(member, "POST", `/api/databases/${tasks}/items`, {
+            properties: { name: "Prepare", date: "2026-11-26" },
+          })
+        ).json(),
+      );
+      expect((await call(member, "PUT", `/api/tasks/${task.id}/host-events/${events.get("hosted")}`)).status).toBe(200);
+      const before = await footprint();
+
+      expect(await refusal(await attach(member, events.get("hosted")!))).toEqual([
+        409,
+        "event_not_attachable",
+        "linkedContent",
+      ]);
+      expect(await footprint()).toEqual(before);
+    });
+  });
+});

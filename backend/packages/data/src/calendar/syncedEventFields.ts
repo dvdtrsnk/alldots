@@ -1,5 +1,5 @@
 // The provider fields of a synced Event: its own zone, a raw RRULE with its exceptions, and the original start an
-// override replaces. The calendar sync writes them; the calendar module derives two writes of its own (clearing the
+// override replaces. The calendar sync and the calendar binding write them; the calendar module derives two writes of its own (clearing the
 // raw rule when the user edits `recurrence`, and copying zone and original start onto an override it materializes).
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DateTime, IANAZone } from "luxon";
@@ -175,8 +175,11 @@ export function withOverrideMaterialization<T>(fn: () => Promise<T>): Promise<T>
   return overrideScope.run(true, fn);
 }
 
-function isCalendarSync(writer: WriterIdentity): boolean {
-  return writer.writerKind === "system" && writer.systemProcess === "calendarSync";
+function isProviderFieldWriter(writer: WriterIdentity): boolean {
+  return (
+    writer.writerKind === "system" &&
+    (writer.systemProcess === "calendarSync" || writer.systemProcess === "calendarBinding")
+  );
 }
 
 function ownerViolation(key: string): ForbiddenError {
@@ -196,14 +199,14 @@ function namedKeys(values: Record<string, unknown>): (typeof SYNCED_EVENT_PROPER
 }
 
 /**
- * Only the calendar sync names the provider fields on a create, except the zone and original start an override
+ * Only the calendar sync and the calendar binding name the provider fields on a create, except the zone and original start an override
  * materialization copies. Values are judged for every writer.
  */
 export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, properties, writer }) => {
   if (!isEventsDatabase(database)) return;
   const keys = namedKeys(properties).filter((key) => properties[key] !== null);
   if (keys.length === 0) return;
-  if (!isCalendarSync(writer)) {
+  if (!isProviderFieldWriter(writer)) {
     const materializing = overrideScope.getStore() === true;
     const refused = keys.find((key) => !materializing || !(OVERRIDE_PROPERTY_KEYS as readonly string[]).includes(key));
     if (refused !== undefined) throw ownerViolation(refused);
@@ -213,14 +216,14 @@ export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, prop
 };
 
 /**
- * Only the calendar sync names the provider fields on an update, except the raw rule and its exceptions cleared
+ * Only the calendar sync and the calendar binding name the provider fields on an update, except the raw rule and its exceptions cleared
  * together with a `recurrence` edit (`syncedRecurrenceTransform`).
  */
 export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item, propertiesPatch, writer }) => {
   if (!isEventsDatabase(database)) return;
   const keys = namedKeys(propertiesPatch);
   if (keys.length === 0) return;
-  if (!isCalendarSync(writer)) {
+  if (!isProviderFieldWriter(writer)) {
     const clearsRule = Object.hasOwn(propertiesPatch, EVENT_RECURRENCE_PROPERTY_KEY);
     const refused = keys.find(
       (key) =>

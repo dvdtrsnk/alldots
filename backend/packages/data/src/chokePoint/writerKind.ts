@@ -3,7 +3,7 @@
 export type WriterKind = "user" | "agent" | "system";
 
 /** The system processes a domain rule tells apart from other system writes. */
-export type SystemWriterProcess = "calendarSync";
+export type SystemWriterProcess = "calendarSync" | "calendarBinding";
 
 export interface WriterIdentity {
   writerKind: WriterKind;
@@ -27,4 +27,10 @@ export const SYSTEM_WRITER: WriterIdentity = Object.freeze({ writerKind: "system
 export const CALENDAR_SYNC_WRITER: WriterIdentity = Object.freeze({
   writerKind: "system",
   systemProcess: "calendarSync",
+});
+
+/** The calendar binding: moves an account calendar Event into a space, carrying the provider's identity along. */
+export const CALENDAR_BINDING_WRITER: WriterIdentity = Object.freeze({
+  writerKind: "system",
+  systemProcess: "calendarBinding",
 });

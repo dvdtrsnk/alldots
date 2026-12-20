@@ -1,6 +1,7 @@
 // The calendar sync's side tables: `calendar_account_sync_state` (per account), `calendar_remote_state` (per account
 // calendar), `event_remote_state` (per synced Event) and `calendar_event_push_state` (per Event with a local change
-// for its provider). This module is their only writer.
+// for its provider). This module is their only writer, and the only one that moves an Event's remote state into
+// `bound_event_remote_state`, which it reads.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
@@ -474,6 +475,46 @@ export async function deleteEventRemoteStates(client: Queryable, eventItemIds: r
   const result = await client.query("DELETE FROM event_remote_state WHERE event_item_id = ANY($1::uuid[])", [
     eventItemIds,
   ]);
+  return result.rowCount ?? 0;
+}
+
+/** The remote ids of `calendarItemId` held by Events that were attached to a space. */
+export async function listBoundRemoteIds(client: Queryable, calendarItemId: string): Promise<Set<string>> {
+  const { rows } = await client.query<{ remote_id: string }>(
+    "SELECT remote_id FROM bound_event_remote_state WHERE calendar_item_id = $1",
+    [calendarItemId],
+  );
+  return new Set(rows.map((row) => row.remote_id));
+}
+
+export interface EventRemoteStateBinding {
+  eventItemId: string;
+  /** The space Event the remote event applies to from now on. */
+  spaceEventId: string;
+}
+
+/**
+ * Moves the remote state of each Event into `bound_event_remote_state`, pointing at its space Event, and returns how
+ * many rows moved; a state that is gone moves nothing.
+ */
+export async function bindEventRemoteStates(
+  client: Queryable,
+  spaceTenantId: string,
+  bindings: readonly EventRemoteStateBinding[],
+): Promise<number> {
+  if (bindings.length === 0) return 0;
+  const result = await client.query(
+    `WITH moved AS (
+       DELETE FROM event_remote_state e
+        USING unnest($1::uuid[], $2::uuid[]) AS b(event_item_id, space_event_id)
+        WHERE e.event_item_id = b.event_item_id
+       RETURNING e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot, b.space_event_id
+     )
+     INSERT INTO bound_event_remote_state
+       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id)
+     SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, $3::uuid, space_event_id FROM moved`,
+    [bindings.map((b) => b.eventItemId), bindings.map((b) => b.spaceEventId), spaceTenantId],
+  );
   return result.rowCount ?? 0;
 }
 

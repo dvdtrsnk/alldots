@@ -5477,6 +5477,60 @@ const ROUTE_CASES: Record<string, RouteCase> = {
   },
   // A's page of its occurrence already exists, so B naming A's series, A's stored Event or A's page
   // meets stored rows of A and must still answer like a random id, and make nothing.
+  // A's Event is an ordinary Event of A's calendar; B naming it, with a space B owns, meets no Event of its own and must
+  // answer like a random id, and write nothing in either tenant.
+  "event attach to space": async () => {
+    const spaceId = readString(await sendOk(b.member, POST("/api/spaces", { name: "Attach probe" })), "space", "id");
+    const [ownEventId, foreignEventId] = [
+      await createItemAs(b, "events", { name: "Attach probe", date: "2026-10-16" }),
+      await createItemAs(a, "events", { name: "Attach probe", date: "2026-10-16" }),
+    ];
+    const attachOf = (eventId: string | undefined, space = spaceId): Request =>
+      POST(`/api/events/${eventId}/attach-to-space`, { spaceId: space, projectId: null, privateDetails: false });
+    const eventsDatabaseId = await databaseIdFor(a.tenantId, "events");
+    const eventsOfA = await sendOk(a.member, POST(`/api/databases/${eventsDatabaseId}/query`, {}));
+    const bindingsOf = async (tenantId: string): Promise<number> =>
+      Number(
+        (await adminPool.query("SELECT count(*) AS n FROM space_event_bindings WHERE tenant_id = $1", [tenantId]))
+          .rows[0].n,
+      );
+
+    const answer = await expectForeign404(b.member, [foreignEventId], ([id]) => attachOf(id));
+    expectNoneOf(answer.text, [foreignEventId], "B's refusal");
+    expect(await sendOk(a.member, POST(`/api/databases/${eventsDatabaseId}/query`, {}))).toBe(eventsOfA);
+
+    // A space B is no member of answers like an unknown space, for B's own Event too.
+    const spaceOfA = readString(
+      await sendOk(a.member, POST("/api/spaces", { name: "A's attach probe" })),
+      "space",
+      "id",
+    );
+    const foreignSpace = await expectForeignLikeRandom(b.member, [spaceOfA], ([id]) => attachOf(ownEventId, id));
+    expect(foreignSpace.status).toBe(404);
+
+    // The answers B's own Event must not get: a local Event is no Event of an account calendar.
+    const local = await send(b.member, attachOf(ownEventId));
+    expect(local.status, local.text).toBe(409);
+    expect(readString(local.text, "error", "code")).toBe("event_not_attachable");
+    expect(readString(local.text, "error", "details", "reason")).toBe("notAccountCalendar");
+    expect(await bindingsOf(spaceId)).toBe(0);
+    expectNoneOf(await sendOk(b.member, GET(`/api/items/${ownEventId}`)), [foreignEventId], "B's Event");
+
+    const invalid = await send(b.member, POST(`/api/events/${ownEventId}/attach-to-space`, { spaceId }));
+    expect(invalid.status).toBe(400);
+    expect(readString(invalid.text, "error", "code")).toBe("validation_failed");
+  },
+  // The route reads a space's binding; in the personal form no tenant holds one.
+  "event binding": async () => {
+    const [ownEventId, foreignEventId] = [
+      await createItemAs(b, "events", { name: "Binding probe", date: "2026-10-16" }),
+      await createItemAs(a, "events", { name: "Binding probe", date: "2026-10-16" }),
+    ];
+    const bindingOf = (eventId: string | undefined): Request => GET(`/api/events/${eventId}/binding`);
+    const answer = await expectForeign404(b.member, [foreignEventId], ([id]) => bindingOf(id));
+    expectNoneOf(answer.text, [foreignEventId], "B's refusal");
+    expect((await send(b.member, bindingOf(ownEventId))).status).toBe(404);
+  },
   "event page ensure": async () => {
     const seed = async (tenant: TenantFixture): Promise<{ seriesId: string; eventsDatabaseId: string }> => {
       const eventsDatabaseId = await databaseIdFor(tenant.tenantId, "events");
@@ -7950,6 +8004,11 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       databaseId: eventsDatabaseId,
       properties: { name: "Space event", date: "2026-10-16" },
     });
+    // A binding is made by attaching an account calendar Event, which this tenant has none of.
+    await adminPool.query(
+      "INSERT INTO space_event_bindings (tenant_id, event_id, user_id, private_details, state, ended_at) VALUES ($1, $2, NULL, false, 'ended', now())",
+      [tenantId, event.id],
+    );
     const hostEvents = (await chokePoint.listProperties(tasksDatabaseId)).find(
       (candidate) => candidate.key === "hostEvents",
     );
@@ -8197,6 +8256,7 @@ const SPACE_CASES: Record<string, SpaceCase> = {
   },
   "event tasks": { success: 200, slots: ["eventId"], build: (ids) => GET(`/api/events/${ids.eventId}/tasks`) },
   "event page ensure": { success: 200, slots: ["eventId"], build: (ids) => POST(`/api/events/pages/${ids.eventId}`) },
+  "event binding": { success: 200, slots: ["eventId"], build: (ids) => GET(`/api/events/${ids.eventId}/binding`) },
   "calendar feed link status": { success: 200, slots: [], build: () => GET("/api/calendar/feed-link") },
   "calendar feed link replace": { success: 200, slots: [], build: () => POST("/api/calendar/feed-link", {}) },
   "calendar feed link revoke": { success: 204, slots: [], build: () => DELETE("/api/calendar/feed-link") },

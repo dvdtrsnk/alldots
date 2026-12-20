@@ -23,6 +23,7 @@ const GLOBAL_TABLES = [
   "tenant_memberships",
   "space_invitations",
   "space_calendar_feeds",
+  "space_event_bindings",
 ];
 
 const TENANT_TABLES = [
@@ -105,6 +106,7 @@ const TENANT_TABLES = [
   "calendar_remote_state",
   "event_remote_state",
   "calendar_account_sync_state",
+  "bound_event_remote_state",
   "calendar_event_push_state",
   "calendar_push_channels",
   "app_preferences",
@@ -670,7 +672,7 @@ describe("tenancy classification catalog", () => {
           AND c.relnamespace = 'public'::regnamespace AND NOT c.relispartition
         ORDER BY k.conname`,
     );
-    expect(twins).toHaveLength(46);
+    expect(twins).toHaveLength(47);
     expect(twins).toContainEqual({
       table_name: "agent_guidance_drift_findings",
       constraint_name: "agent_guidance_drift_findings_resolved_by_tenant_fkey",

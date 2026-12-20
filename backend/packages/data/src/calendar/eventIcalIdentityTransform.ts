@@ -28,15 +28,18 @@ function effective(key: (typeof SEQUENCE_KEYS)[number], value: unknown): unknown
  * On create, `icalUid` is `<newUid()>@alldots` and `icalSequence` 0, overriding the patch; without `newUid`
  * (read-only preparation) the UID is left out. On update both are never taken from the patch, and the sequence
  * is incremented exactly when an effective `SEQUENCE_KEYS` value changes. Runs after the Events time transform,
- * so times are already normalized.
+ * so times are already normalized. The calendar binding's create keeps the UID and sequence it supplies, which are
+ * the provider's.
  */
 export function applyEventIcalIdentity(
   stored: ItemRow | null,
   patch: Record<string, unknown>,
   newUid: (() => string) | undefined,
+  keepSupplied = false,
 ): Record<string, unknown> {
-  const { icalUid: _icalUid, icalSequence: _icalSequence, ...rest } = patch;
+  const { icalUid: suppliedUid, icalSequence: suppliedSequence, ...rest } = patch;
   if (stored === null) {
+    if (keepSupplied) return { ...rest, icalUid: suppliedUid, icalSequence: suppliedSequence };
     return newUid
       ? { ...rest, icalUid: `${newUid()}@${ICAL_UID_DOMAIN}`, icalSequence: 0 }
       : { ...rest, icalSequence: 0 };
@@ -52,8 +55,8 @@ export function applyEventIcalIdentity(
 }
 
 /** Registered after the Events time transform. */
-export const eventIcalIdentityTransform: ItemPreWriteTransform = async ({ stored, patch }) =>
-  applyEventIcalIdentity(stored, patch, randomUUID);
+export const eventIcalIdentityTransform: ItemPreWriteTransform = async ({ stored, patch, writer }) =>
+  applyEventIcalIdentity(stored, patch, randomUUID, writer.systemProcess === "calendarBinding");
 
 /** Allocates no UID. */
 export const prepareEventIcalIdentity: ItemPreWritePreparation = async ({ stored, patch }) => ({

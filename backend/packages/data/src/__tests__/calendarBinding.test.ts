@@ -1,0 +1,695 @@
+import "../domainWriteHooks.js";
+import { randomUUID } from "node:crypto";
+import type { Pool, PoolClient } from "pg";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { hashPassword } from "../auth/passwordHash.js";
+import { createUser } from "../auth/usersStore.js";
+import { attachEventToSpace, type AttachEventToSpaceInput } from "../calendar/calendarBinding.js";
+import { getSpaceEventBinding, insertActiveSpaceEventBinding } from "../calendar/calendarBindingStore.js";
+import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
+import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
+import { createInvitation } from "../calendar/__tests__/invitationFixtures.js";
+import { calendarEventPushJobKey } from "../calendar/sync/calendarAccountSyncEnqueue.js";
+import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { withTransaction } from "../db/pool.js";
+import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
+import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { createSpace } from "../tenancy/createSpace.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
+import { provisionTenant } from "../tenancy/provisionTenant.js";
+import {
+  changeSpaceMemberRole,
+  leaveSpace,
+  removeSpaceMember,
+  transferSpaceOwnership,
+} from "../tenancy/spaceMembers.js";
+import {
+  FakeCalendarProvider,
+  remoteEvent,
+  runAccountSyncPass,
+  syncAccountCalendars,
+} from "../testSupport/accountCalendarFixture.js";
+import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+
+// Attaching an Event of a member's account calendar to a space: what moves, what is refused, the retry after a failure
+// between the two tenants, the sync that leaves a bound Event alone and the memberships that end a binding.
+
+const mocks = vi.hoisted(() => ({ failNextBind: false }));
+
+vi.mock("../calendar/sync/calendarSyncStore.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/sync/calendarSyncStore.js")>();
+  return {
+    ...original,
+    bindEventRemoteStates: async (...args: Parameters<typeof original.bindEventRemoteStates>) => {
+      if (mocks.failNextBind) {
+        mocks.failNextBind = false;
+        throw new Error("injected failure between the space and the personal transaction");
+      }
+      return original.bindEventRemoteStates(...args);
+    },
+  };
+});
+
+const USER_WRITER = { writerKind: "user" } as const;
+
+interface Member {
+  userId: string;
+  tenantId: string;
+}
+
+interface World {
+  space: string;
+  editor: Member;
+  viewer: Member;
+  outsider: Member;
+  projectId: string;
+  /** Personal Event ids by the remote id they came from, or the name of a local Event. */
+  events: Map<string, string>;
+  eventsDatabaseId: string;
+  fake: FakeCalendarProvider;
+  accountId: string;
+}
+
+let admin: Pool;
+let pool: Pool;
+let chokePoint: ChokePoint;
+let world: World;
+
+async function newUser(): Promise<Member> {
+  const tenantId = await createTestTenant(admin, { status: "provisioning" });
+  const user = await createUser(admin, {
+    email: `${randomUUID()}@example.test`,
+    passwordHash: await hashPassword("s3cret-password"),
+    tenantId,
+    locale: "en",
+  });
+  await provisionTenant(pool, tenantId);
+  return { userId: user.id, tenantId };
+}
+
+async function newSpace(
+  ownerUserId: string,
+  members: ReadonlyArray<{ userId: string; role: "editor" | "viewer" }> = [],
+) {
+  const id = await createSpace(pool, { ownerUserId, name: "Family" });
+  await runAsSystem("test", () =>
+    withTransaction(pool, async (client) => {
+      for (const member of members) await activateMembership(client, id, member.userId, member.role);
+    }),
+  );
+  return id;
+}
+
+const inTenant = <T>(tenantId: string, fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+  runInTenant(tenantId, () => withTransaction(pool, fn));
+
+const inSpace = <T>(spaceId: string, userId: string, role: "owner" | "editor", fn: () => Promise<T>): Promise<T> =>
+  runInSpace(spaceId, { userId, role }, fn);
+
+async function databaseId(tenantId: string, moduleId: string): Promise<string> {
+  const database = await inTenant(tenantId, (client) => getDatabaseByModuleId(client, moduleId));
+  if (!database) throw new Error(`no ${moduleId} database`);
+  return database.id;
+}
+
+function provider(): FakeCalendarProvider {
+  const fake = new FakeCalendarProvider();
+  fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
+  fake.addCalendar({ remoteId: "holidays", url: null, name: "Holidays", color: null, readOnly: true, ctag: null });
+  fake.putEvent(
+    "work",
+    remoteEvent("lunch", {
+      name: "Lunch",
+      date: "2026-11-26",
+      timeFrom: "12:00",
+      timeTo: "13:00",
+      place: "Canteen",
+      description: "Bring the slides",
+      url: "https://example.test/lunch",
+      alertMinutes: 15,
+    }),
+  );
+  for (const id of ["private", "retry", "synced", "invited", "linked", "refused"]) {
+    fake.putEvent("work", remoteEvent(id, { name: id, date: "2026-11-27", timeFrom: "09:00", timeTo: "10:00" }));
+  }
+  fake.putEvent(
+    "work",
+    remoteEvent("standup", {
+      name: "Standup",
+      date: "2026-11-18",
+      timeFrom: "09:00",
+      timeTo: "09:15",
+      timeZone: "America/New_York",
+      recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      exceptionDates: ["2026-12-02T09:00"],
+    }),
+  );
+  fake.putEvent(
+    "work",
+    remoteEvent(
+      "standup-2026-11-25",
+      {
+        name: "Standup (late)",
+        date: "2026-11-25",
+        timeFrom: "10:00",
+        timeTo: "10:15",
+        timeZone: "America/New_York",
+        recurrenceId: "2026-11-25T09:00",
+      },
+      { seriesRemoteId: "standup" },
+    ),
+  );
+  fake.putEvent("holidays", remoteEvent("new-year", { name: "New Year", date: "2027-01-01" }));
+  return fake;
+}
+
+const idRow = z.object({ id: z.uuid() });
+
+async function personalEventByRemoteId(remoteId: string): Promise<string> {
+  const { rows } = await admin.query(
+    "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+    [world.editor.tenantId, remoteId],
+  );
+  return idRow.parse(rows[0]).id;
+}
+
+const countRow = z.object({ n: z.number() });
+
+async function count(sql: string, params: unknown[]): Promise<number> {
+  const { rows } = await admin.query(sql, params);
+  return countRow.parse(rows[0]).n;
+}
+
+const spaceEvents = (spaceId: string) =>
+  admin
+    .query(
+      `SELECT id, properties FROM items WHERE tenant_id = $1 AND deleted_at IS NULL
+          AND database_id = (SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'events')
+        ORDER BY properties->>'name', id`,
+      [spaceId],
+    )
+    .then(({ rows }) => z.array(z.object({ id: z.uuid(), properties: z.record(z.string(), z.unknown()) })).parse(rows));
+
+async function memberValues(spaceId: string, userId: string, itemId: string): Promise<Record<string, unknown>> {
+  const { rows } = await admin.query(
+    `SELECT p.key, m.value FROM member_property_values m JOIN properties p ON p.id = m.property_id
+      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.item_id = $3`,
+    [spaceId, userId, itemId],
+  );
+  return Object.fromEntries(
+    z
+      .array(z.object({ key: z.string(), value: z.unknown() }))
+      .parse(rows)
+      .map((r) => [r.key, r.value]),
+  );
+}
+
+async function edgeCount(tenantId: string, a: string, b: string): Promise<number> {
+  return count(
+    `SELECT count(*)::int AS n FROM item_relations WHERE tenant_id = $1
+        AND ((item_a = $2 AND item_b = $3) OR (item_a = $3 AND item_b = $2))`,
+    [tenantId, a, b],
+  );
+}
+
+/** Rows that an attach changes in either tenant, to show that a refusal changed nothing. */
+async function footprint(): Promise<unknown> {
+  return {
+    personalItems: await count("SELECT count(*)::int AS n FROM items WHERE tenant_id = $1", [world.editor.tenantId]),
+    personalStates: await count("SELECT count(*)::int AS n FROM event_remote_state WHERE tenant_id = $1", [
+      world.editor.tenantId,
+    ]),
+    bound: await count("SELECT count(*)::int AS n FROM bound_event_remote_state WHERE tenant_id = $1", [
+      world.editor.tenantId,
+    ]),
+    spaceItems: await count("SELECT count(*)::int AS n FROM items WHERE tenant_id = $1", [world.space]),
+    bindings: await count("SELECT count(*)::int AS n FROM space_event_bindings WHERE tenant_id = $1", [world.space]),
+  };
+}
+
+function attach(eventId: string, overrides: Partial<AttachEventToSpaceInput> = {}) {
+  return attachEventToSpace(pool, {
+    userId: world.editor.userId,
+    eventId,
+    spaceId: world.space,
+    projectId: null,
+    privateDetails: false,
+    ...overrides,
+  });
+}
+
+async function clearJobs(): Promise<void> {
+  await admin.query("DELETE FROM graphile_worker._private_jobs");
+}
+
+async function pushJobs(eventIds: string[]): Promise<number> {
+  return count("SELECT count(*)::int AS n FROM graphile_worker.jobs WHERE key = ANY($1::text[])", [
+    eventIds.map(calendarEventPushJobKey),
+  ]);
+}
+
+describe("attaching an account calendar Event to a space", () => {
+  beforeAll(async () => {
+    admin = getTestPool();
+    await resetDatabase(admin);
+    pool = await createRuntimeRolePool(admin, "alldots_data");
+    chokePoint = createChokePoint(pool);
+    const editor = await newUser();
+    const viewer = await newUser();
+    const outsider = await newUser();
+    const space = await newSpace(editor.userId, [{ userId: viewer.userId, role: "viewer" }]);
+    const fake = provider();
+    const accountId = await syncAccountCalendars(pool, editor.tenantId, editor.userId, fake);
+    const projectsDatabase = await databaseId(space, PROJECTS_MODULE_ID);
+    const project = await inSpace(space, editor.userId, "owner", () =>
+      chokePoint.createItem({ databaseId: projectsDatabase, properties: { name: "Plan" } }),
+    );
+    const eventsDatabaseId = await databaseId(editor.tenantId, EVENTS_MODULE_ID);
+    world = {
+      space,
+      editor,
+      viewer,
+      outsider,
+      projectId: project.id,
+      events: new Map(),
+      eventsDatabaseId,
+      fake,
+      accountId,
+    };
+    for (const remoteId of ["lunch", "private", "retry", "synced", "invited", "linked", "refused", "standup"]) {
+      world.events.set(remoteId, await personalEventByRemoteId(remoteId));
+    }
+    world.events.set("exception", await personalEventByRemoteId("standup-2026-11-25"));
+    world.events.set("holiday", await personalEventByRemoteId("new-year"));
+  }, 120_000);
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("moves a single Event into the space with its shared content, personal values and project", async () => {
+    const lunch = world.events.get("lunch")!;
+    await runInTenant(world.editor.tenantId, () =>
+      chokePoint.updateItem(
+        { databaseId: world.eventsDatabaseId, itemId: lunch, propertiesPatch: { travelMinutes: 20 } },
+        world.editor.userId,
+        world.editor.userId,
+        USER_WRITER,
+      ),
+    );
+    await clearJobs();
+
+    const result = await attach(lunch, { projectId: world.projectId });
+
+    expect(result.spaceId).toBe(world.space);
+    const events = (await spaceEvents(world.space)).filter((event) => event.properties.name === "Lunch");
+    expect(events).toHaveLength(1);
+    const [event] = events;
+    expect(event?.id).toBe(result.eventId);
+    expect(event?.properties).toMatchObject({
+      name: "Lunch",
+      date: "2026-11-26",
+      timeFrom: "12:00",
+      timeTo: "13:00",
+      place: "Canteen",
+      description: "Bring the slides",
+      url: "https://example.test/lunch",
+      icalUid: "lunch@provider.example",
+      icalSequence: 3,
+    });
+    expect(await memberValues(world.space, world.editor.userId, result.eventId)).toEqual({
+      alertMinutes: 15,
+      travelMinutes: 20,
+    });
+    expect(await edgeCount(world.space, result.eventId, world.projectId)).toBe(1);
+    expect(
+      await count(
+        `SELECT count(*)::int AS n FROM item_relations r
+           JOIN items c ON c.tenant_id = r.tenant_id AND c.id IN (r.item_a, r.item_b)
+           JOIN databases d ON d.tenant_id = c.tenant_id AND d.id = c.database_id AND d.owner_module_id = $3
+          WHERE r.tenant_id = $1 AND $2 IN (r.item_a, r.item_b)`,
+        [world.space, result.eventId, CALENDARS_MODULE_ID],
+      ),
+    ).toBe(1);
+
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [lunch])).toBe(0);
+    expect(await count("SELECT count(*)::int AS n FROM event_remote_state WHERE remote_id = 'lunch'", [])).toBe(0);
+    expect(await pushJobs([lunch])).toBe(0);
+    const { rows } = await admin.query(
+      "SELECT space_tenant_id, space_event_id, remote_href, etag FROM bound_event_remote_state WHERE remote_id = 'lunch'",
+    );
+    expect(rows).toEqual([
+      {
+        space_tenant_id: world.space,
+        space_event_id: result.eventId,
+        remote_href: "/cal/work/lunch.ics",
+        etag: '"lunch-1"',
+      },
+    ]);
+    expect(
+      await inSpace(world.space, world.editor.userId, "owner", () =>
+        withTransaction(pool, (client) => getSpaceEventBinding(client, world.space, result.eventId)),
+      ),
+    ).toEqual({ state: "active", userId: world.editor.userId, privateDetails: false });
+    expect(world.fake.writes.filter((write) => write.kind === "delete")).toEqual([]);
+  });
+
+  it("moves a series with its exception as one space series, attached from the exception", async () => {
+    const result = await attach(world.events.get("exception")!);
+
+    const events = (await spaceEvents(world.space)).filter((event) =>
+      String(event.properties.name).startsWith("Standup"),
+    );
+    const master = events.find((event) => event.id === result.eventId);
+    const exception = events.find((event) => event.id !== result.eventId);
+    expect(events).toHaveLength(2);
+    expect(master?.properties).toMatchObject({
+      name: "Standup",
+      timeZone: "America/New_York",
+      recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      exceptionDates: ["2026-12-02T09:00"],
+      icalUid: "standup@provider.example",
+    });
+    expect(master?.properties).not.toHaveProperty("seriesId");
+    expect(exception?.properties).toMatchObject({
+      name: "Standup (late)",
+      seriesId: result.eventId,
+      recurrenceId: "2026-11-25T09:00",
+    });
+    const { rows } = await admin.query(
+      "SELECT remote_id, space_event_id FROM bound_event_remote_state WHERE remote_id LIKE 'standup%' ORDER BY remote_id",
+    );
+    expect(rows).toEqual([
+      { remote_id: "standup", space_event_id: master?.id },
+      { remote_id: "standup-2026-11-25", space_event_id: exception?.id },
+    ]);
+    expect(
+      await count("SELECT count(*)::int AS n FROM items WHERE id = ANY($1::uuid[])", [
+        [world.events.get("standup"), world.events.get("exception")],
+      ]),
+    ).toBe(0);
+    expect(
+      await count("SELECT count(*)::int AS n FROM space_event_bindings WHERE event_id = $1", [result.eventId]),
+    ).toBe(1);
+    expect(
+      await count("SELECT count(*)::int AS n FROM space_event_bindings WHERE event_id = $1", [exception!.id]),
+    ).toBe(0);
+  });
+
+  it("keeps the description and link as the member's private note with privateDetails", async () => {
+    const id = world.events.get("private")!;
+    await runInTenant(world.editor.tenantId, () =>
+      chokePoint.updateItem(
+        {
+          databaseId: world.eventsDatabaseId,
+          itemId: id,
+          propertiesPatch: { description: "Secret agenda", url: "https://example.test/secret" },
+        },
+        world.editor.userId,
+        world.editor.userId,
+        USER_WRITER,
+      ),
+    );
+    // The edit is pushed; the provider's state, which the binding takes over, is the one in the base snapshot.
+
+    const result = await attach(id, { privateDetails: true });
+
+    const event = (await spaceEvents(world.space)).find((candidate) => candidate.id === result.eventId);
+    expect(event?.properties).toMatchObject({ name: "private" });
+    expect(event?.properties.description ?? null).toBeNull();
+    expect(event?.properties.url ?? null).toBeNull();
+    expect(await memberValues(world.space, world.editor.userId, result.eventId)).toEqual({
+      privateNote: "Secret agenda\nhttps://example.test/secret",
+    });
+    expect(
+      await inSpace(world.space, world.editor.userId, "owner", () =>
+        withTransaction(pool, (client) => getSpaceEventBinding(client, world.space, result.eventId)),
+      ),
+    ).toMatchObject({ privateDetails: true });
+  });
+
+  it("finishes the attach on a retry after a failure between the space and the personal transaction", async () => {
+    const id = world.events.get("retry")!;
+    const before = (await spaceEvents(world.space)).length;
+
+    mocks.failNextBind = true;
+    await expect(attach(id)).rejects.toThrow("injected failure");
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [id])).toBe(1);
+    expect(await count("SELECT count(*)::int AS n FROM event_remote_state WHERE remote_id = 'retry'", [])).toBe(1);
+    expect((await spaceEvents(world.space)).length).toBe(before + 1);
+
+    const result = await attach(id);
+
+    expect((await spaceEvents(world.space)).length).toBe(before + 1);
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [id])).toBe(0);
+    expect(
+      await count("SELECT count(*)::int AS n FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2", [
+        world.space,
+        result.eventId,
+      ]),
+    ).toBe(1);
+    expect(
+      await count(
+        "SELECT count(*)::int AS n FROM bound_event_remote_state WHERE remote_id = 'retry' AND space_event_id = $1",
+        [result.eventId],
+      ),
+    ).toBe(1);
+  });
+
+  it("leaves a bound remote event alone on the member's next sync pass, incremental and full", async () => {
+    const id = world.events.get("synced")!;
+    const result = await attach(id);
+    const personalEvents = () =>
+      count(
+        "SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND database_id = $2 AND properties->>'name' = 'synced'",
+        [world.editor.tenantId, world.eventsDatabaseId],
+      );
+    expect(await personalEvents()).toBe(0);
+
+    world.fake.putEvent(
+      "work",
+      remoteEvent(
+        "synced",
+        { name: "synced (moved)", date: "2026-11-28", timeFrom: "09:00", timeTo: "10:00" },
+        { etag: '"synced-2"' },
+      ),
+    );
+    await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
+    expect(await personalEvents()).toBe(0);
+    expect(await count("SELECT count(*)::int AS n FROM event_remote_state WHERE remote_id = 'synced'", [])).toBe(0);
+
+    await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE tenant_id = $1", [
+      world.editor.tenantId,
+    ]);
+    await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
+    expect(await personalEvents()).toBe(0);
+    expect(await count("SELECT count(*)::int AS n FROM event_remote_state WHERE remote_id = 'synced'", [])).toBe(0);
+    expect(
+      await count(
+        "SELECT count(*)::int AS n FROM bound_event_remote_state WHERE remote_id = 'synced' AND space_event_id = $1",
+        [result.eventId],
+      ),
+    ).toBe(1);
+    const event = (await spaceEvents(world.space)).find((candidate) => candidate.id === result.eventId);
+    expect(event?.properties).toMatchObject({ name: "synced", date: "2026-11-27" });
+  });
+
+  describe("refusals", () => {
+    it.each([
+      ["a viewer", () => ({ userId: world.viewer.userId }), ForbiddenError, "space_read_only"],
+      ["a user who is no member", () => ({ userId: world.outsider.userId }), NotFoundError, "not_found"],
+      ["an unknown space", () => ({ spaceId: randomUUID() }), NotFoundError, "not_found"],
+      [
+        "a project that is no project of the space",
+        () => ({ projectId: randomUUID() }),
+        ValidationError,
+        "validation_failed",
+      ],
+    ] satisfies Array<[string, () => Partial<AttachEventToSpaceInput>, new (...args: never[]) => Error, string]>)(
+      "refuses %s and changes nothing",
+      async (_name, overrides, errorClass, code) => {
+        const before = await footprint();
+        const attempt = attach(world.events.get("refused")!, overrides());
+
+        await expect(attempt).rejects.toBeInstanceOf(errorClass);
+        await expect(attempt).rejects.toMatchObject({ code });
+        expect(await footprint()).toEqual(before);
+      },
+    );
+
+    it("refuses an Event of a calendar that is not an account calendar", async () => {
+      const databaseIdOfEvents = world.eventsDatabaseId;
+      const local = await runInTenant(world.editor.tenantId, () =>
+        chokePoint.createItem({
+          databaseId: databaseIdOfEvents,
+          properties: { name: "Local", date: "2026-12-01" },
+        }),
+      );
+      const before = await footprint();
+
+      const attempt = attach(local.id);
+
+      await expect(attempt).rejects.toMatchObject({
+        status: 409,
+        code: "event_not_attachable",
+        details: { reason: "notAccountCalendar" },
+      });
+      expect(await footprint()).toEqual(before);
+    });
+
+    it("refuses an Event of a read-only account calendar", async () => {
+      const before = await footprint();
+
+      await expect(attach(world.events.get("holiday")!)).rejects.toMatchObject({
+        code: "event_not_attachable",
+        details: { reason: "readOnlyCalendar" },
+      });
+      expect(await footprint()).toEqual(before);
+    });
+
+    it("refuses an Event an invitation points at", async () => {
+      const id = world.events.get("invited")!;
+      await runInTenant(world.editor.tenantId, async () => {
+        const invitation = await createInvitation(pool, { uid: "invited@provider.example" }, null);
+        await withTransaction(pool, async (client) => {
+          const invitations = await getDatabaseByModuleId(client, INVITATIONS_MODULE_ID);
+          const property = invitations ? await getPropertyByKey(client, invitations.id, "event") : null;
+          if (!property) throw new Error("Missing Invitations.event");
+          await createRelationWithClient(
+            client,
+            { relationPropertyId: property.id, callerItemId: invitation, targetItemId: id },
+            { ownerProcess: CALENDAR_MODULE_ID },
+          );
+        });
+      });
+      const before = await footprint();
+
+      await expect(attach(id)).rejects.toMatchObject({
+        code: "event_not_attachable",
+        details: { reason: "invitation" },
+      });
+      expect(await footprint()).toEqual(before);
+    });
+
+    it("refuses an Event with linked content", async () => {
+      const id = world.events.get("linked")!;
+      await runInTenant(world.editor.tenantId, async () => {
+        const tasks = await databaseId(world.editor.tenantId, TASKS_MODULE_ID);
+        const task = await chokePoint.createItem({ databaseId: tasks, properties: { name: "Follow up" } });
+        await withTransaction(pool, async (client) => {
+          const property = await getPropertyByKey(client, world.eventsDatabaseId, "actionItems");
+          if (!property) throw new Error("Missing Events.actionItems");
+          await createRelationWithClient(client, {
+            relationPropertyId: property.id,
+            callerItemId: id,
+            targetItemId: task.id,
+          });
+        });
+      });
+      const before = await footprint();
+
+      await expect(attach(id)).rejects.toMatchObject({
+        code: "event_not_attachable",
+        details: { reason: "linkedContent" },
+      });
+      expect(await footprint()).toEqual(before);
+    });
+  });
+});
+
+describe("a binding follows the membership of its member", () => {
+  let poolForMembers: Pool;
+
+  beforeAll(async () => {
+    admin = getTestPool();
+    poolForMembers = await createRuntimeRolePool(admin, "alldots_data");
+    pool = poolForMembers;
+  });
+
+  afterAll(async () => {
+    await poolForMembers.end();
+  });
+
+  async function boundSpace() {
+    const owner = await newUser();
+    const member = await newUser();
+    const other = await newUser();
+    const space = await newSpace(owner.userId, [
+      { userId: member.userId, role: "editor" },
+      { userId: other.userId, role: "editor" },
+    ]);
+    const events = { member: randomUUID(), other: randomUUID() };
+    await runAsSystem("test", () =>
+      withTransaction(pool, async (client) => {
+        await insertActiveSpaceEventBinding(client, {
+          spaceId: space,
+          eventId: events.member,
+          userId: member.userId,
+          privateDetails: false,
+        });
+        await insertActiveSpaceEventBinding(client, {
+          spaceId: space,
+          eventId: events.other,
+          userId: other.userId,
+          privateDetails: true,
+        });
+      }),
+    );
+    return { owner, member, other, space, events };
+  }
+
+  async function state(space: string, eventId: string): Promise<unknown> {
+    const { rows } = await admin.query(
+      "SELECT state, user_id, ended_at IS NOT NULL AS ended FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2",
+      [space, eventId],
+    );
+    return rows[0];
+  }
+
+  it.each([
+    ["leaves", (s: Awaited<ReturnType<typeof boundSpace>>) => leaveSpace(pool, s.space, s.member.userId)],
+    [
+      "is removed",
+      (s: Awaited<ReturnType<typeof boundSpace>>) =>
+        removeSpaceMember(pool, { spaceId: s.space, actorUserId: s.owner.userId, memberUserId: s.member.userId }),
+    ],
+    [
+      "is demoted to viewer",
+      (s: Awaited<ReturnType<typeof boundSpace>>) =>
+        changeSpaceMemberRole(pool, {
+          spaceId: s.space,
+          actorUserId: s.owner.userId,
+          memberUserId: s.member.userId,
+          role: "viewer",
+        }),
+    ],
+  ])("ends the bindings of a member who %s and no one else's", async (_what, change) => {
+    const s = await boundSpace();
+
+    await runAsSystem("test", () => change(s));
+
+    expect(await state(s.space, s.events.member)).toMatchObject({
+      state: "ended",
+      user_id: s.member.userId,
+      ended: true,
+    });
+    expect(await state(s.space, s.events.other)).toMatchObject({ state: "active", ended: false });
+  });
+
+  it("keeps the bindings when the ownership is transferred", async () => {
+    const s = await boundSpace();
+
+    await runAsSystem("test", () =>
+      transferSpaceOwnership(pool, { spaceId: s.space, actorUserId: s.owner.userId, newOwnerUserId: s.member.userId }),
+    );
+
+    expect(await state(s.space, s.events.member)).toMatchObject({ state: "active" });
+    expect(await state(s.space, s.events.other)).toMatchObject({ state: "active" });
+  });
+});

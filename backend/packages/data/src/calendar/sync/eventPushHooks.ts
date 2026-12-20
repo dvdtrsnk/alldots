@@ -1,6 +1,7 @@
-// Records a change of an Event in, into or out of a writable account calendar, by any writer but the calendar sync, as
-// the state its provider should reach, in the transaction of the change, and queues the push (`eventPushJob.ts`). The
-// calendar sync's own writes record nothing: they bring the provider's state here.
+// Records a change of an Event in, into or out of a writable account calendar, by any writer but the calendar sync and
+// the calendar binding, as the state its provider should reach, in the transaction of the change, and queues the push
+// (`eventPushJob.ts`). The calendar sync's own writes record nothing: they bring the provider's state here. The
+// binding's writes record nothing either: the Event it removes is not deleted at the provider.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { getDatabase } from "../../chokePoint/databasesStore.js";
@@ -44,8 +45,9 @@ function isEventsDatabase(database: DatabaseRow): boolean {
   return database.system && database.ownerModuleId === EVENTS_MODULE_ID;
 }
 
-function isCalendarSync(writer: { systemProcess?: SystemWriterProcess }): boolean {
-  return writer.systemProcess === "calendarSync";
+/** The calendar sync brings the provider's state here, and the calendar binding moves an Event out of the provider's reach. */
+function isProviderStateWriter(writer: { systemProcess?: SystemWriterProcess }): boolean {
+  return writer.systemProcess === "calendarSync" || writer.systemProcess === "calendarBinding";
 }
 
 /** The fields a provider stores of an occurrence, as its series gives them on the occurrence's day. */
@@ -100,23 +102,23 @@ async function recordEventPush(client: PoolClient, database: DatabaseRow, event:
 
 /** After the calendar edge of a new Event is written (`defaultCalendarCreateHook` runs before it). */
 export const eventPushItemCreateHook: ItemCreateHook = async ({ client, database, item, writer }) => {
-  if (!isEventsDatabase(database) || isCalendarSync(writer)) return;
+  if (!isEventsDatabase(database) || isProviderStateWriter(writer)) return;
   await recordEventPush(client, database, item);
 };
 
 export const eventPushItemUpdateHook: ItemUpdateHook = async ({ client, database, item, propertiesPatch, writer }) => {
-  if (!isEventsDatabase(database) || isCalendarSync(writer)) return;
+  if (!isEventsDatabase(database) || isProviderStateWriter(writer)) return;
   if (!PUSHED_EVENT_PROPERTY_KEYS.some((key) => Object.hasOwn(propertiesPatch, key))) return;
   await recordEventPush(client, database, item);
 };
 
 export const eventPushItemDeleteHook: ItemDeleteHook = async ({ client, database, item, systemProcess }) => {
-  if (!isEventsDatabase(database) || isCalendarSync({ ...(systemProcess ? { systemProcess } : {}) })) return;
+  if (!isEventsDatabase(database) || isProviderStateWriter({ ...(systemProcess ? { systemProcess } : {}) })) return;
   await recordEventPush(client, database, item);
 };
 
 export const eventPushItemRestoreHook: ItemRestoreHook = async ({ client, database, item, systemProcess }) => {
-  if (!isEventsDatabase(database) || isCalendarSync({ ...(systemProcess ? { systemProcess } : {}) })) return;
+  if (!isEventsDatabase(database) || isProviderStateWriter({ ...(systemProcess ? { systemProcess } : {}) })) return;
   await recordEventPush(client, database, item);
 };
 
@@ -129,7 +131,7 @@ export const eventPushEdgeChangedHook: RelationEdgeChangedHook = async ({
   itemB,
   writer,
 }) => {
-  if (op === "update" || isCalendarSync(writer)) return;
+  if (op === "update" || isProviderStateWriter(writer)) return;
   const { rows } = await client.query<{ id: string; database_id: string }>(
     `SELECT i.id, i.database_id
        FROM items i JOIN databases d ON d.id = i.database_id AND d.tenant_id = i.tenant_id
