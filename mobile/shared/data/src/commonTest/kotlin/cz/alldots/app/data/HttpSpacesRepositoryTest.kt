@@ -210,7 +210,10 @@ class HttpSpacesRepositoryTest {
     }
 
     @Test fun `a feed link answer the app cannot read is invalid data and the address needs a session`() = runTest {
-        assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repository(recorder(body = "{}")).feedLink("s1"))
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.INVALID_DATA),
+            repository(recorder(body = "{}")).feedLink("s1"),
+        )
         assertEquals(
             RepositoryResult.Failure(FailureKind.INVALID_DATA),
             repository(recorder(body = """{"path":"/x"}""")).replaceFeedLink("s1"),
