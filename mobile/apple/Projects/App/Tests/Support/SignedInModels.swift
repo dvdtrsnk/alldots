@@ -238,12 +238,17 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeAppBlockingSettings() -> any AppBlockingSettingsScreenModel { real.makeAppBlockingSettings() }
 
-    func makeRecordings() -> any RecordingsScreenModel { scriptedRecordings ?? real.makeRecordings() }
+    func makeRecordings() -> any RecordingsScreenModel {
+        ownContentModels.append("recordings")
+        return scriptedRecordings ?? real.makeRecordings()
+    }
     func makeRecorder(eventId: String?) -> any RecorderScreenModel {
-        scriptedRecorder ?? real.makeRecorder(eventId: eventId)
+        ownContentModels.append("recorder")
+        return scriptedRecorder ?? real.makeRecorder(eventId: eventId)
     }
     func makeTranscript(transcriptId: String) -> any TranscriptScreenModel {
-        scriptedTranscripts[transcriptId] ?? real.makeTranscript(transcriptId: transcriptId)
+        ownContentModels.append("transcript")
+        return scriptedTranscripts[transcriptId] ?? real.makeTranscript(transcriptId: transcriptId)
     }
     func makeMeeting(eventId: String) -> any MeetingScreenModel { real.makeMeeting(eventId: eventId) }
 

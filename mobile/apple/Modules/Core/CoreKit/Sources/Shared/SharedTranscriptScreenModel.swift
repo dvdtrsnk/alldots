@@ -74,7 +74,9 @@ extension SharedTranscriptScreenModel {
             },
             player: player(state.player),
             working: state.working,
-            writeFailure: state.writeFailure.map(Failed.init)
+            writeFailure: state.writeFailure.map(Failed.init),
+            inSpace: state.inSpace,
+            readOnly: state.readOnly
         )
     }
 

@@ -267,7 +267,10 @@ class AuthenticatedApi(
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
         val response = client.upload(session.serverUrl, wirePath(spaceId, path), session.token, body, extraHeaders)
-        if (response is ApiResponse.Failure) spaces.refreshAfter(response.status, spaceId)
+        if (response is ApiResponse.Failure) {
+            spaces.refused(response, spaceId)
+            spaces.refreshAfter(response.status, spaceId)
+        }
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success && announces(HttpMethod.Post, path)) changes.announce()
         return response

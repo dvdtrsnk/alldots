@@ -62,10 +62,12 @@ enum AppDestination: Hashable {
 
     /// The habits, on the stack of `tab`: the tracked task series with their streaks and days.
     case habits(tab: AppTab)
-    /// The recordings, on the stack of `tab`: the list and the recorder of a recording without an event.
-    case recordings(tab: AppTab)
-    /// The transcript of the recording `recordingId`, on the stack of `tab`.
-    case transcript(recordingId: String, tab: AppTab)
+    /// The recordings, on the stack of `tab`: the list and the recorder of a recording without an event; `space` is the
+    /// shared space whose recordings they are, nil for the person's own.
+    case recordings(tab: AppTab, space: String? = nil)
+    /// The transcript of the recording `recordingId`, on the stack of `tab`; `space` is the shared space it belongs to,
+    /// nil for the person's own.
+    case transcript(recordingId: String, tab: AppTab, space: String? = nil)
 
     /// The calendar as a list from `day` (`YYYY-MM-DD`) on, on the Calendar tab's stack.
     case calendarAgenda(day: String, searching: Bool = false)

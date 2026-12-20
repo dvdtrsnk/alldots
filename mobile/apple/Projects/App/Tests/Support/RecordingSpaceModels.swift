@@ -17,6 +17,9 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     private(set) var items: [String] = []
     private(set) var notes: [NoteEditorSource] = []
     private(set) var memberPickers: [[String]] = []
+    private(set) var recordings = 0
+    private(set) var recorders = 0
+    private(set) var transcripts: [String] = []
 
     // MARK: - Init
     init(overview: ScriptedOverviewScreenModel = ScriptedOverviewScreenModel(state: .loading)) {
@@ -53,6 +56,21 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
         notes.append(source)
         return ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading, maxIndent: 5))
+    }
+
+    func makeRecordings() -> any RecordingsScreenModel {
+        recordings += 1
+        return ScriptedRecordingsScreenModel(state: RecordingsState())
+    }
+
+    func makeRecorder() -> any RecorderScreenModel {
+        recorders += 1
+        return ScriptedRecorderScreenModel(state: RecorderState())
+    }
+
+    func makeTranscript(transcriptId: String) -> any TranscriptScreenModel {
+        transcripts.append(transcriptId)
+        return ScriptedTranscriptScreenModel(state: TranscriptState(inSpace: true))
     }
 
     func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel {

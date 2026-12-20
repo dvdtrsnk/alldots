@@ -66,8 +66,7 @@ class TranscriptViewModel internal constructor(
     }
 
     override fun onAction(action: TranscriptAction) {
-        if (isClosed) return
-        if (readOnly && action.writes()) return
+        if (action.ignoredBy(this, readOnly)) return
         when (action) {
             TranscriptAction.Retry -> read(showWait = true)
             TranscriptAction.Refresh -> {
@@ -84,16 +83,6 @@ class TranscriptViewModel internal constructor(
             TranscriptAction.OpenEvent -> state.value.eventId?.let { emit(TranscriptEffect.OpenEvent(it)) }
             TranscriptAction.DismissFailure -> update { it.copy(writeFailure = null) }
         }
-    }
-
-    private fun TranscriptAction.writes(): Boolean = when (this) {
-        is TranscriptAction.Speaker.OpenMenu, is TranscriptAction.Speaker.Assign,
-        is TranscriptAction.AddTask, is TranscriptAction.Follow, is TranscriptAction.Undo,
-        -> true
-        TranscriptAction.Retry, TranscriptAction.Refresh, is TranscriptAction.SelectTab, is TranscriptAction.Search,
-        is TranscriptAction.Player, TranscriptAction.Speaker.CloseMenu, TranscriptAction.OpenEvent,
-        TranscriptAction.DismissFailure,
-        -> false
     }
 
     private fun player(action: TranscriptAction.Player) {
@@ -229,3 +218,17 @@ class TranscriptViewModel internal constructor(
 
 private fun TranscriptState.idle(): TranscriptState =
     copy(refreshing = false, actionItems = actionItems.map { it.copy(busy = false) })
+
+/** Whether a transcript [screen] drops this action: it is closed, or the member can only read and the action changes. */
+private fun TranscriptAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =
+    screen.isClosed || (readOnly && writes())
+
+private fun TranscriptAction.writes(): Boolean = when (this) {
+    is TranscriptAction.Speaker.OpenMenu, is TranscriptAction.Speaker.Assign,
+    is TranscriptAction.AddTask, is TranscriptAction.Follow, is TranscriptAction.Undo,
+    -> true
+    TranscriptAction.Retry, TranscriptAction.Refresh, is TranscriptAction.SelectTab, is TranscriptAction.Search,
+    is TranscriptAction.Player, TranscriptAction.Speaker.CloseMenu, TranscriptAction.OpenEvent,
+    TranscriptAction.DismissFailure,
+    -> false
+}

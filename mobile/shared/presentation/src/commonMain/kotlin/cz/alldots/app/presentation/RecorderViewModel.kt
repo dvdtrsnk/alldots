@@ -55,8 +55,7 @@ class RecorderViewModel internal constructor(
     }
 
     override fun onAction(action: RecorderAction) {
-        if (isClosed) return
-        if (readOnly && action.writes()) return
+        if (action.ignoredBy(this, readOnly)) return
         when (action) {
             RecorderAction.Start -> start()
             RecorderAction.Pause -> setPaused(true)
@@ -66,11 +65,6 @@ class RecorderViewModel internal constructor(
             RecorderAction.Retry -> retry()
             is RecorderAction.Import -> import(action.path)
         }
-    }
-
-    private fun RecorderAction.writes(): Boolean = when (this) {
-        RecorderAction.Start, RecorderAction.Stop, RecorderAction.Retry, is RecorderAction.Import -> true
-        RecorderAction.Pause, RecorderAction.Resume, RecorderAction.Discard -> false
     }
 
     private fun start() {
@@ -163,4 +157,13 @@ class RecorderViewModel internal constructor(
     private fun fail(problem: RecorderProblem, failure: FailureKind? = null) {
         update { RecorderState(RecorderPhase.FAILED, it.elapsedSeconds, emptyList(), problem, failure) }
     }
+}
+
+/** Whether a recorder [screen] drops this action: it is closed, or the member can only read and the action writes. */
+private fun RecorderAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =
+    screen.isClosed || (readOnly && writes())
+
+private fun RecorderAction.writes(): Boolean = when (this) {
+    RecorderAction.Start, RecorderAction.Stop, RecorderAction.Retry, is RecorderAction.Import -> true
+    RecorderAction.Pause, RecorderAction.Resume, RecorderAction.Discard -> false
 }

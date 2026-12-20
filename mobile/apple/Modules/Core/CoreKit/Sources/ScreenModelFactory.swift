@@ -20,6 +20,11 @@ public protocol SpaceScreenModelFactory: ContentScreenModelFactory {
 
     /// Picks members of the space; `chosen` are the user ids that start marked.
     func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel
+
+    /// The space's recordings, the recorder of a recording that belongs to no event, and the transcript of one.
+    func makeRecordings() -> any RecordingsScreenModel
+    func makeRecorder() -> any RecorderScreenModel
+    func makeTranscript(transcriptId: String) -> any TranscriptScreenModel
 }
 
 /// Creates one new screen model per call. The caller (a screen's ViewModel) owns the result; releasing

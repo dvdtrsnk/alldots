@@ -189,6 +189,7 @@ let project = Project(
                 "../../Modules/Features/Collections/Sources/CollectionsIdentifiers.swift",
                 "../../Modules/Features/Journal/Sources/JournalIdentifiers.swift",
                 "../../Modules/Features/Overview/Sources/OverviewIdentifiers.swift",
+                "../../Modules/Features/Recordings/Sources/RecordingsIdentifiers.swift",
                 "../../Modules/Features/Semp/Sources/SempIdentifiers.swift",
                 "../../Modules/Features/Sleep/Sources/SleepIdentifiers.swift",
                 "../../Modules/Features/Spaces/Sources/SpacesIdentifiers.swift",

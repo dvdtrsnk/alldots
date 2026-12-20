@@ -45,6 +45,18 @@ extension SharedSpaceScreenModelFactory: SpaceScreenModelFactory {
         SharedMemberPickerScreenModel(space.memberPickerViewModel(chosen: chosen))
     }
 
+    public func makeRecordings() -> any RecordingsScreenModel {
+        SharedRecordingsScreenModel(space.recordingsViewModel())
+    }
+
+    public func makeRecorder() -> any RecorderScreenModel {
+        SharedRecorderScreenModel(space.recorderViewModel())
+    }
+
+    public func makeTranscript(transcriptId: String) -> any TranscriptScreenModel {
+        SharedTranscriptScreenModel(space.transcriptViewModel(transcriptId: transcriptId))
+    }
+
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
         SharedNoteEditorScreenModel(
             space.noteEditor.noteEditorViewModel(source: SharedNoteEditorScreenModel.source(source))

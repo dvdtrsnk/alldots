@@ -61,7 +61,7 @@ class SpaceRecordingsTest {
     }
 
     @Test
-    fun `the audio of a space recording streams from the blob of the space and that of a personal one from the server's`() =
+    fun `the audio of a space recording streams from the space's blob and a personal one's from the server's`() =
         runTest {
             val inSpace = assertIs<RepositoryResult.Content<PlaybackSource>>(
                 HttpTranscriptRepository(api).playback("blob-1"),
@@ -75,4 +75,18 @@ class SpaceRecordingsTest {
             assertEquals("Bearer tok", inSpace.authorization)
             assertEquals(0, recorder.requests.size)
         }
+
+    @Test
+    fun `an upload the server refuses as read-only ends the right to write in that space only`() = runTest {
+        val refusing = Recorder { json("""{"error":{"code":"space_read_only"}}""", HttpStatusCode.Forbidden) }
+        val space = refusing.api.inSpace(SPACE_A)
+        val editor = refusing.api.spaceAccess(SPACE_A)
+        val other = refusing.api.spaceAccess(SPACE_B)
+
+        val result = HttpRecordingsRepository(space) { byteArrayOf(1) }.upload(TAKE, null)
+
+        assertIs<RepositoryResult.Failure>(result)
+        assertEquals(true, editor.readOnly.value)
+        assertEquals(false, other.readOnly.value)
+    }
 }

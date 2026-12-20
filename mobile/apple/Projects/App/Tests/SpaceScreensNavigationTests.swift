@@ -59,7 +59,7 @@ final class SpaceScreensNavigationTests: XCTestCase {
         let router = AppOverviewRouter(context: context, space: "s1")
 
         let ignored: [OverviewTarget] = [
-            .inbox, .mail, .recordings, .habits, .finance, .appBlocking, .profile, .space(id: "s2")
+            .inbox, .mail, .habits, .finance, .appBlocking, .profile, .space(id: "s2")
         ]
         for target in ignored {
             router.show(target)

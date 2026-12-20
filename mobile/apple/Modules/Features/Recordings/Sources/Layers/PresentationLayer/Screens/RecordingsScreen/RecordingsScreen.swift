@@ -4,7 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The recordings: the list of what was recorded, newest first, the record button that starts a recording without an
-/// event, and an import of a file. Semp pairs a recording without an event with the meeting that was running.
+/// event, and an import of a file. Semp pairs a recording without an event with the meeting that was running. In a
+/// space a member who can only read has no recorder and no import.
 struct RecordingsScreen: View {
 
     // MARK: - Dependencies
@@ -31,15 +32,19 @@ struct RecordingsScreen: View {
             .navigationTitle(Text("recordings.title", bundle: .module))
             .navigationBarBackButtonHidden(recorder.state.busy)
             .toolbar {
-                PlainToolbarItem(placement: .primaryAction) {
-                    Button { importing = true } label: { Image(systemName: "square.and.arrow.up") }
-                        .disabled(recorder.state.phase != .idle)
-                        .accessibilityLabel(Text("recordings.import", bundle: .module))
-                        .accessibilityIdentifier(RecordingsIdentifiers.importButton)
+                if viewModel.state.showsRecorder(recorder.state) {
+                    PlainToolbarItem(placement: .primaryAction) {
+                        Button { importing = true } label: { Image(systemName: "square.and.arrow.up") }
+                            .disabled(recorder.state.phase != .idle)
+                            .accessibilityLabel(Text("recordings.import", bundle: .module))
+                            .accessibilityIdentifier(RecordingsIdentifiers.importButton)
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                RecorderPanel(recorder: recorder, context: .noEvent, showsRecordButton: true)
+                if viewModel.state.showsRecorder(recorder.state) {
+                    RecorderPanel(recorder: recorder, context: .noEvent, showsRecordButton: !viewModel.state.readOnly)
+                }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
                 if case .success(let url) = result { recorder.sendImport(of: url) }

@@ -916,6 +916,16 @@ pages and cursor, drops its queued writes as refused and `SpaceMembership.lost` 
 `SpaceContentSDK` end on, and `HomeSDK.space` answers a new `SpaceContentSDK` after a loss. A list that cannot be read, or a `404` for a space the list still has, deletes
 nothing.
 
+A space's recordings, recorder and transcripts are served from the space
+(`docs/adr/2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space.md`): `SpaceContentSDK` builds
+them through `SpaceRecordingsViewModelFactory` over the repositories of the space's api, so the list, an upload and a
+transcript's reads and writes go to `/api/spaces/<id>/api/...`, and `AuthenticatedApi.playbackSource` gives a recording's
+audio the blob URL of the same tenant. `RecordingsState.readOnly`, `TranscriptState.readOnly` and `TranscriptState.inSpace`
+follow the member's `SpaceAccess`; the recorder and the transcript drop their writes for a viewer, whose screens show no
+recorder and no editing control. The Apple space overview always has its Recordings row (a space's Transcripts is on from
+its provisioning), the destinations `.recordings` and `.transcript` carry the space, and a space's transcript names its
+event without opening it.
+
 The calendar merges the tenants of the person on the device
 (`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`): `MergedCalendarRepository`,
 `MergedCalendarAgendaRepository` and `MergedCalendarCatalogRepository` (`shared/data`) read the personal tenant and each
