@@ -13,6 +13,7 @@ import {
 import { createAgentRun, createUser, seedSystem } from "@alldots/data";
 import {
   createRuntimeRolePool,
+  createTestSpace,
   createTestTenant,
   getTenantZeroId,
   getTestPool,
@@ -257,6 +258,22 @@ describe("caller tenant on the gateway routes", () => {
   describe.each(ROUTES)("%s", (route) => {
     it("attributes exactly one settled row to the tenant in the header", async () => {
       const res = await send(route, { [TENANT_HEADER]: tenantZero });
+      expect(res.status).toBe(200);
+      await res.text();
+
+      const rows = await settledRows();
+      expect(rows).toEqual([{ tenant_id: tenantZero, status: "settled", agent_run_id: null }]);
+    });
+
+    it("charges the tenant of a space in the header to the personal tenant of the space's owner", async () => {
+      const owner = await createUser(pool, {
+        email: `${randomUUID()}@example.test`,
+        passwordHash: "hash",
+        locale: "en",
+        tenantId: tenantZero,
+      });
+      const { tenantId: spaceId } = await createTestSpace(pool, { ownerUserId: owner.id });
+      const res = await send(route, { [TENANT_HEADER]: spaceId });
       expect(res.status).toBe(200);
       await res.text();
 

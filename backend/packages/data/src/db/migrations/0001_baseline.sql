@@ -103,6 +103,25 @@ ALTER FUNCTION public.ai_global_spend() OWNER TO alldots_router;
 REVOKE ALL ON FUNCTION public.ai_global_spend() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.ai_global_spend() TO alldots_side;
 
+CREATE FUNCTION public.ai_space_owner_tenant() RETURNS uuid
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+  SELECT u.tenant_id
+  FROM public.tenant_memberships m
+  JOIN public.tenants t ON t.id = m.tenant_id
+  JOIN public.users u ON u.id = m.user_id
+  WHERE m.tenant_id = public.app_current_tenant()
+    AND t.kind = 'space'
+    AND m.role = 'owner'
+    AND m.state = 'active'
+$$;
+
+ALTER FUNCTION public.ai_space_owner_tenant() OWNER TO alldots_router;
+
+REVOKE ALL ON FUNCTION public.ai_space_owner_tenant() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.ai_space_owner_tenant() TO alldots_side;
+
 CREATE FUNCTION public.ai_tenant_spend() RETURNS TABLE(tenant_id uuid, spent_today_usd numeric, spent_month_usd numeric)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public', 'pg_temp'
@@ -3510,6 +3529,7 @@ CREATE UNIQUE INDEX tenant_memberships_active_owner_uq ON public.tenant_membersh
 CREATE INDEX tenant_memberships_user_id_idx ON public.tenant_memberships USING btree (user_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.tenant_memberships TO alldots_data;
+GRANT SELECT(tenant_id, user_id, role, state) ON TABLE public.tenant_memberships TO alldots_router;
 
 -- ----------------------------------------------------------------------------------------------------
 -- tenant_observability_checks
@@ -3558,6 +3578,7 @@ ALTER TABLE ONLY public.tenants
 
 GRANT SELECT ON TABLE public.tenants TO alldots_side;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.tenants TO alldots_data;
+GRANT SELECT(id, kind) ON TABLE public.tenants TO alldots_router;
 
 -- ----------------------------------------------------------------------------------------------------
 -- transcript_action_item_states
@@ -3649,6 +3670,7 @@ CREATE TRIGGER users_personal_membership_trigger AFTER INSERT ON public.users FO
 
 GRANT SELECT (id, created_at, email, locale, tenant_id, role, display_name) ON TABLE public.users TO alldots_side;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.users TO alldots_data;
+GRANT SELECT(id, tenant_id) ON TABLE public.users TO alldots_router;
 
 -- ----------------------------------------------------------------------------------------------------
 -- value_link_sources

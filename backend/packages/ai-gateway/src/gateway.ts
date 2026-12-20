@@ -8,14 +8,16 @@ import {
   getCurrentTenantAiBudget,
   getGatewaySpend,
   getGlobalGatewaySpend,
+  getSpaceOwnerTenantId,
   getSystemTimezone,
+  getTenantKind,
   reserveGatewayCall,
   settleAudioGatewayCall,
   settleTokenGatewayCall,
   withTransaction,
   type AiGatewayCallRow,
 } from "@alldots/data";
-import { currentTenantScope } from "@alldots/shared";
+import { currentTenantScope, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { logger } from "./logger.js";
 import { announceTenantRefusal, type TenantRefusalNotice } from "./tenantRefusalAnnouncement.js";
 import type { AudioCallResult, GatewayCallContext, GlobalAiCaps, TokenCallResult } from "./types.js";
@@ -31,7 +33,8 @@ export class BudgetExceededError extends Error {
   }
 }
 
-type BudgetLimit = "noTenantBudget" | "tenantDaily" | "tenantMonthly" | "globalDaily" | "globalMonthly";
+type BudgetLimit =
+  "noSpaceOwner" | "noTenantBudget" | "tenantDaily" | "tenantMonthly" | "globalDaily" | "globalMonthly";
 
 /**
  * A refusal caused by the tenant's own budget state. It is thrown inside the reservation transaction,
@@ -84,34 +87,74 @@ async function assertWithinBudget(client: PoolClient, globalCaps: GlobalAiCaps):
 }
 
 /**
- * In one transaction: takes the advisory lock that serializes all reservations, checks the tenant is
- * active (`assertGatewayTenantActive`; inactive and unknown both get `attribution_refused`), checks
- * the budget, and inserts a `reserved` row at the estimate. The lock is released at COMMIT, before
- * the provider call, so calls serialize only on check-and-insert and the next check sees this
- * reservation. A refusal rolls back (no row) and propagates unchanged; a tenant-state refusal is
- * announced by `announceTenantRefusal` after the rollback, which cannot change the error. See
+ * A reserved call and the tenant whose scope accounts for it. `payerTenantId` is `null` when the caller's own
+ * tenant pays, and the personal tenant of the space's owner when the call was made in a space.
+ */
+interface Reservation {
+  row: AiGatewayCallRow;
+  payerTenantId: string | null;
+}
+
+/**
+ * Runs `fn` in the scope of the tenant that pays for the call, leaving the caller's scope for a space's call;
+ * everything but the accounting of a call stays in the caller's scope.
+ */
+function inPayerTenant<T>(payerTenantId: string | null, fn: () => Promise<T>): Promise<T> {
+  if (payerTenantId === null) return fn();
+  return runDetachedAsSystem("ai-gateway-payer-tenant", () => runInTenant(payerTenantId, fn));
+}
+
+/**
+ * The tenant that pays for a call made in the current scope: `null` for any tenant but a space, which is charged to
+ * the personal tenant of its active owner as of this read. An inactive space is refused like an inactive tenant
+ * (`attribution_refused`), a space without an active owner with the constant budget refusal.
+ */
+async function resolvePayerTenantId(pool: Pool): Promise<string | null> {
+  if ((await getTenantKind(pool)) !== "space") return null;
+  return withTransaction(pool, async (tx) => {
+    await assertGatewayTenantActive(tx);
+    const ownerTenantId = await getSpaceOwnerTenantId(tx);
+    if (ownerTenantId === null) refuse("noSpaceOwner");
+    return ownerTenantId;
+  });
+}
+
+/**
+ * In one transaction of the paying tenant (the caller's own, or a space owner's personal tenant): takes the advisory
+ * lock that serializes all reservations, checks the tenant is active (`assertGatewayTenantActive`; inactive and
+ * unknown both get `attribution_refused`), checks the budget, and inserts a `reserved` row at the estimate. The lock
+ * is released at COMMIT, before the provider call, so calls serialize only on check-and-insert and the next check
+ * sees this reservation. The row of a space's call carries no agent run, Semp message or project item. A refusal
+ * rolls back (no row) and propagates unchanged; a tenant-state refusal is announced to the paying tenant by
+ * `announceTenantRefusal` after the rollback, which cannot change the error. See
  * docs/architecture/agents-approvals-and-ai.md#budgets-and-accounting.
  */
-async function reserve(pool: Pool, ctx: GatewayCallContext): Promise<AiGatewayCallRow> {
+async function reserve(pool: Pool, ctx: GatewayCallContext): Promise<Reservation> {
+  const payerTenantId = await resolvePayerTenantId(pool);
+  const attribution =
+    payerTenantId === null
+      ? { agentRunId: ctx.agentRunId, sempMessageId: ctx.sempMessageId, projectItemId: ctx.projectItemId }
+      : { agentRunId: null, sempMessageId: null, projectItemId: null };
   try {
-    return await withTransaction(pool, async (tx) => {
-      await tx.query("SELECT pg_advisory_xact_lock(hashtext('ai_gateway_budget'))");
-      await assertGatewayTenantActive(tx);
-      await assertWithinBudget(tx, ctx.globalCaps);
-      return reserveGatewayCall(tx, {
-        provider: ctx.provider,
-        model: ctx.model,
-        agentRunId: ctx.agentRunId,
-        sempMessageId: ctx.sempMessageId,
-        projectItemId: ctx.projectItemId,
-        operation: ctx.operation,
-        estimatedCostUsd: ctx.estimatedCostUsd,
-      });
-    });
+    const row = await inPayerTenant(payerTenantId, () =>
+      withTransaction(pool, async (tx) => {
+        await tx.query("SELECT pg_advisory_xact_lock(hashtext('ai_gateway_budget'))");
+        await assertGatewayTenantActive(tx);
+        await assertWithinBudget(tx, ctx.globalCaps);
+        return reserveGatewayCall(tx, {
+          provider: ctx.provider,
+          model: ctx.model,
+          ...attribution,
+          operation: ctx.operation,
+          estimatedCostUsd: ctx.estimatedCostUsd,
+        });
+      }),
+    );
+    return { row, payerTenantId };
   } catch (err) {
     if (!(err instanceof TenantBudgetRefusal)) throw err;
     // The transaction has rolled back, so nothing is announced from inside the budget lock.
-    await announceTenantRefusal(pool, err.notice);
+    await inPayerTenant(payerTenantId, () => announceTenantRefusal(pool, err.notice));
     throw new BudgetExceededError(BUDGET_EXCEEDED_MESSAGE);
   }
 }
@@ -120,17 +163,17 @@ async function reserve(pool: Pool, ctx: GatewayCallContext): Promise<AiGatewayCa
 async function invokeReserved<T>(
   pool: Pool,
   ctx: GatewayCallContext,
-  reservation: AiGatewayCallRow,
+  reservation: Reservation,
   invoke: () => Promise<T>,
 ): Promise<T> {
   try {
     return await invoke();
   } catch (invokeErr) {
     try {
-      await failGatewayCall(pool, reservation.id);
+      await inPayerTenant(reservation.payerTenantId, () => failGatewayCall(pool, reservation.row.id));
     } catch (err) {
       logger.error(
-        { err, callId: reservation.id, provider: ctx.provider, model: ctx.model },
+        { err, callId: reservation.row.id, provider: ctx.provider, model: ctx.model },
         "Failed to mark the AI gateway reservation failed after the provider call rejected",
       );
     }
@@ -151,14 +194,15 @@ const SETTLE_BACKOFF_MS = [100, 300];
  * logged once and not retried.
  */
 async function settleWithRetry(
-  row: AiGatewayCallRow,
+  reservation: Reservation,
   settle: () => Promise<AiGatewayCallRow | null>,
   ctx: GatewayCallContext,
 ): Promise<void> {
+  const row = reservation.row;
   for (let attempt = 1; ; attempt += 1) {
     let settled: AiGatewayCallRow | null;
     try {
-      settled = await settle();
+      settled = await inPayerTenant(reservation.payerTenantId, settle);
     } catch (err) {
       if (attempt >= SETTLE_MAX_ATTEMPTS) {
         logger.error(
@@ -201,7 +245,7 @@ async function withTokenAccounting<T extends TokenCallResult>(
   await settleWithRetry(
     reservation,
     () =>
-      settleTokenGatewayCall(pool, reservation.id, {
+      settleTokenGatewayCall(pool, reservation.row.id, {
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
         costUsd: result.costUsd,
@@ -220,7 +264,8 @@ async function withAudioAccounting<T extends AudioCallResult>(
   const result = await invokeReserved(pool, ctx, reservation, invoke);
   await settleWithRetry(
     reservation,
-    () => settleAudioGatewayCall(pool, reservation.id, { audioSeconds: result.audioSeconds, costUsd: result.costUsd }),
+    () =>
+      settleAudioGatewayCall(pool, reservation.row.id, { audioSeconds: result.audioSeconds, costUsd: result.costUsd }),
     ctx,
   );
   return result;
@@ -292,7 +337,8 @@ export async function synthesizeSpeech(
   if (result === null) return { audioSeconds: 0, costUsd: 0 };
   await settleWithRetry(
     reservation,
-    () => settleAudioGatewayCall(pool, reservation.id, { audioSeconds: result.audioSeconds, costUsd: result.costUsd }),
+    () =>
+      settleAudioGatewayCall(pool, reservation.row.id, { audioSeconds: result.audioSeconds, costUsd: result.costUsd }),
     ctx,
   );
   return result;
@@ -321,13 +367,13 @@ export async function reserveAudioStreamChunk(pool: Pool, ctx: GatewayCallContex
   const reservation = await reserve(pool, ctx);
   let finished = false;
   return {
-    callId: reservation.id,
+    callId: reservation.row.id,
     async settle(audioSeconds, costUsd) {
       if (finished) return;
       finished = true;
       await settleWithRetry(
         reservation,
-        () => settleAudioGatewayCall(pool, reservation.id, { audioSeconds, costUsd }),
+        () => settleAudioGatewayCall(pool, reservation.row.id, { audioSeconds, costUsd }),
         ctx,
       );
     },
@@ -335,10 +381,10 @@ export async function reserveAudioStreamChunk(pool: Pool, ctx: GatewayCallContex
       if (finished) return;
       finished = true;
       try {
-        await failGatewayCall(pool, reservation.id);
+        await inPayerTenant(reservation.payerTenantId, () => failGatewayCall(pool, reservation.row.id));
       } catch (err) {
         logger.error(
-          { err, callId: reservation.id, provider: ctx.provider, model: ctx.model },
+          { err, callId: reservation.row.id, provider: ctx.provider, model: ctx.model },
           "Failed to mark the AI gateway stream chunk reservation failed",
         );
       }
