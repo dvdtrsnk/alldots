@@ -32,11 +32,28 @@ final class SmokeFlowTests: XCTestCase {
         let calendars = app.descendants(matching: .any)["calendar.calendars"].firstMatch
         XCTAssertTrue(calendars.waitForExistence(timeout: 10), "The Calendar must offer its calendars")
         calendars.tap()
-        let sleepInfo = app.descendants(matching: .any)["calendars.info.sleep"].firstMatch
+        // A calendar's buttons carry its id, which the sleep calendar has no fixed one of, so its row is found by name.
+        let sleepToggle = app.buttons
+            .matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendars.toggle.", "Spánek"
+            ))
+            .firstMatch
+        XCTAssertTrue(sleepToggle.waitForExistence(timeout: 10), "The calendars must list the sleep calendar")
+        let sleepInfo = app.descendants(matching: .any)[
+            sleepToggle.identifier.replacingOccurrences(of: "calendars.toggle.", with: "calendars.info.")
+        ].firstMatch
         XCTAssertTrue(sleepInfo.waitForExistence(timeout: 10), "The sleep calendar must offer its sheet")
+        // The last row lies under the Semp bubble until the sheet is scrolled.
+        for _ in 0..<3 where !sleepInfo.isHittable {
+            app.swipeUp()
+        }
         sleepInfo.tap()
 
         let wakeSettings = app.descendants(matching: .any)[SleepIdentifiers.wakeSettings].firstMatch
+        // The row lies in the alarm section, below the first screen of the form.
+        for _ in 0..<5 where !wakeSettings.waitForExistence(timeout: 3) || !wakeSettings.isHittable {
+            app.swipeUp()
+        }
         XCTAssertTrue(wakeSettings.waitForExistence(timeout: 10), "The sleep sheet must offer the wake settings")
         wakeSettings.tap()
 

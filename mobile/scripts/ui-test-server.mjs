@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * A throwaway backend for the Apple UI tests: a Postgres and the API of the built `backend/`, on free loopback ports,
- * in a new temporary directory, with one owner who is a member of one space.
+ * in a new temporary directory, with one owner who is a member of one space and holds projects of their own.
  *
  *   mobile/scripts/ui-test-server.mjs [--backend <directory>]
  *
@@ -30,6 +30,18 @@ const SPACE_NAME = "UI test space";
 const PROJECT_NAME = "UI test project";
 const TASK_TITLE = "UI test task";
 const EVENT_TITLE = "UI test event";
+/**
+ * The projects of the owner's own tenant, which the all-projects list shows, each with the one tag that puts it in its
+ * section of that list: three sections in this order, the first holding two projects, so that the project tree and the
+ * section flows find projects without a project below them to move, a section that keeps a project when another leaves
+ * it, and a section to drop on.
+ */
+export const OWN_PROJECTS = [
+  { name: "UI test own project one", tag: "UI test tag one" },
+  { name: "UI test own project two", tag: "UI test tag one" },
+  { name: "UI test own project three", tag: "UI test tag two" },
+  { name: "UI test own project four", tag: "UI test tag three" },
+];
 const HTTP_TIMEOUT_MS = 30_000;
 const HEALTH_TIMEOUT_MS = 90_000;
 
@@ -349,6 +361,29 @@ async function createOwnerAndContent(serverUrl, setupToken, owner) {
   });
   const created = await request(serverUrl, "POST", "/api/spaces", { token: login.token, body: { name: SPACE_NAME } });
   await createSpaceContent(serverUrl, login.token, created.space, login.user.id);
+  await createOwnProjects(serverUrl, login.token);
+}
+
+/** The projects of `OWN_PROJECTS` in the owner's own tenant, each tagged with its tag, which is made first. */
+export async function createOwnProjects(serverUrl, token, send = request) {
+  const catalog = await send(serverUrl, "GET", "/api/databases", { token });
+  const projects = catalog.databases.find((database) => database.key === "projects");
+  if (!projects) throw new Error("the owner has no projects database");
+  const { properties } = await send(serverUrl, "GET", `/api/properties?databaseId=${projects.id}`, { token });
+  const tags = properties.find((property) => property.key === "tags");
+  if (!tags) throw new Error("the projects database has no tags property");
+  const tagKeys = new Map();
+  for (const { tag } of OWN_PROJECTS) {
+    if (tagKeys.has(tag)) continue;
+    const option = await send(serverUrl, "POST", `/api/properties/${tags.id}/options`, { token, body: { label: tag } });
+    tagKeys.set(tag, option.key);
+  }
+  for (const { name, tag } of OWN_PROJECTS) {
+    await send(serverUrl, "POST", `/api/databases/${projects.id}/items`, {
+      token,
+      body: { properties: { name, status: "inProgress", tags: [tagKeys.get(tag)] } },
+    });
+  }
 }
 
 /** Today's date, as `YYYY-MM-DD`, in the time zone `timeZone`. */

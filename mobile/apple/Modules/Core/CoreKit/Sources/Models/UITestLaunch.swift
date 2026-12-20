@@ -5,8 +5,9 @@ import Foundation
 /// `current` is `empty` there and no other value can be made.
 ///
 /// - `ALLDOTS_UI_TEST_SERVER_URL` (`http://127.0.0.1:<port>` or `http://localhost:<port>`), `ALLDOTS_UI_TEST_EMAIL`
-///   and `ALLDOTS_UI_TEST_PASSWORD`, all three: the stored session is ended, the app uses that server and signs in
-///   with those credentials, the way a preview build does with its preview backend.
+///   and `ALLDOTS_UI_TEST_PASSWORD`, all three: the stored session and the stored choice of the deployment are ended,
+///   the app uses that server and signs in with those credentials, the way a preview build does with its preview
+///   backend.
 /// - `ALLDOTS_UI_TEST_SIGNED_OUT=1`: the stored session is ended, and nothing signs in.
 /// - `ALLDOTS_UNIT_TEST_HOST=1`: the host of the unit tests keeps its session, server choice and offline data in
 ///   memory, as `SharedScreenModelFactory.SessionStore.memory` does.
@@ -74,9 +75,11 @@ public struct UITestLaunch: Equatable, Sendable {
     #endif
 
     // MARK: - Stored session
-    /// Ends the session the Keychain holds when the launch asks for it; the first call of the process does it, every
-    /// later one finds it done.
+    /// Ends the session the Keychain holds when the launch asks for it, and with a test server forgets the deployment
+    /// an earlier launch chose in the debug menu, so that the app starts on the test server and signs in to it; the
+    /// first call of the process does it, every later one finds it done.
     static let endedStoredSession: Void = {
         if current.endsStoredSession { KeychainSessionStorage().save(session: nil) }
+        if current.server != nil { DefaultsServerEnvironmentStorage.forgetChoice() }
     }()
 }

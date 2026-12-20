@@ -9,6 +9,8 @@ import Foundation
 final class DefaultsServerEnvironmentStorage: NSObject, SharedSDK.ServerEnvironmentStorage, @unchecked Sendable {
 
     // MARK: - Properties
+    static let defaultKey = "cz.alldots.serverEnvironment"
+
     private let defaults: UserDefaults
     private let key: String
     private let previewStamp: String?
@@ -17,13 +19,18 @@ final class DefaultsServerEnvironmentStorage: NSObject, SharedSDK.ServerEnvironm
     // MARK: - Init
     init(
         defaults: UserDefaults = .standard,
-        key: String = "cz.alldots.serverEnvironment",
+        key: String = DefaultsServerEnvironmentStorage.defaultKey,
         preview: PreviewConfiguration? = .current
     ) {
         self.defaults = defaults
         self.key = key
         stampKey = "\(key).previewStamp"
         previewStamp = preview?.stamp
+    }
+
+    /// Forgets the stored choice, so that the next read finds the default deployment of the build.
+    static func forgetChoice(in defaults: UserDefaults = .standard, key: String = defaultKey) {
+        defaults.removeObject(forKey: key)
     }
 
     // MARK: - Protocol conformance
