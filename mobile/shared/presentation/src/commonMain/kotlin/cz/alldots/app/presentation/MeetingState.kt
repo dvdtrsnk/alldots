@@ -34,8 +34,9 @@ data class MeetingPersonRow(val id: String, val name: String)
  * app module is switched on, which the suggestions, the recordings and the recorder depend on: while it is `false`
  * (also until the window has learned the app modules) neither list is read and both are empty. [inSpace] is the page
  * of an event of a shared space, which is on for Transcripts, and [readOnly] a member of it who can only read.
- * [pageRefused] is a page the server refused that member: it is [MeetingPhase.ERROR] for good, and the event shows
- * only what its Podrobnosti hold.
+ * [pageRefused] is a page the server refused that member: its phase is [MeetingPhase.ERROR], and the event shows
+ * only what its Podrobnosti hold. A [MeetingAction.Retry] reads the page again and sets it again when the server
+ * still refuses.
  */
 data class MeetingState(
     val phase: MeetingPhase = MeetingPhase.LOADING,

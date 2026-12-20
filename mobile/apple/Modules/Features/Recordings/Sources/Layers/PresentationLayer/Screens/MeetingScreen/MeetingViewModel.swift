@@ -12,6 +12,7 @@ final class MeetingViewModel: ObservableObject {
     private let model: any MeetingScreenModel
     private let router: any RecordingsRouting
     private let pageRefused: @MainActor () -> Void
+    private var refusalReported = false
 
     // MARK: - Published Properties
     @Published private(set) var state: MeetingState
@@ -54,9 +55,11 @@ final class MeetingViewModel: ObservableObject {
 private extension MeetingViewModel {
 
     func apply(_ new: MeetingState) {
-        let refusedBefore = state.pageRefused
         state = new
-        if new.pageRefused && !refusedBefore { pageRefused() }
+        if new.pageRefused && !refusalReported {
+            refusalReported = true
+            pageRefused()
+        }
     }
 
     func route(_ effect: MeetingEffect) {

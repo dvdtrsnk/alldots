@@ -139,6 +139,19 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheMeetingSaysThatTheServerRefusedAPageTheModelAlreadyHeldWhenObservationStarted() async throws {
+        var refusals = 0
+        let model = ScriptedMeetingScreenModel(
+            state: MeetingState(phase: .error, failure: .unauthorized, inSpace: true, readOnly: true, pageRefused: true)
+        )
+        let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: { refusals += 1 })
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+
+        try await eventually { refusals == 1 }
+    }
+
+    @MainActor
     func testTheMeetingRefreshAsksTheModelToRefresh() async {
         let model = ScriptedMeetingScreenModel(state: MeetingState(phase: .content))
         let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: {})
