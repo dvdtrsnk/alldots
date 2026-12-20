@@ -52,6 +52,7 @@ import {
   getCalendarAccountSyncState,
   getCalendarSyncPassClaim,
   getEventPushState,
+  listBoundRemoteIds,
   listEventRemoteStates,
   listEventRemoteStatesByRemoteIds,
   listAccountWaitingEventPushes,
@@ -381,7 +382,8 @@ interface BatchOutcome {
  * cursor, so a pass that ends early leaves it tracked; a known one gets changed remote fields; one no longer listed
  * loses its remote state and the cleanup is queued. A full fetch deletes the stored Events of the window it did not
  * list that it was made against (`knownRemoteIds`), so an Event stored since, by a push, stays; Events outside the
- * window stay.
+ * window stay. A remote event bound to a space Event (`bound_event_remote_state`) is dropped from the fetched upserts, so
+ * the pass creates no Event for it; it is not in `event_remote_state`, so a full fetch never deletes it either.
  *
  * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, and
  * re-reads the remote state of its Events. An Event whose snapshot equals the fetched one writes nothing; one whose
@@ -544,8 +546,13 @@ async function preparePass(
   const operations: EventOperation[] = [];
   const itemIds = new Map<string, Map<string, string>>();
   for (const target of targets) {
-    const { changes } = target;
     const storedEvents = await listEventRemoteStates(client, target.calendarItemId);
+    // A remote event attached to a space has no Event here; the pass neither creates one nor changes the space's.
+    const bound = await listBoundRemoteIds(client, target.calendarItemId);
+    const changes = {
+      ...target.changes,
+      upserts: target.changes.upserts.filter((event) => !bound.has(event.remoteId)),
+    };
     const upserted = new Set(changes.upserts.map((event) => event.remoteId));
     const deletions = changes.full
       ? storedEvents

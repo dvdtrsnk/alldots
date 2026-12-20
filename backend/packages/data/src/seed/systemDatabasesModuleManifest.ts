@@ -87,6 +87,10 @@ export {
   createSplitEventSeriesRouteHandler,
 } from "../calendar/eventSeriesRouteHandlers.js";
 export { createEnsureEventPageRouteHandler } from "../calendar/eventPageRouteHandler.js";
+export {
+  createAttachEventToSpaceRouteHandler,
+  createEventBindingRouteHandler,
+} from "../calendar/calendarBindingRouteHandlers.js";
 export { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
 
 type QuickFilters = NonNullable<ModuleDatabaseDescriptor["quickFilters"]>;
@@ -705,6 +709,24 @@ export const manifest: ModuleManifest = {
       // The new series with its edges, its re-pointed occurrence items and the old series' end commit together
       // under the old series' row lock; the occurrence identity is system-owned.
       justification: "transactional-semantics",
+    },
+    {
+      name: "attachEventToSpace",
+      method: "POST",
+      path: "/api/events/:id/attach-to-space",
+      handlerExport: "createAttachEventToSpaceRouteHandler",
+      // The space Events with their binding and the move of the remote states with the removal of the personal
+      // Events commit in one transaction per tenant, retried by the idempotency key of each personal Event.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "readEventBinding",
+      method: "GET",
+      path: "/api/events/:id/binding",
+      handlerExport: "createEventBindingRouteHandler",
+      space: "read",
+      // The state of the member's calendar binding of a space Event.
+      justification: "single-consumer-read",
     },
     {
       name: "ensureEventPage",

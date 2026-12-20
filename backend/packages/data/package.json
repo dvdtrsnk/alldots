@@ -12,6 +12,7 @@
       "default": "./dist/index.js"
     },
     "./testSupport": "./src/testSupport/testDb.ts",
+    "./testSupport/accountCalendarFixture": "./src/testSupport/accountCalendarFixture.ts",
     "./testSupport/lockWaits": "./src/testSupport/lockWaits.ts",
     "./testSupport/mcpContractServers": "./src/testSupport/mcpContractServers.ts",
     "./testSupport/projectTreeFixtures": "./src/testSupport/projectTreeFixtures.ts",
