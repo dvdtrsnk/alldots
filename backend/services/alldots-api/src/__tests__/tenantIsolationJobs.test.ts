@@ -1466,6 +1466,34 @@ const cases: Record<string, TaskCase> = {
       );
     },
   },
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const eventItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          const event = await createItemWithClient(client, {
+            databaseId: eventsId,
+            properties: { name: "Dinner", date: "2026-11-27" },
+          });
+          // An Event with no binding has nothing to push; the row stands for a change recorded before the binding ended.
+          await client.query("INSERT INTO bound_event_push_state (event_item_id, operation) VALUES ($1, 'update')", [
+            event.id,
+          ]);
+          return event.id;
+        }),
+      );
+      return { eventItemId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT status FROM bound_event_push_state WHERE event_item_id = $1",
+        [str(payload, "eventItemId")],
+        [{ status: "sent" }],
+      );
+    },
+  },
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: {
     tenancy: "tenant",
     async seed(tenant) {

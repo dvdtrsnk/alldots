@@ -986,6 +986,39 @@ CREATE UNIQUE INDEX blobs_tenant_id_id_uq ON public.blobs USING btree (tenant_id
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- bound_event_push_state
+-- ----------------------------------------------------------------------------------------------------
+
+-- The desired state of a space Event bound to a member's account calendar Event that a change in the space must bring
+-- to the member's provider: the operation last recorded (`update` also covers a new occurrence override), a revision
+-- every recorded change raises, the push job's outcome, and the lease of the one push job running for the Event. Written
+-- in the transaction of the Event's write and by the `calendarBoundEventPush` job, in the space.
+CREATE TABLE public.bound_event_push_state (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    event_item_id uuid NOT NULL,
+    operation text NOT NULL,
+    desired_revision bigint DEFAULT 1 NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    last_error_code text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    CONSTRAINT bound_event_push_state_lease_check CHECK (((lease_id IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT bound_event_push_state_operation_check CHECK ((operation = ANY (ARRAY['update'::text, 'delete'::text]))),
+    CONSTRAINT bound_event_push_state_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'conflict'::text, 'failed'::text]))),
+    CONSTRAINT bound_event_push_state_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT bound_event_push_state_desired_revision_check CHECK ((desired_revision >= 1))
+);
+
+COMMENT ON TABLE public.bound_event_push_state IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.bound_event_push_state
+    ADD CONSTRAINT bound_event_push_state_pkey PRIMARY KEY (tenant_id, event_item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_push_state TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- bound_event_remote_state
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3590,6 +3623,7 @@ CREATE TABLE public.tenant_memberships (
     state text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     state_changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    calendar_write_through boolean DEFAULT false NOT NULL,
     CONSTRAINT tenant_memberships_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'editor'::text, 'viewer'::text]))),
     CONSTRAINT tenant_memberships_state_check CHECK ((state = ANY (ARRAY['active'::text, 'left'::text, 'removed'::text])))
 );
@@ -3978,6 +4012,9 @@ ALTER TABLE ONLY public.blobs
 
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.bound_event_push_state
+    ADD CONSTRAINT bound_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.bound_event_remote_state
     ADD CONSTRAINT bound_event_remote_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -4513,6 +4550,9 @@ ALTER TABLE ONLY public.agent_database_grants
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_account_item_id_tenant_fkey FOREIGN KEY (tenant_id, account_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
+ALTER TABLE ONLY public.bound_event_push_state
+    ADD CONSTRAINT bound_event_push_state_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
 ALTER TABLE ONLY public.bound_event_remote_state
     ADD CONSTRAINT bound_event_remote_state_calendar_item_id_tenant_fkey FOREIGN KEY (tenant_id, calendar_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
@@ -4751,6 +4791,12 @@ ALTER TABLE public.blobs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.blobs AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.blobs USING (true) WITH CHECK (true);
+
+ALTER TABLE public.bound_event_push_state ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.bound_event_push_state AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.bound_event_push_state USING (true) WITH CHECK (true);
 
 ALTER TABLE public.bound_event_remote_state ENABLE ROW LEVEL SECURITY;
 

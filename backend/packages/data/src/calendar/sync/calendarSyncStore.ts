@@ -534,6 +534,31 @@ export async function listBoundEventRemoteStates(
   });
 }
 
+/** The bound remote state of a space Event; `null` when the Event holds none (an occurrence the provider has no override for). */
+export async function getBoundEventRemoteStateOfSpaceEvent(
+  client: Queryable,
+  spaceTenantId: string,
+  spaceEventId: string,
+): Promise<BoundRemoteEvent | null> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id
+       FROM bound_event_remote_state
+      WHERE space_tenant_id = $1 AND space_event_id = $2`,
+    [spaceTenantId, spaceEventId],
+  );
+  if (rows[0] === undefined) return null;
+  const row = boundRemoteRow.parse(rows[0]);
+  return {
+    calendarItemId: row.calendar_item_id,
+    remoteId: row.remote_id,
+    href: row.remote_href,
+    etag: row.etag,
+    baseSnapshot: row.base_snapshot,
+    spaceTenantId: row.space_tenant_id,
+    spaceEventId: row.space_event_id,
+  };
+}
+
 /** The bound remote states of the account's calendars, whether the calendars are live or trashed. */
 export async function listBoundEventRemoteStatesOfAccount(
   client: Queryable,

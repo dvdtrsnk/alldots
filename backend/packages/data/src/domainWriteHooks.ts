@@ -124,6 +124,16 @@ import {
   eventPushItemRestoreHook,
   eventPushItemUpdateHook,
 } from "./calendar/sync/eventPushHooks.js";
+import {
+  boundEventPushItemDeleteHook,
+  boundEventPushItemRestoreHook,
+  boundEventPushItemUpdateHook,
+} from "./calendar/sync/boundEventPushHooks.js";
+import {
+  boundEventDeleteGuard,
+  boundEventRestoreGuard,
+  boundEventUpdateGuard,
+} from "./calendar/boundEventWriteGuard.js";
 import { eventIcalIdentityTransform, prepareEventIcalIdentity } from "./calendar/eventIcalIdentityTransform.js";
 import { nextOccurrenceDateTransform, prepareNextOccurrenceDate } from "./calendar/nextOccurrenceDateTransform.js";
 import {
@@ -412,6 +422,8 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
 const itemUpdateHooks: readonly ItemUpdateHook[] = [
   // A user's or agent's change of an Event in a read-only account calendar is refused before any other rule runs.
   accountCalendarEventUpdateHook,
+  // Another member's change of a space Event bound to its member's calendar is refused unless the member allows it.
+  boundEventUpdateGuard,
   // A cancelled, restored or moved occurrence recomputes its series' next occurrence day.
   nextOccurrenceSeriesItemUpdateHook,
   eventValidationItemUpdateHook,
@@ -455,6 +467,8 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
   eventInvitationItemUpdateHook,
   // A change of an account calendar Event's provider fields is queued for its provider, after every rule above.
   eventPushItemUpdateHook,
+  // A change of a bound space Event is queued for its member's provider.
+  boundEventPushItemUpdateHook,
   remindersResyncUpdateHook,
   taskAssignedUpdateHook,
   // An open Processing proposals card that refers to an archived project becomes `invalid` in the same transaction.
@@ -468,6 +482,7 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
 const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // A user's or agent's trash of an Event in a read-only account calendar is refused before any other hook runs.
   accountCalendarEventDeleteHook,
+  boundEventDeleteGuard,
   nextOccurrenceSeriesItemDeleteHook,
   itemSearchDeleteHook,
   // A user's or agent's trash of a Mailboxes item is refused (only the mailbox removal, as the system writer,
@@ -499,6 +514,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   eventInvitationItemDeleteHook,
   // A trashed account calendar Event is queued for deletion at its provider.
   eventPushItemDeleteHook,
+  boundEventPushItemDeleteHook,
   transcriptProblemDeleteHook,
   remindersResyncDeleteHook,
   proposalReferenceItemDeleteHook,
@@ -508,6 +524,8 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
 
 /** Per restored row of the cascade; a restore sends no invitation. */
 const itemRestoreHooks: readonly ItemRestoreHook[] = [
+  // Another member's restore of a bound space Event is refused unless the member allows it.
+  boundEventRestoreGuard,
   nextOccurrenceSeriesItemRestoreHook,
   itemSearchRestoreHook,
   transcriptRestoreHook,
@@ -533,6 +551,7 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   remindersResyncRestoreHook,
   // A restored account calendar Event is queued for its provider again.
   eventPushItemRestoreHook,
+  boundEventPushItemRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.
   proposalReferenceItemRestoreHook,
   // A restored project joins the subtrees of its ancestors again.

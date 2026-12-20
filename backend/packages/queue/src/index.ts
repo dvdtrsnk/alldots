@@ -150,6 +150,9 @@ export const CORE_TASK_NAMES = {
   // Brings a user's or agent's change of an account calendar Event to its provider; job key
   // `calendar-event-push:<eventItemId>`, replaced by every newer change.
   CALENDAR_EVENT_PUSH: "calendarEventPush",
+  // Brings a change of a space Event bound to a member's account calendar Event to that member's provider; job key
+  // `calendar-bound-event-push:<eventItemId>`, replaced by every newer change.
+  CALENDAR_BOUND_EVENT_PUSH: "calendarBoundEventPush",
   // Answers an invitation of a synced Event through the account's provider; job key
   // `calendar-invitation-respond:<invitationId>`, replaced by a newer answer.
   CALENDAR_INVITATION_RESPOND: "calendarInvitationRespond",
@@ -228,6 +231,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC_SWEEP]: "api",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_CLEANUP]: "api",
   [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: "api",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: "api",
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: "api",
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "api",
@@ -310,6 +314,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC_SWEEP]: "system",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_CLEANUP]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: "tenant",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "tenant",

@@ -1,0 +1,654 @@
+// The push of a space Event's change to the account calendar it is bound to (task `calendarBoundEventPush`). The job is
+// queued in the space and starts there: a short transaction takes the lease and reads the Event and its binding. The
+// provider is reached in the binding member's personal tenant, the only tenant whose scope can open the account's
+// credential: a transaction there plans the push from the member's `bound_event_remote_state`, the adapter calls run
+// with no transaction open, and the provider's answer is stored in a transaction of its own under the account's guard.
+// The outcome is recorded in the space in a last transaction. A retry after a failure between the scopes finds the
+// stored snapshot equal to the Event's fields and writes the provider nothing more, so a revision reaches the
+// provider at most once.
+//
+// What is sent is the Event's content as the member's calendar holds it: the member's personal values never are
+// (`alertMinutes` stays as the snapshot has it), and with private details neither are the description and the link.
+// A conditional write the provider refuses merges field by field as `eventMerge.ts` does for a personal Event; the
+// merged fields are applied to the space Event as the calendar sync (`applyBoundChangeInSpace`) and the member is
+// notified in their personal tenant. Trashing the bound Event deletes the remote event and ends the binding. An
+// occurrence item the provider holds no override for has no remote state, so its change stays in the space.
+import { randomUUID } from "node:crypto";
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+import { currentTenantScope, errorName } from "@alldots/shared";
+import { getTenantUserId } from "../../auth/usersStore.js";
+import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
+import { getItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
+import { withTransaction } from "../../db/pool.js";
+import { writeNotification } from "../../notifications/notify.js";
+import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
+import { getSystemTimezone } from "../../systemSettings.js";
+import { assertValidTimezone } from "../../timezone.js";
+import { inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
+import type { ItemRow } from "../../types.js";
+import { endSpaceEventBindings, getSpaceEventBinding } from "../calendarBindingStore.js";
+import { boundMasterIdOf } from "../boundEventWriteGuard.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { logger } from "../logger.js";
+import { readEventTimeZone } from "../syncedEventFields.js";
+import {
+  CalendarSyncEventConflictError,
+  CalendarSyncWriteUnsupportedError,
+  type CalendarSyncAdapter,
+  type CalendarSyncAdapterRegistry,
+  type CalendarSyncWindow,
+  type RemoteEvent,
+  type RemoteEventFields,
+} from "./adapter.js";
+import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
+import { applyBoundChangeInSpace, seriesRemoteIdOf, type LiveBoundEvent } from "./boundEventSync.js";
+import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
+import {
+  claimBoundEventPush,
+  recordBoundEventPushAttemptFailure,
+  recordBoundEventPushOutcome,
+  releaseBoundEventPush,
+} from "./boundEventPushStore.js";
+import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
+import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
+import {
+  failureRecordOf,
+  openCalendarSyncAdapter,
+  recordCalendarAccountFailure,
+  syncWindow,
+} from "./calendarAccountSyncJob.js";
+import { snapshotOf } from "./calendarSyncApply.js";
+import {
+  deleteBoundEventRemoteStates,
+  deleteBoundEventRemoteStatesOfSeries,
+  getBoundEventRemoteStateOfSpaceEvent,
+  resolveCalendarSyncIds,
+  updateBoundEventRemoteState,
+  type BoundRemoteEvent,
+  type CalendarSyncIds,
+} from "./calendarSyncStore.js";
+import { changedEventFields, mergeEventFields, type EventMerge, type RemoteEventFieldKey } from "./eventMerge.js";
+import {
+  baseFieldsOf,
+  endpointOf,
+  localEventFields,
+  MAX_EVENT_PUSH_ATTEMPTS,
+  participantsOf,
+  refOf,
+  type CalendarEventPushResult,
+  type Endpoint,
+} from "./eventPushJob.js";
+import { snapshotFields } from "./remoteEventPatch.js";
+
+/** The deadline of every adapter call of one push together. */
+const BOUND_PUSH_TIMEOUT_MS = 2 * 60_000;
+/** How long storing a result waits for the account's guard (a running sync pass) before the attempt is retried. */
+const BOUND_PUSH_GUARD_WAIT_MS = 30_000;
+/** How much longer than its adapter deadline a push job holds the Event's lease. */
+const BOUND_PUSH_LEASE_MARGIN_MS = 8 * 60_000;
+
+const payloadSchema = z.strictObject({ eventItemId: z.uuid() });
+
+export interface CalendarBoundEventPushOptions {
+  adapters?: CalendarSyncAdapterRegistry;
+  /** graphile-worker's per-attempt job id, so a redelivered failure adds no Semp problem occurrence. */
+  jobId?: string;
+  timeoutMs?: number;
+}
+
+/** What the space transaction of the prologue found: the Event and the active binding of the member it goes to. */
+interface BoundPushTarget {
+  item: ItemRow;
+  userId: string;
+  privateDetails: boolean;
+  masterId: string;
+}
+
+type Plan =
+  | { kind: "failed"; code: string }
+  | { kind: "nothing" }
+  | { kind: "delete"; endpoint: Endpoint; state: BoundRemoteEvent; ids: CalendarSyncIds }
+  | {
+      kind: "update";
+      endpoint: Endpoint;
+      state: BoundRemoteEvent;
+      ids: CalendarSyncIds;
+      fields: RemoteEventFields;
+    };
+
+type Executable = Exclude<Plan, { kind: "failed" | "nothing" }>;
+
+/** What the member's tenant did; `merge` and `remoteGone` wait for the space Event to take the provider's answer. */
+type MemberResult =
+  | { kind: "nothing" }
+  | { kind: "failed"; code: string }
+  | { kind: "sent" }
+  | { kind: "deleted" }
+  | { kind: "conflict" }
+  | { kind: "merge"; plan: Extract<Executable, { kind: "update" }>; remote: RemoteEvent; merge: EventMerge }
+  | { kind: "remoteGone"; plan: Extract<Executable, { kind: "update" }> };
+
+interface PushContext {
+  pool: Pool;
+  spaceId: string;
+  eventItemId: string;
+  revision: number;
+  target: BoundPushTarget;
+  window: CalendarSyncWindow;
+  signal: AbortSignal;
+  adapters: CalendarSyncAdapterRegistry;
+  opened: Map<string, CalendarSyncAdapter>;
+}
+
+function textOf(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function isSeriesItem(item: ItemRow): boolean {
+  return item.properties[EVENT_SERIES_ID_PROPERTY_KEY] === undefined;
+}
+
+/**
+ * Runs in the space's scope, as a queue job of the space. A provider or unexpected failure is counted and rethrown so
+ * the queue retries it, until `MAX_EVENT_PUSH_ATTEMPTS` make it `failed`; a write the provider cannot represent is
+ * `failed` at once; a refused credential or grant also records the account's status and Semp problem and waits.
+ */
+export async function handleCalendarBoundEventPushTask(
+  pool: Pool,
+  payload: unknown,
+  options: CalendarBoundEventPushOptions = {},
+): Promise<CalendarEventPushResult> {
+  const { eventItemId } = payloadSchema.parse(payload);
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant") throw new Error("The bound event push runs in the scope of a space");
+  const spaceId = scope.tenantId;
+  const timeoutMs = options.timeoutMs ?? BOUND_PUSH_TIMEOUT_MS;
+  const leaseId = randomUUID();
+  const prologue = await withTransaction(pool, async (client) => {
+    const claim = await claimBoundEventPush(client, eventItemId, leaseId, timeoutMs + BOUND_PUSH_LEASE_MARGIN_MS);
+    if (claim.kind !== "claimed") {
+      // The running job queues this one again when it ends; the lease's end bounds the wait should it die.
+      if (claim.kind === "leased") await enqueueCalendarBoundEventPush(client, eventItemId, claim.until);
+      return claim;
+    }
+    return { ...claim, target: await readTarget(client, eventItemId) };
+  });
+  if (prologue.kind === "none") return { kind: "nothing" };
+  if (prologue.kind === "leased") return { kind: "deferred" };
+  try {
+    return await runPush(pool, spaceId, eventItemId, prologue.desiredRevision, prologue.target, timeoutMs, options);
+  } finally {
+    await releasePush(pool, eventItemId, leaseId, prologue.desiredRevision);
+  }
+}
+
+async function readTarget(client: PoolClient, eventItemId: string): Promise<BoundPushTarget | null> {
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant") return null;
+  const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+  const item = events === null ? null : await getItemById(client, events.id, eventItemId);
+  if (item === null) return null;
+  const masterId = boundMasterIdOf(item);
+  const binding = await getSpaceEventBinding(client, scope.tenantId, masterId);
+  if (binding?.state !== "active" || binding.userId === null) return null;
+  return { item, userId: binding.userId, privateDetails: binding.privateDetails, masterId };
+}
+
+async function runPush(
+  pool: Pool,
+  spaceId: string,
+  eventItemId: string,
+  revision: number,
+  target: BoundPushTarget | null,
+  timeoutMs: number,
+  options: CalendarBoundEventPushOptions,
+): Promise<CalendarEventPushResult> {
+  if (target === null) {
+    await withTransaction(pool, (client) =>
+      recordBoundEventPushOutcome(client, eventItemId, revision, { status: "sent", errorCode: null }),
+    );
+    return { kind: "nothing" };
+  }
+  const signal = AbortSignal.timeout(timeoutMs);
+  const context: PushContext = {
+    pool,
+    spaceId,
+    eventItemId,
+    revision,
+    target,
+    window: syncWindow("UTC", new Date()),
+    signal,
+    adapters: options.adapters ?? CALENDAR_SYNC_ADAPTERS,
+    opened: new Map(),
+  };
+  let accountItemId: string | null = null;
+  try {
+    const result = await executeInMemberTenant(context, (plan) => {
+      if (plan.kind === "update" || plan.kind === "delete") accountItemId = plan.endpoint.account.accountItemId;
+    });
+    logger.info({ eventItemId, outcome: result.kind }, "Calendar bound event push finished");
+    return result;
+  } catch (error) {
+    return await recordPushFailure(context, accountItemId, error, options.jobId ?? randomUUID());
+  }
+}
+
+/** Ends the job's lease and queues the push of a change recorded while it ran. A failure here never replaces the outcome. */
+async function releasePush(pool: Pool, eventItemId: string, leaseId: string, revision: number): Promise<void> {
+  try {
+    await withTransaction(pool, async (client) => {
+      if (await releaseBoundEventPush(client, eventItemId, leaseId, revision)) {
+        await enqueueCalendarBoundEventPush(client, eventItemId);
+      }
+    });
+  } catch (error) {
+    logger.error({ eventItemId, errorName: errorName(error) }, "Calendar bound event push could not end its lease");
+  }
+}
+
+/** The push's failure is what the queue must see, also when its status cannot be written. */
+async function recordPushFailure(
+  context: PushContext,
+  accountItemId: string | null,
+  error: unknown,
+  jobId: string,
+): Promise<CalendarEventPushResult> {
+  const { pool, eventItemId, revision } = context;
+  const recording = async <T>(write: (client: PoolClient) => Promise<T>): Promise<T> => {
+    try {
+      return await withTransaction(pool, write);
+    } catch (recordError) {
+      logger.error(
+        { eventItemId, errorName: errorName(recordError) },
+        "Calendar bound event push could not record its failure",
+      );
+      throw error;
+    }
+  };
+  if (error instanceof CalendarSyncWriteUnsupportedError) {
+    await recording((client) =>
+      recordBoundEventPushOutcome(client, eventItemId, revision, { status: "failed", errorCode: "unsupported" }),
+    );
+    logger.warn({ eventItemId, errorName: errorName(error), code: "unsupported" }, "Calendar bound event push failed");
+    return { kind: "failed", code: "unsupported" };
+  }
+  const failure = failureRecordOf(error, context.signal);
+  // Provider errors can carry request details: only ids, the error's name and the fixed code are logged.
+  logger.error(
+    { eventItemId, errorName: errorName(error), code: failure.code },
+    "Calendar bound event push attempt failed",
+  );
+  const attempts = await recording((client) =>
+    recordBoundEventPushAttemptFailure(client, eventItemId, revision, failure.code),
+  );
+  if (attempts === null) return { kind: "superseded" };
+  if (failure.status !== "error") {
+    if (accountItemId !== null) {
+      try {
+        await inPersonalTenantScopeOf(pool, context.target.userId, () =>
+          recordCalendarAccountFailure(pool, accountItemId, failure, jobId),
+        );
+      } catch (recordError) {
+        logger.error(
+          { accountItemId, errorName: errorName(recordError) },
+          "Calendar bound event push could not record the account's failure",
+        );
+      }
+    }
+    return { kind: "waiting", code: failure.code };
+  }
+  if (attempts >= MAX_EVENT_PUSH_ATTEMPTS) {
+    await recording((client) =>
+      recordBoundEventPushOutcome(client, eventItemId, revision, { status: "failed", errorCode: failure.code }),
+    );
+    return { kind: "failed", code: failure.code };
+  }
+  throw error;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The member's tenant, then the space
+
+/**
+ * Plans and sends in the member's scope, then lets the space settle what it needs to: the end of the binding of a
+ * deleted Event, the provider's answer to a conflict, and the push's outcome.
+ */
+async function executeInMemberTenant(
+  context: PushContext,
+  onPlan: (plan: Plan) => void,
+): Promise<CalendarEventPushResult> {
+  const { pool, target } = context;
+  const first = await inPersonalTenantScopeOf(pool, target.userId, async () => {
+    const plan = await withTransaction(pool, (client) => planPush(client, context));
+    onPlan(plan);
+    return plan.kind === "update" || plan.kind === "delete" ? sendPlan(context, plan) : plan;
+  });
+  switch (first.kind) {
+    case "nothing":
+      return settle(context, "sent", null, { kind: "nothing" });
+    case "failed":
+      return settle(context, "failed", first.code, first);
+    case "conflict":
+      return settle(context, "conflict", "remoteConflict", { kind: "conflict" });
+    case "sent":
+      return settle(context, "sent", null, { kind: "sent", operation: "update" });
+    case "deleted":
+      return settle(context, "sent", null, { kind: "sent", operation: "delete" }, endsBinding(context));
+    case "remoteGone":
+      return takeRemoteDeletion(context, first.plan);
+    case "merge":
+      return takeRemoteVersion(context, first);
+  }
+}
+
+/** The binding of a deleted series master or single Event ends with its remote event. */
+function endsBinding(context: PushContext): boolean {
+  return isSeriesItem(context.target.item);
+}
+
+async function settle(
+  context: PushContext,
+  status: "sent" | "conflict" | "failed",
+  errorCode: string | null,
+  result: CalendarEventPushResult,
+  endBinding = false,
+): Promise<CalendarEventPushResult> {
+  const { pool, eventItemId, revision, spaceId, target } = context;
+  const current = await withTransaction(pool, async (client) => {
+    if (endBinding) {
+      await endSpaceEventBindings(client, target.userId, [{ spaceId, eventId: target.masterId }]);
+    }
+    return recordBoundEventPushOutcome(client, eventItemId, revision, { status, errorCode });
+  });
+  if (status === "failed") {
+    logger.warn({ eventItemId, code: errorCode }, "Calendar bound event push failed");
+  }
+  return current ? result : { kind: "superseded" };
+}
+
+async function planPush(client: PoolClient, context: PushContext): Promise<Plan> {
+  const { target, spaceId, eventItemId } = context;
+  const ids = await resolveCalendarSyncIds(client);
+  if (ids === null) return { kind: "nothing" };
+  const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId);
+  if (state === null) return { kind: "nothing" };
+  const endpoint = await endpointOf(client, ids, state.calendarItemId);
+  if (endpoint === null) return { kind: "nothing" };
+  if (target.item.deletedAt !== null) return { kind: "delete", endpoint, state, ids };
+  const calendar = await getItemById(client, ids.calendarsDatabaseId, state.calendarItemId);
+  if (calendar?.properties.readOnly === true) return { kind: "failed", code: "calendarNotWritable" };
+  const zone = await getSystemTimezone(client);
+  assertValidTimezone(zone);
+  const fields = boundEventFields(target, state, zone);
+  return fields === null ? { kind: "failed", code: "invalidEvent" } : { kind: "update", endpoint, state, ids, fields };
+}
+
+/**
+ * The Event as the member's calendar should have it: its content from the space, its personal values and, for a
+ * private binding, its description and link as the last snapshot has them.
+ */
+function boundEventFields(target: BoundPushTarget, state: BoundRemoteEvent, zone: string): RemoteEventFields | null {
+  const { item } = target;
+  const isOverride = !isSeriesItem(item);
+  const local = localEventFields(item.properties, zone, isOverride);
+  if (local === null) return null;
+  const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
+  const fields: RemoteEventFields = { ...local, alertMinutes: base.alertMinutes };
+  if (target.privateDetails) {
+    for (const key of PRIVATE_DETAIL_KEYS) assignBaseField(fields, base, key);
+  }
+  if (isOverride && fields.recurrenceId === null) fields.recurrenceId = base.recurrenceId;
+  if (readEventTimeZone(item.properties) === null && base.timeZone !== null) fields.timeZone = base.timeZone;
+  return fields;
+}
+
+function assignBaseField(fields: RemoteEventFields, base: RemoteEventFields, key: string): void {
+  if (key === "description") fields.description = base.description;
+  if (key === "url") fields.url = base.url;
+}
+
+async function adapterFor(context: PushContext, endpoint: Endpoint): Promise<CalendarSyncAdapter> {
+  const key = endpoint.account.accountItemId;
+  const opened = context.opened.get(key);
+  if (opened) return opened;
+  const adapter = await openCalendarSyncAdapter(context.pool, endpoint.account, context.adapters);
+  context.opened.set(key, adapter);
+  return adapter;
+}
+
+/**
+ * Stores a result in the member's tenant under the account's guard and the calendar's share lock, the order a sync
+ * pass takes them in. `write` returns the rows it changed, which is none when the binding ended meanwhile and the
+ * sync deleted the state.
+ */
+async function storeInMemberTenant<T>(
+  context: PushContext,
+  plan: Executable,
+  write: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  return withTransaction(context.pool, async (client) => {
+    await lockCalendarAccountSync(client, plan.endpoint.account.accountItemId, { maxWaitMs: BOUND_PUSH_GUARD_WAIT_MS });
+    await lockItemForShare(client, plan.ids.calendarsDatabaseId, plan.endpoint.calendarItemId);
+    return write(client);
+  });
+}
+
+async function sendPlan(context: PushContext, plan: Executable): Promise<MemberResult> {
+  return plan.kind === "delete" ? deleteRemote(context, plan) : updateRemote(context, plan);
+}
+
+async function deleteRemote(
+  context: PushContext,
+  plan: Extract<Executable, { kind: "delete" }>,
+): Promise<MemberResult> {
+  const { endpoint, state } = plan;
+  const adapter = await adapterFor(context, endpoint);
+  try {
+    await adapter.deleteEvent(endpoint.remote, refOf(state), context.signal);
+  } catch (error) {
+    if (!(error instanceof CalendarSyncEventConflictError)) throw error;
+    // Changed at the provider since: a trash here still means the Event goes, at its current version.
+    const current = await adapter.getEvent(endpoint.remote, refOf(state), {
+      window: context.window,
+      signal: context.signal,
+    });
+    if (current !== null) {
+      try {
+        await adapter.deleteEvent(endpoint.remote, current, context.signal);
+      } catch (retryError) {
+        if (!(retryError instanceof CalendarSyncEventConflictError)) throw retryError;
+        return { kind: "conflict" };
+      }
+    }
+  }
+  await storeInMemberTenant(context, plan, (client) =>
+    seriesRemoteIdOf(state) === null
+      ? deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId)
+      : deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]),
+  );
+  return { kind: "deleted" };
+}
+
+async function updateRemote(
+  context: PushContext,
+  plan: Extract<Executable, { kind: "update" }>,
+): Promise<MemberResult> {
+  const { endpoint, state, fields } = plan;
+  const adapter = await adapterFor(context, endpoint);
+  const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
+  if (changedEventFields(base, fields).length === 0) return { kind: "sent" };
+  let ref;
+  try {
+    ref = await adapter.putEvent(endpoint.remote, { ref: refOf(state), fields }, context.signal);
+  } catch (error) {
+    if (!(error instanceof CalendarSyncEventConflictError)) throw error;
+    return readRemoteVersion(context, plan, adapter);
+  }
+  await storeInMemberTenant(context, plan, (client) =>
+    updateBoundEventRemoteState(client, {
+      calendarItemId: state.calendarItemId,
+      remoteId: ref.remoteId,
+      href: ref.href ?? state.href,
+      etag: ref.etag,
+      baseSnapshot: snapshotOf({
+        fields,
+        seriesRemoteId: seriesRemoteIdOf(state),
+        ...participantsOf(state.baseSnapshot),
+      }),
+    }),
+  );
+  return { kind: "sent" };
+}
+
+/** The provider's version after a refused write, merged against the base: the provider wins a field changed on both sides. */
+async function readRemoteVersion(
+  context: PushContext,
+  plan: Extract<Executable, { kind: "update" }>,
+  adapter: CalendarSyncAdapter,
+): Promise<MemberResult> {
+  const { endpoint, state, fields } = plan;
+  const remote = await adapter.getEvent(endpoint.remote, refOf(state), {
+    window: context.window,
+    signal: context.signal,
+  });
+  if (remote === null) return { kind: "remoteGone", plan };
+  return {
+    kind: "merge",
+    plan,
+    remote,
+    merge: mergeEventFields(snapshotFields(state.baseSnapshot), fields, remote.fields),
+  };
+}
+
+function liveOf(context: PushContext, state: BoundRemoteEvent): LiveBoundEvent {
+  const { spaceId, target } = context;
+  return {
+    row: state,
+    binding: {
+      spaceId,
+      userId: target.userId,
+      privateDetails: target.privateDetails,
+      masterEventId: target.masterId,
+    },
+  };
+}
+
+/**
+ * The provider deleted the Event while a change was waiting: its deletion wins, as the calendar sync applies it. The
+ * member is told what was lost.
+ */
+async function takeRemoteDeletion(
+  context: PushContext,
+  plan: Extract<Executable, { kind: "update" }>,
+): Promise<CalendarEventPushResult> {
+  const { state } = plan;
+  const applied = await applyBoundChangeInSpace(context.pool, { kind: "cancel", live: liveOf(context, state) });
+  if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
+  await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+    storeInMemberTenant(context, plan, async (client) => {
+      await deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId);
+      await notifyOverwritten(client, context, plan, plan.fields.name, `deleted:${state.etag ?? ""}`);
+    }),
+  );
+  return settle(context, "sent", null, {
+    kind: "merged",
+    overwritten: changedEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), plan.fields),
+  });
+}
+
+/**
+ * Applies the provider's changes to the space Event, then stores the provider's version as the base and sends what the
+ * merge keeps of the local change. A conflict on that second write leaves the push `conflict`.
+ */
+async function takeRemoteVersion(
+  context: PushContext,
+  result: Extract<MemberResult, { kind: "merge" }>,
+): Promise<CalendarEventPushResult> {
+  const { plan, remote, merge } = result;
+  const { state, endpoint } = plan;
+  const applied = await applyBoundChangeInSpace(context.pool, {
+    kind: "update",
+    live: liveOf(context, state),
+    event: remote,
+  });
+  if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
+  const needsPush = changedEventFields(remote.fields, merge.fields).length > 0;
+  const outcome = await inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
+    await storeInMemberTenant(context, plan, async (client) => {
+      await updateBoundEventRemoteState(client, {
+        calendarItemId: state.calendarItemId,
+        remoteId: remote.remoteId,
+        href: remote.href,
+        etag: remote.etag,
+        baseSnapshot: snapshotOf(remote),
+      });
+      if (merge.overwritten.length > 0) {
+        await notifyOverwritten(client, context, plan, merge.fields.name, `overwritten:${remote.etag ?? ""}`);
+      }
+    });
+    if (!needsPush) return "sent" as const;
+    const adapter = await adapterFor(context, endpoint);
+    let ref;
+    try {
+      ref = await adapter.putEvent(
+        endpoint.remote,
+        {
+          ref: refOf({ ...state, remoteId: remote.remoteId, href: remote.href, etag: remote.etag }),
+          fields: merge.fields,
+        },
+        context.signal,
+      );
+    } catch (error) {
+      if (!(error instanceof CalendarSyncEventConflictError)) throw error;
+      return "conflict" as const;
+    }
+    await storeInMemberTenant(context, plan, (client) =>
+      updateBoundEventRemoteState(client, {
+        calendarItemId: state.calendarItemId,
+        remoteId: ref.remoteId,
+        href: ref.href ?? remote.href,
+        etag: ref.etag,
+        baseSnapshot: snapshotOf({ ...remote, fields: merge.fields }),
+      }),
+    );
+    return "sent" as const;
+  });
+  return outcome === "conflict"
+    ? settle(context, "conflict", "remoteConflict", { kind: "conflict" })
+    : settle(context, "sent", null, { kind: "merged", overwritten: merge.overwritten satisfies RemoteEventFieldKey[] });
+}
+
+/** Tells the binding member, in their personal tenant, that the provider's value replaced their change. */
+async function notifyOverwritten(
+  client: PoolClient,
+  context: PushContext,
+  plan: Executable,
+  eventName: string | null,
+  transitionInstance: string,
+): Promise<void> {
+  const userId = await getTenantUserId(client);
+  if (userId === null) {
+    logger.warn({ eventItemId: context.eventItemId, reason: "no_tenant_user" }, "overwritten change not notified");
+    return;
+  }
+  const calendar = await getItemById(client, plan.ids.calendarsDatabaseId, plan.endpoint.calendarItemId);
+  const account = await getItemById(client, plan.ids.mailboxesDatabaseId, plan.endpoint.account.accountItemId);
+  const calendarName =
+    textOf(calendar?.properties.name) ??
+    textOf(calendar?.properties.remoteName) ??
+    textOf(account?.properties.name) ??
+    "";
+  await writeNotification(client, {
+    userId,
+    kind: "calendar_change_overwritten",
+    titleParams: { calendar: calendarName },
+    bodyKey: "calendarChange.overwritten",
+    bodyParams: { event: eventName === null ? null : Array.from(eventName).slice(0, 120).join("") },
+    linkHref: null,
+    sourceTable: "items",
+    sourceId: context.eventItemId,
+    transitionInstance,
+    payload: { eventId: context.eventItemId, spaceId: context.spaceId, calendarId: plan.endpoint.calendarItemId },
+  });
+}
