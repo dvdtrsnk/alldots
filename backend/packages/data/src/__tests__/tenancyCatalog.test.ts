@@ -22,6 +22,7 @@ const GLOBAL_TABLES = [
   "tenants",
   "tenant_memberships",
   "space_invitations",
+  "space_calendar_feeds",
 ];
 
 const TENANT_TABLES = [
@@ -669,7 +670,7 @@ describe("tenancy classification catalog", () => {
           AND c.relnamespace = 'public'::regnamespace AND NOT c.relispartition
         ORDER BY k.conname`,
     );
-    expect(twins).toHaveLength(45);
+    expect(twins).toHaveLength(46);
     expect(twins).toContainEqual({
       table_name: "agent_guidance_drift_findings",
       constraint_name: "agent_guidance_drift_findings_resolved_by_tenant_fkey",

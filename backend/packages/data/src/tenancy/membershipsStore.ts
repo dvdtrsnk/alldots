@@ -3,6 +3,7 @@ import { requireAffectedRows } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { PUBLISH_MEMBERSHIP_SIGNAL_SQL } from "./membershipSignal.js";
+import { deleteMemberCalendarFeed } from "./spaceCalendarFeedsStore.js";
 
 export type MembershipRole = "owner" | "editor" | "viewer";
 
@@ -246,7 +247,10 @@ export async function setMembershipRole(
   );
 }
 
-/** Moves a membership whose row the caller holds locked to `left` or `removed`; the row stays. */
+/**
+ * Moves a membership whose row the caller holds locked to `left` or `removed`; the row stays. The member's calendar
+ * feed link in the space ends with it.
+ */
 export async function endMembership(
   client: PoolClient,
   spaceId: string,
@@ -264,6 +268,7 @@ export async function endMembership(
     ),
     "membership end",
   );
+  await deleteMemberCalendarFeed(client, spaceId, userId);
 }
 
 /**

@@ -251,6 +251,29 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   databases (`assertSleepAccess`, decision rows `FOR SHARE`); a human `/mcp` session never does. An answer containing a
   sleep entry is marked `sensitive: true`.
 
+### Space calendar feed
+
+- A member of a space follows the space's events as a read-only iCalendar feed through a link of their own, one per
+  member and space, viewers included. `GET /api/calendar/feed-link` reports `{ active, createdAt }`,
+  `POST /api/calendar/feed-link` replaces the member's link and answers `{ path, createdAt }` (the only answer that
+  carries the token) and `DELETE /api/calendar/feed-link` revokes it (204, also without a link). The routes are served
+  in the space form only (`read`); in the personal form the handler answers 404.
+- `GET /api/calendar/feeds/<token>` answers `text/calendar; charset=utf-8` with no session
+  (`createCalendarFeedRequestListener`). `serveSpaceCalendarFeed` (`calendar/spaceCalendarFeed.ts`) looks the token's
+  hash up in `space_calendar_feeds`, requires the member's `active` membership of an `active` space and reads in
+  `runInSpace` as that member, so the feed is the member's own day: `readCalendarTimeline` from 30 days before to 365
+  days after the space's today, without sleep, keeping the Event entries. Tasks, birthdays and holidays are never
+  written, and neither is an alarm, an attendee, an organizer or a personal value.
+- One `VEVENT` per Event entry (`renderCalendarFeed`, `calendar/spaceCalendarFeedIcs.ts`, which escapes and folds as
+  `icalendarWriter.ts` does). `UID` is the Event's `icalUid`, else its item id with `@alldots`; an occurrence of a
+  series carries the series Event's `UID` and a `RECURRENCE-ID` of the start the rule gave it (its `occurrenceDate` at
+  the series' own time and zone). `DTSTART` and `DTEND` are UTC instants, or dates for an all-day Event (`DTEND` the day
+  after its last day); `DTSTAMP` is the entry's `updatedAt`; `STATUS:CANCELLED` is written for an entry whose `status`
+  is `cancelled`, which an Event entry does not carry: a cancelled occurrence is a trashed item, absent from the
+  timeline and so from the feed.
+- The feed's token is in the URL path and lives until it is replaced or revoked, or the member's membership ends
+  (see *Secret links* in `tenancy-and-security.md`).
+
 ### Subscribed events
 
 - A master row stores `recurrenceRule` (RRULE text), `exceptionDates`; an override row stores `recurrenceId`. Rows are

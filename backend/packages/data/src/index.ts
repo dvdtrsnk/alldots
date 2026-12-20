@@ -645,6 +645,7 @@ export {
 } from "./sleep/resolveSleepNights.js";
 export { createCalendarTimelineRouteHandler } from "./calendar/timelineRouteHandler.js";
 export { createCalendarAgendaRouteHandler } from "./calendar/agendaRouteHandler.js";
+export { CALENDAR_FEED_PATH_PREFIX, serveSpaceCalendarFeed } from "./calendar/spaceCalendarFeed.js";
 export { createRemindersFeedRouteHandler } from "./calendar/remindersFeedRouteHandler.js";
 export { createCalendarCancellationImpactRouteHandler } from "./calendar/cancellationImpactRouteHandler.js";
 export { createRespondToInvitationRouteHandler } from "./calendar/invitationRouteHandlers.js";

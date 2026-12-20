@@ -74,6 +74,7 @@ import {
   GOOGLE_CALENDAR_WEBHOOK_PATH,
   GRAPH_CALENDAR_WEBHOOK_PATH,
 } from "./calendarWebhookHandlers.js";
+import { createCalendarFeedRequestListener, isCalendarFeedPath } from "./calendarFeedHandler.js";
 import { createMailOauthCallbackRequestListener, MAIL_OAUTH_CALLBACK_PATH } from "./mailOauthCallbackHandler.js";
 import { sendJson } from "./adapter/http.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
@@ -312,6 +313,7 @@ export async function createDispatcher(
     trustProxy: options.trustProxy ?? false,
     clientIpThrottle: createClientIpThrottle(),
   };
+  const calendarFeedListener = createCalendarFeedRequestListener(pool);
   const googleCalendarWebhookListener = createGoogleCalendarWebhookRequestListener(pool, calendarWebhookOptions);
   const graphCalendarWebhookListener = createGraphCalendarWebhookRequestListener(pool, calendarWebhookOptions);
   const mailOauthCallbackListener = createMailOauthCallbackRequestListener(pool, {
@@ -448,6 +450,10 @@ export async function createDispatcher(
     }
     if (pathname === "/api/mail/graph/webhook") {
       void graphWebhookListener(req, res);
+      return;
+    }
+    if (isCalendarFeedPath(pathname)) {
+      calendarFeedListener(req, res);
       return;
     }
     if (pathname === GOOGLE_CALENDAR_WEBHOOK_PATH) {

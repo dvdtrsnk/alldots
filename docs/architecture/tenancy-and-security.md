@@ -91,6 +91,12 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   `editor` or `viewer`, and a partial unique index allows one invitation per `(tenant_id, email)` that is neither
   accepted, declined nor revoked. An invitation is open for 14 days. A new invitation of an address renews the
   one it had, expired or not, with the new role and a new term. Only `alldots_data` holds a privilege on the table.
+- `space_calendar_feeds` is a global table (`tenant_id`, `user_id`, `token_hash`, `created_at`) with the primary key
+  `(tenant_id, user_id)`, so a member has at most one calendar feed link per space, a unique `token_hash` and a key to
+  the member's row of `tenant_memberships`. It holds the hash of the link's token and no content. Only `alldots_data`
+  holds a privilege on it. The member's link rows of a space are deleted by `endMembership` (leaving, removal and the
+  removal of a deleted account's memberships) in the transaction that ends the membership, and the purge of a space
+  deletes the rest before it deletes the space's memberships.
 - Invitations go to addresses, and an address that has no account gets the same answer as one that has: the
   inviting route answers 202 `{ ok: true }` for every valid input, records the invitation in both cases, and mails
   the address after the commit only when an account has it. An address that is already an active member, the
@@ -341,8 +347,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   items, queries, search, the trash lists and restore, and the task and event series: a task's recurrence (set,
   clear, skip), a task series' edit and occurrence materialization, a task's host events, completion in an event and
   day time, an event series' occurrence materialization, end and split, and the duplicate of a calendar item, and the
-  calendar's timeline, agenda and cancellation impact (`read`). The habit routes and an event's people, invitations,
-  attendance, tasks and pages stay personal. The content listeners are the page Markdown read (`read`),
+  calendar's timeline, agenda and cancellation impact (`read`), and the member's own calendar feed link (`GET`, `POST`
+  and `DELETE /api/calendar/feed-link`, `read`, answering 404 in the personal form). The habit routes and an event's
+  people, invitations, attendance, tasks and pages stay personal. The content listeners are the page Markdown read (`read`),
   replace and insert (`write`), `POST /api/files` and `POST /api/blobs` (`write`), `GET /api/blobs/:id` and
   `GET /api/schema` (`read`). Every other path in the space form, the remaining bespoke listeners and personal-only
   routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
@@ -845,6 +852,11 @@ decides what is pushed is always their own, read in their personal tenant.
   `history.replaceState` on mount.
 - Tokens are base64url (`auth/token.ts`), single use and expiring. Compare them in constant time.
 - The setup wizard's bootstrap `?token=` is the one query-string token.
+- A space calendar feed link is the exception: its token is in the URL path (`/api/calendar/feeds/<token>`), because a calendar app subscribes to a plain URL, and it lives until the member
+  replaces or revokes it or their membership ends. Only its SHA-256 hash is stored (`space_calendar_feeds`); the token is shown once,
+  by the answer that makes it. The public listener counts a well-formed token under `calendarFeed` per hash of the
+  token before reading, and a token that is malformed, unknown, replaced, revoked or of a member who is no longer an
+  `active` member of an `active` space answers the same 404.
 
 ## Admin plane
 
