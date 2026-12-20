@@ -33,7 +33,11 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 // The sync of a member's account calendar applied to the space Events bound to it: a provider's changes, a new
 // exception, a deletion, the account or calendar that goes away, and a binding that ended in the space.
 
-const mocks = vi.hoisted(() => ({ failNextAnswerStore: false }));
+const mocks = vi.hoisted(() => ({
+  failNextAnswerStore: false,
+  beforeAnswerStore: null as (() => Promise<void>) | null,
+  afterMembershipRead: null as (() => Promise<void>) | null,
+}));
 
 vi.mock("../calendar/sync/calendarSyncStore.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../calendar/sync/calendarSyncStore.js")>();
@@ -44,7 +48,26 @@ vi.mock("../calendar/sync/calendarSyncStore.js", async (importOriginal) => {
         mocks.failNextAnswerStore = false;
         throw new Error("injected failure between the space and the personal transaction");
       }
+      const before = mocks.beforeAnswerStore;
+      mocks.beforeAnswerStore = null;
+      await before?.();
       return original.updateBoundEventRemoteState(...args);
+    },
+  };
+});
+
+vi.mock("../tenancy/membershipsStore.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../tenancy/membershipsStore.js")>();
+  return {
+    ...original,
+    getActiveSpaceMembership: async (...args: Parameters<typeof original.getActiveSpaceMembership>) => {
+      const membership = await original.getActiveSpaceMembership(...args);
+      if (args[3]?.lock === undefined) {
+        const after = mocks.afterMembershipRead;
+        mocks.afterMembershipRead = null;
+        await after?.();
+      }
+      return membership;
     },
   };
 });
@@ -147,6 +170,14 @@ async function personalEventId(world: World, remoteId: string): Promise<string> 
     [world.member.tenantId, remoteId],
   );
   return idRow.parse(rows[0]).id;
+}
+
+async function personalName(world: World, remoteId: string): Promise<string | undefined> {
+  const { rows } = await admin.query("SELECT properties->>'name' AS name FROM items WHERE tenant_id = $1 AND id = $2", [
+    world.member.tenantId,
+    await personalEventId(world, remoteId),
+  ]);
+  return z.object({ name: z.string() }).parse(rows[0]).name;
 }
 
 const attached = new Map<string, string>();
@@ -532,6 +563,42 @@ describe("the member's calendar sync applied to a bound space Event", () => {
 
     expect(await spaceItem(shared, eventId)).toEqual(afterFailure);
     expect((await boundRows(shared, "retry"))[0]?.etag).toBe('"retry-2"');
+  });
+});
+
+describe("a change that meets a membership or a state that went away in between", () => {
+  it("writes nothing to the space Event of a member demoted after the role was read, and keeps the remote event personal", async () => {
+    const world = await newWorld([lunch({ place: "Canteen" })]);
+    const eventId = await attach(world, "lunch");
+    const before = await spaceItem(world, eventId);
+    world.fake.putEvent("work", lunch({ name: "Lunch (moved)", place: "Canteen" }, { etag: '"lunch-2"' }));
+    mocks.afterMembershipRead = async () => {
+      await admin.query("UPDATE tenant_memberships SET role = 'viewer' WHERE tenant_id = $1 AND user_id = $2", [
+        world.space,
+        world.member.userId,
+      ]);
+    };
+
+    await pass(world);
+
+    expect(await spaceItem(world, eventId)).toEqual(before);
+    expect(await boundRows(world)).toEqual([]);
+    expect(await personalName(world, "lunch")).toBe("Lunch (moved)");
+  });
+
+  it("applies a remote event as a personal Event when its state is gone when the answer is stored", async () => {
+    const world = await newWorld([lunch({ place: "Canteen" })]);
+    const eventId = await attach(world, "lunch");
+    world.fake.putEvent("work", lunch({ name: "Lunch (moved)", place: "Canteen" }, { etag: '"lunch-2"' }));
+    mocks.beforeAnswerStore = async () => {
+      await admin.query("DELETE FROM bound_event_remote_state WHERE tenant_id = $1", [world.member.tenantId]);
+    };
+
+    await pass(world);
+
+    expect(await spaceItem(world, eventId)).toMatchObject({ properties: { name: "Lunch (moved)" } });
+    expect(await boundRows(world)).toEqual([]);
+    expect(await personalName(world, "lunch")).toBe("Lunch (moved)");
   });
 });
 

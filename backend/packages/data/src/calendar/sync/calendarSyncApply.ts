@@ -624,7 +624,8 @@ function boundOrder(change: BoundChange): number {
  * One change of a bound space Event: the space transaction first, then, in the member's tenant under the account's
  * guard, the provider's answer stored with the remote state. A pass repeated after a failure in between writes the
  * same values to the space Event once, because the space step writes only what differs. A change whose binding ended
- * since the pass was prepared deletes the state, and a changed remote event is applied as the personal Event it now is.
+ * since the pass was prepared, or whose state is gone by the time the answer is stored, leaves no state, and a changed
+ * remote event is applied as the personal Event it now is.
  */
 async function applyBoundOperation(
   pool: Pool,
@@ -656,7 +657,8 @@ async function applyBoundOperation(
     const { event } = change;
     const answer = { calendarItemId, remoteId: event.remoteId, href: event.href, etag: event.etag };
     if (change.kind === "update") {
-      await updateBoundEventRemoteState(client, { ...answer, baseSnapshot: snapshotOf(event) });
+      const stored = await updateBoundEventRemoteState(client, { ...answer, baseSnapshot: snapshotOf(event) });
+      if (stored === 0) pass.operations.push({ kind: "upsert", target, event });
     } else if (outcome.spaceEventId !== null) {
       await insertBoundEventRemoteState(client, {
         ...answer,

@@ -325,9 +325,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   creates it as a personal Event of the calendar, from the provider's answer or, when the provider sent nothing, from
   the stored snapshot. Each live state's change then runs before the Event batches, one change at a time, in two
   transactions in sequence: the space transaction (`runInSpace` as the binding's member, which must still be an owner or
-  editor, under a share lock on the binding row, so ending the binding waits for the write or finds nothing to write),
-  then a member-tenant transaction under the account's sync guard that stores `remote_href`, `etag` and `base_snapshot`.
-  A binding that ended between the two steps deletes the state and writes the remote event as a personal Event.
+  editor, re-read under a share lock on the membership row and then on the binding row, the order a membership change
+  takes them, so a membership change waits for the write or finds nothing to write), then a member-tenant transaction
+  under the account's sync guard that stores `remote_href`, `etag` and `base_snapshot`. A binding that ended between
+  the two steps, or a state deleted in between, leaves no state and the remote event is written as a personal Event.
   - A changed remote event writes to the space Event, as `CALENDAR_SYNC_WRITER` acting for the member, the fields
     `providerChanges` yields against the stored snapshot that the Event does not already hold, so a pass repeated after a
     failure between the transactions writes the same values once. `alertMinutes` is never written (it is the member's

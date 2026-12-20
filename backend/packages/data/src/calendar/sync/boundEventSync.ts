@@ -270,6 +270,8 @@ async function cancelEvent(
 
 async function writeInSpace(client: PoolClient, change: BoundChange): Promise<BoundSpaceOutcome> {
   const { binding, row } = change.live;
+  const membership = await getActiveSpaceMembership(client, binding.spaceId, binding.userId, { lock: "share" });
+  if (membership === null || membership.role === "viewer") return { kind: "ended" };
   const current = await getSpaceEventBinding(client, binding.spaceId, binding.masterEventId, { lock: "share" });
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
@@ -297,8 +299,9 @@ async function writeInSpace(client: PoolClient, change: BoundChange): Promise<Bo
 
 /**
  * Applies one change to the space Event as the binding's member and the calendar sync, in one transaction of the
- * space under a share lock on the binding, so a membership that ends it waits for the write or finds nothing to
- * write. Call it with no transaction open.
+ * space under a share lock on the member's membership and then on the binding, in the order a membership change
+ * takes them, so a membership change waits for the write or finds nothing to write. The role that opens the scope
+ * is read first; the write re-reads it under the lock. Call it with no transaction open.
  */
 export async function applyBoundChangeInSpace(pool: Pool, change: BoundChange): Promise<BoundSpaceOutcome> {
   const { binding } = change.live;
