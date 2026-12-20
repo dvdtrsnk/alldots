@@ -9,11 +9,20 @@
 //
 // The binding is read without a lock first (most writes are to Events with no binding), and for a writer other
 // than the member again under `FOR SHARE` after the member's membership row, the order the sync of a bound Event takes
-// them in, so the switch and the binding cannot change between the check and the write's commit.
+// them in, so the switch and the binding cannot change between the check and the write's commit. The pre-lock hooks
+// take those two locks before the write locks the Event's row, so a writer of a bound Event orders its locks like the
+// sync does.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { currentActingUserId, currentTenantScope } from "@alldots/shared";
-import type { ItemDeleteHook, ItemRestoreHook, ItemUpdateHook } from "../chokePoint/hooks.js";
+import type {
+  ItemDeleteHook,
+  ItemDeletePreLockHook,
+  ItemRestoreHook,
+  ItemRestorePreLockHook,
+  ItemUpdateHook,
+  ItemUpdatePreLockHook,
+} from "../chokePoint/hooks.js";
 import type { WriterKind } from "../chokePoint/writerKind.js";
 import { ForbiddenError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -58,20 +67,43 @@ export async function readActiveBinding(client: PoolClient, masterId: string): P
   return binding?.state === "active" && binding.userId !== null ? { ...binding, userId: binding.userId } : null;
 }
 
-/** Throws unless `writerKind` may change the Event bound under `masterId`; see the file comment. */
-async function assertBoundEventWritable(client: PoolClient, masterId: string, writerKind: WriterKind): Promise<void> {
+/**
+ * For a writer other than the binding's member, locks the member's membership row and then the binding `FOR SHARE`
+ * and answers whether the member's switch is on; `null` when no such lock is needed (no active binding, or the
+ * member writes).
+ */
+async function lockBoundSwitch(client: PoolClient, masterId: string): Promise<boolean | null> {
   const scope = currentTenantScope();
-  if (writerKind === "system" || scope?.kind !== "tenant") return;
+  if (scope?.kind !== "tenant") return null;
   const binding = await readActiveBinding(client, masterId);
-  if (binding === null || currentActingUserId() === binding.userId) return;
+  if (binding === null || currentActingUserId() === binding.userId) return null;
   const writeThrough = await getCalendarWriteThrough(client, scope.tenantId, binding.userId, { lock: "share" });
   const locked = await getSpaceEventBinding(client, scope.tenantId, masterId, { lock: "share" });
-  if (locked?.state !== "active" || writeThrough) return;
+  return locked?.state === "active" ? writeThrough : null;
+}
+
+/** Throws unless `writerKind` may change the Event bound under `masterId`; see the file comment. */
+async function assertBoundEventWritable(client: PoolClient, masterId: string, writerKind: WriterKind): Promise<void> {
+  if (writerKind === "system") return;
+  if ((await lockBoundSwitch(client, masterId)) !== false) return;
   throw new ForbiddenError(
     "The event follows its member's calendar; its changes are not written through to it",
     { eventId: masterId },
     CALENDAR_BINDING_READ_ONLY_CODE,
   );
+}
+
+/** The series an occurrence item belongs to, else the item itself, read before the item's row is locked. */
+async function boundMasterIdOfStored(client: PoolClient, itemId: string): Promise<string> {
+  const { rows } = await client.query<{ series_id: string | null }>(
+    "SELECT properties->>$2 AS series_id FROM items WHERE id = $1",
+    [itemId, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return rows[0]?.series_id ?? itemId;
+}
+
+async function lockBoundSwitchOfStored(client: PoolClient, itemId: string): Promise<void> {
+  await lockBoundSwitch(client, await boundMasterIdOfStored(client, itemId));
 }
 
 function changesGuardedKey(
@@ -106,4 +138,20 @@ export const boundEventDeleteGuard: ItemDeleteHook = async ({ client, database, 
 export const boundEventRestoreGuard: ItemRestoreHook = async ({ client, database, item, writerKind }) => {
   if (!isEventsDatabase(database)) return;
   await assertBoundEventWritable(client, boundMasterIdOf(item), writerKind);
+};
+
+// The membership and binding locks are taken before the Event's row, the order the bound Event's sync takes them in.
+export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({ client, database, itemId, patch }) => {
+  if (!isEventsDatabase(database) || !GUARDED_BOUND_EVENT_KEYS.some((key) => Object.hasOwn(patch, key))) return;
+  await lockBoundSwitchOfStored(client, itemId);
+};
+
+export const boundEventDeletePreLockHook: ItemDeletePreLockHook = async ({ client, database, itemId }) => {
+  if (!isEventsDatabase(database)) return;
+  await lockBoundSwitchOfStored(client, itemId);
+};
+
+export const boundEventRestorePreLockHook: ItemRestorePreLockHook = async ({ client, database, itemId }) => {
+  if (!isEventsDatabase(database)) return;
+  await lockBoundSwitchOfStored(client, itemId);
 };

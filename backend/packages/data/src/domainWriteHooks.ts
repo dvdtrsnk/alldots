@@ -131,8 +131,11 @@ import {
 } from "./calendar/sync/boundEventPushHooks.js";
 import {
   boundEventDeleteGuard,
+  boundEventDeletePreLockHook,
   boundEventRestoreGuard,
+  boundEventRestorePreLockHook,
   boundEventUpdateGuard,
+  boundEventUpdatePreLockHook,
 } from "./calendar/boundEventWriteGuard.js";
 import { eventIcalIdentityTransform, prepareEventIcalIdentity } from "./calendar/eventIcalIdentityTransform.js";
 import { nextOccurrenceDateTransform, prepareNextOccurrenceDate } from "./calendar/nextOccurrenceDateTransform.js";
@@ -342,6 +345,8 @@ const itemUpdatePreLockHooks: readonly (readonly [string, ItemUpdatePreLockHook]
   [MAILBOXES_MODULE_ID, mailboxServiceItemUpdatePreLockHook],
   // Lock order: an Event's account calendar before the Event's row, as a calendar trash takes them.
   [EVENTS_MODULE_ID, accountCalendarEventUpdatePreLockHook],
+  // Lock order: a bound Event's member membership and binding before the Event's row, as its sync takes them.
+  [EVENTS_MODULE_ID, boundEventUpdatePreLockHook],
   // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
   [EVENTS_MODULE_ID, seriesOccurrenceUpdatePreLockHook],
   // Lock order: the task tree lock before a completed task's row, as a move takes it before the rows of its edge, so
@@ -358,12 +363,16 @@ const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook]
   [TASKS_MODULE_ID, taskSeriesItemDeletePreLockHook],
   // Lock order: an Event's account calendar before the Event's row, as a calendar trash takes them.
   [EVENTS_MODULE_ID, accountCalendarEventDeletePreLockHook],
+  // See the update hook of the same name.
+  [EVENTS_MODULE_ID, boundEventDeletePreLockHook],
   // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
   [EVENTS_MODULE_ID, seriesOccurrenceDeletePreLockHook],
 ];
 
 const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHook])[] = [
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
+  // See the update hook of the same name.
+  [EVENTS_MODULE_ID, boundEventRestorePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemRestorePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemRestorePreLockHook],
 ];

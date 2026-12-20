@@ -366,7 +366,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     by the system writers (the calendar sync, the attach) pass. An occurrence item is created only by materialization,
     as an unchanged copy, so there is no create guard: its first change is guarded. The guard reads the binding, and
     for another writer the membership row and the binding again, `FOR SHARE` in the write's transaction, in the order
-    a membership change takes them.
+    a membership change takes them. Pre-lock hooks of update, trash and restore take both locks before the write locks
+    the Event's row, the order the binding's sync takes them in.
   - A permitted change of those keys by anyone (the member included) records a push intent in the space
     (`bound_event_push_state`, one row per Event item: `operation` `update` or `delete`, `desired_revision`, `status`,
     `attempts`, a lease) in the write's transaction and queues `calendarBoundEventPush` (key
