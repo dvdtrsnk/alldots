@@ -8,9 +8,6 @@ struct ProjectHeading: View {
     let title: LocalizedStringKey
     var count: Int?
 
-    /// The room of the chevron before a heading, whichever chevron it is, so every title starts at the same place.
-    static let chevronWidth: CGFloat = 26
-
     // MARK: - Body
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
@@ -44,11 +41,7 @@ struct ProjectSection<Content: View>: View {
                 withAnimation(.snappy(duration: 0.25)) { isOpen.toggle() }
             } label: {
                 HStack(spacing: Theme.Spacing.medium) {
-                    Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.Colors.secondaryText)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .frame(width: ProjectHeading.chevronWidth, alignment: .leading)
+                    ChevronSlot(symbol: "chevron.right", rotation: .degrees(isOpen ? 90 : 0))
                     ProjectHeading(title: title, count: count)
                     Spacer(minLength: 0)
                 }
@@ -77,10 +70,7 @@ struct ProjectLinkHeading: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: Theme.Spacing.medium) {
-                Image(systemName: "chevron.right.2")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.Colors.secondaryText)
-                    .frame(width: ProjectHeading.chevronWidth, alignment: .leading)
+                ChevronSlot(symbol: "chevron.right.2")
                 ProjectHeading(title: title)
                 Spacer(minLength: 0)
             }
@@ -89,5 +79,62 @@ struct ProjectLinkHeading: View {
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The chevron before a heading, in the room of the diary's single one whichever chevron it is, so the gap to the title
+/// is the diary's and every title starts at the same place.
+private struct ChevronSlot: View {
+
+    // MARK: - Dependencies
+    let symbol: String
+    var rotation: Angle = .zero
+
+    // MARK: - Body
+    var body: some View {
+        chevron("chevron.right")
+            .hidden()
+            .overlay(alignment: .leading) { chevron(symbol).rotationEffect(rotation) }
+    }
+
+    private func chevron(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.Colors.secondaryText)
+    }
+}
+
+/// A group of rows on a rounded card, the way the overview groups its rows; `Divider`s between rows start under the
+/// text of `RowTile` rows.
+struct ProjectCard<Content: View>: View {
+
+    // MARK: - Dependencies
+    @ViewBuilder let content: Content
+
+    // MARK: - Body
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(Theme.Colors.groupedBackground, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
+    }
+}
+
+/// The colored tile with a white symbol the overview gives each of its rows.
+struct RowTile: View {
+
+    // MARK: - Dependencies
+    let symbol: String
+    let color: Color
+
+    /// The room the tile and its gap take, where the text of its row begins.
+    static let textInset: CGFloat = Theme.Spacing.medium + 30 + Theme.Spacing.medium
+
+    // MARK: - Body
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: 30, height: 30)
+            .background(color, in: .rect(cornerRadius: 8))
+            .accessibilityHidden(true)
     }
 }

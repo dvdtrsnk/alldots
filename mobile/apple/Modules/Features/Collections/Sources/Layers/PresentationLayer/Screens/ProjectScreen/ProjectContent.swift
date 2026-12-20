@@ -104,10 +104,10 @@ private extension ProjectContent {
                 isOpen: binding(.related),
                 identifier: CollectionsIdentifiers.projectRelated
             ) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                    ForEach(collections) { collection in
+                ProjectCard {
+                    ForEach(Array(collections.enumerated()), id: \.element.id) { index, collection in
+                        if index > 0 { Divider().padding(.leading, RowTile.textInset) }
                         relatedRow(collection)
-                        Divider()
                     }
                 }
             }
@@ -116,19 +116,25 @@ private extension ProjectContent {
 
     func relatedRow(_ collection: RelatedView) -> some View {
         Button { send(.navigate(.openRelated(databaseId: collection.databaseId))) } label: {
-            HStack(spacing: Theme.Spacing.small) {
-                Image(systemName: CollectionIcon.symbol(for: collection.icon))
-                    .foregroundStyle(Color(hex: collection.color) ?? Theme.Colors.accent)
-                    .frame(width: 26)
+            HStack(spacing: Theme.Spacing.medium) {
+                RowTile(
+                    symbol: CollectionIcon.symbol(for: collection.icon),
+                    color: Color(hex: collection.color) ?? Theme.Colors.accent
+                )
                 Text(collection.name)
                 Spacer(minLength: 0)
                 // swiftlint:disable:next empty_count
                 if collection.count > 0 {
                     Text("\(collection.count)").foregroundStyle(Theme.Colors.secondaryText).monospacedDigit()
                 }
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-            .contentShape(Rectangle())
+            .padding(.horizontal, Theme.Spacing.medium)
+            .frame(minHeight: Theme.Layout.rowHeight)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(CollectionsIdentifiers.relatedPrefix + collection.databaseId)

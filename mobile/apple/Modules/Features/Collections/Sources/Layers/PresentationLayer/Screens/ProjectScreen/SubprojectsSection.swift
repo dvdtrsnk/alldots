@@ -25,15 +25,20 @@ struct SubprojectsSection: View {
                 identifier: CollectionsIdentifiers.projectSubprojects
             ) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                    ForEach(project.subprojects) { line in
-                        row(line)
-                        Divider()
+                    ProjectCard {
+                        ForEach(project.subprojects) { line in
+                            row(line)
+                            Divider().padding(.leading, Theme.Spacing.medium)
+                        }
+                        Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
+                            .padding(.horizontal, Theme.Spacing.medium)
+                            .frame(minHeight: Theme.Layout.rowHeight)
+                            .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
                     }
-                    Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
-                        .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
                     Text("project.onlyThis.footer", bundle: .module)
                         .font(.footnote)
                         .foregroundStyle(Theme.Colors.secondaryText)
+                        .padding(.horizontal, Theme.Spacing.medium)
                 }
             }
         }
@@ -58,6 +63,8 @@ private extension SubprojectsSection {
                 Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
             }
             .padding(.leading, Self.indent * CGFloat(line.depth - 1))
+            .padding(.horizontal, Theme.Spacing.medium)
+            .frame(minHeight: Theme.Layout.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
