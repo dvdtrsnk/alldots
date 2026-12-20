@@ -21,7 +21,6 @@ struct SubprojectsSection: View {
         if !project.subprojects.isEmpty {
             ProjectSection(
                 title: "project.subprojects",
-                isMinor: true,
                 isOpen: $isOpen,
                 identifier: CollectionsIdentifiers.projectSubprojects
             ) {

@@ -101,7 +101,6 @@ private extension ProjectContent {
         if !collections.isEmpty {
             ProjectSection(
                 title: "item.related",
-                isMinor: true,
                 isOpen: binding(.related),
                 identifier: CollectionsIdentifiers.projectRelated
             ) {
