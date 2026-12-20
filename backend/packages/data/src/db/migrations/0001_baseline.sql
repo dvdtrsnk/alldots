@@ -986,6 +986,33 @@ CREATE UNIQUE INDEX blobs_tenant_id_id_uq ON public.blobs USING btree (tenant_id
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- bound_event_remote_state
+-- ----------------------------------------------------------------------------------------------------
+
+-- The provider identity and `base_snapshot` of an account calendar Event that was attached to a space: the remote
+-- event no longer has an Event in this tenant, `space_tenant_id` and `space_event_id` name the space Event it applies
+-- to (the series master, or the occurrence item of an exception). Written by the calendar binding and read by the
+-- calendar sync, which creates no Event for a remote id held here.
+CREATE TABLE public.bound_event_remote_state (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    calendar_item_id uuid NOT NULL,
+    remote_id text NOT NULL,
+    remote_href text,
+    etag text,
+    base_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    space_event_id uuid NOT NULL,
+    CONSTRAINT bound_event_remote_state_base_snapshot_check CHECK ((jsonb_typeof(base_snapshot) = 'object'::text))
+);
+
+COMMENT ON TABLE public.bound_event_remote_state IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.bound_event_remote_state
+    ADD CONSTRAINT bound_event_remote_state_pkey PRIMARY KEY (tenant_id, calendar_item_id, remote_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_remote_state TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- calendar_account_sync_state
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3281,6 +3308,34 @@ CREATE UNIQUE INDEX space_calendar_feeds_token_hash_key ON public.space_calendar
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- space_event_bindings
+-- ----------------------------------------------------------------------------------------------------
+
+-- Ids, states and a flag only: the space Event (the series master of a series) that follows an account calendar
+-- Event of the member `user_id`, the provider identity of which is in the member's `bound_event_remote_state`.
+-- `user_id` is null once that user's account is purged.
+CREATE TABLE public.space_event_bindings (
+    tenant_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    user_id uuid,
+    private_details boolean NOT NULL,
+    state text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    ended_at timestamp with time zone,
+    CONSTRAINT space_event_bindings_ended_check CHECK (((state = 'ended'::text) = (ended_at IS NOT NULL))),
+    CONSTRAINT space_event_bindings_state_check CHECK ((state = ANY (ARRAY['active'::text, 'ended'::text])))
+);
+
+COMMENT ON TABLE public.space_event_bindings IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.space_event_bindings
+    ADD CONSTRAINT space_event_bindings_pkey PRIMARY KEY (tenant_id, event_id);
+
+CREATE INDEX space_event_bindings_user_idx ON public.space_event_bindings USING btree (tenant_id, user_id) WHERE (state = 'active'::text);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_event_bindings TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- space_invitations
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3924,6 +3979,9 @@ ALTER TABLE ONLY public.blobs
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.bound_event_remote_state
+    ADD CONSTRAINT bound_event_remote_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.calendar_event_push_state
     ADD CONSTRAINT calendar_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4341,6 +4399,15 @@ ALTER TABLE ONLY public.space_calendar_feeds
 ALTER TABLE ONLY public.space_calendar_feeds
     ADD CONSTRAINT space_calendar_feeds_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
+ALTER TABLE ONLY public.space_event_bindings
+    ADD CONSTRAINT space_event_bindings_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.space_event_bindings
+    ADD CONSTRAINT space_event_bindings_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.space_event_bindings
+    ADD CONSTRAINT space_event_bindings_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
+
 ALTER TABLE ONLY public.space_invitations
     ADD CONSTRAINT space_invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.users(id);
 
@@ -4445,6 +4512,9 @@ ALTER TABLE ONLY public.agent_database_grants
 
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_account_item_id_tenant_fkey FOREIGN KEY (tenant_id, account_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.bound_event_remote_state
+    ADD CONSTRAINT bound_event_remote_state_calendar_item_id_tenant_fkey FOREIGN KEY (tenant_id, calendar_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE ONLY public.calendar_event_push_state
     ADD CONSTRAINT calendar_event_push_state_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
@@ -4681,6 +4751,12 @@ ALTER TABLE public.blobs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.blobs AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.blobs USING (true) WITH CHECK (true);
+
+ALTER TABLE public.bound_event_remote_state ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.bound_event_remote_state AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.bound_event_remote_state USING (true) WITH CHECK (true);
 
 ALTER TABLE public.calendar_account_sync_state ENABLE ROW LEVEL SECURITY;
 

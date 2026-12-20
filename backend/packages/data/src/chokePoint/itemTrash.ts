@@ -338,6 +338,110 @@ async function returnedToWriter(
   return item === null ? null : (await hideClosedRollupValuesForWriter(client, writer, [item]))[0]!;
 }
 
+/**
+ * Permanently removes an eligible trashed root with its cascade: the purge sweep's only path to a hard
+ * delete. Only descends into branches past `cutoff`, since only a branch trashed with the root is safe
+ * to remove with it. Re-checks the root's eligibility in this transaction. Rejects, purging nothing,
+ * if any database in the eligible subtree is archived. Purges nothing, like a root that is not
+ * eligible, when a disabled app module hides the root (`listItemIdsInClosedScope`): its database is
+ * one of the app module, it is a page or an item of an inline database whose host sits in one, or it is
+ * a satellite of the app module or lies under one. The tenant's app module switches are read
+ * `FOR SHARE` for that, so a `PATCH` disabling an app module waits for this call.
+ *
+ * Each row is re-read with `itemsStore.lockTrashedItemBefore` immediately before its delete, so the
+ * locked row is exactly what is removed. A row that no longer qualifies (gone, restored, or trashed
+ * again at or after `cutoff`) is skipped with no lock, write or hook. At READ COMMITTED a row that
+ * changes during the lock wait is rechecked; a restore committing during that wait leaves the skipped
+ * row locked until this transaction ends. `hardDeleteItem`'s guard stays behind it.
+ *
+ * Each removed row's dependents (`deleteItemDependents`) go with it, then its purge hooks run; a
+ * hook's rejection rolls back the whole call. Afterwards each now-empty inline database owned by a
+ * removed item (never the root's own database) is deleted. Returns the removed ids
+ * (empty if the root was not eligible) and the deleted blobs' storage keys, whose bytes the caller
+ * removes after commit.
+ */
+export async function purgeTrashedSubtreeWithClient(
+  client: PoolClient,
+  rootItemId: string,
+  cutoff: Date,
+): Promise<{ purgedItemIds: string[]; blobStorageKeys: string[] }> {
+  assertMemberMayWrite();
+  const scope = await client.query<{ tenant_id: string | null }>("SELECT app_tenant_default()::text AS tenant_id");
+  const tenantId = scope.rows[0]?.tenant_id;
+  if (!tenantId) throw new Error("Tenant scope is required for trash purge");
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+    `trash-purge:v1:${tenantId.toLowerCase()}`,
+  ]);
+  const [root] = await itemsStore.getItemsByIdsIncludingDeleted(client, [rootItemId]);
+  if (!root || !root.deletedAt || new Date(root.deletedAt) >= cutoff) {
+    return { purgedItemIds: [], blobStorageKeys: [] };
+  }
+  const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
+  if ((await listItemIdsInClosedScope(client, [root.id], closedDatabaseIds)).size > 0) {
+    return { purgedItemIds: [], blobStorageKeys: [] };
+  }
+
+  // Module locks first, in the order trash and restore take them; taking the root first could wait
+  // on rows a restore of the same cascade holds while it waits on the root.
+  const databaseOf = databaseLookup(client);
+  const rootDatabase = await databaseOf(root.databaseId);
+  if (rootDatabase.ownerModuleId !== null) {
+    await runItemPurgePreLockHooks(rootDatabase.ownerModuleId, {
+      client,
+      database: rootDatabase,
+      itemId: rootItemId,
+    });
+  }
+
+  // A live or too-recently-trashed row stops its branch: only rows past `cutoff` are walked.
+  const subtree = await collectCascadeRows(
+    client,
+    root,
+    (row) => row.deletedAt !== null && new Date(row.deletedAt) < cutoff,
+  );
+
+  const subtreeDatabaseIds = new Set(subtree.map((row) => row.databaseId));
+  for (const id of subtreeDatabaseIds) await assertDatabaseNotArchived(client, id);
+
+  const purgedItemIds: string[] = [];
+  const blobStorageKeys: string[] = [];
+  for (const row of subtree) {
+    // `row` is the unlocked walk's read. The locked read returns, and holds until the delete, the row
+    // the delete removes, but only while it is still trashed before `cutoff`.
+    const locked = await itemsStore.lockTrashedItemBefore(client, row.databaseId, row.id, cutoff);
+    if (!locked) continue;
+    const removed = await itemsStore.hardDeleteItem(client, locked.databaseId, locked.id);
+    if (!removed) continue;
+    purgedItemIds.push(locked.id);
+    blobStorageKeys.push(...(await deleteItemDependents(client, locked)).blobStorageKeys);
+    await runItemPurgeHooks({
+      client,
+      database: await databaseOf(locked.databaseId),
+      item: locked,
+      rootItemId,
+    });
+  }
+
+  // Keyed off purged owners rather than `subtreeDatabaseIds`: a nested row may already have been purged
+  // as a root earlier, leaving its inline database absent here. A database whose owner survived is
+  // never dropped.
+  const ownedDatabaseIds = new Set<string>();
+  for (const itemId of purgedItemIds) {
+    for (const database of await databasesStore.listDatabasesByParentItem(client, itemId)) {
+      ownedDatabaseIds.add(database.id);
+    }
+  }
+  for (const id of ownedDatabaseIds) {
+    if (id === root.databaseId) continue;
+    const { rows } = await client.query<{ empty: boolean }>(
+      "SELECT NOT EXISTS (SELECT 1 FROM items WHERE database_id = $1) AS empty",
+      [id],
+    );
+    if (rows[0]?.empty === true) await databasesStore.deleteDatabaseWithItems(client, id);
+  }
+  return { purgedItemIds, blobStorageKeys };
+}
+
 export function createItemTrashOps(deps: Pick<ChokePointDeps, "pool" | "queueAffinity">) {
   const { pool, queueAffinity } = deps;
   return {
@@ -375,111 +479,12 @@ export function createItemTrashOps(deps: Pick<ChokePointDeps, "pool" | "queueAff
       );
     },
 
-    /**
-     * Permanently removes an eligible trashed root with its cascade: the purge sweep's only path to a hard
-     * delete. Only descends into branches past `cutoff`, since only a branch trashed with the root is safe
-     * to remove with it. Re-checks the root's eligibility in this transaction. Rejects, purging nothing,
-     * if any database in the eligible subtree is archived. Purges nothing, like a root that is not
-     * eligible, when a disabled app module hides the root (`listItemIdsInClosedScope`): its database is
-     * one of the app module, it is a page or an item of an inline database whose host sits in one, or it is
-     * a satellite of the app module or lies under one. The tenant's app module switches are read
-     * `FOR SHARE` for that, so a `PATCH` disabling an app module waits for this call.
-     *
-     * Each row is re-read with `itemsStore.lockTrashedItemBefore` immediately before its delete, so the
-     * locked row is exactly what is removed. A row that no longer qualifies (gone, restored, or trashed
-     * again at or after `cutoff`) is skipped with no lock, write or hook. At READ COMMITTED a row that
-     * changes during the lock wait is rechecked; a restore committing during that wait leaves the skipped
-     * row locked until this transaction ends. `hardDeleteItem`'s guard stays behind it.
-     *
-     * Each removed row's dependents (`deleteItemDependents`) go with it, then its purge hooks run; a
-     * hook's rejection rolls back the whole call. Afterwards each now-empty inline database owned by a
-     * removed item (never the root's own database) is deleted. Returns the removed ids
-     * (empty if the root was not eligible) and the deleted blobs' storage keys, whose bytes the caller
-     * removes after commit.
-     */
+    /** `purgeTrashedSubtreeWithClient` in its own transaction. */
     async purgeExpiredTrashSubtree(
       rootItemId: string,
       cutoff: Date,
     ): Promise<{ purgedItemIds: string[]; blobStorageKeys: string[] }> {
-      return withTransaction(pool, async (client) => {
-        assertMemberMayWrite();
-        const scope = await client.query<{ tenant_id: string | null }>(
-          "SELECT app_tenant_default()::text AS tenant_id",
-        );
-        const tenantId = scope.rows[0]?.tenant_id;
-        if (!tenantId) throw new Error("Tenant scope is required for trash purge");
-        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-          `trash-purge:v1:${tenantId.toLowerCase()}`,
-        ]);
-        const [root] = await itemsStore.getItemsByIdsIncludingDeleted(client, [rootItemId]);
-        if (!root || !root.deletedAt || new Date(root.deletedAt) >= cutoff) {
-          return { purgedItemIds: [], blobStorageKeys: [] };
-        }
-        const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
-        if ((await listItemIdsInClosedScope(client, [root.id], closedDatabaseIds)).size > 0) {
-          return { purgedItemIds: [], blobStorageKeys: [] };
-        }
-
-        // Module locks first, in the order trash and restore take them; taking the root first could wait
-        // on rows a restore of the same cascade holds while it waits on the root.
-        const databaseOf = databaseLookup(client);
-        const rootDatabase = await databaseOf(root.databaseId);
-        if (rootDatabase.ownerModuleId !== null) {
-          await runItemPurgePreLockHooks(rootDatabase.ownerModuleId, {
-            client,
-            database: rootDatabase,
-            itemId: rootItemId,
-          });
-        }
-
-        // A live or too-recently-trashed row stops its branch: only rows past `cutoff` are walked.
-        const subtree = await collectCascadeRows(
-          client,
-          root,
-          (row) => row.deletedAt !== null && new Date(row.deletedAt) < cutoff,
-        );
-
-        const subtreeDatabaseIds = new Set(subtree.map((row) => row.databaseId));
-        for (const id of subtreeDatabaseIds) await assertDatabaseNotArchived(client, id);
-
-        const purgedItemIds: string[] = [];
-        const blobStorageKeys: string[] = [];
-        for (const row of subtree) {
-          // `row` is the unlocked walk's read. The locked read returns, and holds until the delete, the row
-          // the delete removes, but only while it is still trashed before `cutoff`.
-          const locked = await itemsStore.lockTrashedItemBefore(client, row.databaseId, row.id, cutoff);
-          if (!locked) continue;
-          const removed = await itemsStore.hardDeleteItem(client, locked.databaseId, locked.id);
-          if (!removed) continue;
-          purgedItemIds.push(locked.id);
-          blobStorageKeys.push(...(await deleteItemDependents(client, locked)).blobStorageKeys);
-          await runItemPurgeHooks({
-            client,
-            database: await databaseOf(locked.databaseId),
-            item: locked,
-            rootItemId,
-          });
-        }
-
-        // Keyed off purged owners rather than `subtreeDatabaseIds`: a nested row may already have been purged
-        // as a root earlier, leaving its inline database absent here. A database whose owner survived is
-        // never dropped.
-        const ownedDatabaseIds = new Set<string>();
-        for (const itemId of purgedItemIds) {
-          for (const database of await databasesStore.listDatabasesByParentItem(client, itemId)) {
-            ownedDatabaseIds.add(database.id);
-          }
-        }
-        for (const id of ownedDatabaseIds) {
-          if (id === root.databaseId) continue;
-          const { rows } = await client.query<{ empty: boolean }>(
-            "SELECT NOT EXISTS (SELECT 1 FROM items WHERE database_id = $1) AS empty",
-            [id],
-          );
-          if (rows[0]?.empty === true) await databasesStore.deleteDatabaseWithItems(client, id);
-        }
-        return { purgedItemIds, blobStorageKeys };
-      });
+      return withTransaction(pool, (client) => purgeTrashedSubtreeWithClient(client, rootItemId, cutoff));
     },
   };
 }

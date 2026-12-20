@@ -23,6 +23,7 @@ const SIDE_UNREADABLE_IDENTITY_TABLES = [
   "tenant_memberships",
   "space_invitations",
   "space_calendar_feeds",
+  "space_event_bindings",
 ];
 const SETUP_TOKEN = "setup-token-for-identity-privileges";
 const PASSWORD = "s3cret-password";

@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import {
@@ -55,6 +56,8 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
     requireSpaceOwner(memberships, action.actorUserId);
     requireActiveNonOwner(memberships, action.memberUserId);
     await setMembershipRole(client, action.spaceId, action.memberUserId, role);
+    // A viewer changes no shared content, so the events they follow no longer follow their calendar.
+    if (role === "viewer") await endMemberSpaceEventBindings(client, action.spaceId, action.memberUserId);
   });
   await notifyMembershipChange(pool, {
     spaceId: action.spaceId,

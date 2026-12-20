@@ -97,6 +97,16 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   holds a privilege on it. The member's link rows of a space are deleted by `endMembership` (leaving, removal and the
   removal of a deleted account's memberships) in the transaction that ends the membership, and the purge of a space
   deletes the rest before it deletes the space's memberships.
+- `space_event_bindings` is a global table (`tenant_id`, `event_id`, `user_id`, `private_details`, `state`,
+  `created_at`, `ended_at`) with the primary key `(tenant_id, event_id)`: which member attached an Event to the space
+  from their account calendar (see *Calendar bindings* in `domain-calendar-tasks-and-media.md`). `user_id` is null once
+  the member's account is erased, and has a key to the member's row of `tenant_memberships`. It holds no content. Only
+  `alldots_data` holds a privilege on it. `endMembership` ends the member's active rows in the transaction that
+  ends the membership, a change of role to `viewer` ends them, the erasure of a deleted account's membership of a
+  space detaches them, and the purge of a space deletes them before it deletes the space's memberships.
+- The attach operation is the one write that spans two tenants: one transaction in the member's personal tenant, one
+  in the space, each in its own scope and in sequence, never one transaction over both. Its personal side is reached
+  through the session's user (`inPersonalTenantOf`), never through an id from the request.
 - Invitations go to addresses, and an address that has no account gets the same answer as one that has: the
   inviting route answers 202 `{ ok: true }` for every valid input, records the invitation in both cases, and mails
   the address after the commit only when an account has it. An address that is already an active member, the

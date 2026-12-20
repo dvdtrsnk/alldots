@@ -67,7 +67,7 @@ tenancy rules list them as the accepted remainder
 
 ## Identity tables
 
-`users`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
+`users`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
 `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions` and `tenants` make up the identity plane: they decide who a request is and
 which tenant it belongs to. Only `alldots-api` writes them (login, logout, session touch, first-account
 setup, password reset, email change, external sign-in). Four more tables turn a database
@@ -80,7 +80,7 @@ row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
   inherited `USAGE, SELECT` on all sequences.
 - `alldots_side` cannot write any of them. It cannot read `agent_run_mcp_credentials`,
   `push_subscriptions`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `invites`,
-  `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users` (every
+  `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users` (every
   column except `password_hash`), `tenants`, `tenant_ai_budgets`, `agent_runs` and `approval_requests`
   (`SELECT` only), plus its own
   side tables: `app_sole_tenant()`, the operator alert and the restore-test recorder read `users` and
