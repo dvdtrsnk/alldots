@@ -12,8 +12,6 @@ import {
   createUser,
   getDatabaseByModuleId,
   hashPassword,
-  listSpeakerCandidates,
-  listTranscriptActionItems,
   LocalFsBlobStorageWriter,
   provisionTenant,
   withTransaction,
@@ -86,11 +84,8 @@ class ScopeRecordingSummaryGateway implements AiGatewayClientPort {
     return { content: NOTES, usage };
   }
 
-  userContent(operation: string): string {
-    return this.calls
-      .filter((call) => call.input.operation === operation)
-      .map((call) => call.input.messages.map((message) => message.content).join("\n"))
-      .join("\n");
+  operations(): string[] {
+    return this.calls.map((call) => call.input.operation);
   }
 }
 
@@ -181,6 +176,25 @@ async function transcriptOf(fileItemId: string): Promise<{ id: string; tenantId:
   return { id: rows[0].id, tenantId: rows[0].tenant_id, status: rows[0].status };
 }
 
+async function eventsLinkedTo(transcriptId: string): Promise<string[]> {
+  const { rows } = await admin.query<{ id: string }>(
+    `SELECT event.id FROM item_relations r
+       JOIN items event ON event.id IN (r.item_a, r.item_b) AND event.id <> $1
+       JOIN databases d ON d.id = event.database_id AND d.owner_module_id = 'events'
+      WHERE $1 IN (r.item_a, r.item_b) AND r.tenant_id = $2`,
+    [transcriptId, spaceId],
+  );
+  return rows.map((row) => row.id);
+}
+
+async function cardCount(): Promise<number> {
+  const { rows } = await admin.query<{ count: string }>(
+    `SELECT count(*)::text AS count FROM items WHERE tenant_id = $1 AND properties->>'kind' = 'transcript'`,
+    [spaceId],
+  );
+  return Number(rows[0]?.count);
+}
+
 async function notificationsAbout(transcriptId: string): Promise<{ user_id: string; kind: string }[]> {
   const { rows } = await admin.query<{ user_id: string; kind: string }>(
     "SELECT user_id, kind FROM notifications WHERE source_id = $1 AND tenant_id = $2",
@@ -191,7 +205,7 @@ async function notificationsAbout(transcriptId: string): Promise<{ user_id: stri
 
 async function problemsAbout(transcriptId: string): Promise<string[]> {
   const { rows } = await admin.query<{ user_id: string }>(
-    "SELECT user_id FROM problems WHERE source_id = $1 AND tenant_id = $2",
+    "SELECT user_id FROM semp_problems WHERE source_id = $1 AND tenant_id = $2",
     [transcriptId, spaceId],
   );
   return rows.map((row) => row.user_id);
@@ -244,49 +258,45 @@ describe("a recording made in a space", () => {
     }
   });
 
-  it("is matched to the space's event that overlaps it", async () => {
+  it("is linked to the space's event that alone overlaps it", async () => {
     const fileItemId = await recordingBy(editor);
     const eventId = await createInSpace("events", { name: "Planning", type: "meeting", date: FIXTURE_CREATION_TIME });
 
     await runPipeline(fileItemId);
 
-    const { rows } = await admin.query<{ item_b: string }>(
-      `SELECT r.item_b FROM item_relations r JOIN relation_definitions d ON d.id = r.relation_definition_id
-         JOIN properties p ON p.id = d.property_id_a
-        WHERE r.item_a = $1 AND p.key = 'event' AND r.tenant_id = $2`,
-      [(await transcriptOf(fileItemId)).id, spaceId],
-    );
-    expect(rows.map((row) => row.item_b)).toEqual([eventId]);
+    expect(await eventsLinkedTo((await transcriptOf(fileItemId)).id)).toEqual([eventId]);
+    expect(await cardCount()).toBe(0);
   });
 
-  it("asks for speaker suggestions among the space's People and marks nothing as a member's own", async () => {
-    const alice = await createInSpace("people", { name: "Alice Space" });
-    const bob = await createInSpace("people", { name: "Bob Space" });
+  it("stays unlinked when two events overlap it, with no recommendation asked and no card made", async () => {
+    const fileItemId = await recordingBy(editor);
+    await createInSpace("events", { name: "Planning", type: "meeting", date: FIXTURE_CREATION_TIME });
+    await createInSpace("events", { name: "Review", type: "meeting", date: FIXTURE_CREATION_TIME });
+
+    await runPipeline(fileItemId);
+
+    const transcript = await transcriptOf(fileItemId);
+    expect(transcript.status).toBe("done");
+    expect(await eventsLinkedTo(transcript.id)).toEqual([]);
+    expect(summary.operations()).not.toContain("transcript_event_match");
+  });
+
+  it("asks no speaker suggestion and makes no card although the space has People", async () => {
+    await createInSpace("people", { name: "Alice Space" });
     const fileItemId = await recordingBy(editor);
 
     await runPipeline(fileItemId);
 
-    const asked = summary.userContent("transcript_speaker_suggestion");
-    expect(asked).toContain(`${alice}: Alice Space`);
-    expect(asked).toContain(`${bob}: Bob Space`);
-    const transcriptId = (await transcriptOf(fileItemId)).id;
-    const read = await inSpaceAs(editor, () =>
-      withTransaction(pool, async (client) => ({
-        candidates: await listSpeakerCandidates(client, transcriptId),
-        actionItems: await listTranscriptActionItems(client, transcriptId, "en"),
-      })),
-    );
-    expect(read.candidates.self).toBeNull();
-    expect(read.candidates.participants.map((person) => person.personId).sort()).toEqual([alice, bob].sort());
-    expect(read.actionItems).toHaveLength(1);
-    expect(read.actionItems.map((item) => item.isMine)).toEqual([false]);
+    expect((await transcriptOf(fileItemId)).status).toBe("done");
+    expect(summary.operations()).not.toContain("transcript_speaker_suggestion");
+    expect(await cardCount()).toBe(0);
   });
 
   it("tells a permanent failure to the member who created the recording", async () => {
     const fileItemId = await recordingBy(editor);
     summary.failure = new Error("simulated summary outage");
 
-    await runPipeline(fileItemId);
+    await expect(runPipeline(fileItemId)).rejects.toMatchObject({ name: "TranscriptionQueueError" });
 
     const transcript = await transcriptOf(fileItemId);
     expect(transcript.status).toBe("error");
@@ -302,7 +312,7 @@ describe("a recording made in a space", () => {
     ]);
     summary.failure = new Error("simulated summary outage");
 
-    await runPipeline(fileItemId);
+    await expect(runPipeline(fileItemId)).rejects.toMatchObject({ name: "TranscriptionQueueError" });
 
     const transcript = await transcriptOf(fileItemId);
     expect(await notificationsAbout(transcript.id)).toEqual([{ user_id: owner.userId, kind: "automation_error" }]);

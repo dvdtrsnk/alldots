@@ -348,10 +348,14 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   clear, skip), a task series' edit and occurrence materialization, a task's host events, completion in an event and
   day time, an event series' occurrence materialization, end and split, and the duplicate of a calendar item, and the
   calendar's timeline, agenda and cancellation impact (`read`), and the member's own calendar feed link (`GET`, `POST`
-  and `DELETE /api/calendar/feed-link`, `read`, answering 404 in the personal form). The habit routes and an event's
-  people, invitations, attendance, tasks and pages stay personal. The content listeners are the page Markdown read (`read`),
-  replace and insert (`write`), `POST /api/files` and `POST /api/blobs` (`write`), `GET /api/blobs/:id` and
-  `GET /api/schema` (`read`). Every other path in the space form, the remaining bespoke listeners and personal-only
+  and `DELETE /api/calendar/feed-link`, `read`, answering 404 in the personal form), the recordings and transcripts
+  (`POST /api/transcriptions` and its rerun, `DELETE /api/transcripts/:id`, a speaker's assignment and an action item's
+  state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
+  an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
+  refuses a viewer's materialization of a series occurrence), its tasks and its transcripts' action items (`read`). The
+  habit routes and an event's people, invitations and attendance stay personal. The content listeners are the page
+  Markdown read (`read`), replace and insert (`write`), `POST /api/files`, `POST /api/blobs` and `POST /api/recordings`
+  (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`). Every other path in the space form, the remaining bespoke listeners and personal-only
   routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
 - **Session only.** A space-scoped path accepts a session. An MCP run credential presented as the bearer token, which
   the page Markdown insert and replace listeners accept in the personal form, answers the same 404 on every space-scoped
