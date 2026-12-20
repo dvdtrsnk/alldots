@@ -114,10 +114,7 @@ struct JournalPager<Page: View>: View {
 
     private func slotView(_ slot: Int) -> some View {
         content(of: slot)
-            // The page takes the height it needs, not the room the pager's bounds leave: a page with a flexible
-            // view (an empty note) would grow to fill them.
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .atTopOfPager()
             .allowsHitTesting(slot == slots.liveSlot && slots.turning == nil)
     }
     #else

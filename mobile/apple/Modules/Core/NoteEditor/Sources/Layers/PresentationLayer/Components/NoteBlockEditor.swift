@@ -33,6 +33,11 @@ struct NoteBlockEditor: View {
     @State private var softBreak = false
     @State private var batch = NoteTypingBatch()
     @FocusState private var isFocused: Bool
+    /// When the editor appeared: the focus the editor of the block before it gave up as it went away must not
+    /// take it over again.
+    @State private var appearedAt = Date.distantPast
+    /// The wait to take the focus again after the handoff from the editor before this one; see `blurred`.
+    @State private var refocus: Task<Void, Never>?
 
     // MARK: - Body
     var body: some View {
@@ -47,7 +52,7 @@ struct NoteBlockEditor: View {
             .overlay(alignment: .topLeading) { placeholderText }
             .onChange(of: text) { old, new in if new != lastRead { read(old: old, new: new) } }
             .onChange(of: selection) { keepAfterSentinel() }
-            .onChange(of: isFocused) { _, focused in if !focused { onBlur() } }
+            .onChange(of: isFocused) { _, focused in if !focused { blurred() } }
             .onChange(of: block.runs) { _, runs in follow(runs) }
             .onChange(of: caretTarget) { _, target in place(target) }
             .onChange(of: pendingMark) { _, mark in if let mark { applyPending(mark) } }
@@ -63,6 +68,7 @@ struct NoteBlockEditor: View {
                 )
             )
             .onAppear {
+                appearedAt = .now
                 layOut(block.runs, keepingCursor: false)
                 place(caretTarget)
                 isFocused = true
@@ -71,6 +77,7 @@ struct NoteBlockEditor: View {
                 // The editor goes away: an edit still waiting is read now, while its block is still shown.
                 pendingRead?.cancel()
                 pendingRead = nil
+                refocus?.cancel()
                 readUnread()
                 batch.flush()
             }
@@ -94,6 +101,11 @@ private extension NoteBlockEditor {
 
 // MARK: - Private
 private extension NoteBlockEditor {
+
+    /// How long after it appeared an editor takes a loss of focus as the handoff from the editor before it, and how
+    /// long after that loss the focus is taken again.
+    static var handoff: TimeInterval { 0.8 }
+    static var handoffSettles: Duration { .milliseconds(350) }
 
     /// The cursor or selection as offsets into the block's text, the sentinel left out.
     var cursor: (start: Int, end: Int) {
@@ -220,6 +232,19 @@ private extension NoteBlockEditor {
         let offset = cursor.start
         text = NoteText.editable(runs)
         if keepingCursor { moveCursor(to: min(offset, runs.map(\.text).joined().utf16.count)) }
+    }
+
+    /// The focus left the editor: for good, or only because the editor of the block before it was still letting go
+    /// while this one took it. Then the focus is taken again once that is over, and the loss is not an end of editing.
+    func blurred() {
+        guard Date.now.timeIntervalSince(appearedAt) < Self.handoff else { return onBlur() }
+        guard refocus == nil else { return }
+        refocus = Task { @MainActor in
+            try? await Task.sleep(for: Self.handoffSettles)
+            guard !Task.isCancelled else { return }
+            refocus = nil
+            isFocused = true
+        }
     }
 
     func place(_ target: NoteCaretTarget?) {
