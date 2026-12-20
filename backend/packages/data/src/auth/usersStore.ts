@@ -164,6 +164,25 @@ export async function getTenantOwnerUserId(client: Pool | PoolClient): Promise<s
   return rows[0]?.user_id ?? null;
 }
 
+/**
+ * Who is told about the failure of work `userId` started: that user while they are an active member of the tenant in
+ * scope, otherwise the tenant's owner.
+ */
+export async function getActiveMemberOrOwnerUserId(
+  client: Pool | PoolClient,
+  userId: string | null,
+): Promise<string | null> {
+  if (userId !== null) {
+    const { rows } = await client.query(
+      `SELECT 1 FROM tenant_memberships
+        WHERE tenant_id = (SELECT app_tenant_default()) AND user_id = $1 AND state = 'active'`,
+      [userId],
+    );
+    if (rows.length > 0) return userId;
+  }
+  return getTenantOwnerUserId(client);
+}
+
 /** Operator-alert recipients. Reads across tenants, so the caller must be in a system scope. */
 export async function listAdminRecipients(
   client: Pool | PoolClient,

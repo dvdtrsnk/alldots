@@ -574,6 +574,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "generateSchemaProjection",
   "getAccountSummary",
   "getActiveMailSyncProcessNames",
+  "getActiveMemberOrOwnerUserId",
   "getActiveMembership",
   "getActiveSessionByTokenHash",
   "getAgentRun",

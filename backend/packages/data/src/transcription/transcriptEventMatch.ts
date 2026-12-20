@@ -59,10 +59,11 @@ export interface MatchTranscriptToEventInput {
 
 /**
  * `alreadyLinked` ignores an edge to a trashed Event. `noEventChosen`: the explicit `noEvent` decision
- * stops the match whatever edge or card exists. Only `linked` and `suggested` write.
+ * stops the match whatever edge or card exists. `unlinked`: a tenant without Processing proposals (a space) has no
+ * card to make, so a transcript no single stored Event matches stays unlinked. Only `linked` and `suggested` write.
  */
 export type TranscriptEventMatchOutcome =
-  "linked" | "suggested" | "alreadyLinked" | "alreadySuggested" | "noEventChosen";
+  "linked" | "suggested" | "alreadyLinked" | "alreadySuggested" | "noEventChosen" | "unlinked";
 
 /** Every re-run for the same transcript converges on this one card. */
 function transcriptSuggestionIdempotencyKey(transcriptId: string): string {
@@ -332,7 +333,8 @@ async function toCandidates(
 interface OpenMatch {
   eventPropertyId: string;
   eventsDatabaseId: string;
-  processingProposalsDatabaseId: string;
+  /** `null` in a tenant without Processing proposals, where no card is made. */
+  processingProposalsDatabaseId: string | null;
   idempotencyKey: string;
   startMs: number;
   clock: CalendarClock;
@@ -360,9 +362,13 @@ async function readOpenMatch(
   const eventEdges = await readTranscriptEventEdges(client, eventRelation.id, transcript.id);
   if (eventEdges.liveEventIds.length > 0) return "alreadyLinked";
 
-  const processingProposalsDatabaseId = await requireDatabaseId(client, PROCESSING_PROPOSALS_MODULE_ID);
+  const processingProposals = await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+  const processingProposalsDatabaseId = processingProposals?.id ?? null;
   const idempotencyKey = transcriptSuggestionIdempotencyKey(transcript.id);
-  if (await itemsStore.findIdempotentReplay(client, processingProposalsDatabaseId, idempotencyKey))
+  if (
+    processingProposalsDatabaseId !== null &&
+    (await itemsStore.findIdempotentReplay(client, processingProposalsDatabaseId, idempotencyKey))
+  )
     return "alreadySuggested";
 
   const startMs = parseRecordingStart(transcript.properties.date);
@@ -560,7 +566,8 @@ async function lockTranscript(client: PoolClient, transcriptId: string): Promise
  * linked directly (a trashed Event's edge is deleted first: a transcript has one Event); none creates
  * the new-meeting card; otherwise nothing is written and the result is `ambiguous`, for the caller to
  * ask the model and call `createTranscriptEventCard` in this transaction. Only the card confirm
- * materializes an occurrence.
+ * materializes an occurrence. Without a Processing proposals database nothing but the direct link is
+ * written and every other case is `unlinked`.
  */
 export async function matchTranscriptToEvent(
   client: PoolClient,
@@ -580,6 +587,7 @@ export async function matchTranscriptToEvent(
     });
     return "linked";
   }
+  if (open.processingProposalsDatabaseId === null) return "unlinked";
   if (open.events.length + open.occurrences.length > 0)
     return {
       outcome: "ambiguous",
@@ -623,8 +631,9 @@ export interface EventRecommendationContext {
 }
 
 /**
- * `null` when no paid call is due: the transcript converged, holds the `noEvent` decision, or fewer
- * than two stored Events overlap (a virtual occurrence is not a candidate of the call). Writes nothing.
+ * `null` when no paid call is due: the transcript converged, holds the `noEvent` decision, the tenant has no
+ * Processing proposals database for the card the answer would shape, or fewer than two stored Events overlap
+ * (a virtual occurrence is not a candidate of the call). Writes nothing.
  * Throws `NotFoundError` without stored `meetingNotes`, since the notes step runs before the match.
  */
 export async function readEventRecommendationContext(
@@ -639,7 +648,7 @@ export async function readEventRecommendationContext(
       itemId: input.transcriptId,
     });
   const open = await readOpenMatch(client, transcript, input.durationSeconds);
-  if (typeof open === "string" || open.events.length < 2) return null;
+  if (typeof open === "string" || open.processingProposalsDatabaseId === null || open.events.length < 2) return null;
 
   const notes = parseStoredMeetingNotes(transcript.computed[TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY]);
   if (!notes)

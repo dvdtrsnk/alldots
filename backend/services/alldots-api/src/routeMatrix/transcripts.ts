@@ -3,9 +3,9 @@ import { EXAMPLE_ID } from "./exampleId.js";
 
 export const TRANSCRIPTS_ROUTES: RouteMatrixEntry[] = [
   // prettier-ignore
-  { name: "transcript list", method: "GET", path: "/api/transcripts", surface: "api", public: false, tenancy: "tenant" },
+  { name: "transcript list", method: "GET", path: "/api/transcripts", surface: "api", public: false, tenancy: "tenant", space: "read" },
   // prettier-ignore
-  { name: "transcript delete", method: "DELETE", path: `/api/transcripts/${EXAMPLE_ID}`, surface: "api", public: false, tenancy: "tenant" },
+  { name: "transcript delete", method: "DELETE", path: `/api/transcripts/${EXAMPLE_ID}`, surface: "api", public: false, tenancy: "tenant", space: "write" },
   {
     name: "transcript detail",
     method: "GET",
@@ -13,6 +13,7 @@ export const TRANSCRIPTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "transcript speakers",
@@ -21,6 +22,7 @@ export const TRANSCRIPTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "transcript action item state",
@@ -29,6 +31,7 @@ export const TRANSCRIPTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "transcript action item task create",
@@ -37,6 +40,7 @@ export const TRANSCRIPTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "transcript action item task remove",
@@ -45,6 +49,7 @@ export const TRANSCRIPTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "transcript speaker assign",
@@ -53,6 +58,7 @@ export const TRANSCRIPTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "transcript speaker candidates",
@@ -61,5 +67,6 @@ export const TRANSCRIPTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
 ];

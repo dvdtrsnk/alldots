@@ -18,6 +18,7 @@ import { settleSpeakerCardWithClient } from "../inbox/proposalActions.js";
 import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSelfPersonId } from "../selfPerson.js";
+import { listSpaceSpeakerPeople } from "./spaceSpeakerPeople.js";
 import type { ItemRow, PropertyRow, RelationDefinitionRow } from "../types.js";
 import { readLiveTranscriptEventId } from "./transcriptEventEdges.js";
 import { speakerSuggestionIdempotencyKey } from "./transcriptSpeakerSuggestion.js";
@@ -221,9 +222,9 @@ function textProperty(person: ItemRow, key: string): string | null {
 
 /**
  * `participants`: the live people on the live linked Event's `people` edges, in edge order, without
- * the tenant's own person. No filter on mapping or invitation: `mappedSpeaker` lets a client hide
- * mapped ones. Throws the assignment's not-found error for an unknown, other-tenant or trashed
- * transcript.
+ * the tenant's own person. In a space they are the space's People instead, with no invitation state. No filter
+ * on mapping or invitation: `mappedSpeaker` lets a client hide mapped ones. Throws the assignment's not-found
+ * error for an unknown, other-tenant or trashed transcript.
  */
 export async function listSpeakerCandidates(client: PoolClient, transcriptId: string): Promise<SpeakerCandidates> {
   const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
@@ -237,7 +238,19 @@ export async function listSpeakerCandidates(client: PoolClient, transcriptId: st
   const ownPersonId = await getSelfPersonId(client);
 
   const participants: SpeakerCandidateParticipant[] = [];
-  const eventId = await readLiveTranscriptEventId(client, transcript.databaseId, transcript.id);
+  const spacePeople = await listSpaceSpeakerPeople(client);
+  for (const person of spacePeople ?? []) {
+    participants.push({
+      personId: person.id,
+      name: textProperty(person, "name"),
+      title: null,
+      relationship: textProperty(person, "relationship"),
+      invitationStatus: null,
+      mappedSpeaker: mappedSpeakerOf.get(person.id) ?? null,
+    });
+  }
+  const eventId =
+    spacePeople === null ? await readLiveTranscriptEventId(client, transcript.databaseId, transcript.id) : null;
   const events = eventId === null ? null : await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   const peopleProperty = events && (await getPropertyByKey(client, events.id, EVENT_PEOPLE_PROPERTY_KEY));
   const peopleDefinition = peopleProperty && (await getRelationDefinitionByPropertyId(client, peopleProperty.id));

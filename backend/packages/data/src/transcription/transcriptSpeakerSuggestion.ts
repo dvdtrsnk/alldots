@@ -82,6 +82,8 @@ export async function readSpeakerSuggestionContext(
   client: PoolClient,
   transcriptId: string,
 ): Promise<SpeakerSuggestionContext | null> {
+  // Suggestions are written as cards; a tenant without Processing proposals (a space) has nothing to ask for.
+  if ((await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID)) === null) return null;
   const transcriptsDatabaseId = await requireDatabaseId(client, TRANSCRIPTS_MODULE_ID);
   const transcript = await itemsStore.getItemById(client, transcriptsDatabaseId, transcriptId);
   if (!transcript || transcript.deletedAt) throw new NotFoundError("Transcript not found");
@@ -448,6 +450,7 @@ export const transcriptSpeakerSuggestionEdgeChangedHook: RelationEdgeChangedHook
   const uniqueTranscriptIds = [...new Set(transcriptIds)].sort();
   // Asked after the lists above, so an edge write that names no transcript pays for no extra read.
   if (uniqueTranscriptIds.length === 0 || (await isTranscriptsAppModuleClosed(client))) return;
+  if ((await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID)) === null) return;
   for (const transcriptId of uniqueTranscriptIds) await enqueueTranscriptSpeakerSuggestion(client, { transcriptId });
 };
 

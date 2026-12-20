@@ -312,6 +312,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   A companion is never sent to a provider and never shown on the timeline.
 - The mobile event page asks for its page once, then reads and writes everything on the page's id
   (`MeetingViewModel`); the details sheet keeps the calendar's id.
+- A space serves the same route in the space form (`read`): an owner, an editor and a viewer open the page of a stored
+  Event, and a series occurrence is materialized in the space by an owner or an editor, since the choke point refuses a
+  viewer's write. The page holds the Event's blocks, the tasks hosted in it (`GET /api/events/:id/tasks`, `read`) and its
+  transcripts, whose open action items `GET /api/events/:id/transcript-action-items` lists (`read`). In a space no
+  action item is a member's own, so only an item without an owner speaker is listed. An Event's people, invitations and
+  attendance stay personal.
 
 ### Internet account calendar sync
 
@@ -889,6 +895,23 @@ never locked by an Event trash (it must not wait for an open transcription match
   pipeline does not read the switch, and the transcript it stores is hidden until the app module is on. Inbox voice
   notes and attachment metadata run on `alldots-transcribe` as before.
 
+### Transcription in a space
+
+- An owner and an editor record (`POST /api/recordings`, which enters the space through `openRequestScope` as the files
+  listener does) and transcribe (`POST /api/transcriptions`, its rerun), and a viewer only reads transcripts and plays
+  recordings. The upload, the Transcripts item and the queued jobs belong to the space: the jobs carry the space as their
+  tenant, and the worker calls the gateway as the space, so the owner's personal budget pays (`agents-approvals-and-ai.md`).
+- A space has no self person, so nothing is marked as a member's own (`isMine` is false, `SpeakerCandidates.self` is
+  null), and the speaker candidates are the space's People (the linked Event's participants are not read in a space).
+- A space has no Inbox, Inbox item types or Processing proposals database, so its pipeline creates no card and makes no
+  model call whose only result is a card. The match links the transcript to the one stored Event that overlaps the
+  recording when no series occurrence overlaps it too, and otherwise leaves it unlinked for a member to link through the
+  `event` relation (`TranscriptEventMatchOutcome` `unlinked`, no `transcript_event_match` call). The speaker suggestion
+  asks nothing and no `transcriptSpeakerSuggestion` job is queued, so a member names a speaker from the candidates. A
+  card recompute finds no card, and a transcript's delete has no open card to reject.
+- A failed transcription's notification and problem go to the member who created the recording when that user is an
+  active member of the space (`getActiveMemberOrOwnerUserId`), else to the owner.
+
 ### Failures and diagnostics
 
 - The outer handler converts every escaping failure into a typed error with a fixed message and stable code, no cause
@@ -932,6 +955,7 @@ never locked by an Event trash (it must not wait for an open transcription match
 - Match (`transcription/transcriptEventMatch.ts`): one live candidate links directly as `system`; zero or several create
   one `kind = 'transcript'` card. With several, one bracketed paid call (`operation: 'transcript_event_match'`) may
   recommend a candidate; the recommendation only shapes the card, and the checkpoint on the Files item gates repeats.
+  A space has no Processing proposals database; see *Transcription in a space*.
 - Recurring Events: virtual occurrences are candidates but never linked directly; the card targets
   `<seriesId>@<date>` and `confirmProposalWithClient` materializes the occurrence and writes the edge in one transaction.
 - An edge to a trashed Event is no link (`readTranscriptEventEdges`); before writing a new edge the match or a pairing
@@ -944,7 +968,7 @@ never locked by an Event trash (it must not wait for an open transcription match
   exactly `{ speaker }`. `assertSpeakerEdgeWritable` (choke point) enforces a real key and one person per key, locking
   the transcript.
 - Only `alldots-transcribe` creates `transcript` cards: the match step and the suggestion step
-  (`transcription/transcriptSpeakerSuggestion.ts`). Only a human confirm writes a `speakers` edge.
+  (`transcription/transcriptSpeakerSuggestion.ts`). Only a human confirm writes a `speakers` edge. In a space neither step creates a card.
 - Confirm adds missing Event participants with `createRelationIfAbsentWithClient` (insert-only, no metadata
   replacement, records `addedRelations` in history).
 - **Lock order:** card first, then transcript. A manual assignment (`transcription/transcriptSpeakerAssignment.ts`)

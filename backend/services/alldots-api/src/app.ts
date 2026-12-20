@@ -353,6 +353,7 @@ export async function createDispatcher(
     { method: "POST", matches: isPageInsertPath, listener: pageInsertListener },
     { method: "GET", matches: (pathname) => pathname === "/api/schema", listener: schemaListener },
     { method: "POST", matches: (pathname) => pathname === "/api/files", listener: filesListener },
+    { method: "POST", matches: (pathname) => pathname === "/api/recordings", listener: recordingsListener },
     { method: "POST", matches: (pathname) => pathname === "/api/blobs", listener: blobUploadListener },
     { method: "GET", matches: (pathname) => pathname.startsWith("/api/blobs/"), listener: blobsListener },
     { method: "POST", matches: isNotificationVisitPath, listener: notificationsListener },
@@ -434,10 +435,6 @@ export async function createDispatcher(
     }
     if (pathname === "/api/invitations/accept") {
       void invitationListener(req, res);
-      return;
-    }
-    if (pathname === "/api/recordings" && req.method === "POST") {
-      recordingsListener(req, res);
       return;
     }
     if (pathname === EMAIL_CHANGE_REQUEST_PATH || pathname === EMAIL_CHANGE_CONFIRM_PATH) {
