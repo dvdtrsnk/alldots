@@ -58,7 +58,7 @@ final class SpaceSearchNavigationTests: XCTestCase {
         let space = RecordingSpaceModels()
         let models = SignedInModels()
         models.spaceModels["s1"] = space
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(.overview, of: scene)

@@ -44,7 +44,7 @@ final class SpacesNavigationTests: XCTestCase {
 
     @MainActor
     func testTheRealSceneOpensTheProfileSheetOnTheSpacesPage() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }

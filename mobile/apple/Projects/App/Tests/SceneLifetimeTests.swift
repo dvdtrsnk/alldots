@@ -16,7 +16,7 @@ final class SceneLifetimeTests: XCTestCase {
     func testClosingASceneReleasesItsCompositionAndItsScreenModelFactory() async throws {
         weak var composition: AppComposition?
         weak var models: AnyObject?
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         do {
             let scene = AppComposition(models: SignedInModels())
             composition = scene

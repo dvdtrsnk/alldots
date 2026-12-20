@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildFiles,
   createShutdown,
+  dayInTimeZone,
   findPostgresBin,
   missingBuild,
   parseArguments,
@@ -40,6 +41,15 @@ describe("the arguments", () => {
     assert.throws(() => parseArguments(["--port", "1"]), /unknown argument "--port"/);
     assert.throws(() => parseArguments(["--backend"]), /--backend needs a directory/);
     assert.throws(() => parseArguments(["--backend", "--other"]), /--backend needs a directory/);
+  });
+});
+
+describe("the seeded day", () => {
+  it("is the date of now in the time zone, which differs from the UTC date around midnight", () => {
+    const now = new Date("2026-12-20T23:30:00Z");
+    assert.equal(dayInTimeZone("UTC", now), "2026-12-20");
+    assert.equal(dayInTimeZone("Europe/Prague", now), "2026-12-21");
+    assert.equal(dayInTimeZone("America/Los_Angeles", now), "2026-12-20");
   });
 });
 
@@ -164,9 +174,9 @@ describe("starting the server as a child", () => {
     const marker = join(scratch(), "stopped");
     const script = stub(`
       import { writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
       process.stdout.write(JSON.stringify({ serverUrl: "http://127.0.0.1:1", email: "e", password: "p", spaceName: "s" }) + "\\n");
       setInterval(() => {}, 1000);
-      process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
     `);
 
     const server = await startUiTestServer({ script, timeoutMs: 20_000 });
@@ -187,9 +197,9 @@ describe("starting the server as a child", () => {
     const marker = join(scratch(), "stopped");
     const script = stub(`
       import { writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
       process.stdout.write("hello\\n");
       setInterval(() => {}, 1000);
-      process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
     `);
 
     await assert.rejects(startUiTestServer({ script, timeoutMs: 20_000 }), /not JSON: hello/);
@@ -201,11 +211,11 @@ describe("starting the server as a child", () => {
     const marker = join(scratch(), "stopped");
     const script = stub(`
       import { writeFileSync } from "node:fs";
-      setInterval(() => {}, 1000);
       process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
+      setInterval(() => {}, 1000);
     `);
 
-    await assert.rejects(startUiTestServer({ script, timeoutMs: 300 }), /printed nothing within/);
+    await assert.rejects(startUiTestServer({ script, timeoutMs: 3_000 }), /printed nothing within/);
 
     assert.equal(readFileSync(marker, "utf8"), "done");
   });

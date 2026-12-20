@@ -15,7 +15,7 @@ final class SpaceMembersNavigationTests: XCTestCase {
         let space = RecordingSpaceModels()
         let models = SignedInModels()
         models.spaceModels["s1"] = space
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let start = TasksStart(tab: .assignedToMe)
@@ -36,7 +36,7 @@ final class SpaceMembersNavigationTests: XCTestCase {
         models.spaceModels["s1"] = space
         let scene = AppComposition(models: models)
         var confirmed: [[String]] = []
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
 
         try await window.show(
             AppScene.memberPicker(in: "s1", composition: scene)(["u1", "u2"]) { confirmed.append($0) }

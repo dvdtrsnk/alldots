@@ -17,13 +17,13 @@ fun interface SpaceSearches {
     }
 }
 
-/** What a search of every tenant found: the merged [groups], and the names of the spaces that could not answer. */
-data class SearchAnswer(val groups: List<SearchGroup>, val unavailableSpaces: List<String> = emptyList())
+/** What a search of every tenant found: the merged [groups], and the spaces that could not answer. */
+data class SearchAnswer(val groups: List<SearchGroup>, val unavailableSpaces: List<Space> = emptyList())
 
 /**
  * Searches [personal] and each of the [spaces] for the same text and merges what they find: a kind's matches are the
  * personal ones followed by those of each space in the order the spaces list gives, each tagged with its space, and its
- * total is their sum. A failed personal search fails the answer; a space that fails is left out and named in
+ * total is their sum. A failed personal search fails the answer; a space that fails is left out and listed in
  * [SearchAnswer.unavailableSpaces].
  */
 class SearchEverywhere(
@@ -44,7 +44,7 @@ class SearchEverywhere(
         own: List<SearchGroup>,
         reads: List<Pair<Space, RepositoryResult<List<SearchGroup>>>>,
     ): SearchAnswer {
-        val unavailable = reads.filter { it.second is RepositoryResult.Failure }.map { it.first.name }
+        val unavailable = reads.filter { it.second is RepositoryResult.Failure }.map { it.first }
         val found = reads.mapNotNull { (space, read) -> (read as? RepositoryResult.Content)?.let { space to it.value } }
         val types = (own.map { it.type } + found.flatMap { (_, groups) -> groups.map { it.type } }).distinct()
         val groups = types.map { type ->

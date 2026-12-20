@@ -9,6 +9,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchAnswer
 import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SearchGroup
+import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -32,11 +33,13 @@ class SearchViewModel internal constructor(
 ) : ScreenViewModel<SearchState, SearchAction, SearchEffect>(SearchState(recents = recents.list())) {
     private var query = ""
     private var searchJob: Job? = null
+    private var unavailable = emptyList<Space>()
 
     init {
         viewModelScope.launch {
             lostSpaces.collect { spaceId ->
-                update { it.withoutSpace(spaceId) }
+                unavailable = unavailable.filterNot { it.id == spaceId }
+                update { it.withoutSpace(spaceId).copy(unavailableSpaces = unavailable.map(Space::name)) }
                 if (state.value.phase != SearchPhase.RECENTS) startSearch(wait = false)
             }
         }
@@ -85,6 +88,7 @@ class SearchViewModel internal constructor(
     private fun startSearch(wait: Boolean) {
         searchJob?.cancel()
         if (query.isBlank()) {
+            unavailable = emptyList()
             update { SearchState(scope = it.scope, recents = recents.list()) }
             return
         }
@@ -101,6 +105,7 @@ class SearchViewModel internal constructor(
                 null
             }
             ensureActive()
+            unavailable = (result as? RepositoryResult.Content)?.value?.unavailableSpaces.orEmpty()
             update { it.after(result) }
         }
     }
@@ -111,7 +116,7 @@ private fun SearchState.after(result: RepositoryResult<SearchAnswer>?): SearchSt
         phase = if (result.value.groups.isEmpty()) SearchPhase.EMPTY else SearchPhase.RESULTS,
         failure = null,
         groups = result.value.groups.map { it.toItem() },
-        unavailableSpaces = result.value.unavailableSpaces,
+        unavailableSpaces = result.value.unavailableSpaces.map(Space::name),
     )
     is RepositoryResult.Failure -> failed(result.kind)
     null -> failed(null)

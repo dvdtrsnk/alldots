@@ -44,7 +44,7 @@ final class SyncStatusBannerTests: XCTestCase {
     func testTheShownBannerFollowsItsModelAndForwardsTheDismissal() async throws {
         let model = ScriptedSyncStatusScreenModel(state: SyncStatusState(offline: true, waiting: 3, failed: 0))
         let viewModel = SyncStatusViewModel(model: model)
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         try await window.show(SyncStatusBanner(viewModel: viewModel))
         XCTAssertEqual(viewModel.state, SyncStatusState(offline: true, waiting: 3, failed: 0))
 

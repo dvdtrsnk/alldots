@@ -15,7 +15,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testEveryTabRegistersItsOwnStack() async throws {
         for tab in [AppTab.overview, .calendar, .journal] {
-            let window = try SceneWindow()
+            let window = try SceneWindow(closedAfter: self)
             let scene = AppComposition(models: SignedInModels())
             try await window.show(AppScene(composition: scene, selectedTab: tab))
             let stack = try await registeredStack(tab, of: scene)
@@ -26,7 +26,7 @@ final class AppSceneNavigationTests: XCTestCase {
 
     @MainActor
     func testAPushedDestinationShowsItsScreenOnTheStackOfItsTab() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(.overview, of: scene)
@@ -42,7 +42,7 @@ final class AppSceneNavigationTests: XCTestCase {
 
     @MainActor
     func testTheAppBlockingSettingsShowTheirScreenOnTheOverviewStack() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(.overview, of: scene)
@@ -71,7 +71,7 @@ final class AppSceneNavigationTests: XCTestCase {
             state: ItemState(phase: .content, header: header),
             effects: [.openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}")]
         )
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .journal))
         let journal = try await registeredStack(.journal, of: scene)
@@ -87,7 +87,7 @@ final class AppSceneNavigationTests: XCTestCase {
 
     @MainActor
     func testASheetIsPresentedOverTheStackOfItsTab() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         let calendar = try await registeredStack(.calendar, of: scene)
@@ -107,7 +107,7 @@ final class AppSceneNavigationTests: XCTestCase {
         let models = SignedInModels()
         let undo = ScriptedUndoModel()
         models.scriptedUndo = undo
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -124,7 +124,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testAPasswordResetLinkShowsTheSetANewPasswordSheetForItsToken() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -140,7 +140,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testAPasswordResetLinkClosesTheSheetOfAStackFirst() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         let calendar = try await registeredStack(.calendar, of: scene)
@@ -163,7 +163,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testALaterPasswordResetLinkReplacesTheSheetOfTheFirst() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -182,7 +182,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testAnotherAddressOpensNothingAndClosesNothing() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         let calendar = try await registeredStack(.calendar, of: scene)
@@ -207,7 +207,7 @@ final class AppSceneNavigationTests: XCTestCase {
             state: .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
         )
         models.scriptedSession = session
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -228,7 +228,7 @@ final class AppSceneNavigationTests: XCTestCase {
             state: .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
         )
         models.scriptedSession = session
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(.overview, of: scene)
@@ -247,7 +247,7 @@ final class AppSceneNavigationTests: XCTestCase {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState())
         models.scriptedWakeGuard = guardModel
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -268,7 +268,7 @@ final class AppSceneNavigationTests: XCTestCase {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState(phase: .scanning, codeCount: 1))
         models.scriptedWakeGuard = guardModel
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)

@@ -77,7 +77,7 @@ final class NotificationNavigationTests: XCTestCase {
         let space = RecordingSpaceModels()
         let models = SignedInModels()
         models.spaceModels["s1"] = space
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         try await eventually { scene.navigation.stack(for: .calendar) != nil }
@@ -97,7 +97,7 @@ final class NotificationNavigationTests: XCTestCase {
         let models = SignedInModels()
         models.scriptedLostSpaces = lost
         models.spaceModels["s1"] = space
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         try await eventually { scene.navigation.stack(for: .calendar) != nil }

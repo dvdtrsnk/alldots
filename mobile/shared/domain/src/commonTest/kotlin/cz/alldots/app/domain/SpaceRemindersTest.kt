@@ -221,7 +221,7 @@ class SearchEverywhereTest {
         ).value
 
         assertEquals(listOf("own task", "club task"), answer.groups.single().results.map { it.title })
-        assertEquals(listOf("Family"), answer.unavailableSpaces)
+        assertEquals(listOf(FAMILY), answer.unavailableSpaces)
     }
 
     @Test

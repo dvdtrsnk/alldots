@@ -12,7 +12,7 @@ final class SleepSheetNavigationTests: XCTestCase {
     // MARK: - Tests
     @MainActor
     func testTheSleepNightSheetIsPresentedOverTheStackAndNotPushed() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -29,7 +29,7 @@ final class SleepSheetNavigationTests: XCTestCase {
 
     @MainActor
     func testTheSleepPlanSheetIsPresentedWithoutANight() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -49,7 +49,7 @@ final class SleepSheetNavigationTests: XCTestCase {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState())
         models.scriptedWakeGuard = guardModel
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -72,7 +72,7 @@ final class SleepSheetNavigationTests: XCTestCase {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState())
         models.scriptedWakeGuard = guardModel
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -91,7 +91,7 @@ final class SleepSheetNavigationTests: XCTestCase {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState(phase: .scanning, codeCount: 1))
         models.scriptedWakeGuard = guardModel
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }

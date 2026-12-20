@@ -31,16 +31,16 @@ extension SmokeFlowTests {
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "A space's row must open its settings")
     }
 
-    /// The overview's row of the space the person is a member of opens that space's overview, its Tasks row the tasks
-    /// of the space, and the task the test server seeded there opens its details. It reads and changes nothing. It
-    /// needs a signed-in session on a server that has the space named `UI test space` with a task in it, so it is
-    /// skipped where the person has no such space or no task in it.
+    /// The overview's row of the space the person is a member of opens that space's overview, its Tasks row the Today
+    /// tab of the space, and the task the test server seeded for today opens its details. It reads and changes
+    /// nothing. It needs the test server of the runner, so it is skipped without one.
     @MainActor
     func testTheOverviewRowOfASpaceOpensItsTasksAndTheDetailsOfATask() throws {
+        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
         let app = XCUIApplication()
         app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
-        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no spaces")
+        XCTAssertTrue(profile.waitForExistence(timeout: 30), "The app must sign in to the test server")
         let spaceRow = app.descendants(matching: .any)
             .matching(NSPredicate(
                 format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
@@ -48,10 +48,8 @@ extension SmokeFlowTests {
                 UITestServer.spaceName
             ))
             .firstMatch
-        try XCTSkipUnless(
-            spaceRow.waitForExistence(timeout: 15),
-            "The person has no space named \(UITestServer.spaceName)"
-        )
+        app.scrollUntilHittable(spaceRow)
+        XCTAssertTrue(spaceRow.isHittable, "The overview must list the space \(UITestServer.spaceName)")
         spaceRow.tap()
 
         let tasksRow = app.descendants(matching: .any)[OverviewIdentifiers.rowPrefix + "tasks"].firstMatch
@@ -59,15 +57,58 @@ extension SmokeFlowTests {
         tasksRow.tap()
         let screen = app.descendants(matching: .any)[TasksIdentifiers.screen].firstMatch
         XCTAssertTrue(screen.waitForExistence(timeout: 15), "The Tasks row must open the tasks of the space")
-        let taskRows = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", TasksIdentifiers.rowPrefix))
-        try XCTSkipUnless(taskRows.firstMatch.waitForExistence(timeout: 15), "The space has no task to open")
-        taskRows.firstMatch.tap()
+        let task = app.staticTexts[UITestServer.taskTitle].firstMatch
+        XCTAssertTrue(task.waitForExistence(timeout: 15), "The seeded task must be on the space's Today tab")
+        task.tap()
 
         let details = app.descendants(matching: .any)[TasksIdentifiers.editorDetails].firstMatch
         XCTAssertTrue(details.waitForExistence(timeout: 10), "A tapped task must offer its details")
         details.tap()
         let sheet = app.descendants(matching: .any)[TasksIdentifiers.detailsScreen].firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 10), "The details button must open the task's details")
+    }
+
+    /// The Today tab of the person's own Tasks lists the task of a space the person is assigned to for today under the
+    /// space's name. It reads and changes nothing. It needs the test server of the runner, so it is skipped without
+    /// one.
+    @MainActor
+    func testTheTodayTabOfThePersonalTasksListsTheTaskOfASpaceUnderItsName() throws {
+        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
+        let app = XCUIApplication()
+        app.launchSignedIn()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 30), "The app must sign in to the test server")
+        let tasksRow = app.descendants(matching: .any)[OverviewIdentifiers.rowPrefix + "tasks"].firstMatch
+        XCTAssertTrue(tasksRow.waitForExistence(timeout: 10), "The Overview must offer the tasks")
+        tasksRow.tap()
+
+        let section = app.descendants(matching: .any)
+            .matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                TasksIdentifiers.spaceSectionPrefix,
+                UITestServer.spaceName
+            ))
+            .firstMatch
+        XCTAssertTrue(
+            section.waitForExistence(timeout: 30),
+            "Today must have a section named \(UITestServer.spaceName)"
+        )
+        let task = app.staticTexts[UITestServer.taskTitle].firstMatch
+        XCTAssertTrue(task.waitForExistence(timeout: 10), "The space's task must be on Today")
+        XCTAssertLessThan(section.frame.minY, task.frame.minY, "The task must be listed under its space's name")
+    }
+}
+
+// MARK: - Helpers
+private extension XCUIApplication {
+
+    /// Waits for `element` and swipes the screen up until it can be tapped, at most ten times: a row below the screen
+    /// is not in the accessibility tree before it is scrolled to, and one the app still loads appears while waiting.
+    @MainActor
+    func scrollUntilHittable(_ element: XCUIElement) {
+        for _ in 0..<10 {
+            if element.waitForExistence(timeout: 3), element.isHittable { return }
+            swipeUp()
+        }
     }
 }
