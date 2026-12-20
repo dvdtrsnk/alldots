@@ -160,7 +160,14 @@ class SpaceSettingsViewModel internal constructor(
             if (endsScreen) return@launch endScreen()
             when (val read = readSpace()) {
                 is SpaceRead.Gone -> endScreen()
-                is SpaceRead.Failed -> update { it.copy(working = false, writeFailure = read.failure) }
+                is SpaceRead.Failed -> update {
+                    it.copy(
+                        working = false,
+                        writeFailure = read.failure,
+                        feedLinkActive = it.feedLinkActive || address != null,
+                        feedLinkUrl = address ?: it.feedLinkUrl,
+                    )
+                }
                 is SpaceRead.Done -> update { read.state.copy(invitationSent = invites, feedLinkUrl = address) }
             }
         }

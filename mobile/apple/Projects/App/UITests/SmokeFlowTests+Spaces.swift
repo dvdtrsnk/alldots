@@ -60,12 +60,14 @@ extension SmokeFlowTests {
         XCTAssertTrue(app.descendants(matching: .any)[SpacesIdentifiers.settingsFeedSubscribe].firstMatch.exists)
 
         let revoke = app.descendants(matching: .any)[SpacesIdentifiers.settingsFeedRevoke].firstMatch
+        for _ in 0..<4 where !revoke.exists || !revoke.isHittable { app.swipeUp() }
         XCTAssertTrue(revoke.waitForExistence(timeout: 10), "A member with a link is offered to revoke it")
         revoke.tap()
         let confirm = app.descendants(matching: .any)[SpacesIdentifiers.settingsConfirmAction].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Revoking asks first")
         confirm.tap()
         let again = app.descendants(matching: .any)[SpacesIdentifiers.settingsFeedCreate].firstMatch
+        for _ in 0..<4 where !again.exists { app.swipeDown() }
         XCTAssertTrue(again.waitForExistence(timeout: 10), "Without a link the section offers to make one again")
         XCTAssertFalse(app.descendants(matching: .any)[SpacesIdentifiers.settingsFeedUrl].firstMatch.exists)
     }

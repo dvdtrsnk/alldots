@@ -412,6 +412,25 @@ class SpaceSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a new link keeps its address when reading the space again fails after the write`() =
+        runTest(dispatcher) {
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            runCurrent()
+            spaces.feedLinkRead = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+            vm.onAction(SpaceSettingsAction.CreateFeedLink)
+            runCurrent()
+
+            val state = vm.state.value
+            assertEquals(SpaceSettingsPhase.CONTENT, state.phase)
+            assertEquals(SpaceFailure(FailureKind.UNAVAILABLE), state.writeFailure)
+            assertEquals("https://s.example/api/calendar/feeds/token1", state.feedLinkUrl)
+            assertEquals(true, state.feedLinkActive)
+            assertEquals(false, state.working)
+            vm.close()
+        }
+
     @Test fun `a feed link that cannot be read fails the load and a lost space ends the screen`() =
         runTest(dispatcher) {
             val spaces = FakeSpaces()

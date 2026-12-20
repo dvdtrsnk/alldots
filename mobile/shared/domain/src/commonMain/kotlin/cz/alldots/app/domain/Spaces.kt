@@ -107,6 +107,7 @@ interface SpacesRepository {
     /** Makes the person's calendar feed link of the space, replacing the one they had, which stops working. */
     suspend fun replaceFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLinkCreated>>
 
+    /** Ends the person's calendar feed link of the space. */
     suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>>
 
     suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>>

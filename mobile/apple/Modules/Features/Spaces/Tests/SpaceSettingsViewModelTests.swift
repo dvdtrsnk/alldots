@@ -149,6 +149,16 @@ final class SpaceSettingsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAnActiveLinkWithoutATimeHasNoSinceAndKeepsItsState() {
+        let viewModel = SpaceSettingsViewModel(
+            model: ScriptedSpaceSettingsScreenModel(state: feedLinkContent(role: .editor, createdAt: nil)),
+            router: SpyRouter()
+        )
+        XCTAssertTrue(viewModel.state.feedLinkActive)
+        XCTAssertNil(viewModel.feedLinkSince)
+    }
+
+    @MainActor
     func testAFeedLinkTimeWithoutFractionsIsReadAndOneThatIsNotATimeIsNot() {
         let plain = SpaceSettingsViewModel(
             model: ScriptedSpaceSettingsScreenModel(
