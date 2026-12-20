@@ -7,11 +7,12 @@ struct ProjectHeading: View {
     // MARK: - Dependencies
     let title: LocalizedStringKey
     var count: Int?
+    var isMinor = false
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
-            Text(title, bundle: .module).font(.title2.weight(.bold)).tracking(-0.3)
+            Text(title, bundle: .module).font(isMinor ? .headline.weight(.bold) : .title2.weight(.bold)).tracking(-0.3)
             if let count {
                 Text(String(count))
                     .font(.subheadline.weight(.semibold))
@@ -30,6 +31,8 @@ struct ProjectSection<Content: View>: View {
     // MARK: - Dependencies
     let title: LocalizedStringKey
     var count: Int?
+    /// A section inside the page's main flow, with a smaller heading than the main ones.
+    var isMinor = false
     @Binding var isOpen: Bool
     let identifier: String
     @ViewBuilder let content: Content
@@ -42,7 +45,7 @@ struct ProjectSection<Content: View>: View {
             } label: {
                 HStack(spacing: Theme.Spacing.medium) {
                     ChevronSlot(symbol: "chevron.right", rotation: .degrees(isOpen ? 90 : 0))
-                    ProjectHeading(title: title, count: count)
+                    ProjectHeading(title: title, count: count, isMinor: isMinor)
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
