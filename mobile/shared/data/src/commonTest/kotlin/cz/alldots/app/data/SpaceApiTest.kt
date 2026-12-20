@@ -54,6 +54,9 @@ private val SPACE_ROUTES = listOf(
     Triple(HttpMethod.Post, "/api/events/series/s1/occurrences/2026-12-21", null),
     Triple(HttpMethod.Post, "/api/events/series/s1/end", """{"from":"2026-12-21"}"""),
     Triple(HttpMethod.Post, "/api/events/series/s1/split", """{"from":"2026-12-21"}"""),
+    Triple(HttpMethod.Post, "/api/events/pages/s1@2026-12-21", null),
+    Triple(HttpMethod.Get, "/api/events/e1/tasks", null),
+    Triple(HttpMethod.Get, "/api/events/e1/transcript-action-items", null),
 )
 
 private val PERSONAL_ONLY = listOf(
@@ -62,8 +65,10 @@ private val PERSONAL_ONLY = listOf(
     HttpMethod.Delete to "/api/tasks/series/s1/habit",
     HttpMethod.Get to "/api/calendar/events/e1/attendance",
     HttpMethod.Post to "/api/calendar/events/e1/attendance/respond",
-    HttpMethod.Get to "/api/events/e1/tasks",
-    HttpMethod.Post to "/api/events/pages/p1",
+    HttpMethod.Get to "/api/events/e1/people",
+    HttpMethod.Post to "/api/events/e1/invitations",
+    HttpMethod.Post to "/api/events/pages",
+    HttpMethod.Get to "/api/events",
     HttpMethod.Get to "/api/calendar/calendars/c1",
     HttpMethod.Get to "/api/calendar/timeline/day",
     HttpMethod.Get to "/api/calendar/calendars/c1/cancellation-impact/more",

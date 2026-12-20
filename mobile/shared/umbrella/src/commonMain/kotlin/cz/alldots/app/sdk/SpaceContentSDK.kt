@@ -10,10 +10,9 @@ import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpHabitsRepository
-import cz.alldots.app.data.HttpRecordingsRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
-import cz.alldots.app.data.HttpTranscriptRepository
+import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
@@ -35,6 +34,7 @@ import cz.alldots.app.domain.note.PageChanges
 import cz.alldots.app.presentation.CollectionViewModelFactory
 import cz.alldots.app.presentation.DetailRepositories
 import cz.alldots.app.presentation.ItemDetailsViewModel
+import cz.alldots.app.presentation.MeetingViewModel
 import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
@@ -55,7 +55,7 @@ import kotlinx.coroutines.flow.merge
 /**
  * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
  * what they request, keep, queue and reload on is the space's and no other tenant's. Its recordings, recorder and
- * transcripts read and write the space's. [recorder] and [player] are the device's microphone and speaker. A route of a family that stays
+ * transcripts and the page of an event read and write the space's. [recorder] and [player] are the device's microphone and speaker. A route of a family that stays
  * personal (the tasks routes, the calendar, mail, the Inbox, Semp, the journal, sleep and habits) is not sent from
  * here; [HomeSDK.space] hands it out.
  *
@@ -150,9 +150,13 @@ class SpaceContentSDK internal constructor(
     /** The note editor of the space's pages. */
     val noteEditor: NoteEditorSDK = NoteEditorSDK(api, pageChanges, undo, access)
 
+    private val recordingsData = RecordingsData(api, work.details)
+
     private val recordingViewModels = SpaceRecordingsViewModelFactory(
-        HttpRecordingsRepository(api),
-        HttpTranscriptRepository(api),
+        recordingsData.recordings,
+        recordingsData.transcripts,
+        recordingsData.meetings,
+        work.details,
         recorder,
         player,
         api.changes.events,
@@ -165,8 +169,11 @@ class SpaceContentSDK internal constructor(
     /** The recordings of the space, newest first. */
     fun recordingsViewModel(): RecordingsViewModel = recordingViewModels.recordingsViewModel()
 
-    /** A recorder whose recording is sent to the space. */
-    fun recorderViewModel(): RecorderViewModel = recordingViewModels.recorderViewModel()
+    /** A recorder whose recording is sent to the space, to the page of the event [eventId] of it when one is named. */
+    fun recorderViewModel(eventId: String?): RecorderViewModel = recordingViewModels.recorderViewModel(eventId)
+
+    /** The page of the event [eventId] of the space. */
+    fun meetingViewModel(eventId: String): MeetingViewModel = recordingViewModels.meetingViewModel(eventId)
 
     /** The transcript of the recording [transcriptId] of the space. */
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =

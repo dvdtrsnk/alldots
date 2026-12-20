@@ -1,8 +1,15 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.MeetingRepository
+import cz.alldots.app.domain.MeetingSuggestion
+import cz.alldots.app.domain.MeetingTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
@@ -15,6 +22,27 @@ import kotlin.test.assertTrue
 
 private fun accessOf(role: SpaceRole?) = SpaceAccess { role }
 
+/** The page of an event is the event of the space named `page-<ref>`; nothing else is read. */
+private object NoMeetings : MeetingRepository {
+    override suspend fun page(ref: String): RepositoryResult<String> = RepositoryResult.Content("page-$ref")
+
+    override suspend fun tasks(eventId: String) = RepositoryResult.Content(emptyList<MeetingTask>())
+
+    override suspend fun suggestions(eventId: String) = RepositoryResult.Content(emptyList<MeetingSuggestion>())
+
+    override suspend fun addTask(eventId: String, title: String): RepositoryResult<Unit> = error("not used")
+
+    override suspend fun setDone(taskId: String, done: Boolean): RepositoryResult<Unit> = error("not used")
+}
+
+private object NoEvents : ItemRepository {
+    override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = error("not used")
+
+    override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> = error("not used")
+
+    override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> = error("not used")
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpaceRecordingsScreensTest : MainDispatcherTest() {
     private val recorder = LoggedRecorder()
@@ -23,7 +51,9 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
     private val transcripts = ScriptedTranscript()
 
     private fun factory(access: SpaceAccess) =
-        SpaceRecordingsViewModelFactory(uploads, transcripts, recorder, player, MutableSharedFlow(), access)
+        SpaceRecordingsViewModelFactory(
+            uploads, transcripts, NoMeetings, NoEvents, recorder, player, MutableSharedFlow(), access,
+        )
 
     private fun TestScope.transcript(access: SpaceAccess): TranscriptViewModel {
         val vm = factory(access).transcriptViewModel("tr-1")
@@ -43,7 +73,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
 
     @Test fun `a viewer's recorder takes no microphone and sends nothing while an editor's records and uploads`() =
         runTest(dispatcher) {
-            val viewer = factory(accessOf(SpaceRole.VIEWER)).recorderViewModel()
+            val viewer = factory(accessOf(SpaceRole.VIEWER)).recorderViewModel(null)
             runCurrent()
             viewer.onAction(RecorderAction.Start)
             viewer.onAction(RecorderAction.Import("/tmp/file.m4a"))
@@ -53,7 +83,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             assertEquals(emptyList<Pair<String, String?>>(), uploads.sent)
             viewer.close()
 
-            val editor = factory(accessOf(SpaceRole.EDITOR)).recorderViewModel()
+            val editor = factory(accessOf(SpaceRole.EDITOR)).recorderViewModel(null)
             runCurrent()
             editor.onAction(RecorderAction.Start)
             editor.onAction(RecorderAction.Stop)
@@ -64,7 +94,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
 
     @Test fun `a take that a refused write made read-only is thrown away and never sent`() = runTest(dispatcher) {
         val access = accessOf(SpaceRole.EDITOR)
-        val vm = factory(access).recorderViewModel()
+        val vm = factory(access).recorderViewModel(null)
         runCurrent()
         vm.onAction(RecorderAction.Start)
         access.writeRefused()
@@ -116,5 +146,16 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             runCurrent()
             assertFalse(own.state.value.inSpace)
             own.close()
+        }
+
+    @Test fun `the recorder of a space's event sends its recording to the page the space names for the event`() =
+        runTest(dispatcher) {
+            val editor = factory(accessOf(SpaceRole.EDITOR)).recorderViewModel("ev-1")
+            runCurrent()
+            editor.onAction(RecorderAction.Start)
+            editor.onAction(RecorderAction.Stop)
+            runCurrent()
+            assertEquals(listOf<Pair<String, String?>>("take.m4a" to "page-ev-1"), uploads.sent)
+            editor.close()
         }
 }
