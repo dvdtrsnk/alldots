@@ -358,6 +358,7 @@ export function dayInTimeZone(timeZone, now = new Date()) {
 /** One project in the space and its task, dated today in the space's time zone and assigned to the owner. */
 async function createSpaceContent(serverUrl, token, space, ownerId) {
   const spaceId = space.id;
+  if (typeof space.timezone !== "string") throw new Error("the created space has no time zone");
   const base = `/api/spaces/${spaceId}`;
   const catalog = await request(serverUrl, "GET", `${base}/api/databases`, { token });
   const databaseOf = (key) => {

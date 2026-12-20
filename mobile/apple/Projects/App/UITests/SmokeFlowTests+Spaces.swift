@@ -102,10 +102,12 @@ extension SmokeFlowTests {
 // MARK: - Helpers
 private extension XCUIApplication {
 
-    /// Swipes the screen up until `element` can be tapped, at most ten times.
+    /// Waits for `element` and swipes the screen up until it can be tapped, at most ten times: a row below the screen
+    /// is not in the accessibility tree before it is scrolled to, and one the app still loads appears while waiting.
     @MainActor
     func scrollUntilHittable(_ element: XCUIElement) {
-        for _ in 0..<10 where !element.isHittable {
+        for _ in 0..<10 {
+            if element.waitForExistence(timeout: 3), element.isHittable { return }
             swipeUp()
         }
     }

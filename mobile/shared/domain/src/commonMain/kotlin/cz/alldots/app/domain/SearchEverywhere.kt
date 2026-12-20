@@ -23,7 +23,7 @@ data class SearchAnswer(val groups: List<SearchGroup>, val unavailableSpaces: Li
 /**
  * Searches [personal] and each of the [spaces] for the same text and merges what they find: a kind's matches are the
  * personal ones followed by those of each space in the order the spaces list gives, each tagged with its space, and its
- * total is their sum. A failed personal search fails the answer; a space that fails is left out and named in
+ * total is their sum. A failed personal search fails the answer; a space that fails is left out and listed in
  * [SearchAnswer.unavailableSpaces].
  */
 class SearchEverywhere(
