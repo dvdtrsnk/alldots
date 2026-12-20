@@ -34,7 +34,7 @@ private extension AppScene {
         if let space {
             RecordingsScreenFactory.recordings(
                 makeModel: { composition.models.makeSpace(spaceId: space).makeRecordings() },
-                makeRecorder: { composition.models.makeSpace(spaceId: space).makeRecorder() },
+                makeRecorder: { composition.models.makeSpace(spaceId: space).makeRecorder(eventId: nil) },
                 router: composition.recordingsRouter(in: tab, space: space)
             )
         } else {
