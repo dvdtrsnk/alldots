@@ -1,5 +1,7 @@
 package cz.alldots.app.sdk
 
+import cz.alldots.app.core.AudioPlayer
+import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.HttpCalendarAgendaRepository
@@ -8,8 +10,10 @@ import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpHabitsRepository
+import cz.alldots.app.data.HttpRecordingsRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
+import cz.alldots.app.data.HttpTranscriptRepository
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
@@ -34,8 +38,12 @@ import cz.alldots.app.presentation.ItemDetailsViewModel
 import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
+import cz.alldots.app.presentation.RecorderViewModel
+import cz.alldots.app.presentation.RecordingsViewModel
+import cz.alldots.app.presentation.SpaceRecordingsViewModelFactory
 import cz.alldots.app.presentation.TasksStart
 import cz.alldots.app.presentation.TasksViewModel
+import cz.alldots.app.presentation.TranscriptViewModel
 import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.WorkViewModelFactory
 import kotlinx.coroutines.flow.Flow
@@ -46,7 +54,8 @@ import kotlinx.coroutines.flow.merge
 
 /**
  * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
- * what they request, keep, queue and reload on is the space's and no other tenant's. A route of a family that stays
+ * what they request, keep, queue and reload on is the space's and no other tenant's. Its recordings, recorder and
+ * transcripts read and write the space's. [recorder] and [player] are the device's microphone and speaker. A route of a family that stays
  * personal (the tasks routes, the calendar, mail, the Inbox, Semp, the journal, sleep and habits) is not sent from
  * here; [HomeSDK.space] hands it out.
  *
@@ -64,6 +73,8 @@ class SpaceContentSDK internal constructor(
     undo: UndoCenter,
     lostSpaces: Flow<String>,
     calendarChanges: CalendarChanges,
+    recorder: AudioRecorder,
+    player: AudioPlayer,
 ) {
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
@@ -139,8 +150,27 @@ class SpaceContentSDK internal constructor(
     /** The note editor of the space's pages. */
     val noteEditor: NoteEditorSDK = NoteEditorSDK(api, pageChanges, undo, access)
 
+    private val recordingViewModels = SpaceRecordingsViewModelFactory(
+        HttpRecordingsRepository(api),
+        HttpTranscriptRepository(api),
+        recorder,
+        player,
+        api.changes.events,
+        access,
+    )
+
     /** The overview of the space: its pinned projects and its collections. */
     fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
+
+    /** The recordings of the space, newest first. */
+    fun recordingsViewModel(): RecordingsViewModel = recordingViewModels.recordingsViewModel()
+
+    /** A recorder whose recording is sent to the space. */
+    fun recorderViewModel(): RecorderViewModel = recordingViewModels.recorderViewModel()
+
+    /** The transcript of the recording [transcriptId] of the space. */
+    fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
+        recordingViewModels.transcriptViewModel(transcriptId)
 
     /** The tasks of the space. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =

@@ -5,6 +5,7 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -19,17 +20,28 @@ internal const val RECORDINGS_POLL_MILLIS = 5_000L
  * The recordings that belong to no event or to any, newest first. A recording the server is still processing makes the
  * list read again on its own, until none is. A newer read supersedes the one before it. The screen finishes when the
  * window reports Transcripts as switched off ([switchedOff]), so it shows nothing of the app module and reads nothing
- * more.
+ * more. In a space ([access]) the state says whether the member can only read, who then has no recorder.
  */
 class RecordingsViewModel internal constructor(
     private val recordings: RecordingsRepository,
     changes: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
-) : ScreenViewModel<RecordingsState, RecordingsAction, RecordingsEffect>(RecordingsState()) {
+    access: SpaceAccess? = null,
+) : ScreenViewModel<RecordingsState, RecordingsAction, RecordingsEffect>(
+    RecordingsState(readOnly = access?.readOnly?.value == true),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var loadJob: Job? = null
     private var pollJob: Job? = null
 
+    override val lifelong: (RecordingsState) -> RecordingsState
+        get() = { state -> state.copy(readOnly = readOnly) }
+
     init {
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { it }
+        }
         reloadOnChanges(changes) { onAction(RecordingsAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,

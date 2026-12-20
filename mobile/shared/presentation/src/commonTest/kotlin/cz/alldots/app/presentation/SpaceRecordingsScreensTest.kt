@@ -1,0 +1,120 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+private fun accessOf(role: SpaceRole?) = SpaceAccess { role }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SpaceRecordingsScreensTest : MainDispatcherTest() {
+    private val recorder = LoggedRecorder()
+    private val player = LoggedPlayer()
+    private val uploads = UploadingRecordings(listOf({ RepositoryResult.Content(Unit) }))
+    private val transcripts = ScriptedTranscript()
+
+    private fun factory(access: SpaceAccess) =
+        SpaceRecordingsViewModelFactory(uploads, transcripts, recorder, player, MutableSharedFlow(), access)
+
+    private fun TestScope.transcript(access: SpaceAccess): TranscriptViewModel {
+        val vm = factory(access).transcriptViewModel("tr-1")
+        runCurrent()
+        return vm
+    }
+
+    @Test fun `the recordings of a space say whether the member can only read`() = runTest(dispatcher) {
+        listOf(SpaceRole.OWNER to false, SpaceRole.EDITOR to false, SpaceRole.VIEWER to true).forEach { (role, only) ->
+            val vm = factory(accessOf(role)).recordingsViewModel()
+            runCurrent()
+            assertEquals(only, vm.state.value.readOnly, "$role")
+            assertEquals(RecordingsPhase.CONTENT, vm.state.value.phase, "$role")
+            vm.close()
+        }
+    }
+
+    @Test fun `a viewer's recorder takes no microphone and sends nothing while an editor's records and uploads`() =
+        runTest(dispatcher) {
+            val viewer = factory(accessOf(SpaceRole.VIEWER)).recorderViewModel()
+            runCurrent()
+            viewer.onAction(RecorderAction.Start)
+            viewer.onAction(RecorderAction.Import("/tmp/file.m4a"))
+            runCurrent()
+            assertEquals(RecorderState(), viewer.state.value)
+            assertEquals(emptyList<String>(), recorder.log)
+            assertEquals(emptyList<Pair<String, String?>>(), uploads.sent)
+            viewer.close()
+
+            val editor = factory(accessOf(SpaceRole.EDITOR)).recorderViewModel()
+            runCurrent()
+            editor.onAction(RecorderAction.Start)
+            editor.onAction(RecorderAction.Stop)
+            runCurrent()
+            assertEquals(listOf<Pair<String, String?>>("take.m4a" to null), uploads.sent)
+            editor.close()
+        }
+
+    @Test fun `a take that a refused write made read-only is thrown away and never sent`() = runTest(dispatcher) {
+        val access = accessOf(SpaceRole.EDITOR)
+        val vm = factory(access).recorderViewModel()
+        runCurrent()
+        vm.onAction(RecorderAction.Start)
+        access.writeRefused()
+        runCurrent()
+
+        vm.onAction(RecorderAction.Stop)
+        runCurrent()
+        assertEquals(RecorderPhase.RECORDING, vm.state.value.phase)
+        assertEquals(emptyList<Pair<String, String?>>(), uploads.sent)
+
+        vm.onAction(RecorderAction.Discard)
+        assertEquals(RecorderState(), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a transcript of a space says so and a viewer's changes nothing in it`() = runTest(dispatcher) {
+        val viewer = transcript(accessOf(SpaceRole.VIEWER))
+        assertTrue(viewer.state.value.inSpace)
+        assertTrue(viewer.state.value.readOnly)
+
+        listOf(
+            TranscriptAction.AddTask(0),
+            TranscriptAction.Follow(0),
+            TranscriptAction.Undo(1),
+            TranscriptAction.Speaker.OpenMenu("S3"),
+            TranscriptAction.Speaker.Assign("p3"),
+        ).forEach { viewer.onAction(it) }
+        runCurrent()
+        assertEquals(emptyList<String>(), transcripts.writes)
+        assertEquals(null, viewer.state.value.speakerMenu)
+        assertEquals(1, transcripts.detailCalls.calls)
+
+        viewer.onAction(TranscriptAction.Player.TogglePlay)
+        assertTrue(viewer.state.value.player.playing)
+        viewer.close()
+    }
+
+    @Test fun `an editor of a space changes its transcript and a transcript outside a space is not of one`() =
+        runTest(dispatcher) {
+            val editor = transcript(accessOf(SpaceRole.EDITOR))
+            assertTrue(editor.state.value.inSpace)
+            assertFalse(editor.state.value.readOnly)
+            editor.onAction(TranscriptAction.Follow(0))
+            runCurrent()
+            assertEquals(listOf("note:0:true"), transcripts.writes)
+            editor.close()
+
+            val own = TranscriptViewModel("tr-1", transcripts, player)
+            runCurrent()
+            assertFalse(own.state.value.inSpace)
+            own.close()
+        }
+}

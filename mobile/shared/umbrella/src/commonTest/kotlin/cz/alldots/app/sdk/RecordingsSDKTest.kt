@@ -136,4 +136,33 @@ class RecordingsSDKTest {
         runCurrent()
         assertEquals(1, player.released)
     }
+
+    @Test fun `a space hands out its own recordings recorder and transcript, each call a new ViewModel`() =
+        runTest(dispatcher) {
+            val space = HomeSDK().space("space-1")
+            assertNotSame(space.recordingsViewModel(), space.recordingsViewModel())
+            assertNotSame(space.recorderViewModel(), space.recorderViewModel())
+            assertNotSame(space.transcriptViewModel("t"), space.transcriptViewModel("t"))
+            val list = space.recordingsViewModel()
+            runCurrent()
+            assertEquals(FailureKind.UNAUTHORIZED, list.state.value.failure)
+            list.close()
+        }
+
+    @Test fun `the recorder and the transcript of a space use the microphone and the speaker the SDK was given`() =
+        runTest(dispatcher) {
+            val recorder = MuteRecorder()
+            val player = SilentPlayer()
+            val space = HomeSDK(recorder = recorder, player = player).space("space-1")
+            val recorderModel = space.recorderViewModel()
+            runCurrent()
+            recorderModel.onAction(RecorderAction.Start)
+            assertEquals(1, recorder.asked)
+            recorderModel.close()
+            val transcript = space.transcriptViewModel("t")
+            runCurrent()
+            transcript.close()
+            runCurrent()
+            assertEquals(1, player.released)
+        }
 }

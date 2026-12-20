@@ -7,6 +7,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.core.TranscriptActionState
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TranscriptDetail
 import cz.alldots.app.domain.TranscriptRepository
 import kotlinx.coroutines.CoroutineStart
@@ -22,20 +23,32 @@ import kotlinx.coroutines.launch
  * search, the player that follows them, and the choice of who a voice is. Every change is a request and the transcript
  * is read again after it, so what is shown is what the server holds. A newer read supersedes the one before it.
  * Leaving the screen releases the player. The screen finishes when the window reports Transcripts as switched off
- * ([switchedOff]), so it shows nothing of the app module and asks it for nothing more.
+ * ([switchedOff]), so it shows nothing of the app module and asks it for nothing more. In a space ([access]) the state
+ * says so, and a member who can only read changes nothing: no speaker is named and no action item is taken up.
  */
 class TranscriptViewModel internal constructor(
     private val transcriptId: String,
     private val transcripts: TranscriptRepository,
     player: AudioPlayer,
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
-) : ScreenViewModel<TranscriptState, TranscriptAction, TranscriptEffect>(TranscriptState()) {
+    private val access: SpaceAccess? = null,
+) : ScreenViewModel<TranscriptState, TranscriptAction, TranscriptEffect>(
+    TranscriptState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var loadJob: Job? = null
     private var detail: TranscriptDetail? = null
     private var audioRequested = false
     private val playback = TranscriptPlayback(player, { state.value.player }, ::changePlayer)
 
+    override val lifelong: (TranscriptState) -> TranscriptState
+        get() = { state -> state.copy(inSpace = access != null, readOnly = readOnly) }
+
     init {
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { it }
+        }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
@@ -54,6 +67,7 @@ class TranscriptViewModel internal constructor(
 
     override fun onAction(action: TranscriptAction) {
         if (isClosed) return
+        if (readOnly && action.writes()) return
         when (action) {
             TranscriptAction.Retry -> read(showWait = true)
             TranscriptAction.Refresh -> {
@@ -70,6 +84,16 @@ class TranscriptViewModel internal constructor(
             TranscriptAction.OpenEvent -> state.value.eventId?.let { emit(TranscriptEffect.OpenEvent(it)) }
             TranscriptAction.DismissFailure -> update { it.copy(writeFailure = null) }
         }
+    }
+
+    private fun TranscriptAction.writes(): Boolean = when (this) {
+        is TranscriptAction.Speaker.OpenMenu, is TranscriptAction.Speaker.Assign,
+        is TranscriptAction.AddTask, is TranscriptAction.Follow, is TranscriptAction.Undo,
+        -> true
+        TranscriptAction.Retry, TranscriptAction.Refresh, is TranscriptAction.SelectTab, is TranscriptAction.Search,
+        is TranscriptAction.Player, TranscriptAction.Speaker.CloseMenu, TranscriptAction.OpenEvent,
+        TranscriptAction.DismissFailure,
+        -> false
     }
 
     private fun player(action: TranscriptAction.Player) {

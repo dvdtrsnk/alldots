@@ -2,9 +2,11 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.PlaybackSource
 import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.Tenant
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
@@ -285,6 +287,18 @@ class AuthenticatedApi(
         if (response is ApiBytesResponse.Failure) spaces.refreshAfter(response.status, spaceId)
         if (response is ApiBytesResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         return response
+    }
+
+    /**
+     * Where a player reads the bytes at [path] from, and the authorization it sends: the stored server and token, and
+     * the path in the tenant's form, so a space's blob is read from the space. Nothing is requested here.
+     */
+    fun playbackSource(path: String): RepositoryResult<PlaybackSource> {
+        val stored = storage.load()
+        val session = stored.servedFor(spaceId, path) ?: return RepositoryResult.Failure(refusalOf(stored).kind)
+        return RepositoryResult.Content(
+            PlaybackSource(session.serverUrl + wirePath(spaceId, path), "Bearer ${session.token}"),
+        )
     }
 
     /**

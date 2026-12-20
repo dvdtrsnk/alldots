@@ -6,6 +6,7 @@ import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -23,14 +24,17 @@ internal const val RECORDER_LEVEL_COUNT = 40
  * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
  * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
  * could not be had) stays on the device until it is retried or thrown away, or the screen is left. Leaving the screen with the microphone
- * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy].
+ * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy]. In a space
+ * ([access]) a member who can only read starts, imports, sends and retries nothing; they can still throw a take away.
  */
 class RecorderViewModel internal constructor(
     private val eventId: String?,
     private val recorder: AudioRecorder,
     private val recordings: RecordingsRepository,
     private val pageOf: suspend (eventId: String) -> RepositoryResult<String>,
+    access: SpaceAccess? = null,
 ) : ScreenViewModel<RecorderState, RecorderAction, RecorderEffect>(RecorderState()) {
+    private var readOnly = access?.readOnly?.value == true
     private val take = RecorderTake(recorder, viewModelScope, { isClosed }) { seconds, level ->
         update { it.copy(elapsedSeconds = seconds, levels = (it.levels + level).takeLast(RECORDER_LEVEL_COUNT)) }
     }
@@ -40,6 +44,7 @@ class RecorderViewModel internal constructor(
     private var pageId: String? = null
 
     init {
+        followReadOnly(access) { only -> readOnly = only }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
@@ -51,6 +56,7 @@ class RecorderViewModel internal constructor(
 
     override fun onAction(action: RecorderAction) {
         if (isClosed) return
+        if (readOnly && action.writes()) return
         when (action) {
             RecorderAction.Start -> start()
             RecorderAction.Pause -> setPaused(true)
@@ -60,6 +66,11 @@ class RecorderViewModel internal constructor(
             RecorderAction.Retry -> retry()
             is RecorderAction.Import -> import(action.path)
         }
+    }
+
+    private fun RecorderAction.writes(): Boolean = when (this) {
+        RecorderAction.Start, RecorderAction.Stop, RecorderAction.Retry, is RecorderAction.Import -> true
+        RecorderAction.Pause, RecorderAction.Resume, RecorderAction.Discard -> false
     }
 
     private fun start() {
