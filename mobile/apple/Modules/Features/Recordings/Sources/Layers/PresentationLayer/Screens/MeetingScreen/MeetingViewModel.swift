@@ -4,20 +4,27 @@ import Foundation
 
 /// Thin adapter between the page of an event and its shared screen model: republishes the state, forwards intents and
 /// maps each effect to the router. It owns the model; releasing it closes the shared ViewModel behind the model.
+/// `pageRefused` runs once, when the server refuses the member the page.
 @MainActor
 final class MeetingViewModel: ObservableObject {
 
     // MARK: - Dependencies
     private let model: any MeetingScreenModel
     private let router: any RecordingsRouting
+    private let pageRefused: @MainActor () -> Void
 
     // MARK: - Published Properties
     @Published private(set) var state: MeetingState
 
     // MARK: - Init
-    init(model: any MeetingScreenModel, router: any RecordingsRouting) {
+    init(
+        model: any MeetingScreenModel,
+        router: any RecordingsRouting,
+        pageRefused: @escaping @MainActor () -> Void
+    ) {
         self.model = model
         self.router = router
+        self.pageRefused = pageRefused
         state = model.state
     }
 
@@ -25,7 +32,7 @@ final class MeetingViewModel: ObservableObject {
     /// Applies shared state and routes shared effects until the screen's task is cancelled.
     func observe() async {
         await model.observe(
-            onState: { [weak self] in self?.state = $0 },
+            onState: { [weak self] in self?.apply($0) },
             onEffect: { [weak self] in self?.route($0) }
         )
     }
@@ -45,6 +52,12 @@ final class MeetingViewModel: ObservableObject {
 
 // MARK: - Private
 private extension MeetingViewModel {
+
+    func apply(_ new: MeetingState) {
+        let refusedBefore = state.pageRefused
+        state = new
+        if new.pageRefused && !refusedBefore { pageRefused() }
+    }
 
     func route(_ effect: MeetingEffect) {
         switch effect {

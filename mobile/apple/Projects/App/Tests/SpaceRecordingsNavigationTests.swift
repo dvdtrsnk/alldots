@@ -22,7 +22,7 @@ final class SpaceRecordingsNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testARecordingOfASpaceOpensItsTranscriptInTheSpaceAndNothingOfTheEventIsOpened() {
+    func testARecordingOfASpaceOpensItsTranscriptAndTheTaskAndEventSheetsInTheSpaceButNotTheNotesOfTheEvent() {
         let context = NavigationContext()
         let overview = SpaceStackSpy()
         context.register(overview, for: .overview)
@@ -35,7 +35,19 @@ final class SpaceRecordingsNavigationTests: XCTestCase {
         router.showEventDetails(eventId: "e1")
 
         XCTAssertEqual(overview.pushed, [.transcript(recordingId: "r1", tab: .overview, space: "s1")])
-        XCTAssertEqual(overview.sheets, [])
+        XCTAssertEqual(
+            overview.sheets,
+            [
+                .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page, space: "s1")),
+                .details(ItemDetailsTarget(kind: .task, id: "t1", tab: .overview, space: "s1")),
+                .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, space: "s1"))
+            ]
+        )
+        let openings = overview.sheets.compactMap { sheet -> EventSheetPage? in
+            guard case .details(let target) = sheet else { return nil }
+            return target.opening
+        }
+        XCTAssertEqual(openings, [.page, .details, .details])
     }
 
     // MARK: - Scene
@@ -61,7 +73,7 @@ final class SpaceRecordingsNavigationTests: XCTestCase {
 
         scene.overviewRouter.show(.space(id: "s1"))
         try await eventually { overview.top == recordings }
-        try await eventually { space.recordings == 1 && space.recorders == 1 }
+        try await eventually { space.recordings == 1 && space.recorders == [nil] }
 
         scene.recordingsRouter(in: .overview, space: "s1").showTranscript(recordingId: "r1")
         try await eventually { space.transcripts == ["r1"] }

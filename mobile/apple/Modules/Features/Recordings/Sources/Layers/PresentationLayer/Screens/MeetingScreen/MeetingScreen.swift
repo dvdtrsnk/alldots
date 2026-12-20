@@ -83,9 +83,9 @@ extension MeetingScreen {
             List {
                 headerSection
                 tasksSection
-                notesSection
+                if state.showsPeopleAndNotes { notesSection }
                 if state.showsRecordings { recordingsSection }
-                peopleSection
+                if state.showsPeopleAndNotes { peopleSection }
                 contextSection
             }
             .groupedListStyle()
@@ -152,7 +152,8 @@ extension MeetingScreen {
                         transcriptsEnabled: true
                     )
                 ),
-                router: PreviewRecordingsRouter()
+                router: PreviewRecordingsRouter(),
+                pageRefused: {}
             ),
             recorder: RecorderViewModel(model: ScriptedRecorderScreenModel(state: RecorderState()))
         )

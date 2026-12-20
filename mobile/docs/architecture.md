@@ -926,6 +926,16 @@ recorder and no editing control. The Apple space overview always has its Recordi
 its provisioning), the destinations `.recordings` and `.transcript` carry the space, and a space's transcript names its
 event without opening it.
 
+An event of a space opens in the event sheet as a personal one does, with its Podrobnosti and its page, both over the
+space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/events/pages/:ref`, the event's tasks and
+the action items of its transcripts), and `SpaceContentSDK.meetingViewModel` builds the page over the space's api with
+Transcripts on. The page lists the event's tasks, its transcripts' action items and its recordings, with the recorder
+sending to the event's page in the space; its people, invitations, attendance and notes stay personal, so the page shows
+none of them and the invitee picker is empty. For a viewer (`MeetingState.readOnly`) the page adds and finishes nothing
+and shows no recorder or import. When the server refuses a viewer the page of an occurrence (`MeetingState.pageRefused`)
+the sheet drops its switch and keeps its Podrobnosti alone. The task and event routes of a space's recordings router
+open their sheets in the space.
+
 The calendar merges the tenants of the person on the device
 (`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`): `MergedCalendarRepository`,
 `MergedCalendarAgendaRepository` and `MergedCalendarCatalogRepository` (`shared/data`) read the personal tenant and each

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildFiles,
   createShutdown,
+  createSpaceContent,
   dayInTimeZone,
   findPostgresBin,
   missingBuild,
@@ -50,6 +51,43 @@ describe("the seeded day", () => {
     assert.equal(dayInTimeZone("UTC", now), "2026-12-20");
     assert.equal(dayInTimeZone("Europe/Prague", now), "2026-12-21");
     assert.equal(dayInTimeZone("America/Los_Angeles", now), "2026-12-20");
+  });
+});
+
+describe("the seeded space content", () => {
+  it("holds a project, its task and an all-day event, each dated today in the space's time zone", async () => {
+    const sent = [];
+    const send = async (_serverUrl, method, path, { body } = {}) => {
+      sent.push({ method, path, body });
+      if (method === "GET") {
+        return { databases: ["projects", "tasks", "events"].map((key) => ({ key, id: `db-${key}` })) };
+      }
+      return { id: `item-${sent.length}` };
+    };
+    const space = { id: "s1", timezone: "Europe/Prague" };
+
+    await createSpaceContent("http://server", "token", space, "owner-1", send);
+
+    const created = sent.filter((request) => request.method === "POST");
+    assert.deepEqual(
+      created.map((request) => request.path),
+      [
+        "/api/spaces/s1/api/databases/db-projects/items",
+        "/api/spaces/s1/api/databases/db-tasks/items",
+        "/api/spaces/s1/api/databases/db-events/items",
+      ],
+    );
+    const today = dayInTimeZone("Europe/Prague");
+    assert.equal(created[1].body.properties.date, today);
+    assert.deepEqual(created[2].body, { properties: { name: "UI test event", date: today } });
+  });
+
+  it("fails when the space has no events database", async () => {
+    const send = async () => ({ databases: [{ key: "projects", id: "p" }, { key: "tasks", id: "t" }], id: "x" });
+    await assert.rejects(
+      createSpaceContent("http://server", "token", { id: "s1", timezone: "UTC" }, "owner-1", send),
+      /the space has no events database/,
+    );
   });
 });
 

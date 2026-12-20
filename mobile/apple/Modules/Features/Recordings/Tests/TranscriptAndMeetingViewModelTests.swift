@@ -79,7 +79,7 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
     @MainActor
     func testTheMeetingRepublishesStateAndForwardsEveryIntent() async throws {
         let model = ScriptedMeetingScreenModel(state: MeetingState())
-        let viewModel = MeetingViewModel(model: model, router: RouterSpy())
+        let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: {})
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
         model.publish(MeetingState(phase: .content, title: "Client meeting"))
@@ -97,7 +97,7 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
     func testEveryEffectOfTheMeetingReachesTheRouterOnceInOrder() async throws {
         let router = RouterSpy()
         let model = ScriptedMeetingScreenModel(state: MeetingState())
-        let viewModel = MeetingViewModel(model: model, router: router)
+        let viewModel = MeetingViewModel(model: model, router: router, pageRefused: {})
         model.emit(.showTask(taskId: "t1"))
         model.emit(.showRecording(recordingId: "r1"))
         model.emit(.showNotes(eventId: "e1"))
@@ -109,9 +109,39 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheMeetingSaysOnceThatTheServerRefusedThePage() async throws {
+        var refusals = 0
+        let model = ScriptedMeetingScreenModel(state: MeetingState())
+        let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: { refusals += 1 })
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+
+        model.publish(MeetingState(phase: .content, title: "Client meeting"))
+        try await eventually { viewModel.state.title == "Client meeting" }
+        XCTAssertEqual(refusals, 0)
+
+        model.publish(
+            MeetingState(phase: .error, failure: .rejected, inSpace: true, readOnly: true, pageRefused: true)
+        )
+        try await eventually { refusals == 1 }
+        model.publish(
+            MeetingState(
+                phase: .error,
+                failure: .rejected,
+                refreshing: true,
+                inSpace: true,
+                readOnly: true,
+                pageRefused: true
+            )
+        )
+        try await eventually { viewModel.state.refreshing }
+        XCTAssertEqual(refusals, 1)
+    }
+
+    @MainActor
     func testTheMeetingRefreshAsksTheModelToRefresh() async {
         let model = ScriptedMeetingScreenModel(state: MeetingState(phase: .content))
-        let viewModel = MeetingViewModel(model: model, router: RouterSpy())
+        let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: {})
         await viewModel.refresh()
         XCTAssertEqual(model.actions, [.refresh])
     }
@@ -119,7 +149,7 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
     @MainActor
     func testMeetingRefreshLastsWhileTheModelIsRefreshing() async throws {
         let model = ScriptedMeetingScreenModel(state: MeetingState(phase: .content, refreshing: true))
-        let viewModel = MeetingViewModel(model: model, router: RouterSpy())
+        let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: {})
         let flag = RefreshFlag()
         let refresh = Task { @MainActor in
             await viewModel.refresh()
@@ -140,7 +170,7 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
         do {
             let model = ScriptedMeetingScreenModel(state: MeetingState())
             weakModel = model
-            viewModel = MeetingViewModel(model: model, router: RouterSpy())
+            viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: {})
         }
         XCTAssertNotNil(weakModel)
         viewModel = nil

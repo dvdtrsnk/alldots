@@ -13,7 +13,7 @@ extension MeetingScreen {
             ForEach(state.suggestions) { suggestion in
                 suggestionRow(suggestion)
             }
-            newTaskRow
+            if state.offersChanges { newTaskRow }
         } header: {
             Text("meeting.tasks", bundle: .module)
         } footer: {
@@ -29,7 +29,7 @@ extension MeetingScreen {
                     .font(.title3)
             }
             .buttonStyle(.plain)
-            .disabled(task.busy || task.status == .doneElsewhere || task.status == .moved)
+            .disabled(!state.offersChanges || task.busy || task.status == .doneElsewhere || task.status == .moved)
             .accessibilityLabel(Text("meeting.task.done", bundle: .module))
             Button { viewModel.send(.openTask(taskId: task.id)) } label: {
                 VStack(alignment: .leading, spacing: 2) {
@@ -70,15 +70,17 @@ extension MeetingScreen {
                 Text(suggestionMeta(suggestion)).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
             }
             Spacer()
-            Button {
-                viewModel.send(
-                    .addSuggestion(transcriptId: suggestion.transcriptId, actionItemId: suggestion.actionItemId)
-                )
-            } label: {
-                Text("meeting.suggestion.add", bundle: .module)
+            if state.offersChanges {
+                Button {
+                    viewModel.send(
+                        .addSuggestion(transcriptId: suggestion.transcriptId, actionItemId: suggestion.actionItemId)
+                    )
+                } label: {
+                    Text("meeting.suggestion.add", bundle: .module)
+                }
+                .buttonStyle(.bordered)
+                .disabled(suggestion.busy)
             }
-            .buttonStyle(.bordered)
-            .disabled(suggestion.busy)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(RecordingsIdentifiers.suggestionPrefix + suggestion.id)
@@ -135,29 +137,35 @@ extension MeetingScreen {
             ForEach(state.recordings) { row in
                 recordingRow(row)
             }
-            Button { recorder.send(.start) } label: {
-                recordLabel(
-                    title: state.recordings.isEmpty ? "meeting.record.first" : "meeting.record.more",
-                    subtitle: "meeting.record.subtitle",
-                    symbol: "record.circle"
-                )
+            if state.offersChanges {
+                recordButtons
             }
-            .listRowButton()
-            .disabled(recorder.state.phase != .idle)
-            .accessibilityIdentifier(RecordingsIdentifiers.recordEvent)
-            Button { importing = true } label: {
-                recordLabel(
-                    title: "meeting.import",
-                    subtitle: "meeting.import.subtitle",
-                    symbol: "square.and.arrow.down"
-                )
-            }
-            .listRowButton()
-            .disabled(recorder.state.phase != .idle)
-            .accessibilityIdentifier(RecordingsIdentifiers.importEvent)
         } header: {
             Text("meeting.recordings", bundle: .module)
         }
+    }
+
+    @ViewBuilder var recordButtons: some View {
+        Button { recorder.send(.start) } label: {
+            recordLabel(
+                title: state.recordings.isEmpty ? "meeting.record.first" : "meeting.record.more",
+                subtitle: "meeting.record.subtitle",
+                symbol: "record.circle"
+            )
+        }
+        .listRowButton()
+        .disabled(recorder.state.phase != .idle)
+        .accessibilityIdentifier(RecordingsIdentifiers.recordEvent)
+        Button { importing = true } label: {
+            recordLabel(
+                title: "meeting.import",
+                subtitle: "meeting.import.subtitle",
+                symbol: "square.and.arrow.down"
+            )
+        }
+        .listRowButton()
+        .disabled(recorder.state.phase != .idle)
+        .accessibilityIdentifier(RecordingsIdentifiers.importEvent)
     }
 
     func recordingRow(_ row: RecordingRow) -> some View {

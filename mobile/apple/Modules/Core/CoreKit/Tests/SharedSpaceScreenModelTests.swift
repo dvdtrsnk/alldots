@@ -31,7 +31,11 @@ final class SharedSpaceScreenModelTests: XCTestCase {
     func testTheRecordingsRecorderAndTranscriptOfASpaceAreTheBridgesOfItsKotlinViewModels() throws {
         let space = isolatedFactory().makeSpace(spaceId: "s1")
         XCTAssertNotNil(space.makeRecordings() as? SharedRecordingsScreenModel)
-        XCTAssertNotNil(space.makeRecorder() as? SharedRecorderScreenModel)
+        XCTAssertNotNil(space.makeRecorder(eventId: nil) as? SharedRecorderScreenModel)
+        XCTAssertNotNil(space.makeRecorder(eventId: "e1") as? SharedRecorderScreenModel)
+        let meeting = try XCTUnwrap(space.makeMeeting(eventId: "e1") as? SharedMeetingScreenModel)
+        XCTAssertTrue(meeting.state.inSpace)
+        XCTAssertTrue(meeting.state.transcriptsEnabled)
         let transcript = try XCTUnwrap(space.makeTranscript(transcriptId: "r1") as? SharedTranscriptScreenModel)
         XCTAssertTrue(transcript.state.inSpace)
         XCTAssertFalse(transcript.state.readOnly)
