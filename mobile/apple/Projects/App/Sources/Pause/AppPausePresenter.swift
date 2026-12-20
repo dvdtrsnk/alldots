@@ -118,7 +118,11 @@ final class AppPausePresenter: ObservableObject {
         let settings = await backend.pauseSettings()
         guard beginning == beginnings else { return }
         let pauseId = await backend.startPause(appName: appName, appKey: appKey, day: IsoDay.string(from: now()))
-        guard beginning == beginnings else { return }
+        guard beginning == beginnings else {
+            // A beginning overtaken after the server recorded its pause closes that pause, which no session shows.
+            if let pauseId { close(pauseId: pauseId, waited: 0, openedTarget: false) }
+            return
+        }
         let session = Session(
             appName: appName,
             appKey: appKey,
@@ -223,7 +227,10 @@ final class AppPausePresenter: ObservableObject {
 
     private func record(_ session: Session, openedTarget: Bool) {
         guard let pauseId = session.pauseId else { return }
-        let waited = session.timer?.waited(at: now()) ?? 0
+        close(pauseId: pauseId, waited: session.timer?.waited(at: now()) ?? 0, openedTarget: openedTarget)
+    }
+
+    private func close(pauseId: String, waited: Int, openedTarget: Bool) {
         let backend = backend
         let run = Task { @MainActor in
             _ = await backend.endPause(pauseId: pauseId, waitedSeconds: waited, openedTarget: openedTarget)

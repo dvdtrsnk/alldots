@@ -308,4 +308,18 @@ class HttpAppBlockingRepositoryTest {
         }
         assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repo.stats())
     }
+
+    @Test
+    fun aDatabaseOfMorePagesThanTheLimitFailsTheStatsAsInvalidDataInsteadOfReadingOnWithoutEnd() = runTest {
+        val repo = repository {
+            if (it.path() == "/api/schema") {
+                json(SCHEMA)
+            } else {
+                json("""{"items":[${pause("a", 15, false)}],"nextCursor":"more"}""")
+            }
+        }
+
+        assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repo.stats())
+        assertEquals(50, requests.count { it.path() == "/api/databases/db-pause/query" })
+    }
 }

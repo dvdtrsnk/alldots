@@ -17,6 +17,10 @@ final class PauseBackendDouble: AppPauseBackend {
     var holdsSettings = false
     private(set) var settingsReads = 0
     private var settingsGates: [AsyncStream<Void>.Continuation] = []
+    /// Whether recording a pause waits for `releaseStart`.
+    var holdsStart = false
+    private(set) var startCalls = 0
+    private var startGates: [AsyncStream<Void>.Continuation] = []
     private(set) var enabledChecks = 0
     private(set) var recentChecks: [String] = []
     private(set) var started: [(appName: String, appKey: String, day: String)] = []
@@ -45,7 +49,19 @@ final class PauseBackendDouble: AppPauseBackend {
 
     func startPause(appName: String, appKey: String, day: String) async -> String? {
         started.append((appName, appKey, day))
-        return startAnswer
+        startCalls += 1
+        let answer = startAnswer
+        guard holdsStart else { return answer }
+        let (stream, gate) = AsyncStream<Void>.makeStream()
+        startGates.append(gate)
+        for await _ in stream { break }
+        return answer
+    }
+
+    /// Lets the `index`th recording of a pause that was held answer.
+    func releaseStart(_ index: Int) {
+        startGates[index].yield()
+        startGates[index].finish()
     }
 
     func wasOpenedRecently(appKey: String) async -> Bool {

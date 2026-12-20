@@ -273,7 +273,7 @@ final class AppPausePresenterTests: XCTestCase {
 
     // MARK: - Helpers
     @MainActor
-    private final class Fixture {
+    final class Fixture {
 
         let backend = PauseBackendDouble()
         let clock = ManualClock()

@@ -25,6 +25,7 @@ struct PauseStrip: View {
 
     // MARK: - State
     @State private var swell = 0.0
+    @State private var settling: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion)
     private var reduceMotion
 
@@ -46,6 +47,7 @@ struct PauseStrip: View {
         .onChange(of: phase == .ready) { _, ready in
             if ready { swellOnce() }
         }
+        .onDisappear { settling?.cancel() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AppIdentifiers.pauseChip)
     }
@@ -166,8 +168,10 @@ private extension PauseStrip {
     func swellOnce() {
         guard !reduceMotion else { return }
         withAnimation(.spring(response: 0.25, dampingFraction: 0.4)) { swell = 1 }
-        Task {
+        settling?.cancel()
+        settling = Task {
             try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
             withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) { swell = 0 }
         }
     }
