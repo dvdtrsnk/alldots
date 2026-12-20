@@ -376,8 +376,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     sequence, one transaction per scope: it reads the space Event and, in the member's personal tenant, the account
     and the item's `bound_event_remote_state`; it calls the adapter conditionally on the stored etag (outside any
     transaction); it stores the new etag and `base_snapshot` in the member's tenant under the account's sync guard and
-    marks the intent done in the space. A retry after a failure between the scopes finds the stored etag unchanged,
-    sends nothing a second time for a revision it already settled, and finishes the bookkeeping. The fields sent are
+    marks the intent done in the space. A retry after a failure between the scopes finds the stored base snapshot equal to
+    the Event's current fields, sends nothing a second time, and finishes the bookkeeping. The fields sent are
     the Event's, with the member's own `alertMinutes` from the snapshot, and `description` and `url` from the snapshot
     when the binding has private details.
   - A conflict (the provider's etag moved) merges as a personal Event does (`mergeEventFields` against the base

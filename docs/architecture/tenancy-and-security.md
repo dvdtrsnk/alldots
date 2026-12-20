@@ -62,7 +62,7 @@ status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names 
 - `tenants.kind` is `personal` or `space`. A personal tenant belongs to exactly one user, through
   `users.tenant_id`. A space has no row in `users`: a trigger on `users` refuses a user bound to a tenant of
   another kind, on insert and on a change of `tenant_id`.
-- `tenant_memberships(tenant_id, user_id, role, state, calendar_write_through, created_at, state_changed_at)` is global, with the
+- `tenant_memberships(tenant_id, user_id, role, state, created_at, state_changed_at, calendar_write_through)` is global, with the
   primary key `(tenant_id, user_id)`. `role` is `owner`, `editor` or `viewer`; `state` is `active`, `left` or
   `removed`. A row stays after the member leaves or is removed, so a reference to that member stays valid.
 - A tenant has at most one `active` `owner`, held by a partial unique index. An owner row in state `left` or
