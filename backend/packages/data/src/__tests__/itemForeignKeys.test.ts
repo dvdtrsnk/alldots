@@ -129,6 +129,16 @@ const KEYS: ItemKey[] = [
       ]),
   },
   {
+    table: "bound_event_remote_state",
+    column: "calendar_item_id",
+    behaviour: "cascade",
+    insert: (c, id) =>
+      c.query(
+        "INSERT INTO bound_event_remote_state (calendar_item_id, remote_id, space_tenant_id, space_event_id) VALUES ($1, 'remote', $2, $3)",
+        [id, randomUUID(), randomUUID()],
+      ),
+  },
+  {
     table: "docs",
     column: "item_id",
     behaviour: "cascade",
