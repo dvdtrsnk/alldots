@@ -111,3 +111,13 @@ struct JournalTurnSamples {
         return (last.position - first.position) / CGFloat(last.time - first.time)
     }
 }
+
+// MARK: - Page placement
+extension View {
+
+    /// A page of the pager at the top of the pager's bounds, as tall as its content needs and not as the room the
+    /// bounds leave: a page with a flexible view (an empty note) would grow to fill them.
+    func atTopOfPager() -> some View {
+        fixedSize(horizontal: false, vertical: true).frame(maxHeight: .infinity, alignment: .top)
+    }
+}

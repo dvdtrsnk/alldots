@@ -205,6 +205,7 @@ private extension NoteEditorScreen {
             onToggle: { interaction.toggle(block.id) },
             row: { row(block) }
         )
+        .transition(.identity)
     }
 
     func presentation(of block: NoteEditorBlock) -> NoteSlotPresentation {

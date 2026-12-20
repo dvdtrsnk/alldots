@@ -114,7 +114,7 @@ struct JournalPager<Page: View>: View {
 
     private func slotView(_ slot: Int) -> some View {
         content(of: slot)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .atTopOfPager()
             .allowsHitTesting(slot == slots.liveSlot && slots.turning == nil)
     }
     #else
