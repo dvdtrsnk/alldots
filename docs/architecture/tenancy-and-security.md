@@ -271,8 +271,11 @@ The rules:
 | tenant U      | `TenantScopeConflictError` | `TenantScopeConflictError` |
 
 - `runInTenant` accepts only a canonical UUID. Postgres sees a system scope as no tenant.
-- `runDetachedAsSystem` starts a fresh system scope whatever the current one is. It is used only to
-  open shared I/O resources, never to run work.
+- `runDetachedAsSystem` starts a fresh system scope whatever the current one is. It is used to
+  open shared I/O resources, never to run work in the caller's tenant, and to leave a tenant's scope for
+  another tenant that the caller's own state names: one user's tenants (below) and the AI gateway's accounting of
+  a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
+  `ai_space_owner_tenant()` returns for the space in scope.
 - Use `AsyncLocalStorage.run` only, never `enterWith`, which would leak the scope into the
   surrounding async context.
 - `enforceTenantScope(site)` runs at every database access site. When `ALLDOTS_TENANT_SCOPE` is unset,
