@@ -117,7 +117,7 @@ final class CalendarSpaceNavigationTests: XCTestCase {
     func testAPageTheServerRefusedTheMemberLeavesTheSheetWithItsPodrobnostiOfTheSpace() async throws {
         let space = RecordingSpaceModels()
         space.meetingState = MeetingState(
-            phase: .error, failure: .rejected, inSpace: true, readOnly: true, pageRefused: true
+            phase: .error, failure: .unauthorized, inSpace: true, readOnly: true, pageRefused: true
         )
         let models = SignedInModels()
         models.spaceModels["s1"] = space

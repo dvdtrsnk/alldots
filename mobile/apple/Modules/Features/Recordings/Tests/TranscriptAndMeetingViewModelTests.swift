@@ -121,13 +121,13 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
         XCTAssertEqual(refusals, 0)
 
         model.publish(
-            MeetingState(phase: .error, failure: .rejected, inSpace: true, readOnly: true, pageRefused: true)
+            MeetingState(phase: .error, failure: .unauthorized, inSpace: true, readOnly: true, pageRefused: true)
         )
         try await eventually { refusals == 1 }
         model.publish(
             MeetingState(
                 phase: .error,
-                failure: .rejected,
+                failure: .unauthorized,
                 refreshing: true,
                 inSpace: true,
                 readOnly: true,

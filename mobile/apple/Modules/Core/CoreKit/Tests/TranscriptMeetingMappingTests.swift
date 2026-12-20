@@ -149,7 +149,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         XCTAssertFalse(own.readOnly)
         XCTAssertFalse(own.pageRefused)
         let viewer = SharedMeetingScreenModel.state(
-            meetingState(phase: .error, failure: .rejected, inSpace: true, readOnly: true, pageRefused: true)
+            meetingState(phase: .error, failure: .unauthorized, inSpace: true, readOnly: true, pageRefused: true)
         )
         XCTAssertTrue(viewer.inSpace)
         XCTAssertTrue(viewer.readOnly)

@@ -423,7 +423,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `a refused write leaves the page and dismissing it clears the failure`() = runTest(dispatcher) {
-        val s = setup(meeting = ScriptedMeeting(write = { RepositoryResult.Failure(FailureKind.REJECTED) }))
+        val s = setup(meeting = ScriptedMeeting(write = { RepositoryResult.Failure(FailureKind.UNAUTHORIZED) }))
         runCurrent()
         val loaded = s.vm.state.value
         s.vm.onAction(MeetingAction.ToggleTask("t1"))
@@ -671,7 +671,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         runTest(dispatcher) {
             val viewer = SpaceAccess { SpaceRole.VIEWER }
             val refused = setup(
-                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(FailureKind.REJECTED) })),
+                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(FailureKind.UNAUTHORIZED) })),
                 access = viewer,
             )
             runCurrent()
@@ -680,7 +680,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
             refused.vm.close()
 
             val editor = setup(
-                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(FailureKind.REJECTED) })),
+                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(FailureKind.UNAUTHORIZED) })),
                 access = SpaceAccess { SpaceRole.EDITOR },
             )
             runCurrent()
