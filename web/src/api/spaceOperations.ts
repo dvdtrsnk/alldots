@@ -66,6 +66,15 @@ const invitationsResponseSchema = z.object({ invitations: z.array(pendingInvitat
 const ownInvitationsResponseSchema = z.object({ invitations: z.array(ownInvitationSchema) });
 const okResponseSchema = z.object({ ok: z.literal(true) });
 
+const feedLinkStatusSchema = z.object({ active: z.boolean(), createdAt: z.string().nullable() });
+const createdFeedLinkSchema = z.object({ path: z.string().startsWith("/"), createdAt: z.string() });
+
+/** Whether the caller's calendar feed link of a space is active and since when. */
+export type SpaceFeedLinkStatus = z.infer<typeof feedLinkStatusSchema>;
+
+/** A newly made calendar feed link: `path` is the server's path of the feed, which the server shows only once. */
+export type CreatedSpaceFeedLink = z.infer<typeof createdFeedLinkSchema>;
+
 const errorCodeSchema = z.object({ error: z.object({ code: z.string() }) });
 
 /** The refusal codes the pages tell apart; any other code is an ordinary `OperationError`. */
@@ -133,13 +142,19 @@ export interface SpaceOperations {
   listOwnInvitations(): Promise<OwnSpaceInvitation[]>;
   acceptInvitation(invitationId: string): Promise<void>;
   declineInvitation(invitationId: string): Promise<void>;
+  /** The caller's own calendar feed link of the space; any member, a viewer included. */
+  feedLinkStatus(spaceId: string): Promise<SpaceFeedLinkStatus>;
+  /** Makes the caller's feed link of the space, replacing the one they had. */
+  replaceFeedLink(spaceId: string): Promise<CreatedSpaceFeedLink>;
+  /** Revokes the caller's feed link of the space. */
+  revokeFeedLink(spaceId: string): Promise<void>;
 }
 
 export function createSpaceOperations(options: SpaceOperationsOptions): SpaceOperations {
   const baseUrl = options.baseUrl.replace(/\/$/, "");
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
 
-  async function request(path: string, method: string, payload?: unknown): Promise<unknown> {
+  async function send(path: string, method: string, payload?: unknown): Promise<Response> {
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, {
@@ -154,7 +169,11 @@ export function createSpaceOperations(options: SpaceOperationsOptions): SpaceOpe
     }
 
     if (!response.ok) throw await failure(path, response);
+    return response;
+  }
 
+  async function request(path: string, method: string, payload?: unknown): Promise<unknown> {
+    const response = await send(path, method, payload);
     try {
       return await response.json();
     } catch {
@@ -177,6 +196,7 @@ export function createSpaceOperations(options: SpaceOperationsOptions): SpaceOpe
     await requestParsed(okResponseSchema, path, method, payload);
   };
 
+  const feedLinkPath = (spaceId: string) => `/spaces/${encodeURIComponent(spaceId)}/api/calendar/feed-link`;
   const spacePath = (spaceId: string) => `/spaces/${encodeURIComponent(spaceId)}`;
   const memberPath = (spaceId: string, userId: string) => `${spacePath(spaceId)}/members/${encodeURIComponent(userId)}`;
   const ownInvitationPath = (invitationId: string) => `/space-invitations/${encodeURIComponent(invitationId)}`;
@@ -240,6 +260,18 @@ export function createSpaceOperations(options: SpaceOperationsOptions): SpaceOpe
 
     declineInvitation(invitationId) {
       return requestOk(`${ownInvitationPath(invitationId)}/decline`, "POST");
+    },
+
+    feedLinkStatus(spaceId) {
+      return requestParsed(feedLinkStatusSchema, feedLinkPath(spaceId), "GET");
+    },
+
+    replaceFeedLink(spaceId) {
+      return requestParsed(createdFeedLinkSchema, feedLinkPath(spaceId), "POST");
+    },
+
+    async revokeFeedLink(spaceId) {
+      await send(feedLinkPath(spaceId), "DELETE");
     },
   };
 }

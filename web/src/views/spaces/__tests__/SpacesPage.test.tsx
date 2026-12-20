@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../../i18n/index.js";
+import { formatDateTime } from "../../../i18n/format.js";
 import { cs, en, type Locale } from "../../../i18n/messages.js";
 import { OperationError } from "../../../api/genericOperations.js";
 import {
@@ -508,5 +509,161 @@ describe("SpacesPage refusals", () => {
 
     expect(await screen.findByText("You are not a member of any space yet")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Home" })).not.toBeInTheDocument();
+  });
+});
+
+describe("SpacesPage calendar feed link", () => {
+  const SINCE = "2026-12-01T10:00:00.000Z";
+  const NEW_PATH = "/api/calendar/feeds/new-token";
+  const NEW_URL = `${window.location.origin}${NEW_PATH}`;
+
+  /** A feed link the fake server keeps, so a write changes what the next status read answers. */
+  function feedOperations(
+    link: { active: boolean; createdAt: string | null },
+    overrides: Partial<SpaceOperations> = {},
+  ) {
+    return makeSpaceOperations({
+      listSpaces: vi.fn(async () => [HOME]),
+      listMembers: vi.fn(async () => [SAM]),
+      feedLinkStatus: vi.fn(async () => ({ ...link })),
+      replaceFeedLink: vi.fn(async () => {
+        link.active = true;
+        link.createdAt = "2026-12-10T08:00:00.000Z";
+        return { path: NEW_PATH, createdAt: link.createdAt };
+      }),
+      revokeFeedLink: vi.fn(async () => {
+        link.active = false;
+        link.createdAt = null;
+      }),
+      ...overrides,
+    });
+  }
+
+  async function feedSection(name = "Home") {
+    const detail = await openSpace(name);
+    const heading = await within(detail).findByRole("heading", { name: "Calendar feed" });
+    return heading.closest("section")!;
+  }
+
+  it("creates the link and shows its full address once, with a copy button", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const link = { active: false, createdAt: null as string | null };
+    const operations = feedOperations(link);
+    renderPage(operations);
+    const section = await feedSection();
+    expect(await within(section).findByText("You have no calendar feed link for this space.")).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Revoke link" })).not.toBeInTheDocument();
+
+    await userEvent.click(within(section).getByRole("button", { name: "Create link" }));
+
+    expect(operations.replaceFeedLink).toHaveBeenCalledExactlyOnceWith("s-home");
+    expect(await within(section).findByLabelText("Your calendar feed link")).toHaveValue(NEW_URL);
+    expect(
+      await within(section).findByText(
+        `Your calendar feed link has been active since ${formatDateTime("en", link.createdAt)}.`,
+      ),
+    ).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Replace link" })).toBeInTheDocument();
+
+    await userEvent.click(within(section).getByRole("button", { name: "Copy" }));
+
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(NEW_URL);
+    expect(await within(section).findByRole("status")).toHaveTextContent("The link was copied.");
+  });
+
+  it("says so when the address could not be copied", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: vi.fn(async () => {
+          throw new DOMException("denied", "NotAllowedError");
+        }),
+      },
+      configurable: true,
+    });
+    const operations = feedOperations({ active: false, createdAt: null });
+    renderPage(operations);
+    const section = await feedSection();
+
+    await userEvent.click(await within(section).findByRole("button", { name: "Create link" }));
+    await userEvent.click(await within(section).findByRole("button", { name: "Copy" }));
+
+    expect(await within(section).findByRole("alert")).toHaveTextContent("The link could not be copied.");
+    expect(within(section).getByLabelText("Your calendar feed link")).toHaveValue(NEW_URL);
+  });
+
+  it("replaces an active link only after a confirmation and shows the new address", async () => {
+    const operations = feedOperations({ active: true, createdAt: SINCE });
+    renderPage(operations);
+    const section = await feedSection();
+    expect(
+      await within(section).findByText(`Your calendar feed link has been active since ${formatDateTime("en", SINCE)}.`),
+    ).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Create link" })).not.toBeInTheDocument();
+
+    await userEvent.click(within(section).getByRole("button", { name: "Replace link" }));
+    expect(within(section).getByText("Replace your link? The old link stops working.")).toBeInTheDocument();
+    expect(operations.replaceFeedLink).not.toHaveBeenCalled();
+    await userEvent.click(within(section).getByRole("button", { name: "Cancel" }));
+    expect(operations.replaceFeedLink).not.toHaveBeenCalled();
+
+    await userEvent.click(within(section).getByRole("button", { name: "Replace link" }));
+    await userEvent.click(within(section).getByRole("button", { name: "Replace" }));
+
+    expect(operations.replaceFeedLink).toHaveBeenCalledExactlyOnceWith("s-home");
+    expect(await within(section).findByLabelText("Your calendar feed link")).toHaveValue(NEW_URL);
+  });
+
+  it("revokes the link only after a confirmation, shows the section inactive and drops the address", async () => {
+    const operations = feedOperations({ active: false, createdAt: null });
+    renderPage(operations);
+    const section = await feedSection();
+    await userEvent.click(await within(section).findByRole("button", { name: "Create link" }));
+    expect(await within(section).findByLabelText("Your calendar feed link")).toBeInTheDocument();
+
+    await userEvent.click(await within(section).findByRole("button", { name: "Revoke link" }));
+    expect(operations.revokeFeedLink).not.toHaveBeenCalled();
+    await userEvent.click(within(section).getByRole("button", { name: "Revoke" }));
+
+    expect(operations.revokeFeedLink).toHaveBeenCalledExactlyOnceWith("s-home");
+    expect(await within(section).findByText("You have no calendar feed link for this space.")).toBeInTheDocument();
+    expect(within(section).queryByLabelText("Your calendar feed link")).not.toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Create link" })).toBeInTheDocument();
+  });
+
+  it("offers a viewer the same section and lets them create their link", async () => {
+    const viewerSpace = makeSpace({ id: "s-club", name: "Club", role: "viewer" });
+    const link = { active: false, createdAt: null as string | null };
+    const operations = feedOperations(link, { listSpaces: vi.fn(async () => [viewerSpace]) });
+    renderPage(operations);
+    const section = await feedSection("Club");
+
+    await userEvent.click(await within(section).findByRole("button", { name: "Create link" }));
+
+    expect(operations.replaceFeedLink).toHaveBeenCalledExactlyOnceWith("s-club");
+    expect(await within(section).findByLabelText("Your calendar feed link")).toHaveValue(NEW_URL);
+  });
+
+  it("shows a refusal and keeps the previous state of the section", async () => {
+    const operations = feedOperations(
+      { active: true, createdAt: SINCE },
+      {
+        replaceFeedLink: vi.fn(async () => {
+          throw new SpaceOperationError("rate_limited", 429);
+        }),
+      },
+    );
+    renderPage(operations);
+    const section = await feedSection();
+
+    await userEvent.click(await within(section).findByRole("button", { name: "Replace link" }));
+    await userEvent.click(within(section).getByRole("button", { name: "Replace" }));
+
+    expect(await within(section).findByRole("alert")).toHaveTextContent("Too many requests. Try again later.");
+    expect(within(section).queryByLabelText("Your calendar feed link")).not.toBeInTheDocument();
+    expect(
+      within(section).getByText(`Your calendar feed link has been active since ${formatDateTime("en", SINCE)}.`),
+    ).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Replace link" })).toBeEnabled();
   });
 });

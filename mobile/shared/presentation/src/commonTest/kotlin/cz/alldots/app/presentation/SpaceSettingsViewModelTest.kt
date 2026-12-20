@@ -6,6 +6,7 @@ import cz.alldots.app.core.SpaceRefusal
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceOutcome
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -333,6 +334,143 @@ class SpaceSettingsViewModelTest : MainDispatcherTest() {
         assertEquals(false, vm.state.value.working)
         vm.close()
     }
+
+    @Test fun `every member makes replaces and revokes their own feed link and sees its address once`() =
+        runTest(dispatcher) {
+            (listOf(SpaceRole.OWNER) + OTHERS.map { it.first }).forEach { role ->
+                val spaces = asMember(role)
+                val vm = viewModel(spaces)
+                runCurrent()
+                assertEquals(false, vm.state.value.feedLinkActive)
+                assertNull(vm.state.value.feedLinkCreatedAt)
+
+                vm.onAction(SpaceSettingsAction.RevokeFeedLink)
+                vm.onAction(SpaceSettingsAction.ReplaceFeedLink)
+                runCurrent()
+                assertTrue(spaces.writes.isEmpty())
+
+                vm.onAction(SpaceSettingsAction.CreateFeedLink)
+                runCurrent()
+                var state = vm.state.value
+                assertEquals(true, state.feedLinkActive)
+                assertEquals("2026-12-20T10:00:01.000Z", state.feedLinkCreatedAt)
+                assertEquals("https://s.example/api/calendar/feeds/token1", state.feedLinkUrl)
+                assertEquals(false, state.working)
+
+                vm.onAction(SpaceSettingsAction.CreateFeedLink)
+                runCurrent()
+                assertEquals(listOf("feedLink s1"), spaces.writes)
+
+                vm.onAction(SpaceSettingsAction.ReplaceFeedLink)
+                runCurrent()
+                state = vm.state.value
+                assertEquals("https://s.example/api/calendar/feeds/token2", state.feedLinkUrl)
+                assertEquals("2026-12-20T10:00:02.000Z", state.feedLinkCreatedAt)
+
+                vm.onAction(SpaceSettingsAction.RevokeFeedLink)
+                runCurrent()
+                state = vm.state.value
+                assertEquals(false, state.feedLinkActive)
+                assertNull(state.feedLinkCreatedAt)
+                assertNull(state.feedLinkUrl)
+                assertEquals(listOf("feedLink s1", "feedLink s1", "revokeFeedLink s1"), spaces.writes)
+                vm.close()
+            }
+        }
+
+    @Test fun `the address of a new link goes away with the next write that succeeds`() = runTest(dispatcher) {
+        val vm = viewModel(FakeSpaces())
+        runCurrent()
+        vm.onAction(SpaceSettingsAction.CreateFeedLink)
+        runCurrent()
+        assertTrue(vm.state.value.feedLinkUrl != null)
+        vm.onAction(SpaceSettingsAction.Revoke("i1"))
+        runCurrent()
+        assertNull(vm.state.value.feedLinkUrl)
+        assertEquals(true, vm.state.value.feedLinkActive)
+        vm.close()
+    }
+
+    @Test fun `a feed link write that fails keeps the previous link and says why`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        val vm = viewModel(spaces)
+        runCurrent()
+        vm.onAction(SpaceSettingsAction.CreateFeedLink)
+        runCurrent()
+        val before = vm.state.value
+
+        spaces.refusal = SpaceRefusal.RATE_LIMITED
+        vm.onAction(SpaceSettingsAction.ReplaceFeedLink)
+        runCurrent()
+        assertEquals(before.copy(writeFailure = SpaceFailure(null, SpaceRefusal.RATE_LIMITED)), vm.state.value)
+
+        spaces.refusal = null
+        spaces.failure = FailureKind.UNAVAILABLE
+        vm.onAction(SpaceSettingsAction.RevokeFeedLink)
+        runCurrent()
+        assertEquals(before.copy(writeFailure = SpaceFailure(FailureKind.UNAVAILABLE)), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a new link keeps its address when reading the space again fails after the write`() =
+        runTest(dispatcher) {
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            runCurrent()
+            spaces.feedLinkRead = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+            vm.onAction(SpaceSettingsAction.CreateFeedLink)
+            runCurrent()
+
+            val state = vm.state.value
+            assertEquals(SpaceSettingsPhase.CONTENT, state.phase)
+            assertEquals(SpaceFailure(FailureKind.UNAVAILABLE), state.writeFailure)
+            assertEquals("https://s.example/api/calendar/feeds/token1", state.feedLinkUrl)
+            assertEquals(true, state.feedLinkActive)
+            assertEquals(false, state.working)
+            vm.close()
+        }
+
+    @Test fun `a revoked link is gone from the state when reading the space again fails after the write`() =
+        runTest(dispatcher) {
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            runCurrent()
+            vm.onAction(SpaceSettingsAction.CreateFeedLink)
+            runCurrent()
+            assertEquals(true, vm.state.value.feedLinkActive)
+            spaces.feedLinkRead = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+            vm.onAction(SpaceSettingsAction.RevokeFeedLink)
+            runCurrent()
+
+            val state = vm.state.value
+            assertEquals(SpaceSettingsPhase.CONTENT, state.phase)
+            assertEquals(SpaceFailure(FailureKind.UNAVAILABLE), state.writeFailure)
+            assertEquals(false, state.feedLinkActive)
+            assertEquals(null, state.feedLinkCreatedAt)
+            assertEquals(null, state.feedLinkUrl)
+            assertEquals(false, state.working)
+            vm.close()
+        }
+
+    @Test fun `a feed link that cannot be read fails the load and a lost space ends the screen`() =
+        runTest(dispatcher) {
+            val spaces = FakeSpaces()
+            spaces.feedLinkRead = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            val vm = viewModel(spaces)
+            runCurrent()
+            assertEquals(SpaceSettingsPhase.ERROR, vm.state.value.phase)
+            assertEquals(SpaceFailure(FailureKind.UNAVAILABLE), vm.state.value.failure)
+            vm.close()
+
+            spaces.feedLinkRead = RepositoryResult.Content(SpaceOutcome.Refused(SpaceRefusal.NOT_FOUND))
+            val gone = viewModel(spaces)
+            val effects = effectsOf(gone)
+            runCurrent()
+            assertEquals(listOf<SpaceSettingsEffect>(SpaceSettingsEffect.Close), effects)
+            gone.close()
+        }
 
     @Test fun `a second write waits while one runs`() = runTest(dispatcher) {
         val spaces = FakeSpaces()

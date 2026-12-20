@@ -11,6 +11,7 @@ final class SpaceSettingsViewModel: ObservableObject {
     // MARK: - Dependencies
     private let model: any SpaceSettingsScreenModel
     private let router: any SpacesRouting
+    private let copyToPasteboard: @MainActor (String) -> Void
 
     // MARK: - Published Properties
     @Published private(set) var state: SpaceSettingsState
@@ -21,9 +22,14 @@ final class SpaceSettingsViewModel: ObservableObject {
     @Published var inviteRole: SpaceRole = .editor
 
     // MARK: - Init
-    init(model: any SpaceSettingsScreenModel, router: any SpacesRouting) {
+    init(
+        model: any SpaceSettingsScreenModel,
+        router: any SpacesRouting,
+        copyToPasteboard: @escaping @MainActor (String) -> Void = FeedLinkPasteboard.copy
+    ) {
         self.model = model
         self.router = router
+        self.copyToPasteboard = copyToPasteboard
         state = model.state
         draftName = model.state.name
         draftTimezone = model.state.timezone
@@ -52,6 +58,21 @@ final class SpaceSettingsViewModel: ObservableObject {
     /// Whether the invitation typed can be sent.
     var canInvite: Bool {
         !inviteEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !state.working
+    }
+
+    /// When the member's active feed link was made; `nil` without a link or with a time that cannot be read.
+    var feedLinkSince: Date? {
+        guard state.feedLinkActive, let created = state.feedLinkCreatedAt else { return nil }
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return withFraction.date(from: created) ?? ISO8601DateFormatter().date(from: created)
+    }
+
+    /// The address of the link just made with the `webcal` scheme, which opens the Calendar app's subscription.
+    var feedLinkSubscribeUrl: URL? {
+        guard let address = state.feedLinkUrl, var components = URLComponents(string: address) else { return nil }
+        components.scheme = "webcal"
+        return components.url
     }
 
     func retry() {
@@ -88,6 +109,23 @@ final class SpaceSettingsViewModel: ObservableObject {
 
     func leave() {
         model.send(.leave)
+    }
+
+    func createFeedLink() {
+        model.send(.createFeedLink)
+    }
+
+    func replaceFeedLink() {
+        model.send(.replaceFeedLink)
+    }
+
+    func revokeFeedLink() {
+        model.send(.revokeFeedLink)
+    }
+
+    /// Puts the address of the link just made on the pasteboard.
+    func copyFeedLink() {
+        if let address = state.feedLinkUrl { copyToPasteboard(address) }
     }
 
     func dismissFailure() {

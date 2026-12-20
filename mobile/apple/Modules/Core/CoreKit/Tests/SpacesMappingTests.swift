@@ -123,7 +123,10 @@ final class SpacesMappingTests: XCTestCase {
                 invitations: [SharedSDK.SpaceInvitationRow(id: "i1", email: "a@example.com", role: .editor)],
                 working: true,
                 writeFailure: SharedSDK.SpaceFailure(kind: nil, refusal: .memberIsOwner),
-                invitationSent: true
+                invitationSent: true,
+                feedLinkActive: true,
+                feedLinkCreatedAt: "2026-12-20T10:00:00.000Z",
+                feedLinkUrl: "https://s.example/api/calendar/feeds/tok"
             )
         )
         XCTAssertEqual(state.failure, SpaceFailure(kind: .unavailable))
@@ -140,18 +143,33 @@ final class SpacesMappingTests: XCTestCase {
         XCTAssertTrue(state.working)
         XCTAssertEqual(state.writeFailure, SpaceFailure(kind: nil, refusal: .memberIsOwner))
         XCTAssertTrue(state.invitationSent)
+        XCTAssertTrue(state.feedLinkActive)
+        XCTAssertEqual(state.feedLinkCreatedAt, "2026-12-20T10:00:00.000Z")
+        XCTAssertEqual(state.feedLinkUrl, "https://s.example/api/calendar/feeds/tok")
 
         let bare = SharedSpaceSettingsScreenModel.state(settingsState(phase: .loading, role: nil))
         XCTAssertNil(bare.role)
         XCTAssertNil(bare.failure)
         XCTAssertNil(bare.writeFailure)
         XCTAssertFalse(bare.invitationSent)
+        XCTAssertFalse(bare.feedLinkActive)
+        XCTAssertNil(bare.feedLinkCreatedAt)
+        XCTAssertNil(bare.feedLinkUrl)
     }
 
     @MainActor
     func testSettingsActionsMapToTheirKotlinActions() throws {
         XCTAssertTrue(SharedSpaceSettingsScreenModel.action(.retry) is SharedSDK.SpaceSettingsActionRetry)
         XCTAssertTrue(SharedSpaceSettingsScreenModel.action(.leave) is SharedSDK.SpaceSettingsActionLeave)
+        XCTAssertTrue(
+            SharedSpaceSettingsScreenModel.action(.createFeedLink) is SharedSDK.SpaceSettingsActionCreateFeedLink
+        )
+        XCTAssertTrue(
+            SharedSpaceSettingsScreenModel.action(.replaceFeedLink) is SharedSDK.SpaceSettingsActionReplaceFeedLink
+        )
+        XCTAssertTrue(
+            SharedSpaceSettingsScreenModel.action(.revokeFeedLink) is SharedSDK.SpaceSettingsActionRevokeFeedLink
+        )
         XCTAssertTrue(
             SharedSpaceSettingsScreenModel.action(.dismissFailure) is SharedSDK.SpaceSettingsActionDismissFailure
         )
@@ -224,7 +242,10 @@ private func settingsState(
     invitations: [SharedSDK.SpaceInvitationRow] = [],
     working: Bool = false,
     writeFailure: SharedSDK.SpaceFailure? = nil,
-    invitationSent: Bool = false
+    invitationSent: Bool = false,
+    feedLinkActive: Bool = false,
+    feedLinkCreatedAt: String? = nil,
+    feedLinkUrl: String? = nil
 ) -> SharedSDK.SpaceSettingsState {
     SharedSDK.SpaceSettingsState(
         phase: phase,
@@ -237,6 +258,9 @@ private func settingsState(
         invitations: invitations,
         working: working,
         writeFailure: writeFailure,
-        invitationSent: invitationSent
+        invitationSent: invitationSent,
+        feedLinkActive: feedLinkActive,
+        feedLinkCreatedAt: feedLinkCreatedAt,
+        feedLinkUrl: feedLinkUrl
     )
 }

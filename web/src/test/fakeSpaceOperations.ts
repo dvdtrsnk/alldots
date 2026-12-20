@@ -72,6 +72,12 @@ export function makeSpaceOperations(overrides: Partial<SpaceOperations> = {}): S
     listOwnInvitations: vi.fn(async (): Promise<OwnSpaceInvitation[]> => []),
     acceptInvitation: vi.fn(async () => undefined),
     declineInvitation: vi.fn(async () => undefined),
+    feedLinkStatus: vi.fn(async () => ({ active: false, createdAt: null })),
+    replaceFeedLink: vi.fn(async () => ({
+      path: "/api/calendar/feeds/token-1",
+      createdAt: "2026-12-10T08:00:00.000Z",
+    })),
+    revokeFeedLink: vi.fn(async () => undefined),
     ...overrides,
   };
 }

@@ -50,6 +50,12 @@ data class SpaceProfileChange(
     val locale: String? = null,
 )
 
+/** The calendar feed link of the person in a space: whether it is [active] and, when it is, since when ([createdAt]). */
+data class SpaceFeedLink(val active: Boolean, val createdAt: String?)
+
+/** The link a person has just made: its full [url], which the server shows only once, and when it was made. */
+data class SpaceFeedLinkCreated(val url: String, val createdAt: String)
+
 /** How a request about a space ended when the server may refuse it: [Done] with its answer, or [Refused]. */
 sealed interface SpaceOutcome<out T> {
     data class Done<out T>(val value: T) : SpaceOutcome<T>
@@ -94,6 +100,15 @@ interface SpacesRepository {
 
     /** Owner only; the former owner becomes an editor. */
     suspend fun transferOwnership(spaceId: String, userId: String): RepositoryResult<SpaceOutcome<Unit>>
+
+    /** The person's own calendar feed link of the space, whatever their role in it. */
+    suspend fun feedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLink>>
+
+    /** Makes the person's calendar feed link of the space, replacing the one they had, which stops working. */
+    suspend fun replaceFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLinkCreated>>
+
+    /** Ends the person's calendar feed link of the space. */
+    suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>>
 
     suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>>
 

@@ -58,3 +58,11 @@ internal data class SpaceInvitationOfferDto(
     val createdAt: String,
     val expiresAt: String,
 )
+
+/** `GET /api/spaces/:spaceId/api/calendar/feed-link`. */
+@Serializable
+internal data class SpaceFeedLinkDto(val active: Boolean, val createdAt: String? = null)
+
+/** `POST /api/spaces/:spaceId/api/calendar/feed-link`: the path of the link, shown once. */
+@Serializable
+internal data class SpaceFeedLinkCreatedDto(val path: String, val createdAt: String)

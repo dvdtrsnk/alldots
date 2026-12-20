@@ -58,7 +58,10 @@ extension SharedSpaceSettingsScreenModel {
             invitations: state.invitations.map { SpaceInvitationRow(id: $0.id, email: $0.email, role: $0.role.role) },
             working: state.working,
             writeFailure: state.writeFailure.map(SpaceFailure.init),
-            invitationSent: state.invitationSent
+            invitationSent: state.invitationSent,
+            feedLinkActive: state.feedLinkActive,
+            feedLinkCreatedAt: state.feedLinkCreatedAt,
+            feedLinkUrl: state.feedLinkUrl
         )
     }
 
@@ -90,6 +93,12 @@ extension SharedSpaceSettingsScreenModel {
             SharedSDK.SpaceSettingsActionDelete(name: name)
         case .leave:
             SharedSDK.SpaceSettingsActionLeave.shared
+        case .createFeedLink:
+            SharedSDK.SpaceSettingsActionCreateFeedLink.shared
+        case .replaceFeedLink:
+            SharedSDK.SpaceSettingsActionReplaceFeedLink.shared
+        case .revokeFeedLink:
+            SharedSDK.SpaceSettingsActionRevokeFeedLink.shared
         case .dismissFailure:
             SharedSDK.SpaceSettingsActionDismissFailure.shared
         }

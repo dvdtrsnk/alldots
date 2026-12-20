@@ -29,6 +29,25 @@ final class SpaceSettingsViewModelTests: XCTestCase {
         )
     }
 
+    private func feedLinkContent(
+        role: SpaceRole,
+        active: Bool = true,
+        createdAt: String? = "2026-12-20T10:00:00.000Z",
+        url: String? = nil
+    ) -> SpaceSettingsState {
+        SpaceSettingsState(
+            phase: .content,
+            role: role,
+            name: "Rodina",
+            timezone: "Europe/Prague",
+            locale: "cs",
+            members: [jana, petr],
+            feedLinkActive: active,
+            feedLinkCreatedAt: createdAt,
+            feedLinkUrl: url
+        )
+    }
+
     // MARK: - Tests
     @MainActor
     func testStartsFromTheCurrentStateAndRepublishesChanges() async throws {
@@ -84,6 +103,9 @@ final class SpaceSettingsViewModelTests: XCTestCase {
         viewModel.transferOwnership(to: petr)
         viewModel.delete(typedName: "Rodina")
         viewModel.leave()
+        viewModel.createFeedLink()
+        viewModel.replaceFeedLink()
+        viewModel.revokeFeedLink()
         viewModel.retry()
         viewModel.dismissFailure()
         XCTAssertEqual(
@@ -97,10 +119,88 @@ final class SpaceSettingsViewModelTests: XCTestCase {
                 .transferOwnership(userId: "u2"),
                 .delete(name: "Rodina"),
                 .leave,
+                .createFeedLink,
+                .replaceFeedLink,
+                .revokeFeedLink,
                 .retry,
                 .dismissFailure
             ]
         )
+    }
+
+    @MainActor
+    func testEveryRoleSeesWhetherItsFeedLinkIsActiveAndSinceWhen() {
+        for role in [SpaceRole.owner, .editor, .viewer] {
+            let active = SpaceSettingsViewModel(
+                model: ScriptedSpaceSettingsScreenModel(state: feedLinkContent(role: role)),
+                router: SpyRouter()
+            )
+            XCTAssertEqual(active.feedLinkSince, Date(timeIntervalSince1970: 1_797_760_800), "\(role)")
+            XCTAssertNil(active.feedLinkSubscribeUrl, "The address is not shown again")
+
+            let none = SpaceSettingsViewModel(
+                model: ScriptedSpaceSettingsScreenModel(
+                    state: feedLinkContent(role: role, active: false, createdAt: nil)
+                ),
+                router: SpyRouter()
+            )
+            XCTAssertNil(none.feedLinkSince, "\(role)")
+        }
+    }
+
+    @MainActor
+    func testAnActiveLinkWithoutATimeHasNoSinceAndKeepsItsState() {
+        let viewModel = SpaceSettingsViewModel(
+            model: ScriptedSpaceSettingsScreenModel(state: feedLinkContent(role: .editor, createdAt: nil)),
+            router: SpyRouter()
+        )
+        XCTAssertTrue(viewModel.state.feedLinkActive)
+        XCTAssertNil(viewModel.feedLinkSince)
+    }
+
+    @MainActor
+    func testAFeedLinkTimeWithoutFractionsIsReadAndOneThatIsNotATimeIsNot() {
+        let plain = SpaceSettingsViewModel(
+            model: ScriptedSpaceSettingsScreenModel(
+                state: feedLinkContent(role: .viewer, createdAt: "2026-12-20T10:00:00Z")
+            ),
+            router: SpyRouter()
+        )
+        XCTAssertEqual(plain.feedLinkSince, Date(timeIntervalSince1970: 1_797_760_800))
+        let broken = SpaceSettingsViewModel(
+            model: ScriptedSpaceSettingsScreenModel(state: feedLinkContent(role: .viewer, createdAt: "yesterday")),
+            router: SpyRouter()
+        )
+        XCTAssertNil(broken.feedLinkSince)
+    }
+
+    @MainActor
+    func testTheNewLinkIsCopiedAsItIsAndSubscribedToWithTheWebcalScheme() {
+        for role in [SpaceRole.owner, .editor, .viewer] {
+            var copied: [String] = []
+            let address = "https://s.example/api/calendar/feeds/tok"
+            let viewModel = SpaceSettingsViewModel(
+                model: ScriptedSpaceSettingsScreenModel(state: feedLinkContent(role: role, url: address)),
+                router: SpyRouter(),
+                copyToPasteboard: { copied.append($0) }
+            )
+            viewModel.copyFeedLink()
+            XCTAssertEqual(copied, [address], "\(role)")
+            XCTAssertEqual(viewModel.feedLinkSubscribeUrl?.absoluteString, "webcal://s.example/api/calendar/feeds/tok")
+        }
+    }
+
+    @MainActor
+    func testWithoutANewLinkNothingIsCopiedOrSubscribedTo() {
+        var copied: [String] = []
+        let viewModel = SpaceSettingsViewModel(
+            model: ScriptedSpaceSettingsScreenModel(state: feedLinkContent(role: .owner)),
+            router: SpyRouter(),
+            copyToPasteboard: { copied.append($0) }
+        )
+        viewModel.copyFeedLink()
+        XCTAssertEqual(copied, [])
+        XCTAssertNil(viewModel.feedLinkSubscribeUrl)
     }
 
     @MainActor

@@ -13,6 +13,7 @@ import {
   type SpaceOperations,
   type SpaceProfilePatch,
 } from "../../api/spaceOperations.js";
+import { CalendarFeedSection } from "./CalendarFeedSection.js";
 import { ConfirmButton } from "./ConfirmButton.js";
 import { spaceFailureMessage } from "./spaceFailureMessage.js";
 import { useRefreshableResource } from "./useRefreshableResource.js";
@@ -32,7 +33,8 @@ interface Feedback {
 
 /**
  * One space as the caller sees it. The owner edits the profile, invites, manages the members and
- * deletes the space; any other member reads the profile and the members and can leave.
+ * deletes the space; any other member reads the profile and the members and can leave. Every member
+ * keeps their own calendar feed link.
  */
 export function SpaceDetail({
   space,
@@ -119,6 +121,8 @@ export function SpaceDetail({
           </ul>
         ) : null}
       </section>
+
+      <CalendarFeedSection spaceId={space.id} operations={operations} />
 
       {isOwner ? (
         <>
