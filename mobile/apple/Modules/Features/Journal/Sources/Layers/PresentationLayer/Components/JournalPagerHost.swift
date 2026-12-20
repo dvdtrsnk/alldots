@@ -233,11 +233,16 @@ struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             for (host, place) in zip(hosts, places) {
+                // A hosted page is laid out against the bounds it has, and overflows them centred. The pager's own
+                // height follows the page only after it changed, so a section opened on the page would first draw
+                // the longer page against the old bounds and move everything above it. Bounds taller than any page
+                // keep the page at the top whatever its height is; the pager's own view clips nothing and takes
+                // no touches outside its own height.
                 host.view.frame = CGRect(
                     x: CGFloat(place) * view.bounds.width,
                     y: 0,
                     width: view.bounds.width,
-                    height: view.bounds.height
+                    height: max(view.bounds.height, 6000)
                 )
             }
             CATransaction.commit()
