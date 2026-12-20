@@ -206,6 +206,33 @@ const ROUTES: RouteCase[] = [
     answer: { ok: true },
     result: undefined,
   },
+  {
+    name: "feedLinkStatus",
+    call: (o) => o.feedLinkStatus(ID),
+    method: "GET",
+    url: `/api/spaces/${ENCODED}/api/calendar/feed-link`,
+    body: undefined,
+    answer: { active: true, createdAt: "2026-12-01T10:00:00.000Z" },
+    result: { active: true, createdAt: "2026-12-01T10:00:00.000Z" },
+  },
+  {
+    name: "feedLinkStatus of a member with no link",
+    call: (o) => o.feedLinkStatus(ID),
+    method: "GET",
+    url: `/api/spaces/${ENCODED}/api/calendar/feed-link`,
+    body: undefined,
+    answer: { active: false, createdAt: null },
+    result: { active: false, createdAt: null },
+  },
+  {
+    name: "replaceFeedLink",
+    call: (o) => o.replaceFeedLink(ID),
+    method: "POST",
+    url: `/api/spaces/${ENCODED}/api/calendar/feed-link`,
+    body: undefined,
+    answer: { path: "/api/calendar/feeds/token", createdAt: "2026-12-10T08:00:00.000Z" },
+    result: { path: "/api/calendar/feeds/token", createdAt: "2026-12-10T08:00:00.000Z" },
+  },
 ];
 
 describe("space operations: routes", () => {
@@ -229,6 +256,26 @@ describe("space operations: routes", () => {
     const operations = failingWith(() => jsonResponse({ unexpected: true }));
 
     await expect(route.call(operations)).rejects.toMatchObject({ kind: "retryable" });
+  });
+});
+
+describe("space operations: revoking a feed link", () => {
+  it("sends a DELETE and accepts an answer with no body", async () => {
+    const { operations, calls } = recording(() => new Response(null, { status: 204 }));
+
+    await expect(operations.revokeFeedLink(ID)).resolves.toBeUndefined();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`/api/spaces/${ENCODED}/api/calendar/feed-link`);
+    expect(calls[0]!.init?.method).toBe("DELETE");
+    expect(calls[0]!.init?.credentials).toBe("same-origin");
+    expect(calls[0]!.init?.body).toBeUndefined();
+  });
+
+  it("rejects with the space refusal when the server refuses", async () => {
+    const operations = failingWith(() => jsonResponse({ error: { code: "not_found" } }, 404));
+
+    await expect(operations.revokeFeedLink(ID)).rejects.toBeInstanceOf(SpaceOperationError);
   });
 });
 
