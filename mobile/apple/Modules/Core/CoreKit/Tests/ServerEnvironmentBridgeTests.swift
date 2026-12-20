@@ -127,6 +127,7 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
             serverURL: "http://127.0.0.1:4100", label: "ui-test", iteration: 4100, email: "a@b.test", password: "x"
         )
         let storage = DefaultsServerEnvironmentStorage(defaults: defaults, preview: preview)
+        XCTAssertNil(storage.load())
         storage.save(key: "production")
         XCTAssertEqual(storage.load(), "production")
 
