@@ -523,8 +523,10 @@ The project set on a mail thread never takes part in a send decision.
   personal tenant and of every space together. Only the accounting leaves the space's scope. The row of a space's call
   has no `agent_run_id`, `semp_message_id` or `project_item_id`. The payer is the owner the
   lookup that starts the reservation reads: a call whose reservation began before an ownership transfer committed
-  is settled or failed in the previous owner's tenant, and the next call is charged to the new owner's.
-- Every refusal is the same `BudgetExceededError` ("AI budget exceeded", 403); the cause is logged at `warn` without
+  is settled or failed in the previous owner's tenant, and the next call is charged to the new owner's. The same
+  holds for the space's own status: it is checked when the reservation begins, and a suspension that commits before the
+  reservation row is inserted still lets that one call through, charged to the owner.
+- Every budget refusal is the same `BudgetExceededError` ("AI budget exceeded", 403); the cause is logged at `warn` without
   amounts. After rollback, a tenant-caused refusal is announced once per tenant and window
   (`tenantRefusalAnnouncement.ts`): a `sempStatus` invalidation and an `aiBudgetReset` job at `resetsAt`. Operator-cap
   refusals announce nothing.

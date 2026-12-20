@@ -310,6 +310,17 @@ describe("the payer at the time of the reservation", () => {
     expect(announced).toEqual([]);
   });
 
+  it("refuses a space whose owner's personal tenant is inactive", async () => {
+    const owner = await ownerWithBudget();
+    const spaceId = await spaceOf(owner);
+    await admin.query("UPDATE tenants SET status = 'suspended' WHERE id = $1", [owner.tenantId]);
+
+    const err = await refusalOf(tokenCallIn(spaceId));
+
+    expect(err).toBeInstanceOf(ForbiddenError);
+    expect(await callRows()).toEqual([]);
+  });
+
   it("refuses an inactive space although its owner has a budget", async () => {
     const owner = await ownerWithBudget();
     const spaceId = await spaceOf(owner);
