@@ -7704,6 +7704,10 @@ interface StableSpaceRows {
   /** An item of `databaseId` whose `note` follows another item, for the link routes. */
   linkedItemId: string;
   blobId: string;
+  /** A Files item every transcript of the tenant is linked to as its source. */
+  sourceFileId: string;
+  /** A person of the tenant, for the speaker routes. */
+  personId: string;
 }
 
 /** What a request in the space form names. The fresh part is created again for every request that consumes it. */
@@ -7826,6 +7830,25 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
         maxBytes: 1024,
         storage: filesStorage,
       });
+      const sourceFile = (
+        await ingestUploadedFile(pool, {
+          filesDatabaseId: files.id,
+          filename: "space-recording.mp3",
+          contentType: "audio/mpeg",
+          source: Readable.from([Buffer.from(`ID3 audio of ${randomUUID()}`)]),
+          storageKeyPrefix: "files",
+          maxBytes: 1024,
+          storage: filesStorage,
+        })
+      ).item;
+      const peopleDatabase = (await chokePoint.listDatabases()).find(
+        (candidate) => candidate.ownerModuleId === "people",
+      );
+      if (!peopleDatabase) throw new Error("The tenant has no People database");
+      const person = await chokePoint.createItem({
+        databaseId: peopleDatabase.id,
+        properties: { name: "Space speaker" },
+      });
       stable = {
         databaseId: database.id,
         targetDatabaseId: target.id,
@@ -7834,6 +7857,8 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
         curatedViewId: curatedView.id,
         linkedItemId: linked.id,
         blobId: upload.blob.id,
+        sourceFileId: sourceFile.id,
+        personId: person.id,
       };
       stableSpaceRows.set(tenantId, stable);
     }
@@ -7983,28 +8008,13 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       databaseId: filesDatabaseId,
       properties: { name: "Space audio", file: { blobId: stable.blobId } },
     });
-    const sourceFile = (
-      await ingestUploadedFile(pool, {
-        filesDatabaseId,
-        filename: "space-recording.mp3",
-        contentType: "audio/mpeg",
-        source: Readable.from([Buffer.from(`ID3 audio of ${randomUUID()}`)]),
-        storageKeyPrefix: "files",
-        maxBytes: 1024,
-        storage: filesStorage,
-      })
-    ).item;
-    const person = await chokePoint.createItem({
-      databaseId: moduleDatabaseId("people"),
-      properties: { name: "Space speaker" },
-    });
     const transcriptId = await withTransaction(pool, async (client) => {
       // The link and the status belong to the transcription process, the segments and notes are computed values.
       const item = await createItemWithClient(
         client,
         {
           databaseId: transcriptsDatabaseId,
-          properties: { name: "Space transcript", status: "done", link: transcriptionSourceLink(sourceFile.id) },
+          properties: { name: "Space transcript", status: "done", link: transcriptionSourceLink(stable.sourceFileId) },
         },
         { allowedSystemKeys: ["status", "link"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
       );
@@ -8033,7 +8043,6 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     return {
       fileItemId: audioFile.id,
       transcriptId,
-      personId: person.id,
       taskId: task.id,
       hostedTaskId: hostedTask.id,
       dayTimeTaskId: dayTimeTask.id,
