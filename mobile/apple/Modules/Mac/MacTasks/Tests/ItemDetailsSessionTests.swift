@@ -1,0 +1,103 @@
+import CoreKit
+import MacKit
+import XCTest
+
+@testable import MacTasks
+
+/// When a typed text reaches the shared model and what becomes of it while the model asks whom it is for.
+@MainActor
+final class ItemDetailsSessionTests: XCTestCase {
+
+    // MARK: - Properties
+    private let model = AskingScreenModel(
+        state: ItemDetailsState(phase: .content, kind: .event, title: "Old", place: "Office")
+    )
+
+    private func session(answering scope: CalendarChangeScope? = nil) -> ItemDetailsSession {
+        ItemDetailsSession(model) { scope }
+    }
+
+    private func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    // MARK: - Fields
+    func testATypedTextIsSentWhenItsFieldIsLeft() {
+        let session = session()
+        session.type("New", into: .title)
+        XCTAssertEqual(session.text(.title), "New")
+        XCTAssertEqual(model.actions, [])
+        session.leave(.title)
+        XCTAssertEqual(model.actions, [.setTitle("New")])
+    }
+
+    func testAnUnchangedAndACancelledTextAreNotSent() {
+        let session = session()
+        session.type("Old", into: .title)
+        session.leave(.title)
+        session.type("New", into: .title)
+        session.cancel(.title)
+        session.leave(.title)
+        XCTAssertEqual(model.actions, [])
+        XCTAssertEqual(session.text(.title), "Old")
+    }
+
+    func testLeavingTheDetailsSendsEveryTypedText() {
+        let session = session()
+        session.type("New", into: .title)
+        session.type("Home", into: .place)
+        session.finish()
+        XCTAssertEqual(model.actions, [.setTitle("New"), .setPlace("Home")])
+    }
+
+    // MARK: - Scope
+    func testAChangeThatIsHeldBackIsAskedAboutAndApplied() async {
+        model.asks = true
+        let session = session(answering: .futureEvents)
+        session.type("New", into: .title)
+        session.leave(.title)
+        XCTAssertEqual(session.text(.title), "New")
+        await settle()
+        XCTAssertEqual(model.actions, [.setTitle("New"), .applyScope(.futureEvents)])
+        XCTAssertEqual(session.drafts, [:])
+    }
+
+    func testACancelledQuestionKeepsTheTypedText() async {
+        model.asks = true
+        let session = session(answering: nil)
+        session.type("New", into: .title)
+        session.leave(.title)
+        await settle()
+        XCTAssertEqual(model.actions, [.setTitle("New"), .cancelScope])
+        XCTAssertEqual(session.text(.title), "New")
+    }
+}
+
+/// A model that holds back a change of the title, as the shared one does for an occurrence of a repeating event.
+@MainActor
+private final class AskingScreenModel: ScreenModel {
+
+    // MARK: - Properties
+    private(set) var state: ItemDetailsState
+    private(set) var actions: [ItemDetailsAction] = []
+    var asks = false
+
+    // MARK: - Init
+    init(state: ItemDetailsState) {
+        self.state = state
+    }
+
+    // MARK: - ScreenModel
+    func states() -> AsyncStream<ItemDetailsState> { AsyncStream { $0.finish() } }
+
+    func effects() -> AsyncStream<ItemDetailsEffect> { AsyncStream { $0.finish() } }
+
+    func send(_ action: ItemDetailsAction) {
+        actions.append(action)
+        switch action {
+        case .setTitle: state.askingScope = asks
+        case .applyScope, .cancelScope: state.askingScope = false
+        default: break
+        }
+    }
+}
