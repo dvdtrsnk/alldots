@@ -1,0 +1,125 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.TaskRepeat
+import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.TaskScope
+import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ItemDetailsSubtasksTest : MainDispatcherTest() {
+    private val fake = FakeWork()
+    private val parent = aTask("p", project = WORK_PROJECT).copy(parent = EntityRef("top", "Top"))
+    private val stored = mutableListOf(parent, below("a", "p"), below("a1", "a"), below("b", "p"), aTask("other"))
+
+    private fun below(id: String, parentId: String) = aTask(id).copy(parent = EntityRef(parentId, "Task $parentId"))
+
+    private fun open(item: WorkItem = parent): ItemDetailsViewModel {
+        fake.onLoad = { _, _ -> RepositoryResult.Content(item) }
+        fake.onTasks = { RepositoryResult.Content(stored.toList()) }
+        return fake.factory().itemDetailsViewModel(item.kind, item.id)
+    }
+
+    private fun ItemDetailsViewModel.shown() = state.value.subtasks.map { it.id to it.depth }
+
+    @Test fun `subtasks are read only once a sheet asks and show nested under the task`() = runTest(dispatcher) {
+        val vm = open()
+        runCurrent()
+        assertTrue(fake.scopes.isEmpty())
+        assertEquals(EntityRef("top", "Top"), vm.state.value.parent)
+        assertTrue(vm.state.value.canHaveSubtasks)
+
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+
+        assertEquals(listOf(TaskScope.ALL), fake.scopes)
+        assertEquals(listOf("a" to 0, "a1" to 1, "b" to 0), vm.shown())
+        vm.close()
+    }
+
+    @Test fun `a change elsewhere is read again`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+
+        stored += below("c", "p")
+        fake.changes.announce()
+        runCurrent()
+
+        assertEquals(listOf("a", "a1", "b", "c"), vm.shown().map { it.first })
+        vm.close()
+    }
+
+    @Test fun `a new subtask takes the day and the project of its parent and is undone`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+        fake.onCreate = { task ->
+            val created = below("new", "p").copy(title = task.title)
+            stored += created
+            RepositoryResult.Content(created)
+        }
+
+        vm.onAction(ItemDetailsAction.AddSubtask("  "))
+        vm.onAction(ItemDetailsAction.AddSubtask("Buy\nmilk"))
+        runCurrent()
+
+        val created = fake.created.single()
+        assertEquals("Buy milk", created.title)
+        assertEquals("p", created.parentId)
+        assertEquals(WORK_TODAY, created.date)
+        assertEquals(WORK_PROJECT.id, created.projectId)
+        assertTrue(vm.shown().contains("new" to 0))
+        fake.undo.undo()
+        runCurrent()
+        assertEquals(listOf("new"), fake.deleted)
+        vm.close()
+    }
+
+    @Test fun `a tick shows at once and a refused one goes back with a notice`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+        fake.onUpdate = { item, _ -> RepositoryResult.Content(item.copy(status = TaskStatus.DONE, version = "v2")) }
+
+        vm.onAction(ItemDetailsAction.ToggleSubtask("a"))
+        assertTrue(vm.state.value.subtasks.first { it.id == "a" }.done)
+        runCurrent()
+        assertEquals(ItemChange.Done(true), fake.updates.single().second)
+
+        fake.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.REJECTED) }
+        vm.onAction(ItemDetailsAction.ToggleSubtask("b"))
+        assertTrue(vm.state.value.subtasks.first { it.id == "b" }.done)
+        runCurrent()
+        assertFalse(vm.state.value.subtasks.first { it.id == "b" }.done)
+        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        vm.close()
+    }
+
+    @Test fun `a repeating task and an event have no subtasks`() = runTest(dispatcher) {
+        val repeating = open(parent.copy(repeat = TaskRepeat.DAILY))
+        repeating.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+        assertFalse(repeating.state.value.canHaveSubtasks)
+        repeating.onAction(ItemDetailsAction.AddSubtask("New"))
+        runCurrent()
+        assertTrue(fake.created.isEmpty())
+        repeating.close()
+
+        val event = open(parent.copy(kind = ItemKind.EVENT))
+        runCurrent()
+        assertFalse(event.state.value.canHaveSubtasks)
+        event.close()
+    }
+}

@@ -45,8 +45,8 @@ final class SharedTasksMappingTests: XCTestCase {
         XCTAssertFalse(plain.filterActive)
         XCTAssertNil(plain.notice)
         XCTAssertNil(plain.deleted)
-        let deleted = Tasks.state(tasksState(.content, deleted: SharedSDK.DeletedTask(id: "t1", title: "Nákup")))
-        XCTAssertEqual(deleted.deleted, CoreKit.DeletedTask(id: "t1", title: "Nákup"))
+        let deleted = Tasks.state(tasksState(.content, deleted: SharedSDK.DeletedTask(id: "t1", title: "Nákup", count: 3)))
+        XCTAssertEqual(deleted.deleted, CoreKit.DeletedTask(id: "t1", title: "Nákup", count: 3))
     }
 
     @MainActor
