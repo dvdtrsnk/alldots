@@ -361,8 +361,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - The guard (hooks on update, delete and restore, registered in `domainWriteHooks.ts`) answers `403
     calendar_binding_read_only` to a write by a member other than the binding's member while the binding is `active`
     and that member's switch is off, when it changes one of `name`, `date`, `endDate`, `timeFrom`, `timeTo`, `place`,
-    `description`, `url` or `recurrence` of the bound Event or of an occurrence item of its series, or trashes or
-    restores such an item. A personal value (`alertMinutes`, `travelMinutes`), any other property or edge, and writes
+    `description`, `url` or `recurrence` of the bound Event or of an occurrence item of its series, trashes or
+    restores such an item, or moves it to another calendar (writes or deletes its `calendar` edge). A personal value (`alertMinutes`, `travelMinutes`), any other property or edge, and writes
     by the system writers (the calendar sync, the attach) pass. An occurrence item is created only by materialization,
     as an unchanged copy, so there is no create guard: its first change is guarded. The guard reads the binding, and
     for another writer the membership row and the binding again, `FOR SHARE` in the write's transaction, in the order

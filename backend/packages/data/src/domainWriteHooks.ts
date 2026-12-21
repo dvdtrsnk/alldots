@@ -132,6 +132,8 @@ import {
 import {
   boundEventDeleteGuard,
   boundEventDeletePreLockHook,
+  boundEventEdgeDeleteHook,
+  boundEventEdgeWriteHook,
   boundEventRestoreGuard,
   boundEventRestorePreLockHook,
   boundEventUpdateGuard,
@@ -584,6 +586,7 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
   eventParticipantEdgeWriteHook,
   // A user's or agent's move of an Event into a read-only account calendar.
   accountCalendarEventEdgeWriteHook,
+  boundEventEdgeWriteHook,
   // A parent edge of the project hierarchy, from either side, for every writer.
   projectTreeEdgeWriteHook,
   taskTreeEdgeWriteHook,
@@ -595,6 +598,7 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
   inboxSourceEdgeDeleteHook,
   // A user's or agent's move of an Event out of a read-only account calendar.
   accountCalendarEventEdgeDeleteHook,
+  boundEventEdgeDeleteHook,
   // Clearing or replacing a parent edge of the project hierarchy takes the tree's locks before the edge row goes.
   projectTreeEdgeDeleteHook,
   taskTreeEdgeDeleteHook,

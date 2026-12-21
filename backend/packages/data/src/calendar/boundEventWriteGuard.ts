@@ -6,6 +6,8 @@
 // occurrence items, which only a change or a trash makes differ from the series (the copy that a first look at an
 // occurrence creates is unchanged). Personal values, the project edge and every other key pass. System writers pass:
 // the calendar sync and the binding bring the provider's state, and a derived write follows a change that was checked.
+// Moving the Event to another calendar (its `calendar` edge) is refused to the same writers: the member's calendar is
+// the Event's home.
 //
 // The binding is read without a lock first (most writes are to Events with no binding), and for a writer other
 // than the member again under `FOR SHARE` after the member's membership row, the order the sync of a bound Event takes
@@ -22,12 +24,15 @@ import type {
   ItemRestorePreLockHook,
   ItemUpdateHook,
   ItemUpdatePreLockHook,
+  RelationEdgeDeleteHook,
+  RelationEdgeWriteHook,
 } from "../chokePoint/hooks.js";
 import type { WriterKind } from "../chokePoint/writerKind.js";
 import { ForbiddenError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import type { DatabaseRow } from "../types.js";
+import { edgeCalendarId } from "./accountCalendarWriteGuard.js";
 import { getSpaceEventBinding, type SpaceEventBinding } from "./calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
@@ -155,3 +160,33 @@ export const boundEventRestorePreLockHook: ItemRestorePreLockHook = async ({ cli
   if (!isEventsDatabase(database)) return;
   await lockBoundSwitchOfStored(client, itemId);
 };
+
+async function assertCalendarEdgeWritable(
+  client: PoolClient,
+  edgeContext: Parameters<typeof edgeCalendarId>[1],
+  callerItemId: string,
+  targetItemId: string,
+  writerKind: WriterKind,
+): Promise<void> {
+  if (writerKind === "system") return;
+  const calendarId = await edgeCalendarId(client, edgeContext, callerItemId, targetItemId);
+  if (calendarId === null) return;
+  const eventId = calendarId === targetItemId ? callerItemId : targetItemId;
+  await assertBoundEventWritable(client, await boundMasterIdOfStored(client, eventId), writerKind);
+}
+
+export const boundEventEdgeWriteHook: RelationEdgeWriteHook = async ({
+  client,
+  edgeContext,
+  callerItemId,
+  targetItemId,
+  writer,
+}) => assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
+
+export const boundEventEdgeDeleteHook: RelationEdgeDeleteHook = async ({
+  client,
+  edgeContext,
+  callerItemId,
+  targetItemId,
+  writer,
+}) => assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);

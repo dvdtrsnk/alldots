@@ -11,13 +11,14 @@ import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPus
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
-import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { createRelationWithClient, setRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, getCalendarWriteThrough, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { FakeCalendarProvider, remoteEvent, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
+import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -227,6 +228,7 @@ beforeAll(async () => {
     timed("trashed", "Trashed"),
     timed("retry", "Retry"),
     timed("restore", "Restore"),
+    timed("move", "Move"),
     remoteEvent("weekly", {
       name: "Weekly",
       date: "2026-12-02",
@@ -452,6 +454,47 @@ describe("a bound space Event's changes written through the member's calendar", 
     );
     expect((await spaceItem(eventId)).deleted).toBe(false);
     expect(await pushState(eventId)).toMatchObject({ operation: "update", desired_revision: 2 });
+  });
+
+  it("refuses another editor's move of the bound Event to another calendar while the switch is off", async () => {
+    const eventId = await attach("move");
+    const calendarId = await inSpaceAs(
+      world.owner,
+      "owner",
+      async () =>
+        (
+          await chokePoint.createItem({
+            databaseId: await databaseId(world.space, CALENDARS_MODULE_ID),
+            properties: { name: "Second" },
+          })
+        ).id,
+    );
+    const move = (who: Member) =>
+      inSpaceAs(who, "editor", () =>
+        withTransaction(pool, async (client) => {
+          const property = await getPropertyByKey(client, world.spaceEventsDatabaseId, "calendar");
+          if (!property) throw new Error("no Events.calendar");
+          await setRelationWithClient(
+            client,
+            { relationPropertyId: property.id, callerItemId: eventId, targetItemId: calendarId },
+            USER_WRITER,
+            who.userId,
+          );
+        }),
+      );
+    const linked = () =>
+      count(
+        `SELECT count(*)::int AS n FROM item_relations WHERE tenant_id = $1 AND (item_a = $2 OR item_b = $2) AND (item_a = $3 OR item_b = $3)`,
+        [world.space, eventId, calendarId],
+      );
+
+    await expect(move(world.other)).rejects.toMatchObject(REFUSED);
+    expect(await linked()).toBe(0);
+
+    await setSwitch(true);
+    await move(world.other);
+    expect(await linked()).toBe(1);
+    await setSwitch(false);
   });
 
   it("writes a change of an exception of a bound series through the exception's own remote event", async () => {
