@@ -37,7 +37,9 @@ extension ItemDetailsState {
             }
         }
         if bindingEnded { lines.append(.ended) }
-        if bindingReadOnly && !readOnly { lines.append(.readOnly(name: binding?.member?.name)) }
+        if bindingReadOnly && !readOnly {
+            lines.append(.readOnly(name: bindings.first { $0.role == .sourceOfTruth }?.member?.name))
+        }
         return lines
     }
 
