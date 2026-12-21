@@ -66,6 +66,7 @@ private struct NoteKeyboardHoldKey: EnvironmentKey {
     static let defaultValue: NoteKeyboardHold? = nil
 }
 
+// MARK: - Values
 extension EnvironmentValues {
 
     var noteKeyboardHold: NoteKeyboardHold? {

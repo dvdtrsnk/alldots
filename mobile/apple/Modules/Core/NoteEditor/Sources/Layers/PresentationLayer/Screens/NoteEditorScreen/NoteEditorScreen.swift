@@ -144,9 +144,7 @@ private extension NoteEditorScreen {
             .overlay(alignment: .topLeading) { overlays }
             .background { NoteKeyboardHoldField(hold: keyboardHold) }
             .environment(\.noteKeyboardHold, keyboardHold)
-            .onAppear {
-                viewModel.willMoveEditing = { [keyboardHold] in keyboardHold.holdForMove() }
-            }
+            .onAppear { viewModel.willMoveEditing = { [keyboardHold] in keyboardHold.holdForMove() } }
         }
     }
 
@@ -393,7 +391,9 @@ private extension NoteEditorScreen {
 
     /// Editing ends when the edited block loses focus, unless the style list or the link dialog took it.
     func blurred(_ blockId: String) {
-        guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil, !keyboardHold.isHolding else { return }
+        guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil, !keyboardHold.isHolding else {
+            return
+        }
         viewModel.endEditing()
     }
 }
