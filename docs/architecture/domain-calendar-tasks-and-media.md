@@ -345,6 +345,34 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   No Event or Invitations row is made. Nothing is written to the space Event at pairing. An override of a paired series
   becomes a bound state of the space series' occurrence item with the same `recurrenceId`; one with no occurrence item
   is a new exception (below).
+- **Pairing a copy that existed before** (`calendar/sync/spaceEventPairingJob.ts`). The sync sees only remote events that
+  changed, so a member's personal Event of the same provider event, which existed before the Event was attached or
+  before the member joined, is paired by the tenant task `calendarSpaceEventPairing` (affinity `api`), a job of the
+  space. `attachEventToSpace` queues `{ eventId }` in its space transaction and `acceptSpaceInvitation` queues
+  `{ userId }` in the transaction that makes the membership `active`; the job keys name the space and the Event or user
+  (`calendar-space-event-pairing:<space id>:event:<id>` and `...:user:<id>`). `{ eventId }` pairs the Event, which must
+  be live, not cancelled, a series master or single Event and have an active `sourceOfTruth` binding, for every `active`
+  member but that binding's member, a viewer included; `{ userId }` pairs every such Event of the space for that member.
+  - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
+    space, entered as the member, records the invitation's answer; the personal tenant pairs. The plan lists the
+    member's `event_remote_state` rows of live account calendars whose `base_snapshot.icalUid` is the Event's `icalUid`
+    (series masters and single Events). The pairing transaction locks the calendars, then the
+    membership `FOR SHARE` (it writes nothing when the member has left), then the Events, and reads the plan again: a
+    plan that changed fails the job, which the queue retries. Then, as the sync's pairing does, it writes the binding
+    (`attendee` when the account is an attendee of an event someone else organizes, else `observer`; `writable` the
+    calendar's `readOnly` negated), moves the remote states to `bound_event_remote_state`, deletes and purges the
+    invitation and the personal Events, exceptions first. Nothing is written to the space Event except the member's
+    `response`, and, the states having moved and the writer being `CALENDAR_BINDING_WRITER`, no push is recorded and
+    no delete reaches the provider. A series pairs with its exceptions by `recurrenceId`: each exception's state names the
+    occurrence item of the space series that replaces the same start. A retry, or a second job, finds no copy left, and
+    one after a failure between the space and the personal step writes the same `response` and pairs once.
+  - A copy stays a personal Event, with its remote state and no binding, when it cannot pair as a whole: the Event or an
+    exception has a `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge, or an exception has no
+    state in the same calendar or no occurrence item of the same `recurrenceId` in the space series.
+  - An Invitations item linked to the paired Event is deleted and purged with it, and its notifications are resolved.
+    Its `status` `accepted`, `tentative` or `declined` becomes the member's `response` on the space Event, written
+    before the personal step by the system writer in a space transaction of the member; `pending`, `acknowledged` and
+    `cancelled` write no response.
 - **What each binding applies.** The classification of a member's bound states treats a state as live when the
   tenant's user has an `active` binding of its space Event and calendar. The change of a live state runs as below
   for a `sourceOfTruth` or `observer` binding of an `owner` or `editor`; an `attendee` binding and every binding of a

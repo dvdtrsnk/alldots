@@ -78,3 +78,27 @@ export async function enqueueCalendarBoundEventPush(
     { jobKey: calendarBoundEventPushJobKey(eventItemId), maxAttempts: 10, ...(runAt === undefined ? {} : { runAt }) },
   );
 }
+
+export type SpaceEventPairingTarget = { eventId: string } | { userId: string };
+
+export function calendarSpaceEventPairingJobKey(spaceId: string, target: SpaceEventPairingTarget): string {
+  return "eventId" in target
+    ? `calendar-space-event-pairing:${spaceId}:event:${target.eventId}`
+    : `calendar-space-event-pairing:${spaceId}:user:${target.userId}`;
+}
+
+/**
+ * Called in the space's scope, in the transaction that recorded what the job reads: the space Event's `sourceOfTruth`
+ * binding, or the member's active membership. `{ eventId }` pairs the members' copies of one space Event, `{ userId }`
+ * one member's copies of every space Event.
+ */
+export async function enqueueCalendarSpaceEventPairing(
+  client: Queryable,
+  spaceId: string,
+  target: SpaceEventPairingTarget,
+): Promise<void> {
+  await enqueueJob(client, CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING, target, {
+    jobKey: calendarSpaceEventPairingJobKey(spaceId, target),
+    maxAttempts: 5,
+  });
+}

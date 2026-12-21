@@ -5,6 +5,7 @@ import { normalizeEmail } from "../auth/emailNormalization.js";
 import { requireAffectedRows, requireSingleRow, runAfterCommit, withTransaction } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { NotFoundError, ValidationError } from "../errors.js";
+import { enqueueCalendarSpaceEventPairing } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { describeMailFailure } from "../mail/describeMailFailure.js";
 import { logger } from "./logger.js";
 import {
@@ -313,6 +314,9 @@ export async function acceptSpaceInvitation(pool: Pool, invitationId: string, us
       "space invitation acceptance",
     );
     await activateMembership(client, invitation.tenantId, userId, invitation.role);
+    await runInTenant(invitation.tenantId, () =>
+      enqueueCalendarSpaceEventPairing(client, invitation.tenantId, { userId }),
+    );
   });
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
 }
