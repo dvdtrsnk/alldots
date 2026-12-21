@@ -31,6 +31,16 @@ final class NoteKeyboardHold {
     /// until that block's editor takes it, or for the `window` at most.
     func editorLeft(_ blockId: String) {
         guard let editing = editingBlockId(), editing != blockId else { return }
+        hold()
+    }
+
+    /// Editing is about to move to another block: the hidden field takes the keyboard before the editor in use is
+    /// replaced, so that no turn of the run loop ends with no field holding it.
+    func holdForMove() {
+        hold()
+    }
+
+    private func hold() {
         #if canImport(UIKit)
         guard let field, field.window != nil else { return }
         field.becomeFirstResponder()

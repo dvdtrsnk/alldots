@@ -135,6 +135,7 @@ private extension ProjectContent {
     /// The notes of the project, edited in place under a heading that does not fold.
     var contentSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+            Divider()
             ProjectHeading(title: "project.content")
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier(CollectionsIdentifiers.projectContent)

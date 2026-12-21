@@ -31,6 +31,8 @@ final class NoteEditorViewModel: ObservableObject {
     @Published private(set) var state: NoteEditorState
     /// The block being edited; `nil` when nothing is.
     @Published private(set) var editingBlockId: String?
+    /// Called just before editing moves from one block to another.
+    var willMoveEditing: () -> Void = {}
     @Published private(set) var caretTarget: NoteCaretTarget?
     /// A format waiting for the next typed text at the cursor, and the request that set it.
     @Published private(set) var pendingMark: (mark: NoteEditorMark, request: Int)?
@@ -95,6 +97,7 @@ final class NoteEditorViewModel: ObservableObject {
 
     /// Starts editing `blockId` with the cursor `offset` units into its text.
     func beginEditing(_ blockId: String, at offset: Int) {
+        if let current = editingBlockId, current != blockId { willMoveEditing() }
         editingBlockId = blockId
         requests += 1
         caretTarget = NoteCaretTarget(blockId: blockId, offset: offset, request: requests)

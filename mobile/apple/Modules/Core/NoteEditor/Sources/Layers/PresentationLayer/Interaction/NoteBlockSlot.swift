@@ -125,18 +125,18 @@ private extension NoteBlockSlot {
             .accessibilityHidden(true)
     }
 
-    /// The mark of selection mode on the right: one ring of the same size selected or not, which a selected block
-    /// fills with a soft dot.
+    /// The mark of selection mode on the right: one small ring of the same size selected or not, which a selected
+    /// block fills with one flat colour.
     var mark: some View {
         Circle()
-            .strokeBorder(Theme.Colors.secondaryText.opacity(0.5), lineWidth: 1.5)
-            .background {
-                Circle()
-                    .fill(Theme.Colors.accent.opacity(0.75))
-                    .scaleEffect(presentation.isSelected ? 1 : 0.4)
-                    .opacity(presentation.isSelected ? 1 : 0)
+            .fill(Theme.Colors.accent.opacity(presentation.isSelected ? 1 : 0))
+            .overlay {
+                Circle().strokeBorder(
+                    presentation.isSelected ? Theme.Colors.accent : Theme.Colors.secondaryText.opacity(0.5),
+                    lineWidth: 1.5
+                )
             }
-            .frame(width: 22, height: 22)
+            .frame(width: 18, height: 18)
             .animation(.snappy(duration: 0.2), value: presentation.isSelected)
             .accessibilityHidden(true)
     }
