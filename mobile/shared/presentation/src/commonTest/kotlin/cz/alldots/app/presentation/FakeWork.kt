@@ -11,8 +11,8 @@ import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendance
 import cz.alldots.app.domain.EventAttendanceRepository
-import cz.alldots.app.domain.EventInvitee
 import cz.alldots.app.domain.EventBindingRepository
+import cz.alldots.app.domain.EventInvitee
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.Habit
 import cz.alldots.app.domain.HabitStats

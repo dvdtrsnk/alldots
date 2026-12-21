@@ -32,6 +32,7 @@ class SpaceSettingsViewModel internal constructor(
         load()
     }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: SpaceSettingsAction) {
         if (isClosed) return
         val current = state.value
@@ -204,19 +205,34 @@ class SpaceSettingsViewModel internal constructor(
             SpaceWrite.Done(emptyList())
         }
         val feedLink = spaceWrite { spaces.feedLink(spaceId) }
+        return when (members) {
+            is SpaceWrite.Failed -> members.failure.toRead()
+            is SpaceWrite.Done -> when (invitations) {
+                is SpaceWrite.Failed -> invitations.failure.toRead()
+                is SpaceWrite.Done -> when (feedLink) {
+                    is SpaceWrite.Failed -> feedLink.failure.toRead()
+                    is SpaceWrite.Done -> readWithSwitch(space, members.value, invitations.value, feedLink.value)
+                }
+            }
+        }
+    }
+
+    private suspend fun readWithSwitch(
+        space: Space,
+        members: List<SpaceMember>,
+        invitations: List<SpaceInvitation>,
+        feedLink: SpaceFeedLink,
+    ): SpaceRead {
         // A viewer has no switch to read.
         val writeThrough = if (space.role == SpaceRole.VIEWER) {
             SpaceWrite.Done(false)
         } else {
             spaceWrite { spaces.writeThrough(spaceId) }
         }
-        if (members !is SpaceWrite.Done || invitations !is SpaceWrite.Done ||
-            feedLink !is SpaceWrite.Done || writeThrough !is SpaceWrite.Done
-        ) {
-            val failed = listOf(members, invitations, feedLink, writeThrough).filterIsInstance<SpaceWrite.Failed>()
-            return failed.first().failure.toRead()
+        return when (writeThrough) {
+            is SpaceWrite.Failed -> writeThrough.failure.toRead()
+            is SpaceWrite.Done -> SpaceRead.Done(space.toState(members, invitations, feedLink, writeThrough.value))
         }
-        return SpaceRead.Done(space.toState(members.value, invitations.value, feedLink.value, writeThrough.value))
     }
 }
 

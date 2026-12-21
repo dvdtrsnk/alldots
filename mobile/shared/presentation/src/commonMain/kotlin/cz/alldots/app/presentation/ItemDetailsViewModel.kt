@@ -90,6 +90,7 @@ class DetailRepositories(val attendance: EventAttendanceRepository, val habits: 
  * Invitees added or removed show at once until the next read after the server took the change. An answer or a change
  * the server refuses shows a notice and the attendance as read.
  */
+@Suppress("TooManyFunctions") // The one owner of the sheet: each way it changes is a function.
 class ItemDetailsViewModel internal constructor(
     private val kind: ItemKind,
     private val itemId: String,
