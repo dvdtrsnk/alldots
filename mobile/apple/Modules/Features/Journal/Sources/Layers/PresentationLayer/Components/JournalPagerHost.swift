@@ -132,6 +132,11 @@ final class JournalPagerLayer {
 
 /// Hosts the diary's three slots of pages, each in a hosting controller of its own so that only the page in view is
 /// seen by accessibility, and moves them as `layer` says.
+/// How much a page may grow in one change before the pager's own height follows: the room a hosted page's bounds keep
+/// below the page. A section opened adds its rows, and the longer page must still fit the bounds it is first laid out
+/// against.
+private let hostedPageGrowthRoom: CGFloat = 6000
+
 struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
 
     // MARK: - Dependencies
@@ -233,11 +238,19 @@ struct JournalPagerHost<Content: View>: UIViewControllerRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             for (host, place) in zip(hosts, places) {
+                // A hosted page is laid out against the bounds it has, and overflows them centred. The pager's own
+                // height follows the page only after it changed, so a section opened on the page would first draw
+                // the longer page against the old bounds and move everything above it. Bounds with room below the
+                // page for what a change adds keep the page at the top; the pager's own view clips nothing and takes
+                // no touches outside its own height.
+                let width = view.bounds.width
+                let fitting = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
+                let page = host.sizeThatFits(in: fitting)
                 host.view.frame = CGRect(
-                    x: CGFloat(place) * view.bounds.width,
+                    x: CGFloat(place) * width,
                     y: 0,
-                    width: view.bounds.width,
-                    height: view.bounds.height
+                    width: width,
+                    height: max(view.bounds.height, page.height + hostedPageGrowthRoom)
                 )
             }
             CATransaction.commit()

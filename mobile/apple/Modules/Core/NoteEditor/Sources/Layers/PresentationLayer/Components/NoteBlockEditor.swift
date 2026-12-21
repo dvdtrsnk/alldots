@@ -33,6 +33,7 @@ struct NoteBlockEditor: View {
     @State private var softBreak = false
     @State private var batch = NoteTypingBatch()
     @FocusState private var isFocused: Bool
+    @State private var handoff = NoteFocusHandoff()
 
     // MARK: - Body
     var body: some View {
@@ -47,7 +48,7 @@ struct NoteBlockEditor: View {
             .overlay(alignment: .topLeading) { placeholderText }
             .onChange(of: text) { old, new in if new != lastRead { read(old: old, new: new) } }
             .onChange(of: selection) { keepAfterSentinel() }
-            .onChange(of: isFocused) { _, focused in if !focused { onBlur() } }
+            .onChange(of: isFocused) { _, focused in if !focused { blurred() } }
             .onChange(of: block.runs) { _, runs in follow(runs) }
             .onChange(of: caretTarget) { _, target in place(target) }
             .onChange(of: pendingMark) { _, mark in if let mark { applyPending(mark) } }
@@ -64,13 +65,14 @@ struct NoteBlockEditor: View {
             )
             .onAppear {
                 layOut(block.runs, keepingCursor: false)
-                place(caretTarget)
-                isFocused = true
+                place(caretTarget, focusing: false)
+                handoff.appeared { isFocused = true }
             }
             .onDisappear {
                 // The editor goes away: an edit still waiting is read now, while its block is still shown.
                 pendingRead?.cancel()
                 pendingRead = nil
+                handoff.cancel()
                 readUnread()
                 batch.flush()
             }
@@ -222,11 +224,17 @@ private extension NoteBlockEditor {
         if keepingCursor { moveCursor(to: min(offset, runs.map(\.text).joined().utf16.count)) }
     }
 
-    func place(_ target: NoteCaretTarget?) {
+    /// The focus left the editor: for good, or only because the editor of the block before it was still letting go
+    /// while this one took it.
+    func blurred() {
+        if !handoff.lost(focus: { isFocused = true }) { onBlur() }
+    }
+
+    func place(_ target: NoteCaretTarget?, focusing: Bool = true) {
         guard let target, target.blockId == block.id else { return }
         if NoteText.editedRuns(text) != block.runs { layOut(block.runs, keepingCursor: false) }
         moveCursor(to: target.offset)
-        isFocused = true
+        if focusing { isFocused = true }
     }
 
     func moveCursor(to offset: Int) {

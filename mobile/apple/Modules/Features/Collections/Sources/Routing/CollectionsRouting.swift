@@ -3,8 +3,8 @@ import Foundation
 
 /// Navigation the Collections feature requests. The app implements it on its own navigation stacks.
 ///
-/// The screens of the other features that a collection or an item reaches (the tasks, the mail, the mail signals, the
-/// notes and the agent of a project, the sheet of an event) are not built here: the app maps these requests
+/// The screens of the other features that a collection or an item reaches (the tasks, the mail, the mail signals and
+/// the agent of a project, the sheet of an event) are not built here: the app maps these requests
 /// to them.
 @MainActor
 public protocol CollectionsRouting: AnyObject {
@@ -24,7 +24,6 @@ public protocol CollectionsRouting: AnyObject {
     func showProjectMail(projectId: String, includeSubprojects: Bool)
     /// Which people, domains and keywords mark the project's mail, with the threads they match.
     func showProjectMailSignals(projectId: String)
-    func showProjectNotes(projectId: String)
     func showProjectAgent(projectId: String)
 }
 
@@ -39,6 +38,5 @@ final class PreviewCollectionsRouter: CollectionsRouting {
     func showProjectTasks(projectId: String, includeSubprojects: Bool) {}
     func showProjectMail(projectId: String, includeSubprojects: Bool) {}
     func showProjectMailSignals(projectId: String) {}
-    func showProjectNotes(projectId: String) {}
     func showProjectAgent(projectId: String) {}
 }

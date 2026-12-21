@@ -99,24 +99,28 @@ final class ItemViewModelTests: XCTestCase {
         let model = ScriptedItemScreenModel(
             state: state(databaseKey: "projects"),
             effects: [
-                .openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}"),
-                .openCollection(databaseId: "m", databaseKey: "threads", filterJson: nil),
-                .openCollection(databaseId: "f", databaseKey: "files", filterJson: "{\"a\":1}"),
-                .openCollection(databaseId: "x", databaseKey: "files", filterJson: nil),
+                .openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}", relationKey: nil),
+                .openCollection(databaseId: "m", databaseKey: "threads", filterJson: nil, relationKey: nil),
+                .openCollection(databaseId: "f", databaseKey: "files", filterJson: "{\"a\":1}", relationKey: nil),
+                .openCollection(databaseId: "x", databaseKey: "files", filterJson: nil, relationKey: nil),
+                .openCollection(databaseId: "e", databaseKey: "events", filterJson: nil, relationKey: "project"),
                 .close
             ]
         )
         let router = RouterSpy()
         let observer = Task { await ItemViewModel(itemId: "p1", model: model, router: router).observe() }
-        try await eventually { !router.collections.isEmpty }
+        try await eventually { router.collections.count == 2 }
         XCTAssertEqual(router.tasks, ["p1"])
         XCTAssertEqual(router.mail, ["p1"])
         XCTAssertEqual(router.tasksIncludeSubprojects, [true], "A project counts its subprojects until told otherwise")
         XCTAssertEqual(router.mailIncludeSubprojects, [true])
         XCTAssertEqual(
             router.collections,
-            [.matching(databaseKey: "files", databaseId: "f", filterJson: "{\"a\":1}", subtreeOf: "p1")],
-            "The related collection of a project that counts its subprojects names the subproject of each row"
+            [
+                .matching(databaseKey: "files", databaseId: "f", filterJson: "{\"a\":1}", subtreeOf: "p1"),
+                .ofItem(databaseKey: "events", relationKey: "project", itemId: "p1", includeSubprojects: true)
+            ],
+            "A collection the project has nothing in opens by the relation that holds the project"
         )
         observer.cancel()
     }
@@ -135,9 +139,9 @@ final class ItemViewModelTests: XCTestCase {
         let model = ScriptedItemScreenModel(
             state: projectState,
             effects: [
-                .openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}"),
-                .openCollection(databaseId: "m", databaseKey: "threads", filterJson: nil),
-                .openCollection(databaseId: "f", databaseKey: "files", filterJson: "{}"),
+                .openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}", relationKey: nil),
+                .openCollection(databaseId: "m", databaseKey: "threads", filterJson: nil, relationKey: nil),
+                .openCollection(databaseId: "f", databaseKey: "files", filterJson: "{}", relationKey: nil),
                 .close
             ]
         )
@@ -160,8 +164,8 @@ final class ItemViewModelTests: XCTestCase {
         let model = ScriptedItemScreenModel(
             state: state(databaseKey: "people"),
             effects: [
-                .openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}"),
-                .openCollection(databaseId: "m", databaseKey: "threads", filterJson: nil)
+                .openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}", relationKey: nil),
+                .openCollection(databaseId: "m", databaseKey: "threads", filterJson: nil, relationKey: nil)
             ]
         )
         let router = RouterSpy()
@@ -181,13 +185,11 @@ final class ItemViewModelTests: XCTestCase {
         viewModel.showProject(.tasks)
         viewModel.showProject(.mail)
         viewModel.showProject(.mailSignals)
-        viewModel.showProject(.notes)
         viewModel.showProject(.agent)
         viewModel.showProject(.files)
         XCTAssertEqual(router.tasks, ["p1"])
         XCTAssertEqual(router.mail, ["p1"])
         XCTAssertEqual(router.mailSignals, ["p1"])
-        XCTAssertEqual(router.notes, ["p1"])
         XCTAssertEqual(router.agents, ["p1"])
         XCTAssertEqual(
             router.collections,
@@ -214,15 +216,12 @@ final class ItemViewModelTests: XCTestCase {
         viewModel.showProject(.tasks)
         viewModel.showProject(.mail)
         viewModel.showProject(.files)
-        viewModel.showProject(.notes)
         XCTAssertEqual(router.tasksIncludeSubprojects, [false])
         XCTAssertEqual(router.mailIncludeSubprojects, [false])
         XCTAssertEqual(
             router.collections,
             [.ofItem(databaseKey: "files", relationKey: "projects", itemId: "p1", includeSubprojects: false)]
         )
-        // The notes of a project are its own whatever is counted: there is no flag to pass.
-        XCTAssertEqual(router.notes, ["p1"])
     }
 
     @MainActor

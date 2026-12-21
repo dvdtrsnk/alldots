@@ -28,6 +28,7 @@ import cz.alldots.app.domain.SortSpec
 const val PROJECTS = "db-projects"
 const val PEOPLE_DB = "db-people"
 const val FILES = "db-files"
+const val EVENTS = "db-events"
 
 private fun property(
     key: String,
@@ -108,6 +109,25 @@ val peopleDb = CollectionDatabase(
     color = null,
     searchPlaceholder = null,
     properties = listOf(property("name", PropertyKind.TITLE, filterable = false)),
+    quickFilters = emptyList(),
+    defaultSort = SortSpec("name", null, descending = false),
+    dateLabels = null,
+    collectionFilter = null,
+    pickerFilter = null,
+)
+
+/** A database with a relation property to the projects, which a project lists even with no item of it. */
+val eventsDb = CollectionDatabase(
+    id = EVENTS,
+    key = "events",
+    name = "Events",
+    icon = null,
+    color = null,
+    searchPlaceholder = null,
+    properties = listOf(
+        property("name", PropertyKind.TITLE, filterable = false),
+        property("project", PropertyKind.RELATION, target = PROJECTS),
+    ),
     quickFilters = emptyList(),
     defaultSort = SortSpec("name", null, descending = false),
     dateLabels = null,

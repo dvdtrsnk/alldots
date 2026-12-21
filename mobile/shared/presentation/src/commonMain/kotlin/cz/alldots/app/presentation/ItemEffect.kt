@@ -6,9 +6,15 @@ sealed interface ItemEffect {
 
     /**
      * Open a collection of the items a related collection of this item holds. [filterJson] is the filter that
-     * selects them, to be passed back to the collection as is.
+     * selects them, to be passed back to the collection as is. A collection the item has nothing in has no filter but
+     * a [relationKey]: the property of its database that holds the item.
      */
-    data class OpenCollection(val databaseId: String, val databaseKey: String?, val filterJson: String?) : ItemEffect
+    data class OpenCollection(
+        val databaseId: String,
+        val databaseKey: String?,
+        val filterJson: String?,
+        val relationKey: String?,
+    ) : ItemEffect
 
     /**
      * The item is gone, deleted or hidden because its app module was switched off; its screen is to be closed on its

@@ -62,11 +62,6 @@ extension AppCollectionsRouter: CollectionsRouting {
         )
     }
 
-    func showProjectNotes(projectId: String) {
-        leaveSheet()
-        context.push(.notes(itemId: projectId, tab: tab, space: space), in: tab)
-    }
-
     func showProjectAgent(projectId: String) {
         guard space == nil else { return }
         leaveSheet()

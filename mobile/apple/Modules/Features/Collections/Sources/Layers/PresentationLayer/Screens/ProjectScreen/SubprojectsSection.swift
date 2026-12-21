@@ -9,6 +9,7 @@ struct SubprojectsSection: View {
 
     // MARK: - Dependencies
     let project: ProjectView
+    @Binding var isOpen: Bool
     let send: (ItemAction) -> Void
     let open: (String) -> Void
 
@@ -21,15 +22,21 @@ struct SubprojectsSection: View {
     // MARK: - Body
     var body: some View {
         if !project.subprojects.isEmpty {
-            Section {
-                ForEach(project.subprojects) { line in row(line) }
-                Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
-                    .disabled(!controls.canEdit)
-                    .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
-            } header: {
-                header
-            } footer: {
-                Text("project.onlyThis.footer", bundle: .module)
+            ProjectSection(
+                title: "project.subprojects",
+                level: .two,
+                isOpen: $isOpen,
+                identifier: CollectionsIdentifiers.projectSubprojects
+            ) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+                    ForEach(project.subprojects) { line in row(line) }
+                    Toggle(isOn: ownItemsOnly) { Text("project.onlyThis", bundle: .module) }
+                        .disabled(!controls.canEdit)
+                        .accessibilityIdentifier(CollectionsIdentifiers.projectOnlyThis)
+                    Text("project.onlyThis.footer", bundle: .module)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.Colors.secondaryText)
+                }
             }
         }
     }
@@ -38,34 +45,17 @@ struct SubprojectsSection: View {
 // MARK: - Subviews
 private extension SubprojectsSection {
 
-    var header: some View {
-        HStack {
-            Text("project.subprojects", bundle: .module)
-        }
-        .accessibilityIdentifier(CollectionsIdentifiers.projectSubprojects)
-    }
-
     func row(_ line: SubprojectLine) -> some View {
-        Button { open(line.id) } label: {
-            HStack(spacing: Theme.Spacing.small) {
-                Circle()
-                    .fill(Color(hex: line.project.color) ?? Theme.Colors.accent)
-                    .frame(width: 10, height: 10)
-                Text(line.project.title)
-                    .foregroundStyle(line.project.closed ? Theme.Colors.secondaryText : Color.primary)
-                Spacer(minLength: 0)
-                if line.project.closed {
-                    Image(systemName: "checkmark.circle").foregroundStyle(Theme.Colors.secondaryText)
-                }
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
-            }
+        ProjectLinkHeading(
+            heading: ProjectHeading(
+                verbatim: line.project.title,
+                level: .three,
+                isDimmed: line.project.closed
+            ),
+            identifier: CollectionsIdentifiers.subprojectPrefix + line.id
+        ) { open(line.id) }
             .padding(.leading, Self.indent * CGFloat(line.depth - 1))
-            .contentShape(Rectangle())
-        }
-        .listRowButton()
-        .foregroundStyle(.primary)
-        .accessibilityLabel(Text(label(of: line)))
-        .accessibilityIdentifier(CollectionsIdentifiers.subprojectPrefix + line.id)
+            .accessibilityLabel(Text(label(of: line)))
     }
 
     /// The project's name, with that it is closed when it is, worded as one string so a translation can order it.
@@ -94,7 +84,7 @@ extension SubprojectsSection {
 
 // MARK: - Preview
 #Preview {
-    List {
+    ScrollView {
         SubprojectsSection(
             project: ProjectView(
                 parent: nil,
@@ -109,8 +99,10 @@ extension SubprojectsSection {
                 closeOffer: nil,
                 closing: false
             ),
+            isOpen: .constant(true),
             send: { _ in },
             open: { _ in }
         )
+        .padding()
     }
 }

@@ -91,7 +91,12 @@ extension SharedItemScreenModel {
         switch onEnum(of: effect) {
         case .openItem(let open): .openItem(itemId: open.itemId, databaseKey: open.databaseKey)
         case .openCollection(let open):
-            .openCollection(databaseId: open.databaseId, databaseKey: open.databaseKey, filterJson: open.filterJson)
+            .openCollection(
+                databaseId: open.databaseId,
+                databaseKey: open.databaseKey,
+                filterJson: open.filterJson,
+                relationKey: open.relationKey
+            )
         case .close: .close
         }
     }

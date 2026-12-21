@@ -220,6 +220,7 @@ private extension AppScene {
             CollectionsScreenFactory.item(
                 itemId: itemId,
                 makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
+                makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },
                 memberPicker: Self.memberPicker(in: space, composition: composition),
                 router: composition.collectionsRouter(in: tab, space: space)
             )
@@ -227,6 +228,7 @@ private extension AppScene {
             CollectionsScreenFactory.itemSheet(
                 itemId: itemId,
                 makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
+                makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },
                 memberPicker: Self.memberPicker(in: space, composition: composition),
                 router: AppCollectionsRouter(context: composition.navigation, tab: tab, closesSheet: true, space: space)
             )

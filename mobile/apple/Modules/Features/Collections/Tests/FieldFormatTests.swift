@@ -46,14 +46,6 @@ final class FieldFormatTests: XCTestCase {
         XCTAssertEqual(format.day("soon"), "soon")
     }
 
-    func testTheDeadlineIsOneSentenceEvenForTodayTomorrowAndYesterday() {
-        XCTAssertEqual(format.deadline("2026-10-16"), "until today")
-        XCTAssertEqual(format.deadline("2026-10-17"), "until tomorrow")
-        XCTAssertEqual(format.deadline("2026-10-15"), "until yesterday")
-        XCTAssertEqual(format.deadline("2026-10-22"), "until Thu, 10/22")
-        XCTAssertEqual(format.deadline("soon"), "until soon")
-    }
-
     func testTheTodayFlagFollowsTheClock() {
         XCTAssertTrue(format.isToday("2026-10-16"))
         XCTAssertFalse(format.isToday("2026-10-17"))

@@ -45,14 +45,12 @@ final class ItemViewModel: ObservableObject {
     }
 
     /// The screens a project's own rows reach: those of other features, and the projects above and below it. The tasks,
-    /// the mail and the files hold the subprojects' too unless the person chose "Only this project", and its notes
-    /// are the project's own whatever was chosen.
+    /// the mail and the files hold the subprojects' too unless the person chose "Only this project".
     func showProject(_ destination: ProjectDestination) {
         switch destination {
         case .tasks: router.showProjectTasks(projectId: itemId, includeSubprojects: includesSubprojects)
         case .mail: router.showProjectMail(projectId: itemId, includeSubprojects: includesSubprojects)
         case .mailSignals: router.showProjectMailSignals(projectId: itemId)
-        case .notes: router.showProjectNotes(projectId: itemId)
         case .agent: router.showProjectAgent(projectId: itemId)
         case .files:
             router.showCollection(
@@ -71,7 +69,7 @@ final class ItemViewModel: ObservableObject {
 /// Where a row of a project's screen leads.
 enum ProjectDestination: Equatable {
 
-    case tasks, mail, mailSignals, notes, agent, files
+    case tasks, mail, mailSignals, agent, files
     /// The parent of the project, or one of its subprojects.
     case project(String)
 }
@@ -96,16 +94,22 @@ private extension ItemViewModel {
             case DatabaseKey.events: router.showEvent(itemId: id)
             default: router.showItem(itemId: id, databaseKey: databaseKey)
             }
-        case .openCollection(let databaseId, let databaseKey, let filterJson):
-            openCollection(databaseId: databaseId, databaseKey: databaseKey, filterJson: filterJson)
+        case .openCollection(let databaseId, let databaseKey, let filterJson, let relationKey):
+            openCollection(
+                databaseId: databaseId,
+                databaseKey: databaseKey,
+                filterJson: filterJson,
+                relationKey: relationKey
+            )
         case .close:
             break
         }
     }
 
-    /// A related collection opens as a collection of the items it counts. Tasks and mail of a project belong to
-    /// other features, and a collection without a filter (mail threads) cannot be queried here.
-    func openCollection(databaseId: String, databaseKey: String?, filterJson: String?) {
+    /// A related collection opens as a collection of the items it counts; one a project has nothing in has no filter
+    /// but the relation that will hold the project. Tasks and mail of a project belong to other features, and a
+    /// collection with neither (mail threads) cannot be queried here.
+    func openCollection(databaseId: String, databaseKey: String?, filterJson: String?, relationKey: String?) {
         let isProject = state.header?.databaseKey == DatabaseKey.projects
         switch databaseKey {
         case DatabaseKey.tasks where isProject:
@@ -113,6 +117,17 @@ private extension ItemViewModel {
         case DatabaseKey.threads where isProject:
             router.showProjectMail(projectId: itemId, includeSubprojects: includesSubprojects)
         default:
+            if filterJson == nil, isProject, let databaseKey, let relationKey {
+                router.showCollection(
+                    .ofItem(
+                        databaseKey: databaseKey,
+                        relationKey: relationKey,
+                        itemId: itemId,
+                        includeSubprojects: includesSubprojects
+                    )
+                )
+                return
+            }
             guard let filterJson else { return }
             router.showCollection(
                 .matching(
