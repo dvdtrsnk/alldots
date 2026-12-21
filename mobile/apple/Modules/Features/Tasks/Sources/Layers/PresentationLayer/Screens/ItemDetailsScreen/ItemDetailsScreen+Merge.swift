@@ -33,6 +33,7 @@ extension View {
     }
 }
 
+// MARK: - Copy
 extension EventMergeRefusal {
 
     /// What the person is told when the server refused to merge the event.

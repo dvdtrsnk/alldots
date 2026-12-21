@@ -213,9 +213,8 @@ extension SharedDetailsMappingTests {
             canShare: canShare, shareSpaces: shareSpaces, shareProjectsSpaceId: shareProjectsSpaceId,
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
             shareRefusal: shareRefusal, mergeProposals: mergeProposals, merging: merging, mergeRefusal: mergeRefusal,
-            bindings: bindings, bindingEnded: bindingEnded,
-            responseGoesToCalendar: responseGoesToCalendar, cancelled: cancelled, bindingReadOnly: bindingReadOnly,
-            bindingRefused: bindingRefused
+            bindings: bindings, bindingEnded: bindingEnded, responseGoesToCalendar: responseGoesToCalendar,
+            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused
         )
     }
 }
