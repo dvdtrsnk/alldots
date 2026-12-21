@@ -85,6 +85,7 @@ class CollectionViewModel internal constructor(
             ::show,
             undo,
         ),
+        CollectionTableFlow(host, writes, { loaded }, ::show, ::change, writing, undo),
     )
 
     init {
@@ -142,7 +143,7 @@ class CollectionViewModel internal constructor(
                     val database = opening.value.database
                     owner = AppModuleKey.owningDatabase(database.key)
                     val chip = database.quickFilters.firstOrNull { it.isDefault } ?: database.quickFilters.firstOrNull()
-                    inputs = Inputs(quickKey = chip?.key)
+                    inputs = Inputs(quickKey = chip?.key, isTable = inputs.isTable)
                     val page = reader.read(inputs, database, null)
                     ensureActive()
                     publish(opening.value, page, previous = emptyList())

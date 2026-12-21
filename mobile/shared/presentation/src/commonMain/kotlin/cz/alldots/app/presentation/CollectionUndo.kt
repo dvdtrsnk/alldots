@@ -35,6 +35,17 @@ internal class CollectionUndo(
         )
     }
 
+    /** One step that changed several items: [undone] and [redone] hold a write for each; none is no step. */
+    fun record(kind: UndoKind, undone: List<UndoWrite>, redone: List<UndoWrite>) {
+        if (undone.isNotEmpty()) center.record(kind, undo = undone.inOrder(), redo = redone.inOrder())
+    }
+
+    fun deleted(itemIds: List<String>) = record(
+        UndoKind.DELETE_ITEM,
+        undone = itemIds.map { id -> { items.restore(id) } },
+        redone = itemIds.map { id -> { writes.delete(id) } },
+    )
+
     /** A project put under [after], or at the top for `null`, from under [before]. */
     fun moved(projectId: String, before: String?, after: String?) {
         center.record(UndoKind.MOVE_ITEM, undo = move(projectId, before), redo = move(projectId, after))
@@ -74,7 +85,7 @@ internal class CollectionUndo(
     }
 
     /** Reads the item as it is now, so the write names its version and a change made since is kept. */
-    private fun update(database: CollectionDatabase, itemId: String, values: Map<String, FieldValue?>): UndoWrite = {
+    fun update(database: CollectionDatabase, itemId: String, values: Map<String, FieldValue?>): UndoWrite = {
         when (val read = reads.item(itemId, emptyList())) {
             is RepositoryResult.Failure -> read
             is RepositoryResult.Content -> writes.update(database, itemId, read.value.version, values).map { }

@@ -3,7 +3,7 @@ package cz.alldots.app.presentation
 sealed interface CollectionAction {
     /**
      * A change to how the list is arranged: moving an item between sections, editing the choice a section stands for,
-     * or putting a project under another in the all-projects tree.
+     * putting a project under another in the all-projects tree, or ordering and editing the rows of a table.
      */
     sealed interface SectionChange : CollectionAction
 
@@ -73,6 +73,40 @@ sealed interface CollectionAction {
         /** Narrows the choice to the projects whose path holds [text]; an empty text shows them all. */
         data class SearchMovePicker(val text: String) : Tree
         data object CloseMovePicker : Tree
+    }
+
+    /** The collection as a table ([CollectionState.table]). */
+    sealed interface Table : SectionChange {
+        /** Fills [CollectionState.table] from now on; a screen without a table never asks for it. */
+        data object Show : Table
+
+        /**
+         * Orders the rows by the column [propertyKey], with no groups but those of the section property, or, with
+         * `null`, as the collection orders them itself.
+         */
+        data class Sort(val propertyKey: String?, val descending: Boolean) : Table
+
+        /** A change of the items [itemIds]. */
+        sealed interface Edit : Table {
+            val itemIds: List<String>
+        }
+
+        /**
+         * Writes a text-like property (text, long text, link, date, time), an empty text clearing it, or the title,
+         * which a blank text leaves as it is.
+         */
+        data class SetText(override val itemIds: List<String>, val propertyKey: String, val text: String) : Edit
+
+        /** Writes a number property; `null` clears it. */
+        data class SetNumber(override val itemIds: List<String>, val propertyKey: String, val number: Double?) : Edit
+        data class SetFlag(override val itemIds: List<String>, val propertyKey: String, val on: Boolean) : Edit
+
+        /** Writes a select (one key or none) or multi-select (any number of keys). */
+        data class SetChoices(override val itemIds: List<String>, val propertyKey: String, val keys: List<String>) :
+            Edit
+
+        /** Moves the items to the trash. */
+        data class Delete(override val itemIds: List<String>) : Edit
     }
 
     /** The filter sheet. */

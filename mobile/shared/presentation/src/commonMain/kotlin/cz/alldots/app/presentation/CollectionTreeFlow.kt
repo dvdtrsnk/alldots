@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ProjectTreeRefusal
 import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.MoveProject
 import cz.alldots.app.domain.ProjectContext
@@ -60,14 +61,21 @@ internal class CollectionTreeFlow(
         )
     }
 
-    /** [sections] of [now] with their projects nested; [sections] themselves when [now] has no tree. */
-    fun nest(now: CollectionLoaded, sections: List<CollectionSection>): List<CollectionSection> {
+    /**
+     * [sections] of [now] with their projects nested, the top-level ones by [status]; [sections] themselves when [now]
+     * has no tree.
+     */
+    fun nest(
+        now: CollectionLoaded,
+        sections: List<CollectionSection>,
+        status: CollectionProperty?,
+    ): List<CollectionSection> {
         val context = now.projects ?: return sections
         if (!seeded) {
             expanded = context.tree.ids.filterTo(mutableSetOf()) { context.tree.childrenOf(it).isNotEmpty() }
             seeded = true
         }
-        return nestSections(sections, now.opened.database, context, now.items, expanded)
+        return nestSections(sections, now.opened.database, context, now.items, expanded, status)
     }
 
     fun handle(action: CollectionAction.Tree) {

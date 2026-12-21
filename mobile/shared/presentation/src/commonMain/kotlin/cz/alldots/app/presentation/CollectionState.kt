@@ -144,7 +144,8 @@ data class ProjectTreeView(
  * be moved between those sections with [CollectionAction.MoveToSection]; [refreshing] is true while a new query runs
  * over the rows still on screen; [creating] while a new item or an uploaded file is saved; [writeFailure] is the last
  * write that failed. [tree] is set for the whole Projects database, which nests: its list is still sectioned by the
- * section property, and each section draws its projects as a tree ([CollectionSection.tree]).
+ * section property, and each section draws its projects as a tree ([CollectionSection.tree]). [table] is set once the
+ * screen asked for it ([CollectionAction.Table.Show]).
  */
 data class CollectionState(
     val phase: CollectionPhase = CollectionPhase.LOADING,
@@ -170,4 +171,5 @@ data class CollectionState(
     val creating: Boolean = false,
     val writeFailure: Failed? = null,
     val tree: ProjectTreeView? = null,
+    val table: CollectionTable? = null,
 )
