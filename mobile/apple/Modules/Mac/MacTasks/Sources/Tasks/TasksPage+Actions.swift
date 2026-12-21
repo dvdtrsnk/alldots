@@ -167,6 +167,12 @@ extension TasksPage {
             }
         }
         return [
+            // The keys of the app's own "New task", which here writes the task into the list.
+            MacCommand(
+                "tasks.new", title: String(localized: "tasks.add", bundle: .module), shortcut: MacShortcut("n")
+            ) {
+                beginNew()
+            },
             own("tasks.open", "tasks.menu.open", nil, .open),
             own("tasks.edit", "tasks.menu.edit", MacShortcut("e"), .edit),
             own(
