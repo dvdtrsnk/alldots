@@ -456,6 +456,7 @@ async function spaceFootprint(tenantId: string): Promise<Record<string, TableFoo
     "item_automation",
     "recording_requests",
     "transcript_action_item_states",
+    "task_recurrence",
   ];
   // `table` is a fixed literal from the `tables` array above, never caller input.
   const statement = tables

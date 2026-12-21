@@ -385,10 +385,6 @@ export function startExternalLink(session: Member): Promise<Answer> {
 }
 
 /**
- * Links a Google identity to `tenant`'s member through the web flow, then signs in on iOS with it and returns the
- * handoff code the callback sends to the app, unredeemed.
- */
-/**
  * The subject of the member's Google identity, linked through the web link flow by the first case that needs one: an
  * account links at most one identity per provider, and the cases share the fixture.
  */
