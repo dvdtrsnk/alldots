@@ -38,9 +38,23 @@ tab's NavigatorUI stack or sheet → the view `AppScene` provides for the
    names a screen that is gone and a push is wrongly skipped. `NavigationTests`
    pins the check, the adapter's `top` and the repeated registration.
 
+8. A screen pushed on a tab's NavigatorUI stack that fills the trailing side of
+   its navigation bar with a SwiftUI `.toolbar` (`ToolbarItem`,
+   `PlainToolbarItem`, `PlainToolbarItemGroup` with a trailing placement)
+   instead of `.trailingBarItems(_:)` from DesignSystem on its root `body`, or
+   a second `trailingBarItems` below the screen that owns the bar, or a
+   `UIBarButtonItem` or `navigationItem` write outside
+   `TrailingBarItemsBridge.swift` — medium: SwiftUI hands a toolbar to the
+   bar only after the screen is laid out, so the pushed screen's icons appear
+   after the slide, where Tasks, projects and the system Calendar show them
+   from the first frame; two lists write the same `navigationItem` and the
+   last wins. Rule ID: `NAV-BAR`.
+   (`docs/adr/2026-12-21-mobile-pushed-screens-list-their-trailing-bar-items-through-the-design-system.md`)
+
 Not findings: a feature ViewModel calling its injected router; a
 `NavigationStack` that a presented screen uses only for its own title and
-toolbar, as `AboutScreen` does; a presented sheet's own `NavigationStack`
+toolbar, as `AboutScreen` does; a sheet's, a principal item's and a form's
+cancel and confirmation items in `.toolbar`; a presented sheet's own `NavigationStack`
 whose path only mirrors a page its shared ViewModel keeps (`SleepScreen`: a pop
 sends the model's back intent), with no NavigatorUI controller and no app
 router involved; platform-native sheets and back gestures, and

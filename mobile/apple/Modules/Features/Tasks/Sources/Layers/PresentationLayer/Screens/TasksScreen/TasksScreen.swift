@@ -63,9 +63,7 @@ struct TasksScreen: View {
         content
             .navigationTitle(Text("tasks.title", bundle: .module))
             .navigationSubtitle(subtitle)
-            // The bar belongs to the screen, not to its loaded list, so the buttons are there from the first frame
-            // of the push.
-            .toolbar { toolbar }
+            .trailingBarItems(barItems)
             .alert(
                 Text("tasks.notice.title", bundle: .module),
                 isPresented: noticeShown,
@@ -263,46 +261,35 @@ extension TasksScreen {
             .accessibilityIdentifier(TasksIdentifiers.addArea)
     }
 
-    @ToolbarContentBuilder var toolbar: some ToolbarContent {
-        if !isSearching {
-            if session == nil {
-                PlainToolbarItem(placement: .primaryAction) {
-                    TasksFilterMenu(state: viewModel.state, send: viewModel.send)
-                }
-            }
-            PlainToolbarItem(placement: .primaryAction) { moreMenu }
-            if session == nil {
-                PlainToolbarItem(placement: .primaryAction) { searchButton }
-            } else {
-                ToolbarItem(placement: .confirmationAction) { doneButton }
-            }
+    var barItems: [BarItem] {
+        guard !isSearching else { return [] }
+        let more = BarItem.menu(
+            id: TasksIdentifiers.moreMenu,
+            label: String(localized: "tasks.more", bundle: .module),
+            systemImage: "ellipsis",
+            entries: [
+                .action(
+                    String(localized: "tasks.showDone", bundle: .module),
+                    id: TasksIdentifiers.showDone,
+                    isSelected: showDone.wrappedValue
+                ) { showDone.wrappedValue.toggle() }
+            ]
+        )
+        guard session == nil else {
+            let done = BarItem.button(
+                id: TasksIdentifiers.doneButton,
+                label: String(localized: "tasks.editor.done", bundle: .module),
+                systemImage: "checkmark",
+                isProminent: true
+            ) { commit() }
+            return [more, done]
         }
-    }
-
-    var moreMenu: some View {
-        Menu {
-            Toggle(isOn: showDone) {
-                Text("tasks.showDone", bundle: .module)
-            }
-            .accessibilityIdentifier(TasksIdentifiers.showDone)
-        } label: {
-            Image(systemName: "ellipsis")
-        }
-        .accessibilityLabel(Text("tasks.more", bundle: .module))
-        .accessibilityIdentifier(TasksIdentifiers.moreMenu)
-    }
-
-    var searchButton: some View {
-        Button(action: openSearch) { Image(systemName: "magnifyingglass") }
-            .accessibilityLabel(Text("tasks.search", bundle: .module))
-            .accessibilityIdentifier(TasksIdentifiers.search)
-    }
-
-    var doneButton: some View {
-        Button { commit() } label: { Image(systemName: "checkmark") }
-            .buttonStyle(.glassProminent)
-            .accessibilityLabel(Text("tasks.editor.done", bundle: .module))
-            .accessibilityIdentifier(TasksIdentifiers.doneButton)
+        let search = BarItem.button(
+            id: TasksIdentifiers.search,
+            label: String(localized: "tasks.search", bundle: .module),
+            systemImage: "magnifyingglass"
+        ) { openSearch() }
+        return [TasksFilterMenu.item(state: viewModel.state, send: viewModel.send), more, search]
     }
 
     /// The task deleted last, offered back for a moment.

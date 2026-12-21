@@ -15,13 +15,14 @@ struct ProjectContent: View {
     let send: (ItemAction) -> Void
     let show: (ProjectDestination) -> Void
     let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// The screen's, which shows the check that ends the editing in its bar.
+    let noteFocus: NoteEditorFocus
+    /// The screen's, whose bar has the settings button.
+    @Binding var isShowingSettings: Bool
 
     // MARK: - State
-    @State private var isShowingSettings = false
     /// The sections the person opened or closed from what the page shows by default.
     @State private var flipped: Set<PageSection> = []
-    /// Set while the notes are edited or their blocks are selected: the page then offers the check that ends it.
-    @StateObject private var noteFocus = NoteEditorFocus()
     /// Counts the sections the person opened or closed, for their haptic.
     @State private var folds = 0
 
@@ -52,17 +53,6 @@ struct ProjectContent: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .foldFeedback(folds)
-        .toolbar {
-            if noteFocus.isActive {
-                ToolbarItem(placement: .primaryAction) { NoteFocusDoneButton(focus: noteFocus) }
-            } else {
-                PlainToolbarItem(placement: .primaryAction) {
-                    Button { isShowingSettings = true } label: { Image(systemName: "slider.horizontal.3") }
-                        .accessibilityLabel(Text("project.settings", bundle: .module))
-                        .accessibilityIdentifier(CollectionsIdentifiers.projectSettings)
-                }
-            }
-        }
         .noteFormatBar(noteFocus)
         .closeOfferAlert(state.project, isEnabled: !isShowingSettings, send: send)
         .sheet(isPresented: $isShowingSettings) {

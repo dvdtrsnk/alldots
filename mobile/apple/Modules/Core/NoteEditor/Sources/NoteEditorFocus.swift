@@ -97,3 +97,18 @@ public struct NoteFocusDoneButton: View {
             .accessibilityIdentifier(NoteEditorIdentifiers.focusDone)
     }
 }
+
+// MARK: - Bar item
+extension NoteEditorFocus {
+
+    /// The check that ends the editing, for a screen that lists its navigation bar items.
+    @MainActor
+    public func doneBarItem() -> BarItem {
+        .button(
+            id: NoteEditorIdentifiers.focusDone,
+            label: String(localized: "noteEditor.done", bundle: .module),
+            systemImage: "checkmark",
+            isProminent: true
+        ) { [self] in end() }
+    }
+}

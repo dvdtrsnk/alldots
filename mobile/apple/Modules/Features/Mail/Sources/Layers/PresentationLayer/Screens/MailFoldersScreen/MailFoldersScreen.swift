@@ -17,14 +17,13 @@ struct MailFoldersScreen: View {
     var body: some View {
         content
             .navigationTitle(Text("mail.folders.title", bundle: .module))
-            .toolbar {
-                PlainToolbarItem(placement: .primaryAction) {
-                    Button { viewModel.send(.compose) } label: {
-                        Label { Text("mail.compose", bundle: .module) } icon: { Image(systemName: "square.and.pencil") }
-                    }
-                    .accessibilityIdentifier(MailIdentifiers.threadsCompose)
-                }
-            }
+            .trailingBarItems([
+                .button(
+                    id: MailIdentifiers.threadsCompose,
+                    label: String(localized: "mail.compose", bundle: .module),
+                    systemImage: "square.and.pencil"
+                ) { viewModel.send(.compose) }
+            ])
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MailIdentifiers.foldersScreen)
             .task { await viewModel.observe() }

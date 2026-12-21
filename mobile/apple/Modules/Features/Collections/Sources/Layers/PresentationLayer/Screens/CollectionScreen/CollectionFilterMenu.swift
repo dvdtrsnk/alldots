@@ -1,64 +1,61 @@
 import CoreKit
+import DesignSystem
 import SwiftUI
 
 /// The filter button of a collection's toolbar: a system menu with the quick filters the server declares for the
 /// database as a picker, and the full filter sheet below them. The symbol is filled while any filter narrows the
 /// collection beyond the quick filter.
-struct CollectionFilterMenu: View {
+enum CollectionFilterMenu {
 
-    // MARK: - Dependencies
-    let state: CollectionState
-    let send: (CollectionAction) -> Void
-
-    // MARK: - Body
-    var body: some View {
-        Menu {
-            if !state.quickFilters.isEmpty {
-                Picker(selection: quickFilterBinding) {
-                    ForEach(state.quickFilters) { chip in
-                        Text(chip.label).tag(String?.some(chip.key))
-                    }
-                } label: {
-                    Text("collection.quickFilters", bundle: .module)
-                }
-                .pickerStyle(.inline)
-            }
-            if state.header != nil {
-                Button { send(.filter(.open)) } label: {
-                    Label { filtersTitle } icon: { Image(systemName: "slider.horizontal.3") }
-                }
-                .accessibilityIdentifier(CollectionsIdentifiers.filterButton)
-            }
-        } label: {
-            Label {
-                Text("filter.button", bundle: .module)
-            } icon: {
-                Image(systemName: state.activeFilterCount > 0
-                    ? "line.3.horizontal.decrease.circle.fill"
-                    : "line.3.horizontal.decrease.circle")
-            }
-        }
-        .accessibilityIdentifier(CollectionsIdentifiers.filterMenu)
+    // MARK: - Item
+    @MainActor
+    static func item(state: CollectionState, send: @escaping (CollectionAction) -> Void) -> BarItem {
+        .menu(
+            id: CollectionsIdentifiers.filterMenu,
+            label: String(localized: "filter.button", bundle: .module),
+            systemImage: state.activeFilterCount > 0
+                ? "line.3.horizontal.decrease.circle.fill"
+                : "line.3.horizontal.decrease.circle",
+            entries: entries(state: state, send: send)
+        )
     }
 }
 
-// MARK: - Private
+// MARK: - Entries
 private extension CollectionFilterMenu {
 
-    var quickFilterBinding: Binding<String?> {
-        Binding(
-            get: { state.selectedQuickFilter },
-            set: { key in if let key, key != state.selectedQuickFilter { send(.selectQuickFilter(key)) } }
-        )
+    @MainActor
+    static func entries(state: CollectionState, send: @escaping (CollectionAction) -> Void) -> [BarMenuEntry] {
+        var entries: [BarMenuEntry] = []
+        if !state.quickFilters.isEmpty {
+            let choices = state.quickFilters.map { chip in
+                BarMenuEntry.action(chip.label, id: chip.key, isSelected: state.selectedQuickFilter == chip.key) {
+                    if chip.key != state.selectedQuickFilter { send(.selectQuickFilter(chip.key)) }
+                }
+            }
+            entries.append(.group(
+                String(localized: "collection.quickFilters", bundle: .module),
+                inline: true,
+                entries: choices
+            ))
+        }
+        if state.header != nil {
+            entries.append(.action(
+                filtersTitle(state),
+                id: CollectionsIdentifiers.filterButton,
+                systemImage: "slider.horizontal.3"
+            ) { send(.filter(.open)) })
+        }
+        return entries
     }
 
     /// "Filters" with the number of filters set in the sheet, when there are any.
-    var filtersTitle: Text {
-        guard state.activeFilterCount > 0 else { return Text("collection.filters.more", bundle: .module) }
-        return Text(String(
+    static func filtersTitle(_ state: CollectionState) -> String {
+        guard state.activeFilterCount > 0 else { return String(localized: "collection.filters.more", bundle: .module) }
+        return String(
             format: String(localized: "collection.filters.moreCount", bundle: .module),
             locale: .current,
             state.activeFilterCount
-        ))
+        )
     }
 }

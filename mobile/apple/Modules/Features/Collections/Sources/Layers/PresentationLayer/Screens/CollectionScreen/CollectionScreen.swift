@@ -48,9 +48,7 @@ struct CollectionScreen: View {
             // The bar belongs to the screen, not to its loaded content, so the title and the buttons are there from
             // the first frame of the push and the bar of the screen it comes from turns into them.
             .collectionSearchNavigationHidden(isSearching)
-            .toolbar {
-                if !isSearching { toolbar(viewModel.state) }
-            }
+            .trailingBarItems(isSearching ? [] : barItems(viewModel.state))
             .onChange(of: viewModel.state.header) { _, header in rememberTitle(header) }
             .onChange(of: selectedQuickFilterLabel) { _, _ in rememberTitle(viewModel.state.header) }
             .accessibilityElement(children: .contain)
@@ -251,42 +249,23 @@ private extension CollectionScreen {
         ) { toggle(section) }
     }
 
-    @ToolbarContentBuilder
-    func toolbar(_ state: CollectionState) -> some ToolbarContent {
-        PlainToolbarItemGroup(placement: .primaryAction) {
-            if state.phase != .error {
-                CollectionFilterMenu(state: state, send: viewModel.send)
-            }
-            Menu {
-                if state.layouts.count > 1 {
-                    Picker(selection: layoutBinding(state)) {
-                        ForEach(state.layouts, id: \.self) { layout in
-                            Label { layoutName(layout) } icon: { Image(systemName: layoutSymbol(layout)) }.tag(layout)
-                        }
-                    } label: { Text("collection.layout", bundle: .module) }
-                }
-                if !state.sorts.isEmpty {
-                    Section {
-                        ForEach(state.sorts) { sort in
-                            Button { viewModel.send(.selectSort(sort.axis)) } label: {
-                                Label(sort.name, systemImage: sortSymbol(sort.axis, state))
-                            }
-                        }
-                    } header: {
-                        Text("collection.sort", bundle: .module)
-                    }
-                }
-            } label: {
-                Image(systemName: layoutSymbol(state.layout))
-            }
-            .accessibilityLabel(Text("collection.options", bundle: .module))
-            .accessibilityIdentifier(CollectionsIdentifiers.layoutMenu)
-            Button(action: openSearch) {
-                Image(systemName: "magnifyingglass")
-            }
-            .accessibilityLabel(Text("picker.search", bundle: .module))
-            .accessibilityIdentifier(CollectionsIdentifiers.searchButton)
+    func barItems(_ state: CollectionState) -> [BarItem] {
+        var items: [BarItem] = []
+        if state.phase != .error {
+            items.append(CollectionFilterMenu.item(state: state, send: viewModel.send))
         }
+        items.append(.menu(
+            id: CollectionsIdentifiers.layoutMenu,
+            label: String(localized: "collection.options", bundle: .module),
+            systemImage: layoutSymbol(state.layout),
+            entries: optionEntries(state, send: viewModel.send)
+        ))
+        items.append(.button(
+            id: CollectionsIdentifiers.searchButton,
+            label: String(localized: "picker.search", bundle: .module),
+            systemImage: "magnifyingglass"
+        ) { openSearch() })
+        return items
     }
 
     @ViewBuilder
@@ -390,10 +369,6 @@ private extension CollectionScreen {
             get: { viewModel.state.writeFailure != nil },
             set: { if !$0 { viewModel.send(.dismissWriteFailure) } }
         )
-    }
-
-    func layoutBinding(_ state: CollectionState) -> Binding<CollectionLayout> {
-        Binding(get: { state.layout }, set: { viewModel.send(.selectLayout($0)) })
     }
 
 }

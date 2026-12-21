@@ -24,7 +24,7 @@ struct MailThreadScreen: View {
         content
             .navigationTitle(Text("mail.thread.title", bundle: .module))
             .inlineNavigationTitle()
-            .toolbar { toolbar }
+            .trailingBarItems(barItems)
             .alert(
                 Text("mail.failure.title", bundle: .module),
                 isPresented: actionFailed,
@@ -104,32 +104,32 @@ private extension MailThreadScreen {
         .accessibilityIdentifier(id)
     }
 
-    @ToolbarContentBuilder var toolbar: some ToolbarContent {
-        PlainToolbarItemGroup(placement: .primaryAction) {
-            Button { viewModel.send(.toggleFlag) } label: {
-                Label {
-                    Text(viewModel.state.flagged ? "mail.unflag" : "mail.flag", bundle: .module)
-                } icon: {
-                    Image(systemName: viewModel.state.flagged ? "flag.fill" : "flag")
-                }
-            }
-            .tint(viewModel.state.flagged ? .orange : nil)
-            .accessibilityIdentifier(MailIdentifiers.threadFlag)
-            if viewModel.state.archivedOrTrashed {
-                moveButton(.restore, "mail.restore", "arrow.uturn.backward", MailIdentifiers.threadRestore)
-            } else {
-                moveButton(.archive, "mail.archive", "archivebox", MailIdentifiers.threadArchive)
-            }
-            moveButton(.trash, "mail.trash", "trash", MailIdentifiers.threadTrash)
-        }
+    var barItems: [BarItem] {
+        let state = viewModel.state
+        let flag = BarItem.button(
+            id: MailIdentifiers.threadFlag,
+            label: String(localized: state.flagged ? "mail.unflag" : "mail.flag", bundle: .module),
+            systemImage: state.flagged ? "flag.fill" : "flag",
+            tint: state.flagged ? .orange : nil
+        ) { viewModel.send(.toggleFlag) }
+        let archive = state.archivedOrTrashed
+            ? moveItem(.restore, "mail.restore", "arrow.uturn.backward", MailIdentifiers.threadRestore)
+            : moveItem(.archive, "mail.archive", "archivebox", MailIdentifiers.threadArchive)
+        return [flag, archive, moveItem(.trash, "mail.trash", "trash", MailIdentifiers.threadTrash)]
     }
 
-    func moveButton(_ move: MailThreadMove, _ label: LocalizedStringKey, _ symbol: String, _ id: String) -> some View {
-        Button { viewModel.send(.move(move)) } label: {
-            Label { Text(label, bundle: .module) } icon: { Image(systemName: symbol) }
-        }
-        .disabled(viewModel.state.acting)
-        .accessibilityIdentifier(id)
+    func moveItem(
+        _ move: MailThreadMove,
+        _ label: String.LocalizationValue,
+        _ symbol: String,
+        _ id: String
+    ) -> BarItem {
+        .button(
+            id: id,
+            label: String(localized: label, bundle: .module),
+            systemImage: symbol,
+            isEnabled: !viewModel.state.acting
+        ) { viewModel.send(.move(move)) }
     }
 
     var dismissButton: some View {

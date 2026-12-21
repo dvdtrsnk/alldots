@@ -5,76 +5,84 @@ import SwiftUI
 /// The filter button of the Tasks navigation bar: a menu with the project to narrow the list to (and, once one is
 /// chosen, the switch that leaves out its subprojects), the flagged tasks only, the tasks of habits only and, while
 /// a filter is on, a way to clear them. The symbol is filled while a filter narrows the list.
-struct TasksFilterMenu: View {
+enum TasksFilterMenu {
 
-    // MARK: - Dependencies
-    let state: TasksState
-    let send: (TasksAction) -> Void
-
-    // MARK: - Body
-    var body: some View {
-        Menu {
-            Menu {
-                Picker(selection: project) {
-                    Text(allTitle).tag(String?.none)
-                    ForEach(state.projectOptions) { option in
-                        Text(Self.optionTitle(option)).tag(String?.some(option.id))
-                    }
-                } label: {
-                    Text("tasks.filter.project", bundle: .module)
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Label { Text("tasks.filter.project", bundle: .module) } icon: { Image(systemName: "folder") }
-            }
-            .accessibilityIdentifier(TasksIdentifiers.filterProject)
-            if state.projectId != nil {
-                Toggle(isOn: Self.ownItemsOnly(of: state, send: send)) {
-                    Text("tasks.filter.onlyThis", bundle: .module)
-                }
-                .accessibilityIdentifier(TasksIdentifiers.filterOnlyThis)
-            }
-            Toggle(isOn: flagged) {
-                Label { Text("tasks.filter.flagged", bundle: .module) } icon: { Image(systemName: "flag") }
-            }
-            .accessibilityIdentifier(TasksIdentifiers.filterFlagged)
-            if state.habitsEnabled {
-                Toggle(isOn: habits) {
-                    Label { Text("tasks.filter.habits", bundle: .module) } icon: { Image(systemName: "flame") }
-                }
-                .accessibilityIdentifier(TasksIdentifiers.filterHabits)
-            }
-            if state.filterActive {
-                Button(role: .destructive) { send(.clearFilters) } label: {
-                    Label { Text("tasks.clearFilters", bundle: .module) } icon: { Image(systemName: "xmark.circle") }
-                }
-                .accessibilityIdentifier(TasksIdentifiers.filterClear)
-            }
-        } label: {
-            Image(systemName: state.filterActive
+    // MARK: - Item
+    /// The filter button of the bar, with the menu that sets the filters.
+    @MainActor
+    static func item(state: TasksState, send: @escaping (TasksAction) -> Void) -> BarItem {
+        .menu(
+            id: TasksIdentifiers.filter,
+            label: String(localized: "tasks.filter.add", bundle: .module),
+            systemImage: state.filterActive
                 ? "line.3.horizontal.decrease.circle.fill"
-                : "line.3.horizontal.decrease.circle")
-        }
-        .accessibilityLabel(Text("tasks.filter.add", bundle: .module))
-        .accessibilityIdentifier(TasksIdentifiers.filter)
+                : "line.3.horizontal.decrease.circle",
+            entries: entries(state: state, send: send)
+        )
     }
 }
 
-// MARK: - State
+// MARK: - Entries
 private extension TasksFilterMenu {
 
-    var allTitle: String { String(localized: "tasks.filter.all", bundle: .module) }
-
-    var project: Binding<String?> {
-        Binding(get: { state.projectId }, set: { send(.setProject($0)) })
+    @MainActor
+    static func entries(state: TasksState, send: @escaping (TasksAction) -> Void) -> [BarMenuEntry] {
+        var entries: [BarMenuEntry] = [
+            .group(
+                String(localized: "tasks.filter.project", bundle: .module),
+                id: TasksIdentifiers.filterProject,
+                systemImage: "folder",
+                entries: projectChoices(state: state, send: send)
+            )
+        ]
+        if state.projectId != nil {
+            let onlyThis = ownItemsOnly(of: state, send: send)
+            entries.append(.action(
+                String(localized: "tasks.filter.onlyThis", bundle: .module),
+                id: TasksIdentifiers.filterOnlyThis,
+                isSelected: onlyThis.wrappedValue
+            ) { onlyThis.wrappedValue.toggle() })
+        }
+        entries.append(.action(
+            String(localized: "tasks.filter.flagged", bundle: .module),
+            id: TasksIdentifiers.filterFlagged,
+            systemImage: "flag",
+            isSelected: state.flaggedOnly
+        ) { send(.setFlaggedOnly(!state.flaggedOnly)) })
+        if state.habitsEnabled {
+            entries.append(.action(
+                String(localized: "tasks.filter.habits", bundle: .module),
+                id: TasksIdentifiers.filterHabits,
+                systemImage: "flame",
+                isSelected: state.habitsOnly
+            ) { send(.setHabitsOnly(!state.habitsOnly)) })
+        }
+        if state.filterActive {
+            entries.append(.action(
+                String(localized: "tasks.clearFilters", bundle: .module),
+                id: TasksIdentifiers.filterClear,
+                systemImage: "xmark.circle",
+                isDestructive: true
+            ) { send(.clearFilters) })
+        }
+        return entries
     }
 
-    var flagged: Binding<Bool> {
-        Binding(get: { state.flaggedOnly }, set: { send(.setFlaggedOnly($0)) })
-    }
-
-    var habits: Binding<Bool> {
-        Binding(get: { state.habitsOnly }, set: { send(.setHabitsOnly($0)) })
+    @MainActor
+    static func projectChoices(state: TasksState, send: @escaping (TasksAction) -> Void) -> [BarMenuEntry] {
+        let all = BarMenuEntry.action(
+            String(localized: "tasks.filter.all", bundle: .module),
+            id: "all",
+            isSelected: state.projectId == nil
+        ) { send(.setProject(nil)) }
+        let options = state.projectOptions.map { option in
+            BarMenuEntry.action(
+                optionTitle(option),
+                id: option.id,
+                isSelected: state.projectId == option.id
+            ) { send(.setProject(option.id)) }
+        }
+        return [all] + options
     }
 
     /// The path of the project with the number of tasks that choosing it leaves.
