@@ -1,0 +1,320 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// What the page around a conversation shows of it.
+struct SempThreadFace: Equatable {
+
+    var type = SempThreadType.chat
+    var threadId: String?
+    var title: String?
+    /// Changes when the list of chats has something new to show of this one.
+    var revision = 0
+}
+
+/// A conversation with Semp: the latest chat, a new one, a thread of the history, the thread of an Inbox item or the
+/// thread of an automatic task. What the conversation holds and how a message goes out is decided in Kotlin; this view
+/// shows it.
+struct SempConversation: View {
+
+    // MARK: - Dependencies
+    @StateObject private var store: ScreenStore<SempThreadState, SempThreadAction, SempThreadEffect>
+    @Binding private var draft: String
+    private let focus: Int
+    private let attach: (SempTarget) -> Void
+    private let describe: (SempThreadFace) -> Void
+    private let route: @MainActor @Sendable (SempThreadEffect) -> Void
+    @Environment(\.macPageIsActive)
+    private var isActive
+
+    // MARK: - Properties
+    @State private var isAtEnd = true
+    /// The entry that was first when older ones were asked for; it keeps its place once they are there.
+    @State private var firstBeforeOlder: String?
+
+    // MARK: - Init
+    init(
+        makeModel: @escaping @MainActor () -> any SempThreadScreenModel,
+        draft: Binding<String>,
+        focus: Int,
+        attach: @escaping (SempTarget) -> Void,
+        describe: @escaping (SempThreadFace) -> Void,
+        route: @escaping @MainActor @Sendable (SempThreadEffect) -> Void
+    ) {
+        _store = StateObject(wrappedValue: ScreenStore(makeModel()))
+        _draft = draft
+        self.focus = focus
+        self.attach = attach
+        self.describe = describe
+        self.route = route
+    }
+
+    // MARK: - Body
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .observing(store, onEffect: route)
+            .onChange(of: face, initial: true) { describe(face) }
+            .onChange(of: isActive) { _, active in
+                if active { store.send(.refresh) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if isActive { store.send(.refresh) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MacSempIdentifiers.thread)
+    }
+}
+
+// MARK: - State
+private extension SempConversation {
+
+    var state: SempThreadState { store.state }
+
+    var face: SempThreadFace {
+        SempThreadFace(
+            type: state.type, threadId: state.threadId, title: title,
+            revision: state.entries.count { $0.delivery == nil && $0.replyPhase != .working }
+        )
+    }
+
+    var title: String {
+        switch state.type {
+        case .chat:
+            state.title ?? String(localized: state.entries.isEmpty ? "semp.newChat.open" : "semp.thread.title", bundle: .module)
+        case .item: String(localized: "semp.thread.item", bundle: .module)
+        case .tick: state.tick?.name ?? state.title ?? String(localized: "semp.thread.tick", bundle: .module)
+        }
+    }
+
+    /// The database of every item a reply of this conversation changed, for the links to them.
+    var databaseKeys: [String: String] {
+        let pairs = state.entries.flatMap(\.changes).compactMap { change in
+            change.databaseKey.map { (change.itemId, $0) }
+        }
+        return Dictionary(pairs) { _, newer in newer }
+    }
+}
+
+// MARK: - Subviews
+private extension SempConversation {
+
+    @ViewBuilder var content: some View {
+        switch state.phase {
+        case .loading:
+            MacStatusView(.loading)
+        case .failure(let failure):
+            SempFailureView(failure: failure) { store.send(.retry) }
+        case .ready:
+            VStack(spacing: 0) {
+                if let notice = state.notice {
+                    SempNoticeBar(notice: notice, send: store.send).frame(maxWidth: SempStyle.conversationWidth)
+                }
+                timeline
+                VStack(spacing: 8) {
+                    if let failure = state.actionFailure { actionFailure(failure) }
+                    SempComposer(state: state, draft: $draft, focus: focus, send: store.send, attach: attach)
+                }
+                .frame(maxWidth: SempStyle.conversationWidth)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
+            }
+        }
+    }
+
+    var timeline: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if state.hasOlder { loadOlder }
+                    header
+                    if state.entries.isEmpty, state.type == .chat { SempEmptyChat(send: store.send).padding(.top, 56) }
+                    entries
+                    Color.clear.frame(height: 6).id(Self.end)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+                .frame(maxWidth: SempStyle.conversationWidth + 16)
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .defaultScrollAnchor(.top, for: .alignment)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.visibleRect.maxY < 120
+            } action: { _, atEnd in isAtEnd = atEnd }
+            .onChange(of: state.entries.last?.id) {
+                withAnimation(MacMetrics.animation) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            }
+            .onChange(of: state.entries.first?.id) { _, first in
+                guard let anchor = firstBeforeOlder, first != anchor else { return }
+                firstBeforeOlder = nil
+                proxy.scrollTo(anchor, anchor: .top)
+            }
+            .overlay(alignment: .bottom) {
+                if !isAtEnd {
+                    toEnd { withAnimation(MacMetrics.animation) { proxy.scrollTo(Self.end, anchor: .bottom) } }
+                }
+            }
+        }
+    }
+
+    static var end: String { "semp.thread.end" }
+
+    var entries: some View {
+        let days = SempDays.starts(of: state.entries)
+        let keys = databaseKeys
+        return ForEach(state.entries) { entry in
+            VStack(spacing: 0) {
+                if let day = days[entry.id] { dayLine(day) }
+                SempEntryView(
+                    entry: entry, isLast: entry.id == state.entries.last?.id, databaseKeys: keys, send: store.send
+                )
+            }
+            .id(entry.id)
+        }
+    }
+
+    func dayLine(_ day: Date) -> some View {
+        Text(verbatim: SempDays.title(of: day))
+            .font(MacTypography.caption.weight(.medium))
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder var header: some View {
+        switch state.type {
+        case .item: SempSubjectHeader(subject: state.subject).padding(.bottom, 20)
+        case .tick:
+            if let tick = state.tick { SempTickHeader(tick: tick, send: store.send).padding(.bottom, 20) }
+        case .chat: EmptyView()
+        }
+    }
+
+    var loadOlder: some View {
+        Button {
+            firstBeforeOlder = state.entries.first?.id
+            store.send(.loadOlder)
+        } label: {
+            HStack(spacing: 6) {
+                if state.loadingOlder { ProgressView().controlSize(.mini) }
+                Text("semp.thread.loadOlder", bundle: .module)
+            }
+        }
+        .buttonStyle(.macQuiet)
+        .disabled(state.loadingOlder)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 16)
+        .accessibilityIdentifier(MacSempIdentifiers.loadOlder)
+    }
+
+    func toEnd(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .background(Color(light: 0xFFFFFF, dark: 0x2A2B2F), in: Circle())
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.12)) }
+                .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .macHelp(Text("semp.thread.toEnd", bundle: .module))
+        .padding(.bottom, 10)
+        .accessibilityIdentifier(MacSempIdentifiers.toEnd)
+    }
+
+    func actionFailure(_ failure: Failed) -> some View {
+        SempBar(color: Theme.Colors.destructive, close: { store.send(.dismiss(.failure)) }) {
+            Text("semp.action.failed", bundle: .module).font(MacTypography.bodyStrong)
+            Text(verbatim: FailureKind.sempMessage(for: failure.kind))
+                .font(MacTypography.body)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier(MacSempIdentifiers.actionFailure)
+    }
+}
+
+/// A page of Semp that could not be read, in Semp's words.
+struct SempFailureView: View {
+
+    // MARK: - Dependencies
+    let failure: FailureKind?
+    let retry: @MainActor () -> Void
+
+    // MARK: - Body
+    var body: some View {
+        MacStatusView(.empty(
+            title: Text(verbatim: FailureKind.sempMessage(for: failure)),
+            symbol: "exclamationmark.triangle",
+            action: MacStatusView.Action(Text("semp.action.retry", bundle: .module), run: retry)
+        ))
+    }
+}
+
+/// The notice of a problem with Semp over the conversation: a click opens the status, the cross puts it away.
+private struct SempNoticeBar: View {
+
+    // MARK: - Dependencies
+    let notice: SempNotice
+    let send: (SempThreadAction) -> Void
+
+    // MARK: - Body
+    var body: some View {
+        SempBar(color: Theme.Colors.sempWaiting, open: { send(.open(.status)) }, close: { send(.dismiss(.notice)) }) {
+            Text(verbatim: notice.title).font(MacTypography.bodyStrong)
+            // Some problems have no more to say than their title.
+            if notice.text.trimmingCharacters(in: .punctuationCharacters) != notice.title {
+                Text(verbatim: notice.text).font(MacTypography.body).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+        .accessibilityIdentifier(MacSempIdentifiers.notice)
+    }
+}
+
+/// A coloured bar with a message that can be put away.
+private struct SempBar<Content: View>: View {
+
+    // MARK: - Dependencies
+    let color: Color
+    var open: (() -> Void)?
+    let close: () -> Void
+    @ViewBuilder let content: Content
+
+    // MARK: - Body
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            if let open {
+                Button(action: open) { message.contentShape(.rect) }.buttonStyle(.plain)
+            } else {
+                message
+            }
+            Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+                .buttonStyle(.macIcon)
+                .macHelp(Text("semp.notice.hide", bundle: .module))
+                .accessibilityIdentifier(MacSempIdentifiers.barClose)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .sempCard(tint: color)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var message: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 1) { content }.fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+    }
+}

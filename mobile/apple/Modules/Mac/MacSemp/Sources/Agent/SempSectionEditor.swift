@@ -1,0 +1,113 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// One part of the project's instructions. The text is edited here and sent to Kotlin when the person leaves the field
+/// or stops writing for a while, since a click elsewhere in a window does not always take the focus from a text; a text
+/// the server changed meanwhile replaces the draft.
+struct SempSectionEditor: View {
+
+    // MARK: - Dependencies
+    let section: SempSection
+    /// The text last read from the server; it only seeds and refreshes the draft, Kotlin decides whether a save is due.
+    let text: String
+    let save: (String) -> Void
+
+    // MARK: - Properties
+    @State private var draft: String
+    @State private var isFocused = false
+    @State private var focus = 0
+
+    // MARK: - Init
+    init(section: SempSection, text: String, save: @escaping (String) -> Void) {
+        self.section = section
+        self.text = text
+        self.save = save
+        _draft = State(initialValue: text)
+    }
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                title.font(MacTypography.body.weight(.semibold))
+            }
+            SempField(
+                text: $draft, placeholder: placeholder, identifier: MacSempIdentifiers.sectionPrefix + name,
+                fontSize: 13, minHeight: 36, maxHeight: 360, focus: focus, onKey: leave
+            ) { isFocused = $0 }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .sempCard()
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Theme.Colors.appAccent.opacity(isFocused ? 0.5 : 0))
+                .allowsHitTesting(false)
+        }
+        .contentShape(.rect)
+        .onTapGesture { focus += 1 }
+        .onChange(of: isFocused) { _, focused in
+            if !focused { save(draft) }
+        }
+        .onChange(of: text) { _, newText in
+            if !isFocused { draft = newText }
+        }
+        .task(id: draft) {
+            guard draft != text, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            save(draft)
+        }
+        .onDisappear { save(draft) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    /// Escape ends the writing; every other key is the text's own.
+    private func leave(_ key: SempField.Key) -> Bool {
+        guard key == .escape else { return false }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        return true
+    }
+}
+
+// MARK: - Subviews
+private extension SempSectionEditor {
+
+    var name: String {
+        switch section {
+        case .purpose: "purpose"
+        case .allowed: "allowed"
+        case .notAllowed: "notAllowed"
+        case .general: "general"
+        }
+    }
+
+    var color: Color {
+        switch section {
+        case .purpose: Theme.Colors.appAccent
+        case .allowed: Theme.Colors.sempSuccess
+        case .notAllowed: Theme.Colors.destructive
+        case .general: Theme.Colors.secondaryText
+        }
+    }
+
+    var title: Text {
+        switch section {
+        case .purpose: Text("semp.agent.section.purpose", bundle: .module)
+        case .allowed: Text("semp.agent.section.allowed", bundle: .module)
+        case .notAllowed: Text("semp.agent.section.notAllowed", bundle: .module)
+        case .general: Text("semp.agent.section.general", bundle: .module)
+        }
+    }
+
+    var placeholder: String {
+        switch section {
+        case .purpose: String(localized: "semp.agent.placeholder.purpose", bundle: .module)
+        case .allowed: String(localized: "semp.agent.placeholder.allowed", bundle: .module)
+        case .notAllowed: String(localized: "semp.agent.placeholder.notAllowed", bundle: .module)
+        case .general: String(localized: "semp.agent.placeholder.general", bundle: .module)
+        }
+    }
+}
