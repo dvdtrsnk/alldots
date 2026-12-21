@@ -269,8 +269,9 @@ The UI tests sign in to a backend they own instead of whatever session the simul
 `mobile/scripts/ui-test-server.mjs` starts it: a throwaway Postgres and the API of the built
 `backend/` on free loopback ports, in a new temporary directory (the only place it writes), with
 the migrations, the seed and the tenancy check run, one owner created through `POST /api/setup`
-with a generated password, and one space named `UI test space` with a project and a task in it,
-all made through the API. It prints one JSON line `{serverUrl, email, password, spaceName}` and keeps
+with a generated password, one space named `UI test space` with a project, a task and an event in it,
+and four projects of the owner's own in three tag sections (the all-projects list shows them), all
+made through the API. It prints one JSON line `{serverUrl, email, password, spaceName}` and keeps
 running until it receives SIGINT, SIGTERM or SIGHUP, or until the process that started it is gone;
 then it stops the API and Postgres and deletes the directory. `backend/` must be built first
 (`pnpm install --frozen-lockfile && pnpm run build` in `backend/`); the server refuses to start
@@ -284,6 +285,9 @@ server's `node --test` tests (`scripts/ui-test-server.test.mjs`) cover what need
 the arguments, the output line, the start of the server as a child process, the removal of its
 directory and the order of its shutdown. A run that starts the real server (`ui-test-server.mjs`
 with a built `backend/`) takes about 40 seconds before the first test.
+
+A launch that names the test server also forgets the deployment an earlier launch picked in the debug
+menu, so that every flow of the `AlldotsUITests` scheme signs in to the server whatever ran before it.
 
 Run alone, the UI tests need no server: without the `TEST_RUNNER_` variables the flows that
 sign in launch the app as it is, with whatever session the simulator holds.

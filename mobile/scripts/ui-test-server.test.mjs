@@ -7,11 +7,13 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   buildFiles,
+  createOwnProjects,
   createShutdown,
   createSpaceContent,
   dayInTimeZone,
   findPostgresBin,
   missingBuild,
+  OWN_PROJECTS,
   parseArguments,
   readyLine,
   redact,
@@ -88,6 +90,58 @@ describe("the seeded space content", () => {
       createSpaceContent("http://server", "token", { id: "s1", timezone: "UTC" }, "owner-1", send),
       /the space has no events database/,
     );
+  });
+});
+
+describe("the seeded projects of the owner", () => {
+  const fakeServer = () => {
+    const sent = [];
+    const send = async (_serverUrl, method, path, { body } = {}) => {
+      sent.push({ method, path, body });
+      if (path === "/api/databases") return { databases: [{ key: "tasks", id: "db-tasks" }, { key: "projects", id: "db-projects" }] };
+      if (path === "/api/properties?databaseId=db-projects") {
+        return { properties: [{ key: "name", id: "p-name" }, { key: "tags", id: "p-tags" }] };
+      }
+      if (path === "/api/properties/p-tags/options") return { key: `key-${body.label}`, label: body.label };
+      return { id: `item-${sent.length}` };
+    };
+    return { sent, send };
+  };
+
+  it("are made in the owner's own projects database, each holding the one tag that is its section", async () => {
+    const { sent, send } = fakeServer();
+
+    await createOwnProjects("http://server", "token", send);
+
+    const options = sent.filter((request) => request.path === "/api/properties/p-tags/options");
+    assert.deepEqual(
+      options.map((request) => request.body.label),
+      ["UI test tag one", "UI test tag two", "UI test tag three"],
+    );
+    const items = sent.filter((request) => request.path === "/api/databases/db-projects/items");
+    assert.deepEqual(
+      items.map((request) => request.body.properties),
+      OWN_PROJECTS.map(({ name, tag }) => ({ name, status: "inProgress", tags: [`key-${tag}`] })),
+    );
+    assert.ok(sent.indexOf(options.at(-1)) < sent.indexOf(items[0]), "every tag exists before a project holds it");
+  });
+
+  it("lie at the top level and give the project flows what they look for", () => {
+    const sections = Map.groupBy(OWN_PROJECTS, (project) => project.tag);
+    assert.ok(sections.size >= 3, "three sections: one to leave, one to keep a project, one to drop on");
+    assert.ok([...sections.values()][0].length >= 2, "the first section keeps a project when another leaves it");
+    assert.equal(new Set(OWN_PROJECTS.map((project) => project.name)).size, OWN_PROJECTS.length);
+    assert.ok(OWN_PROJECTS.every((project) => typeof project.tag === "string"), "one tag each, so each shows once");
+  });
+
+  it("fail when the owner has no projects database or it has no tags property", async () => {
+    await assert.rejects(
+      createOwnProjects("http://server", "token", async () => ({ databases: [] })),
+      /the owner has no projects database/,
+    );
+    const send = async (_serverUrl, _method, path) =>
+      path === "/api/databases" ? { databases: [{ key: "projects", id: "db-projects" }] } : { properties: [{ key: "name", id: "p" }] };
+    await assert.rejects(createOwnProjects("http://server", "token", send), /the projects database has no tags property/);
   });
 });
 

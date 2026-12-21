@@ -118,6 +118,23 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
 
         XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, preview: nil).load(), "development")
     }
+
+    func testForgettingTheChoiceInTheSameBuildLeavesTheDefaultDeployment() throws {
+        let suite = "ServerEnvironmentBridgeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preview = PreviewConfiguration(
+            serverURL: "http://127.0.0.1:4100", label: "ui-test", iteration: 4100, email: "a@b.test", password: "x"
+        )
+        let storage = DefaultsServerEnvironmentStorage(defaults: defaults, preview: preview)
+        XCTAssertNil(storage.load())
+        storage.save(key: "production")
+        XCTAssertEqual(storage.load(), "production")
+
+        DefaultsServerEnvironmentStorage.forgetChoice(in: defaults)
+
+        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults, preview: preview).load())
+    }
 }
 
 // MARK: - Helpers
