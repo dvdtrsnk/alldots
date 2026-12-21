@@ -371,6 +371,25 @@ describe("pairing a member's copy of a space Event by its UID", () => {
     expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(0);
   });
 
+  it("pairs a series whose override names no recurrence without writing an item or a state for the override", async () => {
+    const world = await newWorld({ aEvents: [weekly("weekly")] });
+    const masterId = await attach(world, "weekly");
+    const nameless = exception("weekly-b-1", "weekly-b", "2026-12-09T09:00", "2026-12-09");
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    world.b.fake.putEvent("work", { ...nameless, fields: { ...nameless.fields, recurrenceId: null } });
+
+    await pass(world.b);
+
+    expect(await boundRows(world.b)).toMatchObject([{ remote_id: "weekly-b", space_event_id: masterId }]);
+    expect(
+      await count(
+        "SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = $2",
+        [world.space, masterId],
+      ),
+    ).toBe(0);
+    expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(0);
+  });
+
   it.each([
     { first: "a", then: "b" },
     { first: "b", then: "a" },

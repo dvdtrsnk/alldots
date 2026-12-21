@@ -21,8 +21,7 @@ import {
   type BindingRole,
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
-import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
-import { parseOccurrenceId } from "./eventOccurrenceId.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 
 const attachBodySchema = z.strictObject({
   spaceId: z.uuid(),

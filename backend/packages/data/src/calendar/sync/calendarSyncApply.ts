@@ -577,7 +577,7 @@ async function pairRemoteEvents(
     for (const override of candidate.overrides) paired.add(override);
     for (const override of candidate.overrides) {
       const recurrenceId = override.fields.recurrenceId;
-      if (recurrenceId !== null && match.occurrences.has(recurrenceId)) continue;
+      if (recurrenceId === null || match.occurrences.has(recurrenceId)) continue;
       pass.boundOperations.push({
         target: candidate.target,
         change: { kind: "create", live: outcome.paired, event: override },
