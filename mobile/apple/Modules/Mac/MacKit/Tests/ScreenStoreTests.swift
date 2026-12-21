@@ -26,6 +26,28 @@ final class ScreenStoreTests: XCTestCase {
         XCTAssertEqual(model.actions, [.retry])
     }
 
+    func testAnActionSentNowIsAnsweredBeforeTheNextOne() {
+        let model = AnsweringModel()
+        let store = ScreenStore(model)
+        store.sendNow(2)
+        XCTAssertEqual(store.state, 2)
+        store.sendNow(3)
+        XCTAssertEqual(store.state, 5)
+    }
+
+    func testAStateTheStreamDeliversLateDoesNotUndoAnActionSentNow() async throws {
+        let model = AnsweringModel()
+        let store = ScreenStore(model)
+        let observing = Task { await store.observe() }
+        defer { observing.cancel() }
+        try await eventually { model.stream != nil }
+        store.sendNow(2)
+        model.stream?.yield(1)
+        model.state = 7
+        model.stream?.yield(3)
+        try await eventually { store.state == 7 }
+    }
+
     func testReleasingTheStoreReleasesTheModel() {
         weak var released: ScriptedOverviewScreenModel?
         do {
@@ -43,4 +65,18 @@ final class ScreenStoreTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
     }
+}
+
+/// Adds every action to its state at once.
+@MainActor
+private final class AnsweringModel: ScreenModel {
+
+    var state = 0
+    var stream: AsyncStream<Int>.Continuation?
+
+    func states() -> AsyncStream<Int> { AsyncStream { stream = $0 } }
+
+    func effects() -> AsyncStream<Never> { AsyncStream { $0.finish() } }
+
+    func send(_ action: Int) { state += action }
 }
