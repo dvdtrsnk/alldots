@@ -139,6 +139,7 @@ private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean):
     failure = error?.let { SempReplyFailure(it.code, it.message) },
     incomplete = incomplete,
     canRegenerate = role == SempRole.ASSISTANT && status == SempMessageStatus.DONE && isLastAssistant,
+    createdAt = createdAt,
 )
 
 private fun SempMessage.toRunChip(data: SempThreadData): SempRunChip? {
