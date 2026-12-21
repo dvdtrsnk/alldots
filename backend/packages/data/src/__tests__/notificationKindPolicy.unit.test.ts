@@ -60,6 +60,7 @@ describe("notification kind policy", () => {
       calendar_event_changed: "calendarChanges",
       calendar_event_cancelled: "calendarChanges",
       calendar_change_overwritten: "calendarChanges",
+      calendar_merge_proposed: "calendarChanges",
       space_invitation: "invites",
       space_member_removed: "invites",
       space_role_changed: "invites",

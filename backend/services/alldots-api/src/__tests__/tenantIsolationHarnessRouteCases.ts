@@ -183,6 +183,24 @@ import {
   workerJobs,
 } from "./tenantIsolationHarness.js";
 
+/** An Event of the tenant with an open merge proposal for a space Event of a space nobody is a member of. */
+async function seedMergeProposal(tenant: TenantFixture): Promise<{ eventId: string; proposalId: string }> {
+  const eventId = await createItemAs(tenant, "events", { name: "Merge probe", date: "2026-10-16" });
+  const { rows } = await adminPool.query<{ id: string }>(
+    `INSERT INTO event_merge_proposals (tenant_id, event_item_id, space_tenant_id, space_event_id)
+     VALUES ($1, $2, $3, $4) RETURNING id`,
+    [tenant.tenantId, eventId, randomUUID(), randomUUID()],
+  );
+  return { eventId, proposalId: rows[0]?.id ?? "" };
+}
+
+async function mergeProposalState(proposalId: string): Promise<string | undefined> {
+  const { rows } = await adminPool.query<{ state: string }>("SELECT state FROM event_merge_proposals WHERE id = $1", [
+    proposalId,
+  ]);
+  return rows[0]?.state;
+}
+
 export const ROUTE_CASES: Record<string, RouteCase> = {
   "project guidance read": async () => {
     const own = await sendOk(b.member, GET(`/api/projects/${b.projectItemId}/agent-guidance`));
@@ -3363,6 +3381,36 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const answer = await expectForeign404(b.member, [foreignEventId], ([id]) => bindingOf(id));
     expectNoneOf(answer.text, [foreignEventId], "B's refusal");
     expect((await send(b.member, bindingOf(ownEventId))).status).toBe(404);
+  },
+  // A proposal is a row of its member's own tenant; its space is a stranger's, so nothing here can be accepted.
+  "event merge proposals": async () => {
+    const [own, foreign] = [await seedMergeProposal(b), await seedMergeProposal(a)];
+    const listOf = (eventId: string | undefined): Request => GET(`/api/events/${eventId}/merge-proposals`);
+    const answer = await expectForeignLikeRandom(b.member, [foreign.eventId], ([id]) => listOf(id));
+    expect(answer.status).toBe(200);
+    expectNoneOf(answer.text, [foreign.proposalId, foreign.eventId], "B's answer");
+    // B's own proposal names a space B is not a member of, so it is not offered either.
+    expect(await sendOk(b.member, listOf(own.eventId))).toBe("[]");
+  },
+  "event merge proposal accept": async () => {
+    const [own, foreign] = [await seedMergeProposal(b), await seedMergeProposal(a)];
+    const acceptOf = (id: string | undefined): Request => POST(`/api/calendar/merge-proposals/${id}/accept`);
+    const answer = await expectForeign404(b.member, [foreign.proposalId], ([id]) => acceptOf(id));
+    expectNoneOf(answer.text, [foreign.proposalId, foreign.eventId], "B's refusal");
+    expect(await mergeProposalState(foreign.proposalId)).toBe("open");
+    // The space of B's own proposal is none B belongs to.
+    expect((await send(b.member, acceptOf(own.proposalId))).status).toBe(404);
+    expect(await mergeProposalState(own.proposalId)).toBe("open");
+  },
+  "event merge proposal dismiss": async () => {
+    const [own, foreign] = [await seedMergeProposal(b), await seedMergeProposal(a)];
+    const dismissOf = (id: string | undefined): Request => POST(`/api/calendar/merge-proposals/${id}/dismiss`);
+    const answer = await expectForeign404(b.member, [foreign.proposalId], ([id]) => dismissOf(id));
+    expectNoneOf(answer.text, [foreign.proposalId, foreign.eventId], "B's refusal");
+    expect(await mergeProposalState(foreign.proposalId)).toBe("open");
+    expect((await send(b.member, dismissOf(own.proposalId))).status).toBe(200);
+    expect(await mergeProposalState(own.proposalId)).toBe("dismissed");
+    expect(await mergeProposalState(foreign.proposalId)).toBe("open");
   },
   "event page ensure": async () => {
     const seed = async (tenant: TenantFixture): Promise<{ seriesId: string; eventsDatabaseId: string }> => {

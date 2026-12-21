@@ -67,6 +67,8 @@
   "notification.calendar_event_changed.title": "{calendar}",
   "notification.calendar_event_cancelled.title": "{calendar}",
   "notification.calendar_change_overwritten.title": "{calendar}",
+  "notification.calendar_merge_proposed.title": "Možná duplicitní událost",
+  "notification.calendar_merge_proposed.body": "Událost „{event}“ ve vašem kalendáři vypadá jako událost v prostoru {space}. Sloučit je?",
   "calendarChange.added.timed": "Nová událost {event}, {day} {time}",
   "calendarChange.added.timedByPerson": "{person} přidal(a) {event}, {day} {time}",
   "calendarChange.added.allDay": "Nová událost {event}, {day}",

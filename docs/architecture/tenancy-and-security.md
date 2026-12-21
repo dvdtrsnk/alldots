@@ -106,6 +106,16 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   member's active rows in the transaction that ends the membership, a change of role to `viewer` ends their
   `sourceOfTruth` rows only, the erasure of a deleted account's membership of a space keeps them, ended, with
   `user_id` null, and the purge of a space deletes them before it deletes the space's memberships.
+- `event_merge_proposals` is a tenant table of the member's personal tenant (`id`, `tenant_id`, `event_item_id`,
+  `space_tenant_id`, `space_event_id`, `state`, `created_at`, `decided_at`) with the primary key `(tenant_id, id)`, a
+  composite key from `event_item_id` to `items` that deletes with the Event, and a unique index over `(tenant_id,
+  event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal Event into a space Event (see *Calendar
+  bindings* in `domain-calendar-tasks-and-media.md`). `space_tenant_id` and `space_event_id` name rows of another tenant
+  and have no key; the space is read only as the member, in the member's own scope, one tenant at a time. Its only writer
+  is `calendar/eventMergeProposals.ts`. `GET /api/events/:id/merge-proposals` and `POST
+  /api/calendar/merge-proposals/:id/{accept,dismiss}` are personal-form routes that reach the table through the session's
+  user (`inPersonalTenantOf`) and answer another user's proposal, and an id that is none, with 404 (an empty list for the
+  `GET`); the space form answers 404.
 - The attach operation is the one write that spans two tenants: one transaction in the member's personal tenant, one
   in the space, each in its own scope and in sequence, never one transaction over both. Its personal side is reached
   through the session's user (`inPersonalTenantOf`), never through an id from the request. `GET /api/events/:id/bindings`

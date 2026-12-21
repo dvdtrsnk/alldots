@@ -136,6 +136,16 @@ const KEYS: ItemKey[] = [
       ]),
   },
   {
+    table: "event_merge_proposals",
+    column: "event_item_id",
+    behaviour: "cascade",
+    insert: (c, id) =>
+      c.query(
+        "INSERT INTO event_merge_proposals (event_item_id, space_tenant_id, space_event_id) VALUES ($1, $2, $3)",
+        [id, randomUUID(), randomUUID()],
+      ),
+  },
+  {
     table: "bound_event_remote_state",
     column: "calendar_item_id",
     behaviour: "cascade",

@@ -7,12 +7,16 @@
 // Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing, the space
 // takes the member's answer to an invitation as their `response` on the Event, and the personal tenant pairs the copies.
 // The last one pairs as the sync does: under the membership's share lock it writes the binding, moves the remote states
-// to `bound_event_remote_state` and removes the personal Events and the invitation, none of which reaches the provider. A retry after a failure between the transactions finds the same plan, writes the same answer and
-// pairs once.
+// to `bound_event_remote_state` and removes the personal Events and the invitation, none of which reaches the provider. A
+// retry after a failure between the transactions finds the same plan, writes the same answer and pairs once.
 //
 // A copy is left as it is, with its remote state, when it cannot be paired as a whole: the Event or one of its exceptions
 // has a transcript, action items, hosted or completed tasks or files, or an exception has no state of the same calendar
 // or no occurrence of the space series with its `recurrenceId`.
+//
+// After the copies of a UID are paired, the member's other personal Events that look like the space Event get a merge
+// proposal (`eventMergeProposals.ts`); the member's acceptance pairs one of them the same way (`pairMember` with the
+// Event as its source).
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -26,6 +30,7 @@ import { ConflictError, NotFoundError } from "../../errors.js";
 import { resolveNotificationsBySource } from "../../notifications/notificationsStore.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getActiveSpaceMembership, listSpaceMembers, type MembershipRole } from "../../tenancy/membershipsStore.js";
+import { getSpaceProfile } from "../../tenancy/spaceProfilesStore.js";
 import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import {
   eventKeepsDetailsPrivate,
@@ -36,6 +41,7 @@ import {
 } from "../calendarBindingStore.js";
 import { hasLinkedContent, listLiveExceptionIds, removePersonalItems } from "../calendarBinding.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { proposeMergesOfSpaceEvent } from "../eventMergeProposals.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import { listSeriesOccurrences } from "./boundEventPairing.js";
 import {
@@ -56,15 +62,18 @@ const payloadSchema = z.union([z.strictObject({ eventId: z.uuid() }), z.strictOb
 const ANSWERS = ["accepted", "tentative", "declined"] as const;
 const RESPONSE_PROPERTY_KEY = "response";
 
-/** A space Event that has a source of truth, as the space shows it. */
-interface SpaceEventTarget {
+/** A live, not cancelled series master or single Event of a space that has a UID, as the space shows it. */
+export interface SpaceEventTarget {
   eventId: string;
   icalUid: string;
+  name: string | null;
+  date: string | null;
+  timeFrom: string | null;
   /** The live occurrence items of its series, by `recurrenceId`. */
   occurrences: ReadonlyMap<string, string>;
 }
 
-interface Member {
+export interface Member {
   userId: string;
   role: MembershipRole;
 }
@@ -74,8 +83,14 @@ interface PairingWork {
   members: Member[];
 }
 
+/** Why a personal Event stays personal: `linkedContent` is a transcript, task or file of it or its exceptions. */
+export type CopyRefusal = "linkedContent" | "notPairable";
+
+/** Where a member's copies of the Event come from: the personal Events with its UID, or one personal Event. */
+export type CopySource = (client: PoolClient, ids: CalendarSyncIds) => Promise<PersonalCopy[]>;
+
 /** A copy of the space Event in one account calendar of a member: the Events to pair and what pairs with them. */
-interface PersonalCopy {
+export interface PersonalCopy {
   calendarItemId: string;
   role: Exclude<BindingRole, "sourceOfTruth">;
   writable: boolean;
@@ -89,6 +104,11 @@ function icalUidOf(properties: Record<string, unknown>): string | null {
   return typeof uid === "string" && uid.trim() !== "" ? uid : null;
 }
 
+function textOf(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/** The live, not cancelled series master or single Event of the space with a UID; `null` for any other id. */
 async function readSpaceEvent(client: PoolClient, eventId: string): Promise<SpaceEventTarget | null> {
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   if (events === null) return null;
@@ -102,7 +122,26 @@ async function readSpaceEvent(client: PoolClient, eventId: string): Promise<Spac
   ) {
     return null;
   }
-  return { eventId, icalUid, occurrences: await listSeriesOccurrences(client, events.id, eventId, null) };
+  return {
+    eventId,
+    icalUid,
+    name: textOf(item.properties.name),
+    date: textOf(item.properties.date),
+    timeFrom: textOf(item.properties.timeFrom),
+    occurrences: await listSeriesOccurrences(client, events.id, eventId, null),
+  };
+}
+
+/** The Event as the member sees it in the space; `null` when it is gone, and `NotFoundError` when the member left. */
+export function readSpaceEventAsMember(
+  pool: Pool,
+  spaceId: string,
+  member: Member,
+  eventId: string,
+): Promise<SpaceEventTarget | null> {
+  return runDetachedAsSystem("calendar-space-event-pairing", () =>
+    runInSpace(spaceId, member, () => withTransaction(pool, (client) => readSpaceEvent(client, eventId))),
+  );
 }
 
 /** What the job pairs: the space Events with an active `sourceOfTruth` binding and the members to pair them for. */
@@ -147,26 +186,28 @@ function answerOf(status: unknown): NonNullable<PersonalCopy["invitation"]>["ans
   return ANSWERS.find((answer) => answer === status) ?? null;
 }
 
-/** The copy a state stands for, or `null` when it stays personal. The invitation's row is locked after the Events'. */
-async function readCopy(
+/** The copy a state stands for, or why it stays personal. The invitation's row is locked after the Events'. */
+export async function readCopy(
   client: PoolClient,
   ids: CalendarSyncIds,
   target: SpaceEventTarget,
   state: Awaited<ReturnType<typeof listEventRemoteStatesByIcalUid>>[number],
-): Promise<PersonalCopy | null> {
+): Promise<PersonalCopy | CopyRefusal> {
   const calendar = await getEventAccountCalendar(client, ids, state.eventItemId);
   const snapshot = baseSnapshotSchema.safeParse(state.baseSnapshot);
-  if (calendar?.calendarItemId !== state.calendarItemId || !snapshot.success) return null;
+  if (state.deleted || calendar?.calendarItemId !== state.calendarItemId || !snapshot.success) return "notPairable";
+  if (snapshot.data.seriesRemoteId !== null) return "notPairable";
   const exceptionIds = await listLiveExceptionIds(client, ids.eventsDatabaseId, state.eventItemId);
-  if (await hasLinkedContent(client, ids.eventsDatabaseId, [state.eventItemId, ...exceptionIds])) return null;
+  if (await hasLinkedContent(client, ids.eventsDatabaseId, [state.eventItemId, ...exceptionIds]))
+    return "linkedContent";
   const events = [{ eventItemId: state.eventItemId, spaceEventId: target.eventId }];
   for (const exceptionId of exceptionIds) {
     const exception = await getEventRemoteState(client, exceptionId);
     const exceptionSnapshot = baseSnapshotSchema.safeParse(exception?.baseSnapshot);
-    if (exception?.calendarItemId !== state.calendarItemId || !exceptionSnapshot.success) return null;
+    if (exception?.calendarItemId !== state.calendarItemId || !exceptionSnapshot.success) return "notPairable";
     const recurrenceId = exceptionSnapshot.data.fields.recurrenceId;
     const occurrenceId = recurrenceId === null ? undefined : target.occurrences.get(recurrenceId);
-    if (occurrenceId === undefined) return null;
+    if (occurrenceId === undefined) return "notPairable";
     events.push({ eventItemId: exceptionId, spaceEventId: occurrenceId });
   }
   const invitation = await lockInvitationOfEvent(client, state.eventItemId);
@@ -187,13 +228,16 @@ async function readCopy(
   };
 }
 
-async function readCopies(client: PoolClient, ids: CalendarSyncIds, target: SpaceEventTarget): Promise<PersonalCopy[]> {
-  const copies: PersonalCopy[] = [];
-  for (const state of await listEventRemoteStatesByIcalUid(client, target.icalUid)) {
-    const copy = await readCopy(client, ids, target, state);
-    if (copy !== null) copies.push(copy);
-  }
-  return copies;
+/** The personal copies that have the Event's UID; a copy that stays personal is left out. */
+function copiesOfUid(target: SpaceEventTarget): CopySource {
+  return async (client, ids) => {
+    const copies: PersonalCopy[] = [];
+    for (const state of await listEventRemoteStatesByIcalUid(client, target.icalUid)) {
+      const copy = await readCopy(client, ids, target, state);
+      if (typeof copy !== "string") copies.push(copy);
+    }
+    return copies;
+  };
 }
 
 /**
@@ -231,27 +275,34 @@ async function writeResponse(
 
 /**
  * The member's personal transaction: the calendars are locked, then the membership `FOR SHARE`, then the Events the plan
- * pairs; a plan that no longer holds is a conflict the queue retries.
+ * pairs; a plan that no longer holds is a conflict the queue retries. `false` when the membership ended, which pairs
+ * nothing. `beforePairing` runs once the plan holds, in the transaction, and a failure of it pairs nothing.
  */
 async function pairCopies(
   client: PoolClient,
-  spaceId: string,
-  userId: string,
-  target: SpaceEventTarget,
+  input: {
+    spaceId: string;
+    userId: string;
+    target: SpaceEventTarget;
+    source: CopySource;
+    beforePairing: ((client: PoolClient) => Promise<void>) | undefined;
+  },
   planned: PersonalCopy[],
-): Promise<void> {
+): Promise<boolean> {
+  const { spaceId, userId, target, source } = input;
   const ids = await resolveCalendarSyncIds(client);
-  if (ids === null) return;
+  if (ids === null) return false;
   for (const calendarItemId of [...new Set(planned.map((copy) => copy.calendarItemId))].sort()) {
     await lockItemForShare(client, ids.calendarsDatabaseId, calendarItemId);
   }
-  if ((await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" })) === null) return;
+  if ((await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" })) === null) return false;
   const eventIds = planned.flatMap((copy) => copy.events.map((event) => event.eventItemId)).sort();
   for (const eventId of eventIds) await lockItemById(client, ids.eventsDatabaseId, eventId);
-  const current = await readCopies(client, ids, target);
+  const current = await source(client, ids);
   if (!isDeepStrictEqual(current, planned)) {
     throw new ConflictError("A calendar copy changed while it was being paired");
   }
+  await input.beforePairing?.(client);
   const privateDetails = await eventKeepsDetailsPrivate(client, spaceId, target.eventId);
   for (const copy of current) {
     await insertActiveSpaceEventBinding(client, {
@@ -272,18 +323,35 @@ async function pairCopies(
     // Exceptions before their series.
     await removePersonalItems(client, ids.eventsDatabaseId, copy.events.map((event) => event.eventItemId).reverse());
   }
+  return true;
 }
 
-async function pairMember(pool: Pool, spaceId: string, target: SpaceEventTarget, member: Member): Promise<void> {
+/**
+ * Pairs the member's copies of the Event that `source` names, in the three transactions above; `false` when nothing was
+ * paired because the plan is empty, the Event is gone or the member left the space. `beforePairing` runs in the last
+ * transaction, once the plan holds.
+ */
+export async function pairMember(
+  pool: Pool,
+  spaceId: string,
+  target: SpaceEventTarget,
+  member: Member,
+  options: { source?: CopySource; beforePairing?: (client: PoolClient) => Promise<void> } = {},
+): Promise<boolean> {
+  const source = options.source ?? copiesOfUid(target);
   const planned = await inPersonalTenantOf(pool, member.userId, async (client) => {
     const ids = await resolveCalendarSyncIds(client);
-    return ids === null ? [] : readCopies(client, ids, target);
+    return ids === null ? [] : source(client, ids);
   });
-  if (planned.length === 0) return;
+  if (planned.length === 0) return false;
   const [answer] = planned.flatMap((copy) => copy.invitation?.answer ?? []);
-  if (answer !== undefined && !(await writeResponse(pool, spaceId, target.eventId, member, answer))) return;
-  await inPersonalTenantOf(pool, member.userId, (client) =>
-    pairCopies(client, spaceId, member.userId, target, planned),
+  if (answer !== undefined && !(await writeResponse(pool, spaceId, target.eventId, member, answer))) return false;
+  return inPersonalTenantOf(pool, member.userId, (client) =>
+    pairCopies(
+      client,
+      { spaceId, userId: member.userId, target, source, beforePairing: options.beforePairing },
+      planned,
+    ),
   );
 }
 
@@ -293,8 +361,15 @@ export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: u
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");
   const spaceId = scope.tenantId;
-  const work = await withTransaction(pool, (client) => readWork(client, spaceId, input));
+  const { work, spaceName } = await withTransaction(pool, async (client) => {
+    const profile = await getSpaceProfile(client);
+    if (profile === null) throw new Error("A space has no profile");
+    return { work: await readWork(client, spaceId, input), spaceName: profile.name };
+  });
   for (const { event, members } of work) {
-    for (const member of members) await pairMember(pool, spaceId, event, member);
+    for (const member of members) {
+      await pairMember(pool, spaceId, event, member);
+      await proposeMergesOfSpaceEvent(pool, member.userId, { ...event, spaceId, spaceName });
+    }
   }
 }
