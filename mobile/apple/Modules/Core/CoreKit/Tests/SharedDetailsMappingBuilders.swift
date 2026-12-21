@@ -148,7 +148,14 @@ extension SharedDetailsMappingTests {
         travelMinutes: Int32? = nil,
         response: SharedSDK.EventResponse? = nil,
         privateNote: String = "",
-        inMyDay: Bool? = nil
+        inMyDay: Bool? = nil,
+        canShare: Bool = false,
+        shareSpaces: [SharedSDK.ShareSpace] = [],
+        shareProjectsSpaceId: String? = nil,
+        shareProjects: [SharedSDK.ProjectRef] = [],
+        shareProjectsPhase: SharedSDK.ChoicesPhase = .idle,
+        sharing: Bool = false,
+        shareRefusal: SharedSDK.EventShareRefusal? = nil
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase,
@@ -198,7 +205,14 @@ extension SharedDetailsMappingTests {
             travelMinutes: travelMinutes.map { KotlinInt(int: $0) },
             response: response,
             privateNote: privateNote,
-            inMyDay: inMyDay.map { KotlinBoolean(bool: $0) }
+            inMyDay: inMyDay.map { KotlinBoolean(bool: $0) },
+            canShare: canShare,
+            shareSpaces: shareSpaces,
+            shareProjectsSpaceId: shareProjectsSpaceId,
+            shareProjects: shareProjects,
+            shareProjectsPhase: shareProjectsPhase,
+            sharing: sharing,
+            shareRefusal: shareRefusal
         )
     }
 }

@@ -73,6 +73,13 @@ enum TasksIdentifiers {
     static let detailsMissed = "taskDetails.missed"
     static let detailsClose = "taskDetails.close"
     static let detailsDelete = "taskDetails.delete"
+    static let detailsShare = "taskDetails.share"
+    static let shareSheet = "taskDetails.share.sheet"
+    static let shareClose = "taskDetails.share.close"
+    static let shareSpace = "taskDetails.share.space"
+    static let shareProject = "taskDetails.share.project"
+    static let sharePrivate = "taskDetails.share.private"
+    static let shareSubmit = "taskDetails.share.submit"
     static let detailsDate = "taskDetails.date"
     static let detailsProject = "taskDetails.project"
     /// The row that puts the item in no project.
