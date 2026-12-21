@@ -210,49 +210,113 @@ export async function eventKeepsDetailsPrivate(
   return rows[0]?.private_details === true;
 }
 
+/** Which of a space's active bindings end; the statements below take the conditions from constants only. */
+type Ending =
+  | { kind: "memberSourceOfTruth"; userId: string }
+  | { kind: "member"; userId: string }
+  | { kind: "keys"; userId: string; keys: readonly { eventId: string; calendarItemId: string }[] };
+
+/** The condition on `b` (an active binding of the space, `$1`) that selects the ending bindings, and its parameters from `$2`. */
+function endingCondition(ending: Ending): { condition: string; params: unknown[] } {
+  switch (ending.kind) {
+    case "memberSourceOfTruth":
+      return { condition: "b.user_id = $2 AND b.role = 'sourceOfTruth'", params: [ending.userId] };
+    case "member":
+      return { condition: "b.user_id = $2", params: [ending.userId] };
+    case "keys":
+      return {
+        condition:
+          "b.user_id = $2 AND (b.event_id, b.calendar_item_id) IN (SELECT k.event_id, k.calendar_item_id FROM unnest($3::uuid[], $4::uuid[]) AS k(event_id, calendar_item_id))",
+        params: [ending.userId, ending.keys.map((key) => key.eventId), ending.keys.map((key) => key.calendarItemId)],
+      };
+  }
+}
+
+const endedSourceOfTruthRow = z.object({ event_id: z.uuid(), private_details: z.boolean() });
+
 /**
- * Ends the member's active `sourceOfTruth` bindings in the space; zero rows is valid, the member may have attached
- * nothing. Returns how many ended.
+ * Ends the active bindings that `ending` selects. Where that ends an Event's `sourceOfTruth` binding, the Event's
+ * oldest active `observer` binding that is writable and whose member holds an active `owner` or `editor` membership
+ * becomes its `sourceOfTruth`, keeping the ended binding's `private_details`; with no such binding the Event keeps
+ * none. An `attendee` binding never takes over. The memberships of the possible successors are read `FOR SHARE`, in
+ * user id order, before any binding row is locked, so a role change or a leave of a successor waits or is seen.
+ * Returns how many bindings ended. Call it inside the transaction of the change that causes the ending.
  */
-export async function endMemberSourceOfTruthBindings(
-  client: PoolClient,
-  spaceId: string,
-  userId: string,
-): Promise<number> {
-  const result = await client.query(
-    `UPDATE space_event_bindings SET state = 'ended', ended_at = now()
-      WHERE tenant_id = $1 AND user_id = $2 AND state = 'active' AND role = 'sourceOfTruth'`,
-    [spaceId, userId],
+async function endBindingsWithHandover(client: PoolClient, spaceId: string, ending: Ending): Promise<number> {
+  const { condition, params } = endingCondition(ending);
+  const successors = await client.query<{ user_id: string }>(
+    `SELECT m.user_id
+       FROM tenant_memberships m
+      WHERE m.tenant_id = $1 AND m.state = 'active' AND m.role IN ('owner', 'editor')
+        AND m.user_id IN (
+          SELECT o.user_id FROM space_event_bindings o
+           WHERE o.tenant_id = $1 AND o.state = 'active' AND o.role = 'observer' AND o.writable
+             AND o.event_id IN (
+               SELECT b.event_id FROM space_event_bindings b
+                WHERE b.tenant_id = $1 AND b.state = 'active' AND b.role = 'sourceOfTruth' AND ${condition}))
+      ORDER BY m.user_id
+        FOR SHARE OF m`,
+    [spaceId, ...params],
   );
-  return result.rowCount ?? 0;
+  const ended = await client.query<Record<string, unknown>>(
+    `UPDATE space_event_bindings b SET state = 'ended', ended_at = now()
+      WHERE b.tenant_id = $1 AND b.state = 'active' AND ${condition}
+      RETURNING b.event_id, b.role, b.private_details`,
+    [spaceId, ...params],
+  );
+  const lostSource = ended.rows
+    .filter((row) => row.role === "sourceOfTruth")
+    .map((row) => endedSourceOfTruthRow.parse(row));
+  if (lostSource.length > 0 && successors.rows.length > 0) {
+    await client.query(
+      `UPDATE space_event_bindings s SET role = 'sourceOfTruth', private_details = e.private_details
+         FROM (
+           SELECT DISTINCT ON (o.event_id) o.id, lost.private_details
+             FROM unnest($2::uuid[], $3::boolean[]) AS lost(event_id, private_details)
+             JOIN space_event_bindings o ON o.event_id = lost.event_id
+             JOIN tenant_memberships m ON m.tenant_id = o.tenant_id AND m.user_id = o.user_id
+            WHERE o.tenant_id = $1 AND o.state = 'active' AND o.role = 'observer' AND o.writable
+              AND o.user_id = ANY($4::uuid[]) AND m.state = 'active' AND m.role IN ('owner', 'editor')
+            ORDER BY o.event_id, o.created_at, o.id
+         ) e
+        WHERE s.id = e.id AND s.state = 'active' AND s.role = 'observer' AND s.writable`,
+      [
+        spaceId,
+        lostSource.map((row) => row.event_id),
+        lostSource.map((row) => row.private_details),
+        successors.rows.map((row) => row.user_id),
+      ],
+    );
+  }
+  return ended.rowCount ?? 0;
 }
 
 /**
- * Ends every active binding of the member in the space; zero rows is valid, the member may hold none. Returns how many
- * ended.
+ * Ends the member's active `sourceOfTruth` bindings in the space and hands each to its Event's successor; zero rows is
+ * valid, the member may have attached nothing. Returns how many ended.
  */
-export async function endMemberSpaceEventBindings(
-  client: PoolClient,
-  spaceId: string,
-  userId: string,
-): Promise<number> {
-  const result = await client.query(
-    `UPDATE space_event_bindings SET state = 'ended', ended_at = now()
-      WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'`,
-    [spaceId, userId],
-  );
-  return result.rowCount ?? 0;
+export function endMemberSourceOfTruthBindings(client: PoolClient, spaceId: string, userId: string): Promise<number> {
+  return endBindingsWithHandover(client, spaceId, { kind: "memberSourceOfTruth", userId });
 }
 
 /**
- * Leaves the user's bindings in the space ended and without a member, so the purge of their account can delete the
- * user. Returns how many rows changed.
+ * Ends every active binding of the member in the space and hands each `sourceOfTruth` to its Event's successor; zero
+ * rows is valid, the member may hold none. Returns how many ended.
+ */
+export function endMemberSpaceEventBindings(client: PoolClient, spaceId: string, userId: string): Promise<number> {
+  return endBindingsWithHandover(client, spaceId, { kind: "member", userId });
+}
+
+/**
+ * Ends the user's active bindings, handing each `sourceOfTruth` to its Event's successor, and leaves all their bindings
+ * ended and without a member, so the purge of their account can delete the user. Returns how many rows changed.
  */
 export async function detachUserFromSpaceEventBindings(
   client: PoolClient,
   spaceId: string,
   userId: string,
 ): Promise<number> {
+  await endMemberSpaceEventBindings(client, spaceId, userId);
   const result = await client.query(
     `UPDATE space_event_bindings
         SET user_id = NULL, state = 'ended', ended_at = COALESCE(ended_at, now())
@@ -299,20 +363,43 @@ export async function endAllEventBindings(
 
 /**
  * Ends the member's active bindings of `keys`: the account the Event was bound to is gone or no longer lists its
- * calendar. A key of another member, or already ended, changes nothing. Returns how many ended.
+ * calendar. A key of another member, or already ended, changes nothing; a `sourceOfTruth` binding goes to its Event's
+ * successor. The spaces are taken in id order. Returns how many ended.
  */
 export async function endMemberBindings(
-  client: Pool | PoolClient,
+  client: PoolClient,
   userId: string,
   keys: readonly MemberBindingKey[],
 ): Promise<number> {
-  if (keys.length === 0) return 0;
+  const bySpace = new Map<string, { eventId: string; calendarItemId: string }[]>();
+  for (const key of keys) {
+    bySpace.set(key.spaceId, [...(bySpace.get(key.spaceId) ?? []), key]);
+  }
+  let ended = 0;
+  for (const spaceId of [...bySpace.keys()].sort()) {
+    ended += await endBindingsWithHandover(client, spaceId, {
+      kind: "keys",
+      userId,
+      keys: bySpace.get(spaceId) ?? [],
+    });
+  }
+  return ended;
+}
+
+/**
+ * Sets `writable` on the member's active bindings of a calendar to match whether the calendar accepts writes; rows that
+ * already hold the value are not touched. Returns how many changed.
+ */
+export async function setMemberBindingsWritable(
+  client: PoolClient,
+  userId: string,
+  calendarItemId: string,
+  writable: boolean,
+): Promise<number> {
   const result = await client.query(
-    `UPDATE space_event_bindings b SET state = 'ended', ended_at = now()
-       FROM unnest($2::uuid[], $3::uuid[], $4::uuid[]) AS k(tenant_id, event_id, calendar_item_id)
-      WHERE b.tenant_id = k.tenant_id AND b.event_id = k.event_id AND b.calendar_item_id = k.calendar_item_id
-        AND b.user_id = $1 AND b.state = 'active'`,
-    [userId, keys.map((key) => key.spaceId), keys.map((key) => key.eventId), keys.map((key) => key.calendarItemId)],
+    `UPDATE space_event_bindings SET writable = $3
+      WHERE user_id = $1 AND calendar_item_id = $2 AND state = 'active' AND writable <> $3`,
+    [userId, calendarItemId, writable],
   );
   return result.rowCount ?? 0;
 }

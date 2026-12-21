@@ -35,7 +35,11 @@ import {
 } from "./syncedInvitations.js";
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
-import { eventKeepsDetailsPrivate, insertActiveSpaceEventBinding } from "../calendarBindingStore.js";
+import {
+  eventKeepsDetailsPrivate,
+  insertActiveSpaceEventBinding,
+  setMemberBindingsWritable,
+} from "../calendarBindingStore.js";
 import {
   findSpaceEventsByUid,
   isOlderSequence,
@@ -370,6 +374,7 @@ async function preparePass(
   const targets: PassTarget[] = [];
   const notifiedCalendars: NotifiedCalendar[] = [];
   const accountName = textProperty(account.properties, "name") ?? "";
+  const memberUserId = await getTenantUserId(client);
   for (const { calendar, changes, knownRemoteIds } of input.fetched) {
     const existing = storedByRemoteId.get(calendar.remoteId);
     const remote = { remoteName: calendar.name, remoteColor: calendar.color, readOnly: calendar.readOnly };
@@ -390,6 +395,9 @@ async function preparePass(
             queueAffinity,
           },
         );
+      }
+      if (memberUserId !== null) {
+        await setMemberBindingsWritable(client, memberUserId, existing.calendarItemId, !calendar.readOnly);
       }
       const notify = !initialSync && existing.properties.notify === true;
       if (notify) {
@@ -527,7 +535,7 @@ async function preparePass(
   }
   boundOperations.sort((a, b) => boundOrder(a.change) - boundOrder(b.change));
   await claimCalendarSyncPass(client, accountItemId, passId);
-  const userId = pairable.length === 0 ? null : await getTenantUserId(client);
+  const userId = pairable.length === 0 ? null : memberUserId;
   const pairing =
     userId === null
       ? null
