@@ -156,6 +156,9 @@ export const CORE_TASK_NAMES = {
   // Pairs the members' existing personal copies of a space Event, or of every space Event, with their bindings; runs in
   // the space, job key `calendar-space-event-pairing:<spaceId>:event:<eventId>` or `...:user:<userId>`.
   CALENDAR_SPACE_EVENT_PAIRING: "calendarSpaceEventPairing",
+  // Sends an attendee member's `response` to a space Event (or one occurrence) through the member's own account; runs
+  // in the space, job key `calendar-bound-event-reply:<eventItemId>:<userId>`, replaced by a newer answer.
+  CALENDAR_BOUND_EVENT_REPLY: "calendarBoundEventReply",
   // Answers an invitation of a synced Event through the account's provider; job key
   // `calendar-invitation-respond:<invitationId>`, replaced by a newer answer.
   CALENDAR_INVITATION_RESPOND: "calendarInvitationRespond",
@@ -236,6 +239,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: "api",
   [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: "api",
   [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: "api",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: "api",
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: "api",
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "api",
@@ -320,6 +324,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: "tenant",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "tenant",
