@@ -1,0 +1,81 @@
+import Combine
+import CoreKit
+import SwiftUI
+
+/// Where a page is shown.
+public enum MacPagePlacement: Hashable, Sendable {
+
+    case tab
+    /// The panel at the side of the current page.
+    case peek
+    /// The Semp panel.
+    case panel
+    /// Inside another page, which has the header.
+    case embedded
+    /// A window without tabs, such as the editor of a message.
+    case window
+}
+
+/// What a page tells the place it is shown in: its title and icon, which the tab and the history show, and its
+/// commands, which the menu bar shows. The shell makes one for each page; the page writes to it with `.macPage` and
+/// `.macCommands`.
+@MainActor
+public final class MacPageContext: ObservableObject {
+
+    // MARK: - Properties
+    public let destination: MacDestination
+    public let placement: MacPagePlacement
+
+    // MARK: - Published Properties
+    /// The page's title, nil until the page knows it; `displayTitle` then names the kind of the page.
+    @Published public private(set) var title: String?
+    @Published public private(set) var icon: MacPageIcon?
+    /// Whether the page is the one in front in its window. A page behind another tab stays alive and follows its data.
+    @Published public var isActive = true
+    @Published public private(set) var commands: [MacCommand] = []
+    /// What the page is about, for Semp.
+    @Published public private(set) var subject: SempTarget?
+
+    // MARK: - Init
+    /// `title` and `icon` are what the page was called when it was last shown, for a page restored from a relaunch.
+    public init(
+        destination: MacDestination,
+        placement: MacPagePlacement,
+        title: String? = nil,
+        icon: MacPageIcon? = nil
+    ) {
+        self.destination = destination
+        self.placement = placement
+        self.title = title
+        self.icon = icon
+    }
+
+    // MARK: - Methods
+    public var displayTitle: String { title ?? destination.kindTitle }
+
+    public var displayIcon: MacPageIcon { icon ?? destination.kindIcon }
+
+    public func describe(title: String?, icon: MacPageIcon?) {
+        if self.title != title { self.title = title }
+        if let icon, self.icon != icon { self.icon = icon }
+    }
+
+    public func setSubject(_ subject: SempTarget?) {
+        if self.subject != subject { self.subject = subject }
+    }
+
+    public func setCommands(_ commands: [MacCommand]) {
+        // The closures of the commands reach the page through its state, so only what the menu shows is compared.
+        guard commands.map(\.face) != self.commands.map(\.face) else { return }
+        self.commands = commands
+    }
+}
+
+// MARK: - Environment
+extension EnvironmentValues {
+
+    @Entry public var macPageContext: MacPageContext?
+    @Entry public var macPagePlacement = MacPagePlacement.tab
+    /// Whether the page is in front in its window. Clocks and playback of a page behind another tab can rest.
+    @Entry public var macPageIsActive = true
+}

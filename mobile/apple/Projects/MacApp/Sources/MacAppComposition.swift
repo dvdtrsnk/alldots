@@ -1,0 +1,122 @@
+import AppKit
+import Combine
+import CoreKit
+import Dependencies
+import MacCalendar
+import MacCollections
+import MacHabits
+import MacInbox
+import MacJournal
+import MacKit
+import MacMail
+import MacNotes
+import MacRecordings
+import MacSemp
+import MacSettings
+import MacSleep
+import MacTasks
+
+/// What the whole app shares: the screen models over one Kotlin SDK, the session, the notifications, the undo and the
+/// preview of a preview build. The windows share it all, so a change made in one shows in the others at once and
+/// signing out signs every window out; only their navigation is their own (`MacWindowModel`).
+@MainActor
+final class MacAppComposition: ObservableObject {
+
+    // MARK: - Dependencies
+    let models: any ScreenModelFactory
+    let pages: MacPageFactory
+    let session: ScreenStore<SessionState, SessionAction, Never>
+    let notifications: MacNotifications
+    /// The preview backend of a preview build: its check, the fallback to production and the sign-in of its test user.
+    let preview = PreviewSupport()
+    let undo: MacUndo
+
+    // MARK: - Published Properties
+    /// The password-reset link whose form shows over the key window.
+    @Published var passwordReset: PasswordResetLink?
+
+    // MARK: - Properties
+    private var observations: Set<AnyCancellable> = []
+
+    // MARK: - Areas
+    static let areas: [any MacAreaPages.Type] = [
+        MacInboxPages.self, MacJournalPages.self, MacCalendarPages.self, MacTasksPages.self, MacCollectionsPages.self,
+        MacNotesPages.self, MacMailPages.self, MacSempPages.self, MacHabitsPages.self, MacSleepPages.self,
+        MacRecordingsPages.self, MacSettingsPages.self
+    ]
+
+    // MARK: - Init
+    convenience init() {
+        let device = SharedDeviceNotifications()
+        self.init(
+            models: SceneContainer().screenModelFactory(device.deviceServices)(),
+            notifications: MacNotifications(service: device, preferences: device, center: SystemNotificationCenter())
+        )
+    }
+
+    init(models: any ScreenModelFactory, notifications: MacNotifications) {
+        self.models = models
+        self.notifications = notifications
+        pages = MacPageFactory(models: models, areas: Self.areas)
+        session = ScreenStore(models.makeSession())
+        undo = MacUndo(model: models.makeUndo())
+    }
+
+    // MARK: - Life
+    /// Starts following the session, the notifications and the undo for as long as the app runs.
+    func start() {
+        notifications.start()
+        undo.start()
+        session.$state
+            .removeDuplicates()
+            .sink { [weak self] state in
+                // The publisher sends before the store holds the new state.
+                Task { @MainActor in await self?.sessionChanged(to: state) }
+            }
+            .store(in: &observations)
+        Task { [session] in await session.observe() }
+        Task { [preview, models] in await preview.start(models: models) }
+        // The socket does not notice at once that the Mac slept; connecting it anew reads what changed meanwhile.
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.reconnect() } }
+            .store(in: &observations)
+    }
+
+    func becameActive() {
+        guard case .signedIn = session.state else { return }
+        notifications.reconcile()
+    }
+
+    /// Opens the form of a password-reset link; any other address opens nothing.
+    @discardableResult
+    func openLink(_ url: URL) -> Bool {
+        guard let link = PasswordResetLink(url: url) else { return false }
+        passwordReset = link
+        return true
+    }
+}
+
+// MARK: - Session
+private extension MacAppComposition {
+
+    func sessionChanged(to state: SessionState) async {
+        switch state {
+        case .signedIn(let user):
+            models.startLiveUpdates()
+            notifications.signedIn(as: user)
+            notifications.reconcile()
+            await notifications.askForPermissionIfUndecided()
+        case .signedOut:
+            models.stopLiveUpdates()
+            undo.manager.removeAllActions()
+            await notifications.signedOut()
+        case .restoring, .unreachable: break
+        }
+    }
+
+    func reconnect() {
+        guard case .signedIn = session.state else { return }
+        models.stopLiveUpdates()
+        models.startLiveUpdates()
+    }
+}

@@ -3,7 +3,7 @@ import Foundation
 /// Which collection a screen shows: a database, named by its canonical key (or, for a database a person created, by
 /// its id), and the items of it that belong. Projects, People, Companies, Events and Files are one screen over
 /// different targets.
-public enum CollectionTarget: Equatable, Sendable, Hashable {
+public enum CollectionTarget: Equatable, Sendable, Hashable, Codable {
 
     /// Every item of the database. `ownerModuleId` is the module that owns it when the caller knows it without reading
     /// the schema, as the overview row that opens a database by its id does: it tells the screen which app module's

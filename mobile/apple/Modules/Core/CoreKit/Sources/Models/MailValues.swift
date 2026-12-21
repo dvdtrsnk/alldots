@@ -1,7 +1,7 @@
 import Foundation
 
 /// The boxes of the mail thread list; a folder or an account narrows one of them.
-public enum MailListBox: Equatable, Hashable, Sendable {
+public enum MailListBox: Equatable, Hashable, Codable, Sendable {
 
     case inbox
     case flagged
@@ -10,7 +10,7 @@ public enum MailListBox: Equatable, Hashable, Sendable {
 
 /// The thread list a screen starts with: everything of the person, or the threads of a project, a folder. The list of
 /// a project holds the threads of its subprojects too unless `includeSubprojects` is false.
-public struct MailListStart: Equatable, Hashable, Sendable {
+public struct MailListStart: Equatable, Hashable, Codable, Sendable {
 
     public var projectId: String?
     public var box: MailListBox
@@ -70,7 +70,7 @@ public struct MailLinkedValue: Equatable, Sendable {
     }
 }
 
-public enum MailReplyMode: Equatable, Sendable {
+public enum MailReplyMode: Equatable, Hashable, Codable, Sendable {
 
     case reply
     case replyAll
@@ -78,7 +78,7 @@ public enum MailReplyMode: Equatable, Sendable {
 }
 
 /// What a compose screen starts from: a blank message, the reply to a message, or a saved draft.
-public enum MailComposeStart: Equatable, Hashable, Sendable {
+public enum MailComposeStart: Equatable, Hashable, Codable, Sendable {
 
     case new
     /// A reply, reply-all or forward of `sourceEmailId`, sent from the mailbox `mailboxId` that received it.

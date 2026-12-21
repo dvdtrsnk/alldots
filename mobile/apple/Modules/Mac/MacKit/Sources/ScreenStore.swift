@@ -1,0 +1,67 @@
+import Combine
+import CoreKit
+import SwiftUI
+
+/// The state of one shared screen model for SwiftUI, which every page of the Mac app uses instead of a ViewModel of its
+/// own: it republishes the state, forwards actions and hands each effect to the page. It owns the model; releasing it
+/// closes the shared ViewModel behind the model.
+///
+/// Create it in `StateObject(wrappedValue:)`, whose autoclosure SwiftUI runs once per screen identity, and observe it
+/// with `.observing(_:onEffect:)`:
+///
+///     init(models: any ScreenModelFactory) {
+///         _store = StateObject(wrappedValue: ScreenStore(models.makeHabits()))
+///     }
+@MainActor
+public final class ScreenStore<State: Equatable & Sendable, Action: Sendable, Effect: Sendable>: ObservableObject {
+
+    // MARK: - Dependencies
+    private let model: any ScreenModel<State, Action, Effect>
+
+    // MARK: - Published Properties
+    @Published public private(set) var state: State
+
+    // MARK: - Init
+    public init(_ model: any ScreenModel<State, Action, Effect>) {
+        self.model = model
+        state = model.state
+    }
+
+    // MARK: - Methods
+    public func send(_ action: Action) {
+        model.send(action)
+    }
+
+    /// Applies states and hands effects to `onEffect` until the surrounding task is cancelled. One observer at a time:
+    /// a newer one takes the effects over.
+    public func observe(onEffect: @escaping @MainActor @Sendable (Effect) -> Void = { _ in }) async {
+        await model.observe(
+            onState: { [weak self] state in
+                guard let self, self.state != state else { return }
+                self.state = state
+            },
+            onEffect: onEffect
+        )
+    }
+}
+
+// MARK: - Observation
+extension View {
+
+    /// Keeps `store` following its model while this view is on screen and hands its effects to `onEffect`, which the
+    /// page maps to its `MacNavigator`.
+    public func observing<State, Action, Effect>(
+        _ store: ScreenStore<State, Action, Effect>,
+        onEffect: @escaping @MainActor @Sendable (Effect) -> Void = { _ in }
+    ) -> some View {
+        task(id: ObjectIdentifier(store)) { await store.observe(onEffect: onEffect) }
+    }
+}
+
+// MARK: - Factory
+extension EnvironmentValues {
+
+    /// The screen models of the app, for a popover or a part of a page that makes a model of its own; nil in a preview
+    /// that provides none. A page gets the factory in `MacAreaPages.view(for:models:)`.
+    @Entry public var screenModels: (any ScreenModelFactory)?
+}

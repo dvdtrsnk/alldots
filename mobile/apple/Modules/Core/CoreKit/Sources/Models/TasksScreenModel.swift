@@ -1,7 +1,7 @@
 import Foundation
 
 /// The three lists of the Tasks screen.
-public enum TasksTab: Equatable, Hashable, Sendable, CaseIterable {
+public enum TasksTab: Equatable, Hashable, Codable, Sendable, CaseIterable {
 
     case today
     case planned
@@ -20,7 +20,7 @@ public enum TaskSectionKind: Equatable, Hashable, Sendable {
 }
 
 /// Where the Tasks screen starts: a tab and, for the list a project links to, a filter.
-public struct TasksStart: Equatable, Hashable, Sendable {
+public struct TasksStart: Equatable, Hashable, Codable, Sendable {
 
     public let tab: TasksTab
     public let hideDone: Bool

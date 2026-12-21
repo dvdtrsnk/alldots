@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { appleModule, commandsFor, gradleProjects, planFor } from "./check-changed.mjs";
+import { appleModule, commandsFor, gradleProjects, macAppSources, planFor } from "./check-changed.mjs";
 
 const projects = gradleProjects(readFileSync(new URL("../settings.gradle.kts", import.meta.url), "utf8"));
 const context = { projects, appleTestsExist: () => true, exists: () => true, swiftSource: () => "" };
@@ -17,8 +17,9 @@ test("the Gradle projects come from settings, longest directory first", () => {
 });
 
 test("an Apple path names its module and test bundle", () => {
-  assert.deepEqual(appleModule("apple/Modules/Features/Journal/Sources/A.swift"), { directory: "apple/Modules/Features/Journal/", target: "JournalFeature", tests: "JournalFeatureTests", feature: true });
-  assert.deepEqual(appleModule("apple/Modules/Core/DesignSystem/Sources/B.swift"), { directory: "apple/Modules/Core/DesignSystem/", target: "DesignSystem", tests: "DesignSystemTests", feature: false });
+  assert.deepEqual(appleModule("apple/Modules/Features/Journal/Sources/A.swift"), { directory: "apple/Modules/Features/Journal/", target: "JournalFeature", tests: "JournalFeatureTests", feature: true, mac: false });
+  assert.deepEqual(appleModule("apple/Modules/Core/DesignSystem/Sources/B.swift"), { directory: "apple/Modules/Core/DesignSystem/", target: "DesignSystem", tests: "DesignSystemTests", feature: false, mac: false });
+  assert.deepEqual(appleModule("apple/Modules/Mac/MacTasks/Sources/C.swift"), { directory: "apple/Modules/Mac/MacTasks/", target: "MacTasks", tests: "MacTasksTests", feature: false, mac: true });
   assert.equal(appleModule("apple/Projects/App/Sources/App.swift"), null);
 });
 
@@ -52,9 +53,26 @@ test("a core module's tests run without the UI tests", () => {
   assert.ok(!commands.some((command) => command.includes("AlldotsUITests")));
 });
 
-test("a platform conditional adds the macOS build", () => {
-  const plan = planFor(["apple/Modules/Core/DesignSystem/Sources/A.swift"], { ...context, swiftSource: () => "#if os(macOS)\n#endif" });
-  assert.ok(commandsFor(plan, {}).some((command) => command.argv.includes("platform=macOS,arch=arm64")));
+test("a platform conditional of a core module adds the Mac build, one of an iPhone module does not", () => {
+  const conditional = { ...context, swiftSource: () => "#if os(macOS)\n#endif" };
+  const builds = (path) => commandsFor(planFor([path], conditional), {}).filter((command) => command.argv.includes("AlldotsMac"));
+  assert.equal(builds("apple/Modules/Core/DesignSystem/Sources/A.swift").length, 1);
+  assert.equal(builds("apple/Modules/Features/Journal/Sources/A.swift").length, 0);
+});
+
+test("a Mac module runs its lint and its tests on macOS, outside the checkout, and nothing of iOS", () => {
+  const commands = names(["apple/Modules/Mac/MacTasks/Sources/A.swift", "apple/Projects/MacApp/Sources/B.swift"]);
+  assert.ok(commands.some((command) => command.startsWith("swiftlint lint --strict --quiet Modules/Mac/MacTasks/Sources/A.swift")));
+  assert.ok(commands.some((command) => /^\.\.\/scripts\/mac-tests --derived-data \S+ MacTasksTests AlldotsMacTests$/.test(command)));
+  assert.ok(!commands.some((command) => command.includes("iOS Simulator") || command.includes("id=SIM")));
+});
+
+test("a file of the iPhone app that the Mac app compiles too adds the Mac build", () => {
+  const macSources = macAppSources(readFileSync(new URL("../apple/Projects/MacApp/Project.swift", import.meta.url), "utf8"));
+  assert.ok(macSources.has("apple/Projects/App/Sources/UndoBridge.swift"));
+  const plan = (path) => planFor([path], { ...context, macSources });
+  assert.equal(plan("apple/Projects/App/Sources/UndoBridge.swift").mac, true);
+  assert.equal(plan("apple/Projects/App/Sources/AppScene.swift").mac, false);
 });
 
 test("shared Kotlin runs its module's JVM tests, detekt, the Android lint and CoreKit's tests", () => {

@@ -8,8 +8,9 @@ end. Paths are relative to `mobile/`, except those under `docs/adr/` and
 ## Layers
 
 Kotlin Multiplatform owns everything from the screen ViewModels down. The UI is
-native: Jetpack Compose on Android, and one SwiftUI codebase on Apple whose
-targets build for iPhone, iPad and Mac (native macOS, not Mac Catalyst).
+native: Jetpack Compose on Android and SwiftUI on Apple, where the iPhone and
+iPad app and the Mac app (native macOS, not Mac Catalyst) are two apps over the
+same core modules (see The Mac app).
 
 | Layer | Where | Holds |
 | --- | --- | --- |
@@ -64,16 +65,14 @@ sequences for flows).
 
 ### Tuist targets
 
-Every target uses `AlldotsProject.destinations` (`[.iPhone, .iPad, .mac]`) and
-`AlldotsProject.deploymentTargets` (iOS 27.0, macOS 26.0), arm64 only
+Every target names its `AlldotsProject.Platform`: `.iOS` (iPhone and iPad, iOS
+27.0; the helpers' default) for the `Alldots` app, the features and NoteEditor,
+`.mac` (macOS 26.0) for the `AlldotsMac` app and `Modules/Mac/*`, and `.all` for
+CoreKit, DesignSystem and Dependencies. All are arm64 only
 (`ARCHS` from `ProjectConfiguration.architectures`, which the Swift packages in
 `apple/Tuist/Package.swift` use too), Swift 6 with complete strict concurrency, and
 the configurations Debug and Release
-(`apple/Tuist/ProjectDescriptionHelpers/AlldotsProject.swift`). The one exception
-is the XCUITest target `AlldotsUITests`, which builds for iPhone and iPad only
-(`destinations: [.iPhone, .iPad]`, `.iOS(ProjectConfiguration.iosMinimum)`):
-on macOS XCUITest needs the Accessibility permission to drive the app, which a
-build machine does not grant. The dependencies, from the `Project.swift` files:
+(`apple/Tuist/ProjectDescriptionHelpers/AlldotsProject.swift`). The dependencies, from the `Project.swift` files:
 
 ```
 CoreKit           -> SharedSDK (search path and -framework; built by its "Build the Kotlin framework" phase)
@@ -84,6 +83,11 @@ NoteEditor        -> CoreKit, DesignSystem
                                               Recordings, Semp, Sleep)
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
+MacKit            -> CoreKit, DesignSystem
+MacShell, MacNotes, MacHabits, MacMail, MacSemp, MacSettings, MacSleep -> CoreKit, DesignSystem, MacKit
+MacCalendar, MacCollections, MacInbox, MacJournal, MacRecordings, MacTasks
+                  -> CoreKit, DesignSystem, MacKit, MacNotes
+AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the thirteen feature modules, NavigatorUI
 
 CoreKitTests          -> CoreKit (its import of SharedSDK links the framework through autolinking)
@@ -91,6 +95,8 @@ DesignSystemTests     -> DesignSystem
 NoteEditorTests       -> NoteEditor, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
+Mac<X>Tests           -> Mac<X>, CoreKit, MacKit
+AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
 
@@ -108,12 +114,44 @@ values for the mapping tests. Features and the app use CoreKit's Swift types, an
 the SwiftLint rule `kmp_framework_outside_corekit` reports an import anywhere else,
 other test targets included. `FactoryKit` is imported only by Dependencies, which
 re-exports it, and `NavigatorUI` only by the app and its tests (`AlldotsTests`,
-which drive the app's NavigatorUI stacks). `apple/Workspace.swift` declares two
-shared schemes. `Alldots` builds the app and runs the unit test bundles of every module and
-of the app, on macOS and on an iOS simulator. `AlldotsUITests` builds the app and runs the
-XCUITest bundle, on an iOS simulator only; it is a scheme of its own so that the
-`Alldots` scheme's tests keep running on macOS without the Accessibility
-permission.
+which drive the app's NavigatorUI stacks). `apple/Workspace.swift` declares three
+shared schemes. `Alldots` builds the iPhone and iPad app and runs its unit test
+bundles, those of its modules and of the core modules on an iOS simulator.
+`AlldotsMac` does the same for the Mac app on macOS. `AlldotsUITests` runs the
+XCUITest bundle of the iPhone app on an iOS simulator.
+
+### The Mac app
+
+`apple/Projects/MacApp` and `apple/Modules/Mac/*` are the Mac app, with the same
+name and bundle id as the iPhone app
+(`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`).
+What this document says of Apple screens, routers, NavigatorUI and scenes is the
+iPhone and iPad app; the Mac app differs in this:
+
+- It runs on AppKit's life cycle (`main.swift`, `MacAppDelegate`). `MacWindows`
+  makes its windows, `MacMainMenu` its menu bar; SwiftUI draws their content. One
+  `MacAppComposition` with one Kotlin SDK serves every window.
+- An area is a module with an enum `<Area>Pages: MacAreaPages`, which answers with
+  the view of each `MacDestination` it owns and with the quick create panels it
+  offers. The app asks the areas in turn (`MacAppComposition.areas`).
+- A page holds its shared screen model in a `ScreenStore`
+  (`@StateObject(wrappedValue: ScreenStore(models.makeHabits()))`), follows it with
+  `.observing(store) { effect in … }` and maps effects to the environment's
+  `MacNavigator`. The shell implements the navigator once per place (tab, peek,
+  Semp panel), so `.current` is the place the page is in. A click goes through
+  `navigator.follow(_:)`, which reads the modifier keys: ⌘ a tab behind, ⌘⇧ a tab
+  in front, ⌥ the peek.
+- `.macPage(title:icon:breadcrumb:actions:menu:)` tells the tab its title and draws
+  the page header, `.macCommands(_:)` puts the page's commands into the menu bar,
+  `.onMacKeyDown` and `.macListKeys` take single keys, and `.macSempSubject(_:)`
+  says what "Ask about this page" is about. `MacStatusView` shows loading, empty and
+  failed, `MacReadingPage` a page to read and write on.
+- Tests script single models in `ScriptedScreenModelFactory` and record navigation
+  with `RecordingMacNavigator`.
+- `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
+  silent pushes, system alarms, background tasks or App Intents.
+- The files of the iPhone app that hold neither UIKit nor an iPhone screen are
+  compiled into the Mac app through the `sources` of its manifest, file by file.
 
 ## Screen ViewModels
 
@@ -771,7 +809,7 @@ two platforms differ:
 | `apple/Modules/Core/DesignSystem/Sources/View+ListRowButton.swift` | `listRowButton()` keeps the system style on iOS, where a `Button` in a `List` already is a whole-row action that highlights when tapped, and applies the private `ListRowButtonStyle` on macOS, where a list keeps the bordered push button that reacts only on its capsule: the label leading-aligned across the row's full width (`.frame(maxWidth: .infinity, alignment: .leading)`), `.contentShape(Rectangle())` so the whole row reacts to a click, and `Theme.Opacity.pressed` while pressed. The button stays a button for accessibility on both. Every list row that is a `Button` uses it (`HomeScreen`, `SettingsScreen`). Arrow keys and Return do not move through a macOS list, which would need `List(selection:)` |
 | `apple/Projects/App/Tests/Support/SceneWindow.swift` | the window helper of the app's tests: it hosts a view in an `NSWindow` of a fixed 480 by 640 points on macOS (`NSHostingController.sizingOptions = []`, because a tab view sized to its content collapses the window to no width) and in a `UIWindow` of the app's `UIWindowScene` on iOS, with AppKit and UIKit types reached through `import SwiftUI` only, and reads what the window shows: `stackTitle`, `presentsSheet`, on iOS `sheetTitle`, on macOS `clickRow(_:atFraction:)` and `listRowCount` |
 | `apple/Tuist/ProjectDescriptionHelpers/AlldotsProject.swift` | `TEST_HOST` is `Alldots.app/Alldots` on iOS and, through `TEST_HOST[sdk=macosx*]`, `Alldots.app/Contents/MacOS/Alldots` on macOS |
-| `apple/Projects/App/Project.swift` | `CODE_SIGN_ENTITLEMENTS[sdk=macosx*]` applies `apple/Projects/App/Entitlements/Alldots.entitlements` (the App Sandbox) to the macOS app in Debug and `Alldots-Release.entitlements` (the same App Sandbox plus Associated Domains) in Release, and `CODE_SIGN_ENTITLEMENTS[sdk=iphone*]` applies `Alldots-iOS.entitlements` (`aps-environment`: `development` in Debug, `production` in Release, from `ALLDOTS_APS_ENVIRONMENT`) to the iOS app; `AlldotsApnsEnvironment` in the plist (`sandbox` or `production`) is the environment the device token is registered for. `CFBundleURLTypes` registers the scheme `alldots`, which a Google or Microsoft sign-in returns to (`alldots://oauth`): the Account feature's `BrowserSignIn` opens the provider's page with SwiftUI's `webAuthenticationSession` (`ASWebAuthenticationSession`), which catches that address itself. `Alldots-iOS.entitlements` and `Alldots-Release.entitlements` declare `com.apple.developer.associated-domains` with `applinks:alldots.app`; the macOS Debug file does not, because on macOS that entitlement needs a provisioning profile and the Debug build and its tests are signed ad hoc; the one URL a scene reads (`onOpenURL` and `onContinueUserActivity` in `PasswordResetLinks`) is a password-reset link of alldots.app, parsed strictly by `PasswordResetLink` into the "Set a new password" sheet, and every other URL is ignored (`docs/adr/2026-11-28-the-apple-app-opens-one-universal-link-for-password-resets.md`). macOS ignores the plist's UIKit keys, `remote-notification` of `UIBackgroundModes` among them. The XCUITest target `AlldotsUITests` builds for iPhone and iPad only, and its scheme runs on an iOS simulator only, because macOS XCUITest needs the Accessibility permission |
+| `apple/Projects/App/Project.swift`, `apple/Projects/MacApp/Project.swift` | The Mac app signs with `apple/Projects/MacApp/Entitlements/AlldotsMac.entitlements` (the App Sandbox) in Debug and `AlldotsMac-Release.entitlements` (the same plus Associated Domains and Sign in with Apple) in Release; `CODE_SIGN_ENTITLEMENTS[sdk=iphone*]` applies `Alldots-iOS.entitlements` (`aps-environment`: `development` in Debug, `production` in Release, from `ALLDOTS_APS_ENVIRONMENT`) to the iOS app; `AlldotsApnsEnvironment` in the plist (`sandbox` or `production`) is the environment the device token is registered for. `CFBundleURLTypes` registers the scheme `alldots`, which a Google or Microsoft sign-in returns to (`alldots://oauth`): the Account feature's `BrowserSignIn` opens the provider's page with SwiftUI's `webAuthenticationSession` (`ASWebAuthenticationSession`), which catches that address itself. `Alldots-iOS.entitlements` and `AlldotsMac-Release.entitlements` declare `com.apple.developer.associated-domains` with `applinks:alldots.app`; the macOS Debug file does not, because on macOS that entitlement needs a provisioning profile and the Debug build and its tests are signed ad hoc; the one URL a scene reads (`onOpenURL` and `onContinueUserActivity` in `PasswordResetLinks`) is a password-reset link of alldots.app, parsed strictly by `PasswordResetLink` into the "Set a new password" sheet, and every other URL is ignored (`docs/adr/2026-11-28-the-apple-app-opens-one-universal-link-for-password-resets.md`). |
 | `apple/Projects/App/Sources/AlldotsApp.swift`, `apple/Projects/App/Sources/Notifications/AppDelegate.swift` | only iOS registers for remote notifications, and an iOS app receives its APNs token and its silent pushes only through an application delegate, which `AlldotsApp` adopts with `UIApplicationDelegateAdaptor`. `AppDelegate` reaches the UIKit types through `import SwiftUI`, imports no UIKit and hands everything to `AppNotifications`. On macOS the app registers no push token; local reminders, the badge and notification taps (`NotificationCenterDelegate`) work on both |
 | `apple/Modules/Features/Calendar/Sources/Layers/PresentationLayer/Components/CalendarDragSource.swift`, `CalendarPinchSource.swift`, `CalendarVerticalPinch.swift`, `CalendarNewEventSource.swift`, `CalendarLayerHost.swift`, `CalendarZoomAnimator.swift`, `CalendarNativeChoreography.swift`, `CalendarZoomParts.swift`, `CalendarZoomMotion.swift`, `CalendarPagerMover.swift`, `CalendarLayerMorph.swift`, `CalendarMonthGrid.swift`, `CalendarMonthGridView.swift`, `CalendarMonthGridView+Zoom.swift`, `CalendarMonthDayCell.swift` | the calendar's iOS-only UIKit, reached through `import SwiftUI`, each where SwiftUI has no API for the behavior: on iOS a held event or task lifts into a `UIDragInteraction` on the view that holds the day, whose preview shows no card over the day (the item's own block follows the finger there) and the item's card away from it and in other apps, which `draggable` cannot change during a drag; and the timeline's zoom reads its two fingers with a `UIPinchGestureRecognizer`, which begins only with two touches, so one finger scrolls, turns days and lifts items as before. A long press on an empty place of the day holds a new event through a `UILongPressGestureRecognizer`, because SwiftUI's long press tells neither where it began nor where the finger goes afterwards; macOS has no long press that holds a new event. On macOS the items are SwiftUI's `draggable` and the zoom a `SpatialEventGesture`. A change between the calendar's year, month and day is moved by Core Animation on iOS, because SwiftUI animates a view from the main thread frame by frame and stalls while the incoming zoom is laid out, and gives a view no layer of its own to animate: `CalendarLayerHost.swift` hosts each zoom in a `UIHostingController` of its own, laid out in the zoom space's safe area, with a canvas view over them; `CalendarZoomAnimator.swift` pictures the views with `resizableSnapshotView` (the day without its header and the header alone, through `CalendarDayParts`), lets SwiftUI make the change without an animation and moves the pictures with `CASpringAnimation`s, in the looks `CalendarZoomTransition` describes. A change between a month and a day pictures the month in its title, weekday initials, rows above the selected day's row, that row and the rows below, and the day in its glass, weekday initials, numbers, date with the all-day row and timeline, and gives each part its own `CAKeyframeAnimation` of opacity and position, sampled at sixty frames a second from the courses measured on the system Calendar's change (`CalendarNativeChoreography.swift`). On macOS the same looks are SwiftUI animations. A move of the day pager from one day or week to another is played by Core Animation on iOS for the same reason: `CalendarPagerMover.swift` finds the `UIScrollView` under the pager's SwiftUI `ScrollView`, sets it to the target at once and carries its bounds there with a `CAKeyframeAnimation` sampled from the pager's curve, reporting the drawn offset to the views that ride with the pages; the pages stay SwiftUI. The month view's weeks are a UIKit grid on iOS, because its two-finger zoom resizes every week in every frame, which SwiftUI lays out again on the main thread: `CalendarMonthGridView.swift` and `CalendarMonthGridView+Zoom.swift` lay the months out by hand from the height of a week and keep the point under the fingers in place, `CalendarMonthDayCell.swift` draws a day as `CalendarMonthCell` does, `CalendarLayerMorph.swift` carries the layers to the new layout with additive `CASpringAnimation`s when the fingers lift or a day's arrangement changes, and `CalendarMonthGrid.swift` shows the grid in SwiftUI. On macOS the pager moves and the month zoom are SwiftUI. No other module uses UIKit besides the NoteEditor's `NoteKeyboardHold.swift` below, the Journal's files above and DesignSystem's `View+RowGestures.swift`, `View+ShakeToUndo.swift`, `Theme.swift`, `PresentationLayer.swift`, `DocumentScanner.swift`, `MessageComposer.swift` and `TrailingBarItemsBridge.swift` and the volume hold below (`review-rules/tasks/apple-multiplatform.md` item 6); the app target's Semp files below use it too |
 | `apple/Modules/Features/Journal/Sources/Layers/PresentationLayer/Components/JournalAxisCellView.swift`, `JournalAxisRowScroll.swift`, `JournalAxisUIView.swift`, `JournalAxisUIView+Motion.swift`, `JournalPagerHost.swift` | the diary's time axis and page pager on iOS, UIKit reached through `import SwiftUI`, because SwiftUI animates a view's offset from the main thread frame by frame and stalls while the incoming page is laid out. The axis's year, month and day rows are `UIScrollView`s with recycled cell views that share one position; a tap, the Today button or a page swipe moves them with one `CAKeyframeAnimation` of `bounds.origin.x` per row, sampled from a critically damped spring and played by the render server, and a touch on a row catches the move where it is drawn. `JournalPagerHost.swift` hosts each of the pager's three slots in a `UIHostingController` of its own, so that only the page in view is read by accessibility, and moves them as one through the sublayer transform of the view that holds them, which the finger sets and a turn plays with a `CASpringAnimation`; a touch catches a turn under way and the finger goes on from there. On macOS the axis and the pager are SwiftUI (`JournalAxisSwiftUIView.swift`, an offset animation) |

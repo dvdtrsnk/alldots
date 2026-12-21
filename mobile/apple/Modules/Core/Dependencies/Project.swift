@@ -8,6 +8,7 @@ let project = Project(
     targets: [
         AlldotsProject.framework(
             "Dependencies",
+            platform: .all,
             dependencies: [
                 .project(target: "CoreKit", path: "../CoreKit"),
                 .external(name: "FactoryKit"),

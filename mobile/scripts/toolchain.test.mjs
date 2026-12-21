@@ -46,12 +46,14 @@ function fakeJdk(version) {
   return home;
 }
 
-/** A scratch mobile directory holding a copy of `script` and the real Gradle wrapper properties. */
-function mobileWith(script) {
+/** A scratch mobile directory holding a copy of `scripts` and the real Gradle wrapper properties. */
+function mobileWith(...scripts) {
   const root = path.join(scratch(), "mobile");
   mkdirSync(path.join(root, "scripts"), { recursive: true });
-  copyFileSync(path.join(SCRIPTS, script), path.join(root, "scripts", script));
-  chmodSync(path.join(root, "scripts", script), 0o755);
+  for (const script of scripts) {
+    copyFileSync(path.join(SCRIPTS, script), path.join(root, "scripts", script));
+    chmodSync(path.join(root, "scripts", script), 0o755);
+  }
   write(path.join(root, WRAPPER_PROPERTIES), readFileSync(path.join(MOBILE, WRAPPER_PROPERTIES), "utf8"));
   return root;
 }
@@ -178,11 +180,12 @@ describe("verify: the apple step's commands", { skip: !onAppleSilicon && "verify
    * scheme. Returns the output and every recorded xcodebuild call but `-version`, as an argument list.
    */
   const verifyApple = (args = [], { uiTestsPassed = 1 } = {}) => {
-    const root = mobileWith("verify");
+    const root = mobileWith("verify", "mac-tests");
     write(path.join(root, "apple/.swiftlint.yml"), "swiftlint_version: 0.65.1\n");
     write(path.join(root, "apple/.tuist-version"), "4.213.0\n");
     const bin = path.join(scratch(), "bin");
     const calls = path.join(scratch(), "xcodebuild-calls");
+    const macDerivedData = path.join(scratch(), "mac-derived-data");
     write(
       path.join(bin, "xcodebuild"),
       `#!/bin/sh
@@ -227,6 +230,7 @@ exit 1
       HOME: scratch(),
       JAVA_HOME: fakeJdk("21.0.13"),
       CALLS: calls,
+      ALLDOTS_MAC_DERIVED_DATA: macDerivedData,
       UI_TESTS_PASSED: String(uiTestsPassed),
     });
     const recorded = existsSync(calls) ? readFileSync(calls, "utf8") : "";
@@ -234,7 +238,7 @@ exit 1
       .split(`${END}\n`)
       .filter(Boolean)
       .map((call) => call.replace(/\n$/, "").split("\n"));
-    return { ...result, root, xcodebuild };
+    return { ...result, root, macDerivedData, xcodebuild };
   };
 
   /** A call as "<action> <scheme> <configuration or -> <destination>", plus "unsigned" for CODE_SIGNING_ALLOWED=NO. */
@@ -245,22 +249,23 @@ exit 1
   };
 
   const BUILDS = ["Debug", "Release"].flatMap((configuration) =>
-    ["iOS Simulator", "iOS", "macOS"].map((platform) => `build Alldots ${configuration} generic/platform=${platform} unsigned`),
+    ["iOS Simulator", "iOS", "macOS"].map((platform) => `build ${platform === "macOS" ? "AlldotsMac" : "Alldots"} ${configuration} generic/platform=${platform} unsigned`),
   );
 
   /** The UI test target is iOS only and outside the Alldots scheme, so verify builds it without a device. */
   const UI_TEST_BUILD = "build-for-testing AlldotsUITests - generic/platform=iOS Simulator unsigned";
 
   /** On macOS the tests are built, then run from a copy of their xctestrun. */
-  const MACOS_TESTS = ["build-for-testing Alldots - platform=macOS,arch=arm64", "test-without-building - - platform=macOS,arch=arm64"];
+  const MACOS_TESTS = ["build-for-testing AlldotsMac - platform=macOS,arch=arm64", "test-without-building - - platform=macOS,arch=arm64"];
 
   it("builds Debug and Release for the iOS Simulator, an iOS device and macOS, then the UI tests, then tests on macOS", () => {
-    const { status, output, root, xcodebuild } = verifyApple();
+    const { status, output, root, macDerivedData, xcodebuild } = verifyApple();
     assert.equal(status, 0, output);
     assert.deepEqual(xcodebuild.map(shown), [...BUILDS, UI_TEST_BUILD, ...MACOS_TESTS], output);
     for (const call of xcodebuild.filter((call) => call[0] !== "test-without-building")) {
       assert.equal(call[call.indexOf("-workspace") + 1], "Alldots.xcworkspace", call.join(" "));
-      assert.equal(call[call.indexOf("-derivedDataPath") + 1], path.join(root, "apple/build/DerivedData"), call.join(" "));
+      const derivedData = call.includes("AlldotsMac") ? macDerivedData : path.join(root, "apple/build/DerivedData");
+      assert.equal(call[call.indexOf("-derivedDataPath") + 1], derivedData, call.join(" "));
     }
     for (const configuration of ["Debug", "Release"]) {
       assert.match(output, new RegExp(`^  PASS +build ${configuration}, iOS device +\\d+s`, "m"), output);
@@ -268,10 +273,10 @@ exit 1
   });
 
   it("runs the macOS tests from a copy of their xctestrun that loads no framework from the build products directory and does not symbolicate in the test host", () => {
-    const { status, output, root, xcodebuild } = verifyApple();
+    const { status, output, macDerivedData, xcodebuild } = verifyApple();
     assert.equal(status, 0, output);
-    const products = path.join(root, "apple/build/DerivedData/Build/Products");
-    const copy = path.join(products, "Alldots_macosx-bundled.xctestrun");
+    const products = path.join(macDerivedData, "Build/Products");
+    const copy = path.join(products, "AlldotsMac_macosx-bundled.xctestrun");
     const run = xcodebuild.find((call) => call[0] === "test-without-building");
     assert.equal(run[run.indexOf("-xctestrun") + 1], copy, run.join(" "));
     const converted = spawnSync("plutil", ["-convert", "json", "-o", "-", copy], { encoding: "utf8" });
