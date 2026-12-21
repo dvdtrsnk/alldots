@@ -355,20 +355,24 @@ export async function pairMember(
   );
 }
 
+async function readSpaceName(pool: Pool): Promise<string> {
+  const profile = await withTransaction(pool, (client) => getSpaceProfile(client));
+  if (profile === null) throw new Error("A space has no profile");
+  return profile.name;
+}
+
 /** Runs in the space's scope as a job of the space. */
 export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: unknown): Promise<void> {
   const input = payloadSchema.parse(payload);
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");
   const spaceId = scope.tenantId;
-  const { work, spaceName } = await withTransaction(pool, async (client) => {
-    const profile = await getSpaceProfile(client);
-    if (profile === null) throw new Error("A space has no profile");
-    return { work: await readWork(client, spaceId, input), spaceName: profile.name };
-  });
+  const work = await withTransaction(pool, (client) => readWork(client, spaceId, input));
+  let spaceName: string | undefined;
   for (const { event, members } of work) {
     for (const member of members) {
       await pairMember(pool, spaceId, event, member);
+      spaceName ??= await readSpaceName(pool);
       await proposeMergesOfSpaceEvent(pool, member.userId, { ...event, spaceId, spaceName });
     }
   }
