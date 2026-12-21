@@ -37,10 +37,9 @@ import {
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { CalendarAccountSyncBusyError, lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
+import { parseCalendarChanges, parseRemoteCalendars } from "./calendarSyncSchemas.js";
 import {
   applyCalendarSync,
-  parseCalendarChanges,
-  parseRemoteCalendars,
   trackedCalendarsSnapshot,
   type CalendarSyncApplyResult,
   type FetchedCalendar,

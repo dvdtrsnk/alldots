@@ -20,7 +20,7 @@ import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { attendeeRights } from "./attendeeRights.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { failureRecordOf, openCalendarSyncAdapter, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
-import { baseSnapshotSchema } from "./calendarSyncApply.js";
+import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import { getEventRemoteState, resolveCalendarSyncIds } from "./calendarSyncStore.js";
 import { endpointOf, type Endpoint } from "./eventPushJob.js";
 import { occurrenceOf, occurrenceRecurrenceIdSchema } from "./invitationRespondJob.js";

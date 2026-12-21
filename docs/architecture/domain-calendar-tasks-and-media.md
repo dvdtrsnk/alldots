@@ -309,24 +309,64 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   provider only through *Writing a bound Event through* below.
 - Every write of the attach is the system writer `CALENDAR_BINDING_WRITER` (`systemProcess: "calendarBinding"`). Like
   the sync writer it records no push, may write the provider-owned fields (`timeZone`, `recurrenceRule`,
-  `exceptionDates`, `recurrenceId`) and keeps the supplied `icalUid` and `icalSequence` on create.
-- `space_event_bindings` (global) holds one row per attached Event or series master: `state` `active` or `ended`,
-  the member (`user_id`) and `private_details`. Its member's rows end (`state = 'ended'`, `ended_at` set) in the
-  transaction that ends the membership (leaving, removal, an account's deletion) and when the member's role changes to
-  `viewer`; an ownership transfer leaves them. The purge of a space deletes its rows; the erasure of a deleted
-  account keeps them, ended, with `user_id` null. `GET /api/events/:id/binding` (space form, `read`) answers
-  `{ state, userId, privateDetails, writeThrough }` to any member (`writeThrough` is the switch below, false once
-  the binding has no member), and 404 for an Event without a binding.
+  `exceptionDates`, `recurrenceId`) and keeps the supplied `icalUid` and `icalSequence` on create (the calendar sync
+  keeps them too when it supplies them, as it does for a new exception of a bound series; a personal Event gets a
+  generated UID).
+- `space_event_bindings` (global) holds a row per member's calendar copy that follows a space Event (the series master
+  for a series): `id`, the member (`user_id`), their calendar (`calendar_item_id`, an item of their personal tenant,
+  with no key), `role`, `writable` (the calendar is not read-only), `private_details`, `state` `active` or `ended`. An
+  Event may have several bindings; at most one active binding exists per Event, member and calendar, and at most one
+  active `sourceOfTruth` per Event. The attach makes the `sourceOfTruth` binding, and only it is written to the
+  provider (*Writing a bound Event through*); the guard, the push and `GET` of the binding's switch read the Event's
+  active `sourceOfTruth` binding.
+  - An `observer` binding is a member's calendar copy of the same event whose changes apply to the space Event; an
+    `attendee` binding is such a copy of an event someone else organizes (the account is an attendee). An `observer`
+    takes its `private_details` from the latest `sourceOfTruth` binding of the Event, so what the attached member keeps
+    private stays out of the space whoever's sync sees it.
+  - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
+    transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
+    their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
+    purge of a space deletes its rows; the erasure of a deleted account keeps them, ended, with `user_id` null.
+  - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
+    id) answers every binding of the Event (the series master for an occurrence), active and ended, as
+    `{ bindings: [{ id, role, state, userId }], privateDetails, writeThrough }` to any member. `privateDetails` and
+    `writeThrough` (the switch below) are the active `sourceOfTruth` binding's and false when there is none; an Event
+    without bindings answers an empty list, an unknown Event and the personal form 404.
+- **Pairing at the sync** (`calendar/sync/boundEventPairing.ts`, `applyCalendarSync`). A member's sync never creates a
+  personal Event for a remote event that is a copy of a space Event of theirs. After the prepare step, with no
+  transaction open, the pass looks up the UID (`icalUid`) of each fetched remote master or single Event that has neither
+  an `event_remote_state` nor a bound state (an ended state's restored event included) among the live, not cancelled,
+  series masters and single Events of each space of `listActiveSpaceMemberships`, one read per space in the member's own
+  scope, through the index on `items.properties->>'icalUid'`; the first space in the memberships' order that holds one
+  wins. A match is written in one transaction of the member's personal tenant under the account's sync guard, which
+  reads the membership `FOR SHARE` and writes nothing when it is no longer `active`: the binding (`attendee` when the
+  account is an attendee of an event someone else organizes, `observer` otherwise, whatever the member's role, for the
+  calendar, `writable` the calendar's `readOnly` negated) and the remote event's bound state with its provider snapshot.
+  No Event or Invitations row is made. Nothing is written to the space Event at pairing. An override of a paired series
+  becomes a bound state of the space series' occurrence item with the same `recurrenceId`; one with no occurrence item
+  is a new exception (below).
+- **What each binding applies.** The classification of a member's bound states treats a state as live when the
+  tenant's user has an `active` binding of its space Event and calendar. The change of a live state runs as below
+  for a `sourceOfTruth` or `observer` binding of an `owner` or `editor`; an `attendee` binding and every binding of a
+  viewer write no content to the space Event and store only their state. A remote event whose SEQUENCE is lower than
+  the SEQUENCE in the binding's stored snapshot is ignored, so the same change arriving through several members' syncs
+  writes the space Event once (a value it already holds is not written again) and a stale one writes nothing. A new
+  exception of a bound series pairs with the series' occurrence item of the same `recurrenceId` when the space has
+  one, whoever made it; otherwise only a binding that writes creates it, keeping the provider's `icalUid` and
+  SEQUENCE, with the series row locked first so that two members' syncs make one item. A deletion seen through the
+  `sourceOfTruth` binding cancels the Event and ends every binding of it (below); one seen through another binding
+  ends only that binding, for a series master or single Event, and deletes its states; a deleted exception of such a
+  binding deletes only its state.
 - **The binding's sync.** The member's pass (`applyCalendarSync`) treats the remote events of
   `bound_event_remote_state` apart from the personal Events (`calendar/sync/boundEventSync.ts`). The states count as
   known to the provider (`listEventRemoteRefs`, so a full fetch that no longer lists one deletes it and CalDAV's ETag
-  comparison sees it). The prepare step classifies each state by its binding in `space_event_bindings`: a state of an
-  `active` binding of the tenant's own user is live; a state with an ended, missing or foreign binding, or an exception
-  whose series has no state, is deleted, and its remote event is treated as one the sync does not know, so the pass
+  comparison sees it). The prepare step classifies each state by its binding in `space_event_bindings`: a state whose
+  space Event has an `active` binding of the tenant's own user for the state's calendar is live; a state with an ended,
+  missing or foreign binding, or an exception whose series has no state, is deleted, and its remote event is treated as one the sync does not know, so the pass
   creates it as a personal Event of the calendar, from the provider's answer or, when the provider sent nothing, from
   the stored snapshot. Each live state's change then runs before the Event batches, one change at a time, in two
-  transactions in sequence: the space transaction (`runInSpace` as the binding's member, which must still be an owner or
-  editor, re-read under a share lock on the membership row and then on the binding row, the order a membership change
+  transactions in sequence: the space transaction (`runInSpace` as the binding's member, whose membership must still be
+  `active`, re-read under a share lock on the membership row and then on the binding row, the order a membership change
   takes them, so a membership change waits for the write or finds nothing to write), then a member-tenant transaction
   under the account's sync guard that stores `remote_href`, `etag` and `base_snapshot`. A binding that ended between
   the two steps, or a state deleted in between, leaves no state and the remote event is written as a personal Event.
@@ -339,10 +379,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - A new exception of a bound series becomes an occurrence item of the space series (`seriesId`, `recurrenceId`, the
     series' `project` edge) created under the key `calendarBoundSync:<calendar id>:<remote id>`, with a state of its own.
   - A deletion of a bound remote event (a provider deletion, a full fetch that no longer lists it, or a cancellation the
-    adapter reports as a deletion) sets `cancelled` on its space Event and, for a series master or a single Event, on
-    the exceptions of its series too, ends the binding (`state` `ended`) and deletes the states of the series. The
+    adapter reports as a deletion) seen through the `sourceOfTruth` binding sets `cancelled` on its space Event and, for
+    a series master or a single Event, on the exceptions of its series too, ends every binding of the Event (`state`
+    `ended`) and deletes the states of the series. The
     Event is not trashed, keeps its edges, and no `calendar_event_cancelled` notice is written. The Event entry of the
-    timeline then has the status `cancelled` and the feed writes `STATUS:CANCELLED`. A deleted exception is marked and its own state deleted; the binding stays.
+    timeline then has the status `cancelled` and the feed writes `STATUS:CANCELLED`. A deleted exception is marked and its own state deleted; the bindings stay.
   - `cancelled` is a checkbox of Events, system-owned (owner process `calendar`), written only by the calendar sync
     (`syncedEventFields.ts` refuses any other writer with 403 `owner_violation`, as it does the provider's fields for
     writers other than the sync and the binding). Nothing clears it.
@@ -353,14 +394,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     the cleanup trashes none of them.
 
 - **Writing a bound Event through** (`calendar/boundEventWriteGuard.ts`, `calendar/sync/boundEventPush*.ts`). The
-  member who attached an Event decides whether the other members may change it at the provider.
+  member whose calendar is an Event's source of truth decides whether the other members, observers included, may
+  change it at the provider; nothing is written to an observer's or attendee's calendar.
   - The switch is `tenant_memberships.calendar_write_through`, default false, reset to false whenever the membership
     becomes active again (a member who left with it on and was re-invited starts with it off). `GET` and `PUT
     /api/calendar/write-through` (space form only, 404 in the personal form; `read` and `write`, so a viewer's `PUT`
     answers `403 space_read_only`) read and set the caller's own switch, body `{ writeThrough }`.
   - The guard (hooks on update, delete and restore, registered in `domainWriteHooks.ts`) answers `403
-    calendar_binding_read_only` to a write by a member other than the binding's member while the binding is `active`
-    and that member's switch is off, when it changes one of `name`, `date`, `endDate`, `timeFrom`, `timeTo`, `place`,
+    calendar_binding_read_only` to a write by a member other than the `sourceOfTruth` binding's member while that
+    binding is `active` and that member's switch is off, when it changes one of `name`, `date`, `endDate`, `timeFrom`, `timeTo`, `place`,
     `description`, `url` or `recurrence` of the bound Event or of an occurrence item of its series, trashes or
     restores such an item, or moves it to another calendar (writes or deletes its `calendar` edge). A personal value (`alertMinutes`, `travelMinutes`), any other property or edge, and writes
     by the system writers (the calendar sync, the attach) pass. An occurrence item is created only by materialization,

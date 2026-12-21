@@ -89,7 +89,7 @@ export {
 export { createEnsureEventPageRouteHandler } from "../calendar/eventPageRouteHandler.js";
 export {
   createAttachEventToSpaceRouteHandler,
-  createEventBindingRouteHandler,
+  createEventBindingsRouteHandler,
 } from "../calendar/calendarBindingRouteHandlers.js";
 export { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
 
@@ -720,12 +720,12 @@ export const manifest: ModuleManifest = {
       justification: "transactional-semantics",
     },
     {
-      name: "readEventBinding",
+      name: "readEventBindings",
       method: "GET",
-      path: "/api/events/:id/binding",
-      handlerExport: "createEventBindingRouteHandler",
+      path: "/api/events/:id/bindings",
+      handlerExport: "createEventBindingsRouteHandler",
       space: "read",
-      // The state of the member's calendar binding of a space Event.
+      // The calendar bindings of a space Event with the setting of its source of truth.
       justification: "single-consumer-read",
     },
     {

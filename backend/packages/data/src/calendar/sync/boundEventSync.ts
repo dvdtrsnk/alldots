@@ -1,12 +1,14 @@
-// The calendar sync of an Event bound to a space (`calendarBinding.ts`): which of a member's bound remote states still
-// have an active binding, what a provider's change, new exception or deletion does to the space Event as the binding's
-// member, and how a lost account or calendar ends its bindings. The space side runs in the space's scope, one
-// transaction per change; the member's tenant side (the stored snapshot) is the apply's own transaction.
+// The calendar sync of an Event bound to a space (`calendarBinding.ts`, `boundEventPairing.ts`): which of a member's
+// bound remote states still have an active binding, what a provider's change, new exception or deletion does to the
+// space Event as the binding's member, and how a lost account or calendar ends its bindings. A binding applies content
+// only as the `sourceOfTruth` or an `observer` of an owner or editor; an `attendee` binding and every binding of a
+// viewer store their state and write nothing. The space side runs in the space's scope, one transaction per change;
+// the member's tenant side (the stored snapshot) is the apply's own transaction.
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
-import { getItemById } from "../../chokePoint/itemsStore.js";
+import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { createItemReportingReplay, updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import { createRelationIfAbsentWithClient } from "../../chokePoint/relationOps.js";
@@ -18,10 +20,15 @@ import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../../types.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import {
-  endSpaceEventBindings,
-  getSpaceEventBinding,
-  listSpaceEventBindings,
-  type SpaceEventBindingKey,
+  endAllEventBindings,
+  endMemberBindings,
+  endSpaceEventBindingsById,
+  getSpaceEventBindingById,
+  listActiveMemberBindings,
+  memberBindingKey,
+  type BindingRole,
+  type MemberBindingKey,
+  type SpaceEventBinding,
 } from "../calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import {
@@ -34,8 +41,10 @@ import type { RemoteEvent } from "./adapter.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import { createProperties, providerChanges, snapshotFields } from "./remoteEventPatch.js";
 
-/** What the sync of a bound Event needs of its binding: the space, the member and what the member shares. */
+/** What the sync of a bound Event needs of its binding: the space, the member, its role and what the member shares. */
 export interface BoundBinding {
+  bindingId: string;
+  role: BindingRole;
   spaceId: string;
   userId: string;
   privateDetails: boolean;
@@ -55,11 +64,9 @@ export function seriesRemoteIdOf(row: BoundRemoteEvent): string | null {
   return typeof value === "string" ? value : null;
 }
 
-const bindingKey = (spaceId: string, eventId: string): string => `${spaceId}:${eventId}`;
-
 /**
  * Splits the bound remote states of a member's calendars by their binding: `live` ones have an active binding of the
- * tenant's user, `ended` ones have an ended or missing binding, one of another user, or an exception whose series has
+ * tenant's user for their space Event and their calendar, `ended` ones have none, or are an exception whose series has
  * no state. The user is the tenant's, so a state naming a space or an Event that is not theirs is never live.
  */
 export async function classifyBoundEvents(
@@ -75,23 +82,27 @@ export async function classifyBoundEvents(
       rows.find((other) => other.calendarItemId === row.calendarItemId && other.remoteId === seriesRemoteId) ?? null
     );
   };
-  const keys: SpaceEventBindingKey[] = [];
+  const keyOf = (row: BoundRemoteEvent, master: BoundRemoteEvent): MemberBindingKey => ({
+    spaceId: master.spaceTenantId,
+    eventId: master.spaceEventId,
+    calendarItemId: row.calendarItemId,
+  });
+  const keys: MemberBindingKey[] = [];
   for (const row of rows) {
     const master = masterOf(row);
-    if (master !== null) keys.push({ spaceId: master.spaceTenantId, eventId: master.spaceEventId });
+    if (master !== null) keys.push(keyOf(row, master));
   }
-  const bindings = await listSpaceEventBindings(client, keys);
+  const bindings =
+    userId === null ? new Map<string, SpaceEventBinding>() : await listActiveMemberBindings(client, userId, keys);
   const live: LiveBoundEvent[] = [];
   const ended: BoundRemoteEvent[] = [];
   for (const row of rows) {
     const master = masterOf(row);
-    const binding = master === null ? undefined : bindings.get(bindingKey(master.spaceTenantId, master.spaceEventId));
+    const binding = master === null ? undefined : bindings.get(memberBindingKey(keyOf(row, master)));
     if (
       master === null ||
       binding === undefined ||
-      binding.state !== "active" ||
       binding.userId === null ||
-      binding.userId !== userId ||
       master.spaceTenantId !== row.spaceTenantId
     ) {
       ended.push(row);
@@ -100,6 +111,8 @@ export async function classifyBoundEvents(
     live.push({
       row,
       binding: {
+        bindingId: binding.id,
+        role: binding.role,
         spaceId: master.spaceTenantId,
         userId: binding.userId,
         privateDetails: binding.privateDetails,
@@ -118,12 +131,12 @@ export async function endBoundEventBindings(client: PoolClient, rows: readonly B
   if (rows.length === 0) return;
   const userId = await getTenantUserId(client);
   if (userId !== null) {
-    await endSpaceEventBindings(
+    await endMemberBindings(
       client,
       userId,
       rows
         .filter((row) => seriesRemoteIdOf(row) === null)
-        .map((row) => ({ spaceId: row.spaceTenantId, eventId: row.spaceEventId })),
+        .map((row) => ({ spaceId: row.spaceTenantId, eventId: row.spaceEventId, calendarItemId: row.calendarItemId })),
     );
   }
   await deleteBoundEventRemoteStatesOfCalendars(client, [...new Set(rows.map((row) => row.calendarItemId))]);
@@ -137,7 +150,7 @@ export type BoundChange =
   | { kind: "cancel"; live: LiveBoundEvent };
 
 /**
- * `ended`: the binding is not active any more, or its member is no writer in the space, so nothing was written.
+ * `ended`: the binding is not active any more, or its member is no member of the space, so nothing was written.
  * `applied`: the space holds what the change asks; `spaceEventId` is the space Event of a created exception, `null`
  * when nothing was created because the series is gone from the space.
  */
@@ -190,15 +203,44 @@ async function seriesItemIds(client: PoolClient, eventsDatabaseId: string, maste
   return rows.map((row) => row.id);
 }
 
+/** The live occurrence item of a series that replaces the start `recurrenceId`; `null` when there is none. */
+export async function findOccurrenceItemId(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  seriesId: string,
+  recurrenceId: string,
+): Promise<string | null> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM items
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties @> $2::jsonb
+      ORDER BY id
+      LIMIT 1`,
+    [eventsDatabaseId, JSON.stringify({ [EVENT_SERIES_ID_PROPERTY_KEY]: seriesId, recurrenceId })],
+  );
+  return rows[0]?.id ?? null;
+}
+
+/**
+ * The occurrence item of a bound series for a new exception of the provider: the one the space holds for the same
+ * `recurrenceId`, else, when the binding may write, a new one that keeps the provider's UID and sequence. The series
+ * row is locked first, so two members' syncs that meet the same exception make one item.
+ */
 async function createException(
   client: PoolClient,
   eventsDatabaseId: string,
   change: Extract<BoundChange, { kind: "create" }>,
+  mayWrite: boolean,
 ): Promise<string | null> {
   const { row, binding } = change.live;
   const master = await liveItem(client, eventsDatabaseId, binding.masterEventId);
   if (master === null) return null;
+  await lockItemById(client, eventsDatabaseId, master.id);
   const { event } = change;
+  const recurrenceId = event.fields.recurrenceId;
+  const existing =
+    recurrenceId === null ? null : await findOccurrenceItemId(client, eventsDatabaseId, master.id, recurrenceId);
+  if (existing !== null) return existing;
+  if (!mayWrite) return null;
   const properties = createProperties(event.fields, binding.masterEventId);
   dropUnshared(properties, binding.privateDetails);
   const icalUid = text(event.icalUid) ?? text(master.properties.icalUid);
@@ -241,8 +283,9 @@ async function createException(
 }
 
 /**
- * Marks the space Event the provider deleted `cancelled`, and for a series master or a single Event also the
- * exceptions of the series, and ends the binding. The Events stay; a repeat writes nothing more.
+ * The provider deleted the Event of a `sourceOfTruth` binding: marks the space Event `cancelled`, and for a series
+ * master or a single Event also the exceptions of the series, and ends every binding of the Event. The Events stay; a
+ * repeat writes nothing more.
  */
 async function cancelEvent(
   client: PoolClient,
@@ -263,27 +306,31 @@ async function cancelEvent(
       { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: [EVENT_CANCELLED_PROPERTY_KEY], actingUserId: binding.userId },
     );
   }
-  if (!isException) {
-    await endSpaceEventBindings(client, binding.userId, [{ spaceId: binding.spaceId, eventId: binding.masterEventId }]);
-  }
+  if (!isException) await endAllEventBindings(client, binding.spaceId, binding.masterEventId);
 }
 
 async function writeInSpace(client: PoolClient, change: BoundChange): Promise<BoundSpaceOutcome> {
   const { binding, row } = change.live;
   const membership = await getActiveSpaceMembership(client, binding.spaceId, binding.userId, { lock: "share" });
-  if (membership === null || membership.role === "viewer") return { kind: "ended" };
-  const current = await getSpaceEventBinding(client, binding.spaceId, binding.masterEventId, { lock: "share" });
+  if (membership === null) return { kind: "ended" };
+  const current = await getSpaceEventBindingById(client, binding.spaceId, binding.bindingId, { lock: "share" });
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   if (events === null) throw new Error("The space has no Events database");
+  const mayWrite = membership.role !== "viewer" && current.role !== "attendee";
   if (change.kind === "cancel") {
-    await cancelEvent(client, events.id, change);
+    const isException = seriesRemoteIdOf(row) !== null;
+    if (current.role === "sourceOfTruth") {
+      await cancelEvent(client, events.id, change);
+    } else if (!isException) {
+      await endSpaceEventBindingsById(client, binding.spaceId, [binding.bindingId]);
+    }
     return { kind: "applied", spaceEventId: row.spaceEventId };
   }
   if (change.kind === "create") {
-    return { kind: "applied", spaceEventId: await createException(client, events.id, change) };
+    return { kind: "applied", spaceEventId: await createException(client, events.id, change, mayWrite) };
   }
-  const item = await liveItem(client, events.id, row.spaceEventId);
+  const item = mayWrite ? await liveItem(client, events.id, row.spaceEventId) : null;
   if (item !== null) {
     const patch = spacePatch(change, item.properties);
     if (Object.keys(patch).length > 0) {
@@ -308,7 +355,7 @@ export async function applyBoundChangeInSpace(pool: Pool, change: BoundChange): 
   const membership = await runDetachedAsSystem("calendar-bound-sync", () =>
     getActiveSpaceMembership(pool, binding.spaceId, binding.userId),
   );
-  if (membership === null || membership.role === "viewer") return { kind: "ended" };
+  if (membership === null) return { kind: "ended" };
   return runDetachedAsSystem("calendar-bound-sync", () =>
     runInSpace(binding.spaceId, { userId: binding.userId, role: membership.role }, () =>
       withTransaction(pool, (client) => writeInSpace(client, change)),

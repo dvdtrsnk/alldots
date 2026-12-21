@@ -534,17 +534,21 @@ export async function listBoundEventRemoteStates(
   });
 }
 
-/** The bound remote state of a space Event; `null` when the Event holds none (an occurrence the provider has no override for). */
+/**
+ * The bound remote state of a space Event in the member's calendar; `null` when it holds none (an occurrence the
+ * provider has no override for).
+ */
 export async function getBoundEventRemoteStateOfSpaceEvent(
   client: Queryable,
   spaceTenantId: string,
   spaceEventId: string,
+  calendarItemId: string,
 ): Promise<BoundRemoteEvent | null> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id
        FROM bound_event_remote_state
-      WHERE space_tenant_id = $1 AND space_event_id = $2`,
-    [spaceTenantId, spaceEventId],
+      WHERE space_tenant_id = $1 AND space_event_id = $2 AND calendar_item_id = $3`,
+    [spaceTenantId, spaceEventId, calendarItemId],
   );
   if (rows[0] === undefined) return null;
   const row = boundRemoteRow.parse(rows[0]);

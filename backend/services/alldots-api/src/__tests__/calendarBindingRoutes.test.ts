@@ -38,8 +38,7 @@ const errorBody = z.object({
 });
 const attached = z.object({ spaceId: z.string(), eventId: z.string() });
 const binding = z.object({
-  state: z.string(),
-  userId: z.string().nullable(),
+  bindings: z.array(z.object({ id: z.string(), role: z.string(), state: z.string(), userId: z.string().nullable() })),
   privateDetails: z.boolean(),
   writeThrough: z.boolean(),
 });
@@ -98,7 +97,7 @@ describe("calendar binding routes", () => {
     const fake = new FakeCalendarProvider();
     fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
     fake.addCalendar({ remoteId: "holidays", url: null, name: "Holidays", color: null, readOnly: true, ctag: null });
-    for (const remoteId of ["lunch", "private", "refused", "hosted"]) {
+    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed"]) {
       fake.putEvent(
         "work",
         remoteEvent(remoteId, {
@@ -112,9 +111,20 @@ describe("calendar binding routes", () => {
         }),
       );
     }
+    fake.putEvent(
+      "work",
+      remoteEvent("weekly", {
+        name: "Weekly",
+        date: "2026-12-02",
+        timeFrom: "09:00",
+        timeTo: "09:30",
+        timeZone: "Europe/Prague",
+        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      }),
+    );
     fake.putEvent("holidays", remoteEvent("new-year", { name: "New Year", date: "2027-01-01" }));
     await syncAccountCalendars(runtimePool, member.tenantId, member.userId, fake);
-    for (const remoteId of ["lunch", "private", "refused", "hosted", "new-year"]) {
+    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed", "weekly", "new-year"]) {
       const { rows } = await adminPool.query<{ id: string }>(
         "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
         [member.tenantId, remoteId],
@@ -221,11 +231,10 @@ describe("calendar binding routes", () => {
     expect(result.spaceId).toBe(spaceId);
 
     for (const reader of [member, viewer]) {
-      const read = await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/binding`);
+      const read = await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/bindings`);
       expect(read.status).toBe(200);
       expect(binding.parse(await read.json())).toEqual({
-        state: "active",
-        userId: member.userId,
+        bindings: [{ id: expect.any(String), role: "sourceOfTruth", state: "active", userId: member.userId }],
         privateDetails: false,
         writeThrough: false,
       });
@@ -267,16 +276,62 @@ describe("calendar binding routes", () => {
     const event = space.items.find((item) => item.id === result.eventId);
     expect(event?.properties.description ?? null).toBeNull();
     expect(event?.properties.url ?? null).toBeNull();
-    const read = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/binding`);
+    const read = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/bindings`);
     expect(binding.parse(await read.json()).privateDetails).toBe(true);
   });
 
-  it("answers a binding of an Event that has none, and the personal form, with 404", async () => {
-    const own = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${randomUUID()}/binding`);
-    const personal = await call(member, "GET", `/api/events/${randomUUID()}/binding`);
+  it("lists every binding of the Event and answers the source of truth's details and switch", async () => {
+    const result = attached.parse(await (await attach(member, events.get("listed")!, { privateDetails: true })).json());
+    // The observer a member's sync pairs is made by the sync, which this suite does not run for a second member.
+    await adminPool.query(
+      `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state)
+       VALUES ($1, $2, $3, 'observer', $4, true, true, 'active')`,
+      [spaceId, result.eventId, viewer.userId, randomUUID()],
+    );
 
-    expect(await refusal(own)).toEqual([404, "not_found", undefined]);
+    const read = await call(viewer, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/bindings`);
+
+    expect(read.status).toBe(200);
+    expect(binding.parse(await read.json())).toEqual({
+      bindings: [
+        { id: expect.any(String), role: "sourceOfTruth", state: "active", userId: member.userId },
+        { id: expect.any(String), role: "observer", state: "active", userId: viewer.userId },
+      ],
+      privateDetails: true,
+      writeThrough: false,
+    });
+  });
+
+  it("answers an empty list for an Event without bindings to every member, and 404 for an unknown Event and the personal form", async () => {
+    const eventsDatabaseId = await databaseOf(member, spaceId, "events");
+    const created = idList.parse(
+      await (
+        await call(member, "POST", `/api/spaces/${spaceId}/api/databases/${eventsDatabaseId}/items`, {
+          properties: { name: "Plain", date: "2026-11-27" },
+        })
+      ).json(),
+    );
+
+    for (const reader of [member, viewer]) {
+      const read = await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${created.id}/bindings`);
+      expect(read.status).toBe(200);
+      expect(binding.parse(await read.json())).toEqual({ bindings: [], privateDetails: false, writeThrough: false });
+    }
+    const unknown = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${randomUUID()}/bindings`);
+    const personal = await call(member, "GET", `/api/events/${randomUUID()}/bindings`);
+
+    expect(await refusal(unknown)).toEqual([404, "not_found", undefined]);
     expect(personal.status).toBe(404);
+  });
+
+  it("answers the bindings of a series for its occurrence", async () => {
+    const result = attached.parse(await (await attach(member, events.get("weekly")!, {})).json());
+
+    for (const id of [`${result.eventId}@2026-12-09`, result.eventId]) {
+      const read = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${id}/bindings`);
+      expect(read.status).toBe(200);
+      expect(binding.parse(await read.json()).bindings).toMatchObject([{ role: "sourceOfTruth", state: "active" }]);
+    }
   });
 
   describe("the switch that writes members' changes to the member's calendar", () => {
@@ -293,7 +348,7 @@ describe("calendar binding routes", () => {
 
     async function bindingOf(reader: Caller, eventId: string) {
       return binding.parse(
-        await (await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${eventId}/binding`)).json(),
+        await (await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${eventId}/bindings`)).json(),
       );
     }
 

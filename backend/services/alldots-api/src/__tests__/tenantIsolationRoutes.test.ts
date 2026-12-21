@@ -5537,13 +5537,13 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(invalid.status).toBe(400);
     expect(readString(invalid.text, "error", "code")).toBe("validation_failed");
   },
-  // The route reads a space's binding; in the personal form no tenant holds one.
-  "event binding": async () => {
+  // The route reads a space's bindings; in the personal form no tenant holds one.
+  "event bindings": async () => {
     const [ownEventId, foreignEventId] = [
       await createItemAs(b, "events", { name: "Binding probe", date: "2026-10-16" }),
       await createItemAs(a, "events", { name: "Binding probe", date: "2026-10-16" }),
     ];
-    const bindingOf = (eventId: string | undefined): Request => GET(`/api/events/${eventId}/binding`);
+    const bindingOf = (eventId: string | undefined): Request => GET(`/api/events/${eventId}/bindings`);
     const answer = await expectForeign404(b.member, [foreignEventId], ([id]) => bindingOf(id));
     expectNoneOf(answer.text, [foreignEventId], "B's refusal");
     expect((await send(b.member, bindingOf(ownEventId))).status).toBe(404);
@@ -8023,7 +8023,7 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     });
     // A binding is made by attaching an account calendar Event, which this tenant has none of.
     await adminPool.query(
-      "INSERT INTO space_event_bindings (tenant_id, event_id, user_id, private_details, state, ended_at) VALUES ($1, $2, NULL, false, 'ended', now())",
+      "INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state, ended_at) VALUES ($1, $2, NULL, 'sourceOfTruth', gen_random_uuid(), true, false, 'ended', now())",
       [tenantId, event.id],
     );
     const hostEvents = (await chokePoint.listProperties(tasksDatabaseId)).find(
@@ -8273,7 +8273,7 @@ const SPACE_CASES: Record<string, SpaceCase> = {
   },
   "event tasks": { success: 200, slots: ["eventId"], build: (ids) => GET(`/api/events/${ids.eventId}/tasks`) },
   "event page ensure": { success: 200, slots: ["eventId"], build: (ids) => POST(`/api/events/pages/${ids.eventId}`) },
-  "event binding": { success: 200, slots: ["eventId"], build: (ids) => GET(`/api/events/${ids.eventId}/binding`) },
+  "event bindings": { success: 200, slots: ["eventId"], build: (ids) => GET(`/api/events/${ids.eventId}/bindings`) },
   "calendar feed link status": { success: 200, slots: [], build: () => GET("/api/calendar/feed-link") },
   "calendar feed link replace": { success: 200, slots: [], build: () => POST("/api/calendar/feed-link", {}) },
   "calendar feed link revoke": { success: 204, slots: [], build: () => DELETE("/api/calendar/feed-link") },

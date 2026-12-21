@@ -7,7 +7,7 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace, type AttachEventToSpaceInput } from "../calendar/calendarBinding.js";
-import { getSpaceEventBinding, insertActiveSpaceEventBinding } from "../calendar/calendarBindingStore.js";
+import { insertActiveSpaceEventBinding, listEventBindings } from "../calendar/calendarBindingStore.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { createInvitation } from "../calendar/__tests__/invitationFixtures.js";
@@ -354,9 +354,17 @@ describe("attaching an account calendar Event to a space", () => {
     ]);
     expect(
       await inSpace(world.space, world.editor.userId, "owner", () =>
-        withTransaction(pool, (client) => getSpaceEventBinding(client, world.space, result.eventId)),
+        withTransaction(pool, (client) => listEventBindings(client, world.space, result.eventId)),
       ),
-    ).toEqual({ state: "active", userId: world.editor.userId, privateDetails: false });
+    ).toMatchObject([
+      {
+        role: "sourceOfTruth",
+        state: "active",
+        userId: world.editor.userId,
+        writable: true,
+        privateDetails: false,
+      },
+    ]);
     expect(world.fake.writes.filter((write) => write.kind === "delete")).toEqual([]);
   });
 
@@ -429,9 +437,9 @@ describe("attaching an account calendar Event to a space", () => {
     });
     expect(
       await inSpace(world.space, world.editor.userId, "owner", () =>
-        withTransaction(pool, (client) => getSpaceEventBinding(client, world.space, result.eventId)),
+        withTransaction(pool, (client) => listEventBindings(client, world.space, result.eventId)),
       ),
-    ).toMatchObject({ privateDetails: true });
+    ).toMatchObject([{ privateDetails: true }]);
   });
 
   it("finishes the attach on a retry after a failure between the space and the personal transaction", async () => {
@@ -631,12 +639,18 @@ describe("a binding follows the membership of its member", () => {
           spaceId: space,
           eventId: events.member,
           userId: member.userId,
+          role: "sourceOfTruth",
+          calendarItemId: randomUUID(),
+          writable: true,
           privateDetails: false,
         });
         await insertActiveSpaceEventBinding(client, {
           spaceId: space,
           eventId: events.other,
           userId: other.userId,
+          role: "sourceOfTruth",
+          calendarItemId: randomUUID(),
+          writable: true,
           privateDetails: true,
         });
       }),
@@ -691,5 +705,60 @@ describe("a binding follows the membership of its member", () => {
 
     expect(await state(s.space, s.events.member)).toMatchObject({ state: "active" });
     expect(await state(s.space, s.events.other)).toMatchObject({ state: "active" });
+  });
+});
+
+describe("the shape of space_event_bindings", () => {
+  beforeAll(() => {
+    admin = getTestPool();
+  });
+
+  it("names the columns of a binding by role, calendar and writability", async () => {
+    const { rows } = await admin.query<{ column_name: string; is_nullable: string }>(
+      `SELECT column_name, is_nullable FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'space_event_bindings' ORDER BY column_name`,
+    );
+    expect(rows.map((row) => `${row.column_name}:${row.is_nullable}`)).toEqual([
+      "calendar_item_id:NO",
+      "created_at:NO",
+      "ended_at:YES",
+      "event_id:NO",
+      "id:NO",
+      "private_details:NO",
+      "role:NO",
+      "state:NO",
+      "tenant_id:NO",
+      "user_id:YES",
+      "writable:NO",
+    ]);
+  });
+
+  it("names its indexes: the id key, one active binding per member and calendar, one active source of truth", async () => {
+    const { rows } = await admin.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'space_event_bindings' ORDER BY indexname`,
+    );
+    expect(rows.map((row) => row.indexname)).toEqual([
+      "space_event_bindings_active_uq",
+      "space_event_bindings_event_idx",
+      "space_event_bindings_pkey",
+      "space_event_bindings_source_uq",
+      "space_event_bindings_user_idx",
+    ]);
+    const byName = new Map(rows.map((row) => [row.indexname, row.indexdef]));
+    expect(byName.get("space_event_bindings_pkey")).toContain("(id)");
+    expect(byName.get("space_event_bindings_active_uq")).toMatch(
+      /UNIQUE.*\(tenant_id, event_id, user_id, calendar_item_id\) WHERE \(state = 'active'::text\)/,
+    );
+    expect(byName.get("space_event_bindings_source_uq")).toMatch(
+      /UNIQUE.*\(tenant_id, event_id\) WHERE .*state = 'active'::text.*role = 'sourceOfTruth'::text/,
+    );
+  });
+
+  it("indexes the calendar's items by UID within a tenant", async () => {
+    const { rows } = await admin.query<{ indexdef: string }>(
+      "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'items_ical_uid_idx'",
+    );
+    expect(rows[0]?.indexdef).toContain("(tenant_id, ((properties ->> 'icalUid'::text)))");
   });
 });
