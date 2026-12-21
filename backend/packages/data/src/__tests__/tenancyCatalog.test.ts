@@ -104,6 +104,7 @@ const TENANT_TABLES = [
   "idempotent_responses",
   "calendar_feed_state",
   "calendar_remote_state",
+  "event_merge_proposals",
   "event_remote_state",
   "calendar_account_sync_state",
   "bound_event_push_state",

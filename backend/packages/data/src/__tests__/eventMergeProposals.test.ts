@@ -1,0 +1,580 @@
+import "../domainWriteHooks.js";
+import { randomUUID } from "node:crypto";
+import type { Pool, PoolClient } from "pg";
+import { runAsSystem, runInTenant } from "@alldots/shared";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { hashPassword } from "../auth/passwordHash.js";
+import { createUser } from "../auth/usersStore.js";
+import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
+import {
+  dismissMergeProposal,
+  listMergeProposals,
+  proposeMergesOfCreatedEvents,
+} from "../calendar/eventMergeProposals.js";
+import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { withTransaction } from "../db/pool.js";
+import { ConflictError, NotFoundError } from "../errors.js";
+import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { createSpace } from "../tenancy/createSpace.js";
+import { activateMembership, endMembership } from "../tenancy/membershipsStore.js";
+import { provisionTenant } from "../tenancy/provisionTenant.js";
+import {
+  FakeCalendarProvider,
+  remoteEvent,
+  runAccountSyncPass,
+  syncAccountCalendars,
+} from "../testSupport/accountCalendarFixture.js";
+import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+
+// Merge proposals: a personal Event that looks like a space Event but has another UID gets an open proposal, which the
+// member accepts (the Event is paired like a UID match) or dismisses. Found by the sync and by the pairing job.
+
+const DAY = "2026-12-10";
+const MERGE_NOTIFICATION = "calendar_merge_proposed";
+
+interface Person {
+  userId: string;
+  tenantId: string;
+  fake: FakeCalendarProvider;
+  accountId: string;
+}
+
+interface World {
+  a: Person;
+  b: Person;
+  space: string;
+}
+
+let admin: Pool;
+let pool: Pool;
+
+async function newPerson(): Promise<Person> {
+  const tenantId = await createTestTenant(admin, { status: "provisioning" });
+  const user = await createUser(admin, {
+    email: `${randomUUID()}@example.test`,
+    passwordHash: await hashPassword("s3cret-password"),
+    tenantId,
+    locale: "en",
+  });
+  await provisionTenant(pool, tenantId);
+  const fake = new FakeCalendarProvider();
+  fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
+  return { userId: user.id, tenantId, fake, accountId: await syncAccountCalendars(pool, tenantId, user.id, fake) };
+}
+
+const meeting = (
+  remoteId: string,
+  fields: { name?: string; date?: string; timeFrom?: string | null; timeTo?: string | null } = {},
+  extra = {},
+) =>
+  remoteEvent(
+    remoteId,
+    { name: "Lunch", date: DAY, timeFrom: "12:00", timeTo: "13:00", ...fields },
+    { icalUid: `${remoteId}@provider.example`, ...extra },
+  );
+
+/** `a` has the event `lunch` in their calendar; both are editors of the space. */
+async function newWorld(options: { bMember?: boolean } = {}): Promise<World> {
+  const owner = await newPerson();
+  const [a, b] = [await newPerson(), await newPerson()];
+  const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  await runAsSystem("test", () =>
+    withTransaction(pool, async (client) => {
+      await activateMembership(client, space, a.userId, "editor");
+      if (options.bMember !== false) await activateMembership(client, space, b.userId, "editor");
+    }),
+  );
+  a.fake.putEvent("work", meeting("lunch"));
+  await pass(a);
+  return { a, b, space };
+}
+
+const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+
+const idRow = z.object({ id: z.uuid() });
+const countRow = z.object({ n: z.number() });
+
+async function count(sql: string, params: unknown[]): Promise<number> {
+  const { rows } = await admin.query(sql, params);
+  return countRow.parse(rows[0]).n;
+}
+
+async function personalEventId(person: Person, remoteId: string): Promise<string> {
+  const { rows } = await admin.query(
+    "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+    [person.tenantId, remoteId],
+  );
+  return idRow.parse(rows[0]).id;
+}
+
+async function attach(world: World, remoteId = "lunch"): Promise<string> {
+  const result = await attachEventToSpace(pool, {
+    userId: world.a.userId,
+    eventId: await personalEventId(world.a, remoteId),
+    spaceId: world.space,
+    projectId: null,
+    privateDetails: false,
+  });
+  return result.eventId;
+}
+
+const proposalRow = z.object({
+  id: z.uuid(),
+  event_item_id: z.uuid(),
+  space_tenant_id: z.uuid(),
+  space_event_id: z.uuid(),
+  state: z.string(),
+  decided: z.boolean(),
+});
+
+async function proposalsOf(person: Person) {
+  const { rows } = await admin.query(
+    `SELECT id, event_item_id, space_tenant_id, space_event_id, state, decided_at IS NOT NULL AS decided
+       FROM event_merge_proposals WHERE tenant_id = $1 ORDER BY created_at, id`,
+    [person.tenantId],
+  );
+  return z.array(proposalRow).parse(rows);
+}
+
+const notificationRow = z.object({
+  source_id: z.string(),
+  resolved: z.boolean(),
+  payload: z.record(z.string(), z.unknown()),
+});
+
+async function mergeNotificationsOf(person: Person) {
+  const { rows } = await admin.query(
+    `SELECT source_id, resolved_at IS NOT NULL AS resolved, payload FROM notifications
+      WHERE user_id = $1 AND kind = $2 ORDER BY created_at, id`,
+    [person.userId, MERGE_NOTIFICATION],
+  );
+  return z.array(notificationRow).parse(rows);
+}
+
+async function personalEventCount(person: Person, name: string): Promise<number> {
+  return count(
+    `SELECT count(*)::int AS n FROM items i JOIN databases d ON d.id = i.database_id
+      WHERE i.tenant_id = $1 AND d.owner_module_id = $2 AND i.properties->>'name' = $3 AND i.deleted_at IS NULL`,
+    [person.tenantId, EVENTS_MODULE_ID, name],
+  );
+}
+
+const bindingRow = z.object({ user_id: z.uuid().nullable(), role: z.string(), state: z.string() });
+
+async function bindingsOf(world: World, eventId: string) {
+  const { rows } = await admin.query(
+    "SELECT user_id, role, state FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2 ORDER BY created_at, id",
+    [world.space, eventId],
+  );
+  return z
+    .array(bindingRow)
+    .parse(rows)
+    .map((row) => ({ who: row.user_id === world.a.userId ? "a" : "b", role: row.role, state: row.state }));
+}
+
+async function boundRemoteIds(person: Person): Promise<string[]> {
+  const { rows } = await admin.query("SELECT remote_id FROM bound_event_remote_state WHERE tenant_id = $1 ORDER BY 1", [
+    person.tenantId,
+  ]);
+  return z
+    .array(z.object({ remote_id: z.string() }))
+    .parse(rows)
+    .map((row) => row.remote_id);
+}
+
+const runPairing = (world: World, payload: { eventId: string } | { userId: string }) =>
+  runInTenant(world.space, () => handleCalendarSpaceEventPairingTask(pool, payload));
+
+const setSpaceEvent = (eventId: string, patch: Record<string, unknown>) =>
+  admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [eventId, JSON.stringify(patch)]);
+
+beforeAll(async () => {
+  admin = getTestPool();
+  await resetDatabase(admin);
+  pool = await createRuntimeRolePool(admin, "alldots_data");
+});
+
+afterAll(async () => {
+  await pool.end();
+});
+
+describe("proposing a merge at the sync", () => {
+  it("proposes the merge of an event with another UID, the same name in other case, day and start, and keeps it", async () => {
+    const world = await newWorld();
+    const eventId = await attach(world);
+
+    world.b.fake.putEvent("work", meeting("forwarded", { name: "  LUNCH " }));
+    await pass(world.b);
+
+    const personalId = await personalEventId(world.b, "forwarded");
+    expect(await proposalsOf(world.b)).toEqual([
+      {
+        id: expect.any(String),
+        event_item_id: personalId,
+        space_tenant_id: world.space,
+        space_event_id: eventId,
+        state: "open",
+        decided: false,
+      },
+    ]);
+    expect(await mergeNotificationsOf(world.b)).toEqual([
+      { source_id: (await proposalsOf(world.b))[0]?.id, resolved: false, payload: { eventId: personalId } },
+    ]);
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1 AND deleted_at IS NULL", [personalId])).toBe(
+      1,
+    );
+    expect(await bindingsOf(world, eventId)).toEqual([{ who: "a", role: "sourceOfTruth", state: "active" }]);
+    expect(await proposalsOf(world.a)).toEqual([]);
+    await pass(world.b);
+    expect(await proposalsOf(world.b)).toHaveLength(1);
+    expect(await mergeNotificationsOf(world.b)).toHaveLength(1);
+  });
+
+  it("proposes an all-day event of the same day for an all-day space event, not a timed one", async () => {
+    const world = await newWorld();
+    world.a.fake.putEvent("work", meeting("holiday", { name: "Holiday", timeFrom: null, timeTo: null }));
+    await pass(world.a);
+    const eventId = await attach(world, "holiday");
+
+    world.b.fake.putEvent("work", meeting("holiday-b", { name: "Holiday", timeFrom: null, timeTo: null }));
+    world.b.fake.putEvent("work", meeting("holiday-timed", { name: "Holiday", timeFrom: "09:00", timeTo: "10:00" }));
+    await pass(world.b);
+
+    expect(await proposalsOf(world.b)).toEqual([
+      expect.objectContaining({ event_item_id: await personalEventId(world.b, "holiday-b"), space_event_id: eventId }),
+    ]);
+  });
+
+  it.each([
+    { what: "another start time", fields: { timeFrom: "13:00", timeTo: "14:00" } },
+    { what: "another day", fields: { date: "2026-12-11" } },
+    { what: "another name", fields: { name: "Lunch with Eve" } },
+  ])("proposes nothing for $what", async ({ fields }) => {
+    const world = await newWorld();
+    await attach(world);
+
+    world.b.fake.putEvent("work", meeting("forwarded", fields));
+    await pass(world.b);
+
+    expect(await personalEventId(world.b, "forwarded")).toEqual(expect.any(String));
+    expect(await proposalsOf(world.b)).toEqual([]);
+    expect(await mergeNotificationsOf(world.b)).toEqual([]);
+  });
+
+  it("proposes nothing for a cancelled space event", async () => {
+    const world = await newWorld();
+    await setSpaceEvent(await attach(world), { cancelled: true });
+
+    world.b.fake.putEvent("work", meeting("forwarded"));
+    await pass(world.b);
+
+    expect(await proposalsOf(world.b)).toEqual([]);
+    expect(await mergeNotificationsOf(world.b)).toEqual([]);
+  });
+
+  it("proposes nothing for a space the member left", async () => {
+    const world = await newWorld();
+    await attach(world);
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => endMembership(client, world.space, world.b.userId, "left")),
+    );
+
+    world.b.fake.putEvent("work", meeting("forwarded"));
+    await pass(world.b);
+
+    expect(await proposalsOf(world.b)).toEqual([]);
+    expect(await mergeNotificationsOf(world.b)).toEqual([]);
+  });
+
+  it("pairs an event with the UID of the space event and proposes nothing for it", async () => {
+    const world = await newWorld();
+    const eventId = await attach(world);
+
+    world.b.fake.putEvent("work", meeting("lunch-b", {}, { icalUid: "lunch@provider.example" }));
+    await pass(world.b);
+
+    expect((await bindingsOf(world, eventId)).map((binding) => binding.who)).toEqual(["a", "b"]);
+    expect(await proposalsOf(world.b)).toEqual([]);
+  });
+
+  it("proposes a series once, not its exceptions", async () => {
+    const world = await newWorld();
+    const weekly = (remoteId: string) =>
+      remoteEvent(
+        remoteId,
+        {
+          name: "Weekly",
+          date: "2026-12-02",
+          timeFrom: "09:00",
+          timeTo: "09:30",
+          timeZone: "Europe/Prague",
+          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+        },
+        { icalUid: `${remoteId}@provider.example` },
+      );
+    world.a.fake.putEvent("work", weekly("weekly"));
+    await pass(world.a);
+    const seriesId = await attach(world, "weekly");
+
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    world.b.fake.putEvent(
+      "work",
+      remoteEvent(
+        "weekly-b-1",
+        {
+          name: "Weekly",
+          date: "2026-12-09",
+          timeFrom: "09:00",
+          timeTo: "09:30",
+          timeZone: "Europe/Prague",
+          recurrenceId: "2026-12-09T09:00",
+        },
+        { seriesRemoteId: "weekly-b", icalUid: "weekly-b@provider.example" },
+      ),
+    );
+    await pass(world.b);
+
+    expect(await proposalsOf(world.b)).toEqual([
+      expect.objectContaining({ event_item_id: await personalEventId(world.b, "weekly-b"), space_event_id: seriesId }),
+    ]);
+  });
+});
+
+describe("proposing a merge at the pairing job", () => {
+  it("records one open proposal for a personal event of another UID and none again once it is dismissed", async () => {
+    const world = await newWorld();
+    world.b.fake.putEvent("work", meeting("forwarded"));
+    await pass(world.b);
+    expect(await proposalsOf(world.b)).toEqual([]);
+    const eventId = await attach(world);
+
+    await runPairing(world, { eventId });
+    await runPairing(world, { eventId });
+
+    const [proposal] = await proposalsOf(world.b);
+    expect(await proposalsOf(world.b)).toHaveLength(1);
+    expect(proposal).toMatchObject({
+      event_item_id: await personalEventId(world.b, "forwarded"),
+      space_event_id: eventId,
+    });
+    expect(await mergeNotificationsOf(world.b)).toHaveLength(1);
+    expect(await proposalsOf(world.a)).toEqual([]);
+
+    await dismissMergeProposal(pool, world.b.userId, proposal?.id ?? "");
+    await runPairing(world, { eventId });
+
+    expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["dismissed"]);
+    expect(await mergeNotificationsOf(world.b)).toHaveLength(1);
+  });
+
+  it("records the proposal of a member who joined the space after the event was attached", async () => {
+    const world = await newWorld({ bMember: false });
+    world.b.fake.putEvent("work", meeting("forwarded"));
+    await pass(world.b);
+    const eventId = await attach(world);
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => activateMembership(client, world.space, world.b.userId, "viewer")),
+    );
+
+    await runPairing(world, { userId: world.b.userId });
+
+    expect(await proposalsOf(world.b)).toEqual([expect.objectContaining({ space_event_id: eventId, state: "open" })]);
+  });
+});
+
+describe("listing, accepting and dismissing a proposal", () => {
+  /** `b` has the personal event `forwarded` with an open proposal for the space event of `a`'s `lunch`. */
+  async function worldWithProposal() {
+    const world = await newWorld();
+    const eventId = await attach(world);
+    world.b.fake.putEvent("work", meeting("forwarded"));
+    await pass(world.b);
+    const [proposal] = await proposalsOf(world.b);
+    if (proposal === undefined) throw new Error("no proposal");
+    return { world, eventId, proposal, personalId: proposal.event_item_id };
+  }
+
+  const inTenant = <T>(tenantId: string, fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+    runInTenant(tenantId, () => withTransaction(pool, fn));
+
+  it("lists the open proposals of the event with the names of the space and its event", async () => {
+    const { world, eventId, proposal, personalId } = await worldWithProposal();
+
+    expect(await listMergeProposals(pool, world.b.userId, personalId)).toEqual([
+      { id: proposal.id, spaceId: world.space, spaceName: "Family", spaceEventId: eventId, spaceEventName: "Lunch" },
+    ]);
+    expect(await listMergeProposals(pool, world.b.userId, randomUUID())).toEqual([]);
+    expect(await listMergeProposals(pool, world.a.userId, personalId)).toEqual([]);
+  });
+
+  it("accepts: the copy is paired with the space event, the personal event is gone and the notification resolved", async () => {
+    const { world, eventId, proposal } = await worldWithProposal();
+
+    expect(await acceptMergeProposal(pool, world.b.userId, proposal.id)).toEqual({ spaceId: world.space, eventId });
+
+    expect(await bindingsOf(world, eventId)).toEqual([
+      { who: "a", role: "sourceOfTruth", state: "active" },
+      { who: "b", role: "observer", state: "active" },
+    ]);
+    expect(await boundRemoteIds(world.b)).toEqual(["forwarded"]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(0);
+    // The Event's removal takes the proposal row with it.
+    expect(await proposalsOf(world.b)).toEqual([]);
+    expect(await mergeNotificationsOf(world.b)).toEqual([
+      { source_id: proposal.id, resolved: true, payload: expect.anything() },
+    ]);
+    expect(await listMergeProposals(pool, world.b.userId, proposal.event_item_id)).toEqual([]);
+    await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toBeInstanceOf(NotFoundError);
+    await pass(world.b);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(0);
+    expect(world.b.fake.writes).toEqual([]);
+  });
+
+  it("accepts a series with its exception as a whole", async () => {
+    const world = await newWorld();
+    const series = (remoteId: string) =>
+      remoteEvent(
+        remoteId,
+        {
+          name: "Weekly",
+          date: "2026-12-02",
+          timeFrom: "09:00",
+          timeTo: "09:30",
+          timeZone: "Europe/Prague",
+          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+        },
+        { icalUid: `${remoteId}@provider.example` },
+      );
+    const moved = (remoteId: string, seriesRemoteId: string) =>
+      remoteEvent(
+        remoteId,
+        {
+          name: "Weekly (moved)",
+          date: "2026-12-09",
+          timeFrom: "10:00",
+          timeTo: "10:30",
+          timeZone: "Europe/Prague",
+          recurrenceId: "2026-12-09T09:00",
+        },
+        { seriesRemoteId, icalUid: `${seriesRemoteId}@provider.example` },
+      );
+    world.a.fake.putEvent("work", series("weekly"));
+    world.a.fake.putEvent("work", moved("weekly-1", "weekly"));
+    await pass(world.a);
+    const seriesId = await attach(world, "weekly");
+    world.b.fake.putEvent("work", series("weekly-b"));
+    world.b.fake.putEvent("work", moved("weekly-b-1", "weekly-b"));
+    await pass(world.b);
+    const [proposal] = await proposalsOf(world.b);
+
+    expect(await acceptMergeProposal(pool, world.b.userId, proposal?.id ?? "")).toEqual({
+      spaceId: world.space,
+      eventId: seriesId,
+    });
+
+    expect(await boundRemoteIds(world.b)).toEqual(["weekly-b", "weekly-b-1"]);
+    expect(await personalEventCount(world.b, "Weekly")).toBe(0);
+    expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(0);
+  });
+
+  it("refuses to accept a copy with a transcript edge, and changes nothing", async () => {
+    const { world, eventId, proposal, personalId } = await worldWithProposal();
+    await inTenant(world.b.tenantId, async (client) => {
+      const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
+      const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+      const property = events ? await getPropertyByKey(client, events.id, "transcript") : null;
+      if (!transcripts || !property) throw new Error("no transcript relation");
+      const transcript = await createItemWithClient(client, { databaseId: transcripts.id, properties: { name: "T" } });
+      await createRelationWithClient(client, {
+        relationPropertyId: property.id,
+        callerItemId: personalId,
+        targetItemId: transcript.id,
+      });
+    });
+
+    const refused = await acceptMergeProposal(pool, world.b.userId, proposal.id).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(ConflictError);
+    expect(refused).toMatchObject({ code: "event_not_mergeable", details: { reason: "linkedContent" } });
+    expect(await bindingsOf(world, eventId)).toHaveLength(1);
+    expect(await boundRemoteIds(world.b)).toEqual([]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+    expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
+    expect((await mergeNotificationsOf(world.b)).map((row) => row.resolved)).toEqual([false]);
+  });
+
+  it.each([
+    { what: "cancelled", change: (eventId: string) => setSpaceEvent(eventId, { cancelled: true }) },
+    {
+      what: "trashed",
+      change: (eventId: string) => admin.query("UPDATE items SET deleted_at = now() WHERE id = $1", [eventId]),
+    },
+  ])("refuses to accept when the space event is $what, and changes nothing", async ({ change }) => {
+    const { world, eventId, proposal } = await worldWithProposal();
+    await change(eventId);
+
+    const refused = await acceptMergeProposal(pool, world.b.userId, proposal.id).catch((error: unknown) => error);
+
+    expect(refused).toMatchObject({ code: "event_not_mergeable", details: { reason: "spaceEventGone" } });
+    expect(await boundRemoteIds(world.b)).toEqual([]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+    expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
+    expect(await listMergeProposals(pool, world.b.userId, proposal.event_item_id)).toEqual([]);
+  });
+
+  it("answers 404 for a member who left the space, another user and a proposal that is not open", async () => {
+    const { world, proposal } = await worldWithProposal();
+    await expect(acceptMergeProposal(pool, world.a.userId, proposal.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(dismissMergeProposal(pool, world.a.userId, proposal.id)).rejects.toBeInstanceOf(NotFoundError);
+    await dismissMergeProposal(pool, world.b.userId, proposal.id);
+    await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(dismissMergeProposal(pool, world.b.userId, proposal.id)).rejects.toBeInstanceOf(NotFoundError);
+
+    const other = await worldWithProposal();
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => endMembership(client, other.world.space, other.world.b.userId, "left")),
+    );
+    await expect(acceptMergeProposal(pool, other.world.b.userId, other.proposal.id)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(await listMergeProposals(pool, other.world.b.userId, other.personalId)).toEqual([]);
+    expect(await boundRemoteIds(other.world.b)).toEqual([]);
+    expect((await proposalsOf(other.world.b)).map((row) => row.state)).toEqual(["open"]);
+  });
+
+  it("dismisses: the proposal is dismissed, its notification resolved, and it is not proposed again", async () => {
+    const { world, eventId, proposal, personalId } = await worldWithProposal();
+
+    await dismissMergeProposal(pool, world.b.userId, proposal.id);
+
+    expect(await proposalsOf(world.b)).toEqual([{ ...proposal, state: "dismissed", decided: true }]);
+    expect(await mergeNotificationsOf(world.b)).toEqual([
+      { source_id: proposal.id, resolved: true, payload: expect.anything() },
+    ]);
+    expect(await listMergeProposals(pool, world.b.userId, personalId)).toEqual([]);
+    await proposeMergesOfCreatedEvents(pool, world.b.userId, [{ eventItemId: personalId }]);
+    await runPairing(world, { eventId });
+    expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["dismissed"]);
+    expect(await mergeNotificationsOf(world.b)).toHaveLength(1);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+    expect(await bindingsOf(world, eventId)).toHaveLength(1);
+  });
+
+  it("answers a second accept of the same proposal with 404 while the first one pairs once", async () => {
+    const { world, eventId, proposal } = await worldWithProposal();
+
+    const results = await Promise.allSettled([
+      acceptMergeProposal(pool, world.b.userId, proposal.id),
+      acceptMergeProposal(pool, world.b.userId, proposal.id),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(await bindingsOf(world, eventId)).toHaveLength(2);
+  });
+});

@@ -67,6 +67,8 @@
   "notification.calendar_event_changed.title": "{calendar}",
   "notification.calendar_event_cancelled.title": "{calendar}",
   "notification.calendar_change_overwritten.title": "{calendar}",
+  "notification.calendar_merge_proposed.title": "Possible duplicate event",
+  "notification.calendar_merge_proposed.body": "\"{event}\" in your calendar looks like the event in the space {space}. Merge them?",
   "calendarChange.added.timed": "New event {event}, {day} {time}",
   "calendarChange.added.timedByPerson": "{person} added {event}, {day} {time}",
   "calendarChange.added.allDay": "New event {event}, {day}",

@@ -1,0 +1,68 @@
+// Accepting a merge proposal pairs the personal Event into the space Event the way the pairing job pairs a copy that has
+// the Event's UID (`sync/spaceEventPairingJob.ts`): the binding, the moved remote states, the member's answer to an
+// invitation and the removal of the personal Event, a series as a whole. The proposal is marked `accepted` and its
+// notification resolved in the transaction that pairs, so a refused pairing leaves it open; the Event's removal then
+// deletes the proposal row with it.
+import type { Pool } from "pg";
+import { runDetachedAsSystem } from "@alldots/shared";
+import { ConflictError, NotFoundError } from "../errors.js";
+import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
+import { inPersonalTenantOf } from "../tenancy/userTenants.js";
+import { decideProposal, getOpenProposal } from "./eventMergeProposals.js";
+import { getEventRemoteState } from "./sync/calendarSyncStore.js";
+import {
+  pairMember,
+  readCopy,
+  readSpaceEventAsMember,
+  type CopyRefusal,
+  type CopySource,
+} from "./sync/spaceEventPairingJob.js";
+
+export interface AcceptMergeProposalResult {
+  spaceId: string;
+  /** The space Event the personal Event was paired into. */
+  eventId: string;
+}
+
+function notMergeable(reason: CopyRefusal | "spaceEventGone"): ConflictError {
+  return new ConflictError("The event cannot be merged into the space event", { reason }, "event_not_mergeable");
+}
+
+function activeMembership(pool: Pool, spaceId: string, userId: string) {
+  return runDetachedAsSystem("calendar-merge-proposals", () => getActiveSpaceMembership(pool, spaceId, userId));
+}
+
+/**
+ * Pairs the member's personal Event of an `open` proposal into its space Event. 404 when the proposal is not open or the
+ * member is no longer active in the space; 409 `event_not_mergeable` with a `reason` (`spaceEventGone`, `linkedContent`
+ * for a transcript, task or file of the Event or its exceptions, `notPairable` for any other Event that cannot be
+ * paired as a whole), changing nothing.
+ */
+export async function acceptMergeProposal(
+  pool: Pool,
+  userId: string,
+  proposalId: string,
+): Promise<AcceptMergeProposalResult> {
+  const proposal = await inPersonalTenantOf(pool, userId, (client) => getOpenProposal(client, proposalId));
+  if (proposal === null) throw new NotFoundError("Not found");
+  const membership = await activeMembership(pool, proposal.spaceId, userId);
+  if (membership === null) throw new NotFoundError("Not found");
+  const member = { userId, role: membership.role };
+  const target = await readSpaceEventAsMember(pool, proposal.spaceId, member, proposal.spaceEventId);
+  if (target === null) throw notMergeable("spaceEventGone");
+  const source: CopySource = async (client, ids) => {
+    const state = await getEventRemoteState(client, proposal.eventItemId);
+    const copy = state === null ? "notPairable" : await readCopy(client, ids, target, state);
+    if (typeof copy === "string") throw notMergeable(copy);
+    return [copy];
+  };
+  const paired = await pairMember(pool, proposal.spaceId, target, member, {
+    source,
+    beforePairing: (client) => decideProposal(client, proposal.id, "accepted"),
+  });
+  if (!paired) {
+    if ((await activeMembership(pool, proposal.spaceId, userId)) === null) throw new NotFoundError("Not found");
+    throw notMergeable("spaceEventGone");
+  }
+  return { spaceId: proposal.spaceId, eventId: target.eventId };
+}

@@ -91,6 +91,11 @@ export {
   createAttachEventToSpaceRouteHandler,
   createEventBindingsRouteHandler,
 } from "../calendar/calendarBindingRouteHandlers.js";
+export {
+  createAcceptEventMergeProposalRouteHandler,
+  createDismissEventMergeProposalRouteHandler,
+  createEventMergeProposalsRouteHandler,
+} from "../calendar/eventMergeProposalRouteHandlers.js";
 export { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
 
 type QuickFilters = NonNullable<ModuleDatabaseDescriptor["quickFilters"]>;
@@ -727,6 +732,31 @@ export const manifest: ModuleManifest = {
       space: "read",
       // The calendar bindings of a space Event with the setting of its source of truth.
       justification: "single-consumer-read",
+    },
+    {
+      name: "readEventMergeProposals",
+      method: "GET",
+      path: "/api/events/:id/merge-proposals",
+      handlerExport: "createEventMergeProposalsRouteHandler",
+      // The open proposals to merge a personal Event into a space Event, with the names read in each space.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "acceptEventMergeProposal",
+      method: "POST",
+      path: "/api/calendar/merge-proposals/:id/accept",
+      handlerExport: "createAcceptEventMergeProposalRouteHandler",
+      // The pairing of the personal Event into the space Event, the proposal's decision and its notification's
+      // resolution commit in one transaction of the personal tenant.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "dismissEventMergeProposal",
+      method: "POST",
+      path: "/api/calendar/merge-proposals/:id/dismiss",
+      handlerExport: "createDismissEventMergeProposalRouteHandler",
+      // The proposal's decision and its notification's resolution commit together.
+      justification: "transactional-semantics",
     },
     {
       name: "ensureEventPage",

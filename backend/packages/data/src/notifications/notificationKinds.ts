@@ -20,6 +20,7 @@ export const NOTIFICATION_KINDS = [
   "calendar_event_changed",
   "calendar_event_cancelled",
   "calendar_change_overwritten",
+  "calendar_merge_proposed",
   "space_invitation",
   "space_member_removed",
   "space_role_changed",
@@ -59,6 +60,8 @@ export const NOTIFICATION_KIND_POLICY: Record<NotificationKind, NotificationKind
   calendar_event_cancelled: { category: "calendarChanges", push: true },
   // A local change of a synced Event that lost to the provider's change of the same field.
   calendar_change_overwritten: { category: "calendarChanges", push: true },
+  // Waits in the in-app list for the member to accept or dismiss it.
+  calendar_merge_proposed: { category: "calendarChanges", push: false },
   space_invitation: { category: "invites", push: true },
   space_member_removed: { category: "invites", push: true },
   space_deleted: { category: "invites", push: true },

@@ -1443,6 +1443,36 @@ CREATE INDEX email_change_tokens_user_id_idx ON public.email_change_tokens USING
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.email_change_tokens TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- event_merge_proposals
+-- ----------------------------------------------------------------------------------------------------
+
+-- A personal Event of an account calendar that looks like a live Event of one of the member's spaces (the same name,
+-- date and start time) with another UID. `open` waits for the member's answer; the member accepts it (the Event is paired
+-- into the space Event) or dismisses it, and a decided pair is not proposed again. `space_tenant_id` and `space_event_id`
+-- name the space Event and have no key: the space is another tenant.
+CREATE TABLE public.event_merge_proposals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    event_item_id uuid NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    space_event_id uuid NOT NULL,
+    state text DEFAULT 'open'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT event_merge_proposals_decided_check CHECK (((state = 'open'::text) = (decided_at IS NULL))),
+    CONSTRAINT event_merge_proposals_state_check CHECK ((state = ANY (ARRAY['open'::text, 'accepted'::text, 'dismissed'::text])))
+);
+
+COMMENT ON TABLE public.event_merge_proposals IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.event_merge_proposals
+    ADD CONSTRAINT event_merge_proposals_pkey PRIMARY KEY (tenant_id, id);
+
+CREATE UNIQUE INDEX event_merge_proposals_pair_uq ON public.event_merge_proposals USING btree (tenant_id, event_item_id, space_tenant_id, space_event_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_merge_proposals TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- event_remote_state
 -- ----------------------------------------------------------------------------------------------------
 
@@ -2669,7 +2699,7 @@ CREATE TABLE public.notifications (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     resolved_at timestamp with time zone,
     body text,
-    CONSTRAINT notifications_kind_check CHECK ((kind = ANY (ARRAY['approval_pending'::text, 'agent_run_error'::text, 'heartbeat_error'::text, 'automation_error'::text, 'mail_sync_error'::text, 'process_stale'::text, 'queue_backlog'::text, 'mail_sync_stalled'::text, 'backup_restore_failed'::text, 'agent_guidance_drift'::text, 'agent_guidance_drift_resolved'::text, 'semp_problem'::text, 'calendar_invitation'::text, 'calendar_event_added'::text, 'calendar_event_changed'::text, 'calendar_event_cancelled'::text, 'calendar_change_overwritten'::text, 'space_invitation'::text, 'space_member_removed'::text, 'space_role_changed'::text, 'space_deleted'::text, 'task_assigned'::text])))
+    CONSTRAINT notifications_kind_check CHECK ((kind = ANY (ARRAY['approval_pending'::text, 'agent_run_error'::text, 'heartbeat_error'::text, 'automation_error'::text, 'mail_sync_error'::text, 'process_stale'::text, 'queue_backlog'::text, 'mail_sync_stalled'::text, 'backup_restore_failed'::text, 'agent_guidance_drift'::text, 'agent_guidance_drift_resolved'::text, 'semp_problem'::text, 'calendar_invitation'::text, 'calendar_event_added'::text, 'calendar_event_changed'::text, 'calendar_event_cancelled'::text, 'calendar_change_overwritten'::text, 'calendar_merge_proposed'::text, 'space_invitation'::text, 'space_member_removed'::text, 'space_role_changed'::text, 'space_deleted'::text, 'task_assigned'::text])))
 );
 
 COMMENT ON TABLE public.notifications IS 'alldots:tenancy=tenant';
@@ -4046,6 +4076,9 @@ ALTER TABLE ONLY public.calendar_push_channels
 ALTER TABLE ONLY public.calendar_remote_state
     ADD CONSTRAINT calendar_remote_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.event_merge_proposals
+    ADD CONSTRAINT event_merge_proposals_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.event_remote_state
     ADD CONSTRAINT event_remote_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4586,6 +4619,9 @@ ALTER TABLE ONLY public.calendar_push_channels
 ALTER TABLE ONLY public.calendar_remote_state
     ADD CONSTRAINT calendar_remote_state_calendar_item_id_tenant_fkey FOREIGN KEY (tenant_id, calendar_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
+ALTER TABLE ONLY public.event_merge_proposals
+    ADD CONSTRAINT event_merge_proposals_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
 ALTER TABLE ONLY public.event_remote_state
     ADD CONSTRAINT event_remote_state_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
@@ -4848,6 +4884,12 @@ ALTER TABLE public.calendar_remote_state ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.calendar_remote_state AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.calendar_remote_state USING (true) WITH CHECK (true);
+
+ALTER TABLE public.event_merge_proposals ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.event_merge_proposals AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.event_merge_proposals USING (true) WITH CHECK (true);
 
 ALTER TABLE public.event_remote_state ENABLE ROW LEVEL SECURITY;
 

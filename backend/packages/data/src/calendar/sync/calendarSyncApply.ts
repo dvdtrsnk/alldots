@@ -34,6 +34,7 @@ import {
   type RestatedEvent,
 } from "./syncedInvitations.js";
 import { getTenantUserId } from "../../auth/usersStore.js";
+import { proposeMergesOfCreatedEvents } from "../eventMergeProposals.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import {
   eventKeepsDetailsPrivate,
@@ -253,6 +254,8 @@ interface PreparedPass {
   pairable: PairableEvent<PassTarget>[];
   /** The account's addresses and the tenant's user; set when `pairable` is not empty. */
   pairing: { ownAddresses: ReadonlySet<string>; userId: string } | null;
+  /** The tenant's user, whose spaces a created Event may be proposed to merge into. */
+  memberUserId: string | null;
 }
 
 interface BatchOutcome {
@@ -287,6 +290,9 @@ interface BatchOutcome {
  * sets its changes, new exceptions and deletions apart (`boundEventSync.ts`), and each is applied to the space Event
  * and then stored in the member's tenant, in two transactions, before the Event batches. A state whose binding ended
  * is deleted and its remote event is applied as one the pass does not know.
+ *
+ * After each committed batch, with no transaction open, the personal Events it created are looked up among the live
+ * Events of the member's spaces, and each lookalike with another UID gets a merge proposal (`eventMergeProposals.ts`).
  *
  * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, and
  * re-reads the remote state of its Events. An Event whose snapshot equals the fetched one writes nothing; one whose
@@ -337,6 +343,7 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
     for (const { calendarItemId, remoteId, eventItemId } of outcome.created) {
       prepared.itemIds.get(calendarItemId)?.set(remoteId, eventItemId);
     }
+    await proposeMergesOfCreatedEvents(pool, prepared.memberUserId, outcome.created);
     await input.afterBatch?.(batch);
   }
   return withTransaction(pool, (client) => finishPass(client, input, passId, prepared, collected));
@@ -540,7 +547,8 @@ async function preparePass(
     userId === null
       ? null
       : { userId, ownAddresses: new Set(await accountOwnAddresses(client, accountItemId, account.properties)) };
-  return { initialSync, targets, notifiedCalendars, operations, itemIds, boundOperations, pairable, pairing };
+  const prepared = { initialSync, targets, notifiedCalendars, operations, itemIds, boundOperations, pairable };
+  return { ...prepared, pairing, memberUserId };
 }
 
 /**

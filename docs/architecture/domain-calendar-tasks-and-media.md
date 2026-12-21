@@ -387,6 +387,32 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     Its `status` `accepted`, `tentative` or `declined` becomes the member's `response` on the space Event, written
     before the personal step by the system writer in a space transaction of the member; `pending`, `acknowledged` and
     `cancelled` write no response.
+- **Merge proposals** (`calendar/eventMergeProposals.ts`, `calendar/eventMergeProposalAccept.ts`). A personal Event of an
+  account calendar with the same `name` (trimmed, ignoring case), `date` and `timeFrom` (empty for an all-day Event) as a
+  live, not cancelled series master or single Event of one of the member's spaces, but another UID, is proposed for a
+  merge and never merged on its own. The member's tenant holds the proposal in `event_merge_proposals` (`state` `open`,
+  `accepted` or `dismissed`; one row per personal Event, space and space Event) and a `calendar_merge_proposed`
+  notification (category `calendarChanges`, not pushed, payload `{ eventId }`) that the proposal's row id is the source
+  of. A pair with a row in any state is not proposed again, so a dismissed pair stays dismissed; the row goes with its
+  personal Event.
+  - Two triggers look for a match, each with no transaction open: after each committed batch of a sync pass, the
+    series masters and single Events the batch created (an exception, and an Event that is trashed, is no candidate);
+    and the pairing job, after it paired the copies of a space Event by UID, for the member's other personal Events of
+    that Event's day. The space is read as the member, one space at a time; the proposal and its notification are
+    written in one transaction of the member's tenant that reads the membership `FOR SHARE` and writes nothing for a
+    space the member left. A proposal lost to a failure between a batch's commit and the lookup is not found again by a
+    later pass, which sees the Event unchanged.
+  - `GET /api/events/:id/merge-proposals` lists the open proposals of a personal Event with the space's and the space
+    Event's current names, read in the space as the member; a proposal whose space the member left, or whose space Event
+    is gone or cancelled, is left out. `POST /api/calendar/merge-proposals/:id/accept` pairs the personal Event (a series
+    as a whole) into the space Event as the pairing job pairs a copy (`pairMember` with the one Event as its source),
+    and marks the proposal `accepted` and resolves its notification in the transaction that pairs, so a refused pairing
+    leaves it `open`; the Event's removal then deletes the row. It answers 404 when the proposal is not open or the member
+    is no longer active in the space, and 409 `event_not_mergeable` with `details.reason` `spaceEventGone`,
+    `linkedContent` (the Event or an exception has a transcript, task or file edge) or `notPairable` (an exception
+    without a state of the same calendar or an occurrence item of the space series with its `recurrenceId`, an Event
+    that is no longer an account calendar's), changing nothing. `POST /api/calendar/merge-proposals/:id/dismiss` marks
+    an open proposal `dismissed` and resolves its notification. All three exist in the personal form only.
 - **What each binding applies.** The classification of a member's bound states treats a state as live when the
   tenant's user has an `active` binding of its space Event and calendar. The change of a live state runs as below
   for a `sourceOfTruth` or `observer` binding of an `owner` or `editor`; an `attendee` binding and every binding of a
