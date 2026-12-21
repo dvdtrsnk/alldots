@@ -6,7 +6,7 @@ package cz.alldots.app.data
  * timeline, the agenda, the member's feed link and write-through switch, a calendar's cancellation impact and the
  * duplicate of an item. The task routes (the habit of a series excepted) and the event series routes are served too,
  * and so are the three routes of an event's page: the page itself, its tasks and its transcripts' action items, and
- * the calendar binding of an event.
+ * the calendar bindings of an event.
  */
 internal object SpaceRoutes {
     private val personalOnly =
@@ -16,7 +16,7 @@ internal object SpaceRoutes {
             "items/[^/]+/duplicate)$",
     )
     private val servedPage = Regex(
-        "^/api/events/(pages/[^/]+|[^/]+/tasks|[^/]+/transcript-action-items|[^/]+/binding)$",
+        "^/api/events/(pages/[^/]+|[^/]+/tasks|[^/]+/transcript-action-items|[^/]+/bindings)$",
     )
     private val servedSeries = Regex("^/api/(tasks/|events/series/)")
     private val habit = Regex("^/api/tasks/series/[^/]+/habit$")

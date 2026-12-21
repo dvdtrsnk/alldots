@@ -48,7 +48,9 @@ extension SharedItemDetailsScreenModel {
 
     static func state(_ state: SharedSDK.ItemDetailsState) -> ItemDetailsState {
         var mapped = content(state)
-        mapped.binding = state.binding.map(ItemBinding.init)
+        mapped.bindings = state.bindings.map(ItemBinding.init)
+        mapped.bindingEnded = state.bindingEnded
+        mapped.responseGoesToCalendar = state.responseGoesToCalendar
         mapped.cancelled = state.cancelled
         mapped.bindingReadOnly = state.bindingReadOnly
         mapped.bindingRefused = state.bindingRefused

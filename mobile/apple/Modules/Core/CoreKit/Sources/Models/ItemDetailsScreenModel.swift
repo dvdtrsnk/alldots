@@ -17,22 +17,24 @@ public enum ChoicesPhase: Equatable, Sendable {
     case failed
 }
 
-/// Whether a space event still follows a member's calendar or no longer does.
-public enum ItemBindingState: Equatable, Sendable {
+/// What a member's calendar is to a space event: the one it is synced with, a copy that follows it, or a copy that
+/// carries the member's invitation.
+public enum ItemBindingRole: Equatable, Sendable {
 
-    case active
-    case ended
+    case sourceOfTruth
+    case observer
+    case attendee
 }
 
-/// The calendar a space event is synced with; `member` is the member whose calendar it is, `nil` when the members of
-/// the space could not be named.
+/// A calendar a space event is bound to; `member` is the member whose calendar it is, `nil` when the members of the
+/// space could not be named.
 public struct ItemBinding: Equatable, Sendable {
 
-    public let state: ItemBindingState
+    public let role: ItemBindingRole
     public let member: MemberView?
 
-    public init(state: ItemBindingState, member: MemberView?) {
-        self.state = state
+    public init(role: ItemBindingRole, member: MemberView?) {
+        self.role = role
         self.member = member
     }
 }
@@ -122,8 +124,12 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var inMyDay: Bool?
     /// Moving a personal event into a space.
     public var sharing: EventSharingState
-    /// The calendar the event of a space is synced with; `nil` for an event with none and outside a space.
-    public var binding: ItemBinding?
+    /// The calendars the event of a space is bound to, the source of truth first; empty for an event with none.
+    public var bindings: [ItemBinding] = []
+    /// The event has bindings and none follows a calendar as its source of truth any more.
+    public var bindingEnded = false
+    /// The person's answer to the event is sent through their own calendar, where they hold its invitation.
+    public var responseGoesToCalendar = false
     /// The provider of the calendar deleted or cancelled the event.
     public var cancelled = false
     /// The event's content is the synced calendar's member's to change; the member's own values stay editable.

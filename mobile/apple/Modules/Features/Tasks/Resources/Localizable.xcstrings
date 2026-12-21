@@ -289,6 +289,38 @@
         }
       }
     },
+    "details.binding.attendee" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánka: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@'s invitation"
+          }
+        }
+      }
+    },
+    "details.binding.attendeeUnnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánka člena"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A member's invitation"
+          }
+        }
+      }
+    },
     "details.binding.cancelled" : {
       "localizations" : {
         "cs" : {
@@ -317,6 +349,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No longer syncs with a calendar"
+          }
+        }
+      }
+    },
+    "details.binding.observer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Také v kalendáři: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also in %@'s calendar"
+          }
+        }
+      }
+    },
+    "details.binding.observerUnnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Také v kalendáři člena"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also in a member's calendar"
           }
         }
       }
@@ -1277,6 +1341,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Maybe"
+          }
+        }
+      }
+    },
+    "details.own.response.viaCalendar" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odesláno přes tvůj kalendář"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent with your calendar"
           }
         }
       }

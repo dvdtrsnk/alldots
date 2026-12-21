@@ -98,7 +98,13 @@ extension ItemDetailsScreen {
                 answerLabel(response).tag(EventResponse?.some(response))
             }
         } label: {
-            rowLabel("details.own.response", symbol: "person.crop.circle.badge.questionmark", tint: .green)
+            rowLabel(
+                "details.own.response",
+                symbol: "person.crop.circle.badge.questionmark",
+                tint: .green,
+                detail: state.responseGoesToCalendar
+                    ? String(localized: "details.own.response.viaCalendar", bundle: .module) : nil
+            )
         }
         .accessibilityIdentifier(TasksIdentifiers.ownResponse)
     }

@@ -60,7 +60,7 @@ private val SPACE_ROUTES = listOf(
     Triple(HttpMethod.Post, "/api/events/pages/s1@2026-12-21", null),
     Triple(HttpMethod.Get, "/api/events/e1/tasks", null),
     Triple(HttpMethod.Get, "/api/events/e1/transcript-action-items", null),
-    Triple(HttpMethod.Get, "/api/events/e1/binding", null),
+    Triple(HttpMethod.Get, "/api/events/e1/bindings", null),
     Triple(HttpMethod.Get, "/api/calendar/write-through", null),
     Triple(HttpMethod.Put, "/api/calendar/write-through", """{"writeThrough":true}"""),
 )
@@ -79,7 +79,7 @@ private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/calendar/timeline/day",
     HttpMethod.Get to "/api/calendar/feed-link/more",
     HttpMethod.Get to "/api/calendar/write-through/more",
-    HttpMethod.Get to "/api/events/e1/binding/more",
+    HttpMethod.Get to "/api/events/e1/bindings/more",
     HttpMethod.Get to "/api/calendar/feeds/token",
     HttpMethod.Get to "/api/calendar/calendars/c1/cancellation-impact/more",
     HttpMethod.Get to "/api/mail/threads",
