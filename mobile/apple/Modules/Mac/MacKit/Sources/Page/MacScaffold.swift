@@ -47,6 +47,7 @@ public struct MacPaper: View {
 
     // MARK: - Body
     public var body: some View {
-        PaperBackground(scroll: scroll ?? ownScroll).opacity(0.55)
+        // Faded as one picture: faded one by one, the haze and the page under it would show where the haze ends.
+        PaperBackground(scroll: scroll ?? ownScroll).compositingGroup().opacity(0.55)
     }
 }
