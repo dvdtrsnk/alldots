@@ -89,6 +89,22 @@ final class ItemDetailsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAnEventSharedToASpaceOpensThroughTheRouterOnce() async throws {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content, kind: .event),
+            effects: [.sharedToSpace(spaceId: "s1", eventId: "e2")]
+        )
+        let router = RouterSpy()
+        let viewModel = ItemDetailsViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { router.sharedEvents == ["s1/e2"] }
+        model.emit(.sharedToSpace(spaceId: "s1", eventId: "e3"))
+        try await eventually { router.sharedEvents == ["s1/e2", "s1/e3"] }
+        XCTAssertFalse(viewModel.deleted)
+    }
+
+    @MainActor
     func testWithoutARouterAttendeesDoNotOpen() {
         let viewModel = ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: ItemDetailsState()))
         XCTAssertFalse(viewModel.opensPeople)
@@ -244,10 +260,15 @@ private final class RouterSpy: ItemDetailsRouting {
 
     // MARK: - Properties
     private(set) var people: [String] = []
+    private(set) var sharedEvents: [String] = []
 
     // MARK: - Methods
     func showPerson(personId: String) {
         people.append(personId)
+    }
+
+    func showSharedEvent(spaceId: String, eventId: String) {
+        sharedEvents.append("\(spaceId)/\(eventId)")
     }
 }
 

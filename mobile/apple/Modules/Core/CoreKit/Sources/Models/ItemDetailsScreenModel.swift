@@ -100,6 +100,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// Whether a task or event of a space is in the member's day, by the rule and their own value; `nil` for an item
     /// that is not one of a space, which offers no such switch.
     public var inMyDay: Bool?
+    /// Moving a personal event into a space.
+    public var sharing: EventSharingState
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -150,7 +152,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         travelMinutes: Int? = nil,
         response: EventResponse? = nil,
         privateNote: String = "",
-        inMyDay: Bool? = nil
+        inMyDay: Bool? = nil,
+        sharing: EventSharingState = EventSharingState()
     ) {
         self.phase = phase
         self.kind = kind
@@ -201,6 +204,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.response = response
         self.privateNote = privateNote
         self.inMyDay = inMyDay
+        self.sharing = sharing
     }
 }
 
@@ -318,6 +322,13 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case removeAttendee(address: String, onlyOccurrence: Bool)
     /// Opens the People item of an attendee.
     case openPerson(String)
+    /// Reads the projects of the space, which the share sheet picks one of.
+    case loadShareProjects(spaceId: String)
+    /// Moves the personal event into the space, under its project when there is one; with `privateDetails` the space
+    /// keeps neither the description nor the link.
+    case shareToSpace(spaceId: String, projectId: String?, privateDetails: Bool)
+    /// Closes the message of the sharing state's refusal.
+    case dismissShareRefusal
 }
 
 public enum ItemDetailsEffect: Equatable, Sendable {
@@ -326,6 +337,8 @@ public enum ItemDetailsEffect: Equatable, Sendable {
     case deleted
     /// Shows the People item `personId`.
     case showPerson(personId: String)
+    /// The personal event moved into the space, where it is the event `eventId`: the sheet closes.
+    case sharedToSpace(spaceId: String, eventId: String)
 }
 
 public typealias ItemDetailsScreenModel = ScreenModel<ItemDetailsState, ItemDetailsAction, ItemDetailsEffect>

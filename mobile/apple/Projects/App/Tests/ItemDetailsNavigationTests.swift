@@ -21,6 +21,24 @@ final class ItemDetailsNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testAnEventSharedToASpaceClosesTheSheetAndOpensTheSpaceEventSheetOnItsTab() {
+        let context = NavigationContext()
+        let calendar = StackSpy()
+        let overview = StackSpy()
+        context.register(calendar, for: .calendar)
+        context.register(overview, for: .overview)
+        AppItemDetailsRouter(context: context, tab: .calendar).showSharedEvent(spaceId: "s1", eventId: "space-e1")
+        XCTAssertEqual(calendar.dismissals, 1)
+        XCTAssertEqual(
+            calendar.sheets,
+            [.details(ItemDetailsTarget(kind: .event, id: "space-e1", tab: .calendar, space: "s1"))]
+        )
+        XCTAssertTrue(calendar.pushed.isEmpty)
+        XCTAssertEqual(overview.dismissals, 0)
+        XCTAssertTrue(overview.sheets.isEmpty)
+    }
+
+    @MainActor
     func testAnAttendeesPersonOpensOnTheTabUnderAnEventSheetWhosePageCoversIt() {
         let context = NavigationContext()
         let calendar = StackSpy()

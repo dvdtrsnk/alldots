@@ -37,6 +37,7 @@ struct ItemDetailsScreen<Principal: View>: View {
     @State private var showingHistory = false
     @State var showingInvitees = false
     @State var showingMembers = false
+    @State var showingShare = false
     /// The invitees the picker confirmed, asked for once it closed.
     @State var confirmedInvite: InviteeChange?
     /// The change of the invitees waiting for the choice between this event and all events.
@@ -158,6 +159,7 @@ private extension ItemDetailsScreen {
             if controls.showsAssignees && !isEvent { assigneesSection }
             if !state.hostEvents.isEmpty && controls.offersRecurrence { hostSection }
             if !state.files.isEmpty { filesSection }
+            if state.offersShare { shareSection }
             if controls.canEdit { deleteSection }
             if !isEvent && !state.history.isEmpty { historySection }
             if controls.showsAttribution, let attribution = state.attribution { attributionSection(attribution) }
@@ -168,6 +170,7 @@ private extension ItemDetailsScreen {
         .safeAreaInset(edge: .bottom) { attendanceBar }
         .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
         .sheet(isPresented: $showingMembers) { memberPicker }
+        .sheet(isPresented: $showingShare) { ShareToSpaceSheet(state: state, send: viewModel.send) }
         .sheet(isPresented: $showingInvitees, onDismiss: inviteePickerClosed) {
             inviteePicker(invitesByMail: state.attendance?.invitesByMail ?? false)
         }

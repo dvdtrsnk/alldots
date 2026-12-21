@@ -3,7 +3,8 @@ import CoreKit
 import Foundation
 
 /// Thin adapter between the Podrobnosti sheet and its shared screen model: republishes the state, forwards intents,
-/// tells the sheet when its item was deleted and opens an attendee's person through the router. It owns the model;
+/// tells the sheet when its item was deleted and opens an attendee's person, or the event a space now holds in place of
+/// the personal one, through the router. It owns the model;
 /// releasing it closes the shared ViewModel.
 @MainActor
 final class ItemDetailsViewModel: ObservableObject {
@@ -156,6 +157,7 @@ private extension ItemDetailsViewModel {
         switch effect {
         case .deleted: deleted = true
         case .showPerson(let personId): router?.showPerson(personId: personId)
+        case .sharedToSpace(let spaceId, let eventId): router?.showSharedEvent(spaceId: spaceId, eventId: eventId)
         }
     }
 }

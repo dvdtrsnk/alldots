@@ -11,9 +11,12 @@ internal fun ApiResponse.Failure.errorCode(): String? = errorDocument()?.let { i
  * The reason a validation refusal names in its details (`{ "error": { "details": { "code" } } }`), or `null` when the
  * answer has none: a refusal with a reason of its own is told apart by it, whatever its error code says.
  */
-internal fun ApiResponse.Failure.detailsCode(): String? {
+internal fun ApiResponse.Failure.detailsCode(): String? = detailsText("code")
+
+/** The text the error's details name under [name], or `null` when they have none. */
+internal fun ApiResponse.Failure.detailsText(name: String): String? {
     val details = errorDocument()?.error?.details as? JsonObject
-    return (details?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return (details?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
 
 private fun ApiResponse.Failure.errorDocument(): ApiErrorDto? {

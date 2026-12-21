@@ -95,7 +95,7 @@ extension SharedItemDetailsScreenModel {
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
             response: state.response.map(EventResponse.init),
             privateNote: state.privateNote,
-            inMyDay: state.inMyDay?.boolValue
+            inMyDay: state.inMyDay?.boolValue, sharing: EventSharingState(state)
         )
     }
 
@@ -107,6 +107,7 @@ extension SharedItemDetailsScreenModel {
         switch onEnum(of: effect) {
         case .deleted: .deleted
         case .showPerson(let effect): .showPerson(personId: effect.personId)
+        case .sharedToSpace(let effect): .sharedToSpace(spaceId: effect.spaceId, eventId: effect.eventId)
         }
     }
 
@@ -118,7 +119,7 @@ extension SharedItemDetailsScreenModel {
         }
     }
 
-    private static func choices(_ phase: SharedSDK.ChoicesPhase) -> ChoicesPhase {
+    static func choices(_ phase: SharedSDK.ChoicesPhase) -> ChoicesPhase {
         switch phase {
         case .idle: .idle
         case .loading: .loading
@@ -183,6 +184,14 @@ extension ItemDetailsAction {
         case .removeAttendee(let address, let onlyOccurrence):
             SharedSDK.ItemDetailsActionRemoveAttendee(address: address, onlyOccurrence: onlyOccurrence)
         case .openPerson(let personId): SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
+        case .loadShareProjects(let spaceId): SharedSDK.ItemDetailsActionLoadShareProjects(spaceId: spaceId)
+        case .shareToSpace(let spaceId, let projectId, let privateDetails):
+            SharedSDK.ItemDetailsActionShareToSpace(
+                spaceId: spaceId,
+                projectId: projectId,
+                privateDetails: privateDetails
+            )
+        case .dismissShareRefusal: SharedSDK.ItemDetailsActionDismissShareRefusal.shared
         }
     }
 }

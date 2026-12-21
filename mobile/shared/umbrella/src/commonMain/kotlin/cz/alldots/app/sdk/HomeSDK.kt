@@ -22,6 +22,7 @@ import cz.alldots.app.data.FileMailThreadListCache
 import cz.alldots.app.data.HttpAuthRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
+import cz.alldots.app.data.HttpEventSharingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
 import cz.alldots.app.data.HttpOverviewRepository
@@ -34,6 +35,7 @@ import cz.alldots.app.data.OfflineWarmup
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.LoadOverview
@@ -294,6 +296,9 @@ class HomeSDK(
         ),
         lostSpaces = auth.api.lostSpaces,
         spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
+        sharing = EventSharing(spacesRepository, HttpEventSharingRepository(auth.api)) { spaceId ->
+            space(spaceId).catalog
+        },
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
