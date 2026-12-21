@@ -87,7 +87,11 @@ extension SharedItemDetailsScreenModel {
             attendance: state.attendance.map(ItemAttendance.init),
             sentAnswer: state.sentAnswer.map(AttendanceReply.init),
             repeating: state.repeating,
-            askingScope: state.askingScope
+            askingScope: state.askingScope,
+            calendar: state.calendar.map(EntityRef.init),
+            alertMinutes: state.alertMinutes.map { Int(truncating: $0) },
+            travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
+            url: state.url
         )
     }
 
@@ -154,6 +158,14 @@ extension ItemDetailsAction {
         case .removeFile(let id): SharedSDK.ItemDetailsActionRemoveFile(fileId: id)
         case .unlink(let value): SharedSDK.ItemDetailsActionUnlink(value: value.shared)
         case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
+        case .setStart(let date, let time): SharedSDK.ItemDetailsActionSetStart(date: date, time: time)
+        case .setEnd(let date, let time): SharedSDK.ItemDetailsActionSetEnd(date: date, time: time)
+        case .setAlert(let minutes):
+            SharedSDK.ItemDetailsActionSetAlert(minutes: minutes.map { KotlinInt(int: Int32($0)) })
+        case .setTravel(let minutes):
+            SharedSDK.ItemDetailsActionSetTravel(minutes: minutes.map { KotlinInt(int: Int32($0)) })
+        case .setUrl(let url): SharedSDK.ItemDetailsActionSetUrl(url: url)
+        case .selectCalendar(let id): SharedSDK.ItemDetailsActionSelectCalendar(calendarId: id)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
         case .deleteFollowing: SharedSDK.ItemDetailsActionDeleteFollowing.shared
         case .answerAttendance(let reply, let onlyOccurrence):

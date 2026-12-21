@@ -35,6 +35,10 @@ internal object WorkKeys {
     const val FILES = "files"
     const val HOST_EVENTS = "hostEvents"
     const val COMPANY = "company"
+    const val CALENDAR = "calendar"
+    const val ALERT_MINUTES = "alertMinutes"
+    const val TRAVEL_MINUTES = "travelMinutes"
+    const val URL = "url"
 
     fun databaseKey(kind: ItemKind): String = if (kind == ItemKind.TASK) TASKS else EVENTS
 
@@ -44,6 +48,6 @@ internal object WorkKeys {
     /** The relations the Podrobnosti sheet expands. Events have no parent: the server refuses a relation they lack. */
     fun detailRelations(kind: ItemKind): Map<String, List<String>> = when (kind) {
         ItemKind.TASK -> listRelations + mapOf(PEOPLE to emptyList(), FILES to emptyList(), HOST_EVENTS to emptyList())
-        ItemKind.EVENT -> listOf(PROJECT, PEOPLE, FILES, COMPANY).associateWith { emptyList() }
+        ItemKind.EVENT -> listOf(PROJECT, PEOPLE, FILES, COMPANY, CALENDAR).associateWith { emptyList() }
     }
 }

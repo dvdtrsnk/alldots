@@ -68,6 +68,23 @@ sealed interface CalendarAction {
             val overEventId: String?,
         ) : Gesture
 
+        /**
+         * The item is dragged to [day] with a pointer: it starts at [rawStart], or keeps its times without one, and
+         * lasts as long as it did, past midnight and over days too.
+         */
+        data class DragToDay(val itemId: String, val day: String, val rawStart: Int?) : Gesture
+
+        /**
+         * An edge is dragged with a pointer to [rawMinutes] of [day], past midnight too; without [rawMinutes] by whole
+         * days.
+         */
+        data class DragEdge(
+            val itemId: String,
+            val edge: CalendarEdge,
+            val day: String,
+            val rawMinutes: Int?,
+        ) : Gesture
+
         /** A handle is dragged to [rawMinutes]. */
         data class DragResize(val itemId: String, val edge: CalendarEdge, val rawMinutes: Int) : Gesture
 

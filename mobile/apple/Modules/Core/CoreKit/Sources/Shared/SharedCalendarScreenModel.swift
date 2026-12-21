@@ -125,6 +125,14 @@ private extension SharedCalendarScreenModel {
                 overAllDayRow: overAllDayRow,
                 overEventId: overEventId
             )
+        case .dragToDay(let id, let day, let rawStart):
+            SharedSDK.CalendarActionGestureDragToDay(
+                itemId: id, day: day, rawStart: rawStart.map { KotlinInt(int: Int32($0)) }
+            )
+        case .dragEdge(let id, let edge, let day, let raw):
+            SharedSDK.CalendarActionGestureDragEdge(
+                itemId: id, edge: edge.shared, day: day, rawMinutes: raw.map { KotlinInt(int: Int32($0)) }
+            )
         case .dragResize(let id, let edge, let raw):
             SharedSDK.CalendarActionGestureDragResize(itemId: id, edge: edge.shared, rawMinutes: Int32(raw))
         case .endDrag(let commit): SharedSDK.CalendarActionGestureEndDrag(commit: commit)

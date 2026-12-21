@@ -90,7 +90,10 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Gesture.SleepDrag -> sleepDrag(action)
             is CalendarAction.Gesture.EndSleepDrag -> endSleepDrag(action.commit)
             is CalendarAction.Gesture.DragMove -> dragMove(action)
-            is CalendarAction.Gesture.DragResize -> dragResize(action)
+            is CalendarAction.Gesture.DragToDay,
+            is CalendarAction.Gesture.DragEdge,
+            is CalendarAction.Gesture.DragResize,
+            -> edgeOrPointerDrag(action)
             is CalendarAction.Gesture.EndDrag,
             is CalendarAction.Gesture.ApplyScope,
             CalendarAction.Gesture.CancelScope,

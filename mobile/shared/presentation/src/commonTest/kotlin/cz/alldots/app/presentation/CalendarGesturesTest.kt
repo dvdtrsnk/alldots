@@ -115,6 +115,36 @@ class CalendarGesturesTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a pointer carries an event over midnight to another day and time`() = runTest(dispatcher) {
+        serve(LATE, TRIP, HOLIDAY)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.DragToDay("late", "2026-10-18", 23 * 60 + 4))
+        assertEquals(
+            CalendarDrag("late", "2026-10-18", false, 23 * 60, 3 * 60, null, false, "2026-10-19"),
+            vm.state.value.drag,
+        )
+        act(vm, CalendarAction.Gesture.DragEdge("late", CalendarEdge.END, "2026-10-17", 60))
+        assertEquals("2026-10-17" to 60, vm.state.value.drag?.let { it.endDate to it.endMinutes })
+        act(vm, CalendarAction.Gesture.DragEdge("trip", CalendarEdge.START, "2026-10-17", null))
+        assertEquals("2026-10-17" to "2026-10-18", vm.state.value.drag?.let { it.date to it.endDate })
+        act(vm, CalendarAction.Gesture.DragToDay("trip", "2026-10-20", null))
+        act(vm, CalendarAction.Gesture.EndDrag(commit = true))
+        assertEquals("2026-10-20" to "2026-10-22", repository.lastSchedule?.let { "${it.date}" to "${it.endDate}" })
+        act(vm, CalendarAction.Gesture.DragToDay("holiday", "2026-10-20", null))
+        act(vm, CalendarAction.Gesture.DragEdge("late", CalendarEdge.END, "never", 60))
+        assertNull(vm.state.value.drag)
+        vm.close()
+    }
+
+    @Test fun `a repeating event dropped on another day asks which occurrences move`() = runTest(dispatcher) {
+        serve(STANDUP)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.DragToDay("series@2026-10-16", "2026-10-17", null))
+        act(vm, CalendarAction.Gesture.EndDrag(commit = true))
+        assertEquals("series@2026-10-16", vm.state.value.askingScope)
+        vm.close()
+    }
+
     @Test fun `dragging over the all day row previews an all day item`() = runTest(dispatcher) {
         serve(MEETING)
         val vm = loaded()

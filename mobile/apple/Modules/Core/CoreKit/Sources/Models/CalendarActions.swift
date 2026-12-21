@@ -28,6 +28,11 @@ public enum CalendarGesture: Equatable, Sendable {
     /// A task's row dragged from its events onto the event `eventId`: it sits in that one only.
     case moveToEvent(itemId: String, eventId: String)
     case dragMove(itemId: String, day: String, rawStart: Int, overAllDayRow: Bool, overEventId: String?)
+    /// The item is dragged to `day` with a pointer: it starts at `rawStart`, or keeps its times without one, and lasts
+    /// as long as it did, past midnight and over days too.
+    case dragToDay(itemId: String, day: String, rawStart: Int?)
+    /// An edge is dragged with a pointer to `rawMinutes` of `day`, past midnight too; without them by whole days.
+    case dragEdge(itemId: String, edge: CalendarEdge, day: String, rawMinutes: Int?)
     case dragResize(itemId: String, edge: CalendarEdge, rawMinutes: Int)
     case endDrag(commit: Bool)
     /// The answer to `CalendarState.askingScope`: the move is written for `scope`.

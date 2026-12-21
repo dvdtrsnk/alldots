@@ -82,6 +82,14 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// A change of an occurrence of a repeating event waits to be told whether it is for this occurrence alone or for
     /// the later ones too.
     public var askingScope: Bool
+    /// The calendar of an event.
+    public var calendar: EntityRef?
+    /// Minutes before the start an event alerts; `nil` is no alert.
+    public var alertMinutes: Int?
+    /// Minutes of travel before an event; `nil` is none.
+    public var travelMinutes: Int?
+    /// The link of an event.
+    public var url: String
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -123,7 +131,11 @@ public struct ItemDetailsState: Equatable, Sendable {
         attendance: ItemAttendance? = nil,
         sentAnswer: AttendanceReply? = nil,
         repeating: Bool = false,
-        askingScope: Bool = false
+        askingScope: Bool = false,
+        calendar: EntityRef? = nil,
+        alertMinutes: Int? = nil,
+        travelMinutes: Int? = nil,
+        url: String = ""
     ) {
         self.phase = phase
         self.kind = kind
@@ -165,6 +177,10 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.sentAnswer = sentAnswer
         self.repeating = repeating
         self.askingScope = askingScope
+        self.calendar = calendar
+        self.alertMinutes = alertMinutes
+        self.travelMinutes = travelMinutes
+        self.url = url
     }
 }
 
@@ -256,6 +272,19 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case unlink(LinkedValue)
     /// Makes the project or the people follow their source again.
     case relink(LinkedValue)
+    /// A new start of an event on `date`, at `time` unless it is `nil`; the event lasts as long as it did, past
+    /// midnight and over days too.
+    case setStart(date: String, time: String?)
+    /// A new end of an event on `date`, at `time` unless it is `nil`; it stays after the start.
+    case setEnd(date: String, time: String?)
+    /// Minutes before its start an event alerts; `nil` is no alert.
+    case setAlert(Int?)
+    /// Minutes of travel before an event; `nil` is none.
+    case setTravel(Int?)
+    /// The link of an event; empty is none.
+    case setUrl(String)
+    /// Puts an event on the calendar.
+    case selectCalendar(String)
     /// Moves the item to the trash.
     case delete
     /// Deletes an occurrence of a repeating event and every later one.

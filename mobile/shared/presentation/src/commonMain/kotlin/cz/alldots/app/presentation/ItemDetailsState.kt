@@ -87,4 +87,12 @@ data class ItemDetailsState(
     val habit: Boolean = false,
     /** The habit switch is being saved. */
     val habitSaving: Boolean = false,
+    /** The calendar of an event. */
+    val calendar: EntityRef? = null,
+    /** Minutes before the start an event alerts, `null` for no alert. */
+    val alertMinutes: Int? = null,
+    /** Minutes of travel before an event, `null` for none. */
+    val travelMinutes: Int? = null,
+    /** The link of an event. */
+    val url: String = "",
 )
