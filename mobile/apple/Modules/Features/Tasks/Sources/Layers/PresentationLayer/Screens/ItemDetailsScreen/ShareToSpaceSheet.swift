@@ -36,7 +36,6 @@ struct ShareToSpaceSheet: View {
                 privateSection
                 submitSection
             }
-            .disabled(state.sharing.saving)
             .navigationTitle(Text("share.title", bundle: .module))
             .inlineNavigationTitle()
             .toolbar {
@@ -64,6 +63,8 @@ struct ShareToSpaceSheet: View {
                 message: { Text(state.sharing.refusal?.message ?? "") }
             )
         }
+        .disabled(state.sharing.saving)
+        .interactiveDismissDisabled(state.sharing.saving)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.shareSheet)
     }

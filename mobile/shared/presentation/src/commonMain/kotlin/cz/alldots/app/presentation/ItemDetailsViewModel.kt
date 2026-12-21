@@ -188,9 +188,9 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
-            is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
-            ItemDetailsAction.DismissShareRefusal,
-            -> share?.handle(action)
+            is ItemDetailsAction.LoadShareProjects -> share?.loadProjects(action.spaceId)
+            is ItemDetailsAction.ShareToSpace -> share?.share(action.spaceId, action.projectId, action.privateDetails)
+            ItemDetailsAction.DismissShareRefusal -> share?.dismissRefusal()
             is ItemDetailsAction.SetHabit ->
                 if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
