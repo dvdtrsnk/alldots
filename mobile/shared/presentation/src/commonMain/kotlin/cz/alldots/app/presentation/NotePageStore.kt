@@ -57,6 +57,9 @@ internal class NotePageStore(
 
     /** Counts what changed the blocks or their version, so a read answering after any of it is not applied. */
     private var generation = 0
+
+    /** Whether an edit, and not only its undo or redo, came since the last write. */
+    private var edited = false
     private val writes = Mutex()
     private val writer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var loadJob: Job? = null
@@ -128,9 +131,13 @@ internal class NotePageStore(
         }
     }
 
-    /** Shows [next] and writes it after the pause. */
-    fun change(next: List<NoteBlock>) {
+    /**
+     * Shows [next] and writes it after the pause. [isReplay] when it takes back or repeats an edit made in this editor:
+     * a write of such changes alone is not stored in the undo center, which holds the write of the edit already.
+     */
+    fun change(next: List<NoteBlock>, isReplay: Boolean = false) {
         blocks = next
+        if (!isReplay) edited = true
         generation++
         val pending = NoteDocument.markdown(next, origin) != saved
         host.update { it.copy(blocks = next.toEditor(), wordCount = NoteDocument.wordCount(next), saving = pending) }
@@ -213,6 +220,8 @@ internal class NotePageStore(
         val token = etag
         val before = saved
         if (id == null || token == null) return false
+        val center = undo.takeIf { edited }
+        edited = false
         // What the server, or the device until the server can be reached, holds now; `null` when nothing was written.
         val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, saved) }) {
             is Answer.Rejected -> {
@@ -226,16 +235,16 @@ internal class NotePageStore(
                 }
                 is PageWrite.Saved -> markdown.also {
                     etag = written.etag
-                    undo?.written(id, before, markdown)
+                    center?.written(id, before, markdown)
                 }
-                PageWrite.Kept -> markdown.also { undo?.written(id, before, markdown) }
+                PageWrite.Kept -> markdown.also { center?.written(id, before, markdown) }
                 is PageWrite.Merged -> {
                     etag = written.etag
                     val read = shownAfterMerge(blocks, origin, markdown, written.markdown, newId)
                     blocks = read.blocks
                     origin = read.source
                     host.update { it.copy(blocks = blocks.toEditor(), wordCount = NoteDocument.wordCount(blocks)) }
-                    undo?.written(id, before, written.markdown)
+                    center?.written(id, before, written.markdown)
                     written.markdown
                 }
             }

@@ -1,0 +1,137 @@
+import AppKit
+import CoreKit
+
+/// A menu item that runs a closure.
+final class NoteMenuItem: NSMenuItem {
+
+    // MARK: - Properties
+    private let run: @MainActor () -> Void
+
+    // MARK: - Init
+    init(
+        _ title: String.LocalizationValue,
+        symbol: String? = nil,
+        image: NSImage? = nil,
+        key: String = "",
+        modifiers: NSEvent.ModifierFlags = [],
+        isOn: Bool = false,
+        run: @escaping @MainActor () -> Void
+    ) {
+        self.run = run
+        super.init(title: String(localized: title, bundle: .module), action: #selector(chosen), keyEquivalent: key)
+        keyEquivalentModifierMask = modifiers
+        target = self
+        self.image = image ?? symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        state = isOn ? .on : .off
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        run = {}
+        super.init(coder: coder)
+    }
+
+    // MARK: - Private
+    @objc
+    @MainActor
+    private func chosen() { run() }
+}
+
+// MARK: - Block menu
+extension NoteEditor {
+
+    /// What can be done with the blocks `ids`: their type, colours, order, copies and deletion.
+    func blockMenu(_ ids: [String]) -> NSMenu {
+        let menu = NSMenu()
+        let blocks = state.blocks.filter { ids.contains($0.id) }
+        let texts = blocks.filter { $0.type != .page }.map(\.id)
+        let all = NoteOutline.withSubtrees(Set(ids), in: state.blocks)
+        if !texts.isEmpty {
+            menu.addItem(submenu("notes.menu.turnInto", symbol: "arrow.triangle.2.circlepath", typeMenu(texts, blocks)))
+            menu.addItem(submenu("notes.format.color", symbol: "paintpalette", colorMenu(texts)))
+            menu.addItem(submenu("notes.format.highlight", symbol: "highlighter", highlightMenu(texts)))
+            menu.addItem(.separator())
+        }
+        if blocks.count == 1, let block = blocks.first, block.type == .page {
+            menu.addItem(NoteMenuItem("notes.menu.open", symbol: "arrow.right") { [weak self] in self?.openPage(block) })
+            menu.addItem(.separator())
+        }
+        menu.addItem(NoteMenuItem("notes.menu.duplicate", symbol: "plus.square.on.square", key: "d", modifiers: .command) {
+            [weak self] in self?.duplicate(all)
+        })
+        menu.addItem(NoteMenuItem("notes.menu.copy", symbol: "doc.on.doc") { [weak self] in self?.copyBlocks(all) })
+        menu.addItem(.separator())
+        menu.addItem(NoteMenuItem("notes.menu.moveUp", symbol: "arrow.up", key: "\u{F700}", modifiers: [.command, .control]) {
+            [weak self] in self?.moveChosen(up: true)
+        })
+        menu.addItem(NoteMenuItem("notes.menu.moveDown", symbol: "arrow.down", key: "\u{F701}", modifiers: [.command, .control]) {
+            [weak self] in self?.moveChosen(up: false)
+        })
+        menu.addItem(NoteMenuItem("notes.menu.indent", symbol: "increase.indent") { [weak self] in self?.indent(by: 1) })
+        menu.addItem(NoteMenuItem("notes.menu.outdent", symbol: "decrease.indent") { [weak self] in self?.indent(by: -1) })
+        menu.addItem(.separator())
+        menu.addItem(NoteMenuItem("notes.menu.delete", symbol: "trash") { [weak self] in self?.delete(all) })
+        return menu
+    }
+
+    private func submenu(_ title: String.LocalizationValue, symbol: String, _ content: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem(title: String(localized: title, bundle: .module), action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.submenu = content
+        return item
+    }
+
+    private func typeMenu(_ ids: [String], _ blocks: [NoteEditorBlock]) -> NSMenu {
+        let menu = NSMenu()
+        let current = Set(blocks.map { NoteBlockKind(type: $0.type, toggle: $0.toggle) })
+        for (index, group) in NoteBlockKind.groups(offersSubpages: options.offersSubpages && ids.count == 1).enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
+            for kind in group.kinds {
+                menu.addItem(NoteMenuItem(kind.titleKey, symbol: kind.symbol, isOn: current == [kind]) { [weak self] in
+                    self?.setType(kind.type, toggle: kind.toggle, of: ids)
+                })
+            }
+        }
+        return menu
+    }
+
+    private func colorMenu(_ ids: [String]) -> NSMenu {
+        palette { $0.map(\.text) ?? .labelColor } pick: { [weak self] in self?.setColor($0, of: ids) }
+    }
+
+    private func highlightMenu(_ ids: [String]) -> NSMenu {
+        palette { $0.map(\.highlight) ?? .clear } pick: { [weak self] in self?.setHighlight($0, of: ids) }
+    }
+
+    private func palette(
+        _ color: (NoteEditorColor?) -> NSColor,
+        pick: @escaping @MainActor (NoteEditorColor?) -> Void
+    ) -> NSMenu {
+        let menu = NSMenu()
+        for choice in [nil] + NoteEditorColor.allCases.map(Optional.some) {
+            let swatch = color(choice)
+            let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+                let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+                swatch.setFill()
+                circle.fill()
+                NSColor.separatorColor.setStroke()
+                circle.stroke()
+                return true
+            }
+            menu.addItem(NoteMenuItem(choice?.titleKey ?? "notes.color.none", image: image) { pick(choice) })
+        }
+        return menu
+    }
+}
+
+// MARK: - Types of the selection
+extension NoteEditor {
+
+    /// The menu of types at the format bar's button.
+    func popUpTypes() {
+        let ids = touchedBlockIds
+        let blocks = state.blocks.filter { ids.contains($0.id) }
+        typeMenu(blocks.filter { $0.type != .page }.map(\.id), blocks)
+            .popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+}

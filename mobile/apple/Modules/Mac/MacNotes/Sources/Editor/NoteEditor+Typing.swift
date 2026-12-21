@@ -1,0 +1,166 @@
+import AppKit
+import CoreKit
+
+// MARK: - Changes of the text
+extension NoteEditor: NSTextStorageDelegate {
+
+    /// Whether the text view may make a change itself: only text typed inside one block. Anything else is an edit of
+    /// blocks, which is made through the shared model, and the view is refused.
+    func shouldChange(_ ranges: [NSRange], to strings: [String]?) -> Bool {
+        guard !isRendering else { return true }
+        // A change of attributes only, which the system's own formatting commands ask for.
+        guard let strings, !rows.isEmpty, !state.working else { return false }
+        guard ranges.count == 1, let range = ranges.first, let string = strings.first else {
+            replace(zip(ranges, strings).map { ($0, NoteFragment.lines($1)) })
+            return false
+        }
+        let index = rows.index(at: range.location)
+        let isInside = range.upperBound <= rows.textRange(index).upperBound
+        if isInside, rows.rows[index].block.type != .page, !NoteText.hasLines(string) {
+            insertedText = string
+            blockSelection = nil
+            return true
+        }
+        replace([(range, NoteFragment.lines(string))])
+        return false
+    }
+
+    /// Replaces stretches of the text by blocks, as one edit.
+    func replace(_ changes: [(range: NSRange, blocks: [NoteEditorBlock])]) {
+        send(changes.sorted { $0.range.location > $1.range.location }.map { change in
+            .typing(.replaceRange(
+                start: rows.caret(at: change.range.location),
+                end: rows.caret(at: change.range.upperBound),
+                blocks: change.blocks
+            ))
+        })
+    }
+
+    nonisolated func textStorage(
+        _ textStorage: NSTextStorage,
+        didProcessEditing editedMask: NSTextStorageEditActions,
+        range editedRange: NSRange,
+        changeInLength delta: Int
+    ) {
+        guard editedMask.contains(.editedCharacters) else { return }
+        MainActor.assumeIsolated { typed(at: editedRange.location, changeInLength: delta) }
+    }
+
+    private func typed(at location: Int, changeInLength delta: Int) {
+        guard !isRendering, !rows.isEmpty, let storage = textView.textStorage else { return }
+        let index = rows.index(at: location)
+        let range = NSRange(location: rows.starts[index], length: rows.rows[index].length + delta)
+        setTypedRuns(NoteText.runs(storage, in: range), at: index)
+        typedRows.insert(rows.rows[index].block.id)
+    }
+
+    /// The text view finished a change. A composition is sent when it ends.
+    func textChanged() {
+        guard !isRendering, !textView.hasMarkedText() else { return }
+        guard !typedRows.isEmpty else { return showAgain() }
+        let caret = textView.selectedRange().location
+        let index = rows.index(at: caret)
+        let offset = caret - rows.starts[index]
+        let height = textView.rowRect(index).height
+        if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
+            sendTyped(appliesPrefix: true)
+        } else if let marked = NoteInlineMarkdown.apply(to: rows.rows[index].block, caret: offset, typed: insertedText) {
+            sendTyped()
+            send(.batch([.typing(.setRunsVerbatim(blockId: rows.rows[index].block.id, runs: marked.runs))]))
+            select(NSRange(location: rows.starts[index] + marked.caret, length: 0))
+            stopFormat()
+        } else {
+            sendTyped()
+        }
+        slashMenu.textChanged(inserted: insertedText)
+        insertedText = ""
+        if height != textView.rowRect(rows.index(at: textView.selectedRange().location)).height {
+            contentChanged()
+        } else {
+            typingRedrawn(index)
+        }
+        revealCaret()
+    }
+
+    /// The marks around the text of a row, such as its placeholder, are drawn again.
+    private func typingRedrawn(_ index: Int) {
+        guard index < rows.count else { return }
+        textView.setNeedsDisplay(textView.rowRect(index))
+    }
+
+    func compositionChanged() {
+        textView.setNeedsDisplay(textView.rowRect(rows.index(at: textView.selectedRange().location)))
+    }
+
+    /// Whether the caret is right behind what can be a Markdown prefix: one word at the start of a text block and the
+    /// space just typed, or the box of a to-do. Which prefixes there are is the shared model's to say.
+    private func isBehindPrefix(_ offset: Int, in block: NoteEditorBlock) -> Bool {
+        guard block.type == .text, (2...4).contains(offset) else { return false }
+        let head = (block.text as NSString).substring(to: offset - 1)
+        return head == "[ ]" || !head.contains(" ")
+    }
+
+    /// Sends the text typed since the last time.
+    func sendTyped(appliesPrefix: Bool = false) {
+        guard !typedRows.isEmpty, !textView.hasMarkedText() else { return }
+        let ids = typedRows
+        typedRows = []
+        for row in rows.rows where ids.contains(row.block.id) {
+            let (id, runs) = (row.block.id, row.block.runs)
+            store.sendNow(.typing(
+                appliesPrefix ? .setRuns(blockId: id, runs: runs) : .setRunsVerbatim(blockId: id, runs: runs)
+            ))
+        }
+    }
+
+    /// Before an input method composes: a selection across blocks is deleted, so that it composes inside one block.
+    /// `false` when nothing can be typed.
+    func prepareInput() -> Bool {
+        guard !state.working, !rows.isEmpty else { return false }
+        let range = textView.selectedRange()
+        if range.upperBound > rows.textRange(rows.index(at: range.location)).upperBound {
+            replace([(range, [])])
+        }
+        return rows.rows[rows.index(at: textView.selectedRange().location)].block.type != .page
+    }
+}
+
+// MARK: - Typing attributes
+extension NoteEditor {
+
+    /// The format of the text before `location` in its block, or behind it at the start of the block. A link ends where
+    /// its text ends.
+    func format(at location: Int) -> NoteFormat {
+        guard let storage = textView.textStorage, !rows.isEmpty else { return .plain }
+        let text = rows.textRange(rows.index(at: location))
+        guard text.length > 0 else { return .plain }
+        let before = location > text.location
+        let source = before ? location - 1 : location
+        let format = storage.attribute(.noteFormat, at: source, effectiveRange: nil) as? NoteFormat ?? .plain
+        guard format.run.link != nil else { return format }
+        let next = location < text.upperBound
+            ? storage.attribute(.noteFormat, at: location, effectiveRange: nil) as? NoteFormat
+            : nil
+        return before && next?.run.link == format.run.link ? format : format.linked(to: nil)
+    }
+
+    /// Text typed next looks like the text it follows.
+    func updateTypingAttributes() {
+        guard !rows.isEmpty else { return }
+        let location = textView.selectedRange().location
+        setTypingFormat(format(at: location))
+    }
+
+    func setTypingFormat(_ format: NoteFormat) {
+        let index = rows.index(at: textView.selectedRange().location)
+        textView.typingAttributes = style.attributes(rows.rows[index], format)
+    }
+
+    /// The format typed text gets now.
+    var typingFormat: NoteFormat { textView.typingAttributes[.noteFormat] as? NoteFormat ?? .plain }
+
+    /// Text typed next has no format, as behind a stretch just marked by its Markdown.
+    private func stopFormat() {
+        setTypingFormat(.plain)
+    }
+}

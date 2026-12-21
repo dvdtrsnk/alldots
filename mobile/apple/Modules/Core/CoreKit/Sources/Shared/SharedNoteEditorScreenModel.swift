@@ -58,7 +58,9 @@ extension SharedNoteEditorScreenModel {
             problem: NoteEditorProblem(state.problem, failure: state.problemFailure),
             caret: state.caret.map { NoteEditorCaret(blockId: $0.blockId, offset: Int($0.offset)) },
             caretRequest: Int(state.caretRequest),
-            maxIndent: Int(state.maxIndent)
+            maxIndent: Int(state.maxIndent),
+            canUndo: state.canUndo,
+            canRedo: state.canRedo
         )
     }
 
@@ -73,6 +75,9 @@ extension SharedNoteEditorScreenModel {
         case .setTitle(let title): SharedSDK.NoteEditorActionSetTitle(title: title)
         case .flush: SharedSDK.NoteEditorActionFlush.shared
         case .showText(let markdown): SharedSDK.NoteEditorActionShowText(markdown: markdown)
+        case .batch(let actions): SharedSDK.NoteEditorActionBatch(actions: actions.map(Self.action))
+        case .undo: SharedSDK.NoteEditorActionUndo.shared
+        case .redo: SharedSDK.NoteEditorActionRedo.shared
         }
     }
 
@@ -101,7 +106,9 @@ private extension SharedNoteEditorScreenModel {
     static func typing(_ action: NoteEditorTyping) -> any SharedSDK.NoteEditorAction {
         switch action {
         case .setRuns(let blockId, let runs):
-            SharedSDK.NoteEditorActionSetRuns(blockId: blockId, runs: runs.map(\.shared))
+            SharedSDK.NoteEditorActionSetRuns(blockId: blockId, runs: runs.map(\.shared), appliesPrefix: true)
+        case .setRunsVerbatim(let blockId, let runs):
+            SharedSDK.NoteEditorActionSetRuns(blockId: blockId, runs: runs.map(\.shared), appliesPrefix: false)
         case .enter(let blockId, let offset, let folded):
             SharedSDK.NoteEditorActionEnter(blockId: blockId, offset: Int32(offset), folded: folded)
         case .addChild(let blockId): SharedSDK.NoteEditorActionAddChild(blockId: blockId)
@@ -110,6 +117,10 @@ private extension SharedNoteEditorScreenModel {
         case .commandEnter(let blockId): SharedSDK.NoteEditorActionCommandEnter(blockId: blockId)
         case .paste(let blockId, let offset, let text):
             SharedSDK.NoteEditorActionPaste(blockId: blockId, offset: Int32(offset), text: text)
+        case .replaceRange(let start, let end, let blocks):
+            SharedSDK.NoteEditorActionReplaceRange(
+                start: start.shared, end: end.shared, blocks: blocks.map(\.shared)
+            )
         case .toggleMark(let blockId, let start, let end, let mark):
             SharedSDK.NoteEditorActionToggleMark(
                 blockId: blockId, start: Int32(start), end: Int32(end), mark: mark.shared
