@@ -327,6 +327,20 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
     purge of a space deletes its rows; the erasure of a deleted account keeps them, ended, with `user_id` null.
+  - **Handover** (`endBindingsWithHandover`, `calendarBindingStore.ts`). When a `sourceOfTruth` binding ends any way
+    other than the cancellation of its Event (a leave, a removal, an account's deletion, a change of role to `viewer`,
+    the loss of the account or calendar, the erasure of a purged account), the Event's oldest (`created_at`) active
+    `observer` binding that is `writable` and whose member holds an `active` `owner` or `editor` membership becomes
+    its `sourceOfTruth` and takes the ended binding's `private_details`; an `attendee` binding never does. With no
+    such binding the Event keeps none: it stays a space Event and nothing is written to a provider for it. The ending
+    and the handover run in the transaction of the change that causes the ending: the possible successors' membership
+    rows are read `FOR SHARE` in user id order first, then the ending bindings are updated, then the successor's
+    binding row. The successor is chosen only among the memberships so held, so a role change or a leave of a
+    candidate waits for the transaction or is seen by it. A member's sync pass sets `writable` on the member's active
+    bindings of each calendar it lists to match that calendar's `readOnly`, for the rows that differ, so a calendar
+    that became read-only at the provider is not chosen. After a handover the binding's sync, the write guard (with
+    the new member's `calendar_write_through`), the push and a deletion seen through the binding all use the new
+    `sourceOfTruth` binding; the new member is not notified.
   - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
     id) answers every binding of the Event (the series master for an occurrence), active and ended, as
     `{ bindings: [{ id, role, state, userId }], privateDetails, writeThrough }` to any member. `privateDetails` and
@@ -417,9 +431,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     writers other than the sync and the binding). Nothing clears it.
   - The account or calendar going away ends the binding: `stopCalendarAccountSync` (a Mailbox removed or its
     `calendarsEnabled` switched off) and the apply of a pass in which the provider no longer lists a calendar end the
-    active bindings of its bound remote events (of the tenant's own user) and delete their states; the account cleanup
-    job does it for the calendar it trashes as well. The space Events stay as they are, live and not cancelled, and
-    the cleanup trashes none of them.
+    active bindings of its bound remote events (of the tenant's own user), handing each `sourceOfTruth` over, and
+    delete their states; the account cleanup job does it for the calendar it trashes as well. The space Events stay as
+    they are, live and not cancelled, and the cleanup trashes none of them.
 
 - **Writing a bound Event through** (`calendar/boundEventWriteGuard.ts`, `calendar/sync/boundEventPush*.ts`). The
   member whose calendar is an Event's source of truth decides whether the other members, observers included, may
