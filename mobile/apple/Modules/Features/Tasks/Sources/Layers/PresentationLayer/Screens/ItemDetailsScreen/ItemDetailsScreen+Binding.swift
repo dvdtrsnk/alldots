@@ -8,8 +8,12 @@ enum ItemBindingLine: Equatable {
 
     /// The provider of the calendar deleted or cancelled the event.
     case cancelled
-    /// The event follows the calendar of a member, `nil` when the members of the space could not be named.
+    /// The event is synced with the calendar of a member, `nil` when the members of the space could not be named.
     case synced(name: String?)
+    /// A copy of the event is in the calendar of a member.
+    case observed(name: String?)
+    /// The calendar of a member holds their invitation to the event.
+    case invited(name: String?)
     /// The event no longer follows a calendar.
     case ended
     /// Only the member whose calendar it is synced with may change its content.
@@ -24,11 +28,15 @@ extension ItemDetailsState {
     var bindingLines: [ItemBindingLine] {
         var lines: [ItemBindingLine] = []
         if cancelled { lines.append(.cancelled) }
-        switch binding?.state {
-        case .active: lines.append(.synced(name: binding?.member?.name))
-        case .ended: lines.append(.ended)
-        case nil: break
+        for binding in bindings {
+            let name = binding.member?.name
+            switch binding.role {
+            case .sourceOfTruth: lines.append(.synced(name: name))
+            case .observer: lines.append(.observed(name: name))
+            case .attendee: lines.append(.invited(name: name))
+            }
         }
+        if bindingEnded { lines.append(.ended) }
         if bindingReadOnly && !readOnly { lines.append(.readOnly(name: binding?.member?.name)) }
         return lines
     }
@@ -46,7 +54,7 @@ extension ItemDetailsScreen {
         let lines = state.bindingLines
         if !lines.isEmpty {
             Section {
-                ForEach(lines, id: \.self) { line in
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     Label { Text(line.text) } icon: { Image(systemName: line.symbol) }
                         .font(.footnote)
                         .foregroundStyle(line.tint)
@@ -58,7 +66,7 @@ extension ItemDetailsScreen {
 }
 
 // MARK: - Copy
-extension ItemBindingLine: Hashable {
+extension ItemBindingLine {
 
     var text: String {
         switch self {
@@ -67,6 +75,14 @@ extension ItemBindingLine: Hashable {
             name.map {
                 String(format: String(localized: "details.binding.synced", bundle: .module), locale: .current, $0)
             } ?? String(localized: "details.binding.syncedUnnamed", bundle: .module)
+        case .observed(let name):
+            name.map {
+                String(format: String(localized: "details.binding.observer", bundle: .module), locale: .current, $0)
+            } ?? String(localized: "details.binding.observerUnnamed", bundle: .module)
+        case .invited(let name):
+            name.map {
+                String(format: String(localized: "details.binding.attendee", bundle: .module), locale: .current, $0)
+            } ?? String(localized: "details.binding.attendeeUnnamed", bundle: .module)
         case .ended: String(localized: "details.binding.ended", bundle: .module)
         case .readOnly(let name):
             name.map {
@@ -79,6 +95,8 @@ extension ItemBindingLine: Hashable {
         switch self {
         case .cancelled: "xmark.circle"
         case .synced: "arrow.triangle.2.circlepath"
+        case .observed: "calendar"
+        case .invited: "envelope"
         case .ended: "link.badge.plus"
         case .readOnly: "lock"
         }
@@ -87,7 +105,7 @@ extension ItemBindingLine: Hashable {
     var tint: Color {
         switch self {
         case .cancelled: Color.red
-        case .synced, .ended, .readOnly: Theme.Colors.secondaryText
+        case .synced, .observed, .invited, .ended, .readOnly: Theme.Colors.secondaryText
         }
     }
 
@@ -95,6 +113,8 @@ extension ItemBindingLine: Hashable {
         switch self {
         case .cancelled: TasksIdentifiers.bindingCancelled
         case .synced: TasksIdentifiers.bindingSynced
+        case .observed: TasksIdentifiers.bindingObserver
+        case .invited: TasksIdentifiers.bindingAttendee
         case .ended: TasksIdentifiers.bindingEnded
         case .readOnly: TasksIdentifiers.bindingReadOnly
         }

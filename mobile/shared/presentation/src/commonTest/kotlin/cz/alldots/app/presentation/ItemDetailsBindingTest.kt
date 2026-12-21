@@ -5,7 +5,9 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.EventBinding
 import cz.alldots.app.domain.EventBindingRepository
+import cz.alldots.app.domain.EventBindingRole
 import cz.alldots.app.domain.EventBindingState
+import cz.alldots.app.domain.EventBindings
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
@@ -25,20 +27,29 @@ private val EVA_VIEW = MemberView("u3", "Eva", former = false)
 private val KAREL_VIEW = MemberView("u4", "Karel", former = true)
 
 private class FakeBindings : EventBindingRepository {
-    var answer: RepositoryResult<EventBinding?> = RepositoryResult.Content(null)
+    var answer: RepositoryResult<EventBindings> = RepositoryResult.Content(EventBindings(emptyList(), false, false))
     val reads = mutableListOf<String>()
 
-    override suspend fun binding(eventId: String): RepositoryResult<EventBinding?> {
+    override suspend fun bindings(eventId: String): RepositoryResult<EventBindings> {
         reads += eventId
         return answer
     }
 }
 
+private fun binding(
+    userId: String?,
+    role: EventBindingRole = EventBindingRole.SOURCE_OF_TRUTH,
+    state: EventBindingState = EventBindingState.ACTIVE,
+) = EventBinding(role, state, userId)
+
+private fun boundTo(vararg bindings: EventBinding, writeThrough: Boolean = false) =
+    RepositoryResult.Content(EventBindings(bindings.toList(), privateDetails = false, writeThrough = writeThrough))
+
 private fun bound(
     userId: String?,
     state: EventBindingState = EventBindingState.ACTIVE,
     writeThrough: Boolean = false,
-) = RepositoryResult.Content(EventBinding(state, userId, privateDetails = false, writeThrough = writeThrough))
+) = boundTo(binding(userId, state = state), writeThrough = writeThrough)
 
 /** The calendar a space event is synced with, whose content only that member changes unless their switch is on. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -77,7 +88,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
             bindings.answer = bound("u1")
             val vm = sheet()
 
-            assertEquals(ItemBinding(ItemBindingState.ACTIVE, JANA_VIEW), vm.state.value.binding)
+            assertEquals(listOf(ItemBinding(ItemBindingRole.SOURCE_OF_TRUTH, JANA_VIEW)), vm.state.value.bindings)
             assertFalse(vm.state.value.bindingReadOnly)
             vm.onAction(ItemDetailsAction.SetTitle("Moved"))
             runCurrent()
@@ -90,7 +101,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
             bindings.answer = bound("u3", writeThrough = false)
             val vm = sheet()
 
-            assertEquals(ItemBinding(ItemBindingState.ACTIVE, EVA_VIEW), vm.state.value.binding)
+            assertEquals(listOf(ItemBinding(ItemBindingRole.SOURCE_OF_TRUTH, EVA_VIEW)), vm.state.value.bindings)
             assertTrue(vm.state.value.bindingReadOnly)
             assertFalse(vm.state.value.readOnly)
             contentActions.forEach { vm.onAction(it) }
@@ -117,7 +128,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
             bindings.answer = bound("u3", writeThrough = true)
             val vm = sheet()
 
-            assertEquals(ItemBinding(ItemBindingState.ACTIVE, EVA_VIEW), vm.state.value.binding)
+            assertEquals(listOf(ItemBinding(ItemBindingRole.SOURCE_OF_TRUTH, EVA_VIEW)), vm.state.value.bindings)
             assertFalse(vm.state.value.bindingReadOnly)
             vm.onAction(ItemDetailsAction.SetTitle("Moved"))
             runCurrent()
@@ -125,11 +136,12 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `an ended binding names the former member and leaves the event editable`() = runTest(dispatcher) {
+    @Test fun `an ended binding lists nothing, says it ended and leaves the event editable`() = runTest(dispatcher) {
         bindings.answer = bound("u4", EventBindingState.ENDED)
         val vm = sheet()
 
-        assertEquals(ItemBinding(ItemBindingState.ENDED, KAREL_VIEW), vm.state.value.binding)
+        assertTrue(vm.state.value.bindings.isEmpty())
+        assertTrue(vm.state.value.bindingEnded)
         assertFalse(vm.state.value.bindingReadOnly)
         vm.onAction(ItemDetailsAction.SetTitle("Moved"))
         runCurrent()
@@ -139,21 +151,89 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
 
     @Test fun `an event without a binding shows none and a failed read keeps what is shown`() = runTest(dispatcher) {
         val vm = sheet()
-        assertNull(vm.state.value.binding)
+        assertTrue(vm.state.value.bindings.isEmpty())
+        assertFalse(vm.state.value.bindingEnded)
         assertFalse(vm.state.value.bindingReadOnly)
 
         bindings.answer = bound("u3")
         work.elsewhere.emit(Unit)
         runCurrent()
-        assertEquals(ItemBindingState.ACTIVE, vm.state.value.binding?.state)
+        assertEquals(ItemBindingRole.SOURCE_OF_TRUTH, vm.state.value.bindings.single().role)
 
         bindings.answer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         work.elsewhere.emit(Unit)
         runCurrent()
-        assertEquals(ItemBinding(ItemBindingState.ACTIVE, EVA_VIEW), vm.state.value.binding)
+        assertEquals(listOf(ItemBinding(ItemBindingRole.SOURCE_OF_TRUTH, EVA_VIEW)), vm.state.value.bindings)
         assertTrue(vm.state.value.bindingReadOnly)
         vm.close()
     }
+
+    @Test fun `every active binding is listed with its member and role, the source of truth first`() =
+        runTest(dispatcher) {
+            bindings.answer = boundTo(
+                binding("u1", EventBindingRole.ATTENDEE),
+                binding("u4", EventBindingRole.OBSERVER, EventBindingState.ENDED),
+                binding("u3", EventBindingRole.OBSERVER),
+                binding("u4", EventBindingRole.SOURCE_OF_TRUTH),
+            )
+            val vm = sheet(me = "u2")
+
+            assertEquals(
+                listOf(
+                    ItemBinding(ItemBindingRole.SOURCE_OF_TRUTH, KAREL_VIEW),
+                    ItemBinding(ItemBindingRole.OBSERVER, EVA_VIEW),
+                    ItemBinding(ItemBindingRole.ATTENDEE, JANA_VIEW),
+                ),
+                vm.state.value.bindings,
+            )
+            assertFalse(vm.state.value.bindingEnded)
+            vm.close()
+        }
+
+    @Test fun `an event has ended bindings only or no active source of truth, it no longer syncs with a calendar`() =
+        runTest(dispatcher) {
+            val cases = listOf(
+                boundTo(binding("u3", state = EventBindingState.ENDED)) to true,
+                boundTo(binding("u3", EventBindingRole.OBSERVER)) to true,
+                boundTo(
+                    binding("u3", state = EventBindingState.ENDED),
+                    binding("u1", EventBindingRole.ATTENDEE),
+                ) to true,
+                boundTo(binding("u3"), binding("u1", EventBindingRole.OBSERVER)) to false,
+            )
+            cases.forEach { (answer, ended) ->
+                bindings.answer = answer
+                val vm = sheet()
+                assertEquals(ended, vm.state.value.bindingEnded, "$answer")
+                vm.close()
+            }
+        }
+
+    @Test fun `the response goes to the calendar for the person's own active attendee binding only`() =
+        runTest(dispatcher) {
+            val cases = listOf(
+                boundTo(binding("u3"), binding("u1", EventBindingRole.ATTENDEE)) to true,
+                boundTo(binding("u3"), binding("u1", EventBindingRole.OBSERVER)) to false,
+                boundTo(binding("u3"), binding("u1", EventBindingRole.ATTENDEE, EventBindingState.ENDED)) to false,
+                boundTo(binding("u3"), binding("u4", EventBindingRole.ATTENDEE)) to false,
+                boundTo(binding("u1")) to false,
+            )
+            cases.forEach { (answer, goes) ->
+                bindings.answer = answer
+                val vm = sheet(me = "u1")
+                assertEquals(goes, vm.state.value.responseGoesToCalendar, "$answer")
+                vm.close()
+            }
+        }
+
+    @Test fun `an event stays read-only for a member who only observes another member's source of truth`() =
+        runTest(dispatcher) {
+            bindings.answer = boundTo(binding("u3"), binding("u1", EventBindingRole.OBSERVER))
+            val vm = sheet(me = "u1")
+
+            assertTrue(vm.state.value.bindingReadOnly)
+            vm.close()
+        }
 
     @Test fun `a cancelled event says so`() = runTest(dispatcher) {
         assertFalse(sheet(anEvent()).state.value.cancelled)

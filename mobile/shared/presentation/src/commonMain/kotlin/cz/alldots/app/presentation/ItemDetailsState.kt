@@ -13,14 +13,11 @@ import cz.alldots.app.core.ValueLink
 
 enum class ItemDetailsPhase { LOADING, CONTENT, ERROR }
 
-/** Whether a space event still follows a member's calendar or no longer does. */
-enum class ItemBindingState { ACTIVE, ENDED }
+/** What a member's calendar is to a space event: the one it is synced with, a copy that follows it, or an invitation. */
+enum class ItemBindingRole { SOURCE_OF_TRUTH, OBSERVER, ATTENDEE }
 
-/**
- * The calendar a space event is synced with: [member] is the member whose calendar it is, `null` when the members of
- * the space could not be named.
- */
-data class ItemBinding(val state: ItemBindingState, val member: MemberView?)
+/** A calendar a space event is bound to: [member] is the member whose calendar it is, `null` when they cannot be named. */
+data class ItemBinding(val role: ItemBindingRole, val member: MemberView?)
 
 /** Whether the project and people a person can pick are loaded; they load when the first picker opens. */
 enum class ChoicesPhase { IDLE, LOADING, READY, ERROR }
@@ -129,8 +126,12 @@ data class ItemDetailsState(
     val sharing: Boolean = false,
     /** Why the server refused to move the event; the event is as it was. */
     val shareRefusal: EventShareRefusal? = null,
-    /** The calendar the event of a space is synced with; `null` for an event with none and outside a space. */
-    val binding: ItemBinding? = null,
+    /** The calendars the event of a space is bound to, the source of truth first; empty for an event with none. */
+    val bindings: List<ItemBinding> = emptyList(),
+    /** The event has bindings and none follows a calendar as its source of truth any more. */
+    val bindingEnded: Boolean = false,
+    /** The person's answer to the event is sent through their own calendar, where they hold its invitation. */
+    val responseGoesToCalendar: Boolean = false,
     /** The provider of the calendar deleted or cancelled the event. */
     val cancelled: Boolean = false,
     /**

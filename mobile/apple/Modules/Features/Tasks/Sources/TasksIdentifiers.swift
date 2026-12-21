@@ -10,9 +10,12 @@ enum TasksIdentifiers {
     static let inMyDay = "details.inMyDay"
     /// The line that says the member can only read the space.
     static let readOnlyNotice = "tasks.readOnly"
-    /// The lines of a space event's calendar binding: whose calendar it follows, that it no longer follows one, that
-    /// the provider cancelled it, and that its content is that member's to change.
+    /// The lines of a space event's calendar bindings: whose calendar it is synced with, whose calendar holds a copy of
+    /// it or its invitation, that it no longer follows one, that the provider cancelled it, and that its content is
+    /// that member's to change.
     static let bindingSynced = "details.binding.synced"
+    static let bindingObserver = "details.binding.observer"
+    static let bindingAttendee = "details.binding.attendee"
     static let bindingEnded = "details.binding.ended"
     static let bindingCancelled = "details.binding.cancelled"
     static let bindingReadOnly = "details.binding.readOnly"

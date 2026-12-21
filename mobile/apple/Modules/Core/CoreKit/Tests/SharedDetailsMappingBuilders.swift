@@ -156,7 +156,9 @@ extension SharedDetailsMappingTests {
         shareProjectsPhase: SharedSDK.ChoicesPhase = .idle,
         sharing: Bool = false,
         shareRefusal: SharedSDK.EventShareRefusal? = nil,
-        binding: SharedSDK.ItemBinding? = nil,
+        bindings: [SharedSDK.ItemBinding] = [],
+        bindingEnded: Bool = false,
+        responseGoesToCalendar: Bool = false,
         cancelled: Bool = false,
         bindingReadOnly: Bool = false,
         bindingRefused: Bool = false
@@ -209,7 +211,8 @@ extension SharedDetailsMappingTests {
             canShare: canShare, shareSpaces: shareSpaces, shareProjectsSpaceId: shareProjectsSpaceId,
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
             shareRefusal: shareRefusal,
-            binding: binding, cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused
+            bindings: bindings, bindingEnded: bindingEnded, responseGoesToCalendar: responseGoesToCalendar,
+            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused
         )
     }
 }
