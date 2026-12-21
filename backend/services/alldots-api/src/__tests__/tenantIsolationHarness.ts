@@ -85,14 +85,9 @@ import { EXTERNAL_SIGN_IN_COOKIE_NAME, SESSION_COOKIE_NAME } from "../authHandle
 import { ROUTE_MATRIX, type RouteMatrixEntry } from "../routeMatrix.js";
 
 /**
- * Every `surface: "api"` entry of `ROUTE_MATRIX` and every MCP generic operation is driven as
- * tenant B against tenant A's rows on a runtime-role pool with `ALLDOTS_TENANT_SCOPE=strict`. A
- * foreign id must be answered exactly like a random one (same status, body and headers once
- * requested ids are masked), a mutation must leave A's rows as A reads them, and a list, query or
- * count must contain B's own rows and none of A's ids.
- *
- * Most cases also run a positive control (A's own request, or B's request on its own row) so a
- * refusal or an empty answer cannot pass for isolation by accident.
+ * The world every tenant isolation file of the routes shares: a server on the runtime role, tenants A and B, the
+ * helpers that drive them and the case tables. The files that run the cases are `tenantIsolationRoutes.test.ts`,
+ * `tenantIsolationMcpOperations.test.ts` and `tenantIsolationSpaceRoutes<k>.test.ts`.
  */
 
 export const SETUP_TOKEN = "tenant-isolation-setup-token";

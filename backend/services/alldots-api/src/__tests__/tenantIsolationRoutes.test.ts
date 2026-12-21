@@ -70,6 +70,16 @@ import { ROUTE_CASES, ownerProbes } from "./tenantIsolationHarnessRouteCases.js"
 import { MCP_CASES, mcpCall } from "./tenantIsolationHarnessMcpCases.js";
 import { SPACE_CASES, SPACE_ROUTE_PARTS } from "./tenantIsolationHarnessSpaceCases.js";
 
+/**
+ * Every `surface: "api"` entry of `ROUTE_MATRIX` and every MCP generic operation is driven as
+ * tenant B against tenant A's rows on a runtime-role pool with `ALLDOTS_TENANT_SCOPE=strict`. A
+ * foreign id must be answered exactly like a random one (same status, body and headers once
+ * requested ids are masked), a mutation must leave A's rows as A reads them, and a list, query or
+ * count must contain B's own rows and none of A's ids.
+ *
+ * Most cases also run a positive control (A's own request, or B's request on its own row) so a
+ * refusal or an empty answer cannot pass for isolation by accident.
+ */
 describe("two-tenant isolation over every REST route (issue #1053)", () => {
   registerIsolationWorld();
 
