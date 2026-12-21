@@ -195,6 +195,8 @@ class WorkRepositoriesTest {
         assertEquals("Firma", item.company?.title)
         assertEquals(Schedule("2026-10-15", null, null, "2026-10-16"), item.schedule)
         assertEquals("", requests.single().url.parameters["relations.company"])
+        val relations = requests.single().url.parameters.names().filter { it.startsWith("relations.") }.toSet()
+        assertEquals(setOf("relations.project", "relations.people", "relations.files", "relations.company"), relations)
     }
 
     @Test
