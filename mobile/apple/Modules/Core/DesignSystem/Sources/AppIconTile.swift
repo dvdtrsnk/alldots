@@ -28,7 +28,11 @@ public struct AppIconTile: View {
         Image(systemName: symbol)
             .font(.system(size: size * 0.5, weight: .semibold))
             .foregroundStyle(isDark ? tint : Color.white)
-            .shadow(color: isDark ? tint.opacity(0.35) : .black.opacity(0.2), radius: isDark ? 2.5 : 0.75, y: isDark ? 0 : 0.5)
+            .shadow(
+                color: isDark ? tint.opacity(0.35) : .black.opacity(0.2),
+                radius: isDark ? 2.5 : 0.75,
+                y: isDark ? 0 : 0.5
+            )
             .frame(width: size, height: size)
             .background { fill(shape, isDark: isDark) }
             .overlay { rim(shape, isDark: isDark) }
