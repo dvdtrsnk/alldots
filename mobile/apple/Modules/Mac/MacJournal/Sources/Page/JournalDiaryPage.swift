@@ -199,7 +199,7 @@ private extension JournalDiaryPage {
             MacCommand(
                 "journal.today",
                 title: String(localized: "journal.goToday", bundle: .module),
-                shortcut: MacShortcut("t", modifiers),
+                shortcut: MacShortcut("t", [.command, .control]),
                 isEnabled: !isToday
             ) { diary.send(.goToday) },
             MacCommand(

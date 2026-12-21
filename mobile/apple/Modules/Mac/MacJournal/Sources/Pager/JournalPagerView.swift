@@ -10,6 +10,9 @@ import SwiftUI
 /// Each slot is a hosting view of its own with a page that scrolls by itself. The slots lie on one strip, which the
 /// fingers move and a turn plays with a Core Animation spring: the render server draws it whatever the main thread is
 /// doing, which is laying out the page that comes. A swipe catches a turn under way and goes on from there.
+///
+/// While the pages move, only their layers do: AppKit draws no text of a view whose frame is out of sight, so the frames
+/// of all pages stay in view until the pages rest.
 @MainActor
 final class JournalPagerView: NSView {
 
@@ -25,6 +28,9 @@ final class JournalPagerView: NSView {
     var topInset: CGFloat = 0
     let strip = JournalPagerStrip()
     let hosts = (0..<3).map { _ in NSHostingView(rootView: AnyView(EmptyView())) }
+    private let sheets = (0..<3).map { _ in JournalPagerSheet() }
+    /// Whether the layers of the pages are where the pages move, and not their frames.
+    private var isMoving = false
     var slots = JournalPagerSlots()
     var swipe: Swipe?
     private var state: JournalState?
@@ -56,10 +62,11 @@ final class JournalPagerView: NSView {
         wantsLayer = true
         clipsToBounds = true
         addSubview(strip)
-        for host in hosts {
+        for (host, sheet) in zip(hosts, sheets) {
             host.sizingOptions = []
             host.safeAreaRegions = []
-            strip.addSubview(host)
+            sheet.addSubview(host)
+            strip.addSubview(sheet)
         }
     }
 
@@ -72,8 +79,11 @@ final class JournalPagerView: NSView {
     override func layout() {
         super.layout()
         guard strip.frame.size != bounds.size else { return }
-        strip.stop()
+        turns += 1
+        strip.move(to: .zero)
         slots.settle()
+        isMoving = false
+        strip.frame = bounds
         placeSlots()
     }
 
@@ -125,60 +135,66 @@ final class JournalPagerView: NSView {
     }
 
     private func begin(_ way: JournalTurnWay, from old: JournalState, to target: JournalSelection?, speed: CGFloat) {
-        finishTurn()
+        startMoving()
         endEditing()
         slots.begin(way, from: old, to: target)
         paper?.turn(to: slots.live)
-        placeSlots(keepingStrip: way.isSideways)
+        if !way.isSideways { strip.move(to: .zero) }
+        placeSlots()
+        let start = way.start(in: bounds.size)
+        play(to: CGPoint(x: -start.x, y: -start.y), speed: speed)
+    }
+
+    /// Lets the pages rest where they belong.
+    func springBack(speed: CGFloat) { play(to: .zero, speed: speed) }
+
+    private func play(to offset: CGPoint, speed: CGFloat) {
         turns += 1
         let id = turns
-        let start = way.start(in: bounds.size)
-        strip.play(to: CGPoint(x: -start.x, y: -start.y), speed: speed) { [weak self] in
+        strip.play(to: offset, speed: speed) { [weak self] in
             guard let self, turns == id else { return }
-            settle()
+            strip.move(to: .zero)
+            slots.settle()
+            isMoving = false
+            placeSlots()
+            refresh()
         }
     }
 
-    private func settle() {
-        strip.stop()
-        slots.settle()
-        placeSlots()
-        refresh()
-    }
-
-    /// Brings the slots of a turn under way to their new places, with the strip where it is drawn, so that the next
-    /// move goes on from there. A turn up or down is simply done.
-    func finishTurn() {
+    /// Readies the pages to be moved, from where they are drawn: the slots of a turn under way take their new places
+    /// and the next move goes on from there. A turn up or down is simply done.
+    func startMoving() {
         turns += 1
-        let drawn = strip.drawnOrigin
-        strip.stop()
-        guard let way = slots.turning else { return strip.setFrameOrigin(drawn) }
-        slots.settle()
-        placeSlots()
-        if way.isSideways { strip.setFrameOrigin(CGPoint(x: drawn.x + CGFloat(way.side) * bounds.width, y: 0)) }
-        refresh()
-    }
-
-    func springBack(speed: CGFloat) {
-        turns += 1
-        strip.play(to: .zero, speed: speed) {}
-    }
-
-    private func placeSlots(keepingStrip: Bool = false) {
+        let drawn = strip.drawnOffset
         let way = slots.turning
-        for (slot, host) in hosts.enumerated() {
+        slots.settle()
+        isMoving = true
+        placeSlots()
+        if way?.isSideways == false {
+            strip.move(to: .zero)
+        } else {
+            strip.move(to: CGPoint(x: drawn.x + CGFloat(way?.side ?? 0) * bounds.width, y: 0))
+        }
+        refresh()
+    }
+
+    private func placeSlots() {
+        let way = slots.turning
+        for (slot, sheet) in sheets.enumerated() {
             var origin = CGPoint(x: CGFloat(slots.places[slot]) * bounds.width, y: 0)
-            host.isHidden = false
+            var isHidden = false
             if let way, !way.isSideways {
                 if slot == slots.live {
                     origin = way.start(in: bounds.size)
                 } else {
-                    host.isHidden = slots.places[slot] != 0
+                    isHidden = slots.places[slot] != 0
                 }
             }
-            host.frame = CGRect(origin: origin, size: bounds.size)
+            sheet.isHidden = isHidden
+            sheet.frame = CGRect(origin: isMoving ? .zero : origin, size: bounds.size)
+            sheet.shift = isMoving ? origin : .zero
+            hosts[slot].frame = sheet.bounds
         }
-        strip.frame = CGRect(origin: keepingStrip ? strip.frame.origin : .zero, size: bounds.size)
     }
 
     /// A note edited on the page that leaves is no longer the one typed into.
@@ -192,50 +208,74 @@ final class JournalPagerView: NSView {
     static let animation = Animation.interpolatingSpring(duration: duration, bounce: 0)
 }
 
-/// What the slots of the pager lie on, moved as one.
+/// The place of one slot on the strip.
 @MainActor
-final class JournalPagerStrip: NSView {
+class JournalPagerSheet: NSView {
 
     // MARK: - NSView
     override var isFlipped: Bool { true }
 
-    // MARK: - Moving
-    /// Where the strip is drawn now, a move under way included.
-    var drawnOrigin: CGPoint {
-        guard let layer, layer.animation(forKey: Self.move) != nil, let drawn = layer.presentation() else {
-            return frame.origin
-        }
-        return CGPoint(
-            x: frame.origin.x + drawn.position.x - layer.position.x,
-            y: frame.origin.y + drawn.position.y - layer.position.y
-        )
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
     }
 
-    /// Moves the strip to `origin` with a spring that does not bounce, starting at `speed` points a second sideways.
-    func play(to origin: CGPoint, speed: CGFloat, completion: @escaping @MainActor () -> Void) {
-        let start = drawnOrigin
-        stop()
-        setFrameOrigin(origin)
-        let way = CGPoint(x: start.x - origin.x, y: start.y - origin.y)
-        guard way != .zero, let layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    // MARK: - Shift
+    /// How far what lies on this view is drawn from where its frame is.
+    var shift: CGPoint {
+        get {
+            let transform = layer?.sublayerTransform ?? CATransform3DIdentity
+            return CGPoint(x: transform.m41, y: transform.m42)
+        }
+        set {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.sublayerTransform = CATransform3DMakeTranslation(newValue.x, newValue.y, 0)
+            CATransaction.commit()
+        }
+    }
+}
+
+/// What the slots of the pager lie on, moved as one.
+@MainActor
+final class JournalPagerStrip: JournalPagerSheet {
+
+    /// Where the strip is drawn now, a move under way included.
+    var drawnOffset: CGPoint {
+        guard let layer, layer.animation(forKey: Self.move) != nil, let drawn = layer.presentation() else {
+            return shift
+        }
+        return CGPoint(x: drawn.sublayerTransform.m41, y: drawn.sublayerTransform.m42)
+    }
+
+    /// Puts the strip on `offset` at once.
+    func move(to offset: CGPoint) {
+        layer?.removeAnimation(forKey: Self.move)
+        shift = offset
+    }
+
+    /// Moves the strip to `offset` with a spring that does not bounce, starting at `speed` points a second sideways.
+    func play(to offset: CGPoint, speed: CGFloat, completion: @escaping @MainActor () -> Void) {
+        let start = drawnOffset
+        move(to: offset)
+        guard start != offset, let layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             return completion()
         }
         let spring = CASpringAnimation(perceptualDuration: JournalPagerView.duration, bounce: 0)
-        spring.keyPath = "position"
-        spring.isAdditive = true
-        spring.fromValue = NSValue(point: way)
-        spring.toValue = NSValue(point: .zero)
+        spring.keyPath = "sublayerTransform"
+        spring.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(start.x, start.y, 0))
+        spring.toValue = NSValue(caTransform3D: CATransform3DMakeTranslation(offset.x, offset.y, 0))
         // The speed as shares of the way left a second.
-        spring.initialVelocity = way.x == 0 ? 0 : -speed / way.x
+        spring.initialVelocity = offset.x == start.x ? 0 : speed / (offset.x - start.x)
         spring.duration = spring.settlingDuration
         CATransaction.begin()
         CATransaction.setCompletionBlock { MainActor.assumeIsolated(completion) }
         layer.add(spring, forKey: Self.move)
         CATransaction.commit()
     }
-
-    /// Leaves the strip on the end of the move under way.
-    func stop() { layer?.removeAnimation(forKey: Self.move) }
 
     private static let move = "journalTurn"
 }

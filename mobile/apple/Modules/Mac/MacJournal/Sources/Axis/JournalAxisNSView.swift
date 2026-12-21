@@ -212,6 +212,7 @@ final class JournalAxisElement: NSAccessibilityElement {
         super.init()
         setAccessibilityParent(axis)
         setAccessibilityRole(.button)
+        setAccessibilityEnabled(true)
     }
 
     func show(_ cell: JournalAxisCell, frame: CGRect) {

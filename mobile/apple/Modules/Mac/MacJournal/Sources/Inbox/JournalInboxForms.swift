@@ -10,6 +10,7 @@ struct JournalInboxTimeForm: View {
     /// Called with the time picked, `HH:mm`.
     let onSave: (String) -> Void
     @State private var time: Date
+    @FocusState private var isFocused: Bool
 
     // MARK: - Init
     init(time: String?, onSave: @escaping (String) -> Void) {
@@ -25,6 +26,7 @@ struct JournalInboxTimeForm: View {
             }
             .labelsHidden()
             .datePickerStyle(.stepperField)
+            .focused($isFocused)
             .accessibilityIdentifier(MacJournalIdentifiers.inboxTimePicker)
             Spacer()
             Button { onSave(ClockTime.string(from: time)) } label: { Text("journal.inbox.save", bundle: .module) }
@@ -33,6 +35,7 @@ struct JournalInboxTimeForm: View {
                 .accessibilityIdentifier(MacJournalIdentifiers.inboxTimeSave)
         }
         .padding(MacMetrics.Spacing.medium)
+        .onAppear { isFocused = true }
     }
 }
 

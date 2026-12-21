@@ -16,7 +16,7 @@ extension JournalPagerView {
         guard var current = swipe else { return false }
         if event.phase.contains(.cancelled) {
             swipe = nil
-            if strip.frame.origin.x != 0 { springBack(speed: 0) }
+            if current.caught { springBack(speed: 0) }
             return false
         }
         if current.isOver {
@@ -53,13 +53,14 @@ extension JournalPagerView {
     // MARK: - Fingers
     /// The fingers came down: a turn or a spring under way stops where it is drawn and they go on from there.
     private func touchDown() -> Swipe {
-        let isMoving = strip.drawnOrigin != .zero
-        if isMoving { finishTurn() }
-        return Swipe(start: strip.frame.origin.x, caught: isMoving)
+        let caught = strip.drawnOffset != .zero
+        if caught { startMoving() }
+        return Swipe(start: strip.shift.x, caught: caught)
     }
 
     private func drag(_ swipe: inout Swipe, with event: NSEvent) {
         let distance = swipe.distance.map { $0 + event.scrollingDeltaX } ?? swipe.direction.travel.width
+        if swipe.distance == nil, !swipe.caught { startMoving() }
         swipe.distance = distance
         let offset = min(max(swipe.start + distance, -bounds.width), bounds.width)
         if event.phase.contains(.ended) {
@@ -71,7 +72,7 @@ extension JournalPagerView {
             if let steps { turn(steps, speed: speed) } else { springBack(speed: speed) }
         } else {
             swipe.samples.add(offset, at: event.timestamp)
-            strip.setFrameOrigin(CGPoint(x: offset, y: 0))
+            strip.move(to: CGPoint(x: offset, y: 0))
         }
     }
 

@@ -40,6 +40,12 @@ struct JournalInboxRow: View {
                 }
             }
             .padding(.vertical, 6)
+            .macPopover(isPresented: $isEditing, width: 360) {
+                JournalInboxTextForm(text: item.text ?? "", mayBeEmpty: !item.attachments.isEmpty) { text in
+                    isEditing = false
+                    if let text, text != item.text { capture.send(.editText(itemId: item.id, text: text)) }
+                }
+            }
             Spacer(minLength: MacMetrics.Spacing.small)
             moreMenu
         }
@@ -191,12 +197,6 @@ private extension JournalInboxRow {
                 .opacity(isHovering || isEditing ? 1 : 0)
                 .macHelp(Text("journal.inbox.more", bundle: .module))
                 .accessibilityIdentifier(MacJournalIdentifiers.inboxMenuPrefix + item.id)
-                .macPopover(isPresented: $isEditing, edge: .bottom, width: 360) {
-                    JournalInboxTextForm(text: item.text ?? "", mayBeEmpty: !item.attachments.isEmpty) { text in
-                        isEditing = false
-                        if let text, text != item.text { capture.send(.editText(itemId: item.id, text: text)) }
-                    }
-                }
         }
     }
 
