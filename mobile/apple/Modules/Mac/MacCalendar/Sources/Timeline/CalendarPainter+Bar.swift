@@ -1,0 +1,114 @@
+import AppKit
+import CoreKit
+
+// MARK: - Bar
+extension CalendarPainter {
+
+    /// A bar of the all-day row or of the month: an all-day item filled with its colour, and square where it goes on
+    /// beyond the run of days; a task with its check mark; an item with a time as a dot, its title and its start.
+    static func bar(_ bar: CalendarBar, in frame: CGRect, look: Look) {
+        let item = bar.item
+        let tint = CalendarPalette.tint(item.color)
+        let isFull = look.isSelected || look.isCarried
+        let isFilled = item.allDay && !item.isTask
+        if isFull || isFilled || item.isGhost {
+            shape(bar, tint: tint, isFull: isFull, frame: frame)
+        }
+        let strong: NSColor = if isFull {
+            .white
+        } else if isFilled {
+            CalendarPalette.text(on: tint)
+        } else {
+            item.isClosed ? .secondaryLabelColor : .labelColor
+        }
+        var room = frame.insetBy(dx: 5, dy: 0)
+        if let mark = checkFrame(item, in: frame) {
+            check(
+                done: item.done, skipped: item.skipped, missed: item.missed, color: isFull ? .white : tint, in: mark
+            )
+            room = room.divided(atDistance: 15, from: .minXEdge).remainder
+        } else if item.kind == .birthday, let gift = symbol("gift.fill", color: isFull ? .white : tint, size: 9.5) {
+            gift.drawUpright(in: CGRect(x: room.minX, y: frame.midY - 5.5, width: 11, height: 11))
+            room = room.divided(atDistance: 15, from: .minXEdge).remainder
+        } else if !item.allDay {
+            (isFull ? NSColor.white : tint).setFill()
+            NSBezierPath(ovalIn: CGRect(x: room.minX, y: frame.midY - 3.5, width: 7, height: 7)).fill()
+            room = room.divided(atDistance: 12, from: .minXEdge).remainder
+        }
+        words(item, strong: strong, isFull: isFull, isFilled: isFilled, in: room)
+    }
+
+    /// Where the check mark of a task lies in its bar; nil for what has none.
+    static func checkFrame(_ item: CalendarItem, in frame: CGRect) -> CGRect? {
+        guard item.isTask else { return nil }
+        return CGRect(x: frame.minX + 4, y: frame.midY - 6, width: 12, height: 12)
+    }
+
+    private static func shape(_ bar: CalendarBar, tint: NSColor, isFull: Bool, frame: CGRect) {
+        let radius: CGFloat = 4.5
+        var frame = frame
+        // The end that goes on runs past the edge of its week, where it is cut off.
+        if bar.continuesBefore {
+            frame.origin.x -= 8
+            frame.size.width += 8
+        }
+        if bar.continuesAfter { frame.size.width += 8 }
+        let path = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
+        (isFull ? tint : CalendarPalette.fill(tint, strength: bar.item.isGhost ? 0.08 : 0.24)).setFill()
+        path.fill()
+        if bar.item.isGhost, !isFull {
+            let inner = NSBezierPath(
+                roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius
+            )
+            CalendarPalette.warning.withAlphaComponent(0.8).setStroke()
+            inner.setLineDash([3.5, 2.5], count: 2, phase: 0)
+            inner.stroke()
+        }
+    }
+
+    /// The title, then at the trailing edge the start or the note, when there is room for both.
+    private static func words(_ item: CalendarItem, strong: NSColor, isFull: Bool, isFilled: Bool, in room: CGRect) {
+        let title = text(
+            item.shownTitle, font: isFilled ? titleFont : lineFont, color: strong, struck: item.isClosed
+        )
+        let soft = isFull ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor
+        let color = item.noteWarns && !isFull ? CalendarPalette.warning : soft
+        let start = item.allDay ? nil : (item.timeFrom ?? item.startMinutes).map(CalendarFormats.clock)
+        guard let beside = item.note ?? start else {
+            line(title, in: room)
+            return
+        }
+        let detail = text(beside, font: detailFont, color: color, alignment: .right)
+        let wanted = min(ceil(detail.size().width) + 1, room.width * 0.5)
+        let left = room.width - wanted - 6
+        guard left > 44 || left >= title.size().width else {
+            line(title, in: room)
+            return
+        }
+        line(title, in: CGRect(x: room.minX, y: room.minY, width: left, height: room.height))
+        line(detail, in: CGRect(x: room.maxX - wanted, y: room.minY, width: wanted, height: room.height))
+    }
+
+    /// An SF Symbol in one colour.
+    static func symbol(_ name: String, color: NSColor, size: CGFloat, weight: NSFont.Weight = .semibold) -> NSImage? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+    }
+}
+
+// MARK: - Flipped images
+extension NSImage {
+
+    /// Draws the image the right way up in a flipped view, as large as fits into `frame` in its own shape.
+    func drawUpright(in frame: CGRect) {
+        guard size.width > 0, size.height > 0 else { return }
+        let scale = min(frame.width / size.width, frame.height / size.height)
+        let fitted = CGSize(width: size.width * scale, height: size.height * scale)
+        let place = CGRect(
+            x: frame.midX - fitted.width / 2, y: frame.midY - fitted.height / 2, width: fitted.width,
+            height: fitted.height
+        )
+        draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+}
