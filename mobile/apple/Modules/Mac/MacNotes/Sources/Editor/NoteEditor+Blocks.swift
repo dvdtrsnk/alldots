@@ -1,0 +1,202 @@
+import AppKit
+import CoreKit
+
+// MARK: - Selected blocks
+extension NoteEditor {
+
+    /// The selected blocks with everything under them, in the order of the note: the selection of blocks, or the
+    /// blocks the text selection touches.
+    var chosenBlockIds: [String] {
+        guard !rows.isEmpty else { return [] }
+        let indices = blockSelection?.indices(in: rows) ?? rows.indices(in: textView.selectedRange())
+        return NoteOutline.withSubtrees(Set(indices.map { rows.rows[$0].block.id }), in: state.blocks)
+    }
+
+    var hasSelection: Bool { blockSelection != nil || textView.selectedRange().length > 0 }
+
+    func blockSelectionChanged() {
+        if blockSelection != nil {
+            slashMenu.close()
+            if let head = blockSelection.flatMap({ rows.index(of: $0.head) }) {
+                select(NSRange(location: rows.starts[head], length: 0))
+            }
+        }
+        textView.insertionPointColor = blockSelection == nil ? .labelColor : .clear
+        textView.needsDisplay = true
+        formatBar.update()
+    }
+
+    /// Selects the blocks the caret or the selection is in as blocks.
+    func selectBlocks() {
+        guard !rows.isEmpty else { return }
+        let indices = rows.indices(in: textView.selectedRange())
+        blockSelection = NoteBlockSelection(
+            rows.rows[indices.lowerBound].block.id, to: rows.rows[indices.upperBound].block.id
+        )
+    }
+
+    /// Moves the selection of blocks up or down, or its far end when `extending`.
+    func moveBlockSelection(by step: Int, extending: Bool) {
+        guard var selection = blockSelection, let head = rows.index(of: selection.head) else { return }
+        let next = min(max(head + step, 0), rows.count - 1)
+        if extending {
+            selection.head = rows.rows[next].block.id
+            blockSelection = selection
+        } else if let column, rows.rows[head].block.type == .page {
+            enterRow(head + step, column: column, fromAbove: step > 0)
+        } else {
+            blockSelection = NoteBlockSelection(rows.rows[next].block.id)
+        }
+        scrollToRow(next)
+    }
+
+    /// Puts the caret into the row at `index`, at the column it had, or selects the row when it is a subpage.
+    func enterRow(_ index: Int, column: CGFloat, fromAbove: Bool) {
+        guard rows.rows.indices.contains(index) else { return }
+        guard rows.rows[index].block.type != .page else {
+            blockSelection = NoteBlockSelection(rows.rows[index].block.id)
+            return
+        }
+        blockSelection = nil
+        let text = rows.textRange(index)
+        let edge = textView.caretRect(at: fromAbove ? text.location : text.upperBound)
+        let found = textView.location(at: NSPoint(x: column, y: edge.midY))
+        select(NSRange(location: min(max(found, text.location), text.upperBound), length: 0))
+        revealCaret()
+    }
+
+    /// Ends the selection of blocks with the caret at the end of the last one.
+    func editSelectedBlock() {
+        guard let head = blockSelection.flatMap({ rows.index(of: $0.head) }) else { return }
+        let block = rows.rows[head].block
+        if block.type == .page { return openPage(block) }
+        blockSelection = nil
+        select(NSRange(location: rows.textRange(head).upperBound, length: 0))
+        revealCaret()
+    }
+
+    func scrollToRow(_ index: Int) {
+        textView.scrollToVisible(textView.rowRect(index).insetBy(dx: 0, dy: -8))
+    }
+}
+
+// MARK: - Edits of blocks
+extension NoteEditor {
+
+    func isFolded(_ blockId: String) -> Bool { folded.contains(blockId) }
+
+    /// Opens or closes a toggle; a caret it hides goes to the end of its text.
+    func toggleFold(_ blockId: String) {
+        guard let index = rows.index(of: blockId) else { return }
+        var next = folded
+        if next.remove(blockId) == nil {
+            next.insert(blockId)
+            let caret = rows.index(at: textView.selectedRange().location)
+            let end = NoteOutline.subtreeEnd(of: index, in: rows.rows.map(\.block))
+            if caret > index, caret < end {
+                select(NSRange(location: rows.textRange(index).upperBound, length: 0))
+            }
+        }
+        setFolded(next)
+    }
+
+    /// Closes every toggle, or opens them all when all are closed.
+    func toggleAllFolds() {
+        let toggles = Set(state.blocks.filter(NoteOutline.folds).map(\.id))
+        guard !toggles.isEmpty else { return }
+        setFolded(toggles.isSubset(of: folded) ? [] : toggles)
+    }
+
+    func indent(by delta: Int) {
+        let ids = chosenBlockIds
+        guard delta < 0 || NoteOutline.canIndent(ids, in: state.blocks) else { return }
+        send(.blocks(.shiftIndent(blockIds: ids, delta: delta)))
+    }
+
+    /// The blocks the selection touches, without what is only under them.
+    var touchedBlockIds: [String] {
+        guard !rows.isEmpty else { return [] }
+        let indices = blockSelection?.indices(in: rows) ?? rows.indices(in: textView.selectedRange())
+        return indices.map { rows.rows[$0].block.id }
+    }
+
+    /// Gives `ids` the type; a page is made of the first one by the server.
+    func setType(_ type: NoteEditorBlockType, toggle: Bool = false, of ids: [String]) {
+        if type == .page {
+            if options.offersSubpages, let id = ids.first { send(.blocks(.makeSubpage(blockId: id))) }
+        } else {
+            send(.blocks(.setType(blockIds: ids, type: type, toggle: toggle)))
+        }
+    }
+
+    func duplicate(_ ids: [String]) {
+        let known = Set(state.blocks.map(\.id))
+        send(.blocks(.duplicate(blockIds: ids)))
+        // The copies of subpages come from the server later.
+        guard let copy = state.blocks.first(where: { !known.contains($0.id) }) else { return }
+        blockSelection = NoteBlockSelection(copy.id, to: state.blocks.last { !known.contains($0.id) }?.id)
+    }
+
+    /// Deletes `ids`; the caret goes to the end of the block above.
+    func delete(_ ids: [String]) {
+        guard let first = ids.first, let index = rows.index(of: first) else { return }
+        let above = index > 0 ? rows.rows[index - 1].block : nil
+        blockSelection = nil
+        send(.blocks(.delete(blockIds: ids)))
+        guard !rows.isEmpty else { return }
+        let target = above.flatMap { rows.index(of: $0.id) }
+        if let target, rows.rows[target].block.type != .page {
+            select(NSRange(location: rows.textRange(target).upperBound, length: 0))
+        } else if let next = rows.rows.first(where: { $0.block.type != .page }), target == nil {
+            select(NSRange(location: rows.location(of: NoteEditorCaret(blockId: next.block.id, offset: 0)) ?? 0, length: 0))
+        } else if let target {
+            blockSelection = NoteBlockSelection(rows.rows[target].block.id)
+        }
+        revealCaret()
+    }
+
+    /// Moves `ids` before the row `target`, `indent` levels deep.
+    func move(_ ids: [String], before target: Int, indent: Int) {
+        let blocks = state.blocks
+        guard let first = blocks.firstIndex(where: { $0.id == ids.first }) else { return }
+        let index = target < rows.count
+            ? blocks.firstIndex { $0.id == rows.rows[target].block.id } ?? blocks.count
+            : blocks.count
+        let delta = indent - blocks[first].indent
+        let staysPut = (first...(first + ids.count)).contains(index)
+            && Array(blocks[first..<min(first + ids.count, blocks.count)].map(\.id)) == ids
+        guard !staysPut || delta != 0 else { return }
+        send(.blocks(.move(blockIds: ids, targetIndex: index, indentDelta: delta)))
+    }
+
+    /// Moves the chosen blocks over the row above or below them.
+    func moveChosen(up: Bool) {
+        let ids = chosenBlockIds
+        let chosen = Set(ids)
+        guard let first = rows.rows.firstIndex(where: { chosen.contains($0.block.id) }),
+              let last = rows.rows.lastIndex(where: { chosen.contains($0.block.id) }) else { return }
+        let target = up ? first - 1 : last + 2
+        guard target >= 0, target <= rows.count else { return }
+        let levels = NoteOutline.levels(before: target, in: rows.rows, moving: chosen, maxIndent: state.maxIndent)
+        let level = rows.rows[first].block.indent
+        move(ids, before: target, indent: min(max(level, levels.lowerBound), levels.upperBound))
+        if blockSelection != nil, let index = rows.index(of: ids[0]) { scrollToRow(index) } else { revealCaret() }
+    }
+
+    /// An empty text block under the block `blockId` and what is under it, or above it, with the caret in it.
+    func insertBlock(besides blockId: String, above: Bool) {
+        blockSelection = nil
+        if above { return send(.typing(.enter(blockId: blockId, offset: 0))) }
+        let blocks = state.blocks
+        guard let index = blocks.firstIndex(where: { $0.id == blockId }) else { return }
+        let last = blocks[NoteOutline.subtreeEnd(of: index, in: blocks) - 1]
+        let line = NoteEditorBlock(id: "", type: .text, indent: blocks[index].indent - last.indent)
+        let caret = NoteEditorCaret(blockId: last.id, offset: last.length)
+        let joins = last.type == .page ? [] : [NoteEditorBlock(id: "", type: .text)]
+        send(.typing(.replaceRange(start: caret, end: caret, blocks: joins + [line])))
+    }
+
+    func openPage(_ block: NoteEditorBlock) {
+        send(.blocks(.openPage(blockId: block.id)))
+    }
+}

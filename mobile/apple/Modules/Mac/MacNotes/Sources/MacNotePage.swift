@@ -1,0 +1,151 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// The page of notes of an item or a subpage: its title, when it was edited and how long it is, and its blocks.
+struct MacNotePage: View {
+
+    // MARK: - Dependencies
+    let itemId: String
+    /// The titles of the pages above a subpage, outermost first; empty for the page of an item.
+    let trail: [String]
+    let focusTitle: Bool
+    let models: any ScreenModelFactory
+
+    // MARK: - Body
+    var body: some View {
+        // A subpage's title is its block in the page above, which renaming changes.
+        let source = NoteEditorSource.page(itemId: itemId, titleEditable: !trail.isEmpty)
+        NoteHost(model: { models.makeNoteEditor(source: source) }, content: { editor in
+            NotePageContent(editor: editor, source: source, trail: trail, focusTitle: focusTitle)
+        })
+    }
+}
+
+private struct NotePageContent: View {
+
+    // MARK: - Dependencies
+    @ObservedObject var editor: NoteEditor
+    let source: NoteEditorSource
+    let trail: [String]
+    let focusTitle: Bool
+    @StateObject private var focus = MacNoteFocus()
+
+    // MARK: - Body
+    var body: some View {
+        MacReadingPage {
+            VStack(alignment: .leading, spacing: 0) {
+                if editor.face.phase == .content {
+                    NotePageHeader(
+                        face: editor.face,
+                        focusTitle: focusTitle,
+                        focus: focus,
+                        onRename: { editor.send(.setTitle($0)) }
+                    )
+                }
+                NoteBody(
+                    editor: editor,
+                    source: source,
+                    configuration: NoteConfiguration(trail: trail, minHeight: 280),
+                    focus: focus
+                )
+            }
+        }
+        .macPage(title: title, icon: MacPageIcon(symbol: "doc.text"), breadcrumb: trail.map { MacCrumb($0) })
+        .macSempSubject(subject)
+        .macCommands(NoteCommands.all(editor))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MacNotesIdentifiers.page)
+    }
+
+    /// nil while the page loads, so that the tab keeps the name it had.
+    private var title: String? {
+        editor.face.phase == .content ? editor.face.title : nil
+    }
+
+    private var subject: SempTarget? { nil }
+}
+
+/// The title of a page of notes, editable when it is a subpage's, and the line under it.
+private struct NotePageHeader: View {
+
+    // MARK: - Dependencies
+    let face: NoteFace
+    let focusTitle: Bool
+    let focus: MacNoteFocus
+    let onRename: (String) -> Void
+
+    // MARK: - State
+    @State private var title = ""
+    @FocusState private var isTitleFocused: Bool
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if face.titleEditable {
+                TextField(text: $title, axis: .vertical) { Text("notes.title.placeholder", bundle: .module) }
+                    .textFieldStyle(.plain)
+                    .font(MacTypography.pageTitle)
+                    .focused($isTitleFocused)
+                    .onKeyPress(.return) { leaveTitle() }
+                    .onKeyPress(.downArrow) { leaveTitle() }
+                    .onKeyPress(.tab) { leaveTitle() }
+                    .onChange(of: isTitleFocused) { _, isFocused in if !isFocused { rename() } }
+                    .accessibilityIdentifier(MacNotesIdentifiers.title)
+            } else if !face.title.isEmpty {
+                Text(verbatim: face.title)
+                    .font(MacTypography.pageTitle)
+                    .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier(MacNotesIdentifiers.title)
+            }
+            Text(verbatim: NoteMeta.line(wordCount: face.wordCount, lastEditedAt: face.lastEditedAt))
+                .font(MacTypography.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier(MacNotesIdentifiers.meta)
+        }
+        .padding(.bottom, 18)
+        .onAppear {
+            title = face.title
+            focus.onLeaveUp = { isTitleFocused = true }
+            if focusTitle, face.titleEditable, face.title.isEmpty { isTitleFocused = true }
+        }
+        .onDisappear { rename() }
+        .onChange(of: face.title) { _, next in if !isTitleFocused { title = next } }
+    }
+
+    private func leaveTitle() -> KeyPress.Result {
+        rename()
+        focus.begin()
+        return .handled
+    }
+
+    private func rename() {
+        guard face.titleEditable, title != face.title else { return }
+        onRename(title.replacingOccurrences(of: "\n", with: " "))
+    }
+}
+
+/// "Edited 5 minutes ago · 120 words".
+enum NoteMeta {
+
+    static func line(wordCount: Int, lastEditedAt: String?, now: Date = .now) -> String {
+        let words = String(format: String(localized: "notes.meta.words", bundle: .module), locale: .current, wordCount)
+        guard let edited = lastEditedAt.flatMap(date) else { return words }
+        let format = String(localized: "notes.meta.edited", bundle: .module)
+        return String(format: format, locale: .current, relative(edited, now: now), words)
+    }
+
+    private static func date(_ iso: String) -> Date? {
+        (try? Date(iso, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)))
+            ?? (try? Date(iso, strategy: .iso8601))
+    }
+
+    /// "just now" within a minute, otherwise as the system says how long ago something was.
+    private static func relative(_ date: Date, now: Date) -> String {
+        if abs(date.timeIntervalSince(now)) < 60 { return String(localized: "notes.meta.justNow", bundle: .module) }
+        let style = Date.RelativeFormatStyle(presentation: .named)
+        return date.formatted(style)
+    }
+}
