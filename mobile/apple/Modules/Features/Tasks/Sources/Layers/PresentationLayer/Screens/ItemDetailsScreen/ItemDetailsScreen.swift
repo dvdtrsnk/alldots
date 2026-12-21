@@ -151,6 +151,7 @@ private extension ItemDetailsScreen {
     var form: some View {
         List {
             bindingSection
+            mergeSections
             titleSection
             scheduleSection
             inMyDaySection
@@ -176,6 +177,7 @@ private extension ItemDetailsScreen {
             inviteePicker(invitesByMail: state.attendance?.invitesByMail ?? false)
         }
         .inviteeChangeScope($pendingChange, send: viewModel.send)
+        .mergeRefusalAlert(state.merge.refusal, send: viewModel.send)
     }
 
     var titleSection: some View {

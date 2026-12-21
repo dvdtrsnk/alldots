@@ -82,6 +82,10 @@ enum TasksIdentifiers {
     static let detailsMissed = "taskDetails.missed"
     static let detailsClose = "taskDetails.close"
     static let detailsDelete = "taskDetails.delete"
+    /// The offer of the Podrobnosti of a personal event to merge it into an event of a space that looks like it.
+    static let mergeProposal = "taskDetails.merge"
+    static let mergeAccept = "taskDetails.merge.accept"
+    static let mergeDismiss = "taskDetails.merge.dismiss"
     static let detailsShare = "taskDetails.share"
     static let shareSheet = "taskDetails.share.sheet"
     static let shareClose = "taskDetails.share.close"
