@@ -1,0 +1,1063 @@
+import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
+import { beforeAll, describe, expect, it } from "vitest";
+import { runInTenant } from "@alldots/shared";
+import { createTestTenant } from "@alldots/data/testSupport";
+import {
+  createChokePoint,
+  createDocStore,
+  createItemWithClient,
+  createRelationWithClient,
+  ensureItemAutomation,
+  transcriptionSourceLink,
+  writeComputed,
+  TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY,
+  TRANSCRIPT_SEGMENTS_COMPUTED_KEY,
+  TRANSCRIPTION_OWNER_PROCESS,
+  ingestUploadedFile,
+  insertValueLink,
+  provisionTenant,
+  withTransaction,
+  writeNotification,
+} from "@alldots/data";
+import {
+  API_ENTRIES,
+  DELETE,
+  GET,
+  Member,
+  PATCH,
+  POST,
+  PUT,
+  Request,
+  adminPool,
+  expectForeignLikeRandom,
+  filesStorage,
+  inSpaceForm,
+  masked,
+  newSpaceMember,
+  pngBytesOf,
+  pool,
+  readString,
+  send,
+  sendOk,
+} from "./tenantIsolationHarness.js";
+
+// ---------------------------------------------------------------------------------------------
+// The suite
+// ---------------------------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------------------------
+// The space form of the routes
+// ---------------------------------------------------------------------------------------------
+
+/** What a tenant keeps for every request of the space cases: created once. */
+interface StableSpaceRows {
+  databaseId: string;
+  targetDatabaseId: string;
+  propertyId: string;
+  viewId: string;
+  /** A manual view; `itemId` of every request is one of its items. */
+  curatedViewId: string;
+  /** An item of `databaseId` whose `note` follows another item, for the link routes. */
+  linkedItemId: string;
+  blobId: string;
+  /** A Files item every transcript of the tenant is linked to as its source. */
+  sourceFileId: string;
+  /** A person of the tenant, for the speaker routes. */
+  personId: string;
+}
+
+/** What a request in the space form names. The fresh part is created again for every request that consumes it. */
+interface SpaceRowIds extends StableSpaceRows {
+  itemId: string;
+  /** An item of the Projects database, whose `pinned` is personal. */
+  projectItemId: string;
+  targetItemId: string;
+  trashedItemId: string;
+  /** A view of `databaseId` that nothing else names, for the case that deletes it. */
+  disposableViewId: string;
+  /** An empty database that nothing else names, for the cases that archive it. */
+  disposableDatabaseId: string;
+  /** A property of `disposableDatabaseId` that nothing else names, for the case that deletes it. */
+  disposablePropertyId: string;
+  /** A multi-select property of `disposableDatabaseId` holding the option `one`. */
+  optionPropertyId: string;
+  archivedDatabaseId: string;
+  /** The page `itemId` holds as a subpage. */
+  subpageItemId: string;
+  /** Not named by a request as an id: the block of `itemId`'s page that holds the subpage. */
+  pageBlockId: string;
+  /** Not named by a request as an id: the version token of `itemId`'s page. */
+  pageEtag: string;
+  /** Not named by a request as an id: the `ifVersion` of `itemId`. */
+  itemVersion: string;
+  /** An unread notification of the tenant's owner. */
+  notificationId: string;
+  /** An unread notification of each active member of the tenant, by user id. */
+  notificationIds: Readonly<Record<string, string>>;
+  /** A dated task that repeats nowhere and sits in no event. */
+  taskId: string;
+  /** A task in the event `eventId`. */
+  hostedTaskId: string;
+  /** A task planned for a day before today, which gives it a chain of days. */
+  dayTimeTaskId: string;
+  /** The current occurrence of a daily series of tasks anchored on 22 October 2026. */
+  recurringTaskId: string;
+  /** The series of `recurringTaskId`. */
+  taskSeriesId: string;
+  eventId: string;
+  /** A series of events on weekdays from Monday 12 October 2026, which is its own event. */
+  eventSeriesId: string;
+  /** A calendar of the tenant that holds no Event. */
+  calendarId: string;
+  /** A Files item holding audio that no transcription was asked for. */
+  fileItemId: string;
+  /** A transcript of its own Files item and automation, linked to `eventId`, with one speaker and one action item. */
+  transcriptId: string;
+  /** A person of the tenant, for the speaker routes. */
+  personId: string;
+}
+
+type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion" | "pageBlockId" | "pageEtag" | "notificationIds">;
+
+interface SpaceWorld {
+  spaceAId: string;
+  spaceBId: string;
+  owner: Member;
+  editor: Member;
+  viewer: Member;
+  onlyB: Member;
+  nobody: Member;
+  /** The tenant of the owner of A's space, which holds the owner's personal rows. */
+  ownerTenantId: string;
+}
+
+let spaceWorld: SpaceWorld;
+const stableSpaceRows = new Map<string, StableSpaceRows>();
+
+const SPACE_PROPERTY_KEY = "note";
+const SPACE_RELATION_KEY = "link";
+
+/** Rows of a tenant through the choke point in the tenant's own scope; the database, property and view once. */
+async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
+  return runInTenant(tenantId, async () => {
+    const chokePoint = createChokePoint(pool);
+    let stable = stableSpaceRows.get(tenantId);
+    if (!stable) {
+      const database = await chokePoint.createDatabase({ name: "Space probe" });
+      const target = await chokePoint.createDatabase({ name: "Space targets" });
+      const property = await chokePoint.createProperty({
+        databaseId: database.id,
+        key: SPACE_PROPERTY_KEY,
+        name: "Note",
+        type: "text",
+      });
+      await chokePoint.createRelationProperty({
+        sourceDatabaseId: database.id,
+        key: SPACE_RELATION_KEY,
+        name: "Link",
+        targetDatabaseId: target.id,
+        cardinality: "one_to_one",
+      });
+      const view = await chokePoint.createView({ databaseId: database.id, type: "table", name: "All rows" });
+      const curatedView = await chokePoint.createView({
+        type: "list",
+        name: "Collection",
+        config: { membership: "manual" },
+      });
+      const linkSource = await chokePoint.createItem({ databaseId: database.id, properties: { note: "source" } });
+      const linked = await chokePoint.createItem({ databaseId: database.id, properties: { note: "target" } });
+      await withTransaction(pool, (client) =>
+        insertValueLink(client, {
+          itemId: linked.id,
+          propertyKey: SPACE_PROPERTY_KEY,
+          ruleKey: "test",
+          sources: [{ kind: "item", sourceItemId: linkSource.id, sourcePropertyKey: SPACE_PROPERTY_KEY }],
+        }),
+      );
+      const files = (await chokePoint.listDatabases()).find((candidate) => candidate.ownerModuleId === "files");
+      if (!files) throw new Error("The tenant has no Files database");
+      const upload = await ingestUploadedFile(pool, {
+        filesDatabaseId: files.id,
+        filename: "probe.mp3",
+        contentType: "audio/mpeg",
+        // Starts with an ID3 tag so content detection treats the upload as audio.
+        source: Readable.from([Buffer.from(`ID3 audio of ${randomUUID()}`)]),
+        storageKeyPrefix: "files",
+        maxBytes: 1024,
+        storage: filesStorage,
+      });
+      const sourceFile = (
+        await ingestUploadedFile(pool, {
+          filesDatabaseId: files.id,
+          filename: "space-recording.mp3",
+          contentType: "audio/mpeg",
+          source: Readable.from([Buffer.from(`ID3 audio of ${randomUUID()}`)]),
+          storageKeyPrefix: "files",
+          maxBytes: 1024,
+          storage: filesStorage,
+        })
+      ).item;
+      const peopleDatabase = (await chokePoint.listDatabases()).find(
+        (candidate) => candidate.ownerModuleId === "people",
+      );
+      if (!peopleDatabase) throw new Error("The tenant has no People database");
+      const person = await chokePoint.createItem({
+        databaseId: peopleDatabase.id,
+        properties: { name: "Space speaker" },
+      });
+      stable = {
+        databaseId: database.id,
+        targetDatabaseId: target.id,
+        propertyId: property.id,
+        viewId: view.id,
+        curatedViewId: curatedView.id,
+        linkedItemId: linked.id,
+        blobId: upload.blob.id,
+        sourceFileId: sourceFile.id,
+        personId: person.id,
+      };
+      stableSpaceRows.set(tenantId, stable);
+    }
+    const item = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
+    const targetItem = await chokePoint.createItem({ databaseId: stable.targetDatabaseId, properties: {} });
+    const projects = (await chokePoint.listDatabases()).find((candidate) => candidate.ownerModuleId === "projects");
+    if (!projects) throw new Error("The tenant has no Projects database");
+    const project = await chokePoint.createItem({ databaseId: projects.id, properties: { name: "Space project" } });
+    const trashed = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
+    await chokePoint.softDeleteItem(stable.databaseId, trashed.id);
+    const relation = (await chokePoint.listProperties(stable.databaseId)).find(
+      (candidate) => candidate.key === SPACE_RELATION_KEY,
+    );
+    if (!relation) throw new Error("The probe database has no relation property");
+    await chokePoint.createRelation({
+      relationPropertyId: relation.id,
+      callerItemId: item.id,
+      targetItemId: targetItem.id,
+    });
+    await chokePoint.addViewItem({ viewId: stable.curatedViewId, itemId: item.id, actor: { type: "user" } });
+    const disposableView = await chokePoint.createView({
+      databaseId: stable.databaseId,
+      type: "table",
+      name: "Disposable",
+    });
+    const disposable = await chokePoint.createDatabase({ name: "Space disposable" });
+    const disposableProperty = await chokePoint.createProperty({
+      databaseId: disposable.id,
+      key: "scratch",
+      name: "Scratch",
+      type: "text",
+    });
+    const optionProperty = await chokePoint.createProperty({
+      databaseId: disposable.id,
+      key: "choice",
+      name: "Choice",
+      type: "multi_select",
+      config: { options: [{ key: "one", label: "One" }] },
+    });
+    const archived = await chokePoint.createDatabase({ name: "Space archived" });
+    await chokePoint.archiveDatabase(archived.id);
+    const docs = createDocStore(pool);
+    const subpage = await docs.createSubpage({ parent: { itemId: item.id }, title: "Space page" }, "user");
+    const created = subpage.pages[0];
+    if (!created) throw new Error("The probe item has no subpage");
+    const page = await docs.readPageMarkdown(item.id);
+    // Read after the relation and page writes, which may have bumped the version.
+    const current = await chokePoint.findItem(item.id);
+    if (!current) throw new Error("The probe item disappeared");
+    const notifications = await withTransaction(pool, async (client) => {
+      const { rows: members } = await client.query<{ user_id: string; role: string }>(
+        "SELECT user_id, role FROM tenant_memberships WHERE tenant_id = app_tenant_default() AND state = 'active'",
+      );
+      const ids: Record<string, string> = {};
+      for (const member of members) {
+        ids[member.user_id] = await writeNotification(client, {
+          userId: member.user_id,
+          kind: "task_assigned",
+          titleParams: { assigner: "Someone" },
+          linkHref: null,
+          sourceTable: "items",
+          sourceId: randomUUID(),
+          transitionInstance: "1",
+        });
+      }
+      return { ids, ownerId: members.find((member) => member.role === "owner")?.user_id };
+    });
+    const ownersNotification =
+      notifications.ownerId === undefined ? undefined : notifications.ids[notifications.ownerId];
+    if (ownersNotification === undefined) throw new Error("The tenant has no owner to notify");
+    const databases = await chokePoint.listDatabases();
+    const moduleDatabaseId = (moduleId: string): string => {
+      const found = databases.find((candidate) => candidate.ownerModuleId === moduleId);
+      if (!found) throw new Error(`The tenant has no ${moduleId} database`);
+      return found.id;
+    };
+    const tasksDatabaseId = moduleDatabaseId("tasks");
+    const eventsDatabaseId = moduleDatabaseId("events");
+    const user = { writerKind: "user" } as const;
+    const task = await chokePoint.createItem({
+      databaseId: tasksDatabaseId,
+      properties: { name: "Space task", date: "2026-10-22" },
+    });
+    const hostedTask = await chokePoint.createItem({
+      databaseId: tasksDatabaseId,
+      properties: { name: "Hosted task", date: "2026-10-22" },
+    });
+    const event = await chokePoint.createItem({
+      databaseId: eventsDatabaseId,
+      properties: { name: "Space event", date: "2026-10-16" },
+    });
+    // A binding is made by attaching an account calendar Event, which this tenant has none of.
+    await adminPool.query(
+      "INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state, ended_at) VALUES ($1, $2, NULL, 'sourceOfTruth', gen_random_uuid(), true, false, 'ended', now())",
+      [tenantId, event.id],
+    );
+    const hostEvents = (await chokePoint.listProperties(tasksDatabaseId)).find(
+      (candidate) => candidate.key === "hostEvents",
+    );
+    if (!hostEvents) throw new Error("The tenant's Tasks has no hostEvents property");
+    await withTransaction(pool, (client) =>
+      createRelationWithClient(
+        client,
+        {
+          relationPropertyId: hostEvents.id,
+          callerItemId: hostedTask.id,
+          targetItemId: event.id,
+          metadata: { addedAt: new Date().toISOString() },
+        },
+        { ownerProcess: "tasks" },
+      ),
+    );
+    // A task planned for a day before today lands on today, with the planned day as the start of its chain.
+    const dayTimeTask = await chokePoint.createItem(
+      {
+        databaseId: tasksDatabaseId,
+        properties: { name: "Space chain", date: "2026-11-20", timeFrom: "18:00" },
+      },
+      undefined,
+      undefined,
+      user,
+    );
+    const plannedTask = await chokePoint.createItem({
+      databaseId: tasksDatabaseId,
+      properties: { name: "Space series", date: "2026-10-22" },
+    });
+    const recurringTask = await chokePoint.updateItem(
+      { databaseId: tasksDatabaseId, itemId: plannedTask.id, propertiesPatch: { recurrence: { preset: "daily" } } },
+      undefined,
+      undefined,
+      user,
+    );
+    const taskSeriesId = recurringTask.properties.seriesId;
+    if (typeof taskSeriesId !== "string") throw new Error("The recurring task has no series");
+    const eventSeries = await chokePoint.createItem({
+      databaseId: eventsDatabaseId,
+      properties: {
+        name: "Space standup",
+        date: "2026-10-12",
+        timeFrom: "09:00",
+        timeTo: "09:30",
+        recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] },
+      },
+    });
+    const calendar = await chokePoint.createItem({
+      databaseId: moduleDatabaseId("calendars"),
+      properties: { name: "Space calendar" },
+    });
+    const filesDatabaseId = moduleDatabaseId("files");
+    const transcriptsDatabaseId = moduleDatabaseId("transcripts");
+    const audioFile = await chokePoint.createItem({
+      databaseId: filesDatabaseId,
+      properties: { name: "Space audio", file: { blobId: stable.blobId } },
+    });
+    const transcriptId = await withTransaction(pool, async (client) => {
+      // The link and the status belong to the transcription process, the segments and notes are computed values.
+      const item = await createItemWithClient(
+        client,
+        {
+          databaseId: transcriptsDatabaseId,
+          properties: { name: "Space transcript", status: "done", link: transcriptionSourceLink(stable.sourceFileId) },
+        },
+        { allowedSystemKeys: ["status", "link"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
+      );
+      await writeComputed(client, transcriptsDatabaseId, item.id, TRANSCRIPT_SEGMENTS_COMPUTED_KEY, [
+        { speaker: "SPEAKER_00", text: "Welcome to the space meeting.", startsAt: 0, endsAt: 2 },
+      ]);
+      await writeComputed(client, transcriptsDatabaseId, item.id, TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY, {
+        title: "Space transcript",
+        summary: "",
+        shortSummary: "",
+        decisions: [],
+        actionItems: [{ text: "Send the notes", ownerSpeaker: null, due: "2026-10-23", startsAt: null }],
+      });
+      await ensureItemAutomation(client, item.id);
+      return item.id;
+    });
+    const eventRelation = (await chokePoint.listProperties(transcriptsDatabaseId)).find(
+      (candidate) => candidate.key === "event",
+    );
+    if (!eventRelation) throw new Error("The tenant's Transcripts has no event relation");
+    await chokePoint.createRelation({
+      relationPropertyId: eventRelation.id,
+      callerItemId: transcriptId,
+      targetItemId: event.id,
+    });
+    return {
+      fileItemId: audioFile.id,
+      transcriptId,
+      taskId: task.id,
+      hostedTaskId: hostedTask.id,
+      dayTimeTaskId: dayTimeTask.id,
+      recurringTaskId: recurringTask.id,
+      taskSeriesId,
+      eventId: event.id,
+      eventSeriesId: eventSeries.id,
+      calendarId: calendar.id,
+      ...stable,
+      notificationId: ownersNotification,
+      notificationIds: notifications.ids,
+      itemId: item.id,
+      projectItemId: project.id,
+      targetItemId: targetItem.id,
+      trashedItemId: trashed.id,
+      disposableViewId: disposableView.id,
+      disposableDatabaseId: disposable.id,
+      disposablePropertyId: disposableProperty.id,
+      optionPropertyId: optionProperty.id,
+      archivedDatabaseId: archived.id,
+      subpageItemId: created.pageItemId,
+      pageBlockId: created.blockId,
+      pageEtag: page.etag,
+      itemVersion: current.version,
+    };
+  });
+}
+
+/** The row count and a digest of the rows of one table of a tenant. */
+interface TableFootprint {
+  rows: number;
+  digest: string;
+}
+
+/**
+ * What the cases create or change in the tenant, as the superuser reads it, per table; a refused request must leave it
+ * alone. The digest is computed in Postgres over the table's rows as JSON, in a fixed order.
+ */
+async function spaceFootprint(tenantId: string): Promise<Record<string, TableFootprint>> {
+  const tables = [
+    "items",
+    "item_relations",
+    "databases",
+    "properties",
+    "views",
+    "view_items",
+    "docs",
+    "doc_updates",
+    "blobs",
+    "member_property_values",
+    "space_calendar_feeds",
+    "item_automation",
+    "recording_requests",
+    "transcript_action_item_states",
+  ];
+  // `table` is a fixed literal from the `tables` array above, never caller input.
+  const statement = tables
+    .map(
+      (table) =>
+        `SELECT '${table}' AS table_name, count(*)::int AS row_count,
+           md5(coalesce(string_agg(to_jsonb(t)::text, ',' ORDER BY to_jsonb(t)::text), '')) AS digest
+         FROM ${table} t WHERE tenant_id = $1`,
+    )
+    .join(" UNION ALL ");
+  const { rows } = await adminPool.query<{ table_name: string; row_count: number; digest: string }>(statement, [
+    tenantId,
+  ]);
+  return Object.fromEntries(rows.map((row) => [row.table_name, { rows: row.row_count, digest: row.digest }]));
+}
+
+interface SpaceCase {
+  /** The status every permitted caller gets. */
+  success: number;
+  /** The ids the request names; each is tried with an id of another tenant. */
+  slots: readonly SpaceIdSlot[];
+  /** The status a foreign id gets when it is not a 4xx: a bulk route answers 200 with a refusal per id. */
+  foreignStatus?: number;
+  /** `member` is the caller of the request; a foreign-id request names no caller and reads the ids as they are. */
+  build: (ids: SpaceRowIds, member?: Member) => Request;
+}
+
+/**
+ * One case per entry that declares `space`. An entry without it needs none: its space form is refused for everyone.
+ */
+export const SPACE_CASES: Record<string, SpaceCase> = {
+  "list databases": { success: 200, slots: [], build: () => GET("/api/databases?limit=200") },
+  "sync changes since a cursor": { success: 200, slots: [], build: () => GET("/api/sync/changes") },
+  "calendar reminders": {
+    success: 200,
+    slots: [],
+    build: () => GET("/api/calendar/reminders?from=2026-10-16T00%3A00%3A00Z"),
+  },
+  "recording upload": {
+    success: 201,
+    slots: [],
+    build: () => ({
+      method: "POST",
+      path: "/api/recordings",
+      body: `ID3 recording ${randomUUID()}`,
+      headers: { "Content-Type": "audio/mpeg", "X-Filename": "space.mp3" },
+    }),
+  },
+  "create transcription": {
+    success: 202,
+    slots: ["fileItemId"],
+    build: (ids) => POST("/api/transcriptions", { fileItemId: ids.fileItemId }),
+  },
+  "transcription rerun": {
+    success: 202,
+    slots: ["transcriptId"],
+    build: (ids) => POST(`/api/transcriptions/${ids.transcriptId}/rerun`, {}),
+  },
+  "transcript list": { success: 200, slots: [], build: () => GET("/api/transcripts") },
+  "transcript detail": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => GET(`/api/transcripts/${ids.transcriptId}`),
+  },
+  "transcript delete": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => DELETE(`/api/transcripts/${ids.transcriptId}`),
+  },
+  "transcript speakers": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => GET(`/api/transcripts/${ids.transcriptId}/speakers`),
+  },
+  "transcript speaker candidates": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => GET(`/api/transcripts/${ids.transcriptId}/speaker-candidates`),
+  },
+  "transcript speaker assign": {
+    success: 200,
+    slots: ["transcriptId", "personId"],
+    build: (ids) => PUT(`/api/transcripts/${ids.transcriptId}/speakers/SPEAKER_00`, { personId: ids.personId }),
+  },
+  "transcript summaries": {
+    success: 200,
+    slots: ["eventId"],
+    foreignStatus: 200,
+    build: (ids) => GET(`/api/transcript-summaries?eventIds=${ids.eventId}`),
+  },
+  "transcript action item state": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => PUT(`/api/transcripts/${ids.transcriptId}/action-items/0/state`, { state: "noted" }),
+  },
+  "transcript action item task create": {
+    success: 201,
+    slots: ["transcriptId"],
+    build: (ids) => POST(`/api/transcripts/${ids.transcriptId}/action-items/0/task`, {}),
+  },
+  "transcript action item task remove": {
+    success: 200,
+    slots: ["transcriptId"],
+    build: (ids) => DELETE(`/api/transcripts/${ids.transcriptId}/action-items/0/task`),
+  },
+  "event transcript action items": {
+    success: 200,
+    slots: ["eventId"],
+    build: (ids) => GET(`/api/events/${ids.eventId}/transcript-action-items`),
+  },
+  "event tasks": { success: 200, slots: ["eventId"], build: (ids) => GET(`/api/events/${ids.eventId}/tasks`) },
+  "event page ensure": { success: 200, slots: ["eventId"], build: (ids) => POST(`/api/events/pages/${ids.eventId}`) },
+  "event bindings": { success: 200, slots: ["eventId"], build: (ids) => GET(`/api/events/${ids.eventId}/bindings`) },
+  "calendar feed link status": { success: 200, slots: [], build: () => GET("/api/calendar/feed-link") },
+  "calendar feed link replace": { success: 200, slots: [], build: () => POST("/api/calendar/feed-link", {}) },
+  "calendar feed link revoke": { success: 204, slots: [], build: () => DELETE("/api/calendar/feed-link") },
+  "calendar write-through status": { success: 200, slots: [], build: () => GET("/api/calendar/write-through") },
+  "calendar write-through set": {
+    success: 200,
+    slots: [],
+    build: () => PUT("/api/calendar/write-through", { writeThrough: false }),
+  },
+  "calendar timeline": {
+    success: 200,
+    slots: [],
+    build: () => GET("/api/calendar/timeline?from=2026-10-16&to=2026-10-22"),
+  },
+  "calendar agenda": {
+    success: 200,
+    slots: [],
+    build: () => GET("/api/calendar/agenda?from=2026-10-16&direction=forward"),
+  },
+  "calendar cancellation impact": {
+    success: 200,
+    slots: ["calendarId"],
+    build: (ids) => GET(`/api/calendar/calendars/${ids.calendarId}/cancellation-impact`),
+  },
+  "visit notification": {
+    success: 200,
+    slots: ["notificationId"],
+    build: (ids, member) =>
+      POST(`/api/notifications/${(member && ids.notificationIds[member.userId]) ?? ids.notificationId}/visit`, {}),
+  },
+  "database detail": { success: 200, slots: ["databaseId"], build: (ids) => GET(`/api/databases/${ids.databaseId}`) },
+  "create item": {
+    success: 201,
+    slots: ["databaseId"],
+    build: (ids) => POST(`/api/databases/${ids.databaseId}/items`, { properties: {} }),
+  },
+  "item detail": { success: 200, slots: ["itemId"], build: (ids) => GET(`/api/items/${ids.itemId}`) },
+  "patch item": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) =>
+      PATCH(`/api/items/${ids.itemId}`, {
+        properties: { [SPACE_PROPERTY_KEY]: "written" },
+        ifVersion: ids.itemVersion,
+      }),
+  },
+  "set personal values": {
+    success: 200,
+    slots: ["projectItemId"],
+    build: (ids) => PUT(`/api/items/${ids.projectItemId}/personal`, { values: { pinned: true } }),
+  },
+  "task recurrence set": {
+    success: 200,
+    slots: ["taskId"],
+    build: (ids) => PUT(`/api/tasks/${ids.taskId}/recurrence`, { preset: "weekly" }),
+  },
+  "task series edit": {
+    success: 200,
+    slots: ["taskSeriesId"],
+    build: (ids) => PATCH(`/api/tasks/series/${ids.taskSeriesId}`, { timeFrom: "08:00" }),
+  },
+  "task recurrence clear": {
+    success: 200,
+    slots: ["recurringTaskId"],
+    build: (ids) => DELETE(`/api/tasks/${ids.recurringTaskId}/recurrence`),
+  },
+  "task recurrence skip": {
+    success: 200,
+    slots: ["recurringTaskId"],
+    build: (ids) => POST(`/api/tasks/${ids.recurringTaskId}/recurrence/skip`, {}),
+  },
+  "task occurrence materialize": {
+    success: 201,
+    slots: ["taskSeriesId"],
+    build: (ids) => POST(`/api/tasks/series/${ids.taskSeriesId}/occurrences/2026-10-25`, {}),
+  },
+  "task host event put": {
+    success: 200,
+    slots: ["taskId", "eventId"],
+    build: (ids) => PUT(`/api/tasks/${ids.taskId}/host-events/${ids.eventId}`),
+  },
+  "task complete in event": {
+    success: 200,
+    slots: ["hostedTaskId", "eventId"],
+    build: (ids) => PUT(`/api/tasks/${ids.hostedTaskId}/completed-in-event/${ids.eventId}`),
+  },
+  // A foreign event id names an event the task does not sit in, which the route answers 200 like a random one, so the
+  // case swaps only the task.
+  "task host event remove": {
+    success: 200,
+    slots: ["hostedTaskId"],
+    build: (ids) => DELETE(`/api/tasks/${ids.hostedTaskId}/host-events/${ids.eventId}`),
+  },
+  "task day time set": {
+    success: 200,
+    slots: ["dayTimeTaskId"],
+    build: (ids) => PUT(`/api/tasks/${ids.dayTimeTaskId}/day-time/2026-11-21`, { timeFrom: null, timeTo: null }),
+  },
+  "task host events clear": {
+    success: 200,
+    slots: ["hostedTaskId"],
+    build: (ids) => DELETE(`/api/tasks/${ids.hostedTaskId}/host-events`, { date: "2027-10-30", timeFrom: "09:00" }),
+  },
+  "event occurrence materialize": {
+    success: 201,
+    slots: ["eventSeriesId"],
+    build: (ids) => POST(`/api/events/series/${ids.eventSeriesId}/occurrences/2026-10-14`, {}),
+  },
+  "event series end": {
+    success: 200,
+    slots: ["eventSeriesId"],
+    build: (ids) => POST(`/api/events/series/${ids.eventSeriesId}/end`, { from: "2026-10-20" }),
+  },
+  "event series split": {
+    success: 201,
+    slots: ["eventSeriesId"],
+    build: (ids) => POST(`/api/events/series/${ids.eventSeriesId}/split`, { from: "2026-10-20" }),
+  },
+  "calendar item duplicate": {
+    success: 201,
+    slots: ["eventId"],
+    build: (ids) => POST(`/api/calendar/items/${ids.eventId}/duplicate`, { date: "2026-10-20" }),
+  },
+  "delete item": { success: 200, slots: ["itemId"], build: (ids) => DELETE(`/api/items/${ids.itemId}`) },
+  "restore item": {
+    success: 200,
+    slots: ["trashedItemId"],
+    build: (ids) => POST(`/api/items/${ids.trashedItemId}/restore`, {}),
+  },
+  "query database": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => POST(`/api/databases/${ids.databaseId}/query`, {}),
+  },
+  "query view": { success: 200, slots: ["viewId"], build: (ids) => POST(`/api/views/${ids.viewId}/query`, {}) },
+  "set relation": {
+    success: 200,
+    slots: ["itemId", "targetItemId"],
+    build: (ids) => PUT(`/api/items/${ids.itemId}/relations/${SPACE_RELATION_KEY}`, { targetItemId: ids.targetItemId }),
+  },
+  "create/replace relation": {
+    success: 200,
+    slots: ["itemId", "targetItemId"],
+    build: (ids) => PUT(`/api/items/${ids.itemId}/relations/${SPACE_RELATION_KEY}/${ids.targetItemId}`, {}),
+  },
+  "delete relation": {
+    success: 200,
+    slots: ["itemId", "targetItemId"],
+    build: (ids) => DELETE(`/api/items/${ids.itemId}/relations/${SPACE_RELATION_KEY}/${ids.targetItemId}`),
+  },
+  "list relations": { success: 200, slots: ["itemId"], build: (ids) => GET(`/api/items/${ids.itemId}/relations`) },
+  "list related collections": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => GET(`/api/items/${ids.itemId}/related`),
+  },
+  "item delete impact": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => GET(`/api/items/${ids.itemId}/delete-impact`),
+  },
+  "count items": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => POST("/api/items/count", { items: [{ databaseId: ids.databaseId }] }),
+  },
+  "database facets": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => POST(`/api/databases/${ids.databaseId}/facets`, { facets: [SPACE_PROPERTY_KEY] }),
+  },
+  "property catalog": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => GET(`/api/databases/${ids.databaseId}/properties`),
+  },
+  "property list": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => GET(`/api/properties?databaseId=${ids.databaseId}`),
+  },
+  "property detail": { success: 200, slots: ["propertyId"], build: (ids) => GET(`/api/properties/${ids.propertyId}`) },
+  "global search": { success: 200, slots: [], build: () => GET("/api/search?q=invoice") },
+  "list views": { success: 200, slots: [], build: () => GET("/api/views?limit=200") },
+  "view detail": { success: 200, slots: ["viewId"], build: (ids) => GET(`/api/views/${ids.viewId}`) },
+  "create database": { success: 201, slots: [], build: () => POST("/api/databases", { name: "Space created" }) },
+  "rename database": {
+    success: 200,
+    slots: ["databaseId"],
+    build: (ids) => PATCH(`/api/databases/${ids.databaseId}`, { name: "Space probe" }),
+  },
+  "archive database": {
+    success: 200,
+    slots: ["disposableDatabaseId"],
+    build: (ids) => DELETE(`/api/databases/${ids.disposableDatabaseId}`),
+  },
+  "restore database": {
+    success: 200,
+    slots: ["archivedDatabaseId"],
+    build: (ids) => POST(`/api/databases/${ids.archivedDatabaseId}/restore`, {}),
+  },
+  "create property": {
+    success: 201,
+    slots: ["disposableDatabaseId"],
+    build: (ids) =>
+      POST(`/api/databases/${ids.disposableDatabaseId}/properties`, { key: "extra", name: "Extra", type: "text" }),
+  },
+  "update property": {
+    success: 200,
+    slots: ["propertyId"],
+    build: (ids) => PATCH(`/api/properties/${ids.propertyId}`, { name: "Note" }),
+  },
+  "delete property": {
+    success: 200,
+    slots: ["disposablePropertyId"],
+    build: (ids) => DELETE(`/api/properties/${ids.disposablePropertyId}`),
+  },
+  "add property option": {
+    success: 201,
+    slots: ["optionPropertyId"],
+    build: (ids) => POST(`/api/properties/${ids.optionPropertyId}/options`, { label: "Two" }),
+  },
+  "update property option": {
+    success: 200,
+    slots: ["optionPropertyId"],
+    build: (ids) => PATCH(`/api/properties/${ids.optionPropertyId}/options/one`, { label: "Uno" }),
+  },
+  "remove property option": {
+    success: 204,
+    slots: ["optionPropertyId"],
+    build: (ids) => DELETE(`/api/properties/${ids.optionPropertyId}/options/one`),
+  },
+  "create view": {
+    success: 201,
+    slots: ["databaseId"],
+    build: (ids) => POST(`/api/databases/${ids.databaseId}/views`, { type: "table", name: "Another view" }),
+  },
+  "patch view": {
+    success: 200,
+    slots: ["viewId"],
+    build: (ids) => PATCH(`/api/views/${ids.viewId}`, { name: "All rows" }),
+  },
+  "delete view": {
+    success: 200,
+    slots: ["disposableViewId"],
+    build: (ids) => DELETE(`/api/views/${ids.disposableViewId}`),
+  },
+  "add/reposition curated view item": {
+    success: 200,
+    slots: ["curatedViewId", "itemId"],
+    build: (ids) => PUT(`/api/views/${ids.curatedViewId}/items/${ids.itemId}`, { position: 0 }),
+  },
+  "reorder curated view item": {
+    success: 200,
+    slots: ["curatedViewId", "itemId"],
+    build: (ids) => PATCH(`/api/views/${ids.curatedViewId}/items/${ids.itemId}`, { position: 0 }),
+  },
+  "remove curated view item": {
+    success: 200,
+    slots: ["curatedViewId", "itemId"],
+    build: (ids) => DELETE(`/api/views/${ids.curatedViewId}/items/${ids.itemId}`),
+  },
+  "unlink value": {
+    success: 200,
+    slots: ["linkedItemId"],
+    build: (ids) => POST(`/api/items/${ids.linkedItemId}/links/${SPACE_PROPERTY_KEY}/unlink`),
+  },
+  "relink value": {
+    success: 200,
+    slots: ["linkedItemId"],
+    build: (ids) => POST(`/api/items/${ids.linkedItemId}/links/${SPACE_PROPERTY_KEY}/relink`),
+  },
+  "ensure page": { success: 200, slots: ["itemId"], build: (ids) => PUT(`/api/items/${ids.itemId}/page`) },
+  "get page": { success: 200, slots: ["itemId"], build: (ids) => GET(`/api/items/${ids.itemId}/page`) },
+  "read page markdown": { success: 200, slots: ["itemId"], build: (ids) => GET(`/api/items/${ids.itemId}/page.md`) },
+  "replace page markdown": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => ({
+      method: "PUT",
+      path: `/api/items/${ids.itemId}/page.md`,
+      headers: { "Content-Type": "text/markdown", "If-Match": `"${ids.pageEtag}"` },
+      body: "Replaced in a space",
+    }),
+  },
+  "insert page markdown": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => POST(`/api/items/${ids.itemId}/page/insert`, { placement: "end", markdown: "Inserted in a space" }),
+  },
+  "list page changes": {
+    success: 200,
+    slots: ["itemId"],
+    // Not before the page document exists, whose history starts when it is created.
+    build: (ids) => GET(`/api/items/${ids.itemId}/page/changes?since=${encodeURIComponent(new Date().toISOString())}`),
+  },
+  "create subpage": {
+    success: 201,
+    slots: ["itemId"],
+    build: (ids) => POST(`/api/items/${ids.itemId}/page/subpages`, { title: "Space subpage" }),
+  },
+  "restore page version": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) => POST(`/api/items/${ids.itemId}/page/restore`, { at: new Date().toISOString() }),
+  },
+  "duplicate page": {
+    success: 201,
+    slots: ["subpageItemId"],
+    build: (ids) => POST(`/api/items/${ids.subpageItemId}/page/duplicate`),
+  },
+  "rename page": {
+    success: 200,
+    slots: ["subpageItemId"],
+    build: (ids) => PATCH(`/api/items/${ids.subpageItemId}/page/title`, { title: "Renamed in a space" }),
+  },
+  "convert page block": {
+    success: 200,
+    slots: ["itemId"],
+    build: (ids) =>
+      POST(`/api/items/${ids.itemId}/page/convert`, { blockId: ids.pageBlockId, type: "text", confirmedPageCount: 1 }),
+  },
+  "list trash items": { success: 200, slots: [], build: () => GET("/api/trash/items?limit=200") },
+  "list trash databases": { success: 200, slots: [], build: () => GET("/api/trash/databases") },
+  "restore trash": {
+    success: 200,
+    slots: ["trashedItemId", "archivedDatabaseId"],
+    foreignStatus: 200,
+    build: (ids) => POST("/api/trash/restore", { itemIds: [ids.trashedItemId], databaseIds: [ids.archivedDatabaseId] }),
+  },
+  "upload file": {
+    success: 201,
+    slots: [],
+    build: () => ({
+      method: "POST",
+      path: "/api/files",
+      body: `ID3 audio of ${randomUUID()}`,
+      headers: { "Content-Type": "audio/mpeg", "X-Filename": "space.mp3" },
+    }),
+  },
+  "upload blob": {
+    success: 201,
+    slots: [],
+    build: () => ({
+      method: "POST",
+      path: "/api/blobs",
+      body: pngBytesOf(`space blob ${randomUUID()}`),
+      headers: { "Content-Type": "image/png" },
+    }),
+  },
+  "download blob": { success: 200, slots: ["blobId"], build: (ids) => GET(`/api/blobs/${ids.blobId}`) },
+  "schema projection": { success: 200, slots: [], build: () => GET("/api/schema") },
+};
+
+async function joinSpaceAs(owner: Member, spaceId: string, member: Member, role: "editor" | "viewer"): Promise<void> {
+  await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: member.email, role }));
+  const offers = z
+    .object({ invitations: z.array(z.object({ id: z.string(), role: z.string() })) })
+    .parse(JSON.parse(await sendOk(member, GET("/api/space-invitations"))));
+  const offer = offers.invitations.find((candidate) => candidate.role === role);
+  if (!offer) throw new Error(`no ${role} invitation was offered to ${member.email}`);
+  await sendOk(member, POST(`/api/space-invitations/${offer.id}/accept`));
+}
+
+async function seedSpaceWorld(): Promise<SpaceWorld> {
+  const ownerTenantId = await createTestTenant(adminPool);
+  await provisionTenant(pool, ownerTenantId);
+  const owner = await newSpaceMember(ownerTenantId);
+  const editor = await newSpaceMember();
+  const viewer = await newSpaceMember();
+  const onlyB = await newSpaceMember();
+  const nobody = await newSpaceMember();
+  const spaceAId = readString(await sendOk(owner, POST("/api/spaces", { name: "Space A" })), "space", "id");
+  const spaceBId = readString(await sendOk(onlyB, POST("/api/spaces", { name: "Space B" })), "space", "id");
+  await joinSpaceAs(owner, spaceAId, editor, "editor");
+  await joinSpaceAs(owner, spaceAId, viewer, "viewer");
+  return { spaceAId, spaceBId, owner, editor, viewer, onlyB, nobody, ownerTenantId };
+}
+
+/** The number of files that run the space form; entry `i` of `API_ENTRIES` belongs to part `i % SPACE_ROUTE_PARTS + 1`. */
+export const SPACE_ROUTE_PARTS = 3;
+
+/** The space form of the entries of part `part` (1-based), on a space world of the file's own. */
+export function registerSpaceRoutePart(part: number): void {
+  describe(`the space form of every route, part ${part} of ${SPACE_ROUTE_PARTS}`, () => {
+    let foreignRows: SpaceRowIds[];
+
+    beforeAll(async () => {
+      spaceWorld = await seedSpaceWorld();
+      foreignRows = [await spaceRowsOf(spaceWorld.spaceBId), await spaceRowsOf(spaceWorld.ownerTenantId)];
+    }, 120_000);
+
+    /** An unknown space answers a member of another space and a user without one; so must a space that exists. */
+    async function expectRefusedLikeUnknownSpace(caller: Member, request: Request, spaceId: string): Promise<void> {
+      const refused = await send(caller, inSpaceForm(spaceId, request));
+      const unknownId = randomUUID();
+      const unknown = await send(caller, inSpaceForm(unknownId, request));
+      expect(refused.status, refused.text).toBe(404);
+      expect(masked(refused, [spaceId])).toEqual(masked(unknown, [unknownId]));
+    }
+
+    it("tells members and non-members of A apart by the control requests the cases rely on", async () => {
+      const { owner, editor, viewer, onlyB, nobody, spaceAId } = spaceWorld;
+      const ids = await spaceRowsOf(spaceAId);
+      const request = inSpaceForm(spaceAId, GET(`/api/items/${ids.itemId}`));
+      for (const member of [owner, editor, viewer]) expect((await send(member, request)).status).toBe(200);
+      for (const stranger of [onlyB, nobody]) expect((await send(stranger, request)).status).toBe(404);
+      // A's rows are not reachable from B's space or from the personal form either.
+      expect((await send(onlyB, inSpaceForm(spaceWorld.spaceBId, GET(`/api/items/${ids.itemId}`)))).status).toBe(404);
+      expect((await send(owner, GET(`/api/items/${ids.itemId}`))).status).toBe(404);
+    });
+
+    API_ENTRIES.forEach((entry, index) => {
+      if (index % SPACE_ROUTE_PARTS !== part - 1) return;
+      const label = `${entry.space ?? "personal only"}: ${entry.name} (${entry.method} ${entry.path})`;
+      const everyone = (): Member[] => {
+        const { owner, editor, viewer, onlyB, nobody } = spaceWorld;
+        return [owner, editor, viewer, onlyB, nobody];
+      };
+
+      if (entry.space === undefined) {
+        it(label, async () => {
+          const request: Request = { method: entry.method, path: entry.path };
+          for (const caller of everyone()) {
+            const answer = await send(caller, inSpaceForm(spaceWorld.spaceAId, request));
+            const unknownRoute = await send(
+              caller,
+              inSpaceForm(spaceWorld.spaceAId, {
+                method: entry.method,
+                path: `${entry.path.startsWith("/api/") ? "/api" : ""}/not-a-route/${randomUUID()}`,
+              }),
+            );
+            expect(answer.status, `${caller.email}: ${answer.text}`).toBe(404);
+            expect(answer).toEqual(unknownRoute);
+          }
+        });
+        return;
+      }
+
+      it(label, async () => {
+        const run = SPACE_CASES[entry.name];
+        if (!run) throw new Error(`no space case for '${entry.name}'`);
+        const { owner, editor, viewer, onlyB, nobody, spaceAId } = spaceWorld;
+        const writers = entry.space === "write" ? [owner, editor] : [owner, editor, viewer];
+
+        for (const member of writers) {
+          const answer = await send(member, inSpaceForm(spaceAId, run.build(await spaceRowsOf(spaceAId), member)));
+          expect(answer.status, `${member.email}: ${answer.text}`).toBe(run.success);
+        }
+        // A refused request consumes nothing, so the refused callers share one set of rows.
+        const refusedRows = await spaceRowsOf(spaceAId);
+        if (entry.space === "write") {
+          const request = run.build(refusedRows, viewer);
+          const before = await spaceFootprint(spaceAId);
+          const refused = await send(viewer, inSpaceForm(spaceAId, request));
+          expect(refused.status, refused.text).toBe(403);
+          expect(readString(refused.text, "error", "code")).toBe("space_read_only");
+          expect(await spaceFootprint(spaceAId)).toEqual(before);
+        }
+        for (const stranger of [onlyB, nobody]) {
+          const request = run.build(refusedRows, stranger);
+          const before = await spaceFootprint(spaceAId);
+          await expectRefusedLikeUnknownSpace(stranger, request, spaceAId);
+          expect(await spaceFootprint(spaceAId), "the refused caller wrote").toEqual(before);
+        }
+      });
+
+      it(`${label}: an id of space B or of the owner's personal tenant answers like an unknown id`, async () => {
+        const run = SPACE_CASES[entry.name];
+        if (!run) throw new Error(`no space case for '${entry.name}'`);
+        for (const slot of run.slots) {
+          for (const foreign of foreignRows) {
+            const own = await spaceRowsOf(spaceWorld.spaceAId);
+            const answer = await expectForeignLikeRandom(spaceWorld.owner, [foreign[slot]], ([value]) =>
+              inSpaceForm(spaceWorld.spaceAId, run.build({ ...own, [slot]: value! })),
+            );
+            if (run.foreignStatus !== undefined) {
+              expect(answer.status, `${slot}: ${answer.text}`).toBe(run.foreignStatus);
+            } else {
+              expect(answer.status, `${slot}: ${answer.text}`).toBeGreaterThanOrEqual(400);
+              expect(answer.status).toBeLessThan(500);
+            }
+          }
+        }
+      });
+    });
+  });
+}
