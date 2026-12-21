@@ -183,6 +183,7 @@ private extension SmokeFlowTests {
     }
 }
 
+// MARK: - Scrolling
 extension XCUIApplication {
 
     /// Waits for `element` and swipes the screen up until it can be tapped, at most ten times: a row below the screen

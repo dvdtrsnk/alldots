@@ -100,8 +100,8 @@ extension SharedSpaceSettingsScreenModel {
             SharedSDK.SpaceSettingsActionReplaceFeedLink.shared
         case .revokeFeedLink:
             SharedSDK.SpaceSettingsActionRevokeFeedLink.shared
-        case .setWriteThrough(let on):
-            SharedSDK.SpaceSettingsActionSetWriteThrough(on: on)
+        case .setWriteThrough(let isOn):
+            SharedSDK.SpaceSettingsActionSetWriteThrough(on: isOn)
         case .dismissFailure:
             SharedSDK.SpaceSettingsActionDismissFailure.shared
         }

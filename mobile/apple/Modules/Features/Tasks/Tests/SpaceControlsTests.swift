@@ -56,10 +56,9 @@ final class SpaceControlsTests: XCTestCase {
     }
 
     func testTheControlsFollowTheFlagsOfTheListAndOfThePodrobnosti() {
-        XCTAssertEqual(
-            SpaceControls(ItemDetailsState(inSpace: true, readOnly: false, bindingReadOnly: true)),
-            SpaceControls(inSpace: true, readOnly: false, bindingReadOnly: true)
-        )
+        var locked = ItemDetailsState(inSpace: true, readOnly: false)
+        locked.bindingReadOnly = true
+        XCTAssertEqual(SpaceControls(locked), SpaceControls(inSpace: true, readOnly: false, bindingReadOnly: true))
         XCTAssertEqual(SpaceControls(TasksState()), SpaceControls())
         XCTAssertEqual(SpaceControls(ItemDetailsState()), SpaceControls())
         XCTAssertEqual(

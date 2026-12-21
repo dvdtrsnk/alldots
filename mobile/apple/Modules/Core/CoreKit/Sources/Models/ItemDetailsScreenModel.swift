@@ -125,11 +125,11 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// The calendar the event of a space is synced with; `nil` for an event with none and outside a space.
     public var binding: ItemBinding?
     /// The provider of the calendar deleted or cancelled the event.
-    public var cancelled: Bool
+    public var cancelled = false
     /// The event's content is the synced calendar's member's to change; the member's own values stay editable.
-    public var bindingReadOnly: Bool
+    public var bindingReadOnly = false
     /// The server refused the last change because the event is synced with another member's calendar.
-    public var bindingRefused: Bool
+    public var bindingRefused = false
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -181,11 +181,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         response: EventResponse? = nil,
         privateNote: String = "",
         inMyDay: Bool? = nil,
-        sharing: EventSharingState = EventSharingState(),
-        binding: ItemBinding? = nil,
-        cancelled: Bool = false,
-        bindingReadOnly: Bool = false,
-        bindingRefused: Bool = false
+        sharing: EventSharingState = EventSharingState()
     ) {
         self.phase = phase
         self.kind = kind
@@ -237,10 +233,6 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.privateNote = privateNote
         self.inMyDay = inMyDay
         self.sharing = sharing
-        self.binding = binding
-        self.cancelled = cancelled
-        self.bindingReadOnly = bindingReadOnly
-        self.bindingRefused = bindingRefused
     }
 }
 

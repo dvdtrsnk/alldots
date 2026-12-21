@@ -126,8 +126,7 @@ final class SpacesMappingTests: XCTestCase {
                 invitationSent: true,
                 feedLinkActive: true,
                 feedLinkCreatedAt: "2026-12-20T10:00:00.000Z",
-                feedLinkUrl: "https://s.example/api/calendar/feeds/tok",
-                writeThrough: true
+                feedLinkUrl: "https://s.example/api/calendar/feeds/tok"
             )
         )
         XCTAssertEqual(state.failure, SpaceFailure(kind: .unavailable))
@@ -147,7 +146,6 @@ final class SpacesMappingTests: XCTestCase {
         XCTAssertTrue(state.feedLinkActive)
         XCTAssertEqual(state.feedLinkCreatedAt, "2026-12-20T10:00:00.000Z")
         XCTAssertEqual(state.feedLinkUrl, "https://s.example/api/calendar/feeds/tok")
-        XCTAssertTrue(state.writeThrough)
 
         let bare = SharedSpaceSettingsScreenModel.state(settingsState(phase: .loading, role: nil))
         XCTAssertNil(bare.role)
@@ -157,7 +155,22 @@ final class SpacesMappingTests: XCTestCase {
         XCTAssertFalse(bare.feedLinkActive)
         XCTAssertNil(bare.feedLinkCreatedAt)
         XCTAssertNil(bare.feedLinkUrl)
-        XCTAssertFalse(bare.writeThrough)
+    }
+
+    @MainActor
+    func testSettingsMapsTheSwitchOfWritingMembersChangesToTheCalendar() {
+        let isOn = SharedSpaceSettingsScreenModel.state(settingsState(phase: .content, writeThrough: true))
+        XCTAssertTrue(isOn.writeThrough)
+        XCTAssertFalse(SharedSpaceSettingsScreenModel.state(settingsState(phase: .content)).writeThrough)
+    }
+
+    @MainActor
+    func testSetWriteThroughMapsToItsKotlinActionWithTheValue() throws {
+        typealias SetWriteThrough = SharedSDK.SpaceSettingsActionSetWriteThrough
+        let isOn = try XCTUnwrap(SharedSpaceSettingsScreenModel.action(.setWriteThrough(true)) as? SetWriteThrough)
+        XCTAssertTrue(isOn.on)
+        let isOff = try XCTUnwrap(SharedSpaceSettingsScreenModel.action(.setWriteThrough(false)) as? SetWriteThrough)
+        XCTAssertFalse(isOff.on)
     }
 
     @MainActor
@@ -173,11 +186,6 @@ final class SpacesMappingTests: XCTestCase {
         XCTAssertTrue(
             SharedSpaceSettingsScreenModel.action(.revokeFeedLink) is SharedSDK.SpaceSettingsActionRevokeFeedLink
         )
-        typealias SetWriteThrough = SharedSDK.SpaceSettingsActionSetWriteThrough
-        let on = try XCTUnwrap(SharedSpaceSettingsScreenModel.action(.setWriteThrough(true)) as? SetWriteThrough)
-        XCTAssertTrue(on.on)
-        let off = try XCTUnwrap(SharedSpaceSettingsScreenModel.action(.setWriteThrough(false)) as? SetWriteThrough)
-        XCTAssertFalse(off.on)
         XCTAssertTrue(
             SharedSpaceSettingsScreenModel.action(.dismissFailure) is SharedSDK.SpaceSettingsActionDismissFailure
         )

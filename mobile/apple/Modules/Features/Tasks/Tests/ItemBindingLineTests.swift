@@ -14,15 +14,11 @@ final class ItemBindingLineTests: XCTestCase {
         bindingReadOnly: Bool = false,
         readOnly: Bool = false
     ) -> ItemDetailsState {
-        ItemDetailsState(
-            phase: .content,
-            kind: .event,
-            inSpace: true,
-            readOnly: readOnly,
-            binding: binding,
-            cancelled: cancelled,
-            bindingReadOnly: bindingReadOnly
-        )
+        var state = ItemDetailsState(phase: .content, kind: .event, inSpace: true, readOnly: readOnly)
+        state.binding = binding
+        state.cancelled = cancelled
+        state.bindingReadOnly = bindingReadOnly
+        return state
     }
 
     // MARK: - Tests

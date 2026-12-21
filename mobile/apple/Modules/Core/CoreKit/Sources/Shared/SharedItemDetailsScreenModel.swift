@@ -47,6 +47,15 @@ extension SharedItemDetailsScreenModel: ScreenModel {
 extension SharedItemDetailsScreenModel {
 
     static func state(_ state: SharedSDK.ItemDetailsState) -> ItemDetailsState {
+        var mapped = content(state)
+        mapped.binding = state.binding.map(ItemBinding.init)
+        mapped.cancelled = state.cancelled
+        mapped.bindingReadOnly = state.bindingReadOnly
+        mapped.bindingRefused = state.bindingRefused
+        return mapped
+    }
+
+    private static func content(_ state: SharedSDK.ItemDetailsState) -> ItemDetailsState {
         ItemDetailsState(
             phase: phase(state),
             kind: ItemKind(state.kind),
@@ -95,11 +104,7 @@ extension SharedItemDetailsScreenModel {
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
             response: state.response.map(EventResponse.init),
             privateNote: state.privateNote,
-            inMyDay: state.inMyDay?.boolValue, sharing: EventSharingState(state),
-            binding: state.binding.map(ItemBinding.init),
-            cancelled: state.cancelled,
-            bindingReadOnly: state.bindingReadOnly,
-            bindingRefused: state.bindingRefused
+            inMyDay: state.inMyDay?.boolValue, sharing: EventSharingState(state)
         )
     }
 

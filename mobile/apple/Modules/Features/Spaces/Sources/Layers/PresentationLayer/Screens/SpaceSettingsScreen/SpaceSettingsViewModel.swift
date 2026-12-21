@@ -128,8 +128,8 @@ final class SpaceSettingsViewModel: ObservableObject {
         model.send(.revokeFeedLink)
     }
 
-    func setWriteThrough(_ on: Bool) {
-        model.send(.setWriteThrough(on))
+    func setWriteThrough(_ isOn: Bool) {
+        model.send(.setWriteThrough(isOn))
     }
 
     /// Puts the address of the link just made on the pasteboard.

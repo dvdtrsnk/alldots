@@ -16,6 +16,7 @@ enum ItemBindingLine: Equatable {
     case readOnly(name: String?)
 }
 
+// MARK: - State
 extension ItemDetailsState {
 
     /// The lines of the binding section, none for an event that has nothing to say. A member who only reads the space
@@ -59,8 +60,9 @@ extension ItemBindingLine: Hashable {
         switch self {
         case .cancelled: String(localized: "details.binding.cancelled", bundle: .module)
         case .synced(let name):
-            name.map { String(format: String(localized: "details.binding.synced", bundle: .module), locale: .current, $0) }
-                ?? String(localized: "details.binding.syncedUnnamed", bundle: .module)
+            name.map {
+                String(format: String(localized: "details.binding.synced", bundle: .module), locale: .current, $0)
+            } ?? String(localized: "details.binding.syncedUnnamed", bundle: .module)
         case .ended: String(localized: "details.binding.ended", bundle: .module)
         case .readOnly(let name):
             name.map {

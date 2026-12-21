@@ -11,6 +11,7 @@ extension CoreKit.ItemBinding {
     }
 }
 
+// MARK: - Binding state
 extension SharedSDK.ItemBindingState {
 
     /// The Swift value of whether the event still follows the calendar, case by case, so that a new Kotlin case fails
