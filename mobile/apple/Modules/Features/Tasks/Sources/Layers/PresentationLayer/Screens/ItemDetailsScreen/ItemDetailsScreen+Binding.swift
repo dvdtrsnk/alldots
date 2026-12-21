@@ -32,6 +32,10 @@ extension ItemDetailsState {
         if bindingReadOnly && !readOnly { lines.append(.readOnly(name: binding?.member?.name)) }
         return lines
     }
+
+    /// Whether the sheet tells the person that a change failed: a failed one, or one the server refused because the
+    /// event is synced with another member's calendar.
+    var showsNotice: Bool { notice != nil || bindingRefused }
 }
 
 // MARK: - Section

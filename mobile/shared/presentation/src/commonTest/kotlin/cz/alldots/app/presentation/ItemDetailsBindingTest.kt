@@ -212,6 +212,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
         bindings.answer = bound("u3", writeThrough = true)
         val vm = sheet()
         work.onDelete = { _, _ ->
+            bindings.answer = bound("u3", writeThrough = false)
             access.bindingRefused()
             RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
         }
@@ -221,6 +222,8 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
 
         assertTrue(vm.state.value.bindingRefused)
         assertNull(vm.state.value.notice)
+        assertTrue(vm.state.value.bindingReadOnly)
+        assertEquals(2, bindings.reads.size)
         vm.close()
     }
 

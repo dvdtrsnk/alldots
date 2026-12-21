@@ -22,6 +22,16 @@ final class ItemBindingLineTests: XCTestCase {
     }
 
     // MARK: - Tests
+    func testAChangeTheServerRefusedForTheBindingShowsTheNoticeLikeAFailedOne() {
+        var state = event()
+        XCTAssertFalse(state.showsNotice)
+        state.bindingRefused = true
+        XCTAssertTrue(state.showsNotice)
+        state.bindingRefused = false
+        state.notice = .unavailable
+        XCTAssertTrue(state.showsNotice)
+    }
+
     func testAnEventWithoutABindingSaysNothing() {
         XCTAssertEqual(event().bindingLines, [])
     }

@@ -347,7 +347,7 @@ private extension ItemDetailsScreen {
 
     var noticeShown: Binding<Bool> {
         Binding(
-            get: { viewModel.state.notice != nil || viewModel.state.bindingRefused },
+            get: { viewModel.state.showsNotice },
             set: { if !$0 { viewModel.send(.dismissNotice) } }
         )
     }

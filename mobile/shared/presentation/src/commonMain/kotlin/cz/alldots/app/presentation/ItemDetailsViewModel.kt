@@ -426,7 +426,10 @@ class ItemDetailsViewModel internal constructor(
                     dependencies.changes.announce()
                     emit(ItemDetailsEffect.Deleted)
                 }
-                is RepositoryResult.Failure -> failed(result.kind, refusals)
+                is RepositoryResult.Failure -> {
+                    failed(result.kind, refusals)
+                    calendarBinding?.load()
+                }
             }
         }
     }
