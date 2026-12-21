@@ -40,17 +40,14 @@ class HttpEventBindingRepository(private val api: AuthenticatedApi) : EventBindi
     }
 }
 
-private fun EventBindingDto.toBinding(): EventBinding? {
-    val bindingRole = when (role) {
-        "sourceOfTruth" -> EventBindingRole.SOURCE_OF_TRUTH
-        "observer" -> EventBindingRole.OBSERVER
-        "attendee" -> EventBindingRole.ATTENDEE
-        else -> return null
-    }
-    val bindingState = when (state) {
-        "active" -> EventBindingState.ACTIVE
-        "ended" -> EventBindingState.ENDED
-        else -> return null
-    }
-    return EventBinding(bindingRole, bindingState, userId)
+private val bindingRoles = mapOf(
+    "sourceOfTruth" to EventBindingRole.SOURCE_OF_TRUTH,
+    "observer" to EventBindingRole.OBSERVER,
+    "attendee" to EventBindingRole.ATTENDEE,
+)
+
+private val bindingStates = mapOf("active" to EventBindingState.ACTIVE, "ended" to EventBindingState.ENDED)
+
+private fun EventBindingDto.toBinding(): EventBinding? = bindingRoles[role]?.let { bindingRole ->
+    bindingStates[state]?.let { bindingState -> EventBinding(bindingRole, bindingState, userId) }
 }

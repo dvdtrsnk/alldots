@@ -199,8 +199,7 @@ extension SharedDetailsMappingTests {
             askingScope: askingScope,
             sentAnswer: sentAnswer,
             canTrackHabit: true, habit: true, habitSaving: false,
-            inSpace: inSpace,
-            readOnly: readOnly,
+            inSpace: inSpace, readOnly: readOnly,
             assignees: assignees,
             attribution: attribution,
             alertMinutes: alertMinutes.map { KotlinInt(int: $0) },
@@ -210,9 +209,9 @@ extension SharedDetailsMappingTests {
             inMyDay: inMyDay.map { KotlinBoolean(bool: $0) },
             canShare: canShare, shareSpaces: shareSpaces, shareProjectsSpaceId: shareProjectsSpaceId,
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
-            shareRefusal: shareRefusal,
-            bindings: bindings, bindingEnded: bindingEnded, responseGoesToCalendar: responseGoesToCalendar,
-            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused
+            shareRefusal: shareRefusal, bindings: bindings, bindingEnded: bindingEnded,
+            responseGoesToCalendar: responseGoesToCalendar, cancelled: cancelled, bindingReadOnly: bindingReadOnly,
+            bindingRefused: bindingRefused
         )
     }
 }
