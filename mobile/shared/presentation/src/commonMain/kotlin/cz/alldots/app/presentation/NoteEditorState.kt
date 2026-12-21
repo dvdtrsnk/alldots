@@ -57,7 +57,8 @@ enum class NoteEditorProblem { RELOADED, FAILED }
  * [lastEditedAt] is an ISO instant, `null` for a page never written. [caret] with its [caretRequest] (counted up
  * on every move) tells the screen where to put the cursor after an edit; `null` ends editing. [working] is set
  * while a subpage operation runs. [saving] is set while a change waits to be written. [maxIndent] is the deepest
- * indent a block may have.
+ * indent a block may have. [canUndo] and [canRedo] say whether [NoteEditorAction.Undo] and [NoteEditorAction.Redo]
+ * have an edit of this editor to take back or repeat.
  */
 data class NoteEditorState(
     val phase: NoteEditorPhase = NoteEditorPhase.LOADING,
@@ -74,6 +75,8 @@ data class NoteEditorState(
     val caret: NoteEditorCaret? = null,
     val caretRequest: Int = 0,
     val maxIndent: Int = NOTE_MAX_INDENT,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
 )
 
 sealed interface NoteEditorAction {
@@ -83,8 +86,13 @@ sealed interface NoteEditorAction {
     data object Refresh : NoteEditorAction
     data object DismissProblem : NoteEditorAction
 
-    /** Typing: the block's text as the person left it; a Markdown prefix at the start of a text block applies. */
-    data class SetRuns(val blockId: String, val runs: List<NoteEditorRun>) : NoteEditorAction
+    /**
+     * Typing: the block's text as the person left it; a Markdown prefix at the start of a text block applies, unless
+     * [appliesPrefix] says that it was not just typed.
+     */
+    data class SetRuns(val blockId: String, val runs: List<NoteEditorRun>, val appliesPrefix: Boolean = true) :
+        NoteEditorAction
+
     /** Enter; [folded] says whether the block is a closed toggle, which the editor alone knows. */
     data class Enter(val blockId: String, val offset: Int, val folded: Boolean = false) : NoteEditorAction
 
@@ -94,6 +102,29 @@ sealed interface NoteEditorAction {
     data class DeleteAtEnd(val blockId: String) : NoteEditorAction
     data class CommandEnter(val blockId: String) : NoteEditorAction
     data class Paste(val blockId: String, val offset: Int, val text: String) : NoteEditorAction
+
+    /**
+     * Replaces [start]..[end], which may span several blocks, by [blocks]: none to delete the stretch. Their ids and
+     * markers are not used and their indents count from the block of [start]. The first one joins the text before the
+     * stretch and the text after it joins the last one.
+     */
+    data class ReplaceRange(
+        val start: NoteEditorCaret,
+        val end: NoteEditorCaret,
+        val blocks: List<NoteEditorBlock> = emptyList(),
+    ) : NoteEditorAction
+
+    /**
+     * Several edits as one: shown at once and taken back by one undo. Only edits of the blocks held on the device count:
+     * the subpage operations and [Duplicate] of a page block are not among them.
+     */
+    data class Batch(val actions: List<NoteEditorAction>) : NoteEditorAction
+
+    /** Takes back the newest edit made in this editor, written or not; what came from elsewhere since is kept. */
+    data object Undo : NoteEditorAction
+
+    /** Repeats the edit taken back last. */
+    data object Redo : NoteEditorAction
 
     /** Formats [start]..[end] of a block; an empty range inside a word formats the word. */
     data class ToggleMark(val blockId: String, val start: Int, val end: Int, val mark: NoteEditorMark) :

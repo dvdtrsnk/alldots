@@ -4,6 +4,7 @@ import cz.alldots.app.domain.InlineColor
 import cz.alldots.app.domain.InlineRun
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.note.NoteBlock
+import cz.alldots.app.domain.note.NoteCaret
 import cz.alldots.app.domain.note.NoteMark
 import cz.alldots.app.domain.note.NoteMarker
 import cz.alldots.app.domain.note.NoteMarkers
@@ -39,6 +40,19 @@ internal fun InlineColor.toEditor(): NoteEditorColor = NoteEditorColor.valueOf(n
 internal fun NoteEditorBlockType.toDomain(): PageBlockType = PageBlockType.valueOf(name)
 
 internal fun NoteEditorMark.toDomain(): NoteMark = NoteMark.valueOf(name)
+
+internal fun NoteEditorCaret.toDomain() = NoteCaret(blockId, offset)
+
+/** A block to insert; its marker is drawn, never stored. */
+internal fun NoteEditorBlock.toDomain() = NoteBlock(
+    id = id,
+    type = type.toDomain(),
+    indent = indent,
+    done = done,
+    runs = runs.map { it.toDomain() },
+    pageId = pageId,
+    toggle = toggle,
+)
 
 /** The blocks as the screen shows them, each with the marker it draws. */
 internal fun List<NoteBlock>.toEditor(): List<NoteEditorBlock> = zip(NoteMarkers.of(this)) { block, marker ->

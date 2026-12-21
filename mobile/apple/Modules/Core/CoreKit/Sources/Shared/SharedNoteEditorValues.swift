@@ -137,6 +137,28 @@ extension NoteEditorBlock {
             toggle: block.toggle
         )
     }
+
+    /// The block to insert; its marker is drawn, never stored.
+    var shared: SharedSDK.NoteEditorBlock {
+        SharedSDK.NoteEditorBlock(
+            id: id,
+            type: type.shared,
+            indent: Int32(indent),
+            done: done,
+            runs: runs.map(\.shared),
+            pageId: pageId,
+            marker: nil,
+            toggle: toggle
+        )
+    }
+}
+
+// MARK: - NoteEditorCaret
+extension NoteEditorCaret {
+
+    var shared: SharedSDK.NoteEditorCaret {
+        SharedSDK.NoteEditorCaret(blockId: blockId, offset: Int32(offset))
+    }
 }
 
 // MARK: - NoteEditorMarker
