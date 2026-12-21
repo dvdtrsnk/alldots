@@ -48,13 +48,21 @@ class HttpEventSharingRepositoryTest {
 
     @Test fun `each refusal of the route is a refusal that keeps its reason`() = runTest {
         val cases = listOf(
-            Triple(HttpStatusCode.NotFound, """{"code":"not_found","message":"Not found"}""", EventShareRefusal.NOT_FOUND),
+            Triple(
+                HttpStatusCode.NotFound,
+                """{"code":"not_found","message":"Not found"}""",
+                EventShareRefusal.NOT_FOUND,
+            ),
             Triple(
                 HttpStatusCode.Forbidden,
                 """{"code":"space_read_only","message":"Read-only"}""",
                 EventShareRefusal.SPACE_READ_ONLY,
             ),
-            Triple(HttpStatusCode.Conflict, notAttachable("notAccountCalendar"), EventShareRefusal.NOT_ACCOUNT_CALENDAR),
+            Triple(
+                HttpStatusCode.Conflict,
+                notAttachable("notAccountCalendar"),
+                EventShareRefusal.NOT_ACCOUNT_CALENDAR,
+            ),
             Triple(HttpStatusCode.Conflict, notAttachable("readOnlyCalendar"), EventShareRefusal.READ_ONLY_CALENDAR),
             Triple(HttpStatusCode.Conflict, notAttachable("invitation"), EventShareRefusal.INVITATION),
             Triple(HttpStatusCode.Conflict, notAttachable("linkedContent"), EventShareRefusal.LINKED_CONTENT),
@@ -75,7 +83,8 @@ class HttpEventSharingRepositoryTest {
         val cases = listOf(
             HttpStatusCode.Conflict to """{"code":"conflict","message":"Changed while it was being attached"}""",
             HttpStatusCode.Conflict to notAttachable("somethingNew"),
-            HttpStatusCode.BadRequest to """{"code":"validation_failed","message":"No","details":{"field":"spaceId"}}""",
+            HttpStatusCode.BadRequest to
+                """{"code":"validation_failed","message":"No","details":{"field":"spaceId"}}""",
             HttpStatusCode.InternalServerError to """{"code":"internal","message":"No"}""",
         )
         for ((status, error) in cases) {

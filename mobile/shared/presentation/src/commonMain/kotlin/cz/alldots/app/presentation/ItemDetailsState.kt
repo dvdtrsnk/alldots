@@ -1,8 +1,8 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
-import cz.alldots.app.core.EventShareRefusal
 import cz.alldots.app.core.EventResponse
+import cz.alldots.app.core.EventShareRefusal
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef

@@ -22,12 +22,12 @@ import cz.alldots.app.data.FileMailThreadListCache
 import cz.alldots.app.data.HttpAuthRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
+import cz.alldots.app.data.HttpEventSharingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
 import cz.alldots.app.data.HttpOverviewRepository
 import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSearchRepository
-import cz.alldots.app.data.HttpEventSharingRepository
 import cz.alldots.app.data.HttpSpacesRepository
 import cz.alldots.app.data.InMemoryPlaceholderRepository
 import cz.alldots.app.data.OfflineLayer

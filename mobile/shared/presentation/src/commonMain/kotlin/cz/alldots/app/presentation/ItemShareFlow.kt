@@ -52,6 +52,15 @@ internal class ItemShareFlow(
     private var spacesJob: Job? = null
     private var projectsJob: Job? = null
 
+    fun handle(action: ItemDetailsAction) {
+        when (action) {
+            is ItemDetailsAction.LoadShareProjects -> loadProjects(action.spaceId)
+            is ItemDetailsAction.ShareToSpace -> share(action.spaceId, action.projectId, action.privateDetails)
+            ItemDetailsAction.DismissShareRefusal -> dismissRefusal()
+            else -> Unit
+        }
+    }
+
     /** Reads the spaces the person may write to, once. */
     fun loadSpaces() {
         if (spacesLoaded || spacesJob?.isActive == true) return
@@ -67,7 +76,7 @@ internal class ItemShareFlow(
     }
 
     /** Reads the projects of the space [spaceId], which the person picks one of. */
-    fun loadProjects(spaceId: String) {
+    private fun loadProjects(spaceId: String) {
         projectsJob?.cancel()
         projectsSpaceId = spaceId
         projects = emptyList()
@@ -87,7 +96,7 @@ internal class ItemShareFlow(
         }
     }
 
-    fun share(spaceId: String, projectId: String?, privateDetails: Boolean) {
+    private fun share(spaceId: String, projectId: String?, privateDetails: Boolean) {
         if (saving) return
         saving = true
         refusal = null
@@ -107,7 +116,7 @@ internal class ItemShareFlow(
         }
     }
 
-    fun dismissRefusal() {
+    private fun dismissRefusal() {
         refusal = null
         changed()
     }

@@ -174,6 +174,7 @@ class ItemDetailsViewModel internal constructor(
     override val lifelong: (ItemDetailsState) -> ItemDetailsState
         get() = { state -> state.copy(inSpace = dependencies.access != null, readOnly = readOnly) }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemDetailsAction) {
         if (action.ignoredBy(this, readOnly)) return
         when (action) {
@@ -187,9 +188,9 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
-            is ItemDetailsAction.LoadShareProjects -> share?.loadProjects(action.spaceId)
-            is ItemDetailsAction.ShareToSpace -> share?.share(action.spaceId, action.projectId, action.privateDetails)
-            ItemDetailsAction.DismissShareRefusal -> share?.dismissRefusal()
+            is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
+            ItemDetailsAction.DismissShareRefusal,
+            -> share?.handle(action)
             is ItemDetailsAction.SetHabit ->
                 if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,

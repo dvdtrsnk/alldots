@@ -98,3 +98,9 @@ internal fun JsonObject.number(key: String): Double? = (this[key] as? JsonPrimit
 internal fun String?.toJson(): JsonElement = if (this == null) JsonNull else JsonPrimitive(this)
 
 internal fun Int?.toJson(): JsonElement = if (this == null) JsonNull else JsonPrimitive(this)
+
+/** Whether the calendar is one of an internet account that takes changes; its kind and flag came with the relation. */
+internal fun RelationTargetDto?.isWritableAccountCalendar(): Boolean {
+    val calendar = this?.properties ?: return false
+    return calendar.text(WorkKeys.KIND) == "account" && !calendar.flag(WorkKeys.READ_ONLY)
+}

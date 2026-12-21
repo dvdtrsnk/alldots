@@ -144,7 +144,13 @@ class HttpItemRepositoryTest {
 
         val expanded = requests.first().url.parameters.names().filter { it.startsWith("relations.") }.toSet()
         assertEquals(
-            setOf("relations.project", "relations.people", "relations.files", "relations.company", "relations.calendar"),
+            setOf(
+                "relations.project",
+                "relations.people",
+                "relations.files",
+                "relations.company",
+                "relations.calendar",
+            ),
             expanded,
         )
         assertEquals("kind,readOnly", requests.first().url.parameters["relations.calendar"])

@@ -76,8 +76,7 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         hostEvents = relations[WorkKeys.HOST_EVENTS].visible().map { it.toEntity() },
         company = relations[WorkKeys.COMPANY].visible().firstOrNull()?.toEntity()
             ?: derived?.company?.values?.firstOrNull()?.let { EntityRef(it.id, it.title, it.color) },
-        onWritableAccountCalendar = relations[WorkKeys.CALENDAR].visible().firstOrNull()?.properties
-            ?.let { it.text(WorkKeys.KIND) == "account" && !it.flag(WorkKeys.READ_ONLY) } == true,
+        onWritableAccountCalendar = relations[WorkKeys.CALENDAR].visible().firstOrNull().isWritableAccountCalendar(),
         projectLink = links[WorkKeys.PROJECT]?.toValueLink(),
         peopleLink = links["people"]?.toValueLink(),
         trail = if (kind == ItemKind.TASK) properties.trail() else null,
