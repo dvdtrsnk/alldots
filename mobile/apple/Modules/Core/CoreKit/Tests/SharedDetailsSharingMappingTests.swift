@@ -10,12 +10,12 @@ extension SharedDetailsMappingTests {
     @MainActor
     func testDetailsMapTheOfferToShareAnEvent() {
         let idle = Details.state(detailsState(.content, kind: .event))
-        XCTAssertFalse(idle.canShare)
-        XCTAssertEqual(idle.shareSpaces, [])
-        XCTAssertNil(idle.shareProjectsSpaceId)
-        XCTAssertEqual(idle.shareProjectsPhase, .idle)
-        XCTAssertFalse(idle.sharing)
-        XCTAssertNil(idle.shareRefusal)
+        XCTAssertFalse(idle.sharing.canShare)
+        XCTAssertEqual(idle.sharing.spaces, [])
+        XCTAssertNil(idle.sharing.projectsSpaceId)
+        XCTAssertEqual(idle.sharing.projectsPhase, .idle)
+        XCTAssertFalse(idle.sharing.saving)
+        XCTAssertNil(idle.sharing.refusal)
 
         let state = Details.state(detailsState(
             .content,
@@ -29,12 +29,12 @@ extension SharedDetailsMappingTests {
             shareProjectsPhase: .ready,
             sharing: true
         ))
-        XCTAssertTrue(state.canShare)
-        XCTAssertEqual(state.shareSpaces, [CoreKit.ShareSpace(id: "s1", name: "Family")])
-        XCTAssertEqual(state.shareProjectsSpaceId, "s1")
-        XCTAssertEqual(state.shareProjects.map(\.id), ["p1"])
-        XCTAssertEqual(state.shareProjectsPhase, .ready)
-        XCTAssertTrue(state.sharing)
+        XCTAssertTrue(state.sharing.canShare)
+        XCTAssertEqual(state.sharing.spaces, [CoreKit.ShareSpace(id: "s1", name: "Family")])
+        XCTAssertEqual(state.sharing.projectsSpaceId, "s1")
+        XCTAssertEqual(state.sharing.projects.map(\.id), ["p1"])
+        XCTAssertEqual(state.sharing.projectsPhase, .ready)
+        XCTAssertTrue(state.sharing.saving)
     }
 
     @MainActor
@@ -47,7 +47,7 @@ extension SharedDetailsMappingTests {
         ]
         XCTAssertEqual(pairs.count, CoreKit.EventShareRefusal.allCases.count)
         for (shared, expected) in pairs {
-            XCTAssertEqual(Details.state(detailsState(.content, shareRefusal: shared)).shareRefusal, expected)
+            XCTAssertEqual(Details.state(detailsState(.content, shareRefusal: shared)).sharing.refusal, expected)
         }
     }
 

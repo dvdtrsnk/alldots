@@ -24,7 +24,7 @@ struct ShareToSpaceSheet: View {
     init(state: ItemDetailsState, send: @escaping (ItemDetailsAction) -> Void) {
         self.state = state
         self.send = send
-        _spaceId = State(initialValue: state.shareSpaces.first?.id ?? "")
+        _spaceId = State(initialValue: state.sharing.spaces.first?.id ?? "")
     }
 
     // MARK: - Body
@@ -36,7 +36,7 @@ struct ShareToSpaceSheet: View {
                 privateSection
                 submitSection
             }
-            .disabled(state.sharing)
+            .disabled(state.sharing.saving)
             .navigationTitle(Text("share.title", bundle: .module))
             .inlineNavigationTitle()
             .toolbar {
@@ -53,7 +53,7 @@ struct ShareToSpaceSheet: View {
             .alert(
                 Text("share.refusal.title", bundle: .module),
                 isPresented: Binding(
-                    get: { state.shareRefusal != nil },
+                    get: { state.sharing.refusal != nil },
                     set: { if !$0 { send(.dismissShareRefusal) } }
                 ),
                 actions: {
@@ -61,7 +61,7 @@ struct ShareToSpaceSheet: View {
                         Text("tasks.notice.ok", bundle: .module)
                     }
                 },
-                message: { Text(state.shareRefusal?.message ?? "") }
+                message: { Text(state.sharing.refusal?.message ?? "") }
             )
         }
         .accessibilityElement(children: .contain)
@@ -75,7 +75,7 @@ private extension ShareToSpaceSheet {
     var spaceSection: some View {
         Section {
             Picker(selection: $spaceId) {
-                ForEach(state.shareSpaces) { space in
+                ForEach(state.sharing.spaces) { space in
                     Text(space.name).tag(space.id)
                 }
             } label: {
@@ -95,7 +95,7 @@ private extension ShareToSpaceSheet {
             case .ready:
                 Picker(selection: $projectId) {
                     Text("share.noProject", bundle: .module).tag(String?.none)
-                    ForEach(state.shareProjects) { project in
+                    ForEach(state.sharing.projects) { project in
                         Text(ProjectPath.text(project.path)).tag(String?.some(project.id))
                     }
                 } label: {
@@ -135,7 +135,7 @@ private extension ShareToSpaceSheet {
                 Text("share.confirm.message", bundle: .module)
             }
         } footer: {
-            if state.sharing { ProgressView() }
+            if state.sharing.saving { ProgressView() }
         }
     }
 
@@ -145,7 +145,7 @@ private extension ShareToSpaceSheet {
 
     /// The projects of the picked space; none are shown while the shared ViewModel still holds another space's.
     var projectsPhase: ChoicesPhase {
-        state.shareProjectsSpaceId == spaceId ? state.shareProjectsPhase : .loading
+        state.sharing.projectsSpaceId == spaceId ? state.sharing.projectsPhase : .loading
     }
 }
 
@@ -169,10 +169,12 @@ extension EventShareRefusal {
 // MARK: - Preview
 #Preview("Share to a space") {
     var state = ItemDetailsState.previewEvent
-    state.canShare = true
-    state.shareSpaces = [ShareSpace(id: "s1", name: "Family"), ShareSpace(id: "s2", name: "Club")]
-    state.shareProjectsSpaceId = "s1"
-    state.shareProjectsPhase = .ready
-    state.shareProjects = [ProjectRef(id: "p1", title: "House", color: "#34C759")]
+    state.sharing = EventSharingState(
+        canShare: true,
+        spaces: [ShareSpace(id: "s1", name: "Family"), ShareSpace(id: "s2", name: "Club")],
+        projectsSpaceId: "s1",
+        projects: [ProjectRef(id: "p1", title: "House", color: "#34C759")],
+        projectsPhase: .ready
+    )
     return ShareToSpaceSheet(state: state, send: { _ in })
 }

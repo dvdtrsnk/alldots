@@ -158,10 +158,8 @@ extension SharedDetailsMappingTests {
         shareRefusal: SharedSDK.EventShareRefusal? = nil
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
-            phase: phase,
-            failure: failure,
-            kind: kind,
-            title: title,
+            phase: phase, failure: failure,
+            kind: kind, title: title,
             done: false,
             skipped: skipped,
             missed: missed,
@@ -170,10 +168,8 @@ extension SharedDetailsMappingTests {
             place: place,
             flagged: flagged,
             reminder: reminder,
-            date: date,
-            endDate: endDate,
-            timeFrom: timeFrom,
-            timeTo: timeTo,
+            date: date, endDate: endDate,
+            timeFrom: timeFrom, timeTo: timeTo,
             allDay: allDay,
             lengthMinutes: lengthMinutes.map { KotlinInt(int: $0) },
             repeat: repeats,
@@ -206,12 +202,8 @@ extension SharedDetailsMappingTests {
             response: response,
             privateNote: privateNote,
             inMyDay: inMyDay.map { KotlinBoolean(bool: $0) },
-            canShare: canShare,
-            shareSpaces: shareSpaces,
-            shareProjectsSpaceId: shareProjectsSpaceId,
-            shareProjects: shareProjects,
-            shareProjectsPhase: shareProjectsPhase,
-            sharing: sharing,
+            canShare: canShare, shareSpaces: shareSpaces, shareProjectsSpaceId: shareProjectsSpaceId,
+            shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
             shareRefusal: shareRefusal
         )
     }

@@ -95,14 +95,7 @@ extension SharedItemDetailsScreenModel {
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
             response: state.response.map(EventResponse.init),
             privateNote: state.privateNote,
-            inMyDay: state.inMyDay?.boolValue,
-            canShare: state.canShare,
-            shareSpaces: state.shareSpaces.map(ShareSpace.init),
-            shareProjectsSpaceId: state.shareProjectsSpaceId,
-            shareProjects: state.shareProjects.map(ProjectRef.init),
-            shareProjectsPhase: choices(state.shareProjectsPhase),
-            sharing: state.sharing,
-            shareRefusal: state.shareRefusal?.refusal
+            inMyDay: state.inMyDay?.boolValue, sharing: EventSharingState(state)
         )
     }
 
@@ -126,7 +119,7 @@ extension SharedItemDetailsScreenModel {
         }
     }
 
-    private static func choices(_ phase: SharedSDK.ChoicesPhase) -> ChoicesPhase {
+    static func choices(_ phase: SharedSDK.ChoicesPhase) -> ChoicesPhase {
         switch phase {
         case .idle: .idle
         case .loading: .loading

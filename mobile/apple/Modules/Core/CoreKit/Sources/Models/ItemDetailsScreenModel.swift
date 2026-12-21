@@ -100,18 +100,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// Whether a task or event of a space is in the member's day, by the rule and their own value; `nil` for an item
     /// that is not one of a space, which offers no such switch.
     public var inMyDay: Bool?
-    /// The personal event is on a writable calendar of an internet account, so it can move into a space.
-    public var canShare: Bool
-    /// The spaces the person is an owner or an editor of, to move the event into; empty until they are read.
-    public var shareSpaces: [ShareSpace]
-    /// The space whose projects `shareProjects` lists; `nil` before one was asked for.
-    public var shareProjectsSpaceId: String?
-    public var shareProjects: [ProjectRef]
-    public var shareProjectsPhase: ChoicesPhase
-    /// The event is being moved into a space.
-    public var sharing: Bool
-    /// Why the server refused to move the event; the event is as it was.
-    public var shareRefusal: EventShareRefusal?
+    /// Moving a personal event into a space.
+    public var sharing: EventSharingState
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -163,13 +153,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         response: EventResponse? = nil,
         privateNote: String = "",
         inMyDay: Bool? = nil,
-        canShare: Bool = false,
-        shareSpaces: [ShareSpace] = [],
-        shareProjectsSpaceId: String? = nil,
-        shareProjects: [ProjectRef] = [],
-        shareProjectsPhase: ChoicesPhase = .idle,
-        sharing: Bool = false,
-        shareRefusal: EventShareRefusal? = nil
+        sharing: EventSharingState = EventSharingState()
     ) {
         self.phase = phase
         self.kind = kind
@@ -220,13 +204,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.response = response
         self.privateNote = privateNote
         self.inMyDay = inMyDay
-        self.canShare = canShare
-        self.shareSpaces = shareSpaces
-        self.shareProjectsSpaceId = shareProjectsSpaceId
-        self.shareProjects = shareProjects
-        self.shareProjectsPhase = shareProjectsPhase
         self.sharing = sharing
-        self.shareRefusal = shareRefusal
     }
 }
 
@@ -349,7 +327,7 @@ public enum ItemDetailsAction: Equatable, Sendable {
     /// Moves the personal event into the space, under its project when there is one; with `privateDetails` the space
     /// keeps neither the description nor the link.
     case shareToSpace(spaceId: String, projectId: String?, privateDetails: Bool)
-    /// Closes the message of `shareRefusal`.
+    /// Closes the message of the sharing state's refusal.
     case dismissShareRefusal
 }
 

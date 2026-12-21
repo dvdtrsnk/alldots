@@ -936,6 +936,15 @@ and shows no recorder or import. When the server refuses a viewer the page of an
 the sheet drops its switch and keeps its Podrobnosti alone. The task and event routes of a space's recordings router
 open their sheets in the space.
 
+A personal event moves into a space from its Podrobnosti sheet
+(`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads the
+event's `calendar` relation with its `kind` and `readOnly`, `ItemDetailsState.canShare` says it is an account calendar
+that takes changes and `shareSpaces` lists the spaces the person owns or edits. `ItemDetailsAction.LoadShareProjects`
+reads the projects of the picked space through that space's catalog, and `ShareToSpace` calls
+`POST /api/events/<id>/attach-to-space` (`EventSharingRepository`). A refusal (`EventShareRefusal`) is in
+`shareRefusal` and leaves the event as it was; success emits `SharedToSpace`, which the app routes to the event sheet of
+the space event. The Apple sheet asks before it moves the event.
+
 Every member of a space, a viewer included, has one calendar feed link of it, which the space settings page offers
 (`SpacesRepository.feedLink`, `replaceFeedLink` and `revokeFeedLink` call `/api/spaces/<id>/api/calendar/feed-link`).
 `SpaceSettingsState` holds whether the link is active and since when; the address of a link just made, the session's

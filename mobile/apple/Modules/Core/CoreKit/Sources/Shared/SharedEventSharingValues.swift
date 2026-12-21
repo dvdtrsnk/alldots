@@ -24,3 +24,20 @@ extension CoreKit.ShareSpace {
         self.init(id: space.id, name: space.name)
     }
 }
+
+// MARK: - State
+extension CoreKit.EventSharingState {
+
+    @MainActor
+    init(_ state: SharedSDK.ItemDetailsState) {
+        self.init(
+            canShare: state.canShare,
+            spaces: state.shareSpaces.map(CoreKit.ShareSpace.init),
+            projectsSpaceId: state.shareProjectsSpaceId,
+            projects: state.shareProjects.map(CoreKit.ProjectRef.init),
+            projectsPhase: SharedItemDetailsScreenModel.choices(state.shareProjectsPhase),
+            saving: state.sharing,
+            refusal: state.shareRefusal?.refusal
+        )
+    }
+}

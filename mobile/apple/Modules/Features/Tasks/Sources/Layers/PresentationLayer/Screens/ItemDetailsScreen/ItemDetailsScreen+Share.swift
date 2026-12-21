@@ -7,10 +7,11 @@ extension ItemDetailsState {
     /// Whether the event can move into a space: it is a personal event on a writable calendar of an internet account
     /// and the person writes to a space.
     var offersShare: Bool {
-        kind == .event && canShare && !inSpace && !shareSpaces.isEmpty
+        kind == .event && sharing.canShare && !inSpace && !sharing.spaces.isEmpty
     }
 }
 
+// MARK: - Section
 extension ItemDetailsScreen {
 
     /// The way to the sheet that moves the event into a space.

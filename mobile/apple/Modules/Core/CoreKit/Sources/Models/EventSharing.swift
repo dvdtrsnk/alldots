@@ -30,3 +30,38 @@ public enum EventShareRefusal: CaseIterable, Equatable, Sendable {
     /// The project is not one of the space's.
     case projectNotInSpace
 }
+
+/// What the Podrobnosti sheet of a personal event holds for moving it into a space.
+public struct EventSharingState: Equatable, Sendable {
+
+    /// The event is on a writable calendar of an internet account, so it can move into a space.
+    public var canShare: Bool
+    /// The spaces the person is an owner or an editor of, to move the event into; empty until they are read.
+    public var spaces: [ShareSpace]
+    /// The space whose projects `projects` lists; `nil` before one was asked for.
+    public var projectsSpaceId: String?
+    public var projects: [ProjectRef]
+    public var projectsPhase: ChoicesPhase
+    /// The event is being moved into a space.
+    public var saving: Bool
+    /// Why the server refused to move the event; the event is as it was.
+    public var refusal: EventShareRefusal?
+
+    public init(
+        canShare: Bool = false,
+        spaces: [ShareSpace] = [],
+        projectsSpaceId: String? = nil,
+        projects: [ProjectRef] = [],
+        projectsPhase: ChoicesPhase = .idle,
+        saving: Bool = false,
+        refusal: EventShareRefusal? = nil
+    ) {
+        self.canShare = canShare
+        self.spaces = spaces
+        self.projectsSpaceId = projectsSpaceId
+        self.projects = projects
+        self.projectsPhase = projectsPhase
+        self.saving = saving
+        self.refusal = refusal
+    }
+}

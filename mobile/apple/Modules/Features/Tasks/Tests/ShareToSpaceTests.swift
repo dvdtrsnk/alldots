@@ -11,20 +11,34 @@ final class ShareToSpaceTests: XCTestCase {
 
     // MARK: - Offer
     func testAPersonalEventOnAWritableAccountCalendarIsOfferedToAPersonWhoWritesToASpace() {
-        let state = ItemDetailsState(phase: .content, kind: .event, canShare: true, shareSpaces: [family])
+        let state = event(canShare: true, spaces: [family])
         XCTAssertTrue(state.offersShare)
     }
 
     func testNothingIsOfferedWithoutACalendarThatCanShareOrASpaceToShareInto() {
         let cases: [(String, ItemDetailsState)] = [
-            ("a read-only or local calendar", ItemDetailsState(kind: .event, shareSpaces: [family])),
-            ("no space to write to", ItemDetailsState(kind: .event, canShare: true)),
-            ("a task", ItemDetailsState(kind: .task, canShare: true, shareSpaces: [family])),
-            ("an event of a space", ItemDetailsState(kind: .event, inSpace: true, canShare: true, shareSpaces: [family]))
+            ("a read-only or local calendar", event(canShare: false, spaces: [family])),
+            ("no space to write to", event(canShare: true, spaces: [])),
+            ("a task", event(canShare: true, spaces: [family], kind: .task)),
+            ("an event of a space", event(canShare: true, spaces: [family], inSpace: true))
         ]
         for (name, state) in cases {
             XCTAssertFalse(state.offersShare, name)
         }
+    }
+
+    private func event(
+        canShare: Bool,
+        spaces: [ShareSpace],
+        kind: ItemKind = .event,
+        inSpace: Bool = false
+    ) -> ItemDetailsState {
+        ItemDetailsState(
+            phase: .content,
+            kind: kind,
+            inSpace: inSpace,
+            sharing: EventSharingState(canShare: canShare, spaces: spaces)
+        )
     }
 
     // MARK: - Words
