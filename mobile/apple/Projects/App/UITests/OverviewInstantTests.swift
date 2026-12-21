@@ -150,7 +150,10 @@ final class OverviewInstantTests: XCTestCase {
             settled = CACurrentMediaTime() - start
         }
         let spinners = app.activityIndicators.count
-        let screenShown = target.screenIdentifier.isEmpty ? true : element(app, target.screenIdentifier).exists
+        // A target without a screen identifier is shown once the Overview is covered by the page that opened over it.
+        let screenShown = target.screenIdentifier.isEmpty
+            ? !element(app, OverviewIdentifiers.screen).isHittable
+            : element(app, target.screenIdentifier).exists
         let opened = layout(app)
         attach(app, name: "target-\(target.name)")
         Thread.sleep(forTimeInterval: 0.7)

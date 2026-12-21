@@ -306,6 +306,19 @@ class AppModulesLaunchTest {
             assertEquals(0, launch.api.appModuleSwitches())
         }
 
+    @Test fun `the read that adopts the kept list does not wait for the windows to be told`() =
+        runTest {
+            firstLaunch()
+            val launch = launch()
+            server.reachable = false
+            launch.api.send(HttpMethod.Get, "/api/mail/threads")
+            val before = testScheduler.currentTime
+
+            assertTrue(launch.isKept(OTHER_READS.first()))
+
+            assertEquals(before, testScheduler.currentTime)
+        }
+
     @Test fun `a process that learned it is offline from a request outside the offline set goes by the kept list`() =
         runTest {
             firstLaunch()

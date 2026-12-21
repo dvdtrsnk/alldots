@@ -349,7 +349,7 @@ private class KeptReads(
      * read by the sync socket once it is connected, so a process that starts without a connection would hold back the
      * databases of every app module for good. The app modules the kept list has off stay hidden. The list the
      * connection returns with replaces it and applies a switch when it differs. The windows are told, as what they
-     * showed left out the databases the gate held back.
+     * showed left out the databases the gate held back, in [scope], so the read that adopted does not wait for them.
      */
     private suspend fun adopted(account: String, response: ApiResponse?): Boolean {
         val offline = if (response == null) {
@@ -358,7 +358,7 @@ private class KeptReads(
             response is ApiResponse.Failure && response.status == null
         }
         val adopted = offline && unloaded.adoptKept(account)
-        if (adopted) tellWindows()
+        if (adopted) scope.launch { tellWindows() }
         return adopted
     }
 

@@ -1,8 +1,10 @@
 import Foundation
 @preconcurrency internal import SharedSDK
 
+#if DEBUG
+
 /// The switch that makes the app behave as if it had no connection, for measuring and testing what the screens do
-/// from what the device keeps. While it is on, no request reaches a server.
+/// from what the device keeps. While it is on, no request reaches a server. Debug builds only.
 public enum DebugConnection {
 
     /// The launch argument (`-AlldotsDebugOffline YES`) that switches it on from the start of the process.
@@ -19,3 +21,4 @@ public enum DebugConnection {
         if UserDefaults.standard.bool(forKey: launchArgument) { isOffline = true }
     }
 }
+#endif

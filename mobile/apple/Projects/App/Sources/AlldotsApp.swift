@@ -18,7 +18,9 @@ struct AlldotsApp: App {
 
     // MARK: - Init
     init() {
+        #if DEBUG
         DebugConnection.applyLaunchArgument()
+        #endif
         AppNotifications.shared.start()
     }
 

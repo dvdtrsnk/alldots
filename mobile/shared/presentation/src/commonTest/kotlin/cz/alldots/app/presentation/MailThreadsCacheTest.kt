@@ -133,6 +133,16 @@ class MailThreadsCacheTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a refusal while the kept rows are shown raises the notice`() = runTest(dispatcher) {
+        val mail = ScriptedMailRepository(changes = MailCall(mailFailure(FailureKind.REJECTED)))
+        val vm = viewModel(mail, MemoryMailThreadListCache(MailThreadQuery() to kept))
+        runCurrent()
+
+        assertTrue(vm.state.value.fromCache)
+        assertTrue(vm.state.value.actionFailed)
+        vm.close()
+    }
+
     @Test fun `offline without kept rows the list is an error`() = runTest(dispatcher) {
         val mail = ScriptedMailRepository(threads = MailCall(mailFailure(FailureKind.UNAVAILABLE)))
         val vm = viewModel(mail, MemoryMailThreadListCache())
