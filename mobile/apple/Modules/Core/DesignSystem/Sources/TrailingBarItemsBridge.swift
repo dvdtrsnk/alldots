@@ -28,13 +28,15 @@ extension TrailingBarItemsBridge {
 
         // MARK: - State
         private var items: [BarItem]
-        private var handlers: [String: @MainActor () -> Void]
+        /// What the bar's buttons run. The buttons hold it themselves and not the controller: SwiftUI may replace the
+        /// controller while the buttons it set stay in the bar, and they must keep working.
+        private let handlers: Handlers
         private var appliedSignature: String?
 
         // MARK: - Init
         init(items: [BarItem]) {
             self.items = items
-            self.handlers = BarItem.handlers(of: items)
+            self.handlers = Handlers(BarItem.handlers(of: items))
             super.init(nibName: nil, bundle: nil)
         }
 
@@ -45,7 +47,7 @@ extension TrailingBarItemsBridge {
         // MARK: - Methods
         func update(_ items: [BarItem]) {
             self.items = items
-            handlers = BarItem.handlers(of: items)
+            handlers.run = BarItem.handlers(of: items)
             apply(forced: false)
         }
 
@@ -79,10 +81,6 @@ extension TrailingBarItemsBridge {
             pushed.navigationItem.rightBarButtonItems = items.reversed().map(barButton)
         }
 
-        private func run(_ path: String) {
-            handlers[path]?()
-        }
-
         private func barButton(for item: BarItem) -> UIBarButtonItem {
             let image = UIImage(systemName: item.systemImage)
             let button: UIBarButtonItem
@@ -91,8 +89,8 @@ extension TrailingBarItemsBridge {
                 button = UIBarButtonItem(
                     title: nil,
                     image: image,
-                    primaryAction: UIAction(title: item.label, image: image) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.run(item.id) }
+                    primaryAction: UIAction(title: item.label, image: image) { [handlers] _ in
+                        MainActor.assumeIsolated { handlers.run[item.id]?() }
                     },
                     menu: nil
                 )
@@ -123,8 +121,8 @@ extension TrailingBarItemsBridge {
                     image: image,
                     attributes: entry.isDestructive ? .destructive : [],
                     state: entry.isSelected == true ? .on : .off
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.run(path) }
+                ) { [handlers] _ in
+                    MainActor.assumeIsolated { handlers.run[path]?() }
                 }
             case .group(let inline, let children):
                 return UIMenu(
@@ -134,6 +132,21 @@ extension TrailingBarItemsBridge {
                     children: children.map { element(for: $0, under: path) }
                 )
             }
+        }
+    }
+}
+
+// MARK: - Handlers
+extension TrailingBarItemsBridge {
+
+    /// The closures of the current items, by path, which the bar buttons look up when they are tapped.
+    @MainActor
+    final class Handlers {
+
+        var run: [String: @MainActor () -> Void]
+
+        init(_ run: [String: @MainActor () -> Void]) {
+            self.run = run
         }
     }
 }

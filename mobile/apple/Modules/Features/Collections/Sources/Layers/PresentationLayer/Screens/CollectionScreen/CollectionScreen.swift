@@ -48,7 +48,7 @@ struct CollectionScreen: View {
             // The bar belongs to the screen, not to its loaded content, so the title and the buttons are there from
             // the first frame of the push and the bar of the screen it comes from turns into them.
             .collectionSearchNavigationHidden(isSearching)
-            .trailingBarItems(isSearching ? [] : barItems(viewModel.state))
+            .trailingBarItems(barItems(viewModel.state))
             .onChange(of: viewModel.state.header) { _, header in rememberTitle(header) }
             .onChange(of: selectedQuickFilterLabel) { _, _ in rememberTitle(viewModel.state.header) }
             .accessibilityElement(children: .contain)

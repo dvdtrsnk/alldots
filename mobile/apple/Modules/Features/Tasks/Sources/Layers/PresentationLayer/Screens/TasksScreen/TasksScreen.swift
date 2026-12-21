@@ -262,7 +262,6 @@ extension TasksScreen {
     }
 
     var barItems: [BarItem] {
-        guard !isSearching else { return [] }
         let more = BarItem.menu(
             id: TasksIdentifiers.moreMenu,
             label: String(localized: "tasks.more", bundle: .module),

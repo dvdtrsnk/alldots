@@ -71,6 +71,9 @@ stays on NavigatorUI), and setting items in `didMove` or `viewDidAppear` (later 
   `BarItemTests` for the list and by looking at both for the drawing.
 - `trailingBarItems` writes through UIKit's `navigationItem`, which SwiftUI may also write when the same screen has a
   `.toolbar` with items; that is why one screen uses one of them.
+- SwiftUI can replace the bridge's controller while the buttons it set stay in the bar, as it does when a collection's
+  search opens and closes, so the buttons hold the closures they run themselves and not the controller. A screen whose
+  bar is hidden for a while keeps its items rather than clearing them.
 - The bridge finds the pushed controller by walking up from its own to the ancestor under the navigation controller; if
   a future SwiftUI no longer hosts a screen under it, the items stop appearing and the bridge's file is the one to
   change.
