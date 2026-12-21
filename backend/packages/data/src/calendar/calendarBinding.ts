@@ -27,6 +27,7 @@ import type { ItemRow } from "../types.js";
 import { insertActiveSpaceEventBinding } from "./calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
+import { enqueueCalendarSpaceEventPairing } from "./sync/calendarAccountSyncEnqueue.js";
 import {
   bindEventRemoteStates,
   getEventRemoteState,
@@ -123,7 +124,11 @@ async function resolveMaster(client: PoolClient, eventsDatabaseId: string, event
   return series;
 }
 
-async function listLiveExceptionIds(client: PoolClient, eventsDatabaseId: string, masterId: string): Promise<string[]> {
+export async function listLiveExceptionIds(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  masterId: string,
+): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$3 = $2
@@ -147,6 +152,18 @@ async function hasEdges(
 }
 
 const LINKED_CONTENT_KEYS = ["transcript", "actionItems", "hostedTasks", "completedTasks", "files"] as const;
+
+/** Whether any Event of `eventIds` has a transcript, action items, hosted or completed tasks or files. */
+export async function hasLinkedContent(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  eventIds: string[],
+): Promise<boolean> {
+  for (const key of LINKED_CONTENT_KEYS) {
+    if (await hasEdges(client, eventsDatabaseId, key, eventIds)) return true;
+  }
+  return false;
+}
 
 /**
  * Reads the Event and its live exceptions with their remote states and refuses what cannot be attached, in the order
@@ -183,9 +200,7 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, eventId:
   if (invitations !== null && (await hasEdges(client, invitations.id, "event", allIds))) {
     throw notAttachable("invitation");
   }
-  for (const key of LINKED_CONTENT_KEYS) {
-    if (await hasEdges(client, ids.eventsDatabaseId, key, allIds)) throw notAttachable("linkedContent");
-  }
+  if (await hasLinkedContent(client, ids.eventsDatabaseId, allIds)) throw notAttachable("linkedContent");
   return { calendarItemId: remote.calendarItemId, master, exceptions };
 }
 
@@ -333,6 +348,7 @@ async function writeSpaceEvents(
     writable: true,
     privateDetails: input.privateDetails,
   });
+  await enqueueCalendarSpaceEventPairing(client, input.spaceId, { eventId: master.spaceEventId });
   return { master, writes: [master, ...exceptions] };
 }
 
@@ -375,17 +391,30 @@ async function moveToSpace(
     writes.map(({ planned: event, spaceEventId }) => ({ eventItemId: event.item.id, spaceEventId })),
   );
   if (moved !== writes.length) throw changed();
+  // Exceptions before their series.
+  await removePersonalItems(
+    client,
+    ids.eventsDatabaseId,
+    [...writes].reverse().map(({ planned: event }) => event.item.id),
+  );
+}
+
+/**
+ * Removes the items for good, in the order given (soft delete, then purge, so the trash holds nothing to restore) as
+ * the `calendarBinding` writer, which records no push to a provider.
+ */
+export async function removePersonalItems(
+  client: PoolClient,
+  databaseId: string,
+  itemIds: readonly string[],
+): Promise<void> {
   const queueAffinity = createActionQueueAffinity();
   const { rows } = await client.query<{ cutoff: Date }>("SELECT now() + interval '1 second' AS cutoff");
   const cutoff = rows[0]?.cutoff;
   if (cutoff === undefined) throw new Error("The database returned no time");
-  // Exceptions before their series.
-  for (const { planned: event } of [...writes].reverse()) {
-    await itemDeleteWithClient(client, ids.eventsDatabaseId, event.item.id, {
-      queueAffinity,
-      writer: CALENDAR_BINDING_WRITER,
-    });
-    await purgeTrashedSubtreeWithClient(client, event.item.id, cutoff);
+  for (const itemId of itemIds) {
+    await itemDeleteWithClient(client, databaseId, itemId, { queueAffinity, writer: CALENDAR_BINDING_WRITER });
+    await purgeTrashedSubtreeWithClient(client, itemId, cutoff);
   }
 }
 

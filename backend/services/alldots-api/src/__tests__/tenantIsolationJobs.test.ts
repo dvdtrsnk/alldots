@@ -1494,6 +1494,31 @@ const cases: Record<string, TaskCase> = {
       );
     },
   },
+  [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const eventItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          // An Event with no source-of-truth binding pairs nothing; its row must come out of the run as it went in.
+          const event = await createItemWithClient(client, {
+            databaseId: eventsId,
+            properties: { name: "Dinner", date: "2026-11-27" },
+          });
+          return event.id;
+        }),
+      );
+      return { eventId: eventItemId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT properties->>'name' AS name, deleted_at IS NULL AS live FROM items WHERE id = $1",
+        [str(payload, "eventId")],
+        [{ name: "Dinner", live: true }],
+      );
+    },
+  },
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: {
     tenancy: "tenant",
     async seed(tenant) {
@@ -2866,12 +2891,13 @@ describe("background task isolation across two tenants: api runtime", () => {
   });
 
   describe("space tenants", () => {
-    /** The jobs a space runs that read or write rows: search indexing and value links. */
+    /** The jobs a space runs that read or write rows: search indexing, value links and the pairing of calendar copies. */
     const SPACE_JOB_NAMES = [
       CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL,
       CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS,
       CORE_TASK_NAMES.ITEM_SEARCH_PAGE_TEXT,
       CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE,
+      CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
     ] as const;
 
     let spaceOfA: Tenant;

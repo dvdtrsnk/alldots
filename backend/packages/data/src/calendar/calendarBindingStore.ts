@@ -92,6 +92,23 @@ export async function listEventBindings(
   return rows.map((row) => bindingOf(bindingRow.parse(row)));
 }
 
+const sourceOfTruthRow = z.object({ event_id: z.uuid() });
+
+/** The ids of the space Events whose active `sourceOfTruth` binding is another member's than `userId`. */
+export async function listSourceOfTruthEventIdsOfOthers(
+  client: Pool | PoolClient,
+  spaceId: string,
+  userId: string,
+): Promise<string[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT event_id FROM space_event_bindings
+      WHERE tenant_id = $1 AND state = 'active' AND role = 'sourceOfTruth' AND user_id <> $2
+      ORDER BY event_id`,
+    [spaceId, userId],
+  );
+  return rows.map((row) => sourceOfTruthRow.parse(row).event_id);
+}
+
 export interface MemberBindingKey {
   spaceId: string;
   /** The space Event the binding is of: the series master for a series. */

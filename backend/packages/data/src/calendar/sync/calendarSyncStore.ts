@@ -736,6 +736,36 @@ export async function getEventRemoteState(
   };
 }
 
+/**
+ * The remote states of live series masters and single Events (an exception's state is not one) whose provider UID is
+ * `icalUid`, in calendar and Event order.
+ */
+export async function listEventRemoteStatesByIcalUid(
+  client: Queryable,
+  icalUid: string,
+): Promise<(StoredRemoteEvent & { calendarItemId: string })[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT e.event_item_id, e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot,
+            false AS deleted
+       FROM event_remote_state e JOIN items i ON i.tenant_id = e.tenant_id AND i.id = e.event_item_id
+      WHERE e.base_snapshot->>'icalUid' = $1 AND e.base_snapshot->>'seriesRemoteId' IS NULL AND i.deleted_at IS NULL
+      ORDER BY e.calendar_item_id, e.event_item_id`,
+    [icalUid],
+  );
+  return rows.map((raw) => {
+    const row = eventRemoteRow.extend({ calendar_item_id: z.uuid() }).parse(raw);
+    return {
+      eventItemId: row.event_item_id,
+      calendarItemId: row.calendar_item_id,
+      remoteId: row.remote_id,
+      href: row.remote_href,
+      etag: row.etag,
+      baseSnapshot: row.base_snapshot,
+      deleted: row.deleted,
+    };
+  });
+}
+
 /** The Event that holds `remoteId` in the calendar, if any. */
 export async function findEventByRemoteId(
   client: Queryable,

@@ -31,6 +31,29 @@ export interface SpaceEventMatch {
 const uidRow = z.object({ id: z.uuid(), uid: z.string() });
 const occurrenceRow = z.object({ id: z.uuid(), recurrence_id: z.string() });
 
+/** The live occurrence items of the series, by `recurrenceId`; `recurrenceIds` limits them to those starts. */
+export async function listSeriesOccurrences(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  seriesId: string,
+  recurrenceIds: readonly string[] | null,
+): Promise<Map<string, string>> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT DISTINCT ON (properties->>'recurrenceId') id, properties->>'recurrenceId' AS recurrence_id
+       FROM items
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
+        AND ($4::text[] IS NULL OR properties->>'recurrenceId' = ANY($4::text[]))
+      ORDER BY properties->>'recurrenceId', id`,
+    [eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, seriesId, recurrenceIds],
+  );
+  return new Map(
+    rows.map((raw) => {
+      const occurrence = occurrenceRow.parse(raw);
+      return [occurrence.recurrence_id, occurrence.id];
+    }),
+  );
+}
+
 async function readMatches(
   client: PoolClient,
   spaceId: string,
@@ -50,21 +73,10 @@ async function readMatches(
   for (const raw of rows) {
     const row = uidRow.parse(raw);
     const recurrenceIds = lookups.find((lookup) => lookup.uid === row.uid)?.recurrenceIds ?? [];
-    const occurrences = new Map<string, string>();
-    if (recurrenceIds.length > 0) {
-      const found = await client.query<Record<string, unknown>>(
-        `SELECT DISTINCT ON (properties->>'recurrenceId') id, properties->>'recurrenceId' AS recurrence_id
-           FROM items
-          WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
-            AND properties->>'recurrenceId' = ANY($4::text[])
-          ORDER BY properties->>'recurrenceId', id`,
-        [events.id, EVENT_SERIES_ID_PROPERTY_KEY, row.id, recurrenceIds],
-      );
-      for (const occurrence of found.rows) {
-        const parsed = occurrenceRow.parse(occurrence);
-        occurrences.set(parsed.recurrence_id, parsed.id);
-      }
-    }
+    const occurrences =
+      recurrenceIds.length === 0
+        ? new Map<string, string>()
+        : await listSeriesOccurrences(client, events.id, row.id, recurrenceIds);
     matches.set(row.uid, { spaceId, eventId: row.id, occurrences });
   }
   return matches;

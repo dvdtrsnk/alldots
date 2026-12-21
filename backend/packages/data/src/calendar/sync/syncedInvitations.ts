@@ -209,6 +209,11 @@ async function lockLinkedInvitation(
   return null;
 }
 
+/** The live invitation linked to the Event, locked; `null` when the Event has none. */
+export async function lockInvitationOfEvent(client: PoolClient, eventItemId: string): Promise<ItemRow | null> {
+  return lockLinkedInvitation(client, await invitationsContext(client), eventItemId);
+}
+
 async function writeInvitation(
   client: PoolClient,
   context: InvitationsContext,
