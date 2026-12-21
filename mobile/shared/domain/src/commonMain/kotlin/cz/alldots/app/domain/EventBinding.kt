@@ -4,19 +4,29 @@ package cz.alldots.app.domain
 enum class EventBindingState { ACTIVE, ENDED }
 
 /**
- * The calendar a space event is bound to: that of the member [userId] (`null` once their account is gone), whose
- * switch [writeThrough] says whether the changes of other members are written to it. With [privateDetails] the space
- * keeps neither the description nor the link of the event.
+ * What a member's calendar is to a space event: the one its content is synced with ([SOURCE_OF_TRUTH]), a copy of it
+ * that only follows the event ([OBSERVER]), or the copy that carries the member's invitation and takes their answer
+ * ([ATTENDEE]).
  */
-data class EventBinding(
-    val state: EventBindingState,
-    val userId: String?,
+enum class EventBindingRole { SOURCE_OF_TRUTH, OBSERVER, ATTENDEE }
+
+/** A calendar a space event is bound to: that of the member [userId] (`null` once their account is gone). */
+data class EventBinding(val role: EventBindingRole, val state: EventBindingState, val userId: String?)
+
+/**
+ * The calendar bindings of a space event. [privateDetails] and [writeThrough] are those of the active
+ * [EventBindingRole.SOURCE_OF_TRUTH] binding and false without one: with [privateDetails] the space keeps neither the
+ * description nor the link of the event, and [writeThrough] says whether the changes of other members are written to
+ * that member's calendar.
+ */
+data class EventBindings(
+    val bindings: List<EventBinding>,
     val privateDetails: Boolean,
     val writeThrough: Boolean,
 )
 
-/** The calendar binding of an event of a space. */
+/** The calendar bindings of an event of a space. */
 interface EventBindingRepository {
-    /** The binding of the event [eventId], the series' master for an occurrence; `null` for an event with none. */
-    suspend fun binding(eventId: String): RepositoryResult<EventBinding?>
+    /** The bindings of the event [eventId], the series' master for an occurrence; none for an event with none. */
+    suspend fun bindings(eventId: String): RepositoryResult<EventBindings>
 }

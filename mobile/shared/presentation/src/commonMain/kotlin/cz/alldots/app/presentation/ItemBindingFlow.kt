@@ -3,7 +3,9 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.EventBinding
 import cz.alldots.app.domain.EventBindingRepository
+import cz.alldots.app.domain.EventBindingRole
 import cz.alldots.app.domain.EventBindingState
+import cz.alldots.app.domain.EventBindings
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -12,30 +14,30 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * The calendar binding of the space event of a Podrobnosti sheet, read again whenever the sheet reads its item. A failed
- * read keeps the binding the sheet shows. [member] names the member a binding's user id stands for, `null` when it
- * cannot; [changed] runs whenever the binding changed.
+ * The calendar bindings of the space event of a Podrobnosti sheet, read again whenever the sheet reads its item. A
+ * failed read keeps the bindings the sheet shows. [members] names the members a list of user ids stands for, those
+ * it cannot name left out; [changed] runs whenever the bindings changed.
  */
 internal class ItemBindingFlow(
     private val bindings: EventBindingRepository,
     private val scope: CoroutineScope,
     private val eventId: () -> String,
-    private val member: suspend (String) -> MemberView?,
+    private val members: suspend (List<String>) -> List<MemberView>,
     private val changed: () -> Unit,
 ) {
-    private var binding: EventBinding? = null
+    private var read: EventBindings? = null
     private var job: Job? = null
 
-    /** The binding as the sheet shows it; `null` for an event without one or before it was read. */
-    var shown: ItemBinding? = null
+    /** The active bindings as the sheet shows them, the source of truth first; empty until they were read. */
+    var shown: List<ItemBinding> = emptyList()
         private set
 
-    /** Reads the binding of the event, the series' master for an occurrence. */
+    /** Reads the bindings of the event, the series' master for an occurrence. */
     fun load() {
         job?.cancel()
         job = scope.launch {
             val result = try {
-                bindings.binding(eventId())
+                bindings.bindings(eventId())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -43,22 +45,35 @@ internal class ItemBindingFlow(
             }
             ensureActive()
             if (result !is RepositoryResult.Content) return@launch
-            val read = result.value
-            val named = read?.userId?.let { member(it) }
+            val active = result.value.bindings.filter { it.state == EventBindingState.ACTIVE }
+            val named = members(active.mapNotNull { it.userId }).associateBy { it.userId }
             ensureActive()
-            binding = read
-            shown = read?.let { ItemBinding(it.state.toItem(), named) }
+            read = result.value
+            shown = active.sortedBy { it.role }.map { ItemBinding(it.role.toItem(), it.userId?.let(named::get)) }
             changed()
         }
     }
 
+    /** Whether the event has bindings and none of them is an active source of truth any more. */
+    fun ended(): Boolean = read?.let { all -> all.bindings.isNotEmpty() && all.activeSourceOfTruth() == null } == true
+
     /** Whether the content of the event is another member's to change: they sync it with their calendar. */
-    fun locks(me: String?): Boolean = binding?.let {
-        it.state == EventBindingState.ACTIVE && it.userId != me && !it.writeThrough
+    fun locks(me: String?): Boolean = read?.let {
+        val source = it.activeSourceOfTruth()
+        source != null && source.userId != me && !it.writeThrough
     } == true
+
+    /** Whether the person's answer to the event goes through their own calendar: it carries their invitation. */
+    fun answersThroughCalendar(me: String?): Boolean = me != null && read?.bindings.orEmpty().any {
+        it.state == EventBindingState.ACTIVE && it.role == EventBindingRole.ATTENDEE && it.userId == me
+    }
 }
 
-private fun EventBindingState.toItem(): ItemBindingState = when (this) {
-    EventBindingState.ACTIVE -> ItemBindingState.ACTIVE
-    EventBindingState.ENDED -> ItemBindingState.ENDED
+private fun EventBindings.activeSourceOfTruth(): EventBinding? =
+    bindings.firstOrNull { it.role == EventBindingRole.SOURCE_OF_TRUTH && it.state == EventBindingState.ACTIVE }
+
+private fun EventBindingRole.toItem(): ItemBindingRole = when (this) {
+    EventBindingRole.SOURCE_OF_TRUTH -> ItemBindingRole.SOURCE_OF_TRUTH
+    EventBindingRole.OBSERVER -> ItemBindingRole.OBSERVER
+    EventBindingRole.ATTENDEE -> ItemBindingRole.ATTENDEE
 }

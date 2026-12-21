@@ -144,9 +144,9 @@ class ItemDetailsViewModel internal constructor(
                 bindings,
                 viewModelScope,
                 eventId = { item?.let { it.series?.seriesId ?: it.id } ?: itemId },
-                member = { userId ->
-                    names = dependencies.directory?.namesFor(listOf(userId), names) ?: names
-                    names?.views(listOf(userId))?.firstOrNull()
+                members = { userIds ->
+                    names = dependencies.directory?.namesFor(userIds, names) ?: names
+                    names?.views(userIds).orEmpty()
                 },
                 changed = { publish() },
             )
@@ -504,7 +504,9 @@ class ItemDetailsViewModel internal constructor(
                 shareProjectsPhase = share?.projectsPhase ?: ChoicesPhase.IDLE,
                 sharing = share?.saving == true,
                 shareRefusal = share?.refusal,
-                binding = calendarBinding?.shown,
+                bindings = calendarBinding?.shown.orEmpty(),
+                bindingEnded = calendarBinding?.ended() == true,
+                responseGoesToCalendar = calendarBinding?.answersThroughCalendar(dependencies.directory?.me) == true,
                 cancelled = current.cancelled,
                 bindingReadOnly = calendarBinding?.locks(dependencies.directory?.me) == true,
                 habit = habitsEnabled && habit?.tracked == true,

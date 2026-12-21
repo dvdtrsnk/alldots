@@ -8,41 +8,56 @@ private typealias Details = SharedItemDetailsScreenModel
 extension SharedDetailsMappingTests {
 
     @MainActor
-    func testDetailsMapTheCalendarBindingOfASpaceEvent() {
+    func testDetailsMapTheCalendarBindingsOfASpaceEvent() {
         let none = Details.state(detailsState(.content, kind: .event, inSpace: true))
-        XCTAssertNil(none.binding)
+        XCTAssertEqual(none.bindings, [])
+        XCTAssertFalse(none.bindingEnded)
+        XCTAssertFalse(none.responseGoesToCalendar)
         XCTAssertFalse(none.cancelled)
         XCTAssertFalse(none.bindingReadOnly)
         XCTAssertFalse(none.bindingRefused)
 
-        let member = SharedSDK.MemberView(userId: "u3", name: "Eva", former: false)
-        let active = Details.state(detailsState(
+        let eva = SharedSDK.MemberView(userId: "u3", name: "Eva", former: false)
+        let bound = Details.state(detailsState(
             .content,
             kind: .event,
             inSpace: true,
-            binding: SharedSDK.ItemBinding(state: .active, member: member),
+            bindings: [
+                SharedSDK.ItemBinding(role: .sourceOfTruth, member: eva),
+                SharedSDK.ItemBinding(role: .attendee, member: nil)
+            ],
+            bindingEnded: true,
+            responseGoesToCalendar: true,
             cancelled: true,
             bindingReadOnly: true,
             bindingRefused: true
         ))
         XCTAssertEqual(
-            active.binding,
-            ItemBinding(state: .active, member: CoreKit.MemberView(userId: "u3", name: "Eva", former: false))
+            bound.bindings,
+            [
+                ItemBinding(
+                    role: .sourceOfTruth,
+                    member: CoreKit.MemberView(userId: "u3", name: "Eva", former: false)
+                ),
+                ItemBinding(role: .attendee, member: nil)
+            ]
         )
-        XCTAssertTrue(active.cancelled)
-        XCTAssertTrue(active.bindingReadOnly)
-        XCTAssertTrue(active.bindingRefused)
+        XCTAssertTrue(bound.bindingEnded)
+        XCTAssertTrue(bound.responseGoesToCalendar)
+        XCTAssertTrue(bound.cancelled)
+        XCTAssertTrue(bound.bindingReadOnly)
+        XCTAssertTrue(bound.bindingRefused)
     }
 
     @MainActor
-    func testDetailsMapEveryBindingState() {
-        typealias Pair = (SharedSDK.ItemBindingState, CoreKit.ItemBindingState)
-        let pairs: [Pair] = [(.active, .active), (.ended, .ended)]
+    func testDetailsMapEveryBindingRole() {
+        typealias Pair = (SharedSDK.ItemBindingRole, CoreKit.ItemBindingRole)
+        let pairs: [Pair] = [(.sourceOfTruth, .sourceOfTruth), (.observer, .observer), (.attendee, .attendee)]
         for (shared, expected) in pairs {
             let state = Details.state(detailsState(
-                .content, inSpace: true, binding: SharedSDK.ItemBinding(state: shared, member: nil)
+                .content, inSpace: true, bindings: [SharedSDK.ItemBinding(role: shared, member: nil)]
             ))
-            XCTAssertEqual(state.binding, ItemBinding(state: expected, member: nil))
+            XCTAssertEqual(state.bindings, [ItemBinding(role: expected, member: nil)])
         }
     }
 }

@@ -953,13 +953,19 @@ page is loaded again, because the server never shows it again. A failed write le
 The Apple page offers Copy and Subscribe in Calendar (the same address with the `webcal` scheme) for that address, and
 asks before it replaces or revokes a link.
 
-A space event can be synced with the calendar of the member who shared it. The Podrobnosti sheet of a space event reads
-`GET /api/events/<id>/binding` (`EventBindingRepository`; the series' master for an occurrence, `404` is no binding) with
-every read of its item, and the Events property `cancelled`. `ItemDetailsState.binding` names the member whose calendar
-it follows, from the space's members list, or says the binding ended; `cancelled` says the provider deleted or cancelled
-the event. While the binding is active, the person is not its member and the member's switch (`writeThrough`) is off,
-`bindingReadOnly` keeps the content read-only, every action but the member's own values and reminder being dropped as for
-a viewer; the rest of the space stays writable. A write the server refuses with `403 calendar_binding_read_only` is
+A space event can be bound to the calendars of several members, each with a role: the calendar its content is synced with
+(`sourceOfTruth`), a copy that follows it (`observer`) or the copy that carries a member's invitation (`attendee`). The
+Podrobnosti sheet of a space event reads `GET /api/events/<id>/bindings` (`EventBindingRepository`; the series' master
+for an occurrence, an empty list or `404` is no binding) with every read of its item, and the Events property
+`cancelled`. `ItemDetailsState.bindings` lists the active bindings, the source of truth first, each with its role and the
+member whose calendar it is, named from the space's members list (former members included); `bindingEnded` says the event
+has bindings but no active source of truth; `cancelled` says the provider deleted or cancelled the event. The Apple
+sheet says "Synced with <name>'s calendar" for the source of truth, "Also in <name>'s calendar" for an observer and
+"<name>'s invitation" for an attendee, or "No longer syncs with a calendar" for `bindingEnded`. `responseGoesToCalendar`
+holds when the person has an active `attendee` binding: their own answer to the event is then sent through their calendar,
+which the Apple sheet says under the answer's picker; this layer does not send it. While an active source of truth
+belongs to another member and its switch (`writeThrough`) is off, `bindingReadOnly` keeps the content read-only, every
+action but the member's own values and reminder being dropped as for a viewer; the rest of the space stays writable. A write the server refuses with `403 calendar_binding_read_only` is
 counted by the space's `SpaceAccess` (`bindingRefusals`) instead of ending the member's right to write, so the sheet shows
 `bindingRefused`, which `DismissNotice` clears, and reads the binding again. The member's switch is read and set on the
 space settings page through `SpacesRepository.writeThrough` and `setWriteThrough`
