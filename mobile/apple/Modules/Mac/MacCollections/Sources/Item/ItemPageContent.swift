@@ -1,0 +1,234 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// What the page of an item shows from top to bottom.
+struct ItemPageContent: View {
+
+    // MARK: - Dependencies
+    let state: ItemState
+    let header: ItemHeader
+    @ObservedObject var store: ItemStore
+    let isNarrow: Bool
+    let commit: (ItemAction.Edit) -> Void
+    let openRelated: (RelatedView) -> Void
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if DatabaseKey.isMedia(header.databaseKey) {
+                MediaHead(state: state, header: header, isNarrow: isNarrow, commit: commit)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    mark
+                    ItemTitleField(title: header.title, size: isNarrow ? 22 : 28, commit: commit)
+                }
+            }
+            if header.databaseKey == DatabaseKey.files { FilePanel(store: store) }
+            PropertyList(
+                fields: PropertyLayout(state.fields, databaseKey: header.databaseKey),
+                all: state.fields,
+                store: store,
+                isNarrow: isNarrow,
+                commit: commit
+            )
+            if let project = state.project {
+                SubprojectsSection(projectId: header.itemId, project: project) { store.send(.project($0)) }
+            }
+            if !related.isEmpty { RelatedCollections(related: related, open: openRelated) }
+            Divider()
+            notes
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Subviews
+private extension ItemPageContent {
+
+    @ViewBuilder var mark: some View {
+        if header.databaseKey == DatabaseKey.projects {
+            MacPageIconView(MacDestination.project(id: header.itemId).kindIcon, size: isNarrow ? 34 : 44)
+        } else {
+            ItemBadge(
+                title: header.title,
+                tint: Color(macHex: header.color) ?? Theme.Colors.appAccent,
+                isRound: DatabaseKey.isRound(header.databaseKey),
+                label: fileType,
+                size: isNarrow ? 36 : 46
+            )
+        }
+    }
+
+    var fileType: String? {
+        guard header.databaseKey == DatabaseKey.files, case .choices(let options)? = state.fields
+            .first(where: { $0.propertyKey == "type" })?.content else { return nil }
+        return options.first?.label
+    }
+
+    /// The projects below a project have a section of their own.
+    var related: [RelatedView] {
+        state.project == nil ? state.related : state.related.filter { $0.databaseKey != DatabaseKey.projects }
+    }
+
+    /// A film keeps its notes in a property; every other item has a page of notes.
+    @ViewBuilder var notes: some View {
+        if let field = state.fields.first(where: { $0.propertyKey == PropertyLayout.notes }) {
+            NotesField(field: field, commit: commit)
+        } else {
+            MacEmbeddedPage(.note(itemId: header.itemId))
+                .frame(minHeight: 220, alignment: .top)
+                .id(header.itemId)
+        }
+    }
+}
+
+/// The title of an item, written in place over as many lines as it takes. Return and leaving the field save it,
+/// Escape puts the old one back; a title is never empty.
+struct ItemTitleField: View {
+
+    // MARK: - Dependencies
+    let title: String
+    let size: CGFloat
+    let commit: (ItemAction.Edit) -> Void
+
+    // MARK: - State
+    @State private var draft = ""
+    @FocusState private var isFocused: Bool
+
+    // MARK: - Body
+    var body: some View {
+        TextField(text: $draft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
+            .textFieldStyle(.plain)
+            .font(.system(size: size, weight: .bold))
+            .focused($isFocused)
+            .singleLineTitle($draft) { isFocused = false }
+            .onExitCommand {
+                draft = title
+                isFocused = false
+            }
+            .onChange(of: title, initial: true) { _, title in if !isFocused { draft = title } }
+            .onChange(of: isFocused) { _, isFocused in if !isFocused { save() } }
+            .accessibilityIdentifier(MacCollectionsIdentifiers.itemTitle)
+    }
+
+    private func save() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { draft = title } else if trimmed != title { commit(.rename(trimmed)) }
+    }
+}
+
+/// A long text property written in place, such as the notes of a film; it is saved when the person leaves the field.
+struct NotesField: View {
+
+    // MARK: - Dependencies
+    let field: FieldView
+    let commit: (ItemAction.Edit) -> Void
+    @Environment(\.macTextScale)
+    private var scale
+
+    // MARK: - State
+    @State private var draft = ""
+    @FocusState private var isFocused: Bool
+
+    // MARK: - Body
+    var body: some View {
+        TextField(text: $draft, axis: .vertical) { Text("item.media.notes.placeholder", bundle: .module) }
+            .textFieldStyle(.plain)
+            .font(MacTypography.reading(scale: scale))
+            .lineSpacing(4)
+            .focused($isFocused)
+            .disabled(!field.editable)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+            .contentShape(.rect)
+            .onTapGesture { isFocused = true }
+            .onChange(of: saved, initial: true) { _, saved in if !isFocused { draft = saved } }
+            .onChange(of: isFocused) { _, isFocused in if !isFocused { save() } }
+            .onDisappear(perform: save)
+            .accessibilityIdentifier(MacCollectionsIdentifiers.itemNotes)
+    }
+
+    private var saved: String { if case .text(let text) = field.content { text } else { "" } }
+
+    private func save() {
+        if draft != saved { commit(.setText(propertyKey: field.propertyKey, text: draft)) }
+    }
+}
+
+/// The collections connected to an item, each with how many items it holds. One a project has nothing in is there
+/// too, quieter, because it is where a first file or event is added.
+struct RelatedCollections: View {
+
+    // MARK: - Dependencies
+    let related: [RelatedView]
+    let open: (RelatedView) -> Void
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ItemSectionTitle(title: Text("item.related", bundle: .module))
+            FlowLayout(spacing: 6) {
+                ForEach(related) { collection in
+                    RelatedButton(collection: collection) { open(collection) }
+                }
+            }
+        }
+    }
+}
+
+private struct RelatedButton: View {
+
+    // MARK: - Dependencies
+    let collection: RelatedView
+    let action: () -> Void
+    @State private var isHovering = false
+
+    // MARK: - Body
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(tint))
+                Text(verbatim: collection.name)
+                    .foregroundStyle(isEmpty ? .secondary : .primary)
+                if !isEmpty {
+                    Text(verbatim: String(collection.count)).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            .font(MacTypography.body)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                Color.primary.opacity(isHovering ? 0.08 : (isEmpty ? 0.02 : 0.045)),
+                in: .rect(cornerRadius: MacMetrics.Radius.small)
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .accessibilityValue(Text(verbatim: String(collection.count)))
+        .accessibilityIdentifier(MacCollectionsIdentifiers.relatedPrefix + (collection.databaseKey ?? collection.id))
+    }
+
+    private var isEmpty: Bool { collection.count == 0 }
+
+    private var tint: Color { Color(macHex: collection.color) ?? Theme.Colors.appAccent }
+
+    private var symbol: String {
+        collection.databaseKey == DatabaseKey.threads
+            ? "envelope"
+            : MacSymbols.collection(icon: collection.icon, ownerModuleId: collection.databaseKey ?? "")
+    }
+}
+
+/// The quiet name over a part of an item's page.
+struct ItemSectionTitle: View {
+
+    let title: Text
+
+    var body: some View {
+        title.font(MacTypography.groupHeader).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+    }
+}

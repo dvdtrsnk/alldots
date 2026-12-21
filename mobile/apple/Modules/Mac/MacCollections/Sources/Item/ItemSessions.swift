@@ -1,0 +1,144 @@
+import Combine
+import CoreKit
+import DesignSystem
+import MacKit
+import QuickLook
+import SwiftUI
+
+/// The items a page changes without showing them: the rows of a table whose value is picked, that are deleted or
+/// whose file is looked at. Each has its own shared ViewModel, which lives on after the popover that asked for it, so
+/// that a write it began is finished and what it answers (a refusal, the offer to close subprojects) is shown.
+@MainActor
+final class ItemSessions: ObservableObject {
+
+    // MARK: - Session
+    @MainActor
+    final class Session: Identifiable {
+
+        let id: String
+        let store: ItemStore
+        let edits = ItemEditQueue()
+        private var waiting: [(ItemStore) -> Void] = []
+
+        init(id: String, store: ItemStore) {
+            self.id = id
+            self.store = store
+        }
+
+        /// Runs `action` once the item is read, at once when it is.
+        func whenRead(_ action: @escaping (ItemStore) -> Void) {
+            if store.state.phase == .content { action(store) } else { waiting.append(action) }
+        }
+
+        func follow(_ state: ItemState) {
+            edits.follow(state, in: store)
+            guard state.phase == .content, !waiting.isEmpty else { return }
+            let actions = waiting
+            waiting = []
+            actions.forEach { $0(store) }
+        }
+
+        var isBusy: Bool {
+            let state = store.state
+            return !waiting.isEmpty || edits.isBusy || state.saving || state.deletion != nil || state.preview != nil || state.project?.closeOffer != nil
+                || state.project?.closing == true
+        }
+    }
+
+    // MARK: - Properties
+    @Published private(set) var open: [Session] = []
+    /// How many idle items stay, so that going back to a row finds it read.
+    private let kept = 3
+
+    // MARK: - Methods
+    /// The session of the item `id`, made when there is none.
+    func session(_ id: String, databaseKey: String?, models: (any ScreenModelFactory)?) -> Session? {
+        if let session = open.first(where: { $0.id == id }) { return session }
+        guard let models else { return nil }
+        let session = Session(id: id, store: ItemStore(models.makeItem(itemId: id, databaseKey: databaseKey)))
+        let idle = open.filter { !$0.isBusy }
+        let dropped = Set(idle.dropLast(kept).map(\.id))
+        open = open.filter { !dropped.contains($0.id) } + [session]
+        return session
+    }
+
+    func close(_ id: String) { open.removeAll { $0.id == id } }
+}
+
+/// Follows the open sessions behind a page and shows what they have to say.
+struct ItemSessionHost: View {
+
+    // MARK: - Dependencies
+    @ObservedObject var sessions: ItemSessions
+
+    // MARK: - Body
+    var body: some View {
+        ZStack {
+            ForEach(sessions.open) { session in
+                SessionView(session: session, store: session.store) { sessions.close(session.id) }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct SessionView: View {
+
+    // MARK: - Dependencies
+    let session: ItemSessions.Session
+    @ObservedObject var store: ItemStore
+    let close: () -> Void
+
+    // MARK: - Body
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .observing(store) { effect in if effect == .close { close() } }
+            .onChange(of: store.state) { _, state in session.follow(state) }
+            .itemAlerts(store)
+            .filePreview(store)
+    }
+}
+
+// MARK: - Preview
+extension View {
+
+    /// Shows the file `store` downloads in the system's Quick Look panel, and tells it when the panel closes; not on a
+    /// page that shows the file itself (`isInline`).
+    @ViewBuilder
+    func filePreview(_ store: ItemStore, isInline: Bool = false) -> some View {
+        if isInline { self } else { modifier(FilePreview(store: store)) }
+    }
+}
+
+private struct FilePreview: ViewModifier {
+
+    // MARK: - Dependencies
+    @ObservedObject var store: ItemStore
+    @State private var url: URL?
+
+    // MARK: - Body
+    func body(content: Content) -> some View {
+        content
+            .quickLookPreview($url)
+            .onChange(of: store.state.preview) { _, preview in
+                if let preview, preview.status == .ready { url = TemporaryFile.write(preview) }
+            }
+            .onChange(of: url) { old, new in
+                if let old, old != new { TemporaryFile.remove(old) }
+                if new == nil, store.state.preview != nil { store.send(.preview(.close)) }
+            }
+            .onDisappear { if let url { TemporaryFile.remove(url) } }
+            .alert(
+                Text("preview.failed", bundle: .module),
+                isPresented: Binding(
+                    get: { store.state.preview?.status == .error },
+                    set: { if !$0 { store.send(.preview(.close)) } }
+                )
+            ) {
+                Button { store.send(.preview(.close)) } label: { Text("collection.writeFailed.ok", bundle: .module) }
+            } message: {
+                Text(verbatim: (store.state.preview?.failure).macMessage)
+            }
+    }
+}
