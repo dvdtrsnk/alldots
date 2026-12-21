@@ -387,7 +387,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     Its `status` `accepted`, `tentative` or `declined` becomes the member's `response` on the space Event, written
     before the personal step by the system writer in a space transaction of the member; `pending`, `acknowledged` and
     `cancelled` write no response.
-- **Merge proposals** (`calendar/eventMergeProposals.ts`, `eventMergeProposalAccept.ts`). A personal Event of an
+- **Merge proposals** (`calendar/eventMergeProposals.ts`, `calendar/eventMergeProposalAccept.ts`). A personal Event of an
   account calendar with the same `name` (trimmed, ignoring case), `date` and `timeFrom` (empty for an all-day Event) as a
   live, not cancelled series master or single Event of one of the member's spaces, but another UID, is proposed for a
   merge and never merged on its own. The member's tenant holds the proposal in `event_merge_proposals` (`state` `open`,
