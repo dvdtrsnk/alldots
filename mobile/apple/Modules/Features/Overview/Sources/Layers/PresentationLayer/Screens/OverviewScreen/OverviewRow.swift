@@ -67,11 +67,7 @@ private struct OverviewRowLabel: View {
                 row.title
                 if let subtitle = row.subtitle { subtitle }
             } icon: {
-                Image(systemName: row.symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(row.tile, in: .rect(cornerRadius: 8))
+                AppIconTile(symbol: row.symbol, tint: row.tile)
             }
         }
         .contentShape(.rect)
