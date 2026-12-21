@@ -8023,7 +8023,7 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     });
     // A binding is made by attaching an account calendar Event, which this tenant has none of.
     await adminPool.query(
-      "INSERT INTO space_event_bindings (tenant_id, event_id, user_id, private_details, state, ended_at) VALUES ($1, $2, NULL, false, 'ended', now())",
+      "INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state, ended_at) VALUES ($1, $2, NULL, 'sourceOfTruth', gen_random_uuid(), true, false, 'ended', now())",
       [tenantId, event.id],
     );
     const hostEvents = (await chokePoint.listProperties(tasksDatabaseId)).find(
