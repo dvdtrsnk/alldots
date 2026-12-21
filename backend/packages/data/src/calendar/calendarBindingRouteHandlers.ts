@@ -10,6 +10,7 @@ import {
 } from "../customRoute.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { attachEventToSpace, type AttachEventToSpaceResult } from "./calendarBinding.js";
+import { getCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { getSpaceEventBinding, type SpaceEventBinding } from "./calendarBindingStore.js";
 import { parseOccurrenceId } from "./eventOccurrenceId.js";
 
@@ -55,15 +56,17 @@ export function createAttachEventToSpaceRouteHandler(pool: Pool) {
 }
 
 /**
- * `GET /api/events/:id/binding`, in a space only: the binding of the space Event, 404 when it has none and for the
- * personal form.
+ * `GET /api/events/:id/binding`, in a space only: the binding of the space Event with the binding member's switch
+ * `writeThrough`, 404 when it has none and for the personal form.
  */
 export function createEventBindingRouteHandler(pool: Pool) {
-  return async (ctx: RouteParams): Promise<CustomRouteResult<SpaceEventBinding>> => {
+  return async (ctx: RouteParams): Promise<CustomRouteResult<SpaceEventBinding & { writeThrough: boolean }>> => {
     const scope = currentTenantScope();
     if (scope?.kind !== "tenant" || scope.member === undefined) throw new NotFoundError("Not found");
     const binding = await getSpaceEventBinding(pool, scope.tenantId, requireUuidParam(ctx.params, "id"));
     if (binding === null) throw new NotFoundError("Not found");
-    return { status: 200, body: binding };
+    const writeThrough =
+      binding.userId !== null && (await getCalendarWriteThrough(pool, scope.tenantId, binding.userId));
+    return { status: 200, body: { ...binding, writeThrough } };
   };
 }

@@ -631,6 +631,19 @@ async function expectFeedLinkRoutePersonalFormRefused(request: Request): Promise
   }
 }
 
+/** The personal form of a calendar write-through route is a 404 for every caller, and switches nothing on. */
+async function expectWriteThroughRoutePersonalFormRefused(request: Request): Promise<void> {
+  for (const tenant of [a, b]) {
+    const answer = await send(tenant.member, request);
+    expect([tenant.member.email, answer.status]).toEqual([tenant.member.email, 404]);
+    const { rows } = await adminPool.query<{ n: string }>(
+      "SELECT count(*) AS n FROM tenant_memberships WHERE user_id = $1 AND calendar_write_through",
+      [tenant.member.userId],
+    );
+    expect(rows[0]?.n).toBe("0");
+  }
+}
+
 /** `text` holds every one of `present` and none of `absent`. */
 function expectText(text: string, present: readonly string[], absent: readonly string[]): void {
   expect({
@@ -5266,6 +5279,10 @@ const ROUTE_CASES: Record<string, RouteCase> = {
   "calendar feed link status": () => expectFeedLinkRoutePersonalFormRefused(GET("/api/calendar/feed-link")),
   "calendar feed link replace": () => expectFeedLinkRoutePersonalFormRefused(POST("/api/calendar/feed-link", {})),
   "calendar feed link revoke": () => expectFeedLinkRoutePersonalFormRefused(DELETE("/api/calendar/feed-link")),
+  // The switch belongs to a member of a space, so every caller's personal form is a 404 that switches nothing on.
+  "calendar write-through status": () => expectWriteThroughRoutePersonalFormRefused(GET("/api/calendar/write-through")),
+  "calendar write-through set": () =>
+    expectWriteThroughRoutePersonalFormRefused(PUT("/api/calendar/write-through", { writeThrough: true })),
   // A's calendar holds more of everything than B's, so a leaked count would show in B's answer.
   "calendar cancellation impact": async () => {
     const seed = async (tenant: TenantFixture, eventCount: number): Promise<{ calendarId: string; ids: string[] }> => {
@@ -8260,6 +8277,12 @@ const SPACE_CASES: Record<string, SpaceCase> = {
   "calendar feed link status": { success: 200, slots: [], build: () => GET("/api/calendar/feed-link") },
   "calendar feed link replace": { success: 200, slots: [], build: () => POST("/api/calendar/feed-link", {}) },
   "calendar feed link revoke": { success: 204, slots: [], build: () => DELETE("/api/calendar/feed-link") },
+  "calendar write-through status": { success: 200, slots: [], build: () => GET("/api/calendar/write-through") },
+  "calendar write-through set": {
+    success: 200,
+    slots: [],
+    build: () => PUT("/api/calendar/write-through", { writeThrough: false }),
+  },
   "calendar timeline": {
     success: 200,
     slots: [],

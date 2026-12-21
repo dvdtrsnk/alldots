@@ -147,6 +147,11 @@ Reference implementation: project agent guidance drift
   row lock) and re-queues the push, which merges the provider's change per field against the last
   base, the provider winning a field changed on both sides
   (`data/calendar/sync/eventPushJob.ts`).
+- A change of a bound space Event's pushed properties records its intent in `bound_event_push_state` in the write's
+  transaction and queues `calendarBoundEventPush` (`data/calendar/sync/boundEventPushHooks.ts`). The job runs in the
+  space, calls the provider with no transaction open, and stores the result in the binding member's tenant and then
+  the status in the space, one transaction per scope in sequence, so a retry after a failure between them finishes the
+  bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`).
 
 ## Exactly-once approved operations
 

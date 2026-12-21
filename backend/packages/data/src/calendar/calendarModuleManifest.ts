@@ -13,6 +13,10 @@ export {
   createCalendarFeedLinkRevokeRouteHandler,
   createCalendarFeedLinkStatusRouteHandler,
 } from "./spaceCalendarFeedLinkRouteHandlers.js";
+export {
+  createCalendarWriteThroughSetRouteHandler,
+  createCalendarWriteThroughStatusRouteHandler,
+} from "./calendarWriteThroughRouteHandlers.js";
 export { calendarSendEventInvitationPayloadSchema, handleCalendarSendEventInvitation } from "./eventInvitationJob.js";
 export { calendarSendInvitationReplyPayloadSchema, handleCalendarSendInvitationReply } from "./invitationReplyJob.js";
 export { createCalendarCancellationImpactRouteHandler } from "./cancellationImpactRouteHandler.js";
@@ -177,6 +181,24 @@ export const manifest: ModuleManifest = {
       handlerExport: "createCalendarFeedLinkRevokeRouteHandler",
       space: "read",
       // Deletes the member's own link row.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "calendarWriteThroughStatus",
+      method: "GET",
+      path: "/api/calendar/write-through",
+      handlerExport: "createCalendarWriteThroughStatusRouteHandler",
+      space: "read",
+      // Reports the member's own switch, which is a column of their membership row.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "calendarWriteThroughSet",
+      method: "PUT",
+      path: "/api/calendar/write-through",
+      handlerExport: "createCalendarWriteThroughSetRouteHandler",
+      space: "write",
+      // Sets the member's own switch, which is a column of their membership row.
       justification: "transactional-semantics",
     },
     {

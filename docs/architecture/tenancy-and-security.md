@@ -62,7 +62,7 @@ status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names 
 - `tenants.kind` is `personal` or `space`. A personal tenant belongs to exactly one user, through
   `users.tenant_id`. A space has no row in `users`: a trigger on `users` refuses a user bound to a tenant of
   another kind, on insert and on a change of `tenant_id`.
-- `tenant_memberships(tenant_id, user_id, role, state, created_at, state_changed_at)` is global, with the
+- `tenant_memberships(tenant_id, user_id, role, state, created_at, state_changed_at, calendar_write_through)` is global, with the
   primary key `(tenant_id, user_id)`. `role` is `owner`, `editor` or `viewer`; `state` is `active`, `left` or
   `removed`. A row stays after the member leaves or is removed, so a reference to that member stays valid.
 - A tenant has at most one `active` `owner`, held by a partial unique index. An owner row in state `left` or
@@ -360,7 +360,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   clear, skip), a task series' edit and occurrence materialization, a task's host events, completion in an event and
   day time, an event series' occurrence materialization, end and split, and the duplicate of a calendar item, and the
   calendar's timeline, agenda and cancellation impact (`read`), and the member's own calendar feed link (`GET`, `POST`
-  and `DELETE /api/calendar/feed-link`, `read`, answering 404 in the personal form), the recordings and transcripts
+  and `DELETE /api/calendar/feed-link`, `read`, answering 404 in the personal form; `GET` is `read` and `PUT
+  /api/calendar/write-through` is `write` and sets the member's own `calendar_write_through`, 404 in the personal
+  form), the recordings and transcripts
   (`POST /api/transcriptions` and its rerun, `DELETE /api/transcripts/:id`, a speaker's assignment and an action item's
   state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
   an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
