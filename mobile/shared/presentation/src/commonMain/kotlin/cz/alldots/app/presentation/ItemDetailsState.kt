@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.EventMergeRefusal
 import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.EventShareRefusal
 import cz.alldots.app.core.FailureKind
@@ -126,6 +127,12 @@ data class ItemDetailsState(
     val sharing: Boolean = false,
     /** Why the server refused to move the event; the event is as it was. */
     val shareRefusal: EventShareRefusal? = null,
+    /** The space events this personal event looks like, which the person may merge it into; empty until read. */
+    val mergeProposals: List<ItemMergeProposal> = emptyList(),
+    /** The event is being merged into a space event, or was: no other proposal can be accepted. */
+    val merging: Boolean = false,
+    /** Why the server refused to merge the event; both events are as they were. */
+    val mergeRefusal: EventMergeRefusal? = null,
     /** The calendars the event of a space is bound to, the source of truth first; empty for an event with none. */
     val bindings: List<ItemBinding> = emptyList(),
     /** The event has bindings and none follows a calendar as its source of truth any more. */

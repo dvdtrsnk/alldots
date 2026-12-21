@@ -12,6 +12,7 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendance
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.EventBindingRepository
+import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.EventInvitee
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.Habit
@@ -270,6 +271,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         spaceChanges: Flow<Unit> = emptyFlow(),
         sharing: EventSharing? = null,
         bindings: EventBindingRepository? = null,
+        merges: EventMergeRepository? = null,
     ) = WorkViewModelFactory(
         taskRepository,
         itemRepository,
@@ -287,6 +289,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         spaceChanges,
         sharing,
         bindings,
+        merges,
     )
 }
 

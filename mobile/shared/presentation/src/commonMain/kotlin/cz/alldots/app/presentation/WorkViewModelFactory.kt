@@ -5,6 +5,7 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventBindingRepository
+import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -44,6 +45,7 @@ class WorkViewModelFactory(
     spaceChanges: Flow<Unit> = emptyFlow(),
     sharing: EventSharing? = null,
     bindings: EventBindingRepository? = null,
+    merges: EventMergeRepository? = null,
 ) {
     private val tasksDependencies = TasksDependencies(
         tasks,
@@ -72,6 +74,7 @@ class WorkViewModelFactory(
             directory,
             sharing,
             bindings,
+            merges,
         )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */

@@ -22,6 +22,7 @@ import cz.alldots.app.data.FileMailThreadListCache
 import cz.alldots.app.data.HttpAuthRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
+import cz.alldots.app.data.HttpEventMergeRepository
 import cz.alldots.app.data.HttpEventSharingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
@@ -299,6 +300,7 @@ class HomeSDK(
         sharing = EventSharing(spacesRepository, HttpEventSharingRepository(auth.api)) { spaceId ->
             space(spaceId).catalog
         },
+        merges = HttpEventMergeRepository(auth.api),
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */

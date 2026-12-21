@@ -54,7 +54,8 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetAssignees, is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel,
         is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
         is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
-        ItemDetailsAction.DismissShareRefusal,
+        ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
+        is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal,
         -> null
     }
 
@@ -112,7 +113,8 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAlert,
         is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote,
         is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
-        ItemDetailsAction.DismissShareRefusal,
+        ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
+        is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal,
         -> null
     }
 
@@ -141,7 +143,8 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAssignees, is ItemDetailsAction.SetAlert,
             is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote,
             is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
-            ItemDetailsAction.DismissShareRefusal,
+            ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
+            is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }
