@@ -3,8 +3,9 @@ import XCTest
 /// Measures how the pages the Overview leads to open from what the device keeps. The first phase signs in to the
 /// development server and lets the Overview read its pages ahead; the second starts the app without a connection
 /// (`-AlldotsDebugOffline YES`) and opens every target, recording how long the tap took to settle and whether a
-/// spinner or an error was still showing. The credentials come from the environment of the runner
-/// (`TEST_RUNNER_ALLDOTS_EMAIL`, `TEST_RUNNER_ALLDOTS_PASSWORD`). Each result is attached as a line of text.
+/// spinner or an error was still showing. The credentials are read from `ALLDOTS_EMAIL` and `ALLDOTS_PASSWORD`, which
+/// `xcodebuild` passes on from the runner's `TEST_RUNNER_ALLDOTS_EMAIL` and `TEST_RUNNER_ALLDOTS_PASSWORD`. Each result
+/// is attached as a line of text.
 final class OverviewInstantTests: XCTestCase {
 
     private static let warmupSeconds: TimeInterval = 90

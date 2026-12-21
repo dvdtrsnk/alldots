@@ -79,7 +79,8 @@ data class MailFacetsState(
  * for a list that is not a search.
  *
  * [fromCache] is `true` while the rows are the ones the device kept for this view and the server has not answered
- * yet; a refresh that fails then keeps them and raises [actionFailed].
+ * yet; a refresh that fails then keeps them, and raises [actionFailed] unless the server was not reached
+ * ([FailureKind.UNAVAILABLE]).
  */
 data class MailThreadsState(
     val phase: MailThreadsPhase = MailThreadsPhase.LOADING,
