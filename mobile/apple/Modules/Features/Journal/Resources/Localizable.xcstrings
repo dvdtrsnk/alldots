@@ -806,13 +806,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poznámky"
+            "value" : "Obsah"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notes"
+            "value" : "Contents"
           }
         }
       }
@@ -877,38 +877,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld · today"
-          }
-        }
-      }
-    },
-    "journal.subtitle.month" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Celý měsíc"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The whole month"
-          }
-        }
-      }
-    },
-    "journal.subtitle.year" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Celý rok"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The whole year"
           }
         }
       }
