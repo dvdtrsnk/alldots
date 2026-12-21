@@ -116,6 +116,14 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
     }
 
     override suspend fun page(itemId: String): RepositoryResult<PageContent> {
+        api.offline?.pages?.let { pages ->
+            return when (val read = pages.read(itemId)) {
+                is RepositoryResult.Failure -> read
+                is RepositoryResult.Content -> RepositoryResult.Content(
+                    PageContent(read.value.markdown, read.value.etag.trim('"')),
+                )
+            }
+        }
         val path = "/api/items/${itemId.encodeURLPathPart()}/page.md"
         return when (val response = api.send(HttpMethod.Get, path)) {
             is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)

@@ -116,7 +116,7 @@ class MailThreadsCacheTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `offline the kept rows stay with the failure banner`() = runTest(dispatcher) {
+    @Test fun `offline the kept rows stay and raise no notice`() = runTest(dispatcher) {
         val mail = ScriptedMailRepository(changes = MailCall(mailFailure(FailureKind.UNAVAILABLE)))
         val cache = MemoryMailThreadListCache(MailThreadQuery() to kept)
         val vm = viewModel(mail, cache)
@@ -124,11 +124,22 @@ class MailThreadsCacheTest : MainDispatcherTest() {
 
         val state = vm.state.value
         assertEquals(MailThreadsPhase.CONTENT, state.phase)
-        assertTrue(state.fromCache && state.actionFailed)
+        assertTrue(state.fromCache)
+        assertFalse(state.actionFailed)
         assertFalse(state.refreshing)
         assertNull(state.failure)
         assertEquals(listOf("t1", "t2"), state.threads.map { it.threadId })
         assertTrue(cache.writes.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a refusal while the kept rows are shown raises the notice`() = runTest(dispatcher) {
+        val mail = ScriptedMailRepository(changes = MailCall(mailFailure(FailureKind.REJECTED)))
+        val vm = viewModel(mail, MemoryMailThreadListCache(MailThreadQuery() to kept))
+        runCurrent()
+
+        assertTrue(vm.state.value.fromCache)
+        assertTrue(vm.state.value.actionFailed)
         vm.close()
     }
 

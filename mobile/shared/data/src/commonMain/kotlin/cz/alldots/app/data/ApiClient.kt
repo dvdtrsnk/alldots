@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.DebugNetwork
 import cz.alldots.app.core.FailureKind
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
@@ -95,6 +96,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
     ): ApiResponse = try {
+        check(!DebugNetwork.blocked) { "network blocked" }
         http.prepareRequest {
             this.method = method
             url("$serverUrl$path")
@@ -128,6 +130,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         body: RawBody,
         extraHeaders: List<Pair<String, String>>,
     ): ApiResponse = try {
+        check(!DebugNetwork.blocked) { "network blocked" }
         http.prepareRequest {
             method = HttpMethod.Post
             url("$serverUrl$path")
@@ -174,6 +177,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         maxBytes: Long? = null,
         requestTimeoutMillis: Long? = null,
     ): ApiBytesResponse = try {
+        check(!DebugNetwork.blocked) { "network blocked" }
         http.prepareRequest {
             method = HttpMethod.Get
             url("$serverUrl$path")
@@ -214,6 +218,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         token: String,
         session: suspend (DefaultClientWebSocketSession) -> Unit,
     ): SocketEnd {
+        if (DebugNetwork.blocked) return SocketEnd.Failed
         val stopping = CompletableDeferred<Unit>()
         // Outside the caller's job: cancelling the caller would otherwise tear the connection down before the close
         // frame is out. A supervisor, so that nothing the socket does can fail the client itself; completed at once,

@@ -193,7 +193,10 @@ class AuthenticatedApi(
         val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
         val response = client.upload(session.serverUrl, path, session.token, body, extraHeaders)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
-        if (response is ApiResponse.Success && announces(HttpMethod.Post, path)) changes.announce()
+        if (response is ApiResponse.Success) {
+            if (OfflineRoutes.changesKept(HttpMethod.Post, path)) offline?.wrote()
+            if (announces(HttpMethod.Post, path)) changes.announce()
+        }
         return response
     }
 
