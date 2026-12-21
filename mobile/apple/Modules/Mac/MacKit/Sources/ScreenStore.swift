@@ -21,6 +21,11 @@ public final class ScreenStore<State: Equatable & Sendable, Action: Sendable, Ef
     // MARK: - Published Properties
     @Published public private(set) var state: State
 
+    /// Whether `sendNow` was used: a state from the stream can then be older than the one the store holds.
+    private var readsModel = false
+    /// The state of the model at this moment, which the store takes a turn of the run loop later.
+    public var currentState: State { model.state }
+
     // MARK: - Init
     public init(_ model: any ScreenModel<State, Action, Effect>) {
         self.model = model
@@ -32,16 +37,28 @@ public final class ScreenStore<State: Equatable & Sendable, Action: Sendable, Ef
         model.send(action)
     }
 
+    /// Sends `action` and takes the state it left before returning, for an editor whose next key works on what the last
+    /// one did. Only for a model whose answer to the action is complete at once.
+    public func sendNow(_ action: Action) {
+        readsModel = true
+        model.send(action)
+        take(model.state)
+    }
+
     /// Applies states and hands effects to `onEffect` until the surrounding task is cancelled. One observer at a time:
     /// a newer one takes the effects over.
     public func observe(onEffect: @escaping @MainActor @Sendable (Effect) -> Void = { _ in }) async {
         await model.observe(
             onState: { [weak self] state in
-                guard let self, self.state != state else { return }
-                self.state = state
+                guard let self else { return }
+                take(readsModel ? model.state : state)
             },
             onEffect: onEffect
         )
+    }
+
+    private func take(_ state: State) {
+        if self.state != state { self.state = state }
     }
 }
 
