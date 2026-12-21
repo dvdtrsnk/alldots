@@ -48,6 +48,9 @@ class SpaceSettingsViewModel internal constructor(
             SpaceSettingsAction.RevokeFeedLink -> if (current.canMakeFeedLink(active = true)) {
                 write(revokesFeedLink = true) { spaces.revokeFeedLink(spaceId) }
             }
+            is SpaceSettingsAction.SetWriteThrough -> if (current.canSetWriteThrough()) {
+                write { spaces.setWriteThrough(spaceId, action.on) }
+            }
             else -> if (current.role == SpaceRole.OWNER) onOwnerAction(action, current)
         }
     }
@@ -75,6 +78,7 @@ class SpaceSettingsViewModel internal constructor(
             SpaceSettingsAction.CreateFeedLink,
             SpaceSettingsAction.ReplaceFeedLink,
             SpaceSettingsAction.RevokeFeedLink,
+            is SpaceSettingsAction.SetWriteThrough,
             -> Unit
         }
     }
@@ -101,6 +105,7 @@ class SpaceSettingsViewModel internal constructor(
             SpaceSettingsAction.CreateFeedLink,
             SpaceSettingsAction.ReplaceFeedLink,
             SpaceSettingsAction.RevokeFeedLink,
+            is SpaceSettingsAction.SetWriteThrough,
             -> Unit
         }
     }
@@ -199,17 +204,19 @@ class SpaceSettingsViewModel internal constructor(
             SpaceWrite.Done(emptyList())
         }
         val feedLink = spaceWrite { spaces.feedLink(spaceId) }
-        return when (members) {
-            is SpaceWrite.Failed -> members.failure.toRead()
-            is SpaceWrite.Done -> when (invitations) {
-                is SpaceWrite.Failed -> invitations.failure.toRead()
-                is SpaceWrite.Done -> when (feedLink) {
-                    is SpaceWrite.Failed -> feedLink.failure.toRead()
-                    is SpaceWrite.Done ->
-                        SpaceRead.Done(space.toState(members.value, invitations.value, feedLink.value))
-                }
-            }
+        // A viewer has no switch to read.
+        val writeThrough = if (space.role == SpaceRole.VIEWER) {
+            SpaceWrite.Done(false)
+        } else {
+            spaceWrite { spaces.writeThrough(spaceId) }
         }
+        if (members !is SpaceWrite.Done || invitations !is SpaceWrite.Done ||
+            feedLink !is SpaceWrite.Done || writeThrough !is SpaceWrite.Done
+        ) {
+            val failed = listOf(members, invitations, feedLink, writeThrough).filterIsInstance<SpaceWrite.Failed>()
+            return failed.first().failure.toRead()
+        }
+        return SpaceRead.Done(space.toState(members.value, invitations.value, feedLink.value, writeThrough.value))
     }
 }
 
@@ -232,10 +239,14 @@ private fun SpaceSettingsState.manages(userId: String): Boolean =
 private fun SpaceSettingsState.canMakeFeedLink(active: Boolean): Boolean =
     role != null && feedLinkActive == active
 
+/** Whether the member has a switch to set: an owner and an editor do, a viewer does not. */
+private fun SpaceSettingsState.canSetWriteThrough(): Boolean = role == SpaceRole.OWNER || role == SpaceRole.EDITOR
+
 private fun Space.toState(
     members: List<SpaceMember>,
     invitations: List<SpaceInvitation>,
     feedLink: SpaceFeedLink,
+    writeThrough: Boolean,
 ) = SpaceSettingsState(
     phase = SpaceSettingsPhase.CONTENT,
     role = role,
@@ -247,4 +258,5 @@ private fun Space.toState(
     invitations = invitations.map { SpaceInvitationRow(it.id, it.email, it.role) },
     feedLinkActive = feedLink.active,
     feedLinkCreatedAt = feedLink.createdAt,
+    writeThrough = writeThrough,
 )

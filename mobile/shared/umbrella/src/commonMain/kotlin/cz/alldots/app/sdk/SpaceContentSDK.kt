@@ -9,6 +9,7 @@ import cz.alldots.app.data.HttpCalendarCatalogRepository
 import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
+import cz.alldots.app.data.HttpEventBindingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
@@ -125,6 +126,7 @@ class SpaceContentSDK internal constructor(
         emptyFlow(),
         access,
         directory,
+        bindings = HttpEventBindingRepository(api),
     )
 
     /**

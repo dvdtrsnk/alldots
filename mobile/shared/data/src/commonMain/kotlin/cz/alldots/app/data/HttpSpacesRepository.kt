@@ -13,6 +13,7 @@ import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProfileChange
 import cz.alldots.app.domain.SpacesRepository
+import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.buildJsonObject
@@ -106,6 +107,18 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
     override suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Delete, feedLinkPath(spaceId)).spaceOutcome { ignoreBody() }
 
+    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>> =
+        api.send(HttpMethod.Get, writeThroughPath(spaceId)).spaceOutcome {
+            decode<WriteThroughDto>().map { it.writeThrough }
+        }
+
+    override suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<Boolean>> =
+        api.send(
+            HttpMethod.Put,
+            writeThroughPath(spaceId),
+            body = buildJsonObject { put("writeThrough", on) }.toString(),
+        ).spaceOutcome { decode<WriteThroughDto>().map { it.writeThrough } }
+
     override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Post, "/api/spaces/$spaceId/leave").spaceOutcome { ignoreBody() }
 
@@ -122,6 +135,9 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
 
 /** The member's feed link of a space, which a space serves in its own form like any route of its calendar. */
 private fun feedLinkPath(spaceId: String) = "/api/spaces/$spaceId/api/calendar/feed-link"
+
+/** The member's switch of a space, served in the space's own form like the feed link. */
+private fun writeThroughPath(spaceId: String) = "/api/spaces/$spaceId/api/calendar/write-through"
 
 /** [this] mapped by [transform], which answers `null` for a row the app cannot read: then the whole list is unreadable. */
 private fun <T, R : Any> List<T>.mapAll(transform: (T) -> R?): RepositoryResult<List<R>> {

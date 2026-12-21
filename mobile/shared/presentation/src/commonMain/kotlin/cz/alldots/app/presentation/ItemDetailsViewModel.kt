@@ -16,6 +16,7 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.Choices
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.EventBindingRepository
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
@@ -56,6 +57,7 @@ internal class ItemDetailsDependencies(
     val access: SpaceAccess? = null,
     val directory: SpaceDirectory? = null,
     val sharing: EventSharing? = null,
+    val bindings: EventBindingRepository? = null,
 ) {
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
@@ -134,6 +136,21 @@ class ItemDetailsViewModel internal constructor(
             )
         }
 
+    // Only an event of a space can be synced with a member's calendar.
+    private val calendarBinding: ItemBindingFlow? =
+        dependencies.bindings?.takeIf { kind == ItemKind.EVENT && dependencies.access != null }?.let { bindings ->
+            ItemBindingFlow(
+                bindings,
+                viewModelScope,
+                eventId = { item?.let { it.series?.seriesId ?: it.id } ?: itemId },
+                member = { userId ->
+                    names = dependencies.directory?.namesFor(listOf(userId), names) ?: names
+                    names?.views(listOf(userId))?.firstOrNull()
+                },
+                changed = { publish() },
+            )
+        }
+
     private val habit: ItemHabitFlow? = if (kind == ItemKind.TASK) {
         ItemHabitFlow(
             dependencies.habits,
@@ -176,10 +193,10 @@ class ItemDetailsViewModel internal constructor(
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemDetailsAction) {
-        if (action.ignoredBy(this, readOnly)) return
+        if (action.ignoredBy(this, readOnly || calendarBinding?.locks(dependencies.directory?.me) == true)) return
         when (action) {
             ItemDetailsAction.Retry -> load(silent = false)
-            ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }
+            ItemDetailsAction.DismissNotice -> update { it.copy(notice = null, bindingRefused = false) }
             ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
             ItemDetailsAction.Delete -> delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing -> delete(undoable = false) { dependencies.items.deleteFollowing(it) }
@@ -270,6 +287,7 @@ class ItemDetailsViewModel internal constructor(
                     publish()
                     meeting?.load()
                     habit?.refresh()
+                    calendarBinding?.load()
                     if (result.value.onWritableAccountCalendar) share?.loadSpaces()
                 }
             }
@@ -292,6 +310,7 @@ class ItemDetailsViewModel internal constructor(
                     publish()
                     meeting?.load()
                     habit?.refresh()
+                    calendarBinding?.load()
                     if (result.value.onWritableAccountCalendar) share?.loadSpaces()
                 }
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
@@ -321,6 +340,7 @@ class ItemDetailsViewModel internal constructor(
             try {
                 // The answer is applied before the next write starts, so the next write names the version of this one.
                 writes.withLock {
+                    val refusals = bindingRefusals()
                     val latest = item ?: current
                     // A split moves the later occurrences by as far as the change moves this one, so it is measured
                     // from the occurrence as it was before the change, under the identity the writes before it left.
@@ -351,7 +371,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
-                            update { it.copy(notice = result.kind) }
+                            failed(result.kind, refusals)
                             load(silent = true)
                         }
                     }
@@ -390,6 +410,7 @@ class ItemDetailsViewModel internal constructor(
     private fun delete(undoable: Boolean, operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
         val current = item ?: return
         viewModelScope.launch {
+            val refusals = bindingRefusals()
             val result = try {
                 operation(current)
             } catch (cancelled: CancellationException) {
@@ -404,8 +425,24 @@ class ItemDetailsViewModel internal constructor(
                     dependencies.changes.announce()
                     emit(ItemDetailsEffect.Deleted)
                 }
-                is RepositoryResult.Failure -> update { it.copy(notice = result.kind) }
+                is RepositoryResult.Failure -> failed(result.kind, refusals)
             }
+        }
+    }
+
+    /** How many writes of the member's the server refused for a bound event so far. */
+    private fun bindingRefusals(): Int = dependencies.access?.bindingRefusals?.value ?: 0
+
+    /**
+     * Shows why a write failed: a message of its own when the server refused it because the event is synced with
+     * another member's calendar (a refusal counted since [refusals]), which leaves the rest of the space writable, else
+     * the notice of its failure.
+     */
+    private fun failed(kind: FailureKind, refusals: Int) {
+        if (bindingRefusals() != refusals) {
+            update { it.copy(bindingRefused = true) }
+        } else {
+            update { it.copy(notice = kind) }
         }
     }
 
@@ -463,6 +500,9 @@ class ItemDetailsViewModel internal constructor(
                 shareProjectsPhase = share?.projectsPhase ?: ChoicesPhase.IDLE,
                 sharing = share?.saving == true,
                 shareRefusal = share?.refusal,
+                binding = calendarBinding?.shown,
+                cancelled = current.cancelled,
+                bindingReadOnly = calendarBinding?.locks(dependencies.directory?.me) == true,
                 habit = habitsEnabled && habit?.tracked == true,
                 habitSaving = habit?.saving ?: false,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,

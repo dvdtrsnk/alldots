@@ -24,4 +24,17 @@ class SpaceAccess(private val role: suspend () -> SpaceRole?) {
     fun writeRefused() {
         mutableReadOnly.value = true
     }
+
+    private val mutableBindingRefusals = MutableStateFlow(0)
+
+    /**
+     * How many writes of the member's the server refused because the event they changed is synced with another
+     * member's calendar. Unlike [writeRefused] it leaves the rest of the space writable.
+     */
+    val bindingRefusals: StateFlow<Int> = mutableBindingRefusals
+
+    /** The server refused a write of the member's because the event is bound to another member's calendar. */
+    fun bindingRefused() {
+        mutableBindingRefusals.value += 1
+    }
 }

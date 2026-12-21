@@ -183,6 +183,21 @@ class HttpItemRepositoryTest {
         assertEquals(false, item.onWritableAccountCalendar)
     }
 
+    @Test fun `an event the provider cancelled reads as cancelled and anything else does not`() = runTest {
+        val cases = listOf(
+            Triple(ItemKind.EVENT, """"cancelled":true""", true),
+            Triple(ItemKind.EVENT, """"cancelled":false""", false),
+            Triple(ItemKind.EVENT, """"other":1""", false),
+            Triple(ItemKind.TASK, """"cancelled":true""", false),
+        )
+        for ((kind, property, cancelled) in cases) {
+            val body = """{"id":"ev1","databaseId":"db-ev","version":"3","properties":{"name":"Meet",$property}}"""
+            val item = assertIs<RepositoryResult.Content<WorkItem>>(repository { json(body) }.load(kind, "ev1")).value
+
+            assertEquals(cancelled, item.cancelled, "$kind $property")
+        }
+    }
+
     private suspend fun changed(change: ItemChange): Pair<HttpRequestData, String> {
         val repo = repository { request ->
             if (request.url.encodedPath.startsWith("/api/tasks/")) {

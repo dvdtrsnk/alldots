@@ -13,6 +13,15 @@ import cz.alldots.app.core.ValueLink
 
 enum class ItemDetailsPhase { LOADING, CONTENT, ERROR }
 
+/** Whether a space event still follows a member's calendar or no longer does. */
+enum class ItemBindingState { ACTIVE, ENDED }
+
+/**
+ * The calendar a space event is synced with: [member] is the member whose calendar it is, `null` when the members of
+ * the space could not be named.
+ */
+data class ItemBinding(val state: ItemBindingState, val member: MemberView?)
+
 /** Whether the project and people a person can pick are loaded; they load when the first picker opens. */
 enum class ChoicesPhase { IDLE, LOADING, READY, ERROR }
 
@@ -120,4 +129,15 @@ data class ItemDetailsState(
     val sharing: Boolean = false,
     /** Why the server refused to move the event; the event is as it was. */
     val shareRefusal: EventShareRefusal? = null,
+    /** The calendar the event of a space is synced with; `null` for an event with none and outside a space. */
+    val binding: ItemBinding? = null,
+    /** The provider of the calendar deleted or cancelled the event. */
+    val cancelled: Boolean = false,
+    /**
+     * The event's content is the synced calendar's member's to change: it is synced with another member's calendar,
+     * which does not take the changes of others. The member's own values stay editable.
+     */
+    val bindingReadOnly: Boolean = false,
+    /** The server refused the last change because the event is synced with another member's calendar. */
+    val bindingRefused: Boolean = false,
 )

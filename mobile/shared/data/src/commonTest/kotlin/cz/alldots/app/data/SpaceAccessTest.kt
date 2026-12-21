@@ -108,6 +108,24 @@ class SpaceAccessTest {
         assertEquals(false, api.spaceAccess(SPACE_B).readOnly.value)
     }
 
+    @Test fun `a write refused for the calendar binding is counted and leaves the space writable`() = runTest {
+        val api = api()
+        val access = api.spaceAccess(SPACE_A)
+        assertEquals(0, access.bindingRefusals.value)
+
+        refusal = "calendar_binding_read_only"
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+
+        assertEquals(1, access.bindingRefusals.value)
+        assertEquals(false, access.readOnly.value)
+        assertEquals(0, api.spaceAccess(SPACE_B).bindingRefusals.value)
+
+        refusal = "space_read_only"
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+        assertEquals(1, access.bindingRefusals.value)
+        assertEquals(true, access.readOnly.value)
+    }
+
     @Test fun `a refusal with another code and the read-only code on a personal request end nothing`() = runTest {
         val api = api()
 

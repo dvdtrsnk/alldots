@@ -16,7 +16,9 @@ data class SpaceInvitationRow(val id: String, val email: String, val role: Space
  * a write runs; [writeFailure] is the last one that failed; [invitationSent] is the one confirmation of an invitation,
  * the same whether or not the address has an account. Every member has their own calendar feed link of the space:
  * [feedLinkActive] says whether they have one, since [feedLinkCreatedAt]; [feedLinkUrl] is the full address of the link
- * they have just made, which the server shows only once, so it is kept until the next write succeeds.
+ * they have just made, which the server shows only once, so it is kept until the next write succeeds. An owner and an
+ * editor have a switch of their own, [writeThrough]: whether the changes of other members of an event synced with
+ * their calendar are written to it; a viewer has none and it stays off.
  */
 data class SpaceSettingsState(
     val phase: SpaceSettingsPhase = SpaceSettingsPhase.LOADING,
@@ -33,6 +35,7 @@ data class SpaceSettingsState(
     val feedLinkActive: Boolean = false,
     val feedLinkCreatedAt: String? = null,
     val feedLinkUrl: String? = null,
+    val writeThrough: Boolean = false,
 )
 
 sealed interface SpaceSettingsAction {
@@ -67,6 +70,9 @@ sealed interface SpaceSettingsAction {
 
     /** Ends the member's active link. */
     data object RevokeFeedLink : SpaceSettingsAction
+
+    /** Sets the member's switch; an owner and an editor have one. */
+    data class SetWriteThrough(val on: Boolean) : SpaceSettingsAction
 
     data object DismissFailure : SpaceSettingsAction
 }

@@ -110,6 +110,12 @@ interface SpacesRepository {
     /** Ends the person's calendar feed link of the space. */
     suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>>
 
+    /** The person's switch: whether other members' changes of an event bound to their calendar reach it. */
+    suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>>
+
+    /** Owner or editor only: sets the person's switch of the space and answers its new value. */
+    suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<Boolean>>
+
     suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>>
 
     suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>>

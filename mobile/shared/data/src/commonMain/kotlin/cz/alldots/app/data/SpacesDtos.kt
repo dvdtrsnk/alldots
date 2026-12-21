@@ -63,6 +63,10 @@ internal data class SpaceInvitationOfferDto(
 @Serializable
 internal data class SpaceFeedLinkDto(val active: Boolean, val createdAt: String? = null)
 
+/** `GET` and `PUT /api/spaces/:spaceId/api/calendar/write-through`. */
+@Serializable
+internal data class WriteThroughDto(val writeThrough: Boolean)
+
 /** `POST /api/spaces/:spaceId/api/calendar/feed-link`: the path of the link, shown once. */
 @Serializable
 internal data class SpaceFeedLinkCreatedDto(val path: String, val createdAt: String)

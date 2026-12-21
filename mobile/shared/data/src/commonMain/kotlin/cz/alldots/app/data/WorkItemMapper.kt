@@ -90,6 +90,7 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         response = eventResponseOf(properties.text(WorkKeys.RESPONSE)),
         privateNote = properties.text(WorkKeys.PRIVATE_NOTE).orEmpty(),
         timelineVisibility = timelineVisibilityOf(properties.text(WorkKeys.TIMELINE_VISIBILITY)),
+        cancelled = kind == ItemKind.EVENT && properties.flag(WorkKeys.CANCELLED),
     )
 }
 

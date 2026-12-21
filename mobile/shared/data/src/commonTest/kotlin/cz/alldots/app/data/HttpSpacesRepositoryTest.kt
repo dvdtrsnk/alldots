@@ -209,6 +209,24 @@ class HttpSpacesRepositoryTest {
         assertEquals(listOf("", "", ""), listOf(read, made, ended).map { it.bodies.single().decodeToString() })
     }
 
+    @Test fun `the member's switch is read and set in the path of the space`() = runTest {
+        val read = recorder(body = """{"writeThrough":true}""")
+        assertEquals(true, repository(read).writeThrough("s1").done())
+        val off = recorder(body = """{"writeThrough":false}""")
+        assertEquals(false, repository(off).setWriteThrough("s1", false).done())
+
+        assertEquals(
+            listOf("GET /api/spaces/s1/api/calendar/write-through", "PUT /api/spaces/s1/api/calendar/write-through"),
+            listOf(read, off).map { it.requests.single() }.map { "${it.method.value} ${it.url.encodedPath}" },
+        )
+        assertEquals("", read.bodies.single().decodeToString())
+        assertEquals("""{"writeThrough":false}""", off.bodies.single().decodeToString())
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.INVALID_DATA),
+            repository(recorder(body = "{}")).writeThrough("s1"),
+        )
+    }
+
     @Test fun `a feed link answer the app cannot read is invalid data and the address needs a session`() = runTest {
         assertEquals(
             RepositoryResult.Failure(FailureKind.INVALID_DATA),
@@ -276,6 +294,8 @@ class HttpSpacesRepositoryTest {
                 repository.feedLink("s1"),
                 repository.replaceFeedLink("s1"),
                 repository.revokeFeedLink("s1"),
+                repository.writeThrough("s1"),
+                repository.setWriteThrough("s1", true),
             )
             answers.forEach { assertEquals(SpaceOutcome.Refused(refusal), it.content(), code) }
         }
@@ -368,6 +388,7 @@ class HttpSpacesRepositoryOfflineTest {
             repository.decline("o1"),
             repository.replaceFeedLink("s1"),
             repository.revokeFeedLink("s1"),
+            repository.setWriteThrough("s1", true),
         )
 
         writes.forEach { assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), it) }
@@ -391,6 +412,7 @@ class HttpSpacesRepositoryOfflineTest {
             HttpMethod.Post to "/api/space-invitations/o1/decline",
             HttpMethod.Post to "/api/spaces/s1/api/calendar/feed-link",
             HttpMethod.Delete to "/api/spaces/s1/api/calendar/feed-link",
+            HttpMethod.Put to "/api/spaces/s1/api/calendar/write-through",
         )
 
         assertEquals(writes.map { null }, writes.map { (method, path) -> QueuedRoute.of(method, path) })

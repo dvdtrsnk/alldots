@@ -502,6 +502,54 @@ class SpaceSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an owner and an editor read and set their switch and a viewer has none`() = runTest(dispatcher) {
+        listOf(SpaceRole.OWNER, SpaceRole.EDITOR).forEach { role ->
+            val spaces = asMember(role).apply { writeThrough = true }
+            val vm = viewModel(spaces)
+            runCurrent()
+            assertEquals(true, vm.state.value.writeThrough, role.name)
+
+            vm.onAction(SpaceSettingsAction.SetWriteThrough(false))
+            runCurrent()
+            assertEquals(listOf("writeThrough s1 false"), spaces.writes, role.name)
+            assertEquals(false, vm.state.value.writeThrough, role.name)
+
+            vm.onAction(SpaceSettingsAction.SetWriteThrough(true))
+            runCurrent()
+            assertEquals(true, vm.state.value.writeThrough, role.name)
+            vm.close()
+        }
+
+        val viewer = asMember(SpaceRole.VIEWER).apply { writeThrough = true }
+        val vm = viewModel(viewer)
+        runCurrent()
+        vm.onAction(SpaceSettingsAction.SetWriteThrough(false))
+        runCurrent()
+        assertEquals(false, vm.state.value.writeThrough)
+        assertTrue(viewer.writes.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a switch that fails to save keeps its previous value and says why`() = runTest(dispatcher) {
+        val spaces = FakeSpaces().apply { writeThrough = true }
+        val vm = viewModel(spaces)
+        runCurrent()
+        val before = vm.state.value
+
+        spaces.failure = FailureKind.UNAVAILABLE
+        vm.onAction(SpaceSettingsAction.SetWriteThrough(false))
+        runCurrent()
+        assertEquals(before.copy(writeFailure = SpaceFailure(FailureKind.UNAVAILABLE)), vm.state.value)
+
+        spaces.failure = null
+        spaces.refusal = SpaceRefusal.RATE_LIMITED
+        vm.onAction(SpaceSettingsAction.SetWriteThrough(false))
+        runCurrent()
+        assertEquals(before.copy(writeFailure = SpaceFailure(null, SpaceRefusal.RATE_LIMITED)), vm.state.value)
+        assertEquals(true, vm.state.value.writeThrough)
+        vm.close()
+    }
+
     @Test fun `closing cancels the load and ignores later actions and clearing the store does the same`() =
         runTest(dispatcher) {
             val spaces = FakeSpaces()
