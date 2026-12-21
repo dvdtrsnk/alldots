@@ -11,8 +11,6 @@ import UIKit
 final class NoteKeyboardHold {
 
     // MARK: - Dependencies
-    /// The id of the block being edited now, nil when editing has ended.
-    var editingBlockId: () -> String? = { nil }
     private let window: Duration
 
     // MARK: - State
@@ -20,6 +18,8 @@ final class NoteKeyboardHold {
     fileprivate weak var field: UITextField?
     #endif
     private var release: Task<Void, Never>?
+    /// Set while the hidden field refuses to give up the keyboard to anything but an editor taking the focus.
+    fileprivate private(set) var isPinned = false
 
     // MARK: - Init
     init(window: Duration = .milliseconds(600)) {
@@ -27,13 +27,6 @@ final class NoteKeyboardHold {
     }
 
     // MARK: - Methods
-    /// The editor of `blockId` goes away: when editing goes on in another block, the hidden field holds the keyboard
-    /// until that block's editor takes it, or for the `window` at most.
-    func editorLeft(_ blockId: String) {
-        guard let editing = editingBlockId(), editing != blockId else { return }
-        hold()
-    }
-
     /// Editing is about to move to another block: the hidden field takes the keyboard before the editor in use is
     /// replaced, so that no turn of the run loop ends with no field holding it.
     func holdForMove() {
@@ -43,14 +36,21 @@ final class NoteKeyboardHold {
     private func hold() {
         #if canImport(UIKit)
         guard let field, field.window != nil else { return }
+        isPinned = true
         field.becomeFirstResponder()
         release?.cancel()
         release = Task { [weak self] in
             try? await Task.sleep(for: self?.window ?? .milliseconds(600))
             guard !Task.isCancelled else { return }
+            self?.letGo()
             self?.field?.resignFirstResponder()
         }
         #endif
+    }
+
+    /// An editor is about to take the focus: the hidden field may lose it now.
+    func letGo() {
+        isPinned = false
     }
 
     /// Whether the hidden field holds the keyboard now.
@@ -96,8 +96,11 @@ struct NoteKeyboardHoldField: View {
 
         let hold: NoteKeyboardHold
 
+        func makeCoordinator() -> Coordinator { Coordinator(hold: hold) }
+
         func makeUIView(context: Context) -> UITextField {
             let field = UITextField()
+            field.delegate = context.coordinator
             field.autocorrectionType = .no
             field.inputAssistantItem.leadingBarButtonGroups = []
             field.inputAssistantItem.trailingBarButtonGroups = []
@@ -107,6 +110,21 @@ struct NoteKeyboardHoldField: View {
 
         func updateUIView(_ field: UITextField, context: Context) {
             hold.field = field
+        }
+
+        /// Keeps the field from resigning while it holds the keyboard.
+        @MainActor
+        final class Coordinator: NSObject, UITextFieldDelegate {
+
+            let hold: NoteKeyboardHold
+
+            init(hold: NoteKeyboardHold) {
+                self.hold = hold
+            }
+
+            func textFieldShouldEndEditing(_ textField: UITextField) -> Bool {
+                !hold.isPinned
+            }
         }
     }
     #endif

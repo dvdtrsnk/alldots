@@ -145,7 +145,6 @@ private extension NoteEditorScreen {
             .background { NoteKeyboardHoldField(hold: keyboardHold) }
             .environment(\.noteKeyboardHold, keyboardHold)
             .onAppear {
-                keyboardHold.editingBlockId = { [weak viewModel] in viewModel?.editingBlockId }
                 viewModel.willMoveEditing = { [keyboardHold] in keyboardHold.holdForMove() }
             }
         }
