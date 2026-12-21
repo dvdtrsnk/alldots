@@ -28,7 +28,7 @@ stands.
 - **The warm-up reads the targets of the Overview.** Besides what it read, it reads, with the requests the screens
   send, the first page of every collection the overview lists (`CollectionDatabase.openingQuery`, the query a
   collection opens with; for the Projects database, which nests, the whole list and the project context), the detail,
-  related collections and page of every project the overview lists, the list of recordings, and, for mail, the first
+  related collections, note summary and page of every project the overview lists, the list of recordings, and, for mail, the first
   page of threads through the thread list cache, the filter counts and the mailboxes.
 - **Two more reads are kept.** The mailboxes and the filter counts of mail join the offline set. The thread lists
   themselves stay in the file cache of mail, and a mail thread is still read online.

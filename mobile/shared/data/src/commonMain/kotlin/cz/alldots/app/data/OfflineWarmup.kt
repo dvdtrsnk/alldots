@@ -69,7 +69,7 @@ class OfflineWarmup(
 
     /**
      * What the rows of the overview open: the first page of every collection it lists, read as the collection screen
-     * reads it when it opens, and the detail with the page of every project it lists.
+     * reads it when it opens, and the detail, the note summary and the page of every project it lists.
      */
     private suspend fun targets(reads: Reads, collections: HttpCollectionReads, overview: Overview) {
         val schema = (collections.schema() as? RepositoryResult.Content)?.value ?: return
@@ -78,8 +78,10 @@ class OfflineWarmup(
             opening(reads, collections, database)
         }
         val detail = LoadItemDetail(collections)
+        val notes = HttpNotePageRepository(api, HttpJournalRepository(api))
         overview.projects.forEach { project ->
             reads.read { detail(project.id, PROJECTS_DATABASE_KEY) }
+            reads.read { notes.info(project.id) }
             reads.read { collections.page(project.id) }
         }
     }

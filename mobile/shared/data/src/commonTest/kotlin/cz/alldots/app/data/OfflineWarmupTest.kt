@@ -201,6 +201,7 @@ class OfflineWarmupTest {
                 "GET /api/mail/mailboxes",
                 "GET /api/items/p1?include=links%2Cderived%2Crelations",
                 "GET /api/items/p1/related?includeSubprojects=true",
+                "GET /api/items/p1/page",
                 "GET /api/items/p1/page.md",
             )
         val tasks = server.requests.filter { it.startsWith("POST /api/databases/db-tasks/query") }
@@ -243,6 +244,7 @@ class OfflineWarmupTest {
         HttpOverviewRepository(api).load().content()
         assertEquals(listOf("Garden"), work.catalog.projects().content().map { it.title })
         assertEquals("Notes of the garden", HttpCollectionReads(api).page("p1").content().markdown)
+        HttpNotePageRepository(api, journal).info("p1").content()
     }
 
     @Test fun `a read that fails is left as it is and the next ones go on`() = runTest {
