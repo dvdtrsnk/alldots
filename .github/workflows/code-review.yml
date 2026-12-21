@@ -86,7 +86,7 @@ jobs:
           repository: dvdtrsnk/code-review-bot
           # The code-review Check Run is required on `develop`; keep its producer
           # stable so a bot default-branch change cannot rename that context.
-          ref: 18de1fccad7bbe93aa5e02b372cecf2e62c8474c
+          ref: bf2dbad65ee5e8fb4cc11610d679c83dd8914d59
           token: ${{ secrets.CODE_REVIEW_BOT_TOKEN }}
           path: .code-review-bot
 
