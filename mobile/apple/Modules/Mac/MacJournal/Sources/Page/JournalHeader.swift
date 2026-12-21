@@ -19,7 +19,7 @@ struct JournalHeader<Axis: View>: View {
             .padding(.bottom, JournalHeaderLayout.bottom)
             .background { JournalHeaderMaterial(paper: paper, pageHeight: pageHeight) }
             .overlay(alignment: .bottom) {
-                Rectangle().fill(.separator).frame(height: 0.5).accessibilityHidden(true)
+                Divider().accessibilityHidden(true)
             }
     }
 }
@@ -45,6 +45,7 @@ private struct JournalHeaderMaterial: View {
                 if pageHeight > 0 {
                     PaperPattern(scrolled: paper.offset, pageHeight: pageHeight)
                         .frame(height: pageHeight, alignment: .top)
+                        .compositingGroup()
                         .opacity(0.55)
                 }
             }

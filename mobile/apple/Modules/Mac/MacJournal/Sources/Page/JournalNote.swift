@@ -1,36 +1,29 @@
 import CoreKit
-import MacKit
 import MacNotes
 import SwiftUI
 
-/// The note of a period, edited where it stands. A note of another period is another editor.
+/// The note of a period, edited where it stands on the page. The handles of its blocks stand in the page's margin.
 struct JournalNote: View {
 
     // MARK: - Dependencies
     let page: JournalPage
+    /// What the period is called, in the path of a subpage of its note.
+    let title: String
+    /// The least height, below whose text a click writes on.
+    var minHeight: CGFloat = 0
     @Environment(\.screenModels)
     private var models
 
     // MARK: - Body
     var body: some View {
         if let models {
-            JournalInterimNote(model: models.makeNoteEditor(source: .journal(kind: page.ref.kind, period: page.ref.period)))
-                .id(page.ref)
+            MacNoteView(
+                source: .journal(kind: page.ref.kind, period: page.ref.period),
+                models: models,
+                title: title,
+                trail: [String(localized: "journal.title", bundle: .module)],
+                minHeight: minHeight
+            )
         }
-    }
-}
-
-struct JournalInterimNote: View {
-    @StateObject private var store: ScreenStore<NoteEditorState, NoteEditorAction, NoteEditorEffect>
-    init(model: @autoclosure @escaping () -> any NoteEditorScreenModel) {
-        _store = StateObject(wrappedValue: ScreenStore(model()))
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(store.state.blocks) { block in
-                Text(verbatim: block.text).font(.system(size: 15)).padding(.leading, CGFloat(block.indent) * 22)
-            }
-        }
-        .observing(store)
     }
 }

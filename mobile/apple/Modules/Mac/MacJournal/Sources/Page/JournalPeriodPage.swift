@@ -104,9 +104,9 @@ private extension JournalPeriodPage {
         ForEach(content.quarters) { quarter in
             let isCurrent = quarter.firstDay <= diary.state.today && diary.state.today <= quarter.lastDay
             JournalFoldingNote(
-                title: Text(verbatim: String(
+                title: String(
                     format: String(localized: "journal.quarter", bundle: .module), locale: .current, quarter.number
-                )),
+                ),
                 span: JournalDates.quarterSpan(start: quarter.firstDay),
                 page: quarter.page,
                 isCurrent: isCurrent,
@@ -116,10 +116,8 @@ private extension JournalPeriodPage {
         }
     }
 
-    func weekTitle(_ week: JournalWeek) -> Text {
-        Text(verbatim: String(
-            format: String(localized: "journal.week", bundle: .module), locale: .current, week.number
-        ))
+    func weekTitle(_ week: JournalWeek) -> String {
+        String(format: String(localized: "journal.week", bundle: .module), locale: .current, week.number)
     }
 
     // MARK: Note
@@ -131,7 +129,8 @@ private extension JournalPeriodPage {
                 .font(MacTypography.sectionTitle)
                 .frame(minHeight: 30)
                 .accessibilityAddTraits(.isHeader)
-            JournalNote(page: page).padding(.top, MacMetrics.Spacing.tiny)
+            JournalNote(page: page, title: JournalDates.pageTitle(of: content.shown), minHeight: 200)
+                .padding(.top, MacMetrics.Spacing.tiny)
         }
     }
 
@@ -148,7 +147,7 @@ private extension JournalPeriodPage {
 /// A week or a quarter: its heading, which opens and closes its note.
 private struct JournalFoldingNote: View {
 
-    let title: Text
+    let title: String
     var span: String?
     let page: JournalPage
     var isCurrent = false
@@ -159,7 +158,7 @@ private struct JournalFoldingNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             JournalFoldHeader(
-                title: title,
+                title: Text(verbatim: title),
                 span: span,
                 isCurrent: isCurrent,
                 isOpen: isOpen,
@@ -167,7 +166,7 @@ private struct JournalFoldingNote: View {
                 onToggle: onToggle
             )
             if isOpen {
-                JournalNote(page: page)
+                JournalNote(page: page, title: title)
                     .padding(.top, MacMetrics.Spacing.tiny)
                     .padding(.bottom, MacMetrics.Spacing.medium)
                     .transition(.opacity)
