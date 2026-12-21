@@ -62,6 +62,7 @@ struct SempBubbleScreen: View {
             let center = center(placement, origin: origin)
             ZStack(alignment: .topLeading) {
                 if let hover = drag.hover { highlight(hover.frame, origin: origin) }
+                if let dock, showsDockedGhost { dockedBacking(dock, origin: origin) }
                 GlassEffectContainer(spacing: SempBubblePlacement.diameter * 0.9) {
                     ZStack(alignment: .topLeading) {
                         if let dock, showsDockedGhost { dockedGhost(dock, origin: origin, center: center) }
@@ -105,17 +106,25 @@ private extension SempBubbleScreen {
         drag.moved || returning
     }
 
-    /// The drop left in the dock: it shrinks a little as the other one is pulled away, as if the liquid were drawn out.
+    /// Covers the button the system draws in the dock, whose icon and rim would otherwise show through the drop.
+    func dockedBacking(_ dock: CGRect, origin: CGPoint) -> some View {
+        Circle()
+            .fill(.regularMaterial)
+            .frame(width: dock.width, height: dock.height)
+            .position(x: dock.midX - origin.x, y: dock.midY - origin.y)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// The drop left in the dock, exactly over the button the system draws there.
     func dockedGhost(_ dock: CGRect, origin: CGPoint, center: CGPoint) -> some View {
         let home = CGPoint(x: dock.midX - origin.x, y: dock.midY - origin.y)
-        let pulled = hypot(center.x - home.x, center.y - home.y)
         return Image(systemName: "sparkles")
             .font(.title2.weight(.semibold))
             .foregroundStyle(.primary)
             .frame(width: dock.width, height: dock.height)
             .glassEffect(.regular, in: Circle())
             .glassEffectID("dock", in: liquid)
-            .scaleEffect(max(0.8, 1 - pulled / 500))
             .position(home)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
