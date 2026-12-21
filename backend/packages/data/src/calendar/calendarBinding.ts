@@ -139,7 +139,7 @@ export async function listLiveExceptionIds(
 }
 
 /** Whether any Event of `eventIds` has an edge on the relation `propertyKey` of `databaseId`, from either side. */
-export async function hasEdges(
+async function hasEdges(
   client: PoolClient,
   databaseId: string,
   propertyKey: string,

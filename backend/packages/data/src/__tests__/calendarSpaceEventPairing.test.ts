@@ -18,7 +18,7 @@ import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
-import { EVENTS_MODULE_ID, TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { EVENTS_MODULE_ID, FILES_MODULE_ID, TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
@@ -343,26 +343,39 @@ describe("pairing the personal copies of a space Event", () => {
     expect(await storedStateCount(world.b, "weekly-b-1")).toBe(1);
   });
 
-  it.each([
+  /** Links an item of `module` to the Event through its `key` relation, as the owner of that relation does. */
+  async function linkContent(
+    tenantId: string,
+    eventItemId: string,
+    link: { key: string; module: string; ownerProcess?: string },
+  ): Promise<void> {
+    await inTenant(tenantId, async (client) => {
+      const target = await getDatabaseByModuleId(client, link.module);
+      const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+      const property = events ? await getPropertyByKey(client, events.id, link.key) : null;
+      if (!target || !property) throw new Error(`no ${link.key} relation`);
+      const linked = await createItemWithClient(client, { databaseId: target.id, properties: { name: "Linked" } });
+      await createRelationWithClient(
+        client,
+        { relationPropertyId: property.id, callerItemId: eventItemId, targetItemId: linked.id },
+        link.ownerProcess === undefined ? undefined : { ownerProcess: link.ownerProcess },
+      );
+    });
+  }
+
+  const LINKS = [
     { key: "actionItems", module: TASKS_MODULE_ID },
     { key: "transcript", module: TRANSCRIPTS_MODULE_ID },
-  ])("leaves a copy with a $key edge personal, with its remote state and no binding", async ({ key, module }) => {
+    { key: "hostedTasks", module: TASKS_MODULE_ID, ownerProcess: TASKS_MODULE_ID },
+    { key: "completedTasks", module: TASKS_MODULE_ID, ownerProcess: TASKS_MODULE_ID },
+    { key: "files", module: FILES_MODULE_ID },
+  ];
+
+  it.each(LINKS)("leaves a copy with a $key edge personal, with its remote state and no binding", async (link) => {
     const world = await newWorld();
     world.b.fake.putEvent("work", lunch("lunch-b"));
     await pass(world.b);
-    const copyId = await personalEventId(world.b, "lunch-b");
-    await inTenant(world.b.tenantId, async (client) => {
-      const target = await getDatabaseByModuleId(client, module);
-      const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-      const property = events ? await getPropertyByKey(client, events.id, key) : null;
-      if (!target || !property) throw new Error(`no ${key} relation`);
-      const linked = await createItemWithClient(client, { databaseId: target.id, properties: { name: "Linked" } });
-      await createRelationWithClient(client, {
-        relationPropertyId: property.id,
-        callerItemId: copyId,
-        targetItemId: linked.id,
-      });
-    });
+    await linkContent(world.b.tenantId, await personalEventId(world.b, "lunch-b"), link);
     const eventId = await attach(world);
 
     await runPairing(world, { eventId });
@@ -371,6 +384,24 @@ describe("pairing the personal copies of a space Event", () => {
     expect(await boundRows(world.b)).toEqual([]);
     expect(await personalEventCount(world.b, "Lunch")).toBe(1);
     expect(await storedStateCount(world.b, "lunch-b")).toBe(1);
+  });
+
+  it.each(LINKS)("leaves a series personal when its exception has a $key edge", async (link) => {
+    const world = await newWorld({
+      aEvents: [weekly("weekly"), exception("weekly-1", "weekly", "2026-12-09T09:00", "2026-12-09")],
+    });
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    world.b.fake.putEvent("work", exception("weekly-b-1", "weekly-b", "2026-12-09T09:00", "2026-12-09"));
+    await pass(world.b);
+    await linkContent(world.b.tenantId, await personalEventId(world.b, "weekly-b-1"), link);
+    const masterId = await attach(world, "weekly");
+
+    await runPairing(world, { eventId: masterId });
+
+    expect(await bindingsOf(world, masterId)).toHaveLength(1);
+    expect(await boundRows(world.b)).toEqual([]);
+    expect(await personalEventCount(world.b, "Weekly")).toBe(1);
+    expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(1);
   });
 
   it.each([
