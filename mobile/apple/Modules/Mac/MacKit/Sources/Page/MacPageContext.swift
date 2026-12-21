@@ -32,6 +32,8 @@ public final class MacPageContext: ObservableObject {
     @Published public private(set) var icon: MacPageIcon?
     /// Whether the page is the one in front in its window. A page behind another tab stays alive and follows its data.
     @Published public var isActive = true
+    /// Whether the place has a page to go back to, for a panel at the side, whose header has the back button.
+    @Published public var canGoBack = false
     @Published public private(set) var commands: [MacCommand] = []
     /// What the page is about, for Semp.
     @Published public private(set) var subject: SempTarget?

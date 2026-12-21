@@ -11,23 +11,27 @@ struct MacSessionGate: View {
 
     // MARK: - Dependencies
     @ObservedObject private var session: ScreenStore<SessionState, SessionAction, Never>
-    private let composition: MacAppComposition
-    private let window: MacWindowModel
+    @ObservedObject private var composition: MacAppComposition
+    @ObservedObject private var content: MacWindowContent
 
     // MARK: - Init
-    init(composition: MacAppComposition, window: MacWindowModel) {
+    init(composition: MacAppComposition, content: MacWindowContent) {
         session = composition.session
         self.composition = composition
-        self.window = window
+        self.content = content
     }
 
     // MARK: - Body
     var body: some View {
-        content
+        page
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(MacColors.page)
             .modifier(PreviewFallbackNotice(support: composition.preview))
-            .appAppearance()
+            .sheet(item: $composition.passwordReset) { link in
+                MacPasswordResetView(models: composition.models, serverUrl: link.serverUrl, token: link.token)
+                    .id(link.id)
+            }
+            .tint(Theme.Colors.appAccent)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacAppIdentifiers.sessionGate)
     }
@@ -36,17 +40,20 @@ struct MacSessionGate: View {
 // MARK: - Subviews
 private extension MacSessionGate {
 
-    @ViewBuilder var content: some View {
-        switch session.state {
-        case .restoring:
-            MacStatusView(.loading)
-        case .unreachable:
-            MacStatusView(.failure(.unavailable) { session.send(.retry) })
-        case .signedOut:
-            MacLoginView(models: composition.models)
-                .task { [composition] in await composition.preview.watch(models: composition.models) }
-        case .signedIn(let user):
-            MacShellView(window: window, pages: composition.pages).id(user.serverUrl + user.email)
+    @ViewBuilder var page: some View {
+        if let shell = composition.shell, let window = content.model {
+            MacShellView(window: window, shell: shell).id(ObjectIdentifier(window))
+        } else {
+            switch session.state {
+            case .restoring, .signedIn:
+                MacStatusView(.loading)
+            case .unreachable:
+                MacStatusView(.failure(.unavailable) { session.send(.retry) })
+            case .signedOut:
+                MacLoginView(models: composition.models)
+                    .environment(\.screenModels, composition.models)
+                    .task { [composition] in await composition.preview.watch(models: composition.models) }
+            }
         }
     }
 }
