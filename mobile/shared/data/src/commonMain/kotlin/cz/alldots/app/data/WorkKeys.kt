@@ -44,6 +44,7 @@ internal object WorkKeys {
     const val RESPONSE = "response"
     const val PRIVATE_NOTE = "privateNote"
     const val TIMELINE_VISIBILITY = "timelineVisibility"
+    const val CANCELLED = "cancelled"
 
     fun databaseKey(kind: ItemKind): String = if (kind == ItemKind.TASK) TASKS else EVENTS
 

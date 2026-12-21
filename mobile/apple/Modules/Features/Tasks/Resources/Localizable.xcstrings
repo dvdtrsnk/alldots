@@ -289,6 +289,118 @@
         }
       }
     },
+    "details.binding.cancelled" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušeno"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelled"
+          }
+        }
+      }
+    },
+    "details.binding.ended" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Už se nesynchronizuje s kalendářem"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No longer syncs with a calendar"
+          }
+        }
+      }
+    },
+    "details.binding.readOnly" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tuto událost může měnit jen %@, protože je synchronizovaná s jeho kalendářem."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only %@ can change this event, because it is synced with their calendar."
+          }
+        }
+      }
+    },
+    "details.binding.readOnlyUnnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tuto událost může měnit jen člen, s jehož kalendářem je synchronizovaná."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the member whose calendar this event is synced with can change it."
+          }
+        }
+      }
+    },
+    "details.binding.refused" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tato událost je synchronizovaná s kalendářem jiného člena, proto se tvá změna neuložila."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event is synced with another member's calendar, so your change was not saved."
+          }
+        }
+      }
+    },
+    "details.binding.synced" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronizováno s kalendářem: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synced with %@'s calendar"
+          }
+        }
+      }
+    },
+    "details.binding.syncedUnnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronizováno s kalendářem"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synced with a calendar"
+          }
+        }
+      }
+    },
     "details.close" : {
       "localizations" : {
         "cs" : {

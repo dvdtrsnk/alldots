@@ -13,6 +13,7 @@ import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProfileChange
 import cz.alldots.app.domain.SpacesRepository
+import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.buildJsonObject
@@ -90,13 +91,13 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
         ).spaceOutcome { ignoreBody() }
 
     override suspend fun feedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLink>> =
-        api.send(HttpMethod.Get, feedLinkPath(spaceId)).spaceOutcome {
+        api.send(HttpMethod.Get, calendarPath(spaceId, "feed-link")).spaceOutcome {
             decode<SpaceFeedLinkDto>().then { RepositoryResult.Content(SpaceFeedLink(it.active, it.createdAt)) }
         }
 
     override suspend fun replaceFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLinkCreated>> {
         val serverUrl = api.session()?.serverUrl ?: return RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
-        return api.send(HttpMethod.Post, feedLinkPath(spaceId)).spaceOutcome {
+        return api.send(HttpMethod.Post, calendarPath(spaceId, "feed-link")).spaceOutcome {
             decode<SpaceFeedLinkCreatedDto>().then {
                 RepositoryResult.Content(SpaceFeedLinkCreated(serverUrl.trimEnd('/') + it.path, it.createdAt))
             }
@@ -104,7 +105,19 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
     }
 
     override suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> =
-        api.send(HttpMethod.Delete, feedLinkPath(spaceId)).spaceOutcome { ignoreBody() }
+        api.send(HttpMethod.Delete, calendarPath(spaceId, "feed-link")).spaceOutcome { ignoreBody() }
+
+    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>> =
+        api.send(HttpMethod.Get, calendarPath(spaceId, "write-through")).spaceOutcome {
+            decode<WriteThroughDto>().map { it.writeThrough }
+        }
+
+    override suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<Boolean>> =
+        api.send(
+            HttpMethod.Put,
+            calendarPath(spaceId, "write-through"),
+            body = buildJsonObject { put("writeThrough", on) }.toString(),
+        ).spaceOutcome { decode<WriteThroughDto>().map { it.writeThrough } }
 
     override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Post, "/api/spaces/$spaceId/leave").spaceOutcome { ignoreBody() }
@@ -120,8 +133,8 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
         api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/decline").spaceOutcome { ignoreBody() }
 }
 
-/** The member's feed link of a space, which a space serves in its own form like any route of its calendar. */
-private fun feedLinkPath(spaceId: String) = "/api/spaces/$spaceId/api/calendar/feed-link"
+/** A route of the member's calendar in a space, which a space serves in its own form like any route of its calendar. */
+private fun calendarPath(spaceId: String, route: String) = "/api/spaces/$spaceId/api/calendar/$route"
 
 /** [this] mapped by [transform], which answers `null` for a row the app cannot read: then the whole list is unreadable. */
 private fun <T, R : Any> List<T>.mapAll(transform: (T) -> R?): RepositoryResult<List<R>> {

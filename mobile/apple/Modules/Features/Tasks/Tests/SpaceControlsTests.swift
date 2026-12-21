@@ -45,7 +45,20 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertTrue(SpaceControls(inSpace: true, readOnly: true).offersOwnValues)
     }
 
+    func testAnEventSyncedWithAnotherMembersCalendarKeepsItsContentReadOnlyButNotItsOwnValues() {
+        let locked = SpaceControls(inSpace: true, readOnly: false, bindingReadOnly: true)
+        XCTAssertFalse(locked.canEdit)
+        XCTAssertFalse(locked.offersRecurrence)
+        XCTAssertFalse(locked.offersDayTime)
+        XCTAssertFalse(locked.canAssign)
+        XCTAssertTrue(locked.offersOwnValues)
+        XCTAssertTrue(SpaceControls(inSpace: true, readOnly: false, bindingReadOnly: false).canEdit)
+    }
+
     func testTheControlsFollowTheFlagsOfTheListAndOfThePodrobnosti() {
+        var locked = ItemDetailsState(inSpace: true, readOnly: false)
+        locked.bindingReadOnly = true
+        XCTAssertEqual(SpaceControls(locked), SpaceControls(inSpace: true, readOnly: false, bindingReadOnly: true))
         XCTAssertEqual(SpaceControls(TasksState()), SpaceControls())
         XCTAssertEqual(SpaceControls(ItemDetailsState()), SpaceControls())
         XCTAssertEqual(

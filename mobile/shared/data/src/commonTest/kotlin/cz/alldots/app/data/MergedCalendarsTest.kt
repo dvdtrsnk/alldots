@@ -108,6 +108,11 @@ private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRe
 
     override suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
+    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>> = unused()
+
+    override suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<Boolean>> =
+        unused()
+
     override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
     override suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>> = unused()

@@ -99,6 +99,7 @@ private extension SpaceSettingsScreen {
                 replace: { confirmation = .replaceFeedLink },
                 revoke: { confirmation = .revokeFeedLink }
             )
+            if viewModel.offersWriteThrough { SpaceCalendarWriteThroughSection(viewModel: viewModel) }
             if viewModel.isOwner {
                 invitations
                 invite

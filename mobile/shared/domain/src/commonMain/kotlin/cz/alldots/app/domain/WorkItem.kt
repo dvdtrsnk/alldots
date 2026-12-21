@@ -76,6 +76,8 @@ data class WorkItem(
     val privateNote: String = "",
     /** The member's own value of whether the item of a space is in their day; `null` leaves it to the rule. */
     val timelineVisibility: TimelineVisibility? = null,
+    /** An event of a space the provider of its calendar deleted or cancelled. */
+    val cancelled: Boolean = false,
     /** The tenant the item was read from; the personal tenant for an item read outside a space. */
     val tenant: Tenant = Tenant.Personal,
 ) {

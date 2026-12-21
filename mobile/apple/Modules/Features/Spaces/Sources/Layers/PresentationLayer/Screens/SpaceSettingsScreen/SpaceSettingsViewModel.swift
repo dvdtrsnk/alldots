@@ -50,6 +50,11 @@ final class SpaceSettingsViewModel: ObservableObject {
         state.role == .owner
     }
 
+    /// Whether the person has a switch for writing members' changes to their calendar: an owner and an editor do.
+    var offersWriteThrough: Bool {
+        state.role == .owner || state.role == .editor
+    }
+
     /// Whether a draft of the profile differs from the profile shown.
     var hasProfileChanges: Bool {
         draftName != state.name || draftTimezone != state.timezone || draftLocale != state.locale
@@ -121,6 +126,10 @@ final class SpaceSettingsViewModel: ObservableObject {
 
     func revokeFeedLink() {
         model.send(.revokeFeedLink)
+    }
+
+    func setWriteThrough(_ isOn: Bool) {
+        model.send(.setWriteThrough(isOn))
     }
 
     /// Puts the address of the link just made on the pasteboard.

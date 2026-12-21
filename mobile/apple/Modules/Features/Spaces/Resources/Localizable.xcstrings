@@ -769,6 +769,38 @@
         }
       }
     },
+    "spaceSettings.writeThrough" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapisovat změny členů do mého kalendáře"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write members' changes to my calendar"
+          }
+        }
+      }
+    },
+    "spaceSettings.writeThrough.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Když je zapnuto, změny, které ostatní členové provedou v události synchronizované s tvým kalendářem, se zapíšou do něj. Když je vypnuto, mohou takové události jen číst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When on, the changes other members make to an event synced with your calendar are written to it. When off, they can only read such events."
+          }
+        }
+      }
+    },
     "spaces.accept" : {
       "localizations" : {
         "en" : {

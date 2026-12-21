@@ -29,6 +29,8 @@ enum SpacesIdentifiers {
     static let settingsFeedUrl = "spaceSettings.feed.url"
     static let settingsFeedCopy = "spaceSettings.feed.copy"
     static let settingsFeedSubscribe = "spaceSettings.feed.subscribe"
+    /// The switch that writes other members' changes of an event synced with the member's calendar to it.
+    static let settingsWriteThrough = "spaceSettings.writeThrough"
     static let settingsLeave = "spaceSettings.leave"
     static let settingsDelete = "spaceSettings.delete"
     static let settingsDeleteName = "spaceSettings.delete.name"

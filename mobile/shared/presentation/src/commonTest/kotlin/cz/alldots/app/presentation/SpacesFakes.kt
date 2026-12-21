@@ -42,6 +42,7 @@ class FakeSpaces(
 ) : SpacesRepository {
     var feedLink = SpaceFeedLink(active = false, createdAt = null)
     var feedLinkRead: RepositoryResult<SpaceOutcome<SpaceFeedLink>>? = null
+    var writeThrough = false
     var refusal: SpaceRefusal? = null
     var failure: FailureKind? = null
     var spacesStep: (suspend () -> RepositoryResult<List<Space>>)? = null
@@ -141,6 +142,14 @@ class FakeSpaces(
 
     override suspend fun revokeFeedLink(spaceId: String) = write("revokeFeedLink $spaceId") {
         feedLink = SpaceFeedLink(active = false, createdAt = null)
+    }
+
+    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>> =
+        RepositoryResult.Content(SpaceOutcome.Done(writeThrough))
+
+    override suspend fun setWriteThrough(spaceId: String, on: Boolean) = write("writeThrough $spaceId $on") {
+        writeThrough = on
+        on
     }
 
     override suspend fun leave(spaceId: String) = write("leave $spaceId") {

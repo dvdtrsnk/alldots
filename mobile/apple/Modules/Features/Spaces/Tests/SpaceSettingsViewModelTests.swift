@@ -106,6 +106,8 @@ final class SpaceSettingsViewModelTests: XCTestCase {
         viewModel.createFeedLink()
         viewModel.replaceFeedLink()
         viewModel.revokeFeedLink()
+        viewModel.setWriteThrough(true)
+        viewModel.setWriteThrough(false)
         viewModel.retry()
         viewModel.dismissFailure()
         XCTAssertEqual(
@@ -122,10 +124,29 @@ final class SpaceSettingsViewModelTests: XCTestCase {
                 .createFeedLink,
                 .replaceFeedLink,
                 .revokeFeedLink,
+                .setWriteThrough(true),
+                .setWriteThrough(false),
                 .retry,
                 .dismissFailure
             ]
         )
+    }
+
+    @MainActor
+    func testTheSwitchOfWritingMembersChangesToTheCalendarIsOfferedToAnOwnerAndAnEditorOnly() {
+        let offered: [(SpaceRole, Bool)] = [(.owner, true), (.editor, true), (.viewer, false)]
+        for (role, expected) in offered {
+            let viewModel = SpaceSettingsViewModel(
+                model: ScriptedSpaceSettingsScreenModel(state: content(role: role)),
+                router: SpyRouter()
+            )
+            XCTAssertEqual(viewModel.offersWriteThrough, expected, "\(role)")
+        }
+        let loading = SpaceSettingsViewModel(
+            model: ScriptedSpaceSettingsScreenModel(state: SpaceSettingsState()),
+            router: SpyRouter()
+        )
+        XCTAssertFalse(loading.offersWriteThrough)
     }
 
     @MainActor

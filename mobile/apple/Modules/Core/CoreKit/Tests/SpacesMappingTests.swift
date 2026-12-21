@@ -158,6 +158,22 @@ final class SpacesMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testSettingsMapsTheSwitchOfWritingMembersChangesToTheCalendar() {
+        let isOn = SharedSpaceSettingsScreenModel.state(settingsState(phase: .content, writeThrough: true))
+        XCTAssertTrue(isOn.writeThrough)
+        XCTAssertFalse(SharedSpaceSettingsScreenModel.state(settingsState(phase: .content)).writeThrough)
+    }
+
+    @MainActor
+    func testSetWriteThroughMapsToItsKotlinActionWithTheValue() throws {
+        typealias SetWriteThrough = SharedSDK.SpaceSettingsActionSetWriteThrough
+        let isOn = try XCTUnwrap(SharedSpaceSettingsScreenModel.action(.setWriteThrough(true)) as? SetWriteThrough)
+        XCTAssertTrue(isOn.on)
+        let isOff = try XCTUnwrap(SharedSpaceSettingsScreenModel.action(.setWriteThrough(false)) as? SetWriteThrough)
+        XCTAssertFalse(isOff.on)
+    }
+
+    @MainActor
     func testSettingsActionsMapToTheirKotlinActions() throws {
         XCTAssertTrue(SharedSpaceSettingsScreenModel.action(.retry) is SharedSDK.SpaceSettingsActionRetry)
         XCTAssertTrue(SharedSpaceSettingsScreenModel.action(.leave) is SharedSDK.SpaceSettingsActionLeave)
@@ -245,7 +261,8 @@ private func settingsState(
     invitationSent: Bool = false,
     feedLinkActive: Bool = false,
     feedLinkCreatedAt: String? = nil,
-    feedLinkUrl: String? = nil
+    feedLinkUrl: String? = nil,
+    writeThrough: Bool = false
 ) -> SharedSDK.SpaceSettingsState {
     SharedSDK.SpaceSettingsState(
         phase: phase,
@@ -261,6 +278,7 @@ private func settingsState(
         invitationSent: invitationSent,
         feedLinkActive: feedLinkActive,
         feedLinkCreatedAt: feedLinkCreatedAt,
-        feedLinkUrl: feedLinkUrl
+        feedLinkUrl: feedLinkUrl,
+        writeThrough: writeThrough
     )
 }

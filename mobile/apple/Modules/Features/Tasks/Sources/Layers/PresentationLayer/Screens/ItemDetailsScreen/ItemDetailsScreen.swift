@@ -150,6 +150,7 @@ private extension ItemDetailsScreen {
 
     var form: some View {
         List {
+            bindingSection
             titleSection
             scheduleSection
             inMyDaySection
@@ -335,6 +336,9 @@ private extension ItemDetailsScreen {
 
     /// The server refuses a skip on a series' last date, which this screen cannot always tell from the rule alone.
     var noticeMessage: String {
+        if viewModel.state.bindingRefused {
+            return String(localized: "details.binding.refused", bundle: .module)
+        }
         if skipping, viewModel.state.notice == .rejected {
             return String(localized: "details.skipOccurrence.refused", bundle: .module)
         }
@@ -342,7 +346,10 @@ private extension ItemDetailsScreen {
     }
 
     var noticeShown: Binding<Bool> {
-        Binding(get: { viewModel.state.notice != nil }, set: { if !$0 { viewModel.send(.dismissNotice) } })
+        Binding(
+            get: { viewModel.state.showsNotice },
+            set: { if !$0 { viewModel.send(.dismissNotice) } }
+        )
     }
 
     /// Closes the sheet with the text still being typed sent first, as leaving its field would. A change of a
