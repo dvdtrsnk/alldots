@@ -101,6 +101,12 @@ missing from that list counts as a median one, so a new file needs no entry; whe
 drift apart, rewrite the list from a JSON report with
 `node backend/scripts/update-integration-durations.mjs <report.json>`.
 
+A file is never divided between shards, so one file that runs past a shard's test step limit fails the shard. An
+integration file measured over 600 s on CI is split into files that each run under it, and the new files get the
+durations CI reports for them. The route isolation suite is split this way (see "Spaces in the isolation suites"): it
+grows by raising `SPACE_ROUTE_PARTS` in `tenantIsolationHarnessSpaceCases.ts` and adding the matching
+`tenantIsolationSpaceRoutes<k>.test.ts`.
+
 ### Tenant scope mode per file
 
 Production runs `ALLDOTS_TENANT_SCOPE=strict`: a data call outside a tenant scope throws
@@ -166,14 +172,22 @@ A space is a tenant with members, so the suites above also cover the space dimen
 place that decides access to a space, and these cases are its gate. They run on the runtime role pool like every
 isolation case.
 
-- `tenantIsolationRoutes.test.ts` drives every `surface: "api"` entry of `ROUTE_MATRIX` in its space form
-  (`/api/spaces/<id>` before the path) with the owner, an editor and a viewer of space A, a member of space B only and
-  a user without spaces. An entry without `space` answers every one of them 404, like an unknown route. A `read` entry
-  answers its success status to every member of A and the 404 of an unknown space to the others. A `write` entry
-  succeeds for the owner and the editor, answers a viewer 403 `space_read_only` and the others that 404, and a refused
-  caller leaves A's rows as they were. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose
-  declared `space` differs from the entry fails these cases. For each id such a request names, an id that exists only
-  in space B or in the owner's personal tenant answers like a random id.
+- The route isolation suite is one harness (`tenantIsolationHarness*.ts`: the setup of the server, pools and two
+  tenants, the helpers and the case tables `ROUTE_CASES`, `MCP_CASES` and `SPACE_CASES`) and five files that each set
+  up that world in their own worker database. `tenantIsolationRoutes.test.ts` runs the personal form of every
+  `surface: "api"` entry and the completeness checks, which compare the whole tables and fail when
+  `tenantIsolationMcpOperations.test.ts` or a `tenantIsolationSpaceRoutes<k>.test.ts` is missing or does not register
+  its cases. `tenantIsolationMcpOperations.test.ts` runs the MCP generic operations.
+- `tenantIsolationSpaceRoutes1.test.ts` to `tenantIsolationSpaceRoutes3.test.ts` drive the `surface: "api"` entries of
+  `ROUTE_MATRIX` in their space form (`/api/spaces/<id>` before the path) with the owner, an editor and a viewer of
+  space A, a member of space B only and a user without spaces. Entry `i` of the api entries belongs to part
+  `i % SPACE_ROUTE_PARTS + 1`, and each part seeds a space world of its own. An entry without `space` answers every
+  one of them 404, like an unknown route. A `read` entry answers its success status to every member of A and the 404
+  of an unknown space to the others. A `write` entry succeeds for the owner and the editor, answers a viewer 403
+  `space_read_only` and the others that 404, and a refused caller leaves A's rows as they were, compared per table by
+  a digest Postgres computes. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose declared
+  `space` differs from the entry fails these cases. For each id such a request names, an id that exists only in space
+  B or in the owner's personal tenant answers like a random id.
 - `tenantIsolationRealtime.test.ts` shows that a write in a space reaches no member's socket and no other tenant's, and
   that a socket opens and updates no doc of a space. `tenantIsolationJobs.test.ts` runs the search, value link and
   heartbeat-action jobs of a space against the space's own rows, with the owner's personal tenant, another space and
