@@ -95,7 +95,11 @@ extension SharedItemDetailsScreenModel {
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
             response: state.response.map(EventResponse.init),
             privateNote: state.privateNote,
-            inMyDay: state.inMyDay?.boolValue, sharing: EventSharingState(state)
+            inMyDay: state.inMyDay?.boolValue, sharing: EventSharingState(state),
+            binding: state.binding.map(ItemBinding.init),
+            cancelled: state.cancelled,
+            bindingReadOnly: state.bindingReadOnly,
+            bindingRefused: state.bindingRefused
         )
     }
 

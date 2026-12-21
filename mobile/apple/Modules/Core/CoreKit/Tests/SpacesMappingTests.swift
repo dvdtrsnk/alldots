@@ -126,7 +126,8 @@ final class SpacesMappingTests: XCTestCase {
                 invitationSent: true,
                 feedLinkActive: true,
                 feedLinkCreatedAt: "2026-12-20T10:00:00.000Z",
-                feedLinkUrl: "https://s.example/api/calendar/feeds/tok"
+                feedLinkUrl: "https://s.example/api/calendar/feeds/tok",
+                writeThrough: true
             )
         )
         XCTAssertEqual(state.failure, SpaceFailure(kind: .unavailable))
@@ -146,6 +147,7 @@ final class SpacesMappingTests: XCTestCase {
         XCTAssertTrue(state.feedLinkActive)
         XCTAssertEqual(state.feedLinkCreatedAt, "2026-12-20T10:00:00.000Z")
         XCTAssertEqual(state.feedLinkUrl, "https://s.example/api/calendar/feeds/tok")
+        XCTAssertTrue(state.writeThrough)
 
         let bare = SharedSpaceSettingsScreenModel.state(settingsState(phase: .loading, role: nil))
         XCTAssertNil(bare.role)
@@ -155,6 +157,7 @@ final class SpacesMappingTests: XCTestCase {
         XCTAssertFalse(bare.feedLinkActive)
         XCTAssertNil(bare.feedLinkCreatedAt)
         XCTAssertNil(bare.feedLinkUrl)
+        XCTAssertFalse(bare.writeThrough)
     }
 
     @MainActor
@@ -170,6 +173,11 @@ final class SpacesMappingTests: XCTestCase {
         XCTAssertTrue(
             SharedSpaceSettingsScreenModel.action(.revokeFeedLink) is SharedSDK.SpaceSettingsActionRevokeFeedLink
         )
+        typealias SetWriteThrough = SharedSDK.SpaceSettingsActionSetWriteThrough
+        let on = try XCTUnwrap(SharedSpaceSettingsScreenModel.action(.setWriteThrough(true)) as? SetWriteThrough)
+        XCTAssertTrue(on.on)
+        let off = try XCTUnwrap(SharedSpaceSettingsScreenModel.action(.setWriteThrough(false)) as? SetWriteThrough)
+        XCTAssertFalse(off.on)
         XCTAssertTrue(
             SharedSpaceSettingsScreenModel.action(.dismissFailure) is SharedSDK.SpaceSettingsActionDismissFailure
         )
@@ -245,7 +253,8 @@ private func settingsState(
     invitationSent: Bool = false,
     feedLinkActive: Bool = false,
     feedLinkCreatedAt: String? = nil,
-    feedLinkUrl: String? = nil
+    feedLinkUrl: String? = nil,
+    writeThrough: Bool = false
 ) -> SharedSDK.SpaceSettingsState {
     SharedSDK.SpaceSettingsState(
         phase: phase,
@@ -261,6 +270,7 @@ private func settingsState(
         invitationSent: invitationSent,
         feedLinkActive: feedLinkActive,
         feedLinkCreatedAt: feedLinkCreatedAt,
-        feedLinkUrl: feedLinkUrl
+        feedLinkUrl: feedLinkUrl,
+        writeThrough: writeThrough
     )
 }

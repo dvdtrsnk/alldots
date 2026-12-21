@@ -41,7 +41,9 @@ public struct SpaceInvitationRow: Equatable, Sendable, Identifiable {
 /// the owner changes the profile and manages the space; any other member leaves. `invitationSent` is the one
 /// confirmation of an invitation, the same whether or not the address has an account. Every member has their own
 /// calendar feed link of the space: `feedLinkActive` says whether they have one, since `feedLinkCreatedAt` (an ISO 8601
-/// time); `feedLinkUrl` is the full address of the link they have just made, which the server shows only once.
+/// time); `feedLinkUrl` is the full address of the link they have just made, which the server shows only once. An
+/// owner and an editor have a switch of their own, `writeThrough`: whether other members' changes of an event synced
+/// with their calendar are written to it.
 public struct SpaceSettingsState: Equatable, Sendable {
 
     public var phase: SpaceSettingsPhase
@@ -59,6 +61,7 @@ public struct SpaceSettingsState: Equatable, Sendable {
     public var feedLinkActive: Bool
     public var feedLinkCreatedAt: String?
     public var feedLinkUrl: String?
+    public var writeThrough: Bool
 
     public init(
         phase: SpaceSettingsPhase = .loading,
@@ -74,7 +77,8 @@ public struct SpaceSettingsState: Equatable, Sendable {
         invitationSent: Bool = false,
         feedLinkActive: Bool = false,
         feedLinkCreatedAt: String? = nil,
-        feedLinkUrl: String? = nil
+        feedLinkUrl: String? = nil,
+        writeThrough: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -90,6 +94,7 @@ public struct SpaceSettingsState: Equatable, Sendable {
         self.feedLinkActive = feedLinkActive
         self.feedLinkCreatedAt = feedLinkCreatedAt
         self.feedLinkUrl = feedLinkUrl
+        self.writeThrough = writeThrough
     }
 }
 
@@ -115,6 +120,8 @@ public enum SpaceSettingsAction: Equatable, Sendable {
     case replaceFeedLink
     /// Ends the member's active link.
     case revokeFeedLink
+    /// Sets the member's switch; an owner and an editor have one.
+    case setWriteThrough(Bool)
     case dismissFailure
 }
 

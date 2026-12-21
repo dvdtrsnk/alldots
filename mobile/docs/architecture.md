@@ -953,6 +953,19 @@ page is loaded again, because the server never shows it again. A failed write le
 The Apple page offers Copy and Subscribe in Calendar (the same address with the `webcal` scheme) for that address, and
 asks before it replaces or revokes a link.
 
+A space event can be synced with the calendar of the member who shared it. The Podrobnosti sheet of a space event reads
+`GET /api/events/<id>/binding` (`EventBindingRepository`; the series' master for an occurrence, `404` is no binding) with
+every read of its item, and the Events property `cancelled`. `ItemDetailsState.binding` names the member whose calendar
+it follows, from the space's members list, or says the binding ended; `cancelled` says the provider deleted or cancelled
+the event. While the binding is active, the person is not its member and the member's switch (`writeThrough`) is off,
+`bindingReadOnly` keeps the content read-only, every action but the member's own values and reminder being dropped as for
+a viewer; the rest of the space stays writable. A write the server refuses with `403 calendar_binding_read_only` is
+counted by the space's `SpaceAccess` (`bindingRefusals`) instead of ending the member's right to write, so the sheet shows
+`bindingRefused`, which `DismissNotice` clears, and reads the binding again. The member's switch is read and set on the
+space settings page through `SpacesRepository.writeThrough` and `setWriteThrough`
+(`/api/spaces/<id>/api/calendar/write-through`): an owner and an editor have it (`SpaceSettingsState.writeThrough`,
+`SetWriteThrough`), a viewer does not, and a failed write leaves the previous value with its failure.
+
 The calendar merges the tenants of the person on the device
 (`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`): `MergedCalendarRepository`,
 `MergedCalendarAgendaRepository` and `MergedCalendarCatalogRepository` (`shared/data`) read the personal tenant and each

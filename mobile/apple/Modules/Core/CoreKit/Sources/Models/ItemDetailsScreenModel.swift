@@ -17,6 +17,26 @@ public enum ChoicesPhase: Equatable, Sendable {
     case failed
 }
 
+/// Whether a space event still follows a member's calendar or no longer does.
+public enum ItemBindingState: Equatable, Sendable {
+
+    case active
+    case ended
+}
+
+/// The calendar a space event is synced with; `member` is the member whose calendar it is, `nil` when the members of
+/// the space could not be named.
+public struct ItemBinding: Equatable, Sendable {
+
+    public let state: ItemBindingState
+    public let member: MemberView?
+
+    public init(state: ItemBindingState, member: MemberView?) {
+        self.state = state
+        self.member = member
+    }
+}
+
 /// The Podrobnosti sheet of a task or an event. Times are `HH:mm` and days `yyyy-MM-dd`. A missing `timeFrom` is an
 /// item that lasts all day (`allDay` is only for events). Fields the other kind does not have stay at their empty
 /// value.
@@ -102,6 +122,14 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var inMyDay: Bool?
     /// Moving a personal event into a space.
     public var sharing: EventSharingState
+    /// The calendar the event of a space is synced with; `nil` for an event with none and outside a space.
+    public var binding: ItemBinding?
+    /// The provider of the calendar deleted or cancelled the event.
+    public var cancelled: Bool
+    /// The event's content is the synced calendar's member's to change; the member's own values stay editable.
+    public var bindingReadOnly: Bool
+    /// The server refused the last change because the event is synced with another member's calendar.
+    public var bindingRefused: Bool
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -153,7 +181,11 @@ public struct ItemDetailsState: Equatable, Sendable {
         response: EventResponse? = nil,
         privateNote: String = "",
         inMyDay: Bool? = nil,
-        sharing: EventSharingState = EventSharingState()
+        sharing: EventSharingState = EventSharingState(),
+        binding: ItemBinding? = nil,
+        cancelled: Bool = false,
+        bindingReadOnly: Bool = false,
+        bindingRefused: Bool = false
     ) {
         self.phase = phase
         self.kind = kind
@@ -205,6 +237,10 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.privateNote = privateNote
         self.inMyDay = inMyDay
         self.sharing = sharing
+        self.binding = binding
+        self.cancelled = cancelled
+        self.bindingReadOnly = bindingReadOnly
+        self.bindingRefused = bindingRefused
     }
 }
 

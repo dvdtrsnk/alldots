@@ -72,6 +72,38 @@ extension SmokeFlowTests {
         XCTAssertFalse(app.descendants(matching: .any)[SpacesIdentifiers.settingsFeedUrl].firstMatch.exists)
     }
 
+    /// The switch of writing members' changes to the member's calendar, which the settings of a space offer to its
+    /// owner, turns on and off and keeps its state, which the test server holds. It needs the test server of the
+    /// runner, so it is skipped without one.
+    @MainActor
+    func testTheOwnerTurnsTheSwitchOfWritingMembersChangesToTheirCalendarOnAndOff() throws {
+        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
+        let app = XCUIApplication()
+        app.launchSignedIn()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
+        profile.tap()
+        let row = app.descendants(matching: .any)[AccountIdentifiers.profileRowPrefix + "spaces"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "The profile sheet must offer the Spaces row")
+        row.tap()
+        let spaceRows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", SpacesIdentifiers.spacesRowPrefix))
+        XCTAssertTrue(spaceRows.firstMatch.waitForExistence(timeout: 15), "The test server's member has a space")
+        spaceRows.firstMatch.tap()
+
+        let writeThrough = app.descendants(matching: .any)[SpacesIdentifiers.settingsWriteThrough].firstMatch
+        for _ in 0..<4 where !writeThrough.exists || !writeThrough.isHittable { app.swipeUp() }
+        XCTAssertTrue(writeThrough.waitForExistence(timeout: 10), "An owner is offered the switch")
+        XCTAssertEqual(writeThrough.value as? String, "0", "The switch starts off")
+        tap(trailingEdgeOf: writeThrough)
+        XCTAssertTrue(
+            Self.waitUntil { (writeThrough.value as? String) == "1" },
+            "The switch must turn on and keep the value the server answered"
+        )
+        tap(trailingEdgeOf: writeThrough)
+        XCTAssertTrue(Self.waitUntil { (writeThrough.value as? String) == "0" }, "...and turn off again")
+    }
+
     /// The overview's row of the space the person is a member of opens that space's overview, its Tasks row the Today
     /// tab of the space, and the task the test server seeded for today opens its details. It reads and changes
     /// nothing. It needs the test server of the runner, so it is skipped without one.
@@ -141,6 +173,16 @@ extension SmokeFlowTests {
 }
 
 // MARK: - Helpers
+private extension SmokeFlowTests {
+
+    /// Taps the switch of a toggle row at its trailing edge: a tap in the middle of the row lands on its label, which
+    /// does not switch it.
+    @MainActor
+    func tap(trailingEdgeOf toggle: XCUIElement) {
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    }
+}
+
 extension XCUIApplication {
 
     /// Waits for `element` and swipes the screen up until it can be tapped, at most ten times: a row below the screen

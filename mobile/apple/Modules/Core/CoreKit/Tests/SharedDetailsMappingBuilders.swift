@@ -155,7 +155,11 @@ extension SharedDetailsMappingTests {
         shareProjects: [SharedSDK.ProjectRef] = [],
         shareProjectsPhase: SharedSDK.ChoicesPhase = .idle,
         sharing: Bool = false,
-        shareRefusal: SharedSDK.EventShareRefusal? = nil
+        shareRefusal: SharedSDK.EventShareRefusal? = nil,
+        binding: SharedSDK.ItemBinding? = nil,
+        cancelled: Bool = false,
+        bindingReadOnly: Bool = false,
+        bindingRefused: Bool = false
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase, failure: failure,
@@ -204,7 +208,8 @@ extension SharedDetailsMappingTests {
             inMyDay: inMyDay.map { KotlinBoolean(bool: $0) },
             canShare: canShare, shareSpaces: shareSpaces, shareProjectsSpaceId: shareProjectsSpaceId,
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
-            shareRefusal: shareRefusal
+            shareRefusal: shareRefusal,
+            binding: binding, cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused
         )
     }
 }

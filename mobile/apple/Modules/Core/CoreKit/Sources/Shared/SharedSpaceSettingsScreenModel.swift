@@ -61,7 +61,8 @@ extension SharedSpaceSettingsScreenModel {
             invitationSent: state.invitationSent,
             feedLinkActive: state.feedLinkActive,
             feedLinkCreatedAt: state.feedLinkCreatedAt,
-            feedLinkUrl: state.feedLinkUrl
+            feedLinkUrl: state.feedLinkUrl,
+            writeThrough: state.writeThrough
         )
     }
 
@@ -99,6 +100,8 @@ extension SharedSpaceSettingsScreenModel {
             SharedSDK.SpaceSettingsActionReplaceFeedLink.shared
         case .revokeFeedLink:
             SharedSDK.SpaceSettingsActionRevokeFeedLink.shared
+        case .setWriteThrough(let on):
+            SharedSDK.SpaceSettingsActionSetWriteThrough(on: on)
         case .dismissFailure:
             SharedSDK.SpaceSettingsActionDismissFailure.shared
         }

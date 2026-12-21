@@ -4,17 +4,21 @@ import SwiftUI
 
 /// What the Tasks and Podrobnosti screens offer in a shared space. A member who can only read keeps every control that
 /// reads and the ones that set their own reminder and alarm. A member who can edit also repeats a task and gives it a
-/// time of day, as in the person's own tasks; a space has no habits, invitations or Semp.
+/// time of day, as in the person's own tasks; a space has no habits, invitations or Semp. An event synced with
+/// another member's calendar, which does not take the changes of others, keeps its content read-only for everyone
+/// but that member, while its own values stay editable.
 struct SpaceControls: Equatable {
 
     // MARK: - Properties
     let inSpace: Bool
     let readOnly: Bool
+    let bindingReadOnly: Bool
 
     // MARK: - Init
-    init(inSpace: Bool = false, readOnly: Bool = false) {
+    init(inSpace: Bool = false, readOnly: Bool = false, bindingReadOnly: Bool = false) {
         self.inSpace = inSpace
         self.readOnly = readOnly
+        self.bindingReadOnly = bindingReadOnly
     }
 
     init(_ state: TasksState) {
@@ -22,22 +26,22 @@ struct SpaceControls: Equatable {
     }
 
     init(_ state: ItemDetailsState) {
-        self.init(inSpace: state.inSpace, readOnly: state.readOnly)
+        self.init(inSpace: state.inSpace, readOnly: state.readOnly, bindingReadOnly: state.bindingReadOnly)
     }
 
     // MARK: - Derived
-    /// Whether the person may create, change, tick off, move or delete a task.
-    var canEdit: Bool { !readOnly }
+    /// Whether the person may create, change, tick off, move or delete a task, or change the content of an event.
+    var canEdit: Bool { !readOnly && !bindingReadOnly }
 
     /// Whether a tap on a task opens its Podrobnosti rather than the card that edits it.
     var tapOpensDetails: Bool { readOnly }
 
     /// Whether repeats, skipped occurrences and the events that complete a task are offered: to everyone outside a
     /// space and to a member of a space who can edit; a member who can only read has no way to change any of them.
-    var offersRecurrence: Bool { !inSpace || !readOnly }
+    var offersRecurrence: Bool { !inSpace || canEdit }
 
     /// Whether a task can be given a time of day, which the calendar needs. The same people as `offersRecurrence`.
-    var offersDayTime: Bool { !inSpace || !readOnly }
+    var offersDayTime: Bool { !inSpace || canEdit }
 
     /// Whether a repeating task can be tracked as a habit, which a space never does.
     var offersHabits: Bool { !inSpace }
@@ -53,7 +57,7 @@ struct SpaceControls: Equatable {
 
     /// Whether the person may change the assignees, which opens the member picker. A member who can only read sees
     /// the names and has no way to the picker.
-    var canAssign: Bool { inSpace && !readOnly }
+    var canAssign: Bool { inSpace && canEdit }
 
     /// Whether an event shows the member's own alert, travel time, answer and private note, which every member of a
     /// space may set, a member who can only read included.

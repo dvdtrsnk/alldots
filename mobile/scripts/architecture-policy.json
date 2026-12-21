@@ -1058,7 +1058,14 @@
         "tasks.tab.assignedToMe",
         "tasks.unavailableSpaces",
         "details.inMyDay",
-        "details.inMyDay.footer"
+        "details.inMyDay.footer",
+        "details.binding.synced",
+        "details.binding.syncedUnnamed",
+        "details.binding.ended",
+        "details.binding.cancelled",
+        "details.binding.readOnly",
+        "details.binding.readOnlyUnnamed",
+        "details.binding.refused"
       ]
     },
     {
@@ -2390,6 +2397,8 @@
         "failure.unavailable",
         "failure.unexpected",
         "spaceSettings.delete",
+        "spaceSettings.writeThrough",
+        "spaceSettings.writeThrough.footer",
         "spaceSettings.delete.confirm",
         "spaceSettings.delete.message",
         "spaceSettings.delete.name",
