@@ -69,7 +69,7 @@ struct ProjectPicker: View {
             } else {
                 ProjectDot(color: choice.color).frame(width: 18)
             }
-            Text(verbatim: choice.title).lineLimit(1)
+            Text(verbatim: choice.title).lineLimit(1).layoutPriority(1)
             if !choice.ancestors.isEmpty {
                 Text(verbatim: ProjectPath.text(choice.ancestors))
                     .font(MacTypography.caption)

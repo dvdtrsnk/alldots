@@ -33,7 +33,7 @@ extension ItemDetailsPage {
             }
         })
         .help(state.project.map { ProjectPath.text($0.path) } ?? "")
-        .macPopover(isPresented: isOpen(.project), width: 300) { projectPicker }
+        .macPopover(isPresented: isOpen(.project), width: 340) { projectPicker }
         if let link = state.projectLink, link.state != .derived {
             LinkPill(subject: .project, link: link, send: send)
         }
@@ -50,16 +50,20 @@ extension ItemDetailsPage {
                     send(.selectProject(id))
                     openEditor = nil
                 }
-                Divider()
-                HintText(text: Text(
-                    state.projectLink?.state == .inherited ? "details.project.hintLinked" : "details.project.hint",
-                    bundle: .module
-                ))
-                .padding(12)
+                if let projectHint {
+                    Divider()
+                    HintText(text: Text(projectHint, bundle: .module)).padding(12)
+                }
             }
         })
         .task { send(.loadChoices) }
         .onDisappear { send(.searchProjects("")) }
+    }
+
+    /// What picking a project brings besides the project itself.
+    private var projectHint: LocalizedStringKey? {
+        if state.projectLink?.state == .inherited { return "details.project.hintLinked" }
+        return isEvent ? "details.project.hint" : nil
     }
 
     private var projectChoices: [ProjectChoice] {
@@ -69,35 +73,43 @@ extension ItemDetailsPage {
     }
 
     // MARK: - People
-    @ViewBuilder private var peopleValue: some View {
-        FlowRow {
-            ForEach(state.people) { person in
-                PropertyButton(identifier: MacTasksIdentifiers.detailsPersonPrefix + person.id, action: {
-                    navigator.follow(.collectionItem(id: person.id, databaseKey: "people"), plain: .current)
-                }, label: {
-                    PersonAvatar(name: person.title, color: person.color, size: 18)
-                    Text(verbatim: person.title).lineLimit(1)
-                })
+    private var peopleValue: some View {
+        HStack(alignment: .top, spacing: 2) {
+            if !state.people.isEmpty {
+                FlowRow { ForEach(state.people) { personButton($0) } }
             }
-            PropertyButton(isEmpty: true, identifier: MacTasksIdentifiers.detailsPeople, action: {
-                openEditor = .people
-            }, label: {
-                if state.people.isEmpty {
-                    Text("details.nobody", bundle: .module)
-                } else {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-                }
-            })
-            .macHelp(Text("details.people", bundle: .module))
-            .macPopover(isPresented: isOpen(.people), width: 290) {
-                ChoicesGate(phase: state.choices, retry: { send(.loadChoices) }, content: {
-                    PeoplePicker(state: state, send: send)
-                })
-                .task { send(.loadChoices) }
-            }
+            addPersonButton
             if let link = state.peopleLink, link.state != .derived {
                 LinkPill(subject: .people, link: link, send: send)
             }
+        }
+    }
+
+    private func personButton(_ person: EntityRef) -> some View {
+        PropertyButton(identifier: MacTasksIdentifiers.detailsPersonPrefix + person.id, action: {
+            navigator.follow(.collectionItem(id: person.id, databaseKey: "people"), plain: .current)
+        }, label: {
+            PersonAvatar(name: person.title, color: person.color, size: 18)
+            Text(verbatim: person.title).lineLimit(1)
+        })
+    }
+
+    private var addPersonButton: some View {
+        PropertyButton(isEmpty: true, identifier: MacTasksIdentifiers.detailsPeople, action: {
+            openEditor = .people
+        }, label: {
+            if state.people.isEmpty {
+                Text("details.nobody", bundle: .module)
+            } else {
+                Image(systemName: "plus").font(.system(size: 11, weight: .medium))
+            }
+        })
+        .macHelp(Text("details.people", bundle: .module))
+        .macPopover(isPresented: isOpen(.people), width: 290) {
+            ChoicesGate(phase: state.choices, retry: { send(.loadChoices) }, content: {
+                PeoplePicker(state: state, send: send)
+            })
+            .task { send(.loadChoices) }
         }
     }
 

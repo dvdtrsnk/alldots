@@ -84,7 +84,7 @@ extension ItemDetailsPage {
             add(
                 "details.flag", state.flagged ? "tasks.row.unflag" : "tasks.row.flag",
                 MacShortcut("l", [.command, .shift])
-            ) { send(.setFlagged(!session.store.latest.flagged)) }
+            ) { send(.setFlagged(!session.store.currentState.flagged)) }
         }
         add("details.date", "tasks.menu.date", MacShortcut("d")) { openEditor = .date }
         add("details.project", "tasks.menu.project", MacShortcut("p", [.command, .option])) { openEditor = .project }

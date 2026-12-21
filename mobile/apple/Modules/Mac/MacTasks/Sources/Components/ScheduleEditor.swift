@@ -41,14 +41,12 @@ struct ScheduleEditor: View {
             ForEach(TaskDateChoice.offered(on: .now), id: \.day) { offer in
                 PopoverRow(
                     isPicked: schedule.date == offer.day,
+                    value: WorkFormatting.compactDay(offer.day, today: IsoDay.today()),
                     identifier: MacTasksIdentifiers.dateChoicePrefix + "\(offer.choice)",
                     action: { pick(offer.day) },
                     label: {
                         PopoverSymbol(name: offer.choice.symbol)
                         Text(verbatim: offer.choice.title)
-                        Spacer(minLength: 4)
-                        Text(verbatim: WorkFormatting.compactDay(offer.day, today: IsoDay.today()))
-                            .foregroundStyle(.tertiary)
                     }
                 )
             }

@@ -154,7 +154,9 @@ private extension RepeatRuleEditor {
             }
             .fixedSize()
             .accessibilityIdentifier(MacTasksIdentifiers.repeatFrequency)
-            if draft.frequency != .dates {
+        }
+        if draft.frequency != .dates {
+            line(nil) {
                 Stepper(value: $draft.interval, in: 1...RepeatRuleDraft.maxInterval(draft.frequency)) {
                     Text(verbatim: RepeatRuleFormatting.interval(
                         RepeatRule(frequency: draft.frequency, interval: draft.interval)
@@ -230,9 +232,12 @@ private extension RepeatRuleEditor {
         }
     }
 
-    func line(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {
+    /// A control with its name in a column of its own; nil goes on under the line above.
+    func line(_ title: LocalizedStringKey?, @ViewBuilder content: () -> some View) -> some View {
         HStack(spacing: 8) {
-            Text(title, bundle: .module).foregroundStyle(.secondary).frame(width: 88, alignment: .leading)
+            Group { if let title { Text(title, bundle: .module) } else { Color.clear } }
+                .foregroundStyle(.secondary)
+                .frame(width: 88, height: 18, alignment: .leading)
             content()
             Spacer(minLength: 0)
         }

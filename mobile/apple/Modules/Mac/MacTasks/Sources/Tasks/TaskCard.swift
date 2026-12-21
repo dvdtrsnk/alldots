@@ -164,7 +164,7 @@ private extension TaskCard {
             label: Text("tasks.editor.project", bundle: .module),
             identifier: MacTasksIdentifiers.cardProject
         ) { picksProject = true }
-        .macPopover(isPresented: $picksProject, width: 300) {
+        .macPopover(isPresented: $picksProject, width: 340) {
             LocalProjectPicker(
                 none: ProjectChoice(nil, title: String(localized: "tasks.editor.project.none", bundle: .module)),
                 projects: projects.map { ProjectChoice($0) },

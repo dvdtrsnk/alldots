@@ -61,7 +61,7 @@ final class ItemDetailsSession: ObservableObject {
 
     // MARK: - Fields
     /// The text `field` shows: what the person typed and has not had written yet, else what the shared model holds.
-    func text(_ field: Field) -> String { drafts[field] ?? store.latest[keyPath: field.value] }
+    func text(_ field: Field) -> String { drafts[field] ?? store.currentState[keyPath: field.value] }
 
     func type(_ text: String, into field: Field) { drafts[field] = text }
 
@@ -102,12 +102,12 @@ private extension ItemDetailsSession {
     func submit(_ field: Field) -> Bool {
         if waiting == field { return true }
         guard let typed = drafts[field] else { return false }
-        guard typed != store.latest[keyPath: field.value] else {
+        guard typed != store.currentState[keyPath: field.value] else {
             drafts[field] = nil
             return false
         }
         store.send(field.edit(typed))
-        guard store.latest.askingScope else {
+        guard store.currentState.askingScope else {
             drafts[field] = nil
             return false
         }

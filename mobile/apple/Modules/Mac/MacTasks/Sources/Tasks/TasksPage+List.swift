@@ -108,12 +108,13 @@ extension TasksPage {
             .simultaneousGesture(TapGesture(count: 2).onEnded { open(row.id) })
             .onDrag { beginDrag(row) } preview: { TaskDragPreview(row: row, count: dragged(from: row).count) }
             .contextMenu { TaskRowMenu(rows: rows(targets(of: row)), perform: { perform($0, on: targets(of: row)) }) }
-            .macPopover(item: popover(at: row), width: popover?.kind == .project ? 300 : 250) { shown in
+            .macPopover(item: popover(at: row), width: popover?.kind == .project ? 340 : 250) { shown in
                 popoverContent(shown)
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frame in
                 drag.frames[.row(row.id)] = frame
             }
+            .accessibilityAction { open(row.id) }
             .id(row.id)
         }
     }

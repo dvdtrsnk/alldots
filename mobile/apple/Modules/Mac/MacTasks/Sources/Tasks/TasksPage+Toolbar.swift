@@ -80,7 +80,7 @@ extension TasksPage {
         }
         .macHelp(Text("tasks.filter.add", bundle: .module))
         .accessibilityIdentifier(MacTasksIdentifiers.filter)
-        .macPopover(isPresented: $isFiltering, width: 300) { TasksFilterView(store: store) }
+        .macPopover(isPresented: $isFiltering, width: 340) { TasksFilterView(store: store) }
         Button { beginNew() } label: { Image(systemName: "plus") }
             .macHelp(Text("tasks.add", bundle: .module))
             .accessibilityIdentifier(MacTasksIdentifiers.add)

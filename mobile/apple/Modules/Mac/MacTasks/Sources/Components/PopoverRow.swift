@@ -9,6 +9,8 @@ struct PopoverRow<Label: View>: View {
     var isPicked = false
     /// The row the arrows are on in a searched list.
     var isHighlighted = false
+    /// A quiet value at the trailing edge.
+    var value: String?
     let identifier: String
     let action: () -> Void
     @ViewBuilder let label: Label
@@ -19,6 +21,7 @@ struct PopoverRow<Label: View>: View {
             HStack(spacing: 8) {
                 label
                 Spacer(minLength: 4)
+                if let value { Text(verbatim: value).foregroundStyle(.tertiary).monospacedDigit() }
                 if isPicked {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .semibold))

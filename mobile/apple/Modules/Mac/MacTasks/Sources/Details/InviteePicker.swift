@@ -207,6 +207,7 @@ private extension InviteePicker {
             get: { state.mailboxId },
             set: { if let id = $0 { store.send(.selectMailbox(id)) } }
         )) {
+            if state.mailboxId == nil { Text("invitees.mailbox", bundle: .module).tag(String?.none) }
             ForEach(state.mailboxes) { mailbox in Text(verbatim: mailbox.address).tag(String?.some(mailbox.id)) }
         } label: {
             EmptyView()

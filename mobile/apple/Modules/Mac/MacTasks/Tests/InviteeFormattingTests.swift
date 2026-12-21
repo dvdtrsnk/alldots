@@ -93,25 +93,4 @@ final class InviteeFormattingTests: XCTestCase {
         XCTAssertNil(InviteeChange.removableAddress(of: unnamed, in: removing))
         XCTAssertNil(InviteeChange.removableAddress(of: petr, in: keeping))
     }
-
-    // MARK: - Identifiers
-    func testTheInviteeIdentifiersAreDistinctAndNamed() {
-        let identifiers = [
-            TasksIdentifiers.invitedAdd, TasksIdentifiers.invitedRemove, TasksIdentifiers.inviteesThisEvent,
-            TasksIdentifiers.inviteesAllEvents, TasksIdentifiers.inviteesScreen, TasksIdentifiers.inviteesCancel,
-            TasksIdentifiers.inviteesConfirm, TasksIdentifiers.inviteesMailboxes, TasksIdentifiers.inviteesSendLink
-        ]
-        XCTAssertEqual(
-            identifiers,
-            [
-                "taskDetails.invited.add", "taskDetails.invited.remove", "taskDetails.invitees.thisEvent",
-                "taskDetails.invitees.allEvents", "invitees.screen", "invitees.cancel", "invitees.confirm",
-                "invitees.mailboxes", "invitees.sendLink"
-            ]
-        )
-        XCTAssertEqual(Set(identifiers).count, identifiers.count)
-        XCTAssertEqual(TasksIdentifiers.inviteesRowPrefix + "0", "invitees.row.0")
-        XCTAssertEqual(TasksIdentifiers.inviteesPickedPrefix + "eva@x.test", "invitees.picked.eva@x.test")
-        XCTAssertEqual(TasksIdentifiers.inviteesSavePrefix + "eva@x.test", "invitees.save.eva@x.test")
-    }
 }

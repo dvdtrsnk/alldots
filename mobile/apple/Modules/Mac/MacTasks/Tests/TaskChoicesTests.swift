@@ -40,4 +40,14 @@ final class TaskChoicesTests: XCTestCase {
     func testTheWeekendOfFridayIsTheNextDay() throws {
         XCTAssertEqual(TaskDateChoice.weekend.day(on: try day("2026-10-16")), "2026-10-17")
     }
+
+    // MARK: - Times
+    func testTheTimesOfTheDayAreFiveWholeHours() {
+        XCTAssertEqual(TaskTimeChoice.allCases.map(\.time), ["09:00", "12:00", "15:00", "18:00", "21:00"])
+    }
+
+    // MARK: - Helpers
+    private func day(_ text: String) throws -> Date {
+        try XCTUnwrap(IsoDay.date(from: text))
+    }
 }
