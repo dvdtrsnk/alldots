@@ -1,7 +1,4 @@
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
 
 /// Keeps the keyboard up while editing moves from one block's editor to the next one's. The editor being left is
 /// removed from the screen before the next takes the focus, and with no editor holding it the keyboard would go down

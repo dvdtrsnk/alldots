@@ -1811,8 +1811,6 @@
         "journal.quarter",
         "journal.subtitle.day",
         "journal.subtitle.dayToday",
-        "journal.subtitle.month",
-        "journal.subtitle.year",
         "journal.title",
         "journal.today",
         "journal.week",
