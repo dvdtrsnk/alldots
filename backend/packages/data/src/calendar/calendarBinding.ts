@@ -328,6 +328,9 @@ async function writeSpaceEvents(
     spaceId: input.spaceId,
     eventId: master.spaceEventId,
     userId: input.userId,
+    role: "sourceOfTruth",
+    calendarItemId: plan.calendarItemId,
+    writable: true,
     privateDetails: input.privateDetails,
   });
   return { master, writes: [master, ...exceptions] };

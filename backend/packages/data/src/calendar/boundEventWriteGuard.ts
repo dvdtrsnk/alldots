@@ -1,5 +1,6 @@
 // Who may change a space Event bound to a member's account calendar Event (`calendarBinding.ts`). The member whose
-// calendar is the source of truth may always; another owner or editor may only while that member's switch "write
+// calendar is the Event's source of truth (its active `sourceOfTruth` binding; observers and attendees have no say) may
+// always; another owner or editor may only while that member's switch "write
 // members' changes to my calendar" is on, since their change is then written through the member's account. Otherwise
 // the write answers 403 `calendar_binding_read_only` before anything is stored. What the guard watches is what reaches
 // the provider: the Event's content keys (`GUARDED_BOUND_EVENT_KEYS`), its trash and restore, and the same of its
@@ -33,7 +34,7 @@ import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import type { DatabaseRow } from "../types.js";
 import { edgeCalendarId } from "./accountCalendarWriteGuard.js";
-import { getSpaceEventBinding, type SpaceEventBinding } from "./calendarBindingStore.js";
+import { getSourceOfTruthBinding, type SpaceEventBinding } from "./calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 
@@ -64,12 +65,12 @@ export function boundMasterIdOf(item: { id: string; properties: Record<string, u
 
 export type ActiveSpaceEventBinding = SpaceEventBinding & { userId: string };
 
-/** The active binding of the Event in the current space, `null` for any other Event and in a personal tenant. */
+/** The active `sourceOfTruth` binding of the Event in the current space, `null` for any other Event and in a personal tenant. */
 export async function readActiveBinding(client: PoolClient, masterId: string): Promise<ActiveSpaceEventBinding | null> {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") return null;
-  const binding = await getSpaceEventBinding(client, scope.tenantId, masterId);
-  return binding?.state === "active" && binding.userId !== null ? { ...binding, userId: binding.userId } : null;
+  const binding = await getSourceOfTruthBinding(client, scope.tenantId, masterId);
+  return binding?.userId != null ? { ...binding, userId: binding.userId } : null;
 }
 
 /**
@@ -83,8 +84,8 @@ async function lockBoundSwitch(client: PoolClient, masterId: string): Promise<bo
   const binding = await readActiveBinding(client, masterId);
   if (binding === null || currentActingUserId() === binding.userId) return null;
   const writeThrough = await getCalendarWriteThrough(client, scope.tenantId, binding.userId, { lock: "share" });
-  const locked = await getSpaceEventBinding(client, scope.tenantId, masterId, { lock: "share" });
-  return locked?.state === "active" ? writeThrough : null;
+  const locked = await getSourceOfTruthBinding(client, scope.tenantId, masterId, { lock: "share" });
+  return locked?.id === binding.id ? writeThrough : null;
 }
 
 /** Throws unless `writerKind` may change the Event bound under `masterId`; see the file comment. */

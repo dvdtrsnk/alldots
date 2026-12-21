@@ -11,7 +11,17 @@ import {
 import { NotFoundError, ValidationError } from "../errors.js";
 import { attachEventToSpace, type AttachEventToSpaceResult } from "./calendarBinding.js";
 import { getCalendarWriteThrough } from "../tenancy/membershipsStore.js";
-import { getSpaceEventBinding, type SpaceEventBinding } from "./calendarBindingStore.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { getItemById } from "../chokePoint/itemsStore.js";
+import { withTransaction } from "../db/pool.js";
+import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import {
+  getSourceOfTruthBinding,
+  listEventBindings,
+  type BindingRole,
+  type SpaceEventBinding,
+} from "./calendarBindingStore.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { parseOccurrenceId } from "./eventOccurrenceId.js";
 
 const attachBodySchema = z.strictObject({
@@ -55,18 +65,48 @@ export function createAttachEventToSpaceRouteHandler(pool: Pool) {
   };
 }
 
+/** The series master an Event id stands for: the id of an occurrence item or of a virtual occurrence names its series. */
+async function boundMasterIdOfEventParam(pool: Pool, params: Record<string, string>): Promise<string> {
+  const id = eventIdParam(params);
+  const occurrence = parseOccurrenceId(id);
+  return withTransaction(pool, async (client) => {
+    const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+    const item = events === null ? null : await getItemById(client, events.id, occurrence?.seriesId ?? id);
+    if (item === null) throw new NotFoundError("Not found");
+    const seriesId = item.properties[EVENT_SERIES_ID_PROPERTY_KEY];
+    return typeof seriesId === "string" ? seriesId : item.id;
+  });
+}
+
+export interface EventBindingsBody {
+  bindings: Array<{ id: string; role: BindingRole; state: SpaceEventBinding["state"]; userId: string | null }>;
+  /** Of the active `sourceOfTruth` binding; `false` when the Event has none. */
+  privateDetails: boolean;
+  /** The switch of the active `sourceOfTruth` binding's member; `false` when the Event has none. */
+  writeThrough: boolean;
+}
+
 /**
- * `GET /api/events/:id/binding`, in a space only: the binding of the space Event with the binding member's switch
- * `writeThrough`, 404 when it has none and for the personal form.
+ * `GET /api/events/:id/bindings`, in a space only: every binding of the space Event (the series master for an
+ * occurrence), with `privateDetails` and the member's switch `writeThrough` of its active `sourceOfTruth` binding. An
+ * Event without bindings answers an empty list; the personal form answers 404.
  */
-export function createEventBindingRouteHandler(pool: Pool) {
-  return async (ctx: RouteParams): Promise<CustomRouteResult<SpaceEventBinding & { writeThrough: boolean }>> => {
+export function createEventBindingsRouteHandler(pool: Pool) {
+  return async (ctx: RouteParams): Promise<CustomRouteResult<EventBindingsBody>> => {
     const scope = currentTenantScope();
     if (scope?.kind !== "tenant" || scope.member === undefined) throw new NotFoundError("Not found");
-    const binding = await getSpaceEventBinding(pool, scope.tenantId, requireUuidParam(ctx.params, "id"));
-    if (binding === null) throw new NotFoundError("Not found");
+    const masterId = await boundMasterIdOfEventParam(pool, ctx.params);
+    const bindings = await listEventBindings(pool, scope.tenantId, masterId);
+    const source = await getSourceOfTruthBinding(pool, scope.tenantId, masterId);
     const writeThrough =
-      binding.userId !== null && (await getCalendarWriteThrough(pool, scope.tenantId, binding.userId));
-    return { status: 200, body: { ...binding, writeThrough } };
+      source?.userId != null && (await getCalendarWriteThrough(pool, scope.tenantId, source.userId));
+    return {
+      status: 200,
+      body: {
+        bindings: bindings.map(({ id, role, state, userId }) => ({ id, role, state, userId })),
+        privateDetails: source?.privateDetails ?? false,
+        writeThrough,
+      },
+    };
   };
 }

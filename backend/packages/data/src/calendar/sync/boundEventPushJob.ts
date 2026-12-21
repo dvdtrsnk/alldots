@@ -27,7 +27,7 @@ import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import { inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import type { ItemRow } from "../../types.js";
-import { endSpaceEventBindings, getSpaceEventBinding } from "../calendarBindingStore.js";
+import { endSpaceEventBindingsById, getSourceOfTruthBinding } from "../calendarBindingStore.js";
 import { boundMasterIdOf } from "../boundEventWriteGuard.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { logger } from "../logger.js";
@@ -103,6 +103,8 @@ interface BoundPushTarget {
   userId: string;
   privateDetails: boolean;
   masterId: string;
+  bindingId: string;
+  calendarItemId: string;
 }
 
 type Plan =
@@ -190,9 +192,16 @@ async function readTarget(client: PoolClient, eventItemId: string): Promise<Boun
   const item = events === null ? null : await getItemById(client, events.id, eventItemId);
   if (item === null) return null;
   const masterId = boundMasterIdOf(item);
-  const binding = await getSpaceEventBinding(client, scope.tenantId, masterId);
-  if (binding?.state !== "active" || binding.userId === null) return null;
-  return { item, userId: binding.userId, privateDetails: binding.privateDetails, masterId };
+  const binding = await getSourceOfTruthBinding(client, scope.tenantId, masterId);
+  if (binding?.userId == null) return null;
+  return {
+    item,
+    userId: binding.userId,
+    privateDetails: binding.privateDetails,
+    masterId,
+    bindingId: binding.id,
+    calendarItemId: binding.calendarItemId,
+  };
 }
 
 async function runPush(
@@ -357,7 +366,7 @@ async function settle(
   const { pool, eventItemId, revision, spaceId, target } = context;
   const current = await withTransaction(pool, async (client) => {
     if (endBinding) {
-      await endSpaceEventBindings(client, target.userId, [{ spaceId, eventId: target.masterId }]);
+      await endSpaceEventBindingsById(client, spaceId, [target.bindingId]);
     }
     return recordBoundEventPushOutcome(client, eventItemId, revision, { status, errorCode });
   });
@@ -371,7 +380,7 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
   const { target, spaceId, eventItemId } = context;
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) return { kind: "nothing" };
-  const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId);
+  const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, target.calendarItemId);
   if (state === null) return { kind: "nothing" };
   const endpoint = await endpointOf(client, ids, state.calendarItemId);
   if (endpoint === null) return { kind: "nothing" };
@@ -530,6 +539,8 @@ function liveOf(context: PushContext, state: BoundRemoteEvent): LiveBoundEvent {
       userId: target.userId,
       privateDetails: target.privateDetails,
       masterEventId: target.masterId,
+      bindingId: target.bindingId,
+      role: "sourceOfTruth",
     },
   };
 }

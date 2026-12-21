@@ -80,9 +80,9 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
   },
   {
-    name: "event binding",
+    name: "event bindings",
     method: "GET",
-    path: `/api/events/${EXAMPLE_ID}/binding`,
+    path: `/api/events/${EXAMPLE_ID}/bindings`,
     surface: "api",
     public: false,
     tenancy: "tenant",

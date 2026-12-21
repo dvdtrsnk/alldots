@@ -1901,6 +1901,9 @@ CREATE INDEX items_deleted_at_idx ON public.items USING btree (tenant_id, delete
 
 CREATE INDEX items_props_gin ON public.items USING gin (properties jsonb_path_ops);
 
+-- The calendar sync looks the UID of a remote event up among a space's Events.
+CREATE INDEX items_ical_uid_idx ON public.items USING btree (tenant_id, ((properties ->> 'icalUid'::text))) WHERE ((properties ->> 'icalUid'::text) IS NOT NULL);
+
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.items TO alldots_data;
 GRANT SELECT ON TABLE public.items TO alldots_side;
 
@@ -3344,25 +3347,37 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 -- space_event_bindings
 -- ----------------------------------------------------------------------------------------------------
 
--- Ids, states and a flag only: the space Event (the series master of a series) that follows an account calendar
--- Event of the member `user_id`, the provider identity of which is in the member's `bound_event_remote_state`.
--- `user_id` is null once that user's account is purged.
+-- Ids, roles, states and flags only: a member's calendar Event (`calendar_item_id`, a calendar of the member's personal
+-- tenant) that follows the space Event (the series master of a series). `user_id` is null once that user's account is
+-- purged. An Event has at most one active `sourceOfTruth` binding, the one whose provider receives its changes, and one
+-- active binding per member and calendar. The provider identity is in the member's `bound_event_remote_state`.
 CREATE TABLE public.space_event_bindings (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid NOT NULL,
     event_id uuid NOT NULL,
     user_id uuid,
+    role text NOT NULL,
+    calendar_item_id uuid NOT NULL,
+    writable boolean NOT NULL,
     private_details boolean NOT NULL,
     state text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,
     CONSTRAINT space_event_bindings_ended_check CHECK (((state = 'ended'::text) = (ended_at IS NOT NULL))),
+    CONSTRAINT space_event_bindings_role_check CHECK ((role = ANY (ARRAY['sourceOfTruth'::text, 'observer'::text, 'attendee'::text]))),
     CONSTRAINT space_event_bindings_state_check CHECK ((state = ANY (ARRAY['active'::text, 'ended'::text])))
 );
 
 COMMENT ON TABLE public.space_event_bindings IS 'alldots:tenancy=global';
 
 ALTER TABLE ONLY public.space_event_bindings
-    ADD CONSTRAINT space_event_bindings_pkey PRIMARY KEY (tenant_id, event_id);
+    ADD CONSTRAINT space_event_bindings_pkey PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX space_event_bindings_active_uq ON public.space_event_bindings USING btree (tenant_id, event_id, user_id, calendar_item_id) WHERE (state = 'active'::text);
+
+CREATE UNIQUE INDEX space_event_bindings_source_uq ON public.space_event_bindings USING btree (tenant_id, event_id) WHERE ((state = 'active'::text) AND (role = 'sourceOfTruth'::text));
+
+CREATE INDEX space_event_bindings_event_idx ON public.space_event_bindings USING btree (tenant_id, event_id);
 
 CREATE INDEX space_event_bindings_user_idx ON public.space_event_bindings USING btree (tenant_id, user_id) WHERE (state = 'active'::text);
 

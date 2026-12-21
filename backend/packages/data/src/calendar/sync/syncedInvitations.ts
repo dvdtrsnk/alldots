@@ -104,7 +104,7 @@ function selfStatusOf(event: RemoteEvent, ownAddresses: ReadonlySet<string>): Se
 }
 
 /** The invitation an Event stands for: a master or single Event with someone else as its organizer. */
-function invitationOf(event: RemoteEvent, ownAddresses: ReadonlySet<string>): SelfStatus | null {
+export function invitationOf(event: RemoteEvent, ownAddresses: ReadonlySet<string>): SelfStatus | null {
   if (event.seriesRemoteId !== null) return null;
   const organizer = event.organizer?.email ?? null;
   if (organizer === null || ownAddresses.has(normalizeEmailAddress(organizer))) return null;

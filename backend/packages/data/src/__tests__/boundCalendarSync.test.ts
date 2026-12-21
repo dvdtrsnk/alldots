@@ -21,7 +21,7 @@ import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
-import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
+import { leaveSpace } from "../tenancy/spaceMembers.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
@@ -567,7 +567,7 @@ describe("the member's calendar sync applied to a bound space Event", () => {
 });
 
 describe("a change that meets a membership or a state that went away in between", () => {
-  it("writes nothing to the space Event of a member demoted after the role was read, and keeps the remote event personal", async () => {
+  it("writes nothing to the space Event of a member demoted after the role was read, and still stores the bound state", async () => {
     const world = await newWorld([lunch({ place: "Canteen" })]);
     const eventId = await attach(world, "lunch");
     const before = await spaceItem(world, eventId);
@@ -582,8 +582,14 @@ describe("a change that meets a membership or a state that went away in between"
     await pass(world);
 
     expect(await spaceItem(world, eventId)).toEqual(before);
-    expect(await boundRows(world)).toEqual([]);
-    expect(await personalName(world, "lunch")).toBe("Lunch (moved)");
+    expect(await boundRows(world)).toMatchObject([
+      { etag: '"lunch-2"', space_event_id: eventId, base_snapshot: { fields: { name: "Lunch (moved)" } } },
+    ]);
+    expect(
+      await count("SELECT count(*)::int AS n FROM event_remote_state WHERE tenant_id = $1 AND remote_id = 'lunch'", [
+        world.member.tenantId,
+      ]),
+    ).toBe(0);
   });
 
   it("applies a remote event as a personal Event when its state is gone when the answer is stored", async () => {
@@ -622,19 +628,6 @@ describe("a binding that ends", () => {
     {
       what: "the member left the space",
       end: (world: World) => runAsSystem("test", () => leaveSpace(pool, world.space, world.member.userId)),
-      change: true,
-    },
-    {
-      what: "the member became a viewer",
-      end: (world: World) =>
-        runAsSystem("test", () =>
-          changeSpaceMemberRole(pool, {
-            spaceId: world.space,
-            actorUserId: world.owner.userId,
-            memberUserId: world.member.userId,
-            role: "viewer",
-          }),
-        ),
       change: true,
     },
     {

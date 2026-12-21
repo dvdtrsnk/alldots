@@ -28,7 +28,11 @@ import {
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "../syncedEventFields.js";
 import type { ItemRow } from "../../types.js";
-import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } from "./syncedInvitations.js";
+import { accountOwnAddresses, invitationOf, reconcileSyncedInvitations, type RestatedEvent } from "./syncedInvitations.js";
+import { getTenantUserId } from "../../auth/usersStore.js";
+import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
+import { eventKeepsDetailsPrivate, insertActiveSpaceEventBinding } from "../calendarBindingStore.js";
+import { findSpaceEventsByUid, type SpaceEventMatch, type UidLookup } from "./boundEventPairing.js";
 import {
   CalendarSyncProviderError,
   type CalendarChanges,
@@ -42,6 +46,7 @@ import {
   endBoundEventBindings,
   seriesRemoteIdOf,
   type BoundChange,
+  type LiveBoundEvent,
 } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import {
@@ -318,6 +323,15 @@ interface BoundOperation {
   change: BoundChange;
 }
 
+/** A remote event the member's calendar has that no state holds: it may be a copy of a space Event. */
+interface PairableEvent {
+  target: PassTarget;
+  /** A series master or a single Event that carries a UID. */
+  event: RemoteEvent;
+  /** The overrides of `event` the pass fetched. */
+  overrides: RemoteEvent[];
+}
+
 type PassEnd = { kind: "skipped" } | { kind: "superseded" };
 
 interface PreparedPass {
@@ -330,6 +344,10 @@ interface PreparedPass {
   itemIds: Map<string, Map<string, string>>;
   /** The changes of bound space Events, applied before the Event operations: cancellations, then the rest. */
   boundOperations: BoundOperation[];
+  /** The remote events the pass may pair with a space Event instead of creating a personal Event of them. */
+  pairable: PairableEvent[];
+  /** The account's addresses and the tenant's user; set when `pairable` is not empty. */
+  pairing: { ownAddresses: ReadonlySet<string>; userId: string } | null;
 }
 
 interface BatchOutcome {
@@ -385,6 +403,8 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
   const passId = randomUUID();
   const prepared = await withTransaction(pool, (client) => preparePass(client, input, passId));
   if ("kind" in prepared) return prepared;
+  const unpaired = await pairRemoteEvents(pool, input, passId, prepared);
+  if (unpaired !== null) return unpaired;
   for (const operation of prepared.boundOperations) {
     const ended = await applyBoundOperation(pool, input, passId, prepared, operation);
     if (ended !== null) return ended;
@@ -530,6 +550,7 @@ async function preparePass(
 
   const operations: EventOperation[] = [];
   const boundOperations: BoundOperation[] = [];
+  const pairable: PairableEvent[] = [];
   const itemIds = new Map<string, Map<string, string>>();
   for (const target of targets) {
     const storedEvents = await listEventRemoteStates(client, target.calendarItemId);
@@ -572,7 +593,7 @@ async function preparePass(
       // The series is cancelled in this pass, with its exceptions.
       if (series !== undefined && deleted.has(series.row.remoteId)) continue;
       if (own !== undefined) {
-        changes.push({ kind: "update", live: own, event });
+        if (!isOlderSequence(event, own.row.baseSnapshot)) changes.push({ kind: "update", live: own, event });
       } else if (series !== undefined && seriesRemoteIdOf(series.row) === null && !storedIds.has(event.remoteId)) {
         changes.push({ kind: "create", live: series, event });
       } else {
@@ -584,6 +605,7 @@ async function preparePass(
       if (own !== undefined) changes.push({ kind: "cancel", live: own });
     }
     boundOperations.push(...changes.map((change) => ({ target, change })));
+    pairable.push(...pairableEvents(target, personalUpserts, storedIds));
     const personalDeletions = deletions.filter((remoteId) => !liveById.has(remoteId));
     // An override of a series this pass deletes is skipped.
     itemIds.set(
@@ -604,7 +626,145 @@ async function preparePass(
   }
   boundOperations.sort((a, b) => boundOrder(a.change) - boundOrder(b.change));
   await claimCalendarSyncPass(client, accountItemId, passId);
-  return { initialSync, targets, notifiedCalendars, operations, itemIds, boundOperations };
+  const userId = pairable.length === 0 ? null : await getTenantUserId(client);
+  const pairing =
+    userId === null
+      ? null
+      : { userId, ownAddresses: new Set(await accountOwnAddresses(client, accountItemId, account.properties)) };
+  return { initialSync, targets, notifiedCalendars, operations, itemIds, boundOperations, pairable, pairing };
+}
+
+function isOlderSequence(event: RemoteEvent, snapshot: Record<string, unknown>): boolean {
+  const stored = snapshot.sequence;
+  return typeof event.sequence === "number" && typeof stored === "number" && event.sequence < stored;
+}
+
+function uidOf(event: RemoteEvent): string | null {
+  return typeof event.icalUid === "string" && event.icalUid.trim() !== "" ? event.icalUid : null;
+}
+
+/** The masters and single Events among `upserts` that no state holds and that carry a UID, with their overrides. */
+function pairableEvents(
+  target: PassTarget,
+  upserts: readonly RemoteEvent[],
+  storedIds: ReadonlySet<string>,
+): PairableEvent[] {
+  return upserts
+    .filter((event) => event.seriesRemoteId === null && uidOf(event) !== null && !storedIds.has(event.remoteId))
+    .map((event) => ({
+      target,
+      event,
+      overrides: upserts.filter(
+        (override) => override.seriesRemoteId === event.remoteId && !storedIds.has(override.remoteId),
+      ),
+    }));
+}
+
+/**
+ * Pairs the pass's remote events that are copies of a space Event of the member's: the UID is looked up in the member's
+ * spaces with no transaction open, then each match is written in one transaction of the member's tenant, which reads
+ * the membership `FOR SHARE` and writes nothing for one that is no longer active. A paired event has a binding of the
+ * member for the calendar (`attendee` when the account is an attendee of an event someone else organizes, `observer`
+ * otherwise) and its remote state, and is no personal Event; an override of it is a state of the series' occurrence
+ * item of the same `recurrenceId`, or a new exception when there is none.
+ */
+async function pairRemoteEvents(
+  pool: Pool,
+  input: CalendarSyncApplyInput,
+  passId: string,
+  pass: PreparedPass,
+): Promise<PassEnd | null> {
+  const { pairing } = pass;
+  if (pairing === null) return null;
+  const lookups = new Map<string, Set<string>>();
+  for (const { event, overrides } of pass.pairable) {
+    const uid = uidOf(event);
+    if (uid === null) continue;
+    const recurrenceIds = lookups.get(uid) ?? new Set<string>();
+    for (const override of overrides) {
+      if (override.fields.recurrenceId !== null) recurrenceIds.add(override.fields.recurrenceId);
+    }
+    lookups.set(uid, recurrenceIds);
+  }
+  const requested: UidLookup[] = [...lookups].map(([uid, recurrenceIds]) => ({ uid, recurrenceIds: [...recurrenceIds] }));
+  const matches = await findSpaceEventsByUid(pool, pairing.userId, requested);
+  const paired = new Set<RemoteEvent>();
+  for (const candidate of pass.pairable) {
+    const match = matches.get(uidOf(candidate.event) ?? "");
+    if (match === undefined) continue;
+    const outcome = await pairOne(pool, input, passId, pairing, candidate, match);
+    if ("kind" in outcome) return outcome;
+    if (outcome.paired === null) continue;
+    paired.add(candidate.event);
+    for (const override of candidate.overrides) paired.add(override);
+    for (const override of candidate.overrides) {
+      const recurrenceId = override.fields.recurrenceId;
+      if (recurrenceId !== null && match.occurrences.has(recurrenceId)) continue;
+      pass.boundOperations.push({
+        target: candidate.target,
+        change: { kind: "create", live: outcome.paired, event: override },
+      });
+    }
+  }
+  pass.operations = pass.operations.filter((operation) => operation.kind !== "upsert" || !paired.has(operation.event));
+  pass.boundOperations.sort((a, b) => boundOrder(a.change) - boundOrder(b.change));
+  return null;
+}
+
+async function pairOne(
+  pool: Pool,
+  input: CalendarSyncApplyInput,
+  passId: string,
+  pairing: { ownAddresses: ReadonlySet<string>; userId: string },
+  { target, event, overrides }: PairableEvent,
+  match: SpaceEventMatch,
+): Promise<PassEnd | { paired: LiveBoundEvent | null }> {
+  return withTransaction(pool, async (client) => {
+    const entered = await enterClaimedStep(client, input, passId);
+    if ("kind" in entered) return entered;
+    await lockItemForShare(client, input.ids.calendarsDatabaseId, target.calendarItemId);
+    const { userId } = pairing;
+    if ((await getActiveSpaceMembership(client, match.spaceId, userId, { lock: "share" })) === null) {
+      return { paired: null };
+    }
+    const binding = await insertActiveSpaceEventBinding(client, {
+      spaceId: match.spaceId,
+      eventId: match.eventId,
+      userId,
+      role: invitationOf(event, pairing.ownAddresses) === null ? "observer" : "attendee",
+      calendarItemId: target.calendarItemId,
+      writable: !target.calendar.readOnly,
+      privateDetails: await eventKeepsDetailsPrivate(client, match.spaceId, match.eventId),
+    });
+    const stateOf = (remote: RemoteEvent, spaceEventId: string): BoundRemoteEvent => ({
+      calendarItemId: target.calendarItemId,
+      remoteId: remote.remoteId,
+      href: remote.href,
+      etag: remote.etag,
+      baseSnapshot: snapshotOf(remote),
+      spaceTenantId: match.spaceId,
+      spaceEventId,
+    });
+    const master = stateOf(event, match.eventId);
+    await insertBoundEventRemoteState(client, master);
+    for (const override of overrides) {
+      const occurrenceId = match.occurrences.get(override.fields.recurrenceId ?? "");
+      if (occurrenceId !== undefined) await insertBoundEventRemoteState(client, stateOf(override, occurrenceId));
+    }
+    return {
+      paired: {
+        row: master,
+        binding: {
+          bindingId: binding.id,
+          role: binding.role,
+          spaceId: match.spaceId,
+          userId,
+          privateDetails: binding.privateDetails,
+          masterEventId: match.eventId,
+        },
+      },
+    };
+  });
 }
 
 /** A bound remote event whose binding ended comes back from its stored snapshot when the provider sent nothing newer. */
