@@ -113,6 +113,18 @@ private extension OverviewScreen {
         .paperScroll(paperScroll)
         .refreshesInBackground { await viewModel.refresh() }
         .accessibilityIdentifier(OverviewIdentifiers.content)
+        // A collection opened from a row has its name in the bar from the first frame of the push.
+        .task(id: content.projects) {
+            for project in content.projects { CollectionTitleHints.rememberItem(id: project.id, title: project.name) }
+        }
+        .task(id: content.collections) {
+            for collection in content.collections {
+                CollectionTitleHints.remember(
+                    title: collection.name,
+                    keys: [collection.databaseId, collection.ownerModuleId]
+                )
+            }
+        }
     }
 
     @ViewBuilder

@@ -13,6 +13,7 @@ struct CollectionScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: CollectionViewModel
+    private let target: CollectionTarget
 
     // MARK: - State
     @State var query = ""
@@ -34,15 +35,24 @@ struct CollectionScreen: View {
     @State private var editedArea: CollectionSection?
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> CollectionViewModel) {
+    init(viewModel: @autoclosure @escaping () -> CollectionViewModel, target: CollectionTarget) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.target = target
     }
 
     // MARK: - Body
     var body: some View {
         content
-            .navigationTitle(viewModel.state.header?.name ?? "")
-            .navigationSubtitle(selectedQuickFilterLabel)
+            .navigationTitle(title)
+            .navigationSubtitle(subtitle)
+            // The bar belongs to the screen, not to its loaded content, so the title and the buttons are there from
+            // the first frame of the push and the bar of the screen it comes from turns into them.
+            .collectionSearchNavigationHidden(isSearching)
+            .toolbar {
+                if !isSearching { toolbar(viewModel.state) }
+            }
+            .onChange(of: viewModel.state.header) { _, header in rememberTitle(header) }
+            .onChange(of: selectedQuickFilterLabel) { _, _ in rememberTitle(viewModel.state.header) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.collectionScreen)
             .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
@@ -109,7 +119,6 @@ private extension CollectionScreen {
                     keyboardLift = lift
                 }
             }
-            .collectionSearchNavigationHidden(isSearching)
             .onCollectionKeyboardVisibilityChange { visible in
                 isKeyboardVisible = visible
                 if !visible && isClosingSearch { finishClosingSearch() }
@@ -118,9 +127,6 @@ private extension CollectionScreen {
                 viewModel.send(.search(text))
             }
             .refreshesInBackground(every: nil) { viewModel.send(.refresh) }
-            .toolbar {
-                if !isSearching { toolbar(state) }
-            }
             .sheet(isPresented: filterSheetBinding) {
                 if let sheet = state.filterSheet {
                     FilterSheetView(sheet: sheet, hasActiveFilters: state.activeFilterCount > 0, send: viewModel.send)
@@ -248,7 +254,7 @@ private extension CollectionScreen {
     @ToolbarContentBuilder
     func toolbar(_ state: CollectionState) -> some ToolbarContent {
         PlainToolbarItemGroup(placement: .primaryAction) {
-            if state.header != nil || !state.quickFilters.isEmpty {
+            if state.phase != .error {
                 CollectionFilterMenu(state: state, send: viewModel.send)
             }
             Menu {
@@ -324,6 +330,7 @@ private extension CollectionScreen {
     }
 
     func open(_ row: CollectionRow) {
+        CollectionTitleHints.rememberItem(id: row.id, title: row.title)
         viewModel.send(.openItem(id: row.id))
     }
 
@@ -351,6 +358,24 @@ private extension CollectionScreen {
     var selectedQuickFilterLabel: String {
         let state = viewModel.state
         return state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? ""
+    }
+
+    /// The name of the collection, or the one it had when it was last seen while its first read is still out.
+    var title: String {
+        viewModel.state.header?.name ?? CollectionTitleHints.title(for: target) ?? ""
+    }
+
+    var subtitle: String {
+        viewModel.state.header == nil ? CollectionTitleHints.subtitle(for: target) ?? "" : selectedQuickFilterLabel
+    }
+
+    func rememberTitle(_ header: CollectionHeader?) {
+        guard let header else { return }
+        CollectionTitleHints.remember(
+            title: header.name,
+            subtitle: selectedQuickFilterLabel,
+            keys: [header.key, header.databaseId]
+        )
     }
 
     var filterSheetBinding: Binding<Bool> {

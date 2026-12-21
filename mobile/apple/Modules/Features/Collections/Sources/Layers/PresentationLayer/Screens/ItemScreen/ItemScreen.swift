@@ -11,6 +11,8 @@ struct ItemScreen: View {
     @StateObject private var viewModel: ItemViewModel
     /// Makes the model of the notes a project shows on its page.
     private let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// The database of the item when the opener knows it, so the bar can be drawn before the item is read.
+    private let databaseKey: String?
 
     // MARK: - State
     @State private var hasAppeared = false
@@ -18,17 +20,31 @@ struct ItemScreen: View {
     // MARK: - Init
     init(
         viewModel: @autoclosure @escaping () -> ItemViewModel,
+        databaseKey: String? = nil,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
+        self.databaseKey = databaseKey
     }
 
     // MARK: - Body
     var body: some View {
         content
-            .navigationTitle(viewModel.state.header?.title ?? "")
+            .navigationTitle(title)
             .inlineNavigationTitle()
+            // A project's settings button is there from the first frame of the push; ProjectContent takes it over.
+            .toolbar {
+                if viewModel.state.phase == .loading && databaseKey == DatabaseKey.projects {
+                    PlainToolbarItem(placement: .primaryAction) {
+                        Button {} label: { Image(systemName: "slider.horizontal.3") }
+                            .accessibilityLabel(Text("project.settings", bundle: .module))
+                    }
+                }
+            }
+            .onChange(of: viewModel.state.header?.title) { _, title in
+                if let title { CollectionTitleHints.rememberItem(id: viewModel.itemId, title: title) }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.itemScreen)
             .observing(leavingWhen: viewModel.state.deleted) { await viewModel.observe() }
@@ -41,6 +57,11 @@ struct ItemScreen: View {
 
 // MARK: - Subviews
 private extension ItemScreen {
+
+    /// The title of the item, or the one it had in a list while its first read is still out.
+    var title: String {
+        viewModel.state.header?.title ?? CollectionTitleHints.itemTitle(id: viewModel.itemId) ?? ""
+    }
 
     @ViewBuilder var content: some View {
         let state = viewModel.state

@@ -63,6 +63,9 @@ struct TasksScreen: View {
         content
             .navigationTitle(Text("tasks.title", bundle: .module))
             .navigationSubtitle(subtitle)
+            // The bar belongs to the screen, not to its loaded list, so the buttons are there from the first frame
+            // of the push.
+            .toolbar { toolbar }
             .alert(
                 Text("tasks.notice.title", bundle: .module),
                 isPresented: noticeShown,
@@ -144,7 +147,6 @@ extension TasksScreen {
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.habitsOnly) { _, _ in creations.settle() }
-            .toolbar { toolbar }
             .animation(.default, value: viewModel.state.deleted)
             .onChange(of: cardFrame.maxY) { _, _ in revealCard(proxy) }
             .onChange(of: keyboardLift) { _, _ in revealCard(proxy) }

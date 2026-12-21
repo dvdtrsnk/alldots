@@ -10,7 +10,7 @@ final class ItemViewModel: ObservableObject {
     // MARK: - Dependencies
     private let model: any ItemScreenModel
     private let router: any CollectionsRouting
-    private let itemId: String
+    let itemId: String
 
     // MARK: - Published Properties
     @Published private(set) var state: ItemState

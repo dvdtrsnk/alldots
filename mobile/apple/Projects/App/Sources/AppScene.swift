@@ -227,6 +227,7 @@ private extension AppScene {
         case .collectionItem(let itemId, let databaseKey, let tab):
             CollectionsScreenFactory.item(
                 itemId: itemId,
+                databaseKey: databaseKey,
                 makeModel: { composition.models.makeItem(itemId: itemId, databaseKey: databaseKey) },
                 makeNote: { composition.models.makeNoteEditor(source: $0) },
                 router: composition.collectionsRouter(in: tab)
