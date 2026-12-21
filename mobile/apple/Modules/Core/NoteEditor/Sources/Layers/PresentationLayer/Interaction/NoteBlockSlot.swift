@@ -125,16 +125,17 @@ private extension NoteBlockSlot {
             .accessibilityHidden(true)
     }
 
-    /// The mark of selection mode on the right: one small ring of the same size selected or not, which a selected
-    /// block fills with one flat colour.
+    /// The mark of selection mode on the right: one small ring of the same size selected or not, in a light tone of
+    /// the accent, which a selected block fills with the same colour.
     var mark: some View {
-        Circle()
-            .fill(Theme.Colors.accent.opacity(presentation.isSelected ? 1 : 0))
+        let tone = Theme.Colors.accent.opacity(0.55)
+        return Circle()
+            .fill(tone)
+            .opacity(presentation.isSelected ? 1 : 0)
             .overlay {
-                Circle().strokeBorder(
-                    presentation.isSelected ? Theme.Colors.accent : Theme.Colors.secondaryText.opacity(0.5),
-                    lineWidth: 1.5
-                )
+                Circle()
+                    .strokeBorder(tone, lineWidth: 1.5)
+                    .opacity(presentation.isSelected ? 0 : 1)
             }
             .frame(width: 18, height: 18)
             .animation(.snappy(duration: 0.2), value: presentation.isSelected)
