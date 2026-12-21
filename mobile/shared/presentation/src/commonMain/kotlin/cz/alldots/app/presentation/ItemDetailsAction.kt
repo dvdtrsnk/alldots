@@ -124,6 +124,22 @@ sealed interface ItemDetailsAction {
 
     /** Opens the People item [personId] of an attendee. */
     data class OpenPerson(val personId: String) : ItemDetailsAction
+
+    /** Reads the projects of the space [spaceId], which the share sheet picks one of. */
+    data class LoadShareProjects(val spaceId: String) : ItemDetailsAction
+
+    /**
+     * Moves the personal event into the space [spaceId], under its project [projectId] when there is one; with
+     * [privateDetails] the space keeps neither the description nor the link.
+     */
+    data class ShareToSpace(
+        val spaceId: String,
+        val projectId: String?,
+        val privateDetails: Boolean,
+    ) : ItemDetailsAction
+
+    /** Closes the message of [ItemDetailsState.shareRefusal]. */
+    data object DismissShareRefusal : ItemDetailsAction
 }
 
 sealed interface ItemDetailsEffect {
@@ -132,4 +148,7 @@ sealed interface ItemDetailsEffect {
 
     /** Shows the People item [personId]. */
     data class ShowPerson(val personId: String) : ItemDetailsEffect
+
+    /** The personal event moved into the space [spaceId], where it is the event [eventId]: its sheet closes. */
+    data class SharedToSpace(val spaceId: String, val eventId: String) : ItemDetailsEffect
 }

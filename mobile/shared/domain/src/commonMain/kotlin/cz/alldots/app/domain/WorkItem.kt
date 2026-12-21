@@ -52,6 +52,8 @@ data class WorkItem(
     val files: List<EntityRef> = emptyList(),
     val hostEvents: List<EntityRef> = emptyList(),
     val company: EntityRef? = null,
+    /** An event on a calendar of an internet account that takes changes, which is what can move into a space. */
+    val onWritableAccountCalendar: Boolean = false,
     val projectLink: ValueLink? = null,
     val peopleLink: ValueLink? = null,
     val trail: TaskTrail? = null,

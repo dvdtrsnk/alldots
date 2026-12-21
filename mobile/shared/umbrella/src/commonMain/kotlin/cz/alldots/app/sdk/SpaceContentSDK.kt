@@ -17,6 +17,7 @@ import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -96,6 +97,9 @@ class SpaceContentSDK internal constructor(
     /** The space's tasks and the repository their changes go through, which the personal Today tab lists and changes. */
     internal val tasks: TaskRepository = work.tasks
     internal val items: ItemRepository = work.details
+
+    /** The projects of the space, which a personal event picks one of when it moves into the space. */
+    internal val catalog: CatalogRepository = work.catalog
 
     private val overviewViewModels = OverviewViewModelFactory(
         LoadOverview(HttpSpaceOverviewRepository(api)),

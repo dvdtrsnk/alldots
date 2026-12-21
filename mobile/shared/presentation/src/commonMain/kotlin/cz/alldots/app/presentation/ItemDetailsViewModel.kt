@@ -16,6 +16,7 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.Choices
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
@@ -54,6 +55,7 @@ internal class ItemDetailsDependencies(
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     val access: SpaceAccess? = null,
     val directory: SpaceDirectory? = null,
+    val sharing: EventSharing? = null,
 ) {
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
@@ -116,6 +118,22 @@ class ItemDetailsViewModel internal constructor(
         null
     }
 
+    // Only a personal event moves into a space.
+    private val share: ItemShareFlow? =
+        dependencies.sharing?.takeIf { kind == ItemKind.EVENT && dependencies.access == null }?.let { sharing ->
+            ItemShareFlow(
+                sharing,
+                viewModelScope,
+                eventId = { item?.id ?: itemId },
+                changed = { publish() },
+                shared = { event ->
+                    dependencies.changes.announce()
+                    emit(ItemDetailsEffect.SharedToSpace(event.spaceId, event.eventId))
+                },
+                failed = { failure -> update { it.copy(notice = failure) } },
+            )
+        }
+
     private val habit: ItemHabitFlow? = if (kind == ItemKind.TASK) {
         ItemHabitFlow(
             dependencies.habits,
@@ -169,6 +187,9 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
+            is ItemDetailsAction.LoadShareProjects -> share?.loadProjects(action.spaceId)
+            is ItemDetailsAction.ShareToSpace -> share?.share(action.spaceId, action.projectId, action.privateDetails)
+            ItemDetailsAction.DismissShareRefusal -> share?.dismissRefusal()
             is ItemDetailsAction.SetHabit ->
                 if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -248,6 +269,7 @@ class ItemDetailsViewModel internal constructor(
                     publish()
                     meeting?.load()
                     habit?.refresh()
+                    if (result.value.onWritableAccountCalendar) share?.loadSpaces()
                 }
             }
         }
@@ -269,6 +291,7 @@ class ItemDetailsViewModel internal constructor(
                     publish()
                     meeting?.load()
                     habit?.refresh()
+                    if (result.value.onWritableAccountCalendar) share?.loadSpaces()
                 }
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
                     emit(ItemDetailsEffect.Deleted)
@@ -432,6 +455,13 @@ class ItemDetailsViewModel internal constructor(
                 personChoices = picked?.people.orEmpty(),
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
+                canShare = share != null && current.onWritableAccountCalendar,
+                shareSpaces = share?.spaces.orEmpty(),
+                shareProjectsSpaceId = share?.projectsSpaceId,
+                shareProjects = share?.projects.orEmpty(),
+                shareProjectsPhase = share?.projectsPhase ?: ChoicesPhase.IDLE,
+                sharing = share?.saving == true,
+                shareRefusal = share?.refusal,
                 habit = habitsEnabled && habit?.tracked == true,
                 habitSaving = habit?.saving ?: false,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
