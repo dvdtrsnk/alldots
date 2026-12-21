@@ -7,7 +7,7 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace, type AttachEventToSpaceInput } from "../calendar/calendarBinding.js";
-import { getSpaceEventBinding, insertActiveSpaceEventBinding } from "../calendar/calendarBindingStore.js";
+import { insertActiveSpaceEventBinding, listEventBindings } from "../calendar/calendarBindingStore.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { createInvitation } from "../calendar/__tests__/invitationFixtures.js";
@@ -354,9 +354,17 @@ describe("attaching an account calendar Event to a space", () => {
     ]);
     expect(
       await inSpace(world.space, world.editor.userId, "owner", () =>
-        withTransaction(pool, (client) => getSpaceEventBinding(client, world.space, result.eventId)),
+        withTransaction(pool, (client) => listEventBindings(client, world.space, result.eventId)),
       ),
-    ).toEqual({ state: "active", userId: world.editor.userId, privateDetails: false });
+    ).toMatchObject([
+      {
+        role: "sourceOfTruth",
+        state: "active",
+        userId: world.editor.userId,
+        writable: true,
+        privateDetails: false,
+      },
+    ]);
     expect(world.fake.writes.filter((write) => write.kind === "delete")).toEqual([]);
   });
 
@@ -429,9 +437,9 @@ describe("attaching an account calendar Event to a space", () => {
     });
     expect(
       await inSpace(world.space, world.editor.userId, "owner", () =>
-        withTransaction(pool, (client) => getSpaceEventBinding(client, world.space, result.eventId)),
+        withTransaction(pool, (client) => listEventBindings(client, world.space, result.eventId)),
       ),
-    ).toMatchObject({ privateDetails: true });
+    ).toMatchObject([{ privateDetails: true }]);
   });
 
   it("finishes the attach on a retry after a failure between the space and the personal transaction", async () => {
@@ -631,12 +639,18 @@ describe("a binding follows the membership of its member", () => {
           spaceId: space,
           eventId: events.member,
           userId: member.userId,
+          role: "sourceOfTruth",
+          calendarItemId: randomUUID(),
+          writable: true,
           privateDetails: false,
         });
         await insertActiveSpaceEventBinding(client, {
           spaceId: space,
           eventId: events.other,
           userId: other.userId,
+          role: "sourceOfTruth",
+          calendarItemId: randomUUID(),
+          writable: true,
           privateDetails: true,
         });
       }),

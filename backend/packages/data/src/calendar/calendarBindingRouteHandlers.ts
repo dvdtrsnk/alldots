@@ -98,8 +98,7 @@ export function createEventBindingsRouteHandler(pool: Pool) {
     const masterId = await boundMasterIdOfEventParam(pool, ctx.params);
     const bindings = await listEventBindings(pool, scope.tenantId, masterId);
     const source = await getSourceOfTruthBinding(pool, scope.tenantId, masterId);
-    const writeThrough =
-      source?.userId != null && (await getCalendarWriteThrough(pool, scope.tenantId, source.userId));
+    const writeThrough = source?.userId != null && (await getCalendarWriteThrough(pool, scope.tenantId, source.userId));
     return {
       status: 200,
       body: {

@@ -267,7 +267,11 @@ export async function endSpaceEventBindingsById(
 }
 
 /** Ends every active binding of a space Event, whoever's. Returns how many ended. */
-export async function endAllEventBindings(client: Pool | PoolClient, spaceId: string, eventId: string): Promise<number> {
+export async function endAllEventBindings(
+  client: Pool | PoolClient,
+  spaceId: string,
+  eventId: string,
+): Promise<number> {
   const result = await client.query(
     `UPDATE space_event_bindings SET state = 'ended', ended_at = now()
       WHERE tenant_id = $1 AND event_id = $2 AND state = 'active'`,

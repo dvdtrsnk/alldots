@@ -1,18 +1,20 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
+import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
-import { activateMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
+import { activateMembership, setCalendarWriteThrough, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import {
@@ -48,6 +50,7 @@ interface World {
 
 let admin: Pool;
 let pool: Pool;
+let chokePoint: ChokePoint;
 
 async function newUser(): Promise<{ userId: string; tenantId: string }> {
   const tenantId = await createTestTenant(admin, { status: "provisioning" });
@@ -263,6 +266,7 @@ beforeAll(async () => {
   admin = getTestPool();
   await resetDatabase(admin);
   pool = await createRuntimeRolePool(admin, "alldots_data");
+  chokePoint = createChokePoint(pool);
 });
 
 afterAll(async () => {
@@ -412,10 +416,7 @@ describe("pairing a member's copy of a space Event by its UID", () => {
     const organizer = { email: "boss@example.test", name: "Boss", role: "CHAIR", status: "ACCEPTED" };
     const world = await newWorld({ aEvents: [weekly("weekly")] });
     const masterId = await attach(world, "weekly");
-    world.b.fake.putEvent(
-      "work",
-      weekly("weekly-b", { organizer, attendees: [organizer], selfStatus: "accepted" }),
-    );
+    world.b.fake.putEvent("work", weekly("weekly-b", { organizer, attendees: [organizer], selfStatus: "accepted" }));
     await pass(world.b);
     world.b.fake.putEvent("work", exception("weekly-b-1", "weekly-b", "2026-12-16T09:00", "2026-12-16"));
 
@@ -449,7 +450,11 @@ describe("what each binding applies", () => {
 
     world.b.fake.putEvent(
       "work",
-      lunch("lunch-b", { name: "Stale", date: "2026-12-12", timeFrom: "08:00", timeTo: "09:00" }, { sequence: 2, etag: '"lunch-b-3"' }),
+      lunch(
+        "lunch-b",
+        { name: "Stale", date: "2026-12-12", timeFrom: "08:00", timeTo: "09:00" },
+        { sequence: 2, etag: '"lunch-b-3"' },
+      ),
     );
     await pass(world.b);
 
@@ -492,10 +497,14 @@ describe("what each binding applies", () => {
     expect((await bindingsOf(world, eventId))[1]).toMatchObject({ role: "observer", private_details: true });
     world.b.fake.putEvent(
       "work",
-      lunch("lunch-b", { name: "Lunch (moved)", description: "Salary talk", url: "https://example.test/x" }, {
-        sequence: 4,
-        etag: '"lunch-b-2"',
-      }),
+      lunch(
+        "lunch-b",
+        { name: "Lunch (moved)", description: "Salary talk", url: "https://example.test/x" },
+        {
+          sequence: 4,
+          etag: '"lunch-b-2"',
+        },
+      ),
     );
 
     await pass(world.b);
@@ -540,7 +549,12 @@ describe("what ends a binding", () => {
     const { world, eventId } = await pairedLunch();
     const demote = (memberUserId: string) =>
       runAsSystem("test", () =>
-        changeSpaceMemberRole(pool, { spaceId: world.space, actorUserId: world.owner.userId, memberUserId, role: "viewer" }),
+        changeSpaceMemberRole(pool, {
+          spaceId: world.space,
+          actorUserId: world.owner.userId,
+          memberUserId,
+          role: "viewer",
+        }),
       );
 
     await demote(world.b.userId);
@@ -575,5 +589,43 @@ describe("what ends a binding", () => {
       { who: "a", role: "sourceOfTruth", state: "active" },
       { who: "b", role: "observer", state: "ended" },
     ]);
+  });
+});
+
+describe("an observer beside the source of truth", () => {
+  it("refuses the observer's content edit while the source of truth's switch is off and pushes a permitted one through the source of truth's account only", async () => {
+    const { world, eventId } = await pairedLunch();
+    const editAs = (who: Person, patch: Record<string, unknown>) =>
+      runInSpace(world.space, { userId: who.userId, role: "editor" }, () =>
+        chokePoint.updateItem(
+          { databaseId: world.spaceEventsDatabaseId, itemId: eventId, propertiesPatch: patch },
+          who.userId,
+          who.userId,
+          { writerKind: "user" },
+        ),
+      );
+    const pushOf = () =>
+      runInTenant(world.space, () =>
+        handleCalendarBoundEventPushTask(pool, { eventItemId: eventId }, { adapters: world.a.fake.registry() }),
+      );
+    const before = await spaceItem(world, eventId);
+
+    await expect(editAs(world.b, { place: "Roof" })).rejects.toMatchObject({ code: "calendar_binding_read_only" });
+
+    expect(await spaceItem(world, eventId)).toEqual(before);
+    expect(await pushOf()).toEqual({ kind: "nothing" });
+    expect(world.a.fake.writes.filter((write) => write.kind === "put")).toEqual([]);
+
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => setCalendarWriteThrough(client, world.space, world.a.userId, true)),
+    );
+    await editAs(world.b, { place: "Roof" });
+    expect(await pushOf()).toEqual({ kind: "sent", operation: "update" });
+
+    expect((await spaceItem(world, eventId)).properties).toMatchObject({ place: "Roof" });
+    expect(world.a.fake.event("work", "lunch").fields).toMatchObject({ place: "Roof" });
+    expect(world.a.fake.writes.filter((write) => write.kind === "put")).toHaveLength(1);
+    expect(world.b.fake.writes.filter((write) => write.kind === "put")).toEqual([]);
+    expect(await boundRows(world.b)).toMatchObject([{ etag: '"lunch-b-1"' }]);
   });
 });

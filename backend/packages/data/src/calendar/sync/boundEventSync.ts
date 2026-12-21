@@ -28,6 +28,7 @@ import {
   memberBindingKey,
   type BindingRole,
   type MemberBindingKey,
+  type SpaceEventBinding,
 } from "../calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import {
@@ -91,13 +92,19 @@ export async function classifyBoundEvents(
     const master = masterOf(row);
     if (master !== null) keys.push(keyOf(row, master));
   }
-  const bindings = userId === null ? new Map() : await listActiveMemberBindings(client, userId, keys);
+  const bindings =
+    userId === null ? new Map<string, SpaceEventBinding>() : await listActiveMemberBindings(client, userId, keys);
   const live: LiveBoundEvent[] = [];
   const ended: BoundRemoteEvent[] = [];
   for (const row of rows) {
     const master = masterOf(row);
     const binding = master === null ? undefined : bindings.get(memberBindingKey(keyOf(row, master)));
-    if (master === null || binding === undefined || binding.userId === null || master.spaceTenantId !== row.spaceTenantId) {
+    if (
+      master === null ||
+      binding === undefined ||
+      binding.userId === null ||
+      master.spaceTenantId !== row.spaceTenantId
+    ) {
       ended.push(row);
       continue;
     }

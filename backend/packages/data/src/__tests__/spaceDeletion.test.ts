@@ -136,7 +136,15 @@ const giveEventBinding = (spaceId: string, member: Member): Promise<string> =>
   runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       const eventId = randomUUID();
-      await insertActiveSpaceEventBinding(client, { spaceId, eventId, userId: member.userId, privateDetails: false });
+      await insertActiveSpaceEventBinding(client, {
+        spaceId,
+        eventId,
+        userId: member.userId,
+        role: "sourceOfTruth",
+        calendarItemId: randomUUID(),
+        writable: true,
+        privateDetails: false,
+      });
       return eventId;
     }),
   );

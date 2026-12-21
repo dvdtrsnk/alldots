@@ -12,6 +12,7 @@ import { listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
+import type { RemoteEvent } from "./adapter.js";
 
 /** A UID to look up, with the starts its remote series overrides, which pair with the series' occurrence items. */
 export interface UidLookup {
@@ -97,4 +98,38 @@ export async function findSpaceEventsByUid(
     }
   }
   return found;
+}
+
+/** Whether the provider's SEQUENCE of the event is lower than the one of the snapshot stored with its binding. */
+export function isOlderSequence(event: RemoteEvent, snapshot: Record<string, unknown>): boolean {
+  const stored = snapshot.sequence;
+  return typeof event.sequence === "number" && typeof stored === "number" && event.sequence < stored;
+}
+
+export function uidOf(event: RemoteEvent): string | null {
+  return typeof event.icalUid === "string" && event.icalUid.trim() !== "" ? event.icalUid : null;
+}
+
+/** A remote event no state holds that may be a copy of a space Event: it carries a UID, with the overrides it has. */
+export interface PairableEvent<T> {
+  target: T;
+  event: RemoteEvent;
+  overrides: RemoteEvent[];
+}
+
+/** The masters and single Events among `upserts` that no state holds and that carry a UID, with their overrides. */
+export function pairableEvents<T>(
+  target: T,
+  upserts: readonly RemoteEvent[],
+  storedIds: ReadonlySet<string>,
+): PairableEvent<T>[] {
+  return upserts
+    .filter((event) => event.seriesRemoteId === null && uidOf(event) !== null && !storedIds.has(event.remoteId))
+    .map((event) => ({
+      target,
+      event,
+      overrides: upserts.filter(
+        (override) => override.seriesRemoteId === event.remoteId && !storedIds.has(override.remoteId),
+      ),
+    }));
 }

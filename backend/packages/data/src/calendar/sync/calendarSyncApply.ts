@@ -5,7 +5,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
-import { z } from "zod";
 import { getItemById, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { createItemWithClient, updateItemWithClient } from "../../chokePoint/itemWrites.js";
@@ -28,18 +27,26 @@ import {
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "../syncedEventFields.js";
 import type { ItemRow } from "../../types.js";
-import { accountOwnAddresses, invitationOf, reconcileSyncedInvitations, type RestatedEvent } from "./syncedInvitations.js";
+import {
+  accountOwnAddresses,
+  invitationOf,
+  reconcileSyncedInvitations,
+  type RestatedEvent,
+} from "./syncedInvitations.js";
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import { eventKeepsDetailsPrivate, insertActiveSpaceEventBinding } from "../calendarBindingStore.js";
-import { findSpaceEventsByUid, type SpaceEventMatch, type UidLookup } from "./boundEventPairing.js";
 import {
-  CalendarSyncProviderError,
-  type CalendarChanges,
-  type CalendarSyncWindow,
-  type RemoteCalendar,
-  type RemoteEvent,
-} from "./adapter.js";
+  findSpaceEventsByUid,
+  isOlderSequence,
+  pairableEvents,
+  uidOf,
+  type PairableEvent,
+  type SpaceEventMatch,
+  type UidLookup,
+} from "./boundEventPairing.js";
+import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent } from "./adapter.js";
+import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import {
   applyBoundChangeInSpace,
   classifyBoundEvents,
@@ -81,103 +88,6 @@ import {
   type StoredAccountCalendar,
   type StoredRemoteEvent,
 } from "./calendarSyncStore.js";
-
-/** Bounds of what one pass accepts from an adapter; more is refused as `invalidResponse`. */
-const MAX_CALENDARS = 200;
-const MAX_EVENT_CHANGES_PER_CALENDAR = 25_000;
-const MAX_ID_LENGTH = 2048;
-const MAX_TEXT_LENGTH = 100_000;
-const MAX_PARTICIPANTS = 500;
-
-const shortText = z.string().max(MAX_ID_LENGTH);
-const nullableShortText = shortText.nullable();
-const nullableText = z.string().max(MAX_TEXT_LENGTH).nullable();
-const color = z
-  .string()
-  .regex(/^#[0-9A-Fa-f]{6}$/)
-  .nullable();
-
-const remoteCalendarSchema = z.strictObject({
-  remoteId: shortText.min(1),
-  url: nullableShortText,
-  name: nullableText,
-  color,
-  readOnly: z.boolean(),
-  ctag: nullableShortText,
-});
-
-const participantSchema = z.strictObject({
-  email: nullableShortText,
-  name: nullableShortText,
-  role: nullableShortText,
-  status: nullableShortText,
-});
-
-/** The contract of `RemoteEventFields`, which a stored `base_snapshot` holds as well. */
-export const remoteEventFieldsSchema = z.strictObject({
-  name: nullableText,
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  endDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable(),
-  timeFrom: nullableShortText,
-  timeTo: nullableShortText,
-  timeZone: nullableShortText,
-  recurrenceRule: nullableText,
-  exceptionDates: z.array(shortText).max(1000).nullable(),
-  recurrenceId: nullableShortText,
-  place: nullableText,
-  description: nullableText,
-  url: nullableText,
-  alertMinutes: z.number().int().nullable(),
-});
-
-const remoteEventSchema = z.strictObject({
-  remoteId: shortText.min(1),
-  href: nullableShortText,
-  etag: nullableShortText,
-  seriesRemoteId: nullableShortText,
-  fields: remoteEventFieldsSchema,
-  organizer: participantSchema.nullable(),
-  attendees: z.array(participantSchema).max(MAX_PARTICIPANTS),
-  icalUid: nullableShortText.optional(),
-  sequence: z.number().int().nonnegative().nullable().optional(),
-  selfStatus: nullableShortText.optional(),
-  guestsCanInviteOthers: z.boolean().nullable().optional(),
-});
-
-/** What `snapshotOf` stores in `base_snapshot`: a `RemoteEvent` without its address. */
-export const baseSnapshotSchema = remoteEventSchema.omit({ remoteId: true, href: true, etag: true });
-
-const changesSchema = z.strictObject({
-  full: z.boolean(),
-  upserts: z.array(remoteEventSchema).max(MAX_EVENT_CHANGES_PER_CALENDAR),
-  deletions: z.array(shortText).max(MAX_EVENT_CHANGES_PER_CALENDAR),
-  nextSyncState: z.strictObject({ syncToken: nullableShortText, ctag: nullableShortText }),
-});
-
-function invalidResponse(): CalendarSyncProviderError {
-  return new CalendarSyncProviderError("invalidResponse", "The calendar adapter's answer is invalid");
-}
-
-/** Refuses an answer outside the contract or its bounds, or with a calendar listed twice. */
-export function parseRemoteCalendars(value: unknown): RemoteCalendar[] {
-  const parsed = z.array(remoteCalendarSchema).max(MAX_CALENDARS).safeParse(value);
-  if (!parsed.success) throw invalidResponse();
-  if (new Set(parsed.data.map((calendar) => calendar.remoteId)).size !== parsed.data.length) throw invalidResponse();
-  return parsed.data;
-}
-
-/** Refuses an answer outside the contract or its bounds, or with an Event listed twice. */
-export function parseCalendarChanges(value: unknown): CalendarChanges {
-  const parsed = changesSchema.safeParse(value);
-  if (!parsed.success) throw invalidResponse();
-  if (new Set(parsed.data.upserts.map((event) => event.remoteId)).size !== parsed.data.upserts.length) {
-    throw invalidResponse();
-  }
-  return parsed.data;
-}
 
 export interface FetchedCalendar {
   calendar: RemoteCalendar;
@@ -323,15 +233,6 @@ interface BoundOperation {
   change: BoundChange;
 }
 
-/** A remote event the member's calendar has that no state holds: it may be a copy of a space Event. */
-interface PairableEvent {
-  target: PassTarget;
-  /** A series master or a single Event that carries a UID. */
-  event: RemoteEvent;
-  /** The overrides of `event` the pass fetched. */
-  overrides: RemoteEvent[];
-}
-
 type PassEnd = { kind: "skipped" } | { kind: "superseded" };
 
 interface PreparedPass {
@@ -345,7 +246,7 @@ interface PreparedPass {
   /** The changes of bound space Events, applied before the Event operations: cancellations, then the rest. */
   boundOperations: BoundOperation[];
   /** The remote events the pass may pair with a space Event instead of creating a personal Event of them. */
-  pairable: PairableEvent[];
+  pairable: PairableEvent<PassTarget>[];
   /** The account's addresses and the tenant's user; set when `pairable` is not empty. */
   pairing: { ownAddresses: ReadonlySet<string>; userId: string } | null;
 }
@@ -550,7 +451,7 @@ async function preparePass(
 
   const operations: EventOperation[] = [];
   const boundOperations: BoundOperation[] = [];
-  const pairable: PairableEvent[] = [];
+  const pairable: PairableEvent<PassTarget>[] = [];
   const itemIds = new Map<string, Map<string, string>>();
   for (const target of targets) {
     const storedEvents = await listEventRemoteStates(client, target.calendarItemId);
@@ -634,32 +535,6 @@ async function preparePass(
   return { initialSync, targets, notifiedCalendars, operations, itemIds, boundOperations, pairable, pairing };
 }
 
-function isOlderSequence(event: RemoteEvent, snapshot: Record<string, unknown>): boolean {
-  const stored = snapshot.sequence;
-  return typeof event.sequence === "number" && typeof stored === "number" && event.sequence < stored;
-}
-
-function uidOf(event: RemoteEvent): string | null {
-  return typeof event.icalUid === "string" && event.icalUid.trim() !== "" ? event.icalUid : null;
-}
-
-/** The masters and single Events among `upserts` that no state holds and that carry a UID, with their overrides. */
-function pairableEvents(
-  target: PassTarget,
-  upserts: readonly RemoteEvent[],
-  storedIds: ReadonlySet<string>,
-): PairableEvent[] {
-  return upserts
-    .filter((event) => event.seriesRemoteId === null && uidOf(event) !== null && !storedIds.has(event.remoteId))
-    .map((event) => ({
-      target,
-      event,
-      overrides: upserts.filter(
-        (override) => override.seriesRemoteId === event.remoteId && !storedIds.has(override.remoteId),
-      ),
-    }));
-}
-
 /**
  * Pairs the pass's remote events that are copies of a space Event of the member's: the UID is looked up in the member's
  * spaces with no transaction open, then each match is written in one transaction of the member's tenant, which reads
@@ -686,7 +561,10 @@ async function pairRemoteEvents(
     }
     lookups.set(uid, recurrenceIds);
   }
-  const requested: UidLookup[] = [...lookups].map(([uid, recurrenceIds]) => ({ uid, recurrenceIds: [...recurrenceIds] }));
+  const requested: UidLookup[] = [...lookups].map(([uid, recurrenceIds]) => ({
+    uid,
+    recurrenceIds: [...recurrenceIds],
+  }));
   const matches = await findSpaceEventsByUid(pool, pairing.userId, requested);
   const paired = new Set<RemoteEvent>();
   for (const candidate of pass.pairable) {
@@ -716,7 +594,7 @@ async function pairOne(
   input: CalendarSyncApplyInput,
   passId: string,
   pairing: { ownAddresses: ReadonlySet<string>; userId: string },
-  { target, event, overrides }: PairableEvent,
+  { target, event, overrides }: PairableEvent<PassTarget>,
   match: SpaceEventMatch,
 ): Promise<PassEnd | { paired: LiveBoundEvent | null }> {
   return withTransaction(pool, async (client) => {

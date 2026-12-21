@@ -23,7 +23,7 @@ import type { RemoteEvent, RemoteParticipant } from "./sync/adapter.js";
 import { attendeeRights } from "./sync/attendeeRights.js";
 import { enqueueCalendarAttendeesChange, MAX_ATTENDEES_PER_CHANGE } from "./sync/attendeesChangeJob.js";
 import { readCalendarSyncAccount } from "./sync/calendarAccountSyncJob.js";
-import { baseSnapshotSchema } from "./sync/calendarSyncApply.js";
+import { baseSnapshotSchema } from "./sync/calendarSyncSchemas.js";
 import {
   getAccountOfCalendar,
   getEventAccountCalendar,
