@@ -217,16 +217,17 @@ type Ending =
   | { kind: "keys"; userId: string; keys: readonly { eventId: string; calendarItemId: string }[] };
 
 /** The condition on `b` (an active binding of the space, `$1`) that selects the ending bindings, and its parameters from `$2`. */
-function endingCondition(ending: Ending): { condition: string; params: unknown[] } {
+function endingCondition(ending: Ending): { condition: string; sourceOfTruthOnly: boolean; params: unknown[] } {
   switch (ending.kind) {
     case "memberSourceOfTruth":
-      return { condition: "b.user_id = $2 AND b.role = 'sourceOfTruth'", params: [ending.userId] };
+      return { condition: "b.user_id = $2", sourceOfTruthOnly: true, params: [ending.userId] };
     case "member":
-      return { condition: "b.user_id = $2", params: [ending.userId] };
+      return { condition: "b.user_id = $2", sourceOfTruthOnly: false, params: [ending.userId] };
     case "keys":
       return {
         condition:
           "b.user_id = $2 AND (b.event_id, b.calendar_item_id) IN (SELECT k.event_id, k.calendar_item_id FROM unnest($3::uuid[], $4::uuid[]) AS k(event_id, calendar_item_id))",
+        sourceOfTruthOnly: false,
         params: [ending.userId, ending.keys.map((key) => key.eventId), ending.keys.map((key) => key.calendarItemId)],
       };
   }
@@ -243,7 +244,7 @@ const endedSourceOfTruthRow = z.object({ event_id: z.uuid(), private_details: z.
  * Returns how many bindings ended. Call it inside the transaction of the change that causes the ending.
  */
 async function endBindingsWithHandover(client: PoolClient, spaceId: string, ending: Ending): Promise<number> {
-  const { condition, params } = endingCondition(ending);
+  const { condition, sourceOfTruthOnly, params } = endingCondition(ending);
   const successors = await client.query<{ user_id: string }>(
     `SELECT m.user_id
        FROM tenant_memberships m
@@ -260,7 +261,7 @@ async function endBindingsWithHandover(client: PoolClient, spaceId: string, endi
   );
   const ended = await client.query<Record<string, unknown>>(
     `UPDATE space_event_bindings b SET state = 'ended', ended_at = now()
-      WHERE b.tenant_id = $1 AND b.state = 'active' AND ${condition}
+      WHERE b.tenant_id = $1 AND b.state = 'active' AND ${condition}${sourceOfTruthOnly ? " AND b.role = 'sourceOfTruth'" : ""}
       RETURNING b.event_id, b.role, b.private_details`,
     [spaceId, ...params],
   );
@@ -387,8 +388,8 @@ export async function endMemberBindings(
 }
 
 /**
- * Sets `writable` on the member's active bindings of a calendar to match whether the calendar accepts writes; rows that
- * already hold the value are not touched. Returns how many changed.
+ * Sets `writable` on the member's active bindings of a calendar, in every space, to match whether the calendar accepts
+ * writes; rows that already hold the value are not touched. Returns how many changed.
  */
 export async function setMemberBindingsWritable(
   client: PoolClient,

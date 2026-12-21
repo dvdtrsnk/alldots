@@ -245,6 +245,25 @@ describe("handing the source of truth over", () => {
     },
   );
 
+  it.each(ENDINGS)(
+    "leaves the event without a source of truth when $what and no observer qualifies",
+    async ({ end }) => {
+      const world = await newWorld({ b: "viewer" });
+      const eventId = await attachedLunch(world, [{ person: world.b, remoteId: "lunch-b" }]);
+      const before = await bindings(world, eventId);
+
+      await end(world);
+
+      const after = await bindings(world, eventId);
+      expect(after.map(({ role, state }) => ({ role, state }))).toEqual([
+        { role: "sourceOfTruth", state: "ended" },
+        { role: "observer", state: "active" },
+      ]);
+      expect(after[1]).toEqual(before[1]);
+      expect((await spaceItem(world, eventId)).properties.cancelled).toBeUndefined();
+    },
+  );
+
   it.each([
     { what: "the calendar is read-only", roles: {}, readOnly: true, attendee: false },
     { what: "the member is a viewer", roles: { b: "viewer" as const }, readOnly: false, attendee: false },
