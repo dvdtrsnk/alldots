@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-fc1c0692-aaed-4306-a1ae-2b7cadada168"
 title: "[shared-spaces-7 06/08] Show a space event's calendar bindings and where the answer goes in the Apple app"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-0b0d3493-4777-4609-95c4-58d68e62d518"
 assignees: []
 milestone: null
 createdAt: "2026-12-21T10:45:03.474Z"
-updatedAt: "2026-12-21T10:53:29.601Z"
-closedAt: null
+updatedAt: "2026-12-21T13:23:31.280Z"
+closedAt: "2026-12-21T13:23:31.280Z"
 source: null
 approval: {"specSha256":"6dd008f83386afa4e06bd2b45c91ec3581040b248e763a8c21c272d94853e74b","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-21T10:53:29.601Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"e0b4c83c449bc7b5b103e6e54beb53462f6dc958","at":"2026-12-21T13:23:31.280Z"}
 ---
 **Blocked by:** sp-e1c585aa-fa90-41af-887b-e13a8f1b5ac3
 
