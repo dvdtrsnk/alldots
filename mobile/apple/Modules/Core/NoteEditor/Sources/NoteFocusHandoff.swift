@@ -46,10 +46,11 @@ final class NoteFocusHandoff {
         return true
     }
 
-    /// The editor went away: a wait for the focus is dropped.
+    /// The editor went away: a wait for the focus is dropped, and a loss of focus after it is no handoff.
     func cancel() {
         wait?.cancel()
         wait = nil
+        appearedAt = nil
     }
 
     // MARK: - Private

@@ -144,13 +144,28 @@ class LoadItemDetailTest {
         val people = database("db-people", "people", property("company", PropertyKind.RELATION, "db-companies"))
         val withFiles = CollectionSchema("2026-10-16", listOf(companies, projects, files, people))
         val listed = listOf(RelatedCollection("companies", "db-companies", 2, FilterTree("{}")))
-        val reads = StubReads(schemaAnswer = RepositoryResult.Content(withFiles), relatedAnswer = RepositoryResult.Content(listed))
+        val reads = StubReads(
+            schemaAnswer = RepositoryResult.Content(withFiles),
+            relatedAnswer = RepositoryResult.Content(listed),
+        )
         val detail = assertIs<RepositoryResult.Content<ItemDetail>>(LoadItemDetail(reads)("p1", "projects")).value
         assertEquals(listOf("companies", "files"), detail.related.map { it.database.key })
         val empty = detail.related.last()
         assertEquals(0, empty.count)
         assertEquals(null, empty.filter)
         assertEquals("projects", empty.relationKey)
+    }
+
+    @Test fun `an item that is not a project lists no empty collections that can point at projects`() = runTest {
+        val files = database("db-files", "files", property("projects", PropertyKind.RELATION, "db-projects"))
+        val withFiles = CollectionSchema("2026-10-16", listOf(companies, projects, files))
+        val reads = StubReads(
+            schemaAnswer = RepositoryResult.Content(withFiles),
+            itemAnswer = RepositoryResult.Content(item("c1", "db-companies")),
+        )
+        val detail = assertIs<RepositoryResult.Content<ItemDetail>>(LoadItemDetail(reads)("c1", "companies")).value
+        assertEquals(companies, detail.database)
+        assertEquals(emptyList(), detail.related)
     }
 
     @Test fun `a failed related read leaves the item`() = runTest {
