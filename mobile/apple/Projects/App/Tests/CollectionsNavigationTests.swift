@@ -54,7 +54,7 @@ final class CollectionsNavigationTests: XCTestCase {
 
         composition.collectionsRouter(in: .journal).showItem(itemId: "p1", databaseKey: "projects")
         composition.collectionsRouter(in: .journal).showCollection(projects)
-        composition.collectionsRouter(in: .calendar).showProjectNotes(projectId: "p2")
+        composition.collectionsRouter(in: .calendar).showProjectAgent(projectId: "p2")
 
         XCTAssertEqual(
             journal.pushed,
@@ -63,7 +63,7 @@ final class CollectionsNavigationTests: XCTestCase {
                 .collection(projects, tab: .journal)
             ]
         )
-        XCTAssertEqual(calendarStack.pushed, [.notes(itemId: "p2", tab: .calendar)])
+        XCTAssertEqual(calendarStack.pushed, [.sempProjectAgent(projectId: "p2")])
         XCTAssertTrue(overview.pushed.isEmpty)
     }
 
@@ -125,11 +125,10 @@ final class CollectionsNavigationTests: XCTestCase {
         router.showEvent(itemId: "e1")
         router.showProjectMail(projectId: "p1", includeSubprojects: true)
         router.showProjectMailSignals(projectId: "p1")
-        router.showProjectNotes(projectId: "p1")
         router.showProjectAgent(projectId: "p1")
         router.showProjectTasks(projectId: "p1", includeSubprojects: true)
-        XCTAssertEqual(overview.dismissals, 8)
-        XCTAssertEqual(overview.pushed.count, 7)
+        XCTAssertEqual(overview.dismissals, 7)
+        XCTAssertEqual(overview.pushed.count, 6)
         XCTAssertEqual(overview.sheets, [.details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview))])
     }
 
@@ -183,15 +182,6 @@ final class CollectionsNavigationTests: XCTestCase {
         XCTAssertEqual(overview.pushed, [.projectMailSignals(projectId: "p1")])
         XCTAssertTrue(overview.sheets.isEmpty)
         XCTAssertFalse(AppDestination.projectMailSignals(projectId: "p1").presentsAsSheet)
-    }
-
-    @MainActor
-    func testTheNotesOfAProjectOpenTheNotesScreenOnTheStackOfTheCollection() {
-        let context = NavigationContext()
-        let overview = StackSpy()
-        context.register(overview, for: .overview)
-        AppCollectionsRouter(context: context, tab: .overview).showProjectNotes(projectId: "p1")
-        XCTAssertEqual(overview.pushed, [.notes(itemId: "p1", tab: .overview)])
     }
 
     @MainActor

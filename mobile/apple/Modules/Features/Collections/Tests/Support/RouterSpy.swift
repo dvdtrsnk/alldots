@@ -17,7 +17,6 @@ final class RouterSpy: CollectionsRouting {
     var tasksIncludeSubprojects: [Bool] = []
     var mailIncludeSubprojects: [Bool] = []
     var mailSignals: [String] = []
-    var notes: [String] = []
     var agents: [String] = []
 
     // MARK: - CollectionsRouting
@@ -37,7 +36,6 @@ final class RouterSpy: CollectionsRouting {
         mailIncludeSubprojects.append(includeSubprojects)
     }
     func showProjectMailSignals(projectId: String) { mailSignals.append(projectId) }
-    func showProjectNotes(projectId: String) { notes.append(projectId) }
     func showProjectAgent(projectId: String) { agents.append(projectId) }
 }
 

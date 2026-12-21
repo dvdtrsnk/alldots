@@ -82,10 +82,15 @@ enum CollectionsIdentifiers {
     static let projectStatusPrefix = "project.settings.status."
     static let projectSettingsDone = "project.settings.done"
     static let projectMailSignals = "project.settings.mailSignals"
-    static let projectTags = "project.tags"
     /// The line of a nested project that names its parent and opens it.
     static let projectParent = "project.parent"
     static let projectSubprojects = "project.subprojects"
+    /// The heading of the tasks of a project, which opens them.
+    static let projectTasks = "project.tasks"
+    static let projectRelated = "project.related"
+    static let projectContent = "project.content"
+    /// The entry to Semp's settings in the project, in the project's settings.
+    static let projectAgent = "project.settings.agent"
     /// Followed by the subproject's id, e.g. `project.subproject.p2`.
     static let subprojectPrefix = "project.subproject."
     /// The switch that counts only the project's own items, not its subprojects'.

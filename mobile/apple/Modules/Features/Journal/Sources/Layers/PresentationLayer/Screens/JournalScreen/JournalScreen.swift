@@ -286,6 +286,8 @@ private extension JournalScreen {
             }
             // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
             .scrollDismissesKeyboard(.interactively)
+            // The line being written is scrolled into view with room under it, not against the tab bar or keyboard.
+            .contentMargins(.bottom, noteFocus.isActive ? 48 : 0, for: .scrollContent)
             .paperScroll(pageScroll)
 
             // The axis stays at the top and the page scrolls under it. While a note is focused only the page stays;

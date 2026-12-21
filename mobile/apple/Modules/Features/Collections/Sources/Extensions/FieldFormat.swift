@@ -43,17 +43,6 @@ struct FieldFormat {
         return formatted(date, template: calendar.isDate(date, equalTo: now, toGranularity: .year) ? "EEEdM" : "EEEdMy")
     }
 
-    /// "until today", "until tomorrow", "until yesterday", else "until Thu 22. 10.", each a whole translated sentence.
-    func deadline(_ iso: String) -> String {
-        guard let date = date(fromISO: iso) else { return untilDay(iso) }
-        switch daysFromToday(date) {
-        case 0: return relative("project.deadline.today")
-        case 1: return relative("project.deadline.tomorrow")
-        case -1: return relative("project.deadline.yesterday")
-        default: return untilDay(iso)
-        }
-    }
-
     func isToday(_ iso: String) -> Bool {
         date(fromISO: iso).map { daysFromToday($0) == 0 } ?? false
     }
@@ -135,10 +124,6 @@ private extension FieldFormat {
     /// How many calendar days `date` is from today; negative for the past.
     func daysFromToday(_ date: Date) -> Int? {
         calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day
-    }
-
-    func untilDay(_ iso: String) -> String {
-        String(format: String(localized: "project.deadline", bundle: .module), locale: locale, day(iso))
     }
 
     func relative(_ key: String) -> String {

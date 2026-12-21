@@ -69,7 +69,7 @@ final class AppSceneNavigationTests: XCTestCase {
         )
         models.scriptedItem = ScriptedItemScreenModel(
             state: ItemState(phase: .content, header: header),
-            effects: [.openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}")]
+            effects: [.openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}", relationKey: nil)]
         )
         let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
