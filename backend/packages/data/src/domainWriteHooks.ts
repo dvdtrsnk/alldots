@@ -129,6 +129,7 @@ import {
   boundEventPushItemRestoreHook,
   boundEventPushItemUpdateHook,
 } from "./calendar/sync/boundEventPushHooks.js";
+import { boundEventReplyPersonalWriteHook } from "./calendar/sync/boundEventReplyHooks.js";
 import {
   boundEventDeleteGuard,
   boundEventDeletePreLockHook,
@@ -648,6 +649,7 @@ const personalValueWriteHooks: readonly PersonalValueWriteHook[] = [
   eventReminderValuesPersonalWriteHook,
   projectPersonalPinHook,
   remindersResyncPersonalWriteHook,
+  boundEventReplyPersonalWriteHook,
 ];
 
 for (const [moduleId, transform, prepare] of itemPreWriteTransforms) {

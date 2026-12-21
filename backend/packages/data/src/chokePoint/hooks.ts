@@ -71,6 +71,8 @@ export interface PersonalValueWriteHookContext {
   item: ItemRow;
   /** The member who writes, and whose rows these are. */
   userId: string;
+  /** Who made the write; `system` for a domain's own write on a member's behalf. */
+  writer: WriterIdentity;
   /** The values the request names after their type checks; `null` clears the member's own value. */
   values: Readonly<Record<string, unknown>>;
   /** For every key of `values`, the value the member read before this write (`null` when none). */

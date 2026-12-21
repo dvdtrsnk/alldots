@@ -435,6 +435,23 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     delete their states; the account cleanup job does it for the calendar it trashes as well. The space Events stay as
     they are, live and not cancelled, and the cleanup trashes none of them.
 
+- **An attendee's reply** (`calendar/sync/boundEventReplyHooks.ts`, `calendar/sync/boundEventReplyJob.ts`). A member's
+  own `response` on a space Event is stored in `member_property_values` and, for a member who holds an `active`
+  `attendee` binding of the Event (of the series master, for an occurrence item), also sent to their provider through
+  their own account. The personal-write hook queues the tenant task `calendarBoundEventReply` (affinity `api`, 5
+  attempts, key `calendar-bound-event-reply:<item id>:<user id>`, a newer write replacing a queued one) in the
+  transaction of a write of `response` by a user or an agent; a write by a system writer (the pairing's carry-over of
+  an invitation's answer, for one), by a member with an `observer` binding only, and by a member with no binding queues
+  nothing. The job runs in the space: it reads the member's current `response` and their attendee binding again (an
+  empty value, an ended binding or a trashed Event sends nothing), then, in the member's personal tenant, plans from
+  the binding's `bound_event_remote_state` of the series master and calls `respondToInvitation` with `accepted`,
+  `tentative` or `declined` with no transaction open. An occurrence item is answered as `SeriesOccurrence` with its
+  `recurrenceId` and the series' own time zone, else the member's tenant's. A refused credential or grant, a provider
+  failure, an Event the provider no longer has and the last attempt are handled as `calendarInvitationRespond` handles
+  them (the account's calendar status and Semp problem, a retry by the queue, the answer given up and logged); the
+  stored `response` is the member's and stays whatever the provider does. A sync pass of the account is queued after
+  the answer so the binding's state follows the provider's version.
+
 - **Writing a bound Event through** (`calendar/boundEventWriteGuard.ts`, `calendar/sync/boundEventPush*.ts`). The
   member whose calendar is an Event's source of truth decides whether the other members, observers included, may
   change it at the provider; nothing is written to an observer's or attendee's calendar.

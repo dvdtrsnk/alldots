@@ -62,6 +62,23 @@ export async function getSourceOfTruthBinding(
   return rows[0] === undefined ? null : bindingOf(bindingRow.parse(rows[0]));
 }
 
+/** The member's oldest active `attendee` binding of a space Event (the series master for a series); `null` when they hold none. */
+export async function getActiveAttendeeBinding(
+  client: Pool | PoolClient,
+  spaceId: string,
+  eventId: string,
+  userId: string,
+): Promise<SpaceEventBinding | null> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
+      WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role = 'attendee'
+      ORDER BY created_at, id
+      LIMIT 1`,
+    [spaceId, eventId, userId],
+  );
+  return rows[0] === undefined ? null : bindingOf(bindingRow.parse(rows[0]));
+}
+
 /** A binding by its id; `null` when there is none. With `lock`, the row stays as it is until the transaction ends. */
 export async function getSpaceEventBindingById(
   client: Pool | PoolClient,

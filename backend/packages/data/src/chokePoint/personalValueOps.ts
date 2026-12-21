@@ -118,7 +118,7 @@ export async function setPersonalValuesWithClient(
     if (value === null) await deleteMemberValue(client, { userId, itemId: item.id, propertyId: property.id });
     else await upsertMemberValue(client, { userId, itemId: item.id, propertyId: property.id, value });
   }
-  await runPersonalValueWriteHooks({ client, database, item, userId, values: input.values, previous });
+  await runPersonalValueWriteHooks({ client, database, item, userId, writer, values: input.values, previous });
   runAfterCommit(client, () =>
     notifyInvalidation({
       scope: "item",

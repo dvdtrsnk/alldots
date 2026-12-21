@@ -102,3 +102,24 @@ export async function enqueueCalendarSpaceEventPairing(
     maxAttempts: 5,
   });
 }
+
+export function calendarBoundEventReplyJobKey(eventItemId: string, userId: string): string {
+  return `calendar-bound-event-reply:${eventItemId}:${userId}`;
+}
+
+/**
+ * Called in the space's scope, in the transaction of the member's write of their `response`; a newer write of the same
+ * member and Event replaces a queued job.
+ */
+export async function enqueueCalendarBoundEventReply(
+  client: Queryable,
+  eventItemId: string,
+  userId: string,
+): Promise<void> {
+  await enqueueJob(
+    client,
+    CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY,
+    { eventItemId, userId },
+    { jobKey: calendarBoundEventReplyJobKey(eventItemId, userId), maxAttempts: 5 },
+  );
+}

@@ -1,6 +1,7 @@
 import { handleCalendarSubscriptionSweepTask } from "./calendar/calendarSubscriptionSweep.js";
 import { handleCalendarAccountCleanupTask } from "./calendar/sync/calendarAccountCleanupJob.js";
 import { handleCalendarBoundEventPushTask } from "./calendar/sync/boundEventPushJob.js";
+import { handleCalendarBoundEventReplyTask } from "./calendar/sync/boundEventReplyJob.js";
 import { handleCalendarSpaceEventPairingTask } from "./calendar/sync/spaceEventPairingJob.js";
 import { handleCalendarEventPushTask } from "./calendar/sync/eventPushJob.js";
 import { handleCalendarInvitationRespondTask } from "./calendar/sync/invitationRespondJob.js";
@@ -256,6 +257,12 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: async (payload, helpers) => {
       await handleCalendarBoundEventPushTask(pool, payload, { jobId: helpers.job.id });
+    },
+    [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: async (payload, helpers) => {
+      await handleCalendarBoundEventReplyTask(pool, payload, {
+        jobId: helpers.job.id,
+        isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts,
+      });
     },
     [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: async (payload) => {
       await handleCalendarSpaceEventPairingTask(pool, payload);
