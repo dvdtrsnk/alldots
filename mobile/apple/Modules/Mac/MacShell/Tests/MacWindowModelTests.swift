@@ -159,6 +159,14 @@ final class MacWindowModelTests: XCTestCase {
         XCTAssertEqual(window.sempObjects.take().map(\.title), ["Call"])
     }
 
+    func testInANarrowWindowThePeekTakesThePlaceOfTheSempPanel() {
+        let window = window(.inbox)
+        window.showsOnePanel = true
+        window.showSemp()
+        window.open(.item(kind: .task, id: "t"), .peek)
+        XCTAssertFalse(window.isSempOpen)
+    }
+
     func testOnlyThePagesInFrontAreActive() {
         let window = window(.inbox)
         let inbox = window.current.context

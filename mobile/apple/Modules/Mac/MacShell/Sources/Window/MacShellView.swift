@@ -50,6 +50,9 @@ public struct MacShellView: View {
             .overlay(alignment: .leading) { if preferences.isSidebarHidden { slidingSidebar } }
         }
         .overlay { floating }
+        // The rows and buttons of the shell have their keys in the menu bar; a focus ring on one of them after a click
+        // would only be noise. The pages keep theirs.
+        .focusEffectDisabled()
         .ignoresSafeArea()
         .background(MacColors.page)
         .accessibilityElement(children: .contain)
@@ -143,19 +146,22 @@ private extension MacShellView {
 
     func content(_ layout: Layout) -> some View {
         HStack(spacing: 0) {
-            MacPagesHost(entry: window.current, keep: window.mounted) { place($0, window.tabNavigation) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if layout.peekIsInline { peek(layout) }
+            HStack(spacing: 0) {
+                MacPagesHost(entry: window.current, keep: window.mounted) { place($0, window.tabNavigation) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if layout.peekIsInline { peek(layout) }
+            }
+            .overlay(alignment: .trailing) { if !layout.peekIsInline { floats { peek(layout) } } }
             if layout.panelIsInline { panel(layout) }
         }
-        .overlay(alignment: .trailing) { if !layout.peekIsInline { floats { peek(layout) } } }
         .overlay(alignment: .trailing) { if !layout.panelIsInline { floats { panel(layout) } } }
         .clipped()
+        .onChange(of: layout.panelIsInline, initial: true) { _, isInline in window.showsOnePanel = !isInline }
     }
 
     @ViewBuilder
     func peek(_ layout: Layout) -> some View {
-        if let peek = window.activeTab.peek {
+        if let peek = window.activeTab.peek, layout.panelIsInline || !window.isSempOpen {
             HStack(spacing: 0) {
                 MacResizeHandle(
                     width: $preferences.peekWidth, range: MacShellPreferences.peekWidths,

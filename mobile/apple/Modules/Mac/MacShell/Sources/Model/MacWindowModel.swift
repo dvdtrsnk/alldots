@@ -20,6 +20,9 @@ public final class MacWindowModel: ObservableObject {
 
     // MARK: - Properties
     let sempObjects = MacSempObjects()
+    /// Whether the window is too narrow for the Semp panel beside the page: the peek and the panel then float over the
+    /// page, and the one opened last is there alone.
+    var showsOnePanel = false
     /// Opens the Settings window, which belongs to the app.
     public var openSettings: @MainActor (MacSettingsPage) -> Void = { _ in }
     /// Opens another window of the app with a tab of its own.
@@ -102,6 +105,7 @@ extension MacWindowModel {
         case .newTab: newTab(destination)
         case .backgroundTab: newTab(destination, isBehind: true)
         case .peek:
+            if showsOnePanel { isPanelOpen = false }
             guard activeTab.peek?.current.destination != destination else { return }
             let entry = entry(destination, .peek)
             update { $0.peek = MacPageStack(entry) }

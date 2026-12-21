@@ -16,11 +16,13 @@ public enum MacShellPlaces {
     }
 
     static func all(_ content: OverviewContent?) -> [Place] {
-        let rows = MacSidebarItem.areas(content) + [
+        let areas = MacSidebarItem.areas(content) + [
             MacSidebarItem("sleep", .sleep()),
             MacSidebarItem("allProjects", .allProjects)
-        ] + MacSidebarItem.collections(content) + [
-            MacSidebarItem("trash", .trash),
+        ]
+        // The collection of the tasks is called as the area of the tasks, which is the place meant.
+        let names = Set(areas.map(\.title))
+        let rows = areas + MacSidebarItem.collections(content).filter { !names.contains($0.title) } + [            MacSidebarItem("trash", .trash),
             MacSidebarItem("settings", .settings())
         ]
         return rows.map(Place.init)

@@ -103,6 +103,7 @@ private extension MacAccountRow {
             item("rectangle.portrait.and.arrow.right", "account.signOut") { confirmsSignOut = true }
         }
         .padding(6)
+        .focusEffectDisabled()
     }
 
     func item(

@@ -58,6 +58,8 @@ public final class MacPageContext: ObservableObject {
     public var displayIcon: MacPageIcon { icon ?? destination.kindIcon }
 
     public func describe(title: String?, icon: MacPageIcon?) {
+        // The name of its kind is no title of its own, and a stored one would outlive a change of the language.
+        let title = title == destination.kindTitle ? nil : title
         if self.title != title { self.title = title }
         if let icon, self.icon != icon { self.icon = icon }
     }
