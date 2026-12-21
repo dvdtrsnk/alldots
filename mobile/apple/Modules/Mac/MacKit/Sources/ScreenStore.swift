@@ -32,11 +32,6 @@ public final class ScreenStore<State: Equatable & Sendable, Action: Sendable, Ef
         state = model.state
     }
 
-    // MARK: - Reading
-    /// What the shared model holds now. `state` follows it on the next turn, so right after `send` this one already
-    /// shows what the action changed at once.
-    public var latest: State { model.state }
-
     // MARK: - Methods
     public func send(_ action: Action) {
         model.send(action)
