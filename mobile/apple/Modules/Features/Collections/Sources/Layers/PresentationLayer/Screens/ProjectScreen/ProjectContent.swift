@@ -22,10 +22,12 @@ struct ProjectContent: View {
     @State private var flipped: Set<PageSection> = []
     /// Set while the notes are edited or their blocks are selected: the page then offers the check that ends it.
     @StateObject private var noteFocus = NoteEditorFocus()
+    /// Counts the sections the person opened or closed, for their haptic.
+    @State private var folds = 0
 
     /// The sections that open and close.
     enum PageSection: Hashable {
-        case subprojects, related, content
+        case subprojects, related
 
         var isOpenByDefault: Bool { self != .related }
     }
@@ -49,6 +51,7 @@ struct ProjectContent: View {
             .padding(.vertical, Theme.Spacing.medium)
         }
         .scrollDismissesKeyboard(.interactively)
+        .foldFeedback(folds)
         .toolbar {
             if noteFocus.isActive {
                 ToolbarItem(placement: .primaryAction) { NoteFocusDoneButton(focus: noteFocus) }
@@ -129,14 +132,12 @@ private extension ProjectContent {
         ) { send(.navigate(.openRelated(databaseId: collection.databaseId))) }
     }
 
-    /// The notes of the project, edited in place.
+    /// The notes of the project, edited in place under a heading that does not fold.
     var contentSection: some View {
-        ProjectSection(
-            title: "project.content",
-            indentsContent: false,
-            isOpen: binding(.content),
-            identifier: CollectionsIdentifiers.projectContent
-        ) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+            ProjectHeading(title: "project.content")
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(CollectionsIdentifiers.projectContent)
             NoteEditorFactory.editor(
                 variant: .light,
                 focus: noteFocus,
@@ -145,6 +146,7 @@ private extension ProjectContent {
             )
             .id(header.itemId)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Whether `section` is open: as the page shows it by default, unless the person flipped it.
@@ -152,6 +154,7 @@ private extension ProjectContent {
         Binding(
             get: { flipped.contains(section) != section.isOpenByDefault },
             set: { isOpen in
+                folds += 1
                 if isOpen == section.isOpenByDefault { flipped.remove(section) } else { flipped.insert(section) }
             }
         )

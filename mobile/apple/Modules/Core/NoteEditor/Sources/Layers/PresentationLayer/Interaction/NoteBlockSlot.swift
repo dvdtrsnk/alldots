@@ -90,11 +90,12 @@ private extension NoteBlockSlot {
         // Selected blocks next to each other keep a hairline gap between their backgrounds.
         .background {
             RoundedRectangle(cornerRadius: 6)
-                .fill(presentation.isSelected ? Theme.Colors.accent.opacity(0.14) : .clear)
+                .fill(Theme.Colors.accent.opacity(0.14))
+                .opacity(presentation.isSelected ? 1 : 0)
+                .animation(.easeInOut(duration: 0.22), value: presentation.isSelected)
                 .padding(.vertical, 1)
         }
         .background(Theme.Colors.groupedBackground.opacity(presentation.swipe == nil ? 0 : 1))
-        .animation(.snappy(duration: 0.15), value: presentation.isSelected)
         .accessibilityAddTraits(presentation.isSelected ? .isSelected : [])
     }
 
@@ -124,20 +125,20 @@ private extension NoteBlockSlot {
             .accessibilityHidden(true)
     }
 
-    /// The mark of selection mode on the right: a soft dot when the block is selected, a ring when not.
-    @ViewBuilder var mark: some View {
-        if presentation.isSelected {
-            Circle()
-                .fill(Theme.Colors.accent.opacity(0.75))
-                .frame(width: 16, height: 16)
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
-        } else {
-            Circle()
-                .strokeBorder(Theme.Colors.secondaryText.opacity(0.5), lineWidth: 1.5)
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
-        }
+    /// The mark of selection mode on the right: one ring of the same size selected or not, which a selected block
+    /// fills with a soft dot.
+    var mark: some View {
+        Circle()
+            .strokeBorder(Theme.Colors.secondaryText.opacity(0.5), lineWidth: 1.5)
+            .background {
+                Circle()
+                    .fill(Theme.Colors.accent.opacity(0.75))
+                    .scaleEffect(presentation.isSelected ? 1 : 0.4)
+                    .opacity(presentation.isSelected ? 1 : 0)
+            }
+            .frame(width: 22, height: 22)
+            .animation(.snappy(duration: 0.2), value: presentation.isSelected)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder var tray: some View {

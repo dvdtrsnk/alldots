@@ -34,6 +34,7 @@ struct NoteBlockEditor: View {
     @State private var batch = NoteTypingBatch()
     @FocusState private var isFocused: Bool
     @State private var handoff = NoteFocusHandoff()
+    @Environment(\.noteKeyboardHold) private var keyboardHold
 
     // MARK: - Body
     var body: some View {
@@ -75,6 +76,7 @@ struct NoteBlockEditor: View {
                 handoff.cancel()
                 readUnread()
                 batch.flush()
+                keyboardHold?.editorLeft(block.id)
             }
     }
 }
