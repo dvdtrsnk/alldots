@@ -28,6 +28,8 @@ struct FieldValueView: View {
             pills { ForEach(targets, id: \.id) { TargetPill(target: $0) } }
         case .number(let number) where propertyKey == RatingStars.propertyKey:
             if let rating = RatingStars.rating(of: number) { RatingStars(rating: rating) }
+        case .number(let number) where propertyKey == "year":
+            Text(verbatim: format.draft(for: number)).font(MacTypography.body).monospacedDigit()
         case .number:
             text.monospacedDigit()
         case .day(let iso):
@@ -66,7 +68,7 @@ private extension FieldValueView {
         if isWrapping {
             FlowLayout(spacing: 5) { content() }
         } else {
-            HStack(spacing: 4) { content() }
+            HStack(spacing: 4) { content() }.fixedSize()
         }
     }
 }

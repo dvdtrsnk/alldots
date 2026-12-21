@@ -1,6 +1,7 @@
 import CoreKit
 import DesignSystem
 import MacKit
+import MacNotes
 import SwiftUI
 
 /// What the page of an item shows from top to bottom.
@@ -13,6 +14,8 @@ struct ItemPageContent: View {
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
     let openRelated: (RelatedView) -> Void
+    @Environment(\.screenModels)
+    private var models
 
     // MARK: - Body
     var body: some View {
@@ -36,7 +39,7 @@ struct ItemPageContent: View {
             if let project = state.project {
                 SubprojectsSection(projectId: header.itemId, project: project) { store.send(.project($0)) }
             }
-            if !related.isEmpty { RelatedCollections(related: related, open: openRelated) }
+            if !related.isEmpty { RelatedCollections(related: related, uncounted: state.project == nil ? nil : DatabaseKey.tasks, open: openRelated) }
             Divider()
             notes
         }
@@ -62,24 +65,32 @@ private extension ItemPageContent {
     }
 
     var fileType: String? {
-        guard header.databaseKey == DatabaseKey.files, case .choices(let options)? = state.fields
-            .first(where: { $0.propertyKey == "type" })?.content else { return nil }
-        return options.first?.label
+        guard header.databaseKey == DatabaseKey.files else { return nil }
+        let type = state.fields.first { $0.propertyKey == "type" }?.firstChoice?.label
+        return ItemBadge.fileLabel(type: type, name: header.title)
     }
 
-    /// The projects below a project have a section of their own.
+    /// The projects below a project have a section of their own. Its tasks come first; the server does not count them
+    /// here.
     var related: [RelatedView] {
-        state.project == nil ? state.related : state.related.filter { $0.databaseKey != DatabaseKey.projects }
+        guard state.project != nil else { return state.related }
+        let others = state.related.filter { $0.databaseKey != DatabaseKey.projects }
+        return others.filter { $0.databaseKey == DatabaseKey.tasks }
+            + others.filter { $0.databaseKey != DatabaseKey.tasks }
     }
 
     /// A film keeps its notes in a property; every other item has a page of notes.
     @ViewBuilder var notes: some View {
         if let field = state.fields.first(where: { $0.propertyKey == PropertyLayout.notes }) {
             NotesField(field: field, commit: commit)
-        } else {
-            MacEmbeddedPage(.note(itemId: header.itemId))
-                .frame(minHeight: 220, alignment: .top)
-                .id(header.itemId)
+        } else if let models {
+            MacNoteView(
+                source: .page(itemId: header.itemId, titleEditable: false),
+                models: models,
+                title: header.title,
+                minHeight: 220,
+                showsHandles: !isNarrow
+            )
         }
     }
 }
@@ -162,6 +173,8 @@ struct RelatedCollections: View {
 
     // MARK: - Dependencies
     let related: [RelatedView]
+    /// The database whose count is not known, so that none is shown for it.
+    let uncounted: String?
     let open: (RelatedView) -> Void
 
     // MARK: - Body
@@ -170,7 +183,7 @@ struct RelatedCollections: View {
             ItemSectionTitle(title: Text("item.related", bundle: .module))
             FlowLayout(spacing: 6) {
                 ForEach(related) { collection in
-                    RelatedButton(collection: collection) { open(collection) }
+                    RelatedButton(collection: collection, isCounted: collection.databaseKey != uncounted) { open(collection) }
                 }
             }
         }
@@ -181,6 +194,7 @@ private struct RelatedButton: View {
 
     // MARK: - Dependencies
     let collection: RelatedView
+    let isCounted: Bool
     let action: () -> Void
     @State private var isHovering = false
 
@@ -191,9 +205,9 @@ private struct RelatedButton: View {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(tint))
-                Text(verbatim: collection.name)
+                Text(verbatim: name)
                     .foregroundStyle(isEmpty ? .secondary : .primary)
-                if !isEmpty {
+                if isCounted, !isEmpty {
                     Text(verbatim: String(collection.count)).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
@@ -212,12 +226,19 @@ private struct RelatedButton: View {
         .accessibilityIdentifier(MacCollectionsIdentifiers.relatedPrefix + (collection.databaseKey ?? collection.id))
     }
 
-    private var isEmpty: Bool { collection.count == 0 }
+    private var isEmpty: Bool { isCounted && collection.count == 0 }
+
+    /// The threads of an item are its mail to the person; the database's own name is the server's word for it.
+    private var name: String {
+        collection.databaseKey == DatabaseKey.threads
+            ? String(localized: "item.related.mail", bundle: .module)
+            : collection.name
+    }
 
     private var tint: Color { Color(macHex: collection.color) ?? Theme.Colors.appAccent }
 
     private var symbol: String {
-        collection.databaseKey == DatabaseKey.threads
+        collection.databaseKey == DatabaseKey.threads || collection.databaseKey == "emails"
             ? "envelope"
             : MacSymbols.collection(icon: collection.icon, ownerModuleId: collection.databaseKey ?? "")
     }

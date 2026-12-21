@@ -2804,6 +2804,22 @@
         }
       }
     },
+    "item.related.mail" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pošta"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mail"
+          }
+        }
+      }
+    },
     "item.title.placeholder" : {
       "localizations" : {
         "cs" : {

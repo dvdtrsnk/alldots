@@ -172,6 +172,7 @@ enum TableMetrics {
 
     static let rowHeight: CGFloat = 32
     static let headerHeight: CGFloat = 32
+    static let headingHeight: CGFloat = 42
     /// The room before the title, for the box that selects the row.
     static let gutter: CGFloat = 40
     static let cellPadding: CGFloat = 8

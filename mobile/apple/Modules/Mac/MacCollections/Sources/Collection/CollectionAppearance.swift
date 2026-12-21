@@ -24,7 +24,7 @@ struct CollectionAppearance: Equatable {
             title: row.title,
             tint: tint(of: row),
             isRound: DatabaseKey.isRound(databaseKey),
-            label: databaseKey == DatabaseKey.files ? row.fileType : nil,
+            label: databaseKey == DatabaseKey.files ? ItemBadge.fileLabel(type: row.fileType, name: row.title) : nil,
             size: size
         )
     }

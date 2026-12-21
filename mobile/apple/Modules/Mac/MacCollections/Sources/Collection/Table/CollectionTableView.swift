@@ -29,6 +29,8 @@ struct CollectionTableView: View {
     @State private var targeted: String?
     @State private var scrolledX: CGFloat = 0
     @State private var width: CGFloat = 0
+    @State private var position = ScrollPosition()
+    @State private var viewport = TableViewport()
 
     // MARK: - Body
     var body: some View {
@@ -37,13 +39,8 @@ struct CollectionTableView: View {
         let columns = preferences.visible(of: table.columns, databaseKey: databaseKey)
         VStack(spacing: 0) {
             header(columns)
-            ScrollViewReader { proxy in
-                scroll(lines, rows: rows, columns: columns)
-                    .onChange(of: cursor.cell) { _, cell in
-                        guard let row = cell?.row else { return }
-                        proxy.scrollTo(TableLine.row(TableRow(reference: row)).id)
-                    }
-            }
+            scroll(lines, rows: rows, columns: columns)
+                .onChange(of: cursor.cell) { _, cell in reveal(cell, lines: lines, columns: columns) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onMacKeyDown(isEnabled: editing == nil) { press in key(press, rows: rows, columns: columns) }
@@ -66,19 +63,23 @@ private extension CollectionTableView {
     }
 
     func header(_ columns: [TableColumn]) -> some View {
-        TableHeaderView(
-            table: table,
-            columns: columns,
-            titleWidth: preferences.titleWidth,
-            preferences: $preferences,
-            databaseKey: databaseKey,
-            sort: { page.send(.table(.sort($0))) }
-        )
-        .fixedSize(horizontal: true, vertical: false)
-        .padding(.leading, CollectionMetrics.margin)
-        .offset(x: -scrolledX)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
+        // In an overlay, so that the width of the columns is not the least width of the page.
+        Color.clear
+            .frame(height: TableMetrics.headerHeight)
+            .overlay(alignment: .leading) {
+                TableHeaderView(
+                    table: table,
+                    columns: columns,
+                    titleWidth: preferences.titleWidth,
+                    preferences: $preferences,
+                    databaseKey: databaseKey,
+                    sort: { page.send(.table(.sort($0))) }
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.leading, CollectionMetrics.margin)
+                .offset(x: -scrolledX)
+            }
+            .clipped()
         .overlay(alignment: .bottom) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
         .overlay(alignment: .top) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
     }
@@ -98,6 +99,8 @@ private extension CollectionTableView {
             .padding(.bottom, 60)
             .frame(width: max(contentWidth(columns), width), alignment: .leading)
         }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in viewport.visible = rect }
         .onScrollGeometryChange(for: CGFloat.self) { max($0.contentOffset.x + $0.contentInsets.leading, 0) }
             action: { _, offset in scrolledX = offset }
         .onTapGesture {
@@ -121,8 +124,8 @@ private extension CollectionTableView {
         )
         .sectionPanels(section, state: state, panels: $panels, page: page)
         .padding(.leading, TableMetrics.gutter - 22)
-        .padding(.top, 14)
         .padding(.bottom, 2)
+        .frame(height: TableMetrics.headingHeight, alignment: .bottom)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if targeted == section.id {
@@ -161,7 +164,6 @@ private extension CollectionTableView {
                 }
             }
         }
-        .id(TableLine.row(row).id)
         .contextMenu { menu(for: row, rows: rows) }
         .modifier(RowDrop(isEnabled: state.sectionsMovable) { drags in
             let moves = state.tree == nil
@@ -227,6 +229,42 @@ private extension CollectionTableView {
             page: page,
             rename: { startEditing(TableCursor.Cell(row: row.ref, column: TableCursor.title)) }
         )
+    }
+}
+
+// MARK: - Scrolling
+private extension CollectionTableView {
+
+    /// Scrolls no further than it takes to show the whole cell the cursor moved to, in either direction. Every line
+    /// has a fixed height, so its place is known before a lazy stack has laid it out.
+    func reveal(_ cell: TableCursor.Cell?, lines: [TableLine], columns: [TableColumn]) {
+        guard let cell, let index = lines.firstIndex(where: { $0.row?.ref == cell.row }) else { return }
+        let top = lines[..<index].reduce(0) { $0 + ($1.row == nil ? TableMetrics.headingHeight : TableMetrics.rowHeight) }
+        var left: CGFloat = 0
+        var width: CGFloat = 0
+        if cell.column != TableCursor.title, let place = columns.firstIndex(where: { $0.id == cell.column }) {
+            left = CollectionMetrics.margin + TableMetrics.gutter + preferences.titleWidth
+                + columns[..<place].reduce(0) { $0 + $1.width }
+            width = columns[place].width
+        }
+        let visible = viewport.visible
+        let target = CGPoint(
+            x: TableViewport.offset(visible.minX, length: visible.width, toShow: left, left + width),
+            y: TableViewport.offset(visible.minY, length: visible.height, toShow: top, top + TableMetrics.rowHeight)
+        )
+        if target != visible.origin { position.scrollTo(point: target) }
+    }
+}
+
+/// What the table shows of its content. An object, because nothing is drawn from it while the table scrolls.
+final class TableViewport {
+
+    var visible = CGRect.zero
+
+    /// The offset nearest to `offset` at which a viewport of `length` shows all from `start` to `end`.
+    static func offset(_ offset: CGFloat, length: CGFloat, toShow start: CGFloat, _ end: CGFloat) -> CGFloat {
+        if start < offset || end - start > length { return start }
+        return end > offset + length ? end - length : offset
     }
 }
 
@@ -472,19 +510,6 @@ private extension CollectionTableView {
 private extension TableLine {
 
     var row: TableRow? { if case .row(let row) = self { row } else { nil } }
-}
-
-// MARK: - References
-private extension TableRow {
-
-    /// A row that stands for `reference` only, to name its line.
-    init(reference: RowRef) {
-        self.init(
-            ref: reference,
-            row: CollectionRow(id: reference.id, title: "", group: nil, date: nil, subtitle: [], fileType: nil),
-            sectionKey: ""
-        )
-    }
 }
 
 // MARK: - Sections

@@ -43,6 +43,17 @@ private extension ItemBadge {
     }
 }
 
+// MARK: - Files
+extension ItemBadge {
+
+    /// What the mark of a file says: its type, else the extension of its name.
+    static func fileLabel(type: String?, name: String) -> String? {
+        if let type { return type }
+        let ending = (name as NSString).pathExtension
+        return ending.isEmpty || ending.count > 5 ? nil : ending.uppercased()
+    }
+}
+
 // MARK: - Contrast
 extension Color {
 
