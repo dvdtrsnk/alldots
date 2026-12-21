@@ -4,19 +4,21 @@ import SwiftUI
 
 /// The filter button of a collection's toolbar: a system menu with the quick filters the server declares for the
 /// database as a picker, and the full filter sheet below them. The symbol is filled while any filter narrows the
-/// collection beyond the quick filter.
+/// collection beyond the quick filter. The button is dimmed while there is nothing to choose yet.
 enum CollectionFilterMenu {
 
     // MARK: - Item
     @MainActor
     static func item(state: CollectionState, send: @escaping (CollectionAction) -> Void) -> BarItem {
-        .menu(
+        let entries = entries(state: state, send: send)
+        return .menu(
             id: CollectionsIdentifiers.filterMenu,
             label: String(localized: "filter.button", bundle: .module),
             systemImage: state.activeFilterCount > 0
                 ? "line.3.horizontal.decrease.circle.fill"
                 : "line.3.horizontal.decrease.circle",
-            entries: entries(state: state, send: send)
+            isEnabled: !entries.isEmpty,
+            entries: entries
         )
     }
 }
