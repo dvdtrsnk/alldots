@@ -38,7 +38,7 @@ import {
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Attaching an Event of a member's account calendar to a space: what moves, what is refused, the retry after a failure
-// between the two tenants, the sync that leaves a bound Event alone and the memberships that end a binding.
+// between the two tenants, the sync that applies a bound remote event to its space Event and the memberships that end a binding.
 
 const mocks = vi.hoisted(() => ({ failNextBind: false }));
 
@@ -462,12 +462,12 @@ describe("attaching an account calendar Event to a space", () => {
     ).toBe(1);
   });
 
-  it("leaves a bound remote event alone on the member's next sync pass, incremental and full", async () => {
+  it("applies a bound remote event to its space Event, never to a personal Event, on an incremental and a full pass", async () => {
     const id = world.events.get("synced")!;
     const result = await attach(id);
     const personalEvents = () =>
       count(
-        "SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND database_id = $2 AND properties->>'name' = 'synced'",
+        "SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND database_id = $2 AND properties->>'name' LIKE 'synced%'",
         [world.editor.tenantId, world.eventsDatabaseId],
       );
     expect(await personalEvents()).toBe(0);
@@ -497,7 +497,7 @@ describe("attaching an account calendar Event to a space", () => {
       ),
     ).toBe(1);
     const event = (await spaceEvents(world.space)).find((candidate) => candidate.id === result.eventId);
-    expect(event?.properties).toMatchObject({ name: "synced", date: "2026-11-27" });
+    expect(event?.properties).toMatchObject({ name: "synced (moved)", date: "2026-11-28" });
   });
 
   describe("refusals", () => {

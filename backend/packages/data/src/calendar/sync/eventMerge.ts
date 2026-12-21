@@ -2,7 +2,7 @@
 // provider's version the last sync or push left in `base_snapshot`.
 import { isDeepStrictEqual } from "node:util";
 import type { RemoteEventFields } from "./adapter.js";
-import { REMOTE_EVENT_FIELD_KEYS } from "./calendarSyncApply.js";
+import { REMOTE_EVENT_FIELD_KEYS } from "./remoteEventPatch.js";
 
 export type RemoteEventFieldKey = (typeof REMOTE_EVENT_FIELD_KEYS)[number];
 

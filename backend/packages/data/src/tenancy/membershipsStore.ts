@@ -81,22 +81,65 @@ export async function lockActiveMemberUserIds(client: PoolClient, userIds: reado
 
 /**
  * The user's role in the tenant, `null` unless the tenant is an `active` space and the membership is `active`. A
- * personal tenant, an unknown id and a user without a membership are the same `null`.
+ * personal tenant, an unknown id and a user without a membership are the same `null`. With `lock`, a membership
+ * change waits for the transaction, so the role read stays the member's until it ends.
  */
 export async function getActiveSpaceMembership(
   client: Pool | PoolClient,
   tenantId: string,
   userId: string,
+  options: { lock?: "share" } = {},
 ): Promise<{ role: MembershipRole } | null> {
   const { rows } = await client.query<{ role: unknown }>(
     `SELECT m.role
        FROM tenant_memberships m
        JOIN tenants t ON t.id = m.tenant_id
-      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.state = 'active' AND t.kind = 'space' AND t.status = 'active'`,
+      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.state = 'active' AND t.kind = 'space' AND t.status = 'active'
+      ${options.lock === "share" ? "FOR SHARE OF m" : ""}`,
     [tenantId, userId],
   );
   const row = rows[0];
   return row ? { role: checkedRole(row.role) } : null;
+}
+
+/**
+ * Whether the member's switch "write members' changes to my calendar" is on in the space; `false` for a user who is no
+ * `active` member. With `lock`, the membership row is held until the transaction ends, so a membership change waits.
+ */
+export async function getCalendarWriteThrough(
+  client: Pool | PoolClient,
+  spaceId: string,
+  userId: string,
+  options: { lock?: "share" } = {},
+): Promise<boolean> {
+  const { rows } = await client.query<{ calendar_write_through: boolean }>(
+    `SELECT m.calendar_write_through
+       FROM tenant_memberships m
+      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.state = 'active'
+      ${options.lock === "share" ? "FOR SHARE OF m" : ""}`,
+    [spaceId, userId],
+  );
+  return rows[0]?.calendar_write_through === true;
+}
+
+/**
+ * Sets the switch of an `active` owner or editor of an `active` space. Throws `NotFoundError` when the user is none of
+ * those, which is how a membership that ended or became a viewer meanwhile shows.
+ */
+export async function setCalendarWriteThrough(
+  client: PoolClient,
+  spaceId: string,
+  userId: string,
+  writeThrough: boolean,
+): Promise<void> {
+  const result = await client.query(
+    `UPDATE tenant_memberships m SET calendar_write_through = $3
+       FROM tenants t
+      WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.state = 'active' AND m.role <> 'viewer'
+        AND t.id = m.tenant_id AND t.kind = 'space' AND t.status = 'active'`,
+    [spaceId, userId, writeThrough],
+  );
+  if ((result.rowCount ?? 0) === 0) throw new NotFoundError("Not found");
 }
 
 /** The user's active memberships in spaces whose tenant is `active`; personal tenants are not listed. */
@@ -287,7 +330,7 @@ export async function activateMembership(
     `WITH changed AS (
        INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, $3, 'active')
        ON CONFLICT (tenant_id, user_id) DO UPDATE
-          SET role = EXCLUDED.role, state = 'active', state_changed_at = now()
+          SET role = EXCLUDED.role, state = 'active', state_changed_at = now(), calendar_write_through = false
         WHERE tenant_memberships.state <> 'active'
        RETURNING tenant_id, user_id
      )

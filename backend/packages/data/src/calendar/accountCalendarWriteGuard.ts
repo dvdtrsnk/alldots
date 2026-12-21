@@ -131,7 +131,7 @@ export const accountCalendarEventDeleteApprovalGuard: ItemDeleteApprovalGuard = 
 };
 
 /** The calendar end of an `Events.calendar` / `Calendars.events` edge, or `null` for any other relation. */
-async function edgeCalendarId(
+export async function edgeCalendarId(
   client: PoolClient,
   edgeContext: RelationEdgeContext,
   callerItemId: string,

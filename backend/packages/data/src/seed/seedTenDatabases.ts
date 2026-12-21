@@ -37,6 +37,7 @@ import {
   SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
 } from "../calendar/eventOccurrenceId.js";
 import {
+  EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
@@ -339,6 +340,15 @@ export async function seedTenDatabasesInTransaction(
     { key: EVENT_EXCEPTION_DATES_PROPERTY_KEY, name: "Exception dates", type: "json", owner: "system" },
     // On an override (an occurrence item of a synced series): the original start it replaces, as above.
     { key: EVENT_RECURRENCE_ID_PROPERTY_KEY, name: "Recurrence ID", type: "text", owner: "system" },
+    // Set when the provider deleted or cancelled an Event bound to an account calendar; written only by the calendar
+    // sync (`calendar/syncedEventFields.ts`).
+    {
+      key: EVENT_CANCELLED_PROPERTY_KEY,
+      name: "Cancelled",
+      type: "checkbox",
+      owner: "system",
+      ownerProcess: CALENDAR_MODULE_ID,
+    },
     // On the companion Event that is the page of a subscribed calendar's event; written only by
     // `calendar/eventPages.ts`.
     {

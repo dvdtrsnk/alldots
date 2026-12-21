@@ -57,3 +57,24 @@ export async function enqueueCalendarEventPush(client: Queryable, eventItemId: s
     { jobKey: calendarEventPushJobKey(eventItemId), maxAttempts: 10, ...(runAt === undefined ? {} : { runAt }) },
   );
 }
+
+export function calendarBoundEventPushJobKey(eventItemId: string): string {
+  return `calendar-bound-event-push:${eventItemId}`;
+}
+
+/**
+ * Called in the transaction that recorded the space Event's desired state; a newer change replaces the queued job.
+ * `runAt` is when a job that found another one's lease runs again.
+ */
+export async function enqueueCalendarBoundEventPush(
+  client: Queryable,
+  eventItemId: string,
+  runAt?: Date,
+): Promise<void> {
+  await enqueueJob(
+    client,
+    CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH,
+    { eventItemId },
+    { jobKey: calendarBoundEventPushJobKey(eventItemId), maxAttempts: 10, ...(runAt === undefined ? {} : { runAt }) },
+  );
+}

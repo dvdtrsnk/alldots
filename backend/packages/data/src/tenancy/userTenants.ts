@@ -57,15 +57,20 @@ export function acrossUserTenants<T>(
   });
 }
 
+/** `work` in the scope of the user's personal tenant, from any scope, with no transaction open. */
+export function inPersonalTenantScopeOf<T>(pool: Pool, userId: string, work: () => Promise<T>): Promise<T> {
+  return runDetachedAsSystem("user-personal-tenant", async () =>
+    runInTenant(await personalTenantIdOf(pool, userId), work),
+  );
+}
+
 /** `work` in a transaction of the user's personal tenant, from any scope. */
 export function inPersonalTenantOf<T>(
   pool: Pool,
   userId: string,
   work: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
-  return runDetachedAsSystem("user-personal-tenant", async () =>
-    runInTenant(await personalTenantIdOf(pool, userId), () => withTransaction(pool, work)),
-  );
+  return inPersonalTenantScopeOf(pool, userId, () => withTransaction(pool, work));
 }
 
 /**

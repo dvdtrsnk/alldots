@@ -37,7 +37,13 @@ const errorBody = z.object({
   error: z.object({ code: z.string(), details: z.record(z.string(), z.unknown()).nullish() }),
 });
 const attached = z.object({ spaceId: z.string(), eventId: z.string() });
-const binding = z.object({ state: z.string(), userId: z.string().nullable(), privateDetails: z.boolean() });
+const binding = z.object({
+  state: z.string(),
+  userId: z.string().nullable(),
+  privateDetails: z.boolean(),
+  writeThrough: z.boolean(),
+});
+const writeThrough = z.object({ writeThrough: z.boolean() });
 const idList = z.object({ id: z.string() });
 const offers = z.object({ invitations: z.array(z.object({ id: z.string(), role: z.string() })) });
 const databases = z.object({ databases: z.array(z.object({ id: z.string(), key: z.string().nullable() })) });
@@ -221,6 +227,7 @@ describe("calendar binding routes", () => {
         state: "active",
         userId: member.userId,
         privateDetails: false,
+        writeThrough: false,
       });
     }
     const space = itemList.parse(
@@ -270,6 +277,75 @@ describe("calendar binding routes", () => {
 
     expect(await refusal(own)).toEqual([404, "not_found", undefined]);
     expect(personal.status).toBe(404);
+  });
+
+  describe("the switch that writes members' changes to the member's calendar", () => {
+    const switchPath = (space: string | null) =>
+      space === null ? "/api/calendar/write-through" : `/api/spaces/${space}/api/calendar/write-through`;
+
+    async function boundEventId(): Promise<string> {
+      const { rows } = await adminPool.query<{ event_id: string }>(
+        "SELECT event_id FROM space_event_bindings WHERE tenant_id = $1 AND user_id = $2 ORDER BY created_at LIMIT 1",
+        [spaceId, member.userId],
+      );
+      return z.object({ event_id: z.string() }).parse(rows[0]).event_id;
+    }
+
+    async function bindingOf(reader: Caller, eventId: string) {
+      return binding.parse(
+        await (await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${eventId}/binding`)).json(),
+      );
+    }
+
+    it("starts off, is set by its member and shows in the binding to every member", async () => {
+      const eventId = await boundEventId();
+      const read = async (caller: Caller) =>
+        writeThrough.parse(await (await call(caller, "GET", switchPath(spaceId))).json());
+
+      expect(await read(member)).toEqual({ writeThrough: false });
+      expect((await bindingOf(viewer, eventId)).writeThrough).toBe(false);
+
+      const set = await call(member, "PUT", switchPath(spaceId), { writeThrough: true });
+      expect(set.status).toBe(200);
+      expect(writeThrough.parse(await set.json())).toEqual({ writeThrough: true });
+      expect(await read(member)).toEqual({ writeThrough: true });
+      expect((await bindingOf(member, eventId)).writeThrough).toBe(true);
+      expect((await bindingOf(viewer, eventId)).writeThrough).toBe(true);
+      expect(await read(viewer)).toEqual({ writeThrough: false });
+
+      expect((await call(member, "PUT", switchPath(spaceId), { writeThrough: false })).status).toBe(200);
+      expect((await bindingOf(viewer, eventId)).writeThrough).toBe(false);
+    });
+
+    it("refuses a viewer's change of the switch and writes nothing", async () => {
+      const response = await call(viewer, "PUT", switchPath(spaceId), { writeThrough: true });
+
+      expect(await refusal(response)).toEqual([403, "space_read_only", undefined]);
+      const { rows } = await adminPool.query(
+        "SELECT calendar_write_through FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2",
+        [spaceId, viewer.userId],
+      );
+      expect(rows).toEqual([{ calendar_write_through: false }]);
+    });
+
+    it.each([
+      ["a body without the switch", {}],
+      ["a switch that is no boolean", { writeThrough: "yes" }],
+      ["a body with another key", { writeThrough: true, other: 1 }],
+    ])("answers 400 for %s", async (_name, body) => {
+      const response = await call(member, "PUT", switchPath(spaceId), body);
+
+      expect(await refusal(response)).toEqual([400, "validation_failed", undefined]);
+    });
+
+    it.each([
+      ["GET", undefined],
+      ["PUT", { writeThrough: true }],
+    ] as const)("answers 404 to %s in the personal form", async (method, body) => {
+      const response = await call(member, method, switchPath(null), body);
+
+      expect(response.status).toBe(404);
+    });
   });
 
   describe("refusals change nothing", () => {

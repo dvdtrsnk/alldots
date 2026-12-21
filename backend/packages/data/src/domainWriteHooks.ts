@@ -124,6 +124,21 @@ import {
   eventPushItemRestoreHook,
   eventPushItemUpdateHook,
 } from "./calendar/sync/eventPushHooks.js";
+import {
+  boundEventPushItemDeleteHook,
+  boundEventPushItemRestoreHook,
+  boundEventPushItemUpdateHook,
+} from "./calendar/sync/boundEventPushHooks.js";
+import {
+  boundEventDeleteGuard,
+  boundEventDeletePreLockHook,
+  boundEventEdgeDeleteHook,
+  boundEventEdgeWriteHook,
+  boundEventRestoreGuard,
+  boundEventRestorePreLockHook,
+  boundEventUpdateGuard,
+  boundEventUpdatePreLockHook,
+} from "./calendar/boundEventWriteGuard.js";
 import { eventIcalIdentityTransform, prepareEventIcalIdentity } from "./calendar/eventIcalIdentityTransform.js";
 import { nextOccurrenceDateTransform, prepareNextOccurrenceDate } from "./calendar/nextOccurrenceDateTransform.js";
 import {
@@ -332,6 +347,8 @@ const itemUpdatePreLockHooks: readonly (readonly [string, ItemUpdatePreLockHook]
   [MAILBOXES_MODULE_ID, mailboxServiceItemUpdatePreLockHook],
   // Lock order: an Event's account calendar before the Event's row, as a calendar trash takes them.
   [EVENTS_MODULE_ID, accountCalendarEventUpdatePreLockHook],
+  // Lock order: a bound Event's member membership and binding before the Event's row, as its sync takes them.
+  [EVENTS_MODULE_ID, boundEventUpdatePreLockHook],
   // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
   [EVENTS_MODULE_ID, seriesOccurrenceUpdatePreLockHook],
   // Lock order: the task tree lock before a completed task's row, as a move takes it before the rows of its edge, so
@@ -348,12 +365,16 @@ const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook]
   [TASKS_MODULE_ID, taskSeriesItemDeletePreLockHook],
   // Lock order: an Event's account calendar before the Event's row, as a calendar trash takes them.
   [EVENTS_MODULE_ID, accountCalendarEventDeletePreLockHook],
+  // See the update hook of the same name.
+  [EVENTS_MODULE_ID, boundEventDeletePreLockHook],
   // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
   [EVENTS_MODULE_ID, seriesOccurrenceDeletePreLockHook],
 ];
 
 const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHook])[] = [
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
+  // See the update hook of the same name.
+  [EVENTS_MODULE_ID, boundEventRestorePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemRestorePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemRestorePreLockHook],
 ];
@@ -412,6 +433,8 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
 const itemUpdateHooks: readonly ItemUpdateHook[] = [
   // A user's or agent's change of an Event in a read-only account calendar is refused before any other rule runs.
   accountCalendarEventUpdateHook,
+  // Another member's change of a space Event bound to its member's calendar is refused unless the member allows it.
+  boundEventUpdateGuard,
   // A cancelled, restored or moved occurrence recomputes its series' next occurrence day.
   nextOccurrenceSeriesItemUpdateHook,
   eventValidationItemUpdateHook,
@@ -455,6 +478,8 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
   eventInvitationItemUpdateHook,
   // A change of an account calendar Event's provider fields is queued for its provider, after every rule above.
   eventPushItemUpdateHook,
+  // A change of a bound space Event is queued for its member's provider.
+  boundEventPushItemUpdateHook,
   remindersResyncUpdateHook,
   taskAssignedUpdateHook,
   // An open Processing proposals card that refers to an archived project becomes `invalid` in the same transaction.
@@ -468,6 +493,7 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
 const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // A user's or agent's trash of an Event in a read-only account calendar is refused before any other hook runs.
   accountCalendarEventDeleteHook,
+  boundEventDeleteGuard,
   nextOccurrenceSeriesItemDeleteHook,
   itemSearchDeleteHook,
   // A user's or agent's trash of a Mailboxes item is refused (only the mailbox removal, as the system writer,
@@ -499,6 +525,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   eventInvitationItemDeleteHook,
   // A trashed account calendar Event is queued for deletion at its provider.
   eventPushItemDeleteHook,
+  boundEventPushItemDeleteHook,
   transcriptProblemDeleteHook,
   remindersResyncDeleteHook,
   proposalReferenceItemDeleteHook,
@@ -508,6 +535,8 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
 
 /** Per restored row of the cascade; a restore sends no invitation. */
 const itemRestoreHooks: readonly ItemRestoreHook[] = [
+  // Another member's restore of a bound space Event is refused unless the member allows it.
+  boundEventRestoreGuard,
   nextOccurrenceSeriesItemRestoreHook,
   itemSearchRestoreHook,
   transcriptRestoreHook,
@@ -533,6 +562,7 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   remindersResyncRestoreHook,
   // A restored account calendar Event is queued for its provider again.
   eventPushItemRestoreHook,
+  boundEventPushItemRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.
   proposalReferenceItemRestoreHook,
   // A restored project joins the subtrees of its ancestors again.
@@ -556,6 +586,7 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
   eventParticipantEdgeWriteHook,
   // A user's or agent's move of an Event into a read-only account calendar.
   accountCalendarEventEdgeWriteHook,
+  boundEventEdgeWriteHook,
   // A parent edge of the project hierarchy, from either side, for every writer.
   projectTreeEdgeWriteHook,
   taskTreeEdgeWriteHook,
@@ -567,6 +598,7 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
   inboxSourceEdgeDeleteHook,
   // A user's or agent's move of an Event out of a read-only account calendar.
   accountCalendarEventEdgeDeleteHook,
+  boundEventEdgeDeleteHook,
   // Clearing or replacing a parent edge of the project hierarchy takes the tree's locks before the edge row goes.
   projectTreeEdgeDeleteHook,
   taskTreeEdgeDeleteHook,

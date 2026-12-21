@@ -58,7 +58,8 @@ import {
   syncWindow,
   type CalendarSyncAccountContext,
 } from "./calendarAccountSyncJob.js";
-import { REMOTE_EVENT_FIELD_KEYS, remoteEventFieldsSchema, snapshotFields, snapshotOf } from "./calendarSyncApply.js";
+import { remoteEventFieldsSchema, snapshotOf } from "./calendarSyncApply.js";
+import { REMOTE_EVENT_FIELD_KEYS, snapshotFields } from "./remoteEventPatch.js";
 import {
   claimEventPush,
   deleteEventRemoteStates,
@@ -547,7 +548,7 @@ async function storeResult(
 }
 
 /** The participants and invitation identity of a stored snapshot, which a push of the fields leaves as they are. */
-function participantsOf(
+export function participantsOf(
   snapshot: Record<string, unknown>,
 ): Pick<RemoteEvent, "organizer" | "attendees" | "icalUid" | "sequence" | "selfStatus" | "guestsCanInviteOthers"> {
   const { icalUid, sequence, selfStatus, guestsCanInviteOthers, ...participants } =
@@ -561,7 +562,7 @@ function participantsOf(
   };
 }
 
-function refOf(stored: StoredRemoteEvent): RemoteEventRef {
+export function refOf(stored: { remoteId: string; href: string | null; etag: string | null }): RemoteEventRef {
   return { remoteId: stored.remoteId, href: stored.href, etag: stored.etag };
 }
 
@@ -694,7 +695,7 @@ async function updateRemote(
 }
 
 /** The base's fields with every missing one `null`, held to the fields' contract the sync stores them by. */
-function baseFieldsOf(base: Record<string, unknown>): RemoteEventFields {
+export function baseFieldsOf(base: Record<string, unknown>): RemoteEventFields {
   const parsed = remoteEventFieldsSchema.safeParse(
     Object.fromEntries(REMOTE_EVENT_FIELD_KEYS.map((key) => [key, base[key] ?? null])),
   );

@@ -12,7 +12,7 @@ import { readTime } from "./eventTime.js";
 import { isCalendarDate } from "./eventValidationHook.js";
 import { logger } from "./logger.js";
 import { shiftDays } from "./recurrenceExpansion.js";
-import { readEventTimeZone, scheduleInTenantZone } from "./syncedEventFields.js";
+import { EVENT_CANCELLED_PROPERTY_KEY, readEventTimeZone, scheduleInTenantZone } from "./syncedEventFields.js";
 import { createCalendarTimelineLookups, type CalendarTimelineLookups } from "./timelineLookups.js";
 import { applyMemberDay } from "./timelineMemberDay.js";
 import { attachTaskInEventState } from "./timelineTaskInEvent.js";
@@ -361,7 +361,11 @@ export async function toTimelineItems(
       hasEnd: schedule.timeTo !== null,
       allDay: schedule.timeFrom === null,
       calendarId,
-      status: isEvent ? null : text(row.properties.status),
+      status: isEvent
+        ? row.properties[EVENT_CANCELLED_PROPERTY_KEY] === true
+          ? "cancelled"
+          : null
+        : text(row.properties.status),
       place: isEvent ? text(row.properties.place) : null,
       ...reminderInputs(kind, properties),
       project:
