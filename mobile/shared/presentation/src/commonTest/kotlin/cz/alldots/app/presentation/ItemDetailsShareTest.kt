@@ -58,6 +58,7 @@ class ItemDetailsShareTest : MainDispatcherTest() {
     private val spaces = FakeSpaces()
     private val events = FakeEventSharing()
     private var projectsRead = emptyList<String>()
+    private var projectsAnswer: RepositoryResult<List<ProjectRef>> = RepositoryResult.Content(listOf(ENTRY))
 
     private val onAccountCalendar = aTask("e1").copy(kind = ItemKind.EVENT, onWritableAccountCalendar = true)
 
@@ -65,7 +66,7 @@ class ItemDetailsShareTest : MainDispatcherTest() {
         object : CatalogRepository {
             override suspend fun projects(): RepositoryResult<List<ProjectRef>> {
                 projectsRead += spaceId
-                return RepositoryResult.Content(listOf(ENTRY))
+                return projectsAnswer
             }
 
             override suspend fun projectTree(): RepositoryResult<ProjectTree> =
@@ -137,6 +138,44 @@ class ItemDetailsShareTest : MainDispatcherTest() {
         assertEquals(ChoicesPhase.READY, vm.state.value.shareProjectsPhase)
         vm.close()
     }
+
+    @Test fun `projects that cannot be read are reported and read again when asked`() = runTest(dispatcher) {
+        val vm = open()
+        val before = vm.state.value
+        projectsAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+        vm.onAction(ItemDetailsAction.LoadShareProjects("s1"))
+        runCurrent()
+
+        assertEquals(
+            before.copy(shareProjectsSpaceId = "s1", shareProjectsPhase = ChoicesPhase.ERROR),
+            vm.state.value,
+        )
+
+        projectsAnswer = RepositoryResult.Content(listOf(ENTRY))
+        vm.onAction(ItemDetailsAction.LoadShareProjects("s1"))
+        runCurrent()
+
+        assertEquals(listOf(ENTRY), vm.state.value.shareProjects)
+        assertEquals(ChoicesPhase.READY, vm.state.value.shareProjectsPhase)
+        vm.close()
+    }
+
+    @Test fun `spaces that cannot be read leave the sheet as it was and are read again on a retry`() =
+        runTest(dispatcher) {
+            spaces.spacesStep = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+            val vm = open()
+
+            assertTrue(vm.state.value.shareSpaces.isEmpty())
+            assertNull(vm.state.value.notice)
+
+            spaces.spacesStep = null
+            vm.onAction(ItemDetailsAction.Retry)
+            runCurrent()
+
+            assertEquals(listOf(ShareSpace("s1", "Rodina")), vm.state.value.shareSpaces)
+            vm.close()
+        }
 
     @Test fun `sharing sends the space the project and the private choice and says where the event is now`() =
         runTest(dispatcher) {
