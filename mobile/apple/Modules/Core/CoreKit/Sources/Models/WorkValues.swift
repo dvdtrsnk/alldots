@@ -3,7 +3,7 @@ import Foundation
 // The vocabulary of tasks and events that the Tasks screen and the Podrobnosti sheet share.
 
 /// What a Podrobnosti sheet shows: a task, or an event of the calendar.
-public enum ItemKind: Equatable, Hashable, Sendable {
+public enum ItemKind: Equatable, Hashable, Codable, Sendable {
 
     case task
     case event

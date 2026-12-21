@@ -1,0 +1,38 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSCameraUsageDescription" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots čte čárové a QR kódy, kterými se zastavuje budík."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots reads the barcodes and QR codes that stop your wake-up alarm."
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots nahrává schůzky a hlasové poznámky, aby je Semp mohl přepsat."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots records meetings and voice notes so that Semp can transcribe them."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

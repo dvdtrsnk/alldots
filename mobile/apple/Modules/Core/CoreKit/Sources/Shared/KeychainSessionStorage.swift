@@ -13,8 +13,17 @@ final class KeychainSessionStorage: NSObject, SharedSDK.SessionStorage, @uncheck
     private var memory: SharedSDK.StoredSession?
 
     // MARK: - Init
-    init(service: String = "cz.alldots.session") {
+    init(service: String = KeychainSessionStorage.service(ofBundle: Bundle.main.bundleIdentifier)) {
         self.service = service
+    }
+
+    /// The name the item is stored under. The login keychain of a Mac is one for every app, so a copy of the app with a
+    /// bundle id of its own (`cz.alldots.app.dev.calendar`) keeps a session of its own: it would otherwise ask for the
+    /// password of the keychain to read the session of another copy.
+    static func service(ofBundle bundle: String?) -> String {
+        let released = "cz.alldots.app"
+        guard let bundle, bundle.hasPrefix(released + ".") else { return "cz.alldots.session" }
+        return "cz.alldots.session" + bundle.dropFirst(released.count)
     }
 
     // MARK: - Protocol conformance

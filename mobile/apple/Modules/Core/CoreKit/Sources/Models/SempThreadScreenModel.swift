@@ -1,7 +1,7 @@
 import Foundation
 
 /// Which thread a chat screen opens on: the latest chat, a new one, a given thread, or the thread of an Inbox item.
-public enum SempThreadStart: Equatable, Hashable, Sendable {
+public enum SempThreadStart: Equatable, Hashable, Codable, Sendable {
 
     case latest
     case new
