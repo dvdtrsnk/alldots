@@ -963,9 +963,9 @@ has bindings but no active source of truth; `cancelled` says the provider delete
 sheet says "Synced with <name>'s calendar" for the source of truth, "Also in <name>'s calendar" for an observer and
 "<name>'s invitation" for an attendee, or "No longer syncs with a calendar" for `bindingEnded`. `responseGoesToCalendar`
 holds when the person has an active `attendee` binding: their own answer to the event is then sent through their calendar,
-which the Apple sheet says under the answer's picker; this layer does not send it. While the source of truth is active,
-belongs to another member and its switch (`writeThrough`) is off, `bindingReadOnly` keeps the content read-only, every action but the member's own values and reminder being dropped as for
-a viewer; the rest of the space stays writable. A write the server refuses with `403 calendar_binding_read_only` is
+which the Apple sheet says under the answer's picker; this layer does not send it. While an active source of truth
+belongs to another member and its switch (`writeThrough`) is off, `bindingReadOnly` keeps the content read-only, every
+action but the member's own values and reminder being dropped as for a viewer; the rest of the space stays writable. A write the server refuses with `403 calendar_binding_read_only` is
 counted by the space's `SpaceAccess` (`bindingRefusals`) instead of ending the member's right to write, so the sheet shows
 `bindingRefused`, which `DismissNotice` clears, and reads the binding again. The member's switch is read and set on the
 space settings page through `SpacesRepository.writeThrough` and `setWriteThrough`
