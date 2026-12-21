@@ -65,7 +65,7 @@ struct SempBubbleScreen: View {
                 if let dock, showsDockedGhost { dockedBacking(dock, origin: origin) }
                 GlassEffectContainer(spacing: SempBubblePlacement.diameter * 0.9) {
                     ZStack(alignment: .topLeading) {
-                        if let dock, showsDockedGhost { dockedGhost(dock, origin: origin, center: center) }
+                        if let dock, showsDockedGhost { dockedGhost(dock, origin: origin) }
                         bubble(placement, center: center)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { reportFrame($0) }
                             .position(center)
@@ -117,7 +117,7 @@ private extension SempBubbleScreen {
     }
 
     /// The drop left in the dock, exactly over the button the system draws there.
-    func dockedGhost(_ dock: CGRect, origin: CGPoint, center: CGPoint) -> some View {
+    func dockedGhost(_ dock: CGRect, origin: CGPoint) -> some View {
         let home = CGPoint(x: dock.midX - origin.x, y: dock.midY - origin.y)
         return Image(systemName: "sparkles")
             .font(.title2.weight(.semibold))
