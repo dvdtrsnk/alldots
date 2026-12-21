@@ -139,6 +139,8 @@ final class MacPlaceNavigation: MacNavigating {
 
     func closePeek() { window.closePeek() }
 
+    var peeked: MacDestination? { window.peek?.context.destination }
+
     func showSemp(_ place: MacSempPlace?, about objects: [SempTarget]) { window.showPanel(place, about: objects) }
 
     func create(_ what: MacQuickCreate) { window.creating = what }
