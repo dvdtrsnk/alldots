@@ -23,6 +23,10 @@ final class NoteKeyboardHold {
         self.window = window
     }
 
+    isolated deinit {
+        release?.cancel()
+    }
+
     // MARK: - Methods
     /// Editing is about to move to another block: the hidden field takes the keyboard before the editor in use is
     /// replaced, so that no turn of the run loop ends with no field holding it.

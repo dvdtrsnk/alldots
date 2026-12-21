@@ -84,6 +84,36 @@ final class NoteEditorViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.editingBlockId)
     }
 
+    func testEditingMovingToAnotherBlockAnnouncesItBeforeTheEditedBlockChanges() {
+        let model = ScriptedNoteEditorScreenModel(
+            state: NoteEditorState(
+                phase: .content,
+                blocks: [NoteEditorBlock(id: "a", type: .text), NoteEditorBlock(id: "b", type: .text)],
+                maxIndent: 5
+            )
+        )
+        let viewModel = NoteEditorViewModel(
+            variant: .full,
+            model: model,
+            router: NoSubpagesRouter(),
+            onTextChanged: { _ in }
+        )
+        var editedWhenAnnounced: [String?] = []
+        viewModel.willMoveEditing = { editedWhenAnnounced.append(viewModel.editingBlockId) }
+
+        viewModel.beginEditing("a", at: 0)
+        viewModel.beginEditing("a", at: 1)
+        viewModel.beginEditing("b", at: 0)
+        viewModel.endEditing()
+        viewModel.beginEditing("a", at: 0)
+
+        XCTAssertEqual(
+            editedWhenAnnounced,
+            ["a"],
+            "Only a move from one edited block to another announces itself, while the first is still edited"
+        )
+    }
+
     func testTheCloseEffectEndsEditingAndMarksTheScreenAsClosing() async throws {
         let model = ScriptedNoteEditorScreenModel(
             state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5),
