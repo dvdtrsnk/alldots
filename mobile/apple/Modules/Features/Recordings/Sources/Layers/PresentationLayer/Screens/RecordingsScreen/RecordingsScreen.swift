@@ -30,14 +30,14 @@ struct RecordingsScreen: View {
             .background(Theme.Colors.groupedBackground)
             .navigationTitle(Text("recordings.title", bundle: .module))
             .navigationBarBackButtonHidden(recorder.state.busy)
-            .toolbar {
-                PlainToolbarItem(placement: .primaryAction) {
-                    Button { importing = true } label: { Image(systemName: "square.and.arrow.up") }
-                        .disabled(recorder.state.phase != .idle)
-                        .accessibilityLabel(Text("recordings.import", bundle: .module))
-                        .accessibilityIdentifier(RecordingsIdentifiers.importButton)
-                }
-            }
+            .trailingBarItems([
+                .button(
+                    id: RecordingsIdentifiers.importButton,
+                    label: String(localized: "recordings.import", bundle: .module),
+                    systemImage: "square.and.arrow.up",
+                    isEnabled: recorder.state.phase == .idle
+                ) { importing = true }
+            ])
             .safeAreaInset(edge: .bottom) {
                 RecorderPanel(recorder: recorder, context: .noEvent, showsRecordButton: true)
             }

@@ -25,18 +25,18 @@ struct MailThreadsScreen: View {
     var body: some View {
         content
             .navigationTitle(Text(verbatim: title ?? String(localized: "mail.title", bundle: .module)))
-            .toolbar {
-                PlainToolbarItemGroup(placement: .primaryAction) {
-                    Button { viewModel.send(.open(.openFolders)) } label: {
-                        Label { Text("mail.folders", bundle: .module) } icon: { Image(systemName: "folder") }
-                    }
-                    .accessibilityIdentifier(MailIdentifiers.threadsFolders)
-                    Button { viewModel.send(.open(.compose)) } label: {
-                        Label { Text("mail.compose", bundle: .module) } icon: { Image(systemName: "square.and.pencil") }
-                    }
-                    .accessibilityIdentifier(MailIdentifiers.threadsCompose)
-                }
-            }
+            .trailingBarItems([
+                .button(
+                    id: MailIdentifiers.threadsFolders,
+                    label: String(localized: "mail.folders", bundle: .module),
+                    systemImage: "folder"
+                ) { viewModel.send(.open(.openFolders)) },
+                .button(
+                    id: MailIdentifiers.threadsCompose,
+                    label: String(localized: "mail.compose", bundle: .module),
+                    systemImage: "square.and.pencil"
+                ) { viewModel.send(.open(.compose)) }
+            ])
             .searchable(text: $query, prompt: Text("mail.search.prompt", bundle: .module))
             .onSubmit(of: .search) { viewModel.send(.search(query)) }
             .onChange(of: query) { _, new in

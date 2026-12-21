@@ -105,7 +105,7 @@ two files disagree on `appleBundleId`, `frameworkName`, `versionName`,
 | Tuist | 4.213.0 | `apple/.tuist-version` |
 | SwiftLint | 0.65.1 | `swiftlint_version` in `apple/.swiftlint.yml`; SwiftLint refuses to lint with that configuration under any other version, and verify checks it up front |
 | Factory (`FactoryKit`) | 2.5.1 | `apple/Tuist/Package.swift` (exact) and `apple/Tuist/Package.resolved` |
-| NavigatorUI (package `Navigator`) | 1.4.6 | `apple/Tuist/Package.swift` (exact) and `apple/Tuist/Package.resolved` |
+| NavigatorUI (package `Navigator`) | 2.1.5 | `apple/Tuist/Package.swift` (exact) and `apple/Tuist/Package.resolved` |
 
 The machine provides the rest:
 

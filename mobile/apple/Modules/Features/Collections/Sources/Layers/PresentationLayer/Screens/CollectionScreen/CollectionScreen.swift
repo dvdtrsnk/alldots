@@ -13,6 +13,7 @@ struct CollectionScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: CollectionViewModel
+    private let target: CollectionTarget
 
     // MARK: - State
     @State var query = ""
@@ -34,15 +35,22 @@ struct CollectionScreen: View {
     @State private var editedArea: CollectionSection?
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> CollectionViewModel) {
+    init(viewModel: @autoclosure @escaping () -> CollectionViewModel, target: CollectionTarget) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.target = target
     }
 
     // MARK: - Body
     var body: some View {
         content
-            .navigationTitle(viewModel.state.header?.name ?? "")
-            .navigationSubtitle(selectedQuickFilterLabel)
+            .navigationTitle(title)
+            .navigationSubtitle(subtitle)
+            // The bar belongs to the screen, not to its loaded content, so the title and the buttons are there from
+            // the first frame of the push and the bar of the screen it comes from turns into them.
+            .collectionSearchNavigationHidden(isSearching)
+            .trailingBarItems(barItems(viewModel.state))
+            .onChange(of: viewModel.state.header) { _, header in rememberTitle(header) }
+            .onChange(of: selectedQuickFilterLabel) { _, _ in rememberTitle(viewModel.state.header) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.collectionScreen)
             .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
@@ -109,7 +117,6 @@ private extension CollectionScreen {
                     keyboardLift = lift
                 }
             }
-            .collectionSearchNavigationHidden(isSearching)
             .onCollectionKeyboardVisibilityChange { visible in
                 isKeyboardVisible = visible
                 if !visible && isClosingSearch { finishClosingSearch() }
@@ -118,9 +125,6 @@ private extension CollectionScreen {
                 viewModel.send(.search(text))
             }
             .refreshesInBackground(every: nil) { viewModel.send(.refresh) }
-            .toolbar {
-                if !isSearching { toolbar(state) }
-            }
             .sheet(isPresented: filterSheetBinding) {
                 if let sheet = state.filterSheet {
                     FilterSheetView(sheet: sheet, hasActiveFilters: state.activeFilterCount > 0, send: viewModel.send)
@@ -245,42 +249,23 @@ private extension CollectionScreen {
         ) { toggle(section) }
     }
 
-    @ToolbarContentBuilder
-    func toolbar(_ state: CollectionState) -> some ToolbarContent {
-        PlainToolbarItemGroup(placement: .primaryAction) {
-            if state.header != nil || !state.quickFilters.isEmpty {
-                CollectionFilterMenu(state: state, send: viewModel.send)
-            }
-            Menu {
-                if state.layouts.count > 1 {
-                    Picker(selection: layoutBinding(state)) {
-                        ForEach(state.layouts, id: \.self) { layout in
-                            Label { layoutName(layout) } icon: { Image(systemName: layoutSymbol(layout)) }.tag(layout)
-                        }
-                    } label: { Text("collection.layout", bundle: .module) }
-                }
-                if !state.sorts.isEmpty {
-                    Section {
-                        ForEach(state.sorts) { sort in
-                            Button { viewModel.send(.selectSort(sort.axis)) } label: {
-                                Label(sort.name, systemImage: sortSymbol(sort.axis, state))
-                            }
-                        }
-                    } header: {
-                        Text("collection.sort", bundle: .module)
-                    }
-                }
-            } label: {
-                Image(systemName: layoutSymbol(state.layout))
-            }
-            .accessibilityLabel(Text("collection.options", bundle: .module))
-            .accessibilityIdentifier(CollectionsIdentifiers.layoutMenu)
-            Button(action: openSearch) {
-                Image(systemName: "magnifyingglass")
-            }
-            .accessibilityLabel(Text("picker.search", bundle: .module))
-            .accessibilityIdentifier(CollectionsIdentifiers.searchButton)
+    func barItems(_ state: CollectionState) -> [BarItem] {
+        var items: [BarItem] = []
+        if state.phase != .error {
+            items.append(CollectionFilterMenu.item(state: state, send: viewModel.send))
         }
+        items.append(.menu(
+            id: CollectionsIdentifiers.layoutMenu,
+            label: String(localized: "collection.options", bundle: .module),
+            systemImage: layoutSymbol(state.layout),
+            entries: optionEntries(state, send: viewModel.send)
+        ))
+        items.append(.button(
+            id: CollectionsIdentifiers.searchButton,
+            label: String(localized: "picker.search", bundle: .module),
+            systemImage: "magnifyingglass"
+        ) { openSearch() })
+        return items
     }
 
     @ViewBuilder
@@ -324,6 +309,7 @@ private extension CollectionScreen {
     }
 
     func open(_ row: CollectionRow) {
+        CollectionTitleHints.rememberItem(id: row.id, title: row.title)
         viewModel.send(.openItem(id: row.id))
     }
 
@@ -353,6 +339,24 @@ private extension CollectionScreen {
         return state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? ""
     }
 
+    /// The name of the collection, or the one it had when it was last seen while its first read is still out.
+    var title: String {
+        viewModel.state.header?.name ?? CollectionTitleHints.title(for: target) ?? ""
+    }
+
+    var subtitle: String {
+        viewModel.state.header == nil ? CollectionTitleHints.subtitle(for: target) ?? "" : selectedQuickFilterLabel
+    }
+
+    func rememberTitle(_ header: CollectionHeader?) {
+        guard let header else { return }
+        CollectionTitleHints.remember(
+            title: header.name,
+            subtitle: selectedQuickFilterLabel,
+            keys: [header.key, header.databaseId]
+        )
+    }
+
     var filterSheetBinding: Binding<Bool> {
         Binding(
             get: { viewModel.state.filterSheet != nil },
@@ -365,10 +369,6 @@ private extension CollectionScreen {
             get: { viewModel.state.writeFailure != nil },
             set: { if !$0 { viewModel.send(.dismissWriteFailure) } }
         )
-    }
-
-    func layoutBinding(_ state: CollectionState) -> Binding<CollectionLayout> {
-        Binding(get: { state.layout }, set: { viewModel.send(.selectLayout($0)) })
     }
 
 }

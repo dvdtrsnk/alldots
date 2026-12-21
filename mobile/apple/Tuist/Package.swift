@@ -21,6 +21,6 @@ let package = Package(
     name: "AlldotsDependencies",
     dependencies: [
         .package(url: "https://github.com/hmlongco/Factory", exact: "2.5.1"),
-        .package(url: "https://github.com/hmlongco/Navigator", exact: "1.4.6"),
+        .package(url: "https://github.com/hmlongco/Navigator", exact: "2.1.5"),
     ]
 )

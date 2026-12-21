@@ -11,24 +11,36 @@ struct ItemScreen: View {
     @StateObject private var viewModel: ItemViewModel
     /// Makes the model of the notes a project shows on its page.
     private let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// The database of the item when the opener knows it, so the bar can be drawn before the item is read.
+    private let databaseKey: String?
 
     // MARK: - State
     @State private var hasAppeared = false
+    /// Whether a project's settings are open. The screen owns it because the settings button is in its bar.
+    @State private var isShowingSettings = false
+    /// Set while a project's notes are edited or their blocks are selected: the bar then offers the check that ends it.
+    @StateObject private var noteFocus = NoteEditorFocus()
 
     // MARK: - Init
     init(
         viewModel: @autoclosure @escaping () -> ItemViewModel,
+        databaseKey: String? = nil,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
+        self.databaseKey = databaseKey
     }
 
     // MARK: - Body
     var body: some View {
         content
-            .navigationTitle(viewModel.state.header?.title ?? "")
+            .navigationTitle(title)
             .inlineNavigationTitle()
+            .trailingBarItems(barItems)
+            .onChange(of: viewModel.state.header?.title) { _, title in
+                if let title { CollectionTitleHints.rememberItem(id: viewModel.itemId, title: title) }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.itemScreen)
             .observing(leavingWhen: viewModel.state.deleted) { await viewModel.observe() }
@@ -41,6 +53,27 @@ struct ItemScreen: View {
 
 // MARK: - Subviews
 private extension ItemScreen {
+
+    /// The title of the item, or the one it had in a list while its first read is still out.
+    var title: String {
+        viewModel.state.header?.title ?? CollectionTitleHints.itemTitle(id: viewModel.itemId) ?? ""
+    }
+
+    /// A project's bar is there from the first frame of the push, with the settings button, which does nothing until
+    /// the project is read; other items have none.
+    var barItems: [BarItem] {
+        let isProject = viewModel.state.header?.databaseKey == DatabaseKey.projects
+            || (viewModel.state.phase == .loading && databaseKey == DatabaseKey.projects)
+        guard isProject else { return [] }
+        if noteFocus.isActive {
+            return [noteFocus.doneBarItem()]
+        }
+        return [.button(
+            id: CollectionsIdentifiers.projectSettings,
+            label: String(localized: "project.settings", bundle: .module),
+            systemImage: "slider.horizontal.3"
+        ) { if viewModel.state.header != nil { isShowingSettings = true } }]
+    }
 
     @ViewBuilder var content: some View {
         let state = viewModel.state
@@ -67,7 +100,9 @@ private extension ItemScreen {
                     header: header,
                     send: viewModel.send,
                     show: viewModel.showProject,
-                    makeNote: makeNote
+                    makeNote: makeNote,
+                    noteFocus: noteFocus,
+                    isShowingSettings: $isShowingSettings
                 )
             } else if DatabaseKey.isMedia(header.databaseKey) {
                 MediaItemContent(state: state, header: header, send: viewModel.send)
