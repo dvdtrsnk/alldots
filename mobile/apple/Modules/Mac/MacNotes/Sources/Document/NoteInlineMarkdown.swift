@@ -24,7 +24,7 @@ enum NoteInlineMarkdown {
         Rule(open: "~~", close: "~~", mark: .strike),
         Rule(open: "`", close: "`", mark: .code),
         Rule(open: "*", close: "*", mark: .italic),
-        Rule(open: "_", close: "_", mark: .italic),
+        Rule(open: "_", close: "_", mark: .italic)
     ]
 
     /// The runs of `block` with the stretch that ends at `caret` formatted and its marks taken out, if `typed`, the

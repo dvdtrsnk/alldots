@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 
 /// A menu item that runs a closure.
 final class NoteMenuItem: NSMenuItem {
@@ -46,6 +47,8 @@ extension NoteEditor {
         let blocks = state.blocks.filter { ids.contains($0.id) }
         let texts = blocks.filter { $0.type != .page }.map(\.id)
         let all = NoteOutline.withSubtrees(Set(ids), in: state.blocks)
+        let add = { (item: NoteMenuItem) in menu.addItem(item) }
+        let moves: NSEvent.ModifierFlags = [.command, .control]
         if !texts.isEmpty {
             menu.addItem(submenu("notes.menu.turnInto", symbol: "arrow.triangle.2.circlepath", typeMenu(texts, blocks)))
             menu.addItem(submenu("notes.format.color", symbol: "paintpalette", colorMenu(texts)))
@@ -53,28 +56,30 @@ extension NoteEditor {
             menu.addItem(.separator())
         }
         if blocks.count == 1, let block = blocks.first, block.type == .page {
-            menu.addItem(NoteMenuItem("notes.menu.open", symbol: "arrow.right") { [weak self] in self?.openPage(block) })
+            add(NoteMenuItem("notes.menu.open", symbol: "arrow.right") { [weak self] in self?.openPage(block) })
             menu.addItem(.separator())
         }
-        menu.addItem(NoteMenuItem("notes.menu.duplicate", symbol: "plus.square.on.square", key: "d", modifiers: .command) {
-            [weak self] in self?.duplicate(all)
+        let copies = "plus.square.on.square"
+        add(NoteMenuItem("notes.menu.duplicate", symbol: copies, key: "d", modifiers: .command) { [weak self] in
+            self?.duplicate(all)
         })
-        menu.addItem(NoteMenuItem("notes.menu.copy", symbol: "doc.on.doc") { [weak self] in self?.copyBlocks(all) })
+        add(NoteMenuItem("notes.menu.copy", symbol: "doc.on.doc") { [weak self] in self?.copyBlocks(all) })
         menu.addItem(.separator())
-        menu.addItem(NoteMenuItem("notes.menu.moveUp", symbol: "arrow.up", key: "\u{F700}", modifiers: [.command, .control]) {
-            [weak self] in self?.moveChosen(up: true)
+        let (above, down) = (MacShortcut.upArrow, MacShortcut.downArrow)
+        add(NoteMenuItem("notes.menu.moveUp", symbol: "arrow.up", key: above, modifiers: moves) { [weak self] in
+            self?.moveChosen(upward: true)
         })
-        menu.addItem(NoteMenuItem("notes.menu.moveDown", symbol: "arrow.down", key: "\u{F701}", modifiers: [.command, .control]) {
-            [weak self] in self?.moveChosen(up: false)
+        add(NoteMenuItem("notes.menu.moveDown", symbol: "arrow.down", key: down, modifiers: moves) { [weak self] in
+            self?.moveChosen(upward: false)
         })
-        menu.addItem(NoteMenuItem("notes.menu.indent", symbol: "increase.indent") { [weak self] in self?.indent(by: 1) })
-        menu.addItem(NoteMenuItem("notes.menu.outdent", symbol: "decrease.indent") { [weak self] in self?.indent(by: -1) })
+        add(NoteMenuItem("notes.menu.indent", symbol: "increase.indent") { [weak self] in self?.indent(by: 1) })
+        add(NoteMenuItem("notes.menu.outdent", symbol: "decrease.indent") { [weak self] in self?.indent(by: -1) })
         menu.addItem(.separator())
-        menu.addItem(NoteMenuItem("notes.menu.delete", symbol: "trash") { [weak self] in self?.delete(all) })
+        add(NoteMenuItem("notes.menu.delete", symbol: "trash") { [weak self] in self?.delete(all) })
         return menu
     }
 
-    private func submenu(_ title: String.LocalizationValue, symbol: String, _ content: NSMenu) -> NSMenuItem {
+    func submenu(_ title: String.LocalizationValue, symbol: String, _ content: NSMenu) -> NSMenuItem {
         let item = NSMenuItem(title: String(localized: title, bundle: .module), action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         item.submenu = content
@@ -84,7 +89,8 @@ extension NoteEditor {
     private func typeMenu(_ ids: [String], _ blocks: [NoteEditorBlock]) -> NSMenu {
         let menu = NSMenu()
         let current = Set(blocks.map { NoteBlockKind(type: $0.type, toggle: $0.toggle) })
-        for (index, group) in NoteBlockKind.groups(offersSubpages: options.offersSubpages && ids.count == 1).enumerated() {
+        let groups = NoteBlockKind.groups(offersSubpages: options.offersSubpages && ids.count == 1)
+        for (index, group) in groups.enumerated() {
             if index > 0 { menu.addItem(.separator()) }
             for kind in group.kinds {
                 menu.addItem(NoteMenuItem(kind.titleKey, symbol: kind.symbol, isOn: current == [kind]) { [weak self] in

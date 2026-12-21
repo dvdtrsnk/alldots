@@ -68,7 +68,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             )),
             .typing(.setRunsVerbatim(blockId: "a", runs: [])),
             .undo,
-            .redo,
+            .redo
         ]))
         let actions = try XCTUnwrap(action as? SharedSDK.NoteEditorActionBatch).actions
         let replaced = try XCTUnwrap(actions[0] as? SharedSDK.NoteEditorActionReplaceRange)

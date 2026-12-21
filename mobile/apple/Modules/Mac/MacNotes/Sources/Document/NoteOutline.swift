@@ -70,7 +70,9 @@ enum NoteOutline {
     /// The levels blocks dropped before the row `target` can take: as deep as the row above and one more, no shallower
     /// than the row below, so that a block stays where the children of a toggle are, and inside an open toggle right
     /// under it. `moving` are the blocks being dropped.
-    static func levels(before target: Int, in rows: [NoteRow], moving: Set<String>, maxIndent: Int) -> ClosedRange<Int> {
+    static func levels(
+        before target: Int, in rows: [NoteRow], moving: Set<String>, maxIndent: Int
+    ) -> ClosedRange<Int> {
         guard let aboveIndex = rows[..<min(target, rows.count)].lastIndex(where: { !moving.contains($0.block.id) })
         else { return 0...0 }
         let above = rows[aboveIndex].block

@@ -31,7 +31,7 @@ final class NoteSlashMenu: ObservableObject {
     // MARK: - State
     private unowned let editor: NoteEditor
     private lazy var panel = NoteFloatingPanel(NoteSlashMenuView(menu: self))
-    /// Where the typed name starts, and how much in front of it opened the menu: 1 for the slash, 0 for the plus button.
+    /// Where the typed name starts, and how much in front of it opened the menu: 1 for the slash, 0 for the plus.
     private var opening: (start: NoteEditorCaret, lead: Int)?
 
     var isOpen: Bool { opening != nil }
@@ -78,7 +78,8 @@ final class NoteSlashMenu: ObservableObject {
         guard let opening, let carets = editor.selectedCarets, carets.start == carets.end,
               carets.start.blockId == opening.start.blockId,
               carets.start.offset >= opening.start.offset + opening.lead,
-              let block = editor.rows.rows.first(where: { $0.block.id == opening.start.blockId })?.block else { return nil }
+              let block = editor.rows.rows.first(where: { $0.block.id == opening.start.blockId })?.block
+        else { return nil }
         let start = opening.start.offset + opening.lead
         return (block.text as NSString)
             .substring(with: NSRange(location: start, length: carets.start.offset - start))

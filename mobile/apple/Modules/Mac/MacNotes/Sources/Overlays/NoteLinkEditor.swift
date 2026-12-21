@@ -50,7 +50,8 @@ final class NoteLinkEditor: NSObject {
     private func save(_ address: String?) {
         let stretches = editor.selectedStretches
         if stretches.isEmpty, let caret = editor.selectedCarets?.start {
-            editor.send(.typing(.setLink(blockId: caret.blockId, start: caret.offset, end: caret.offset, address: address)))
+            let (id, offset) = (caret.blockId, caret.offset)
+            editor.send(.typing(.setLink(blockId: id, start: offset, end: offset, address: address)))
         } else {
             editor.send(stretches.map { block, range in
                 .typing(.setLink(blockId: block.id, start: range.lowerBound, end: range.upperBound, address: address))

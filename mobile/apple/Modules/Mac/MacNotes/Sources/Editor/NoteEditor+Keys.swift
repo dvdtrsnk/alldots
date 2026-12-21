@@ -10,11 +10,11 @@ extension NoteEditor {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let isShift = flags.contains(.shift)
         switch event.keyCode {
-        case Key.up, Key.down:
+        case Key.upward, Key.downward:
             if flags.contains(.command) {
-                moveChosen(up: event.keyCode == Key.up)
+                moveChosen(upward: event.keyCode == Key.upward)
             } else {
-                moveBlockSelection(by: event.keyCode == Key.up ? -1 : 1, extending: isShift)
+                moveBlockSelection(by: event.keyCode == Key.upward ? -1 : 1, extending: isShift)
             }
         case Key.left, Key.right:
             editSelectedBlock()
@@ -23,8 +23,9 @@ extension NoteEditor {
         case Key.escape: leaveBlockSelection()
         case Key.tab: indent(by: isShift ? -1 : 1)
         case Key.space:
-            let todos = touchedBlockIds.filter { id in rows.rows.contains { $0.block.id == id && $0.block.type == .todo } }
-            send(todos.map { .blocks(.toggleDone(blockId: $0)) })
+            let ids = touchedBlockIds
+            let todos = rows.rows.map(\.block).filter { ids.contains($0.id) && $0.type == .todo }
+            send(todos.map { .blocks(.toggleDone(blockId: $0.id)) })
         default:
             return !flags.contains(.command) && !flags.contains(.control)
         }
@@ -43,8 +44,8 @@ extension NoteEditor {
 
     enum Key {
 
-        static let up: UInt16 = 126
-        static let down: UInt16 = 125
+        static let upward: UInt16 = 126
+        static let downward: UInt16 = 125
         static let left: UInt16 = 123
         static let right: UInt16 = 124
         static let delete: UInt16 = 51
@@ -74,9 +75,9 @@ extension NoteEditor {
             guard flags == .command else { return false }
             commandEnter()
             return true
-        case Key.up, Key.down:
+        case Key.upward, Key.downward:
             guard flags == [.command, .control] else { return false }
-            moveChosen(up: event.keyCode == Key.up)
+            moveChosen(upward: event.keyCode == Key.upward)
             return true
         default: return letter(event.charactersIgnoringModifiers?.lowercased() ?? "", flags)
         }
@@ -104,7 +105,7 @@ extension NoteEditor {
     /// ⌥⌘0 is text, 1 to 3 the headings, 4 a to-do, 5 a bullet, 6 a number, 7 a toggle and 8 a quote.
     private func setType(ofDigit digit: Int) -> Bool {
         let types: [NoteEditorBlockType] = [
-            .text, .heading1, .heading2, .heading3, .todo, .bullet, .number, .toggle, .quote,
+            .text, .heading1, .heading2, .heading3, .todo, .bullet, .number, .toggle, .quote
         ]
         guard types.indices.contains(digit) else { return false }
         setType(types[digit], of: touchedBlockIds)
@@ -170,12 +171,12 @@ extension NoteEditor {
     private static let deletesBackward: Set<Selector> = [
         #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteWordBackward(_:)),
         #selector(NSResponder.deleteToBeginningOfLine(_:)), #selector(NSResponder.deleteToBeginningOfParagraph(_:)),
-        #selector(NSResponder.deleteBackwardByDecomposingPreviousCharacter(_:)),
+        #selector(NSResponder.deleteBackwardByDecomposingPreviousCharacter(_:))
     ]
 
     private static let deletesForward: Set<Selector> = [
         #selector(NSResponder.deleteForward(_:)), #selector(NSResponder.deleteWordForward(_:)),
-        #selector(NSResponder.deleteToEndOfLine(_:)), #selector(NSResponder.deleteToEndOfParagraph(_:)),
+        #selector(NSResponder.deleteToEndOfLine(_:)), #selector(NSResponder.deleteToEndOfParagraph(_:))
     ]
 
     private func isOnFirstLine(_ location: Int) -> Bool {

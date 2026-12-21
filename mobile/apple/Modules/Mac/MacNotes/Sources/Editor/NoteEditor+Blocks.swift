@@ -148,7 +148,8 @@ extension NoteEditor {
         if let target, rows.rows[target].block.type != .page {
             select(NSRange(location: rows.textRange(target).upperBound, length: 0))
         } else if let next = rows.rows.first(where: { $0.block.type != .page }), target == nil {
-            select(NSRange(location: rows.location(of: NoteEditorCaret(blockId: next.block.id, offset: 0)) ?? 0, length: 0))
+            let start = rows.location(of: NoteEditorCaret(blockId: next.block.id, offset: 0)) ?? 0
+            select(NSRange(location: start, length: 0))
         } else if let target {
             blockSelection = NoteBlockSelection(rows.rows[target].block.id)
         }
@@ -170,12 +171,12 @@ extension NoteEditor {
     }
 
     /// Moves the chosen blocks over the row above or below them.
-    func moveChosen(up: Bool) {
+    func moveChosen(upward: Bool) {
         let ids = chosenBlockIds
         let chosen = Set(ids)
         guard let first = rows.rows.firstIndex(where: { chosen.contains($0.block.id) }),
               let last = rows.rows.lastIndex(where: { chosen.contains($0.block.id) }) else { return }
-        let target = up ? first - 1 : last + 2
+        let target = upward ? first - 1 : last + 2
         guard target >= 0, target <= rows.count else { return }
         let levels = NoteOutline.levels(before: target, in: rows.rows, moving: chosen, maxIndent: state.maxIndent)
         let level = rows.rows[first].block.indent

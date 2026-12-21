@@ -37,8 +37,8 @@ final class NoteFloatingPanel: NSPanel {
         let fitsAbove = above + size.height <= min(room.maxY, window.frame.maxY)
         let fitsBelow = below >= room.minY
         let isAbove = prefersAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
-        let x = min(max(target.minX, room.minX + 8), room.maxX - size.width - 8)
-        setFrame(NSRect(x: x, y: isAbove ? above : below, width: size.width, height: size.height), display: true)
+        let left = min(max(target.minX, room.minX + 8), room.maxX - size.width - 8)
+        setFrame(NSRect(x: left, y: isAbove ? above : below, width: size.width, height: size.height), display: true)
         if parent != window { window.addChildWindow(self, ordered: .above) }
         if !isVisible { orderFront(nil) }
     }

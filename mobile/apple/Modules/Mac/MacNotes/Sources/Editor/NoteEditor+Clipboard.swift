@@ -74,7 +74,8 @@ extension NoteEditor {
     }
 
     private func fragment(on pasteboard: NSPasteboard) -> [NoteEditorBlock] {
-        if let data = pasteboard.data(forType: .noteBlocks), let clip = try? JSONDecoder().decode(NoteClip.self, from: data) {
+        if let data = pasteboard.data(forType: .noteBlocks),
+           let clip = try? JSONDecoder().decode(NoteClip.self, from: data) {
             return clip.blocks(for: options.noteId)
         }
         if let html = pasteboard.string(forType: .html) {

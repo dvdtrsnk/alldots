@@ -48,6 +48,8 @@ final class NoteEditor: NSObject, ObservableObject {
     private(set) var isRendering = false
     /// The rows typed into whose text the shared model does not have yet.
     var typedRows: Set<String> = []
+    /// The block an input method composes in, as it was before.
+    var composedBlock: NoteEditorBlock?
     /// What the change of text that is under way puts in.
     var insertedText = ""
     /// The column the caret keeps while it moves up and down past blocks without text.
@@ -199,22 +201,11 @@ extension NoteEditor {
         guard old != row else { return }
         let start = rows.starts[index]
         let text = style.text(row)
-        let before = old.block.text as NSString
-        let after = row.block.text as NSString
-        if before != after {
-            let shortest = min(before.length, after.length)
-            var head = 0
-            while head < shortest, before.character(at: head) == after.character(at: head) { head += 1 }
-            var tail = 0
-            while tail < shortest - head,
-                  before.character(at: before.length - 1 - tail) == after.character(at: after.length - 1 - tail) {
-                tail += 1
-            }
+        if old.block.text != row.block.text {
+            let (head, tail) = NoteText.shared(old.block.text, row.block.text)
             storage.replaceCharacters(
-                in: NSRange(location: start + head, length: before.length - head - tail),
-                with: text.attributedSubstring(
-                    from: NSRange(location: head, length: after.length - head - tail)
-                )
+                in: NSRange(location: start + head, length: old.length - head - tail),
+                with: text.attributedSubstring(from: NSRange(location: head, length: row.length - head - tail))
             )
         }
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in

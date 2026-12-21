@@ -42,7 +42,7 @@ struct NoteHTMLReader {
     private static let blockTags: Set<String> = [
         "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "table", "tr", "section",
         "article", "header", "footer", "main", "aside", "nav", "figure", "figcaption", "dl", "dt", "dd", "body", "html",
-        "tbody", "thead", "details", "summary", "form",
+        "tbody", "thead", "details", "summary", "form"
     ]
 
     private mutating func begin(_ name: String, _ attributes: [String: String], isClosed: Bool) {
@@ -273,7 +273,7 @@ struct NoteHTMLScanner {
         "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{00A0}", "ndash": "–", "mdash": "—",
         "hellip": "…", "bdquo": "„", "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "sbquo": "‚", "laquo": "«",
         "raquo": "»", "bull": "•", "middot": "·", "copy": "©", "reg": "®", "trade": "™", "euro": "€", "deg": "°",
-        "times": "×", "rarr": "→", "larr": "←", "shy": "", "zwnj": "", "zwj": "",
+        "times": "×", "rarr": "→", "larr": "←", "shy": "", "zwnj": "", "zwj": ""
     ]
 
     static func unescaped(_ text: String) -> String {

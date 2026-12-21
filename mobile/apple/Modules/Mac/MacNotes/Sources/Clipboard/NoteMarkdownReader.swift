@@ -22,7 +22,9 @@ enum NoteMarkdownReader {
                 fence?.append(line)
                 continue
             }
-            guard !content.isEmpty, content.contains(where: { !"-*_".contains($0) }) || content.count < 3 else { continue }
+            // Three marks alone are a rule between paragraphs.
+            let isRule = content.count >= 3 && content.allSatisfy { "-*_ ".contains($0) }
+            guard !content.isEmpty, !isRule else { continue }
             let (type, done, rest) = kind(of: content)
             let isList = [.bullet, .number, .todo].contains(type)
             let width = line.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }

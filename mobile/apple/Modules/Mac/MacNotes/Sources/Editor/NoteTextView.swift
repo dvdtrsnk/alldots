@@ -153,8 +153,7 @@ final class NoteTextView: NSTextView {
 
     // MARK: - Changes
     override func shouldChangeText(inRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
-        guard let editor else { return super.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings) }
-        return editor.shouldChange(ranges.map(\.rangeValue), to: replacementStrings)
+        editor?.shouldChange(ranges.map(\.rangeValue), to: replacementStrings) != false
             && super.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings)
     }
 
@@ -273,9 +272,9 @@ extension NoteTextView {
     }
 
     /// The row whose height `y` is in, the nearest one above or below the text.
-    func rowIndex(atY y: CGFloat) -> Int? {
+    func rowIndex(atY height: CGFloat) -> Int? {
         guard let editor, let layoutManager, let textContainer, !editor.rows.isEmpty else { return nil }
-        let glyph = layoutManager.glyphIndex(for: NSPoint(x: 0, y: max(y, 0)), in: textContainer)
+        let glyph = layoutManager.glyphIndex(for: NSPoint(x: 0, y: max(height, 0)), in: textContainer)
         return editor.rows.index(at: layoutManager.characterIndexForGlyph(at: glyph))
     }
 

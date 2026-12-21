@@ -1,3 +1,4 @@
+import AppKit
 import CoreKit
 import MacKit
 
@@ -7,24 +8,17 @@ import MacKit
 enum NoteCommands {
 
     static func all(_ editor: NoteEditor) -> [MacCommand] {
-        let marks: [(String, String.LocalizationValue, MacShortcut, NoteEditorMark)] = [
-            ("bold", "notes.format.bold", MacShortcut("b"), .bold),
-            ("italic", "notes.format.italic", MacShortcut("i"), .italic),
-            ("underline", "notes.format.underline", MacShortcut("u"), .underline),
-            ("strike", "notes.format.strike", MacShortcut("s", [.command, .shift]), .strike),
-            ("code", "notes.format.code", MacShortcut("e"), .code),
-        ]
         let isOn = editor.isFocused
-        return marks.map { name, title, shortcut, mark in
-            MacCommand(
-                "notes.\(name)", title: String(localized: title, bundle: .module), shortcut: shortcut, isEnabled: isOn
-            ) { [weak editor] in editor?.toggle(mark) }
+        let moves: NSEvent.ModifierFlags = [.command, .control]
+        let down = MacShortcut.downArrow
+        return NoteEditorMark.allCases.map { mark in
+            command("\(mark)", mark.titleKey, mark.shortcut, isOn) { [weak editor] in editor?.toggle(mark) }
         } + [
-            command("moveUp", "notes.menu.moveUp", MacShortcut(MacShortcut.upArrow, [.command, .control]), isOn) {
-                [weak editor] in editor?.moveChosen(up: true)
+            command("moveUp", "notes.menu.moveUp", MacShortcut(MacShortcut.upArrow, moves), isOn) { [weak editor] in
+                editor?.moveChosen(upward: true)
             },
-            command("moveDown", "notes.menu.moveDown", MacShortcut(MacShortcut.downArrow, [.command, .control]), isOn) {
-                [weak editor] in editor?.moveChosen(up: false)
+            command("moveDown", "notes.menu.moveDown", MacShortcut(down, moves), isOn) { [weak editor] in
+                editor?.moveChosen(upward: false)
             },
             command("duplicate", "notes.menu.duplicate", MacShortcut("d"), isOn) { [weak editor] in
                 guard let editor else { return }
@@ -32,7 +26,7 @@ enum NoteCommands {
             },
             command("folds", "notes.menu.toggleAll", MacShortcut("t", [.command, .option]), true) { [weak editor] in
                 editor?.toggleAllFolds()
-            },
+            }
         ]
     }
 
@@ -47,5 +41,29 @@ enum NoteCommands {
             "notes.\(id)", title: String(localized: title, bundle: .module), shortcut: shortcut, isEnabled: isEnabled,
             action: action
         )
+    }
+}
+
+// MARK: - Marks
+extension NoteEditorMark {
+
+    var titleKey: String.LocalizationValue {
+        switch self {
+        case .bold: "notes.format.bold"
+        case .italic: "notes.format.italic"
+        case .underline: "notes.format.underline"
+        case .strike: "notes.format.strike"
+        case .code: "notes.format.code"
+        }
+    }
+
+    var shortcut: MacShortcut {
+        switch self {
+        case .bold: MacShortcut("b")
+        case .italic: MacShortcut("i")
+        case .underline: MacShortcut("u")
+        case .strike: MacShortcut("s", [.command, .shift])
+        case .code: MacShortcut("e")
+        }
     }
 }

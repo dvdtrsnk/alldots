@@ -31,16 +31,18 @@ extension NoteEditor {
         let row = rows.rows[index]
         let rect = textView.rowRect(index)
         if point.y > rect.maxY { return .below }
-        let x = point.x - textView.gutter
-        if row.showsEmptyHint, point.y > rect.maxY - style.hintHeight, x > style.textIndent(row.block) { return .hint(index) }
-        if row.block.type == .page, x > CGFloat(row.block.indent) * style.step { return .page(index) }
+        let left = point.x - textView.gutter
+        if row.showsEmptyHint, point.y > rect.maxY - style.hintHeight, left > style.textIndent(row.block) {
+            return .hint(index)
+        }
+        if row.block.type == .page, left > CGFloat(row.block.indent) * style.step { return .page(index) }
         let marker = (CGFloat(row.block.indent) * style.step - 2)..<style.textIndent(row.block)
         let isOnFirstLine = point.y < textView.baseline(index) + 8 * style.scale
-        if marker.contains(x), isOnFirstLine {
+        if marker.contains(left), isOnFirstLine {
             if NoteOutline.folds(row.block) { return .arrow(index) }
             if row.block.type == .todo { return .box(index) }
         }
-        return x < CGFloat(row.block.indent) * style.step ? .margin(index) : .text
+        return left < CGFloat(row.block.indent) * style.step ? .margin(index) : .text
     }
 
     func pointerMoved(to point: NSPoint?) {
@@ -194,7 +196,9 @@ extension NoteEditor {
             return blockMenu(touchedBlockIds)
         }
         if let link = format(at: textView.selectedRange().location).run.link {
-            menu.addItem(NoteMenuItem("notes.link.open", symbol: "arrow.up.right") { [weak self] in self?.openLink(link) })
+            menu.addItem(NoteMenuItem("notes.link.open", symbol: "arrow.up.right") { [weak self] in
+                self?.openLink(link)
+            })
             menu.addItem(NoteMenuItem("notes.link.edit", symbol: "pencil") { [weak self] in self?.linkEditor.open() })
             menu.addItem(NoteMenuItem("notes.link.copy", symbol: "link") {
                 NSPasteboard.general.clearContents()
@@ -208,10 +212,7 @@ extension NoteEditor {
             menu.addItem(item)
         }
         if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
-        let blockItem = NSMenuItem(title: String(localized: "notes.menu.block", bundle: .module), action: nil, keyEquivalent: "")
-        blockItem.image = NSImage(systemSymbolName: "paragraphsign", accessibilityDescription: nil)
-        blockItem.submenu = blockMenu(touchedBlockIds)
-        menu.addItem(blockItem)
+        menu.addItem(submenu("notes.menu.block", symbol: "paragraphsign", blockMenu(touchedBlockIds)))
         return menu
     }
 
@@ -221,7 +222,7 @@ extension NoteEditor {
         let foreign: [Selector] = [
             #selector(NSFontManager.orderFrontFontPanel(_:)), #selector(NSText.underline(_:)),
             #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:)),
-            #selector(NSTextView.changeLayoutOrientation(_:)),
+            #selector(NSTextView.changeLayoutOrientation(_:))
         ]
         return !submenu.items.contains { item in item.action.map(foreign.contains) ?? false }
     }

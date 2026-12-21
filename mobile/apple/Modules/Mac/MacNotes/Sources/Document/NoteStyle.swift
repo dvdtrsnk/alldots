@@ -117,7 +117,7 @@ extension NoteStyle {
             .noteFormat: format,
             .font: font(block.type, run),
             .foregroundColor: color(block, run),
-            .paragraphStyle: paragraph(row),
+            .paragraphStyle: paragraph(row)
         ]
         if run.strike || (block.type == .todo && block.done) {
             attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue

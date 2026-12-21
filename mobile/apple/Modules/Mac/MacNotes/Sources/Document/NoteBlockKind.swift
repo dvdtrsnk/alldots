@@ -32,7 +32,7 @@ struct NoteBlockKind: Hashable {
             Group(
                 titleKey: "notes.style.blocks",
                 kinds: offersSubpages ? [.init(type: .quote), .init(type: .page)] : [.init(type: .quote)]
-            ),
+            )
         ]
     }
 

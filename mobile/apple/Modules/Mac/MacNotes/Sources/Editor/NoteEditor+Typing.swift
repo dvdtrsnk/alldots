@@ -64,7 +64,9 @@ extension NoteEditor: NSTextStorageDelegate {
         let height = textView.rowRect(index).height
         if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
             sendTyped(appliesPrefix: true)
-        } else if let marked = NoteInlineMarkdown.apply(to: rows.rows[index].block, caret: offset, typed: insertedText) {
+        } else if let marked = NoteInlineMarkdown.apply(
+            to: rows.rows[index].block, caret: offset, typed: insertedText
+        ) {
             sendTyped()
             send(.batch([.typing(.setRunsVerbatim(blockId: rows.rows[index].block.id, runs: marked.runs))]))
             select(NSRange(location: rows.starts[index] + marked.caret, length: 0))
@@ -73,6 +75,7 @@ extension NoteEditor: NSTextStorageDelegate {
             sendTyped()
         }
         slashMenu.textChanged(inserted: insertedText)
+        handle.rest()
         insertedText = ""
         if height != textView.rowRect(rows.index(at: textView.selectedRange().location)).height {
             contentChanged()
@@ -105,12 +108,34 @@ extension NoteEditor: NSTextStorageDelegate {
         guard !typedRows.isEmpty, !textView.hasMarkedText() else { return }
         let ids = typedRows
         typedRows = []
+        let composed = composedBlock
+        composedBlock = nil
         for row in rows.rows where ids.contains(row.block.id) {
             let (id, runs) = (row.block.id, row.block.runs)
+            if let composed, composed.id == id, let now = state.blocks.first(where: { $0.id == id }),
+               now.runs != composed.runs {
+                store.sendNow(.typing(Self.replay(from: composed, to: row.block, on: now)))
+                continue
+            }
             store.sendNow(.typing(
                 appliesPrefix ? .setRuns(blockId: id, runs: runs) : .setRunsVerbatim(blockId: id, runs: runs)
             ))
         }
+    }
+
+    /// What an input method made of `before` done to `now`, the same block changed elsewhere while it composed.
+    private static func replay(
+        from before: NoteEditorBlock, to after: NoteEditorBlock, on now: NoteEditorBlock
+    ) -> NoteEditorTyping {
+        let (head, tail) = NoteText.shared(before.text, after.text)
+        let inserted = NoteText.slice(after.runs, head..<(after.length - tail))
+        let start = NoteText.map(head, from: before.text, to: now.text)
+        let end = NoteText.map(before.length - tail, from: before.text, to: now.text)
+        return .replaceRange(
+            start: NoteEditorCaret(blockId: now.id, offset: min(start, end)),
+            end: NoteEditorCaret(blockId: now.id, offset: max(start, end)),
+            blocks: [NoteFragment.block(.text, inserted)]
+        )
     }
 
     /// Before an input method composes: a selection across blocks is deleted, so that it composes inside one block.
@@ -121,7 +146,9 @@ extension NoteEditor: NSTextStorageDelegate {
         if range.upperBound > rows.textRange(rows.index(at: range.location)).upperBound {
             replace([(range, [])])
         }
-        return rows.rows[rows.index(at: textView.selectedRange().location)].block.type != .page
+        let block = rows.rows[rows.index(at: textView.selectedRange().location)].block
+        composedBlock = block
+        return block.type != .page
     }
 }
 
