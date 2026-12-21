@@ -50,6 +50,18 @@ private const val WARM_PROJECT = """{"items":[{"id":"p1","databaseId":"db-projec
 private const val WARM_TIMELINE = """{"timezone":"Europe/Prague","today":"$WARM_TODAY",""" +
     """"now":{"date":"$WARM_TODAY","time":"08:00"},"from":"2026-09-21","to":"2027-02-15","items":[]}"""
 
+private const val RECIPES_SCHEMA =
+    """{"databaseId":"db-recipes","key":"recipes","name":"Recipes","quickFilters":[{"key":"all","label":"All"},""" +
+        """{"key":"favorites","label":"Favorites","isDefault":true,"filter":{"type":"equals","property":"favorite",""" +
+        """"value":true},"sort":[{"property":"name","direction":"asc"}]}],""" +
+        """"defaultSort":{"system":"createdAt","direction":"desc"}}"""
+
+private const val DATABASE_LIST_START = """{"databases":["""
+private const val RECIPES_DATABASE = """{"databases":[{"id":"db-recipes","key":"recipes","name":"Recipes"},"""
+private const val RECIPES_ITEMS =
+    """{"items":[{"id":"r1","databaseId":"db-recipes","properties":{"name":"Soup"},"relations":{}}]}"""
+private const val RECIPES_OVERVIEW = """{"collections":[{"databaseId":"db-recipes","ownerModuleId":"recipes"}]}"""
+
 /** A day of the diary: the 20th has a page, the other days none. */
 private fun diaryDay(day: String): String {
     val page = if (day == "2026-11-20") {
@@ -71,6 +83,9 @@ private class WarmServer(dispatcher: CoroutineDispatcher) {
     var reachable = true
     val failing = mutableSetOf<String>()
 
+    /** The overview lists the recipes collection, and the schema describes it. */
+    var listsRecipes = false
+
     val engine = MockEngine(
         MockEngineConfig().apply {
             this.dispatcher = dispatcher
@@ -89,13 +104,23 @@ private class WarmServer(dispatcher: CoroutineDispatcher) {
             path in failing -> respond("{}", HttpStatusCode.InternalServerError, json)
             path == "/api/items/$DIARY_ITEM/page.md" ->
                 respond("Friday", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"v1\""))
+            path == "/api/items/p1/page.md" ->
+                respond("Notes of the garden", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"v2\""))
             path.startsWith("/api/journal/periods/day/") ->
                 respond(diaryDay(path.substringAfterLast('/')), HttpStatusCode.OK, json)
             else -> respond(answerOf(path), HttpStatusCode.OK, json)
         }
     }
 
-    private fun answerOf(path: String): String = when (path) {
+    private fun recipesAnswerOf(path: String): String? = when (path) {
+        "/api/schema" -> WARM_SCHEMA.replace("]}", ",$RECIPES_SCHEMA]}")
+        "/api/databases" -> WARM_DATABASE_LIST.replace(DATABASE_LIST_START, RECIPES_DATABASE)
+        "/api/overview" -> RECIPES_OVERVIEW
+        "/api/databases/db-recipes/query" -> RECIPES_ITEMS
+        else -> null
+    }
+
+    private fun answerOf(path: String): String = recipesAnswerOf(path).takeIf { listsRecipes } ?: when (path) {
         "/api/schema" -> WARM_SCHEMA
         "/api/databases" -> WARM_DATABASE_LIST
         "/api/databases/db-projects/query" -> WARM_PROJECT
@@ -171,12 +196,32 @@ class OfflineWarmupTest {
                 "GET /api/sleep/nights?from=2026-11-23&to=2026-11-23",
                 "GET /api/inbox/cards",
                 "GET /api/inbox-types",
+                "GET /api/transcripts?limit=100",
+                "GET /api/mail/threads/facets?includeSubprojects=true",
+                "GET /api/mail/mailboxes",
+                "GET /api/items/p1?include=links%2Cderived%2Crelations",
+                "GET /api/items/p1/related?includeSubprojects=true",
+                "GET /api/items/p1/page.md",
             )
         val tasks = server.requests.filter { it.startsWith("POST /api/databases/db-tasks/query") }
         assertEquals(TaskScope.entries.size, tasks.distinct().size)
         // The reads of one screen go out together, so only which requests went out, each once, is fixed.
         assertEquals(expected.sorted(), (server.requests - tasks.toSet()).sorted())
         assertEquals(0, server.count("GET /api/inbox/cards/count"))
+    }
+
+    @Test fun `a warm-up keeps the first page of a collection under the query its screen opens with`() = runTest {
+        val layer = layer()
+        server.listsRecipes = true
+        val api = api(layer)
+        OfflineWarmup(api) { WARM_TODAY }.run { true }
+        server.reachable = false
+
+        val reads = HttpCollectionReads(api)
+        val recipes = reads.schema().content().databaseById("db-recipes")
+        checkNotNull(recipes)
+        val page = reads.query(recipes, recipes.openingQuery()).content()
+        assertEquals(listOf("r1"), page.items.map { it.id })
     }
 
     @Test fun `after a warm-up the screens open without a connection`() = runTest {
@@ -197,6 +242,7 @@ class OfflineWarmupTest {
         TaskScope.entries.forEach { scope -> work.tasks.tasks(scope).content() }
         HttpOverviewRepository(api).load().content()
         assertEquals(listOf("Garden"), work.catalog.projects().content().map { it.title })
+        assertEquals("Notes of the garden", HttpCollectionReads(api).page("p1").content().markdown)
     }
 
     @Test fun `a read that fails is left as it is and the next ones go on`() = runTest {

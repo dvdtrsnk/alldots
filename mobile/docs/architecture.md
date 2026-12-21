@@ -475,7 +475,11 @@ loaded the offline layer does not answer from what the device kept of a database
 app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, or the server's copy of its note
 page, goes to the server alone) and
 answers every other kept answer without what names one, as the server does for an app module that is off (the entries
-of the catalog, the schema and the overview, the relation targets of an item, the related collections). The databases
+of the catalog, the schema and the overview, the relation targets of an item, the related collections). A read that gets
+no answer because the process has no connection, while no list is loaded, makes the list the device kept for the account
+the loaded one (`KeptReads` in `OfflineLayer`), since the list can only be read with a connection, so a process that
+starts offline shows the databases of the app modules that list has on and keeps the ones it has off hidden; the first
+list read after the connection returns replaces it and applies a switch when it differs, and the windows are told. The databases
 are the ones a `GET /api/databases` answer ever gave an app module as their owner; the device keeps their ids and keys
 (`app-module-databases.json`), because the server's own catalog stops naming them once the app module is off. The app
 modules settings follow the window's change events like every other screen, so they

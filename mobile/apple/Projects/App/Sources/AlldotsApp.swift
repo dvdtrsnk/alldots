@@ -1,3 +1,4 @@
+import CoreKit
 import DesignSystem
 import SwiftUI
 
@@ -17,6 +18,7 @@ struct AlldotsApp: App {
 
     // MARK: - Init
     init() {
+        DebugConnection.applyLaunchArgument()
         AppNotifications.shared.start()
     }
 

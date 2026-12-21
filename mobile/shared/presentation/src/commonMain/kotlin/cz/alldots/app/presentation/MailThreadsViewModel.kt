@@ -285,12 +285,13 @@ private fun MailThreadsState.afterSearch(result: RepositoryResult<MailSearchResu
     }
 
 /**
- * A failed first load is an error; a failed refresh leaves the list that is shown as it was, the kept rows included,
- * and raises [MailThreadsState.actionFailed].
+ * A failed first load is an error; a failed refresh leaves the list that is shown as it was and raises
+ * [MailThreadsState.actionFailed], except while the rows are the ones the device kept: the page opened from them, so no
+ * notice follows it, and the offline banner already says the server was not reached.
  */
 private fun MailThreadsState.failed(kind: FailureKind?): MailThreadsState =
     if (phase == MailThreadsPhase.CONTENT) {
-        copy(refreshing = false, loadingMore = false, actionFailed = true, actionRefusal = null)
+        copy(refreshing = false, loadingMore = false, actionFailed = !fromCache, actionRefusal = null)
     } else {
         copy(phase = MailThreadsPhase.ERROR, failure = kind)
     }

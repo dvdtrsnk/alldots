@@ -30,6 +30,17 @@ private val ITEM_READ = Regex("^/api/items/([^/]+)(/related|/page)?$")
 @OptIn(ExperimentalAtomicApi::class)
 internal class UnloadedAppModules(private val store: OfflineStore) {
     /**
+     * Takes the list the device kept for [account] as the loaded one, unless a list of the account is loaded or none is
+     * kept, and tells whether it did. Only a process without a connection does, as nothing else can load the list.
+     */
+    suspend fun adoptKept(account: String): Boolean {
+        val current = store.loadedAppModules.load()
+        val kept = if (current?.account != account) store.appModules.list(account) else null
+        return kept != null &&
+            store.loadedAppModules.compareAndSet(current, LoadedList(account, kept, store.answersClearedNow()))
+    }
+
+    /**
      * The gate for the reads of [account] that start now: `null` when a list of the account is loaded, so that nothing
      * is held back. The list is stored after the answers a switch removes are gone, so a gate taken before the kept
      * answer is read leaves no answer that the switch removed to be returned. The databases are those the catalogs the

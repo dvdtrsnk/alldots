@@ -299,7 +299,8 @@ class OfflineLayer internal constructor(
  * ([itemCopy]), so an item seen in a list opens, and reads back a write made to it, without a connection. Until the
  * app modules are loaded the kept answers of the databases an app module owns are neither answered nor used as a copy,
  * so such a read goes to the server alone, and what names such a database is left out of every other kept answer
- * ([UnloadedAppModules]).
+ * ([UnloadedAppModules]). A process without a connection takes
+ * the list the device kept as the loaded one ([adopted]), so it answers from the databases that list has on.
  */
 private class KeptReads(
     private val store: OfflineStore,
@@ -314,6 +315,7 @@ private class KeptReads(
         transmit: suspend (ApiRequest) -> ApiResponse,
     ): ReadAnswer {
         val key = request.key()
+        adopted(account, null)
         // Taken before the kept answer is read: the loaded list is stored after the answers of a switch it applies are
         // removed, so a read that finds the list loaded cannot be given an answer that the switch removed.
         val gate = unloaded.gate(account)
@@ -336,7 +338,28 @@ private class KeptReads(
             return ReadAnswer(kept.toResponse(), kept.acknowledged)
         }
         val sent = sending(account)
-        return settle(account, key, transmit(request), kept, sent) { itemCopy(account, request) }
+        val response = transmit(request)
+        val answered = if (adopted(account, response)) store.answers.answer(account, key) else kept
+        return settle(account, key, response, answered, sent) { itemCopy(account, request) }
+    }
+
+    /**
+     * Whether the process takes the list of the app modules the device kept as the loaded one: while it has no
+     * connection, which is known before a read ([response] is `null`) or from the read that got no answer. The list is
+     * read by the sync socket once it is connected, so a process that starts without a connection would hold back the
+     * databases of every app module for good. The app modules the kept list has off stay hidden. The list the
+     * connection returns with replaces it and applies a switch when it differs. The windows are told, as what they
+     * showed left out the databases the gate held back.
+     */
+    private suspend fun adopted(account: String, response: ApiResponse?): Boolean {
+        val offline = if (response == null) {
+            state.locked { state.connectivity.offline }
+        } else {
+            response is ApiResponse.Failure && response.status == null
+        }
+        val adopted = offline && unloaded.adoptKept(account)
+        if (adopted) tellWindows()
+        return adopted
     }
 
     /** What is known now, to be stored with a request that goes out. */
@@ -420,6 +443,7 @@ private class KeptReads(
                 val sent = sending(account)
                 val response = transmit(request)
                 settle(account, key, response, kept, sent)
+                adopted(account, response)
                 val changed = when (response) {
                     is ApiResponse.Success -> response.body != kept.body
                     is ApiResponse.Failure -> response.status == NOT_FOUND_STATUS

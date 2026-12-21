@@ -24,6 +24,7 @@ import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
+import cz.alldots.app.data.HttpMailRepository
 import cz.alldots.app.data.HttpOverviewRepository
 import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSearchRepository
@@ -39,12 +40,14 @@ import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.LoadPlaceholderItem
 import cz.alldots.app.domain.LoadPlaceholderItems
 import cz.alldots.app.domain.MailThreadListCache
+import cz.alldots.app.domain.MailThreadQuery
 import cz.alldots.app.domain.NoMailThreadListCache
 import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.RevokePushSubscription
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncMailThreadList
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.note.PageChanges
 import cz.alldots.app.presentation.CollectionTarget
@@ -148,11 +151,19 @@ class HomeSDK(
         offline = offline,
     )
 
-    init {
-        offline?.warmUpWith(OfflineWarmup(auth.api))
-    }
     private val threadLists: MailThreadListCache =
         cacheDirectory?.let { FileMailThreadListCache(it, auth.api) } ?: NoMailThreadListCache()
+
+    init {
+        val threads = HttpMailRepository(auth.api)
+        val mailLists = SyncMailThreadList(threads, threads, threadLists)
+        offline?.warmUpWith(
+            OfflineWarmup(auth.api, mailList = {
+                val opening = MailThreadQuery()
+                mailLists.refresh(opening, mailLists.cached(opening))
+            }),
+        )
+    }
     private val attachmentFiles: FileInboxAttachmentFiles = FileInboxAttachmentFiles(cacheDirectory, auth.api)
     private val viewModels =
         HomeViewModelFactory(
