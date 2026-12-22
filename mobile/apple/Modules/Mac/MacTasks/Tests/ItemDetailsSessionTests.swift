@@ -42,6 +42,14 @@ final class ItemDetailsSessionTests: XCTestCase {
         XCTAssertEqual(session.text(.title), "Old")
     }
 
+    func testAChangeClosesTheNoticeOfAnEarlierOneAndAReadDoesNot() {
+        let failed = AskingScreenModel(state: ItemDetailsState(phase: .content, kind: .event, notice: .rejected))
+        let session = ItemDetailsSession(failed) { nil }
+        session.send(.loadChoices)
+        session.send(.setFlagged(true))
+        XCTAssertEqual(failed.actions, [.loadChoices, .dismissNotice, .setFlagged(true)])
+    }
+
     func testLeavingTheDetailsSendsEveryTypedText() {
         let session = session()
         session.type("New", into: .title)

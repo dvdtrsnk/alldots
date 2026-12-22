@@ -45,7 +45,7 @@ struct ItemDetailsPage: View {
     /// The popover of a property.
     enum Editor: Hashable {
 
-        case date, repeats, seriesEnd, project, people
+        case date, lastDay, repeats, seriesEnd, project, people
     }
 
     // MARK: - Init
@@ -290,7 +290,7 @@ extension ItemDetailsPage {
         SempTarget(kind: isEvent ? .event : .task, title: state.title, itemId: itemId)
     }
 
-    func send(_ action: ItemDetailsAction) { session.store.send(action) }
+    func send(_ action: ItemDetailsAction) { session.send(action) }
 
     /// A field's text: what the person typed until it is written, then what the shared model holds.
     func typed(_ field: ItemDetailsSession.Field) -> Binding<String> {

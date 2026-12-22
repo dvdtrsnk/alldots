@@ -182,6 +182,7 @@ extension ItemDetailsPage {
                             .font(.system(size: 11))
                             .foregroundStyle(HistoryWords.tint(for: entry.kind))
                             .frame(width: 16)
+                            .accessibilityHidden(true)
                         Text(verbatim: HistoryWords.text(for: entry))
                     }
                     .font(MacTypography.body)

@@ -1,0 +1,106 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.domain.CONTEXT_RELATIONS
+import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionProperty
+import cz.alldots.app.domain.PropertyKind
+import cz.alldots.app.domain.SortSpec
+
+/**
+ * One property of the collection as a column of a table. [editable] is false for a property the system or a module
+ * owns and for a file; [sortable] says whether the server orders by it.
+ */
+data class CollectionColumn(
+    val propertyKey: String,
+    val name: String,
+    val kind: FieldKind,
+    val options: List<OptionView>,
+    val system: Boolean,
+    val editable: Boolean,
+    val sortable: Boolean,
+)
+
+/** What one item holds in the column [propertyKey]; a value computed from another item is not [editable]. */
+data class CollectionCell(
+    val propertyKey: String,
+    val content: FieldContent,
+    val editable: Boolean,
+    val origin: OriginView?,
+)
+
+/** The cells of the item [itemId], one per column and in the order of the columns. */
+data class CollectionTableRow(val itemId: String, val cells: List<CollectionCell>)
+
+/** The column the person ordered the table by. */
+data class ColumnSort(val propertyKey: String, val descending: Boolean)
+
+/**
+ * The collection as a table: every property a person can read as a column besides the title, whose name is [titleName]
+ * and key [titleKey], and the cells of every row the sections show. [sort] is the column the person ordered by,
+ * `null` while the collection is in one of its own orders ([CollectionState.selectedSort]).
+ */
+data class CollectionTable(
+    val titleKey: String,
+    val titleName: String,
+    val columns: List<CollectionColumn>,
+    val rows: List<CollectionTableRow>,
+    val sort: ColumnSort?,
+)
+
+private val SORTABLE_KINDS = setOf(
+    PropertyKind.TITLE,
+    PropertyKind.TEXT,
+    PropertyKind.NUMBER,
+    PropertyKind.SELECT,
+    PropertyKind.DATE,
+    PropertyKind.TIME,
+    PropertyKind.CHECKBOX,
+    PropertyKind.URL,
+)
+
+/** The order by the column [sort], or `null` when the database has no such column or cannot order by it. */
+internal fun CollectionDatabase.sortSpec(sort: ColumnSort): SortSpec? =
+    property(sort.propertyKey)?.takeIf { it.kind in SORTABLE_KINDS }?.let { SortSpec(it.key, null, sort.descending) }
+
+/** The table of what [loaded] holds; `null` when the screen draws none, and for a database without a title. */
+internal fun tableOf(loaded: CollectionLoaded, inputs: Inputs): CollectionTable? {
+    val database = loaded.opened.database
+    val title = database.title?.takeIf { inputs.isTable } ?: return null
+    val properties = database.properties.filter { it.isColumn() }
+    // A project that does not match is shown above one that does, so the rows of the tree need the cells of both.
+    val items = (loaded.items + loaded.projects?.items.orEmpty()).distinctBy { it.id }
+    return CollectionTable(
+        titleKey = title.key,
+        titleName = title.name,
+        columns = properties.mapNotNull { it.toColumn() },
+        rows = items.map { item -> CollectionTableRow(item.id, properties.map { item.cellOf(it) }) },
+        sort = inputs.column,
+    )
+}
+
+/** A relation is a column only when its targets come with the items ([CONTEXT_RELATIONS]). */
+private fun CollectionProperty.isColumn(): Boolean =
+    fieldKind() != null && (kind != PropertyKind.RELATION || key in CONTEXT_RELATIONS)
+
+private fun CollectionProperty.toColumn(): CollectionColumn? = fieldKind()?.let { field ->
+    CollectionColumn(
+        propertyKey = key,
+        name = name,
+        kind = field,
+        options = optionViews(),
+        system = system,
+        editable = !system && field != FieldKind.FILE,
+        sortable = kind in SORTABLE_KINDS,
+    )
+}
+
+private fun CollectionItem.cellOf(property: CollectionProperty): CollectionCell {
+    val origin = origins[property.key]?.toView()
+    return CollectionCell(
+        propertyKey = property.key,
+        content = contentOf(property, values[property.key]),
+        editable = !property.system && property.fieldKind() != FieldKind.FILE && origin?.kind != OriginKind.DERIVED,
+        origin = origin,
+    )
+}
