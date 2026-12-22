@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="FR7-KY-AQV">
+    <device id="retina6_12" orientation="portrait" appearance="dark"/>
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <scenes>
+        <!--The first frame of LaunchCover: paper, grain and the gold dot-->
+        <scene sceneID="RPY-PN-ZSU">
+            <objects>
+                <viewController id="FR7-KY-AQV" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="L43-4J-FXD">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchPaper" translatesAutoresizingMaskIntoConstraints="NO" id="GFD-3X-Y6U">
+                                <rect key="frame" x="0" y="0" width="393" height="852"/>
+                            </imageView>
+                            <stackView opaque="NO" contentMode="scaleToFill" axis="vertical" translatesAutoresizingMaskIntoConstraints="NO" id="B2P-DF-BYS">
+                                <rect key="frame" x="-571.66666666666663" y="-342" width="1536" height="1536"/>
+                                <subviews>
+                                    <stackView opaque="NO" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="IN7-HU-OTB">
+                                        <rect key="frame" x="0.0" y="0" width="1536" height="512"/>
+                                        <subviews>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="2XF-NV-NVQ">
+                                                <rect key="frame" x="0" y="0" width="512" height="512"/>
+                                            </imageView>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="I4F-ZC-LCE">
+                                                <rect key="frame" x="512" y="0" width="512" height="512"/>
+                                            </imageView>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="6GR-ME-4H3">
+                                                <rect key="frame" x="1024" y="0" width="512" height="512"/>
+                                            </imageView>
+                                        </subviews>
+                                    </stackView>
+                                    <stackView opaque="NO" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="7B4-RZ-JGA">
+                                        <rect key="frame" x="0.0" y="512" width="1536" height="512"/>
+                                        <subviews>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="6VA-BJ-GER">
+                                                <rect key="frame" x="0" y="0" width="512" height="512"/>
+                                            </imageView>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="3U6-RR-H64">
+                                                <rect key="frame" x="512" y="0" width="512" height="512"/>
+                                            </imageView>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="ZUJ-NL-XYE">
+                                                <rect key="frame" x="1024" y="0" width="512" height="512"/>
+                                            </imageView>
+                                        </subviews>
+                                    </stackView>
+                                    <stackView opaque="NO" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="5CT-QC-23Y">
+                                        <rect key="frame" x="0.0" y="1024" width="1536" height="512"/>
+                                        <subviews>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="D3D-HE-EQR">
+                                                <rect key="frame" x="0" y="0" width="512" height="512"/>
+                                            </imageView>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="JCQ-QK-M2K">
+                                                <rect key="frame" x="512" y="0" width="512" height="512"/>
+                                            </imageView>
+                                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="6PC-X5-XJP">
+                                                <rect key="frame" x="1024" y="0" width="512" height="512"/>
+                                            </imageView>
+                                        </subviews>
+                                    </stackView>
+                                </subviews>
+                            </stackView>
+                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchDot" translatesAutoresizingMaskIntoConstraints="NO" id="MCR-5D-UKM">
+                                <rect key="frame" x="76.66666666666667" y="306" width="240" height="240"/>
+                            </imageView>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="5VQ-XK-3KQ"/>
+                        <color key="backgroundColor" red="0.066666666666666666" green="0.074509803921568626" blue="0.086274509803921567" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <constraints>
+                            <constraint firstItem="GFD-3X-Y6U" firstAttribute="top" secondItem="L43-4J-FXD" secondAttribute="top" id="WXI-P2-WRA"/>
+                            <constraint firstItem="GFD-3X-Y6U" firstAttribute="leading" secondItem="L43-4J-FXD" secondAttribute="leading" id="KTY-5U-JGT"/>
+                            <constraint firstItem="GFD-3X-Y6U" firstAttribute="bottom" secondItem="L43-4J-FXD" secondAttribute="bottom" id="RI7-6H-ZV4"/>
+                            <constraint firstItem="GFD-3X-Y6U" firstAttribute="trailing" secondItem="L43-4J-FXD" secondAttribute="trailing" id="JOK-PC-ZXC"/>
+                            <constraint firstItem="B2P-DF-BYS" firstAttribute="centerX" secondItem="L43-4J-FXD" secondAttribute="centerX" id="6CP-LV-ONZ"/>
+                            <constraint firstItem="B2P-DF-BYS" firstAttribute="centerY" secondItem="L43-4J-FXD" secondAttribute="centerY" id="QRM-F4-LQM"/>
+                            <constraint firstItem="MCR-5D-UKM" firstAttribute="centerX" secondItem="L43-4J-FXD" secondAttribute="centerX" id="727-JI-3PH"/>
+                            <constraint firstItem="MCR-5D-UKM" firstAttribute="centerY" secondItem="L43-4J-FXD" secondAttribute="centerY" id="S56-IE-PPR"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="74W-S7-4EU" userLabel="First Responder" sceneMemberID="firstResponder"/>
+            </objects>
+            <point key="canvasLocation" x="0.0" y="0.0"/>
+        </scene>
+    </scenes>
+    <resources>
+        <image name="LaunchDot" width="240" height="240"/>
+        <image name="LaunchGrain" width="512" height="512"/>
+        <image name="LaunchPaper" width="440" height="956"/>
+    </resources>
+</document>

@@ -83,6 +83,8 @@ struct AppScene: View {
         .serverEnvironmentMenu(models: composition.models, navigation: composition.navigation) {
             composition.preview.refresh(models: composition.models)
         }
+        // Below the wake guard, so an alarm that opens the app shows at once instead of waiting for the animation.
+        .launchCover(over: composition.sempDock)
         .wakeGuard(makeModel: { composition.models.makeWakeGuard() }, navigation: composition.navigation)
         // The document scanner `ScanIntoInboxIntent` asks for, shown by the one active scene that claims it.
         .modifier(ScanPresentation(presenter: .shared))
