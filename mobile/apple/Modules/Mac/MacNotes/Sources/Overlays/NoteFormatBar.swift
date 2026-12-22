@@ -37,7 +37,8 @@ final class NoteFormatBar: ObservableObject {
     // MARK: - Methods
     /// Shows the bar while some text is selected and the pointer is done selecting it.
     func update(isTracking: Bool = false) {
-        guard editor.isFocused, editor.blockSelection == nil, !isTracking else { return hide() }
+        guard editor.isFocused, editor.blockSelection == nil, !isTracking,
+              editor.textView.window?.isKeyWindow == true else { return hide() }
         let stretches = editor.selectedStretches
         guard !stretches.isEmpty, !editor.linkEditor.isOpen, !editor.textView.hasMarkedText() else { return hide() }
         let format = editor.selectedFormat
@@ -57,6 +58,10 @@ final class NoteFormatBar: ObservableObject {
         scrolling = nil
         palette = nil
         panel.hide()
+    }
+
+    func showTypes() {
+        editor.popUpTypes(at: NSPoint(x: panel.frame.minX, y: panel.frame.minY - 4))
     }
 
     private func place() {
@@ -113,7 +118,7 @@ struct NoteFormatBarView: View {
 private extension NoteFormatBarView {
 
     @ViewBuilder var tools: some View {
-        Button { bar.editor.popUpTypes() } label: {
+        Button { bar.showTypes() } label: {
             HStack(spacing: 4) {
                 Text(verbatim: bar.kind?.title ?? String(localized: "notes.type.mixed", bundle: .module))
                     .font(MacTypography.body)

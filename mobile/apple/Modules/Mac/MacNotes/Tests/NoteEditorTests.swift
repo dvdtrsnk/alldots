@@ -188,6 +188,9 @@ final class NoteEditorTests: XCTestCase {
         XCTAssertEqual(note.editor.state.blocks.map(\.runs), [
             [NoteEditorRun("let a\nlet b", code: true)], [NoteEditorRun("after")]
         ])
+        XCTAssertTrue(note.view.corrects)
+        note.place(0, 2)
+        XCTAssertFalse(note.view.corrects)
     }
 
     func testTextTypedBehindALinkIsNotPartOfIt() {

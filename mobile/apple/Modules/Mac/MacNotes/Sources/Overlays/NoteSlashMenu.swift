@@ -35,11 +35,8 @@ final class NoteSlashMenu: ObservableObject {
     private lazy var panel = NoteFloatingPanel(NoteSlashMenuView(menu: self))
     /// Where the typed name starts, and how much in front of it opened the menu: 1 for the slash, 0 for the plus.
     private var opening: (start: NoteEditorCaret, lead: Int)? {
-        didSet {
-            // The bubble of a correction would cover the menu and take its Escape.
-            let corrects = opening == nil && NSSpellChecker.isAutomaticSpellingCorrectionEnabled
-            editor.textView.isAutomaticSpellingCorrectionEnabled = corrects
-        }
+        // The bubble of a correction would cover the menu and take its Escape.
+        didSet { editor.updateCorrecting() }
     }
 
     var isOpen: Bool { opening != nil }

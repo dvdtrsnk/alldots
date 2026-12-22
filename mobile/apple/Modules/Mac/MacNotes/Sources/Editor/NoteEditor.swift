@@ -60,7 +60,7 @@ final class NoteEditor: NSObject, ObservableObject {
     private var revealsCaret = false
     private var caretRequest = 0
     private var observation: AnyCancellable?
-    private var termination: AnyCancellable?
+    private var notifications: Set<AnyCancellable> = []
 
     // MARK: - Overlays
     lazy var slashMenu = NoteSlashMenu(editor: self)
@@ -80,8 +80,14 @@ final class NoteEditor: NSObject, ObservableObject {
         caretRequest = store.state.caretRequest
         // The store publishes a state before it holds it, so the state comes as the value.
         observation = store.$state.sink { [weak self] state in self?.show(state) }
-        termination = NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+        let center = NotificationCenter.default
+        center.publisher(for: NSApplication.willTerminateNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.finishWriting() } }
+            .store(in: &notifications)
+        center.publisher(for: NSWindow.didBecomeKeyNotification)
+            .merge(with: center.publisher(for: NSWindow.didResignKeyNotification))
+            .sink { [weak self] note in MainActor.assumeIsolated { self?.windowChanged(note.object as? NSWindow) } }
+            .store(in: &notifications)
     }
 }
 
@@ -222,7 +228,7 @@ extension NoteEditor {
         }
     }
 
-    private func editText(_ edit: (NSTextStorage) -> Void) {
+    func editText(_ edit: (NSTextStorage) -> Void) {
         guard let storage = textView.textStorage else { return }
         isRendering = true
         storage.beginEditing()
@@ -306,6 +312,13 @@ extension NoteEditor {
         guard rect.maxY <= textView.bounds.maxY + 14 else { return }
         revealsCaret = false
         textView.scrollToVisible(NSRect(x: rect.minX, y: rect.minY, width: 2, height: rect.height))
+    }
+
+    /// The panels beside the text go when the person turns to another window, and the bar comes back with this one.
+    private func windowChanged(_ window: NSWindow?) {
+        guard isFocused, let window, window === textView.window else { return }
+        if !window.isKeyWindow { slashMenu.close() }
+        formatBar.update()
     }
 
     func focusChanged(_ isFocused: Bool) {

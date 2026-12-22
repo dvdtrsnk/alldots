@@ -133,11 +133,11 @@ extension NoteEditor {
 // MARK: - Types of the selection
 extension NoteEditor {
 
-    /// The menu of types at the format bar's button.
-    func popUpTypes() {
+    /// The menu of types at `place` of the screen, under the format bar.
+    func popUpTypes(at place: NSPoint) {
         let ids = touchedBlockIds
         let blocks = state.blocks.filter { ids.contains($0.id) }
         typeMenu(blocks.filter { $0.type != .page }.map(\.id), blocks)
-            .popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            .popUp(positioning: nil, at: place, in: nil)
     }
 }

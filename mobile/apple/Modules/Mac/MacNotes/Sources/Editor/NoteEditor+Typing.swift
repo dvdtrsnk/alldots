@@ -76,6 +76,7 @@ extension NoteEditor: NSTextStorageDelegate {
         } else {
             sendTyped()
         }
+        relayIfReshaped(rows.index(at: textView.selectedRange().location))
         slashMenu.textChanged(inserted: insertedText)
         handle.rest()
         insertedText = ""
@@ -85,6 +86,17 @@ extension NoteEditor: NSTextStorageDelegate {
             typingRedrawn(index)
         }
         revealCaret()
+    }
+
+    /// Typing can give a block another place on the page: a line of code moves onto its panel with its first letter.
+    private func relayIfReshaped(_ index: Int) {
+        guard let storage = textView.textStorage else { return }
+        let paragraph = style.paragraph(rows.rows[index])
+        let shown = storage.attribute(.paragraphStyle, at: rows.starts[index], effectiveRange: nil) as? NSParagraphStyle
+        guard shown?.headIndent != paragraph.headIndent else { return }
+        editText { $0.addAttribute(.paragraphStyle, value: paragraph, range: rows.fullRange(index)) }
+        updateTypingAttributes()
+        contentChanged()
     }
 
     /// Three back quotes at the start of a line make it code: they go, and what is typed next is code.
@@ -196,6 +208,11 @@ extension NoteEditor {
     func setTypingFormat(_ format: NoteFormat) {
         let index = rows.index(at: textView.selectedRange().location)
         textView.typingAttributes = style.attributes(rows.rows[index], format)
+        updateCorrecting()
+    }
+
+    func updateCorrecting() {
+        textView.corrects = !slashMenu.isOpen && !typingFormat.run.code
     }
 
     /// The format typed text gets now.

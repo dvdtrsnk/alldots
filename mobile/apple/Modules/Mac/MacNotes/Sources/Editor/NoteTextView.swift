@@ -19,6 +19,16 @@ final class NoteTextView: NSTextView {
     /// The row the pointer is over, whose handle shows.
     var hoveredRow: Int?
     private var hoverArea: NSTrackingArea?
+    /// Whether what is typed is corrected as the system is set to: not in code, and not in the name typed for the menu.
+    var corrects = false {
+        didSet {
+            guard corrects != oldValue else { return }
+            isAutomaticSpellingCorrectionEnabled = corrects && NSSpellChecker.isAutomaticSpellingCorrectionEnabled
+            isAutomaticTextReplacementEnabled = corrects && NSSpellChecker.isAutomaticTextReplacementEnabled
+            isAutomaticQuoteSubstitutionEnabled = corrects && NSSpellChecker.isAutomaticQuoteSubstitutionEnabled
+            isAutomaticDashSubstitutionEnabled = corrects && NSSpellChecker.isAutomaticDashSubstitutionEnabled
+        }
+    }
 
     // MARK: - Init
     /// A text view over text storage, layout manager and container of its own.
@@ -49,11 +59,8 @@ final class NoteTextView: NSTextView {
         isAutomaticLinkDetectionEnabled = false
         isAutomaticDataDetectionEnabled = false
         isContinuousSpellCheckingEnabled = true
-        isAutomaticSpellingCorrectionEnabled = NSSpellChecker.isAutomaticSpellingCorrectionEnabled
-        isAutomaticTextReplacementEnabled = NSSpellChecker.isAutomaticTextReplacementEnabled
-        isAutomaticQuoteSubstitutionEnabled = NSSpellChecker.isAutomaticQuoteSubstitutionEnabled
-        isAutomaticDashSubstitutionEnabled = NSSpellChecker.isAutomaticDashSubstitutionEnabled
         writingToolsBehavior = .none
+        corrects = true
         linkTextAttributes = [.cursor: NSCursor.pointingHand]
         setAccessibilityIdentifier(MacNotesIdentifiers.editor)
         registerForDraggedTypes([.noteBlocks, .html, .string])
