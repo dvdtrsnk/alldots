@@ -288,7 +288,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `completedTasks` or `files` edge and no content on its page; otherwise the answer is `409 event_not_attachable` with
   `details.reason` `notAccountCalendar`, `readOnlyCalendar`, `invitation` or `linkedContent`. A page has content
   (`docs/pageContent.ts`) when it holds a block other than an empty text one, or an inline database (a trashed one
-  included, because the removal would delete it or be refused) or a subpage hangs under the item; a page that was opened and left empty has
+  included, because the removal would delete it or be refused) or a live subpage hangs under the item (one trashed
+  earlier does not count, because it stays in the trash); a page that was opened and left empty has
   none. `projectId` is `null` or a live Projects item of the space (`400
   validation_failed`, `field: projectId`).
 - The attach is three transactions, one per scope, in sequence: it reads and checks the plan in the member's personal

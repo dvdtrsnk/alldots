@@ -9,6 +9,7 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { insertActiveSpaceEventBinding, setEventPrivateDetails } from "../calendar/calendarBindingStore.js";
+import { takeOverSpaceEventSource } from "../calendar/calendarSourceTakeover.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { calendarSpaceEventPairingJobKey } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
@@ -36,7 +37,7 @@ import {
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
-import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
+import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -915,6 +916,31 @@ describe("the private details of an attach", () => {
     expect(await pairing).toBe("committed");
     expect(await repeated).toBe("committed");
     expect(await privacyOf(world, eventId)).toEqual([source(true), observer(true)]);
+  });
+
+  it("let a takeover wait for a change of them that then writes the event", async () => {
+    const world = await worldWithDetails();
+    const { eventId } = await attachWith(world, false);
+    let takeover: Promise<unknown> | undefined;
+
+    // What a private repeat does: the bindings first, then the item, with the takeover started in between.
+    await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, () =>
+      withTransaction(pool, async (client) => {
+        await setEventPrivateDetails(client, world.space, eventId, true);
+        takeover = outcomeOf(takeOverSpaceEventSource(pool, world.space, eventId));
+        await waitForBackendBlockedBy(admin, await backendPid(client));
+        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+        await updateItemWithClient(
+          client,
+          { databaseId: events?.id ?? "", itemId: eventId, propertiesPatch: hidden },
+          { writer: CALENDAR_BINDING_WRITER, actingUserId: world.a.userId },
+        );
+      }),
+    );
+
+    expect(await takeover).toBe("committed");
+    expect(await privacyOf(world, eventId)).toEqual([source(true)]);
+    expect(await detailsAsB(world, eventId)).toEqual(hidden);
   });
 
   it("refuse an attach that meets the open first attach with the other choice, and are its own on the repeat", async () => {
