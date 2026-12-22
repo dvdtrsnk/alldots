@@ -176,6 +176,7 @@ private struct MacTabItem: View {
     let width: CGFloat
     let onDrag: @MainActor (MacTabMouse.Drag) -> Void
     @ObservedObject private var context: MacPageContext
+    @ObservedObject private var projects = MacProjectColors.shared
     @State private var isHovering = false
 
     // MARK: - Init

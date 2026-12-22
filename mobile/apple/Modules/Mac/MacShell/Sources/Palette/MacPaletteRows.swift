@@ -39,11 +39,12 @@ struct MacPaletteSection: Identifiable {
 // MARK: - Results
 extension MacPaletteRow {
 
+    @MainActor
     init(_ result: SearchResult, type: SearchGroupType, subtitle: SearchSubtitle) {
         let text = subtitle.text(for: result.subtitle)
         self.init(
             id: "result.\(type).\(result.key)",
-            icon: type.icon,
+            icon: result.itemId.flatMap(MacProjectColors.shared.icon(of:)) ?? type.icon,
             title: result.title,
             subtitle: text.isEmpty ? nil : text,
             snippet: result.snippet.flatMap { $0.isEmpty ? nil : $0 },
@@ -60,7 +61,7 @@ extension SearchGroupType {
         switch self {
         case .task: MacPageIcon(symbol: "checkmark.circle", hex: "#007AFF")
         case .event: MacPageIcon(symbol: "calendar", hex: "#FF3B30")
-        case .project: MacPageIcon(symbol: "folder", hex: "#AF52DE")
+        case .project: .project(color: nil)
         case .contact: MacPageIcon(symbol: "person", hex: "#30B0C7")
         case .journal: MacPageIcon(symbol: "book", hex: "#FF9500")
         case .file: MacPageIcon(symbol: "doc", hex: "#8E8E93")

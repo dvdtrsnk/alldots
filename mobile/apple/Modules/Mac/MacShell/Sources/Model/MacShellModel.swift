@@ -23,6 +23,7 @@ public final class MacShellModel: ObservableObject {
     // MARK: - Properties
     private var observations: [Task<Void, Never>] = []
     private var refusals: AnyCancellable?
+    private var colors: AnyCancellable?
 
     // MARK: - Init
     public init(
@@ -48,6 +49,11 @@ public final class MacShellModel: ObservableObject {
 
     /// Tells why a move of a project was refused, once whichever window asked for it.
     public func start() {
+        colors = overview.$state.combineLatest(projects.$state)
+            .receive(on: DispatchQueue.main)
+            .sink { overview, projects in
+                MainActor.assumeIsolated { MacProjectColors.shared.remember(Self.colors(overview, projects)) }
+            }
         refusals = projects.$state
             .map(Self.refusal)
             .removeDuplicates()
@@ -109,7 +115,9 @@ public final class MacShellModel: ObservableObject {
             if let project = content?.projects.first(where: { $0.id == id }) {
                 return MacPageHint(title: project.name, icon: .project(color: project.color))
             }
-            return CollectionTitleHints.itemTitle(id: id).map { MacPageHint(title: $0) }
+            return CollectionTitleHints.itemTitle(id: id).map {
+                MacPageHint(title: $0, icon: MacProjectColors.shared.icon(for: destination))
+            }
         case .collection(.whole(_, let databaseId?, _)):
             guard let found = content?.collections.first(where: { $0.databaseId == databaseId }) else { return nil }
             return MacPageHint(title: found.name, icon: .collection(found))
@@ -118,10 +126,23 @@ public final class MacShellModel: ObservableObject {
     }
 }
 
+// MARK: - Colors
+private extension MacShellModel {
+
+    /// The colors of the pinned projects and of those in the tree.
+    static func colors(_ overview: OverviewState, _ projects: CollectionState) -> [String: String?] {
+        var colors: [String: String?] = [:]
+        if case .content(let content) = overview {
+            for project in content.projects { colors.updateValue(project.color, forKey: project.id) }
+        }
+        let rows = projects.sections.flatMap { $0.tree.isEmpty ? $0.rows : $0.tree.map(\.row) }
+        for row in rows { colors.updateValue(row.color, forKey: row.id) }
+        return colors
+    }
+}
+
 // MARK: - Icons
 extension MacPageIcon {
-
-    static func project(color: String?) -> MacPageIcon { MacPageIcon(symbol: "folder", hex: color ?? "#AF52DE") }
 
     static func collection(_ collection: OverviewCollection) -> MacPageIcon {
         MacPageIcon(

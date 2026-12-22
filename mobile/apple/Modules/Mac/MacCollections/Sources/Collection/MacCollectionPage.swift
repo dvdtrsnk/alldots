@@ -202,7 +202,7 @@ private extension MacCollectionPage {
     /// The item whose collection this is, when it hangs on one.
     var breadcrumb: [MacCrumb] {
         guard let id = target.ownerItemId, let name = CollectionTitleHints.itemTitle(id: id) else { return [] }
-        return [MacCrumb(name, icon: MacDestination.project(id: id).kindIcon, destination: .project(id: id))]
+        return [MacCrumb(name, destination: .project(id: id))]
     }
 
     var isMissing: Bool { store.state.phase == .error && store.state.failure == .notFound }
@@ -270,6 +270,7 @@ private extension MacCollectionPage {
 
     func open(_ row: CollectionRow, _ disposition: MacDisposition?) {
         CollectionTitleHints.rememberItem(id: row.id, title: row.title)
+        if databaseKey == DatabaseKey.projects { MacProjectColors.shared.remember([row.id: row.color]) }
         let destination = MacDestination.item(id: row.id, databaseKey: databaseKey)
         if let disposition { navigator.open(destination, disposition) } else { navigator.follow(destination) }
     }

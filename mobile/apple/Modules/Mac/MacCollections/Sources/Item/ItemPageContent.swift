@@ -69,7 +69,7 @@ private extension ItemPageContent {
 
     @ViewBuilder var mark: some View {
         if header.databaseKey == DatabaseKey.projects {
-            MacPageIconView(MacDestination.project(id: header.itemId).kindIcon, size: isNarrow ? 34 : 44)
+            MacPageIconView(.project(color: state.project?.color), size: isNarrow ? 34 : 44)
         } else {
             ItemBadge(
                 title: header.title,
