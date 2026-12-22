@@ -1,6 +1,5 @@
 #if canImport(UIKit)
 import SwiftUI
-import UIKit
 import XCTest
 
 @testable import NoteEditor
