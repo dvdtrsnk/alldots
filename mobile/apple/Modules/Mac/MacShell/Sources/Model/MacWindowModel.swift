@@ -138,6 +138,9 @@ extension MacWindowModel {
 // MARK: - Peek
 extension MacWindowModel {
 
+    /// The page in the peek of the tab in front.
+    var peeked: MacDestination? { activeTab.peek?.current.destination }
+
     /// Opens `destination` from a page in the peek, over the page before it.
     func openInPeek(_ destination: MacDestination) {
         guard activeTab.peek?.current.destination != destination else { return }

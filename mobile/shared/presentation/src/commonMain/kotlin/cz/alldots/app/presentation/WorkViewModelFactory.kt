@@ -38,11 +38,10 @@ class WorkViewModelFactory(
     private val detailsDependencies =
         ItemDetailsDependencies(
             catalog,
-            changes,
+            SheetWork(tasks, changes, ItemUndo(items, undo)),
             details,
             merge(serverChanges, changes.elsewhere),
             calendarChanges,
-            ItemUndo(items, undo),
             enabledAppModules,
         )
 

@@ -137,9 +137,10 @@ class TasksViewModel internal constructor(
             is TasksAction.ToggleDone, is TasksAction.SkipTask, is TasksAction.Rename, is TasksAction.SetNotes,
             is TasksAction.FlagTask, is TasksAction.Reschedule, is TasksAction.MoveToProject,
             is TasksAction.IndentTask, is TasksAction.OutdentTask, is TasksAction.MoveTask,
-            is TasksAction.Batch,
+            is TasksAction.MoveTasks, is TasksAction.Batch,
             -> Gesture(action.taskWrites(loaded, catalog.projects, state.value.groups, IsoDate.parse(today()))).write()
-            is TasksAction.DeleteTask -> trash(action)
+            is TasksAction.DeleteTask -> trash(listOf(action.taskId))
+            is TasksAction.DeleteTasks -> trash(action.taskIds)
             is TasksAction.Add -> add(action)
             is TasksAction.OpenDetails -> viewModelScope.launch {
                 // The details show what the person just changed once the writes asked for before are answered.
@@ -255,34 +256,51 @@ class TasksViewModel internal constructor(
     }
 
     /**
-     * Deletes the task [action] names. A delete takes the task and the loaded tasks below it out of the list at once
-     * and moves the task to the trash, which takes the tasks below it along; the deleted task is then offered back for
-     * [UNDO_MILLIS], and a failed delete puts the tasks back with a notice.
+     * Deletes the tasks [ids] names as one gesture. They and the loaded tasks below them leave the list at once and go
+     * to the trash, which takes the tasks below a task along; they are then offered back for [UNDO_MILLIS]. A refused
+     * delete puts back every task that was not deleted, with a notice.
      */
-    private fun trash(action: TasksAction.DeleteTask) {
-        val removed = loaded.withDescendantsOf(action.taskId)
-        val task = removed.firstOrNull() ?: return
-        val removedIds = removed.mapTo(mutableSetOf()) { it.id }
+    private fun trash(ids: List<String>) {
+        val below = ids.flatMapTo(mutableSetOf()) { id -> loaded.withDescendantsOf(id).drop(1).map { it.id } }
+        val named = ids.distinct().mapNotNull { loaded.named(it) }
+        val tasks = named.filterNot { it.id in below }
+        val first = tasks.firstOrNull() ?: return
+        val removed = tasks.associateWith { loaded.withDescendantsOf(it.id) }
+        val removedIds = removed.values.flatten().mapTo(mutableSetOf()) { it.id }
+        val gone = mutableListOf<WorkItem>()
         loaded = loaded.filterNot { it.id in removedIds }
         deletedOffer.clear()
         update { shaped(it.copy(deleted = null)) }
         serverWrite(
-            call = { dependencies.items.delete(task.kind, task.id) },
+            call = {
+                tasks.fold<WorkItem, RepositoryResult<Unit>>(RepositoryResult.Content(Unit)) { answer, task ->
+                    answer.then { dependencies.items.delete(task.kind, task.id) }.map { gone += task }
+                }
+            },
             failed = { kind ->
-                val back = removed.filter { gone -> loaded.none { it.id == gone.id } }
+                val back = removed.filterKeys { it !in gone }.values.flatten()
+                    .filter { kept -> loaded.none { it.id == kept.id } }
                 loaded = loaded + back
+                recordDelete(gone)
                 update { shaped(it.copy(notice = kind)) }
             },
             done = {
-                deletedRevision = dependencies.undo.record(
-                    UndoKind.DELETE_TASK,
-                    undo = itemUndo.restore(task.id),
-                    redo = itemUndo.delete(task.kind, task.id),
-                )
-                val deleted = DeletedTask(task.id, task.title)
+                deletedRevision = recordDelete(gone)
+                val deleted = DeletedTask(first.id, first.title, named.size)
                 update { it.copy(deleted = deleted) }
                 deletedOffer.start(deleted)
             },
+        )
+    }
+
+    /** Stores the delete of [tasks] as one step of the undo center and answers its revision. */
+    private fun recordDelete(tasks: List<WorkItem>): Long = if (tasks.isEmpty()) {
+        deletedRevision
+    } else {
+        dependencies.undo.record(
+            UndoKind.DELETE_TASK,
+            undo = tasks.map { itemUndo.restore(it.id) }.inOrder(),
+            redo = tasks.map { itemUndo.delete(it.kind, it.id) }.inOrder(),
         )
     }
 
@@ -436,7 +454,7 @@ private fun TasksTab.scope(): TaskScope = when (this) {
  * and reads again behind), so a row keeps what the last write left until a read names a version no write was made
  * against.
  */
-private class WrittenTasks {
+internal class WrittenTasks {
     private class Written(val against: MutableSet<String>, var after: WorkItem)
 
     private val byId = mutableMapOf<String, Written>()
