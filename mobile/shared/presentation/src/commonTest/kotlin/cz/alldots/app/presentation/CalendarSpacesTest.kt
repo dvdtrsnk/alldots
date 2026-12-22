@@ -5,7 +5,10 @@ import cz.alldots.app.core.SearchGroupType
 import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
+import cz.alldots.app.domain.EventTaskEntry
+import cz.alldots.app.domain.EventTaskState
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchGroup
@@ -56,7 +59,7 @@ class CalendarSpacesTest : MainDispatcherTest() {
     private val repository = FakeCalendarRepository()
     private val lost = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
-    private fun serve(vararg entries: cz.alldots.app.domain.CalendarEntry, unavailable: List<String> = emptyList()) {
+    private fun serve(vararg entries: CalendarEntry, unavailable: List<String> = emptyList()) {
         repository.onWindow = { _, _ ->
             RepositoryResult.Content(
                 window(
@@ -207,6 +210,98 @@ class CalendarSpacesTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(listOf(UndoKind.MOVE_ITEM), kinds)
         vm.close()
+    }
+
+    // ---- the tasks listed in an event
+
+    private fun hosting(tenant: Tenant, memberReadOnly: Boolean = false): Array<CalendarEntry> {
+        val dinner = entry(
+            "dinner",
+            schedule = schedule("18:00", "19:00"),
+            calendarId = null,
+            tenant = tenant,
+            memberReadOnly = memberReadOnly,
+        )
+        val tasks = listOf(
+            EventTaskEntry("open", "Open", EventTaskState.OPEN, null),
+            EventTaskEntry("done", "Done", EventTaskState.DONE, null),
+        )
+        val elsewhere = if (tenant == Tenant.Personal) IN_FAMILY else Tenant.Personal
+        return arrayOf(
+            dinner.copy(tasks = tasks),
+            dinner.copy(id = "party"),
+            dinner.copy(id = "elsewhere", tenant = elsewhere, memberReadOnly = false),
+        )
+    }
+
+    private val hostedGestures = mapOf(
+        "tick" to CalendarAction.Gesture.ToggleDone("open", inEventId = "dinner"),
+        "skip" to CalendarAction.Gesture.SkipTask("open", "dinner"),
+        "untick" to CalendarAction.Gesture.ToggleDone("done", inEventId = "dinner"),
+        "drag out" to CalendarAction.Gesture.PullFromEvent("open", "2026-10-17", 0, overAllDayRow = true),
+        "move" to CalendarAction.Gesture.MoveToEvent("open", "party"),
+        "move to another tenant" to CalendarAction.Gesture.MoveToEvent("open", "elsewhere"),
+    )
+
+    /** What each gesture on a task row of an event writes, with the tenant of the task, on a screen of its own. */
+    private fun TestScope.hostedWrites(vararg entries: CalendarEntry): Map<String, List<Pair<String, Tenant>>> {
+        serve(*entries)
+        return hostedGestures.mapValues { (name, gesture) ->
+            repository.taskWrites.clear()
+            val vm = loaded()
+            act(vm, gesture)
+            val writes = repository.taskWrites.map { (write, task) -> write to task.tenant }
+            // A gesture that is refused says so; one that is written shows no problem.
+            assertEquals(writes.isEmpty(), vm.state.value.problem, name)
+            vm.close()
+            writes
+        }
+    }
+
+    @Test fun `the task rows of an event are written in the event's tenant and never in another`() =
+        runTest(dispatcher) {
+            listOf(Tenant.Personal, IN_FAMILY).forEach { tenant ->
+                assertEquals(
+                    mapOf(
+                        "tick" to listOf("complete" to tenant),
+                        "skip" to listOf("skip" to tenant),
+                        "untick" to listOf("done false" to tenant),
+                        "drag out" to listOf("pull" to tenant),
+                        "move" to listOf("pull" to tenant, "host" to tenant),
+                        "move to another tenant" to emptyList(),
+                    ),
+                    hostedWrites(*hosting(tenant)),
+                    "$tenant",
+                )
+            }
+        }
+
+    @Test fun `a viewer writes nothing on the task rows of a space's event`() = runTest(dispatcher) {
+        serve(*hosting(IN_TEAM, memberReadOnly = true))
+        val vm = loaded()
+
+        hostedGestures.values.forEach { act(vm, it) }
+
+        assertTrue(repository.taskWrites.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a tap on a task row opens the task in its event's tenant`() = runTest(dispatcher) {
+        listOf(Tenant.Personal to null, IN_FAMILY to FAMILY_ID).forEach { (tenant, spaceId) ->
+            serve(*hosting(tenant))
+            val vm = loaded()
+            val effects = effectsOf(vm)
+
+            act(vm, CalendarAction.Gesture.Tap("open"))
+
+            assertEquals(
+                listOf<CalendarEffect>(
+                    CalendarEffect.OpenDetails("open", CalendarItemKind.TASK, "2026-10-16", spaceId),
+                ),
+                effects,
+            )
+            vm.close()
+        }
     }
 
     private class NothingToFind : SearchRepository {

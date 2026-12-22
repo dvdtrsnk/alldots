@@ -8,6 +8,8 @@ import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceZones
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
@@ -16,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private fun accessOf(role: SpaceRole?) = SpaceAccess { role }
@@ -179,6 +182,56 @@ class SpaceScreensTest : MainDispatcherTest() {
         assertEquals(1, work.updates.size)
         viewer.close()
     }
+
+    /** The sheet of a task of the first of [spaces] for a person whose schema names the zone [person]. */
+    private fun TestScope.zoned(spaces: FakeSpaces, person: () -> String?): ItemDetailsViewModel {
+        val zones = SpaceZones(spaces::spaces) {
+            RepositoryResult.Content(CollectionSchema("2026-10-16", emptyList(), person()))
+        }
+        work.onLoad = { _, _ -> RepositoryResult.Content(aTask("t1")) }
+        val vm = work.factory(accessOf(SpaceRole.EDITOR), foreignZone = { zones.foreignZoneOf(FAMILY.id) })
+            .itemDetailsViewModel(ItemKind.TASK, "t1")
+        runCurrent()
+        return vm
+    }
+
+    @Test fun `a sheet names the zone of its space unless the person's is the same`() = runTest(dispatcher) {
+        val london = FakeSpaces(spaces = listOf(FAMILY.copy(timezone = "Europe/London")))
+        listOf("Europe/Prague" to "Europe/London", "Europe/London" to null, null to "Europe/London")
+            .forEach { (person, shown) ->
+                val vm = zoned(london) { person }
+                assertEquals(ItemDetailsPhase.CONTENT, vm.state.value.phase)
+                assertEquals(shown, vm.state.value.timezone, "person=$person")
+                vm.close()
+            }
+
+        val personal = details(null)
+        assertNull(personal.state.value.timezone)
+        personal.close()
+    }
+
+    @Test fun `a sheet shows its item before the zone is read and keeps the zone when a later read fails`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val spaces = FakeSpaces()
+            spaces.spacesStep = {
+                gate.await()
+                RepositoryResult.Content(listOf(FAMILY.copy(timezone = "Europe/London")))
+            }
+            val vm = zoned(spaces) { "Europe/Prague" }
+            assertEquals(ItemDetailsPhase.CONTENT, vm.state.value.phase)
+            assertNull(vm.state.value.timezone)
+
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals("Europe/London", vm.state.value.timezone)
+
+            spaces.spacesStep = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+            vm.onAction(ItemDetailsAction.Retry)
+            runCurrent()
+            assertEquals("Europe/London", vm.state.value.timezone)
+            vm.close()
+        }
 
     @Test fun `a viewer reads a page and writes none`() = runTest(dispatcher) {
         val pages = FakeNotePages().apply { put("p1", NOTE_PAGE) }

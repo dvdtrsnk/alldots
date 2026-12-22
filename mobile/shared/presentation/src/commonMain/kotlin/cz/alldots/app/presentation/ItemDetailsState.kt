@@ -148,4 +148,9 @@ data class ItemDetailsState(
     val bindingReadOnly: Boolean = false,
     /** The server refused the last change because the event is synced with another member's calendar. */
     val bindingRefused: Boolean = false,
+    /**
+     * The IANA name of the space's zone, in which the days and times of the item are; `null` in the personal tenant,
+     * until it is read, and while the person's zone is known to be the same.
+     */
+    val timezone: String? = null,
 )

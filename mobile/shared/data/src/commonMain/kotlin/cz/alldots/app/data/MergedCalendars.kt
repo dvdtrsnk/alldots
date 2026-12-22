@@ -9,6 +9,7 @@ import cz.alldots.app.domain.CalendarCatalogRepository
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEdit
 import cz.alldots.app.domain.CalendarEntry
+import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.CalendarRepository
 import cz.alldots.app.domain.CalendarSchedule
@@ -16,11 +17,17 @@ import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceClock
+import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.map
+import cz.alldots.app.domain.then
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -39,9 +46,20 @@ class SpaceCalendars(
 private suspend fun SpacesRepository.activeSpaces(): List<Space> =
     (spaces() as? RepositoryResult.Content)?.value.orEmpty()
 
-/** [this] as the entries of [space], read-only for a member who is a viewer. */
-private fun List<CalendarEntry>.of(space: Space): List<CalendarEntry> =
-    map { it.copy(tenant = Tenant.Space(space.id), memberReadOnly = space.role == SpaceRole.VIEWER) }
+/**
+ * [this] as the entries of [space] on the person's clock, read-only for a member who is a viewer. The holidays are left
+ * out: the personal tenant gives the same days, on a calendar the person can hide.
+ */
+private fun List<CalendarEntry>.of(space: Space, clock: SpaceClock): List<CalendarEntry> =
+    filter { it.kind != CalendarEntryKind.HOLIDAY }.map {
+        clock.shown(it).copy(tenant = Tenant.Space(space.id), memberReadOnly = space.role == SpaceRole.VIEWER)
+    }
+
+private val CalendarEntry.lastDay: CalendarDay get() = endDate ?: date
+
+/** Whether this is the clock of a space in another zone than the person's; one that is not known is not. */
+private val RepositoryResult<SpaceClock>?.differs: Boolean
+    get() = (this as? RepositoryResult.Content)?.value?.differs == true
 
 private val byTime = compareBy<CalendarEntry>({ it.date }, { it.timeFrom != null }, { it.timeFrom?.minutes })
 
@@ -51,39 +69,63 @@ private val byTime = compareBy<CalendarEntry>({ it.date }, { it.timeFrom != null
  * personal tenant's header (today, the time, the zone) and invitation count; a space whose read fails is left out and
  * named in [CalendarWindow.unavailableSpaces], while a failed personal read fails the window. A write goes to the
  * tenant of the entry it is for; a new item is created in the tenant its draft names.
+ *
+ * Every day and time it takes and answers is on the person's clock: a space's are converted from the zone its timeline
+ * names to the personal timeline's and back in a write, which uses the zones of the last window read or, before one was
+ * read, those of [zones]. A space in another zone is asked for a day more on each side, and one whose zone the device
+ * does not know is left out as unavailable and takes no write.
  */
 class MergedCalendarRepository(
     private val personal: CalendarRepository,
     private val spaces: SpacesRepository,
+    private val zones: SpaceZones,
     private val spaceOf: (String) -> SpaceCalendars,
 ) : CalendarRepository {
+
+    /** The clock of each space whose timeline was read, by its id: the one its last timeline named. */
+    private val clocks = MutableStateFlow<Map<String, RepositoryResult<SpaceClock>>>(emptyMap())
 
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> = coroutineScope {
         val personalRead = async { personal.window(from, to) }
         val active = spaces.activeSpaces()
+        val expected = zones.clocksOf(active)
         val spaceReads = active.map { space ->
-            async { space to spaceOf(space.id).calendar.window(from, to) }
+            val margin = if (expected[space.id].differs) 1 else 0
+            async { space to spaceOf(space.id).calendar.window(from.plusDays(-margin), to.plusDays(margin)) }
         }.awaitAll()
         when (val own = personalRead.await()) {
             is RepositoryResult.Failure -> own
-            is RepositoryResult.Content -> RepositoryResult.Content(own.value.withSpaces(spaceReads))
+            is RepositoryResult.Content -> RepositoryResult.Content(
+                own.value.withSpaces(spaceReads) { space, clock, entry ->
+                    val moved = clock.differs || expected[space.id].differs
+                    !moved || (entry.date <= to && entry.lastDay >= from)
+                },
+            )
         }
     }
 
-    private fun CalendarWindow.withSpaces(reads: List<Pair<Space, RepositoryResult<CalendarWindow>>>): CalendarWindow {
+    /** The window with what the [reads] of the spaces found; an entry of theirs that is not [inRange] is left out. */
+    private fun CalendarWindow.withSpaces(
+        reads: List<Pair<Space, RepositoryResult<CalendarWindow>>>,
+        inRange: (Space, SpaceClock, CalendarEntry) -> Boolean,
+    ): CalendarWindow {
         if (reads.isEmpty()) return this
         val entries = timeline.entries.toMutableList()
         val calendars = this.calendars.toMutableList()
         val unavailable = mutableListOf<String>()
         reads.forEach { (space, read) ->
-            when (read) {
-                is RepositoryResult.Failure -> unavailable += space.name
-                is RepositoryResult.Content -> {
-                    entries += read.value.timeline.entries.of(space)
-                    calendars += read.value.calendars.map {
-                        it.copy(tenant = Tenant.Space(space.id), spaceName = space.name)
-                    }
+            val clock = read.then { window ->
+                SpaceClock.of(space = window.timeline.timezone, person = timeline.timezone)
+                    .also { named -> clocks.update { it + (space.id to named) } }
+            }
+            if (read is RepositoryResult.Content && clock is RepositoryResult.Content) {
+                entries += read.value.timeline.entries.of(space, clock.value)
+                    .filter { inRange(space, clock.value, it) }
+                calendars += read.value.calendars.map {
+                    it.copy(tenant = Tenant.Space(space.id), spaceName = space.name)
                 }
+            } else {
+                unavailable += space.name
             }
         }
         return copy(
@@ -98,19 +140,39 @@ class MergedCalendarRepository(
         is Tenant.Space -> spaceOf(tenant.id).calendar
     }
 
+    /** [write] with the repository of [tenant] and its clock; without a known clock nothing is written. */
+    private suspend fun <T> scheduling(
+        tenant: Tenant,
+        write: suspend CalendarRepository.(SpaceClock) -> RepositoryResult<T>,
+    ): RepositoryResult<T> = when (tenant) {
+        Tenant.Personal -> personal.write(SpaceClock.Same)
+        is Tenant.Space -> (clocks.value[tenant.id] ?: zones.clockOf(tenant.id)).then { clock ->
+            spaceOf(tenant.id).calendar.write(clock)
+        }
+    }
+
     override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        writer(entry).reschedule(entry, schedule)
+        scheduling(entry.tenant) { clock -> reschedule(clock.stored(entry), clock.stored(schedule, entry.kind)) }
 
     override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> =
         writer(entry).setTaskDone(entry, done)
 
     override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> = writer(entry).skipTask(entry)
 
+    /** A trace keeps the day its tenant stores: a time that is on another day there is refused. */
     override suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        writer(trace).setTraceDayTime(trace, schedule)
+        scheduling(trace.tenant) { clock ->
+            val stored = clock.stored(trace)
+            val target = clock.stored(schedule, trace.kind)
+            if (target.allDay || target.date == stored.date) {
+                setTraceDayTime(stored, target.copy(date = stored.date))
+            } else {
+                RepositoryResult.Failure(FailureKind.REJECTED)
+            }
+        }
 
     override suspend fun duplicate(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
-        writer(entry).duplicate(entry, schedule)
+        scheduling(entry.tenant) { clock -> duplicate(clock.stored(entry), clock.stored(schedule, entry.kind)) }
 
     override suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit> = writer(entry).delete(entry)
 
@@ -120,7 +182,9 @@ class MergedCalendarRepository(
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
-    ): RepositoryResult<String> = writer(entry).rescheduleFollowing(entry, schedule)
+    ): RepositoryResult<String> = scheduling(entry.tenant) { clock ->
+        rescheduleFollowing(clock.stored(entry), clock.stored(schedule, entry.kind))
+    }
 
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
         writer(task).putTaskInEvent(task, event)
@@ -132,12 +196,12 @@ class MergedCalendarRepository(
         writer(task).skipTaskInEvent(task, event)
 
     override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        writer(task).pullTaskOutOfEvents(task, schedule)
+        scheduling(task.tenant) { clock -> pullTaskOutOfEvents(clock.stored(task), clock.stored(schedule, task.kind)) }
 
+    /** A draft whose repetition the space has no rule for on its own days is refused. */
     override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> =
-        when (val tenant = draft.tenant) {
-            Tenant.Personal -> personal.create(draft)
-            is Tenant.Space -> spaceOf(tenant.id).calendar.create(draft)
+        scheduling(draft.tenant) { clock ->
+            clock.stored(draft)?.let { create(it) } ?: RepositoryResult.Failure(FailureKind.REJECTED)
         }
 }
 
@@ -148,10 +212,15 @@ class MergedCalendarRepository(
  * and named in [CalendarAgendaPage.unavailableSpaces], and is not read again; a failed personal page fails the page,
  * and so does a spaces list that cannot be read when the page continues cursors, because the spaces they name cannot
  * be told from the ones that were lost.
+ *
+ * The days and times are on the person's clock, by which the pages are merged. An agenda names no zone, so they are
+ * converted with those of [zones]; a space whose clock is not known counts as one whose page failed. A space in another
+ * zone is asked from the day before on, and what ended before the asked day is left out.
  */
 class MergedCalendarAgendaRepository(
     private val personal: CalendarAgendaRepository,
     private val spaces: SpacesRepository,
+    private val zones: SpaceZones,
     private val spaceOf: (String) -> SpaceCalendars,
 ) : CalendarAgendaRepository {
 
@@ -169,8 +238,10 @@ class MergedCalendarAgendaRepository(
                 return@coroutineScope listed
             }
             val active = (listed as? RepositoryResult.Content)?.value.orEmpty()
-            val reads = active.filter { cursors == null || it.id in cursors }.map { space ->
-                async { space to spaceOf(space.id).agenda.page(from, cursors?.get(space.id)) }
+            val asked = active.filter { cursors == null || it.id in cursors }
+            val clocks = zones.clocksOf(asked)
+            val reads = asked.map { space ->
+                async { space to clocks.getValue(space.id).then { read(space, it, from, cursors?.get(space.id)) } }
             }.awaitAll()
             when (val own = personalRead?.await()) {
                 is RepositoryResult.Failure -> own
@@ -179,13 +250,26 @@ class MergedCalendarAgendaRepository(
             }
         }
 
+    private suspend fun read(
+        space: Space,
+        clock: SpaceClock,
+        from: CalendarDay,
+        cursor: String?,
+    ): RepositoryResult<CalendarAgendaPage> {
+        val agenda = spaceOf(space.id).agenda
+        return agenda.page(if (clock.differs) from.plusDays(-1) else from, cursor).map { page ->
+            val entries = page.entries.of(space, clock)
+            page.copy(entries = if (clock.differs) entries.filter { it.lastDay >= from } else entries)
+        }
+    }
+
     private fun merged(
         own: CalendarAgendaPage?,
         reads: List<Pair<Space, RepositoryResult<CalendarAgendaPage>>>,
     ): CalendarAgendaPage {
         val pages = reads.mapNotNull { (space, read) -> (read as? RepositoryResult.Content)?.let { space to it.value } }
         val unavailable = reads.filter { it.second is RepositoryResult.Failure }.map { it.first.name }
-        val entries = own?.entries.orEmpty() + pages.flatMap { (space, page) -> page.entries.of(space) }
+        val entries = own?.entries.orEmpty() + pages.flatMap { (_, page) -> page.entries }
         val next = buildMap {
             own?.nextCursor?.let { put(PERSONAL, it) }
             pages.forEach { (space, page) -> page.nextCursor?.let { put(space.id, it) } }

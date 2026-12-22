@@ -11,6 +11,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceReminderCalendar
 import cz.alldots.app.domain.SpaceReminderCalendars
+import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.UpcomingReminder
 import cz.alldots.app.domain.map
 import io.ktor.client.engine.mock.MockEngine
@@ -330,7 +331,9 @@ class SpaceApiTest {
             val api = api(offline = true)
             val spaces = HttpSpacesRepository(api)
             suspend fun listedNow() = (spaces.spaces() as? RepositoryResult.Content)?.value?.map { it.id }
-            val calendar = MergedCalendarRepository(HttpCalendarRepository(api, CalendarChanges()), spaces) { space ->
+            val zones = SpaceZones(spaces::spaces, HttpCollectionReads(api)::refreshSchema)
+            val personal = HttpCalendarRepository(api, CalendarChanges())
+            val calendar = MergedCalendarRepository(personal, spaces, zones) { space ->
                 val inSpace = api.inSpace(space)
                 SpaceCalendars(
                     HttpCalendarRepository(inSpace, CalendarChanges()),

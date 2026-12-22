@@ -959,7 +959,9 @@ sending to the event's page in the space; its people, invitations, attendance an
 none of them and the invitee picker is empty. For a viewer (`MeetingState.readOnly`) the page adds and finishes nothing
 and shows no recorder or import. When the server refuses a viewer the page of an occurrence (`MeetingState.pageRefused`)
 the sheet drops its switch and keeps its Podrobnosti alone. The task and event routes of a space's recordings router
-open their sheets in the space.
+open their sheets in the space. The Podrobnosti sheet of a space's task or event shows and writes the space's clock,
+wherever it was opened from; `ItemDetailsState.timezone` names the space's zone unless the person's is known to be the
+same, and the Apple sheet then says "Times are in <zone>" under the schedule of an item with a start time.
 
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads the
@@ -1011,11 +1013,20 @@ space settings page through `SpacesRepository.writeThrough` and `setWriteThrough
 `SetWriteThrough`), a viewer does not, and a failed write leaves the previous value with its failure.
 
 The calendar merges the tenants of the person on the device
-(`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`): `MergedCalendarRepository`,
+(`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`, narrowed by
+`docs/adr/2026-12-22-mobile-the-calendar-shows-a-spaces-times-on-the-persons-clock.md`): `MergedCalendarRepository`,
 `MergedCalendarAgendaRepository` and `MergedCalendarCatalogRepository` (`shared/data`) read the personal tenant and each
 active space with one request per tenant, each answer kept per tenant. The window and the agenda merge the entries by
 time; the calendars list holds the personal calendars first and then each space's. A failed personal read fails the
-screen; a space whose read fails is left out and named in `unavailableSpaces`. The key of an item on screen
+screen; a space whose read fails is left out and named in `unavailableSpaces`. Each tenant's server answers and takes
+its own zone's wall clock, so `SpaceClock` (`shared/domain`) converts a space's timed entries from the zone its timeline
+names to the personal timeline's before they are merged, and converts the schedule of a write back with the zones of the
+last window read. The agenda, whose answer names no zone, and a write before any window take the zones from `SpaceZones`:
+`Space.timezone` and the zone of the personal `GET /api/schema`. A space in another zone is asked for a day more on each
+side (its agenda from the day before). A space whose zone, or the person's, is not known is named in `unavailableSpaces`
+and takes no write. A task or a trace that would reach over midnight is cut at `24:00`, and a repeating draft whose days
+the space's rule cannot name is refused. A space's holidays are left out, since the personal tenant gives the same days.
+The key of an item on screen
 (`CalendarItem.key`, `CalendarAgendaEntry.key`) includes its space, so two tenants' items with one id stay two; a space's
 item opens in its space, is moved there and is read-only for a viewer. An editor puts a new event on a space's calendar
 (`NewCalendarItemViewModel` offers it as a group of its own, and an event goes to the tenant of its calendar) and a new

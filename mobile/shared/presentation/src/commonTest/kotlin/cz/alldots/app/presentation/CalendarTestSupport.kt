@@ -149,6 +149,8 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     var lastSchedule: CalendarSchedule? = null
     var lastRescheduled: CalendarEntry? = null
     var lastDraft: NewCalendarItem? = null
+    /** The name of each write of a task and the entry it was given. */
+    val taskWrites = mutableListOf<Pair<String, CalendarEntry>>()
     /** The series a move of the later occurrences answers; `null` answers the moved entry's own series. */
     var splitSeriesId: String? = null
 
@@ -170,31 +172,37 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
 
     override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
         calls += "done ${entry.id} $done"
+        taskWrites += "done $done" to entry
         return write()
     }
 
     override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> {
         calls += "skip ${entry.id}"
+        taskWrites += "skip" to entry
         return write()
     }
 
     override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         calls += "skip ${task.id} in ${event.id}"
+        taskWrites += "skip" to task
         return write()
     }
 
     override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
         calls += "pull ${task.id} to ${schedule.date}"
+        taskWrites += "pull" to task
         return write()
     }
 
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         calls += "host ${task.id} ${event.id}"
+        taskWrites += "host" to task
         return write()
     }
 
     override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         calls += "complete ${task.id} in ${event.id}"
+        taskWrites += "complete" to task
         return write()
     }
 

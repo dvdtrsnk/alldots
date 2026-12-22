@@ -23,10 +23,11 @@ class LoadCalendarWindow(private val repository: CalendarRepository) {
 
 private const val SYSTEM_SLEEP = "sleep"
 private const val SYSTEM_TASKS = "tasks"
+private const val SYSTEM_BIRTHDAYS = "birthdays"
 
 /**
- * Sleep nights and the traces of carried-over tasks carry no calendar of their own: they follow the system
- * calendars Sleep and Tasks, so hiding those hides them too.
+ * Sleep nights, the traces of carried-over tasks and a space's birthdays carry no calendar of their own: those of any
+ * tenant follow the personal system calendars Sleep, Tasks and Birthdays, so hiding those hides them too.
  */
 private fun CalendarWindow.withoutHidden(): CalendarWindow {
     val hidden = calendars.filter { it.hidden }
@@ -36,7 +37,8 @@ private fun CalendarWindow.withoutHidden(): CalendarWindow {
         val byCalendar = entry.calendarId == null || (entry.tenant to entry.calendarId) !in hiddenIds
         val bySleep = entry.kind != CalendarEntryKind.SLEEP || SYSTEM_SLEEP !in hiddenKeys
         val byTasks = entry.kind != CalendarEntryKind.TRACE || SYSTEM_TASKS !in hiddenKeys
-        byCalendar && bySleep && byTasks
+        val byBirthdays = entry.kind != CalendarEntryKind.BIRTHDAY || SYSTEM_BIRTHDAYS !in hiddenKeys
+        byCalendar && bySleep && byTasks && byBirthdays
     }
     return copy(timeline = timeline.copy(entries = shown))
 }

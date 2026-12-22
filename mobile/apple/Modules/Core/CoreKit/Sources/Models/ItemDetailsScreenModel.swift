@@ -138,6 +138,9 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var bindingReadOnly = false
     /// The server refused the last change because the event is synced with another member's calendar.
     public var bindingRefused = false
+    /// The IANA name of the space's time zone, which the sheet's days and times are in; `nil` in the personal tenant
+    /// and when the person's zone is known to be the same.
+    public var timezone: String?
 
     public init(
         phase: ItemDetailsPhase = .loading,

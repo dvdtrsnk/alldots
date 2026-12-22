@@ -7,7 +7,8 @@ import cz.alldots.app.domain.EventTaskState
 
 /**
  * The tasks listed inside events, as entries of their own so that they can be opened and ticked off. They carry no
- * version, because the server lists a hosted task only by its id, title and state.
+ * version, because the server lists a hosted task only by its id, title and state. A task sits only in events of its own
+ * tenant, so it is in its event's; an event that is read-only because it is synced still lets its tasks be ticked off.
  */
 internal fun hostedTasks(entries: List<CalendarEntry>): Map<String, CalendarEntry> =
     entries.filter { it.kind == CalendarEntryKind.EVENT }
@@ -35,5 +36,7 @@ private fun EventTaskEntry.toEntry(event: CalendarEntry): CalendarEntry {
         place = null,
         readOnly = false,
         version = null,
+        tenant = event.tenant,
+        memberReadOnly = event.memberReadOnly,
     )
 }

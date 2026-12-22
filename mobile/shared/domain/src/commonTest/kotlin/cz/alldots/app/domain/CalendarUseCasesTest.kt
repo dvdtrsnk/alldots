@@ -194,6 +194,34 @@ class CalendarUseCasesTest {
         assertEquals(listOf("s"), result.value.timeline.entries.map { it.id })
     }
 
+    @Test fun `the birthdays of every tenant follow the personal birthdays calendar alone`() = runTest {
+        val family = Tenant.Space("family")
+        fun birthdays(id: String, tenant: Tenant, hidden: Boolean) =
+            calendar(id, hidden, CalendarKind.SYSTEM).copy(systemKey = "birthdays", tenant = tenant)
+        listOf(
+            Triple(true, false, listOf("dinner")),
+            Triple(false, true, listOf("own", "theirs", "dinner")),
+        ).forEach { (ownHidden, spaceHidden, shown) ->
+            val window = CalendarWindow(
+                timeline(
+                    entry("own", kind = CalendarEntryKind.BIRTHDAY, calendarId = "b"),
+                    entry("theirs", kind = CalendarEntryKind.BIRTHDAY, calendarId = null).copy(tenant = family),
+                    entry("dinner", calendarId = null).copy(tenant = family),
+                ),
+                listOf(
+                    birthdays("b", Tenant.Personal, ownHidden),
+                    birthdays("fb", family, spaceHidden),
+                ),
+                0,
+            )
+
+            val result = LoadCalendarWindow(RecordingCalendarRepository(window))(DAY, DAY)
+
+            assertIs<RepositoryResult.Content<CalendarWindow>>(result)
+            assertEquals(shown, result.value.timeline.entries.map { it.id })
+        }
+    }
+
     @Test fun `an entry of a space the member can only read is not editable`() {
         val reading = entry("a").copy(tenant = Tenant.Space("x"), memberReadOnly = true)
 

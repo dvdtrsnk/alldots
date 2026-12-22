@@ -164,7 +164,8 @@ extension SharedDetailsMappingTests {
         responseGoesToCalendar: Bool = false,
         cancelled: Bool = false,
         bindingReadOnly: Bool = false,
-        bindingRefused: Bool = false
+        bindingRefused: Bool = false,
+        timezone: String? = nil
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase, failure: failure,
@@ -214,7 +215,8 @@ extension SharedDetailsMappingTests {
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
             shareRefusal: shareRefusal, mergeProposals: mergeProposals, merging: merging, mergeRefusal: mergeRefusal,
             bindings: bindings, bindingEnded: bindingEnded, responseGoesToCalendar: responseGoesToCalendar,
-            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused
+            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused,
+            timezone: timezone
         )
     }
 }
