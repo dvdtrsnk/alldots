@@ -1,0 +1,621 @@
+import { createServer, type Server } from "node:http";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+import { CAPABILITY_IDS, runInTenant, type AiGatewayClientPort } from "@alldots/shared";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getOrCreateTickThread,
+  getTestPool,
+  resetDatabase,
+} from "@alldots/data/testSupport";
+import {
+  ApprovalRequiredError,
+  CORE_AGENT_RUN_ACTION_ID,
+  createAgentRun,
+  createChainedAgentRun,
+  createChokePoint,
+  createCollectionMetadataResolver,
+  createHeartbeat,
+  createPendingApprovalRequest,
+  createSpace,
+  createUser,
+  finishAgentRun,
+  finishAgentRunWithErrorNotification,
+  getDatabaseByModuleId,
+  getApprovalRequest,
+  hashPassword,
+  isGenericOperationApprovalRequestPayload,
+  loadFullModuleRegistry,
+  LocalFsBlobStorageWriter,
+  login,
+  provisionTenant,
+  withTransaction,
+  type AgentRunRow,
+  type CollectionMetadataResolver,
+} from "@alldots/data";
+import { createGenericOperationGateway, replayApprovedGenericOperation } from "@alldots/application";
+import { createDispatcher } from "../app.js";
+import { createAgentGuidanceDriftActionForApi } from "../projectAgentGuidanceComposition.js";
+
+// What the owner and the members of a space see and decide of its agents through the space-scoped paths.
+
+const PASSWORD = "s3cret-password";
+const ALL_CAPABILITIES = new Set(CAPABILITY_IDS);
+
+interface Caller {
+  userId: string;
+  headers: Record<string, string>;
+}
+
+interface Space {
+  id: string;
+  owner: Caller;
+  editor: Caller;
+  viewer: Caller;
+}
+
+interface Answer {
+  status: number;
+  body: unknown;
+}
+
+const queueRow = z.object({
+  id: z.string(),
+  source: z.object({ kind: z.string(), threadId: z.string().nullable(), threadTitle: z.string().nullable() }),
+});
+const queueBody = z.object({ rows: z.array(queueRow) });
+const runListBody = z.object({
+  rows: z.array(
+    z.object({
+      id: z.string(),
+      costUsd: z.number().nullable(),
+      displayStatus: z.string(),
+      attempts: z.array(z.object({ id: z.string(), costUsd: z.number().nullable() })).optional(),
+    }),
+  ),
+});
+const runBody = z.object({
+  id: z.string(),
+  result: z.string().nullable(),
+  threadId: z.string().nullable(),
+  usage: z.unknown(),
+  trigger: z.object({ kind: z.string(), threadId: z.string().nullable() }),
+  approvals: z.object({ pending: z.number(), requestIds: z.array(z.string()) }).optional(),
+});
+const grantsBody = z.object({ rows: z.array(z.object({ databaseId: z.string(), access: z.string() })) });
+
+let admin: Pool;
+let pool: Pool;
+let server: Server;
+let baseUrl: string;
+let resolver: CollectionMetadataResolver;
+let stranger: Caller;
+
+async function newCaller(): Promise<Caller> {
+  const tenantId = await createTestTenant(admin, { status: "provisioning" });
+  const email = `${randomUUID()}@example.test`;
+  const user = await createUser(admin, { tenantId, email, passwordHash: await hashPassword(PASSWORD), locale: "en" });
+  await provisionTenant(pool, tenantId);
+  const { token } = await runInTenant(tenantId, () =>
+    login(admin, { email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" }),
+  );
+  return { userId: user.id, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } };
+}
+
+async function newSpace(): Promise<Space> {
+  // One at a time: concurrent provisioning deadlocks on the catalog locks of the seed.
+  const owner = await newCaller();
+  const editor = await newCaller();
+  const viewer = await newCaller();
+  const id = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+  for (const [caller, role] of [
+    [editor, "editor"],
+    [viewer, "viewer"],
+  ] as const) {
+    // Raw SQL: an accepted invitation without its mail round trip.
+    await admin.query(
+      "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, $3, 'active')",
+      [id, caller.userId, role],
+    );
+  }
+  return { id, owner, editor, viewer };
+}
+
+async function send(caller: Caller, method: string, path: string, body?: unknown): Promise<Answer> {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: caller.headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text === "" ? null : (JSON.parse(text) as unknown) };
+}
+
+function call(space: Space, caller: Caller, method: string, path: string, body?: unknown): Promise<Answer> {
+  return send(caller, method, `/api/spaces/${space.id}/api${path}`, body);
+}
+
+async function ok(space: Space, caller: Caller, method: string, path: string, body?: unknown): Promise<unknown> {
+  const answer = await call(space, caller, method, path, body);
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  return answer.body;
+}
+
+/** The custom routes and the approval and run listeners word their error bodies differently. */
+function errorCode(answer: Answer): string {
+  const body = z
+    .union([z.object({ code: z.string() }), z.object({ error: z.object({ code: z.string() }) })])
+    .parse(answer.body);
+  return "code" in body ? body.code : body.error.code;
+}
+
+async function expectOwnerOnly(space: Space, method: string, path: string, body?: unknown): Promise<void> {
+  for (const member of [space.editor, space.viewer]) {
+    const refused = await call(space, member, method, path, body);
+    expect(refused.status, `${method} ${path}`).toBe(403);
+    expect(errorCode(refused)).toBe("space_owner_required");
+  }
+  const outside = await call(space, stranger, method, path, body);
+  const unknown = await call({ ...space, id: randomUUID() }, stranger, method, path, body);
+  expect(outside).toEqual(unknown);
+  expect(outside.status).toBe(404);
+}
+
+function databaseIdOf(spaceId: string, moduleId: string): Promise<string> {
+  return runInTenant(spaceId, async () => {
+    const database = await withTransaction(pool, (client) => getDatabaseByModuleId(client, moduleId));
+    if (!database) throw new Error(`The space has no ${moduleId} database`);
+    return database.id;
+  });
+}
+
+async function createProject(spaceId: string): Promise<string> {
+  const projects = await databaseIdOf(spaceId, "projects");
+  return runInTenant(spaceId, async () => {
+    const project = await createChokePoint(pool).createItem({ databaseId: projects, properties: { name: "Home" } });
+    return project.id;
+  });
+}
+
+/** A database of the space's own, with one item. */
+function createList(spaceId: string): Promise<{ databaseId: string; itemId: string }> {
+  return runInTenant(spaceId, async () => {
+    const chokePoint = createChokePoint(pool);
+    const database = await chokePoint.createDatabase({ name: "Shopping" });
+    const item = await chokePoint.createItem({ databaseId: database.id, properties: {} });
+    return { databaseId: database.id, itemId: item.id };
+  });
+}
+
+/** A running heartbeat run of the project, in its tick thread and on an occurrence that failed. */
+function startRun(spaceId: string, projectItemId: string): Promise<AgentRunRow & { heartbeatId: string }> {
+  return runInTenant(spaceId, () =>
+    withTransaction(pool, async (client) => {
+      const heartbeat = await createHeartbeat(client, {
+        projectItemId,
+        name: "Household",
+        rule: { kind: "interval", minutes: 60 },
+        actionId: CORE_AGENT_RUN_ACTION_ID,
+        actionConfig: { task: "Plan the shopping" },
+        origin: "user",
+      });
+      // Raw SQL: only the sweep inserts an occurrence, at a time the test cannot set.
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO heartbeat_occurrences (heartbeat_id, scheduled_for, rule_snapshot, status)
+         VALUES ($1, now(), $2::jsonb, 'failed') RETURNING id`,
+        [heartbeat.id, JSON.stringify({ kind: "interval", minutes: 60 })],
+      );
+      const thread = await getOrCreateTickThread(client, heartbeat.id);
+      const run = await createAgentRun(client, {
+        projectItemId,
+        heartbeatId: heartbeat.id,
+        heartbeatOccurrenceId: rows[0]!.id,
+        threadId: thread.id,
+        triggeredBy: "heartbeat",
+        task: "Plan the shopping",
+      });
+      return { ...run, heartbeatId: heartbeat.id };
+    }),
+  );
+}
+
+function agentInvoke(spaceId: string, run: AgentRunRow, operation: "item.delete" | "item.create", input: unknown) {
+  return runInTenant(spaceId, () =>
+    createGenericOperationGateway(pool, resolver).invoke(
+      operation,
+      { userId: run.actorUserId, runId: run.id, agentProjectItemId: run.projectItemId! },
+      ALL_CAPABILITIES,
+      input,
+    ),
+  );
+}
+
+/** The space's agent asks to delete an item; the run then ends. */
+async function requestDelete(
+  spaceId: string,
+  projectItemId: string,
+): Promise<{ requestId: string; itemId: string; run: AgentRunRow }> {
+  const { itemId } = await createList(spaceId);
+  const run = await startRun(spaceId, projectItemId);
+  const error = await agentInvoke(spaceId, run, "item.delete", { itemId }).then(
+    () => null,
+    (caught: unknown) => caught,
+  );
+  if (!(error instanceof ApprovalRequiredError)) throw new Error("The delete was not held for approval");
+  await runInTenant(spaceId, () => finishAgentRun(pool, run.id, "done", "Asked to delete it"));
+  return { requestId: error.details.approvalRequestId, itemId, run };
+}
+
+/** As the job the approval queued replays it. */
+async function execute(spaceId: string, requestId: string): Promise<void> {
+  await runInTenant(spaceId, async () => {
+    const request = await withTransaction(pool, (client) => getApprovalRequest(client, requestId));
+    if (!request || !isGenericOperationApprovalRequestPayload(request.payload)) {
+      throw new Error("No generic operation request to replay");
+    }
+    await replayApprovedGenericOperation(pool, { ...request, payload: request.payload });
+  });
+}
+
+async function executionOf(requestId: string, itemId: string): Promise<unknown> {
+  const { rows } = await admin.query(
+    `SELECT a.execution_status, i.deleted_at IS NOT NULL AS deleted
+       FROM approval_requests a, items i WHERE a.id = $1 AND i.id = $2`,
+    [requestId, itemId],
+  );
+  return rows[0];
+}
+
+async function approvalNotifications(requestId: string): Promise<Array<{ user_id: string; open: boolean }>> {
+  const { rows } = await admin.query<{ user_id: string; open: boolean }>(
+    `SELECT user_id, read_at IS NULL AND resolved_at IS NULL AS open FROM notifications
+      WHERE source_table = 'approval_requests' AND source_id = $1 ORDER BY created_at`,
+    [requestId],
+  );
+  return rows;
+}
+
+beforeAll(async () => {
+  admin = getTestPool();
+  await resetDatabase(admin);
+  pool = await createRuntimeRolePool(admin, "alldots_data");
+  const moduleRegistry = await loadFullModuleRegistry();
+  resolver = await createCollectionMetadataResolver(moduleRegistry);
+  const dispatch = await createDispatcher(pool, {
+    passwordResetMailer: { async sendPasswordResetEmail() {} },
+    appBaseUrl: "http://localhost",
+    setupToken: "unused-setup-token",
+    moduleRegistry,
+    blobStorage: new LocalFsBlobStorageWriter(join(tmpdir(), `alldots-space-agent-owner-${randomUUID()}`)),
+    maxFileSizeBytes: 1024,
+  });
+  server = createServer(dispatch);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected the server to listen on a TCP port");
+  baseUrl = `http://127.0.0.1:${address.port}`;
+  stranger = await newCaller();
+}, 180_000);
+
+afterAll(async () => {
+  server?.closeAllConnections();
+  await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+  await pool?.end();
+  await admin?.end();
+});
+
+describe("the agents of a space, its owner and its members", () => {
+  let space: Space;
+
+  beforeAll(async () => {
+    space = await newSpace();
+  }, 120_000);
+
+  it("lets the owner alone list, count, read and approve a request of a space agent, which runs in the space", async () => {
+    const { requestId, itemId } = await requestDelete(space.id, await createProject(space.id));
+    for (const [method, path, body] of [
+      ["GET", "/approval-requests"],
+      ["GET", "/approval-requests/count"],
+      ["GET", `/approval-requests/${requestId}`],
+      ["PATCH", `/approval-requests/${requestId}`, { decision: "approved" }],
+    ] as const) {
+      await expectOwnerOnly(space, method, path, body);
+    }
+
+    const noThread = { kind: "tick", threadId: null, threadTitle: null };
+    for (const path of ["/approval-requests", "/approval-requests?status=pending"]) {
+      const { rows } = queueBody.parse(await ok(space, space.owner, "GET", path));
+      expect(rows).toEqual([{ id: requestId, source: noThread }]);
+    }
+    expect(await ok(space, space.owner, "GET", "/approval-requests/count")).toEqual({ count: 1 });
+    expect(queueRow.parse(await ok(space, space.owner, "GET", `/approval-requests/${requestId}`))).toEqual({
+      id: requestId,
+      source: noThread,
+    });
+    const decided = await ok(space, space.owner, "PATCH", `/approval-requests/${requestId}`, { decision: "approved" });
+    expect(decided).toMatchObject({ status: "approved", outcome: "decided", source: noThread });
+
+    await execute(space.id, requestId);
+
+    expect(await executionOf(requestId, itemId)).toEqual({ execution_status: "succeeded", deleted: true });
+  });
+
+  it("shows every member a run and its result, the requests to the owner alone and no cost or thread", async () => {
+    const projectItemId = await createProject(space.id);
+    const { requestId, run } = await requestDelete(space.id, projectItemId);
+
+    for (const member of [space.owner, space.editor, space.viewer]) {
+      const { rows } = runListBody.parse(await ok(space, member, "GET", `/agent-runs?projectItemId=${projectItemId}`));
+      expect(rows).toEqual([
+        { id: run.id, costUsd: null, displayStatus: "waiting_approval", attempts: [{ id: run.id, costUsd: null }] },
+      ]);
+      const detail = runBody.parse(await ok(space, member, "GET", `/agent-runs/${run.id}`));
+      expect(detail).toEqual({
+        id: run.id,
+        result: "Asked to delete it",
+        threadId: null,
+        usage: null,
+        trigger: { kind: "tick", threadId: null },
+        ...(member === space.owner ? { approvals: { pending: 1, requestIds: [requestId] } } : {}),
+      });
+    }
+    for (const path of [`/agent-runs?projectItemId=${projectItemId}`, `/agent-runs/${run.id}`]) {
+      expect((await call(space, stranger, "GET", path)).status).toBe(404);
+    }
+    expect((await call(space, space.owner, "POST", "/agent-runs/mcp-credentials", {})).status).toBe(404);
+  });
+
+  it("lets the owner alone read a run's steps and retry it", async () => {
+    const run = await startRun(space.id, await createProject(space.id));
+    await runInTenant(space.id, () => finishAgentRun(pool, run.id, "error", "internal"));
+    await expectOwnerOnly(space, "GET", `/agent-runs/${run.id}/steps`);
+    await expectOwnerOnly(space, "POST", `/agent-runs/${run.id}/retry`);
+
+    expect(await ok(space, space.owner, "GET", `/agent-runs/${run.id}/steps`)).toMatchObject({ steps: [] });
+    const retried = await call(space, space.owner, "POST", `/agent-runs/${run.id}/retry`);
+    expect(retried.status).toBe(202);
+    const { jobKey } = z.object({ jobKey: z.string() }).parse(retried.body);
+    const jobs = await admin.query("SELECT 1 FROM graphile_worker.jobs WHERE key = $1", [jobKey]);
+    expect(jobs.rowCount).toBe(1);
+  });
+
+  it("lets the owner alone set a project's database grant, which the next run obeys", async () => {
+    const projectItemId = await createProject(space.id);
+    const { databaseId } = await createList(space.id);
+    const path = `/projects/${projectItemId}/database-grants`;
+    const add = (run: AgentRunRow) => agentInvoke(space.id, run, "item.create", { databaseId, properties: {} });
+    await expect(add(await startRun(space.id, projectItemId))).resolves.toMatchObject({ databaseId });
+    await expectOwnerOnly(space, "GET", path);
+    await expectOwnerOnly(space, "PATCH", path, { databaseId, access: "none" });
+
+    await ok(space, space.owner, "PATCH", path, { databaseId, access: "none" });
+
+    const { rows } = grantsBody.parse(await ok(space, space.owner, "GET", path));
+    expect(rows).toContainEqual({ databaseId, access: "none" });
+    await expect(add(await startRun(space.id, projectItemId))).rejects.toMatchObject({ status: 403 });
+  });
+
+  it.each([
+    { title: "an approval decision", of: "approval" },
+    { title: "a grant change", of: "grant" },
+  ])("refuses $title of an owner who is demoted while the request runs", async ({ of }) => {
+    const projectItemId = await createProject(space.id);
+    const { requestId } = await requestDelete(space.id, projectItemId);
+    const { databaseId } = await createList(space.id);
+    const [path, body] =
+      of === "approval"
+        ? [`/approval-requests/${requestId}`, { decision: "approved" }]
+        : [`/projects/${projectItemId}/database-grants`, { databaseId, access: "none" }];
+    const setRole = "UPDATE tenant_memberships SET role = $3 WHERE tenant_id = $1 AND user_id = $2";
+    const demotion = await admin.connect();
+    try {
+      // The edge reads the committed role and lets the owner in; the handler's transaction then waits for the row.
+      await demotion.query("BEGIN");
+      await demotion.query(setRole, [space.id, space.owner.userId, "editor"]);
+      const answer = call(space, space.owner, "PATCH", path, body);
+      await expect
+        .poll(async () => {
+          await sleep(20);
+          const waiting = await admin.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+          );
+          return waiting.rowCount;
+        })
+        .toBeGreaterThan(0);
+      await demotion.query("COMMIT");
+
+      const refused = await answer;
+
+      expect(refused.status).toBe(403);
+      expect(errorCode(refused)).toBe("space_owner_required");
+    } finally {
+      demotion.release();
+      await admin.query(setRole, [space.id, space.owner.userId, "owner"]);
+    }
+    const stored = await admin.query(
+      `SELECT (SELECT status FROM approval_requests WHERE id = $1) AS status,
+              (SELECT count(*)::int FROM agent_database_grants WHERE database_id = $2) AS grants`,
+      [requestId, databaseId],
+    );
+    expect(stored.rows).toEqual([{ status: "pending", grants: 0 }]);
+  });
+});
+
+describe("a transfer of a space's ownership", () => {
+  let space: Space;
+
+  beforeAll(async () => {
+    space = await newSpace();
+  }, 120_000);
+
+  function transfer(from: Caller, to: Caller): Promise<Answer> {
+    return send(from, "POST", `/api/spaces/${space.id}/ownership`, { userId: to.userId });
+  }
+
+  async function problemOwners(): Promise<Array<{ category: string; user_id: string }>> {
+    const { rows } = await admin.query<{ category: string; user_id: string }>(
+      "SELECT category, user_id FROM semp_problems WHERE tenant_id = $1 AND resolved_at IS NULL ORDER BY category",
+      [space.id],
+    );
+    return rows;
+  }
+
+  it("hands the new owner the pending and the approved requests, the notifications and the problems", async () => {
+    const { owner, editor } = space;
+    const projectItemId = await createProject(space.id);
+    const pending = await requestDelete(space.id, projectItemId);
+    const approved = await requestDelete(space.id, projectItemId);
+    await ok(space, owner, "PATCH", `/approval-requests/${approved.requestId}`, { decision: "approved" });
+    const failed = await startRun(space.id, projectItemId);
+    await runInTenant(space.id, () => finishAgentRunWithErrorNotification(pool, failed.id, "internal"));
+    expect(await problemOwners()).toEqual([{ category: "agents", user_id: owner.userId }]);
+    expect(await approvalNotifications(pending.requestId)).toEqual([{ user_id: owner.userId, open: true }]);
+
+    expect((await transfer(owner, editor)).status).toBe(200);
+
+    expect(await problemOwners()).toEqual([{ category: "agents", user_id: editor.userId }]);
+    expect(await approvalNotifications(pending.requestId)).toEqual([
+      { user_id: owner.userId, open: false },
+      { user_id: editor.userId, open: true },
+    ]);
+    expect((await call(space, owner, "GET", "/approval-requests")).status).toBe(403);
+    const { rows } = queueBody.parse(await ok(space, editor, "GET", "/approval-requests"));
+    expect(rows.map((row) => row.id)).toEqual([pending.requestId]);
+    await ok(space, editor, "PATCH", `/approval-requests/${pending.requestId}`, { decision: "approved" });
+    for (const { requestId, itemId } of [approved, pending]) {
+      await execute(space.id, requestId);
+      expect(await executionOf(requestId, itemId)).toEqual({ execution_status: "succeeded", deleted: true });
+    }
+  });
+
+  it("notifies a user who owned the space before again", async () => {
+    const { owner, editor } = space;
+    // The space is the editor's after the transfer above.
+    const { requestId } = await requestDelete(space.id, await createProject(space.id));
+
+    expect((await transfer(editor, owner)).status).toBe(200);
+
+    expect(await approvalNotifications(requestId)).toEqual([
+      { user_id: editor.userId, open: false },
+      { user_id: owner.userId, open: true },
+    ]);
+    expect((await transfer(owner, editor)).status).toBe(200);
+    expect(await approvalNotifications(requestId)).toEqual([
+      { user_id: editor.userId, open: false },
+      { user_id: owner.userId, open: false },
+      { user_id: editor.userId, open: true },
+    ]);
+  });
+
+  async function lockWaiters(): Promise<number> {
+    const waiting = await admin.query(
+      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    );
+    return waiting.rowCount ?? 0;
+  }
+
+  // Each writer is handed the pool, as an agent session hands it, so it has to open the transaction itself. `block`
+  // stops it between naming the owner and its insert, without stopping the transfer.
+  const holdRunInserts = (client: PoolClient) => client.query("LOCK TABLE agent_runs IN SHARE MODE");
+
+  it.each([
+    {
+      title: "a new run",
+      block: holdRunInserts,
+      write: (run: AgentRunRow) =>
+        createAgentRun(pool, { projectItemId: run.projectItemId, triggeredBy: "user", task: "Answer" }),
+      stored: "SELECT actor_user_id AS user_id FROM agent_runs WHERE id = $1",
+    },
+    {
+      title: "a chained retry",
+      block: holdRunInserts,
+      write: (run: AgentRunRow) =>
+        createChainedAgentRun(pool, { retryOfRunId: run.id, triggeredBy: "heartbeat", task: "Answer" }),
+      stored: "SELECT actor_user_id AS user_id FROM agent_runs WHERE id = $1",
+    },
+    {
+      title: "an approval request",
+      // An uncommitted request of the same tool call: the writer's insert waits to see whether it commits.
+      block: (client: PoolClient, spaceId: string, run: AgentRunRow) =>
+        client.query(
+          `INSERT INTO approval_requests (tenant_id, agent_run_id, tool_name, risk_class, payload, resource_snapshot, tool_call_id)
+           VALUES ($1, $2, 'probe.tool', 'write', '{}', '{}', 'call-1')`,
+          [spaceId, run.id],
+        ),
+      write: (run: AgentRunRow) =>
+        createPendingApprovalRequest(pool, {
+          agentRunId: run.id,
+          toolName: "probe.tool",
+          riskClass: "write",
+          payload: { moduleToolName: "probe.tool", args: {} },
+          resourceSnapshot: { kind: "module_tool", resourceId: "probe.tool", sha256: null },
+          toolCallId: "call-1",
+        }),
+      stored: "SELECT user_id FROM notifications WHERE source_table = 'approval_requests' AND source_id = $1",
+    },
+  ])("waits for $title that is being written and hands it to the new owner", async ({ block, write, stored }) => {
+    const fresh = await newSpace();
+    const run = await startRun(fresh.id, await createProject(fresh.id));
+    const blocker = await admin.connect();
+    let writing: Promise<{ id: string } | null>;
+    let transferring: Promise<Answer>;
+    try {
+      await blocker.query("BEGIN");
+      await block(blocker, fresh.id, run);
+      writing = runInTenant(fresh.id, () => write(run));
+      await expect.poll(lockWaiters).toBe(1);
+      transferring = send(fresh.owner, "POST", `/api/spaces/${fresh.id}/ownership`, { userId: fresh.editor.userId });
+      await expect.poll(lockWaiters).toBe(2);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+    }
+    const written = await writing;
+
+    expect((await transferring).status).toBe(200);
+    const { rows } = await admin.query(stored, [written?.id]);
+    expect(rows).toEqual([{ user_id: fresh.editor.userId }]);
+  });
+
+  it("runs the instructions' next drift pass for the new owner", async () => {
+    const fresh = await newSpace();
+    const projectItemId = await createProject(fresh.id);
+    await ok(fresh, fresh.owner, "PUT", `/projects/${projectItemId}/agent-guidance`, {
+      sections: { purpose: "Shop", allowed: "Read files", notAllowed: "", generalInstructions: "" },
+      expectedUpdatedAt: null,
+    });
+    expect(
+      (await send(fresh.owner, "POST", `/api/spaces/${fresh.id}/ownership`, { userId: fresh.editor.userId })).status,
+    ).toBe(200);
+    const gateway: AiGatewayClientPort = {
+      async complete() {
+        const contradiction = {
+          subject: { operation: "files.read", databaseId: null },
+          claim: "Reads files",
+          guidanceExcerpt: "Read files",
+          manifestFacts: ["files.read is not granted"],
+          severity: "blocking",
+        };
+        return { content: { contradictions: [contradiction] }, usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    };
+
+    await runInTenant(fresh.id, () => createAgentGuidanceDriftActionForApi(pool, gateway)({ projectItemId }));
+
+    const { rows } = await admin.query(
+      `SELECT g.owner_user_id, n.user_id AS notified, p.user_id AS problem_user
+         FROM project_agent_guidance g, notifications n, semp_problems p
+        WHERE g.tenant_id = $1 AND n.tenant_id = $1 AND p.tenant_id = $1
+          AND n.kind = 'agent_guidance_drift' AND p.category = 'guidance'`,
+      [fresh.id],
+    );
+    const newOwner = fresh.editor.userId;
+    expect(rows).toEqual([{ owner_user_id: newOwner, notified: newOwner, problem_user: newOwner }]);
+  });
+});

@@ -25,9 +25,9 @@ export interface RouteDefinition {
   maxBodyBytes?: number;
   /**
    * Also served at `/api/spaces/<id>/api/...` to a member of the space: `read` to any member, `write` to an owner or
-   * editor. Absent: personal requests only. Not combinable with `admin`.
+   * editor, `owner` to the owner alone. Absent: personal requests only. Not combinable with `admin`.
    */
-  space?: "read" | "write";
+  space?: "read" | "write" | "owner";
 }
 
 /**

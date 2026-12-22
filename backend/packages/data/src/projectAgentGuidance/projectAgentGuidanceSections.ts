@@ -9,7 +9,7 @@ import {
   type ProjectAgentGuidanceSections,
 } from "@alldots/shared";
 import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
-import { getTenantKind, getTenantOwnerUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { assertMemberMayWrite } from "../db/pool.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { guidanceReferenceStore, projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
@@ -61,6 +61,7 @@ export async function requireGuidanceEditor(
 /** The user a new guidance row names: the space's owner in a space, else the actor, who must be the tenant's user. */
 async function requireNewGuidanceOwner(tx: PoolClient, actorUserId: string): Promise<string> {
   assertMemberMayWrite();
+  await holdSpaceOwner(tx);
   const ownerUserId = (await getTenantKind(tx)) === "space" ? await getTenantOwnerUserId(tx) : actorUserId;
   if (ownerUserId === null) throw guidanceOwnerRequired();
   try {

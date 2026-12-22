@@ -161,7 +161,8 @@ The project set on a mail thread never takes part in a send decision.
   depth 32, strings ≤2000 code units, JSON ≤16 KiB with whole entries dropped before containers are cut,
   `argumentsTruncated`. Lists, counts, `PATCH` answers, notifications, push and search are value-free. Widening this is
   a new decision.
-- The `approval_pending` notification goes to the actor of the requesting run.
+- The `approval_pending` notification goes to the actor of the requesting run. A transfer of a space's ownership
+  moves it with the run (*Agents of a space project*).
 
 ### Requests that name a disabled app module's data
 
@@ -614,8 +615,27 @@ space's scope.
 - **Instructions.** In a personal tenant only the user the guidance row names saves it and decides its findings. In a
   space every owner or editor does, also the first time; a new row names the space's active owner, and the
   `agent_guidance_drift_resolved` notification goes to the user the row names.
+- **What members see.** Members see results only. Every member lists a space project's runs and reads one (`GET
+  /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`): the runs whose actor is the space's active owner, how
+  each ended and its result; a run that waits says only that it waits. The detail carries `approvals` for the owner
+  alone. The steps, the retry, the approval requests and the project's database grants are the owner's.
+- **Approvals.** The four approval routes serve a space to its owner, over the requests of the owner's runs, and an
+  approved operation executes in the space.
+- **Costs.** An AI call made in a space carries no run id (*Budgets and accounting*), so a run of a space has no known
+  cost: every `costUsd` and the `usage` of a run are `null` there.
+- **Transfer.** The transaction that changes the two roles also hands the agents to the new owner
+  (`handOverSpaceAgents`, `backend/packages/data/src/tenancy/spaceAgentHandover.ts`): the new owner becomes the actor
+  of every run of the previous owner, the recorded actor of every generic operation request of theirs that is pending or
+  approved and not yet executed (its replay compares it with the run), the owner of every instruction row and the user
+  of every active `agents` and `guidance` problem they held. The previous owner's `approval_pending` notifications of
+  pending requests are resolved, the new owner gets one for each, and both badges are refreshed. A run's creation, an
+  approval request's creation and a new instruction row first hold the space's active memberships `FOR SHARE`
+  (`holdSpaceOwner`), so a concurrent transfer either waits and moves what they wrote or commits before they name the
+  owner. An agent session open across a transfer keeps the previous owner as its actor, so a destructive operation it
+  asks for afterwards is refused `owner_violation`.
 - **Tick threads.** A heartbeat run has its tick thread as in a personal tenant, and a space does not serve it: the Semp
-  routes are personal only and the heartbeat list answers a `null` `threadId`.
+  routes are personal only, and the heartbeat list, a run's detail and an approval request answered in a space name no
+  thread.
 - **Problems.** A failed run, a reply that left a failed tool call and a failed or interrupted continuation after an
   approval outcome raise their problem for the tenant's owner, whose `semp_problem` notification is the push. The repair
   of interrupted replies at startup does the same in every tenant.

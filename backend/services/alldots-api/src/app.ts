@@ -48,8 +48,12 @@ import { createSearchRoutes } from "./searchHandler.js";
 import { createPropertyRoutes } from "./propertiesHandler.js";
 import { createViewRoutes } from "./viewsHandler.js";
 import { createMcpAgentPageRequestListener } from "./mcpAgentPageHandler.js";
-import { createApprovalRequestsRequestListener } from "./approvalRequestsHandler.js";
-import { createAgentRunRequestListener } from "./agentRunHandler.js";
+import {
+  createApprovalRequestsRequestListener,
+  isApprovalRequestDecisionPath,
+  isApprovalRequestReadPath,
+} from "./approvalRequestsHandler.js";
+import { createAgentRunRequestListener, isAgentRunReadPath, isAgentRunRetryPath } from "./agentRunHandler.js";
 import { createAuthRequestListener } from "./authHandler.js";
 import { createNotificationsRequestListener, isNotificationVisitPath } from "./notificationsHandler.js";
 import { createSetupRequestListener } from "./setupHandler.js";
@@ -168,7 +172,8 @@ export function createResourceRouteDefinitions(
  * Module custom routes are tried first, then the generic resource routes through `mountRoutes`;
  * `mcpAgentPageListener` answers 404 for anything left unmatched. A request in the form
  * `/api/spaces/<id>/api/<rest>` is `/api/<rest>` in that space: only a custom or resource route that declares `space`,
- * and the content listeners (page Markdown, files, blobs, schema), serve it; anything else answers 404.
+ * and the content listeners (page Markdown, files, recordings, blobs, schema, notification visits, approval requests
+ * and agent runs), serve it; anything else answers 404.
  */
 export async function createDispatcher(
   pool: Pool,
@@ -346,7 +351,7 @@ export async function createDispatcher(
     withTraceContext({}, () => dispatchTraced(req, res));
   }
 
-  // Each listener chooses `read` or `write` for its own space form, so the table carries no access of its own.
+  // Each listener chooses `read`, `write` or `owner` for its own space form, so the table carries no access of its own.
   const contentListenerRoutes: readonly ContentListenerRoute[] = [
     { method: "GET", matches: isPageMarkdownPath, listener: pageMarkdownListener },
     { method: "PUT", matches: isPageMarkdownPath, listener: pageReplaceListener },
@@ -357,6 +362,10 @@ export async function createDispatcher(
     { method: "POST", matches: (pathname) => pathname === "/api/blobs", listener: blobUploadListener },
     { method: "GET", matches: (pathname) => pathname.startsWith("/api/blobs/"), listener: blobsListener },
     { method: "POST", matches: isNotificationVisitPath, listener: notificationsListener },
+    { method: "GET", matches: isApprovalRequestReadPath, listener: approvalRequestsListener },
+    { method: "PATCH", matches: isApprovalRequestDecisionPath, listener: approvalRequestsListener },
+    { method: "GET", matches: isAgentRunReadPath, listener: agentRunListener },
+    { method: "POST", matches: isAgentRunRetryPath, listener: agentRunListener },
   ];
 
   function dispatchContentListener(req: IncomingMessage, res: ServerResponse, spaceId?: string): boolean {

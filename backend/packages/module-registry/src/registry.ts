@@ -108,7 +108,7 @@ export interface ModuleCustomRouteDefinition {
   path: string;
   handler: unknown;
   maxBodyBytes?: number;
-  space?: "read" | "write";
+  space?: "read" | "write" | "owner";
 }
 
 export interface ModuleMigrationProjection {

@@ -415,15 +415,15 @@ describe("deleting spaces and the accounts of their members", () => {
              VALUES ($1, 'tool', 'read', '{}', '{}', 'approved', $2)`,
             [run.id, member.userId],
           );
-          // A failed run or transcription the member started leaves them a problem with its notification.
+          // A failed transcription the member started leaves them a problem with its notification.
           await raiseProblem(client, {
             userId: member.userId,
-            category: "agents",
-            kind: "agentRun",
+            category: "transcription",
+            kind: "transcriptionFailed",
             severity: "warning",
             sourceTable: "agent_runs",
             sourceId: run.id,
-            dedupeKey: `agents:run:${run.id}`,
+            dedupeKey: `transcription:${run.id}`,
             occurrenceKey: run.id,
           });
           await patchNotificationPreferences(client, member.userId, { reminders: false });

@@ -184,8 +184,9 @@ isolation case.
   `i % SPACE_ROUTE_PARTS + 1`, and each part seeds a space world of its own. An entry without `space` answers every
   one of them 404, like an unknown route. A `read` entry answers its success status to every member of A and the 404
   of an unknown space to the others. A `write` entry succeeds for the owner and the editor, answers a viewer 403
-  `space_read_only` and the others that 404, and a refused caller leaves A's rows as they were, compared per table by
-  a digest Postgres computes. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose declared
+  `space_read_only` and the others that 404. An `owner` entry succeeds for the owner, answers an editor and a viewer
+  403 `space_owner_required` and the others that 404. A refused caller leaves A's rows as they were, compared per table
+  by a digest Postgres computes. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose declared
   `space` differs from the entry fails these cases. For each id such a request names, an id that exists only in space
   B or in the owner's personal tenant answers like a random id.
 - `tenantIsolationRealtime.test.ts` shows that a write in a space reaches no member's socket and no other tenant's, and

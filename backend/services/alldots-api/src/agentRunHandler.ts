@@ -16,6 +16,7 @@ import {
   getAgentRunUsage,
   getHeartbeatOccurrenceStatus,
   getRetrySuccessorId,
+  getTenantOwnerUserId,
   isAgentRunHistoryTruncated,
   isAgentRunReplyHistoryTruncated,
   isAgentRunStepReadSettled,
@@ -35,8 +36,7 @@ import type { ModuleRegistry } from "@alldots/module-registry";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
 import { assertUuid } from "./adapter/requestValidation.js";
 import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope } from "./adapter/requestScope.js";
 import { logger } from "./logger.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -45,6 +45,15 @@ const AGENT_RUN_PATH = /^\/api\/agent-runs\/([^/]+)$/;
 const AGENT_RUN_STEPS_PATH = /^\/api\/agent-runs\/([^/]+)\/steps$/;
 const AGENT_RUN_RETRY_PATH = /^\/api\/agent-runs\/([^/]+)\/retry$/;
 const MCP_CREDENTIALS_PATH = "/api/agent-runs/mcp-credentials";
+
+/** One run and its steps: the paths `GET` serves in a space. */
+export function isAgentRunReadPath(pathname: string): boolean {
+  return pathname !== MCP_CREDENTIALS_PATH && (AGENT_RUN_PATH.test(pathname) || AGENT_RUN_STEPS_PATH.test(pathname));
+}
+
+export function isAgentRunRetryPath(pathname: string): boolean {
+  return AGENT_RUN_RETRY_PATH.test(pathname);
+}
 
 interface MintMcpCredentialRequestBody {
   projectItemId?: unknown;
@@ -180,8 +189,8 @@ async function queueRetryOfHeartbeatRun(client: PoolClient, run: AgentRunRow): P
 
 /**
  * `GET /api/agent-runs/:id`: one run with its derived detail, error fields and usage in the session
- * user's locale. A run whose `actorUserId` is not the session user answers the 404 of an unknown id
- * before anything else is read. With `?messageId=` the detail describes that one reply of a chat
+ * user's locale. In the personal form a run whose `actorUserId` is not the session user answers the
+ * 404 of an unknown id before anything else of the run is read. With `?messageId=` the detail describes that one reply of a chat
  * run; a message that is no assistant message of the run answers the same 404, and a non-chat run
  * answers with the whole run.
  *
@@ -192,6 +201,10 @@ async function queueRetryOfHeartbeatRun(client: PoolClient, run: AgentRunRow): P
  * `nextCursor`, with `truncatedHistory` when retention removed the opening events. Same 404 rule
  * and `?messageId=` scoping as the detail.
  *
+ * In a space the detail is any member's and answers the runs whose actor is the space's active owner, with a `null`
+ * thread and `usage`, and with `approvals` for the owner alone. The steps and the retry are the owner's.
+ * `mcp-credentials` serves no space.
+ *
  * `POST /api/agent-runs/mcp-credentials` mints a single-run `agent_run` plus an opaque credential
  * restricted to a capability subset (core ids and, with `moduleRegistry`, active module capability
  * ids). The token is returned exactly once; only its hash is persisted.
@@ -199,13 +212,15 @@ async function queueRetryOfHeartbeatRun(client: PoolClient, run: AgentRunRow): P
  * Every route requires an authenticated human session.
  */
 export function createAgentRunRequestListener(pool: Pool, moduleRegistry?: ModuleRegistry) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
 
     try {
-      const identity = await authenticateRequest(pool, req);
+      // Every member reads a run; its steps and its retry are the owner's.
+      const access = req.method === "GET" && AGENT_RUN_PATH.test(url.pathname) ? "read" : "owner";
+      const { identity, run: inRequestScope } = await openRequestScope(pool, req, spaceId, access);
 
-      await runInTenant(identity.tenantId, async () => {
+      await inRequestScope(async () => {
         if (url.pathname === MCP_CREDENTIALS_PATH) {
           if (req.method !== "POST") {
             sendJson(res, 404, { error: "Not found" });
@@ -312,24 +327,33 @@ export function createAgentRunRequestListener(pool: Pool, moduleRegistry?: Modul
         const messageId = parseMessageIdParam(url);
         const detail = await withTransaction(pool, async (client) => {
           const run = await getAgentRun(client, agentRunId);
-          if (!run || run.actorUserId !== identity.user.id) return null;
+          // A space's runs are those of its active owner, whoever reads them.
+          const actorUserId = spaceId === undefined ? identity.user.id : await getTenantOwnerUserId(client);
+          if (!run || run.actorUserId !== actorUserId) return null;
           const reply = await resolveReply(client, run, messageId, identity.user.locale);
           if (reply === null) return null;
           // A run that closed as done may have an incomplete reply; read it once for both fields. A
           // reply-scoped read reads no whole-run outcome.
           const replyOutcome =
             reply === undefined && run.status === "done" ? await getAgentRunReplyOutcome(client, run) : null;
-          const runDetail = await getAgentRunDetail(client, run, replyOutcome, reply);
+          const { approvals, ...runDetail } = await getAgentRunDetail(client, run, replyOutcome, reply);
           const incompleteReply =
             runDetail.displayStatus === "error" && replyOutcome?.outcome === "incomplete" ? replyOutcome : null;
-          return {
+          const answer = {
             ...run,
             retriedByRunId: await getRetrySuccessorId(client, run.id),
             ...(reply === undefined ? {} : { startedAt: reply.startedAt }),
             ...runDetail,
+            // Requests are told to the person who decides them: the run's actor.
+            ...(run.actorUserId === identity.user.id ? { approvals } : {}),
             ...(await agentRunErrorFields(run, identity.user.locale, incompleteReply)),
-            usage: await getAgentRunUsage(client, run.id, toManifestLocale(identity.user.locale), reply?.messageId),
           };
+          if (spaceId === undefined) {
+            const locale = toManifestLocale(identity.user.locale);
+            return { ...answer, usage: await getAgentRunUsage(client, run.id, locale, reply?.messageId) };
+          }
+          // A space serves no thread, and its AI calls carry no run id, so a run's cost is not known.
+          return { ...answer, threadId: null, trigger: { ...answer.trigger, threadId: null }, usage: null };
         });
         if (!detail) {
           sendJson(res, 404, { error: "Not found" });
@@ -355,8 +379,8 @@ export function createAgentRunRequestListener(pool: Pool, moduleRegistry?: Modul
    * unhandled rejection and exit the process. A synchronous boundary confines it to a 500 for the
    * one request.
    */
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

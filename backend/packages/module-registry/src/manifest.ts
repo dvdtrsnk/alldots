@@ -163,7 +163,7 @@ export interface ModuleCustomRouteDescriptor {
   /** The largest request body the route reads, in bytes; the adapter's 1 MiB without it. */
   maxBodyBytes?: number;
   /** Served in a space for a member who may read (`read`) or write (`write`); absent: personal requests only. */
-  space?: "read" | "write";
+  space?: "read" | "write" | "owner";
 }
 
 /** One end of a link rule: a property of a database. */
@@ -523,7 +523,7 @@ const moduleCustomRouteDescriptorSchema = z.object({
   handlerExport: z.string().min(1),
   justification: z.enum(CUSTOM_ROUTE_JUSTIFICATIONS),
   maxBodyBytes: z.number().int().positive().optional(),
-  space: z.enum(["read", "write"]).optional(),
+  space: z.enum(["read", "write", "owner"]).optional(),
 });
 
 const moduleLinkRuleEndpointSchema = z.strictObject({

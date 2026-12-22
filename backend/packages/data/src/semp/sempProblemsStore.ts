@@ -179,6 +179,19 @@ export async function resolveProblem(
   return changed;
 }
 
+/** Hands the active `agents` and `guidance` problems of `fromUserId` in the tenant in scope to `toUserId`. */
+export async function reassignAgentProblems(
+  client: PoolClient,
+  input: { fromUserId: string; toUserId: string },
+): Promise<void> {
+  const result = await client.query(
+    `UPDATE semp_problems SET user_id = $2
+      WHERE user_id = $1 AND category IN ('agents', 'guidance') AND resolved_at IS NULL`,
+    [input.fromUserId, input.toUserId],
+  );
+  if ((result.rowCount ?? 0) > 0) publishSempStatusInvalidation(client);
+}
+
 /** Deletes every problem of `userId` in the tenant in scope, with its occurrences; returns how many problems. */
 export async function deleteUserProblems(client: PoolClient, userId: string): Promise<number> {
   const result = await client.query("DELETE FROM semp_problems WHERE user_id = $1", [userId]);

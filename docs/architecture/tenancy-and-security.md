@@ -141,13 +141,16 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   and the time zone runs in the space's scope; the time zone is written to the System settings item through the
   choke point. The owner's own row is changed only by a transfer, which makes the chosen active member the owner
   and the previous owner an `editor` in one transaction (409 `space_member_is_owner` for any other change that
-  names the owner).
+  names the owner). A transfer's transaction runs in the space's scope and also moves what the previous owner held for
+  the space's agents to the new owner: runs, pending and unexecuted approval requests, their notifications,
+  instructions and agent problems (`agents-approvals-and-ai.md`, *Agents of a space project*).
 - Every write of these actions takes its locks in one order: the space's `tenants` row `FOR NO KEY UPDATE`, then
   the membership rows involved `FOR UPDATE` in `user_id` order, then invitation rows. `FOR NO KEY UPDATE` serializes
   the membership changes of a space without waiting for the foreign-key checks of rows that requests write in the
   space, which a `FOR UPDATE` would; a request holds its own membership `FOR SHARE` from its first statement, so a
   `FOR UPDATE` on `tenants` could deadlock with it. A request's transaction and a change of the same member's
-  membership wait for each other on that row.
+  membership wait for each other on that row. A writer that names the space's owner in what a transfer moves
+  (`holdSpaceOwner`) holds every active membership row `FOR SHARE`, in `user_id` order.
 - A space has no single tenant user: no row of `users` is bound to it, and its members are only
   memberships. Code that asks for "the user of this tenant" belongs to one of four classes, each with its own
   lookup in `backend/packages/data/src/auth/usersStore.ts`:
@@ -367,8 +370,8 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
 `/api/<rest>` (`createDispatcher`, `app.ts`). The space id is a claim until the membership is checked.
 
 - **Path.** The dispatcher strips `/api/spaces/<id>`, keeps the query string and offers the inner path to the custom
-  and resource routes that declare `space` (`read` or `write`; absent means personal only; `mountRoutes` refuses a route
-  that declares `space` together with `admin`), then to the content listeners. The routes that serve a space are the
+  and resource routes that declare `space` (`read`, `write` or `owner`; absent means personal only; `mountRoutes`
+  refuses a route that declares `space` together with `admin`), then to the content listeners. The routes that serve a space are the
   ones whose `routeMatrix/` entry declares `space`: items, relations, value links, pages (read, ensure, subpages,
   duplicate, title, convert, version restore, changes), databases, properties and options, views and curated view
   items, queries, search, the trash lists and restore, and the task and event series: a task's recurrence (set,
@@ -385,9 +388,13 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
   an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
   refuses a viewer's materialization of a series occurrence), its tasks and its transcripts' action items (`read`). The
-  habit routes and an event's people, invitations and attendance stay personal. The content listeners are the page
+  habit routes and an event's people, invitations and attendance stay personal. A space project's runs are any
+  member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
+  (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
+  database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`. The content listeners are the page
   Markdown read (`read`), replace and insert (`write`), `POST /api/files`, `POST /api/blobs` and `POST /api/recordings`
-  (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`). Every other path in the space form, the remaining bespoke listeners and personal-only
+  (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`) and the approval request
+  and run paths above. Every other path in the space form, the remaining bespoke listeners and personal-only
   routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
 - **Session only.** A space-scoped path accepts a session. An MCP run credential presented as the bearer token, which
   the page Markdown insert and replace listeners accept in the personal form, answers the same 404 on every space-scoped
@@ -395,18 +402,20 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
 - **Edge check.** After authentication and before the body is read, `resolveSpaceIdentity` reads the session user's
   `active` membership in the named tenant, which must be an `active` tenant of kind `space`. A user without one (not a
   member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body. A `viewer` on a
-  `write` route is refused 403 `space_read_only`. The handler then runs in `runInSpace`, whose scope carries the acting
+  `write` route is refused 403 `space_read_only`, and an editor or a viewer on an `owner` route 403
+  `space_owner_required`. The handler then runs in `runInSpace`, whose scope carries the acting
   member (user id and the role the edge read), with an identity whose `tenantId` is the space, `role` is `member` and
   `spaceRole` is the member's role. Nothing in a space-scoped request reads the personal tenant from the identity. The
   content listeners, which read their own body or answer non-JSON, make the same check: each enters its tenant through
   `openRequestScope` (`adapter/requestScope.ts`), which in the personal form authenticates and runs in the session's
-  tenant, and in the space form authenticates, calls `resolveSpaceIdentity` with the listener's `read` or `write` and
-  runs in `runInSpace`. A blob written in a space's scope lands under the space, because its storage key is prefixed with
+  tenant, and in the space form authenticates, calls `resolveSpaceIdentity` with the listener's `read`, `write` or
+  `owner` and runs in `runInSpace`. A blob written in a space's scope lands under the space, because its storage key is prefixed with
   the tenant of the scope.
 - **Every transaction.** Each transaction opened in a scope with a member (`withTransaction`, `pool.query`, and the
   session of `pool.connect()`) re-reads the membership with `lockActiveMembership` (`FOR SHARE`) right after setting
   the tenant and before its first statement. A membership that is no longer `active`, or in a space that is no longer
-  `active`, fails it with the same 404, and a change of state or role waits for a `withTransaction` or `pool.query` transaction that holds the row. The session of
+  `active`, fails it with the same 404, and a change of state or role waits for a `withTransaction` or `pool.query` transaction that holds the row. In a request of an
+  `owner` route, whose scope says so, a re-read role other than `owner` fails it with 403 `space_owner_required`. The session of
   `pool.connect()` runs no transaction of its own, so its read holds the row for one statement only. A scope without a
   member (personal requests, system work, queue jobs) opens transactions as before.
 - **Viewers.** A `viewer` is refused twice: at the route (`write` routes, before the body) and in the choke point,

@@ -7,12 +7,15 @@ import { createTestTenant } from "@alldots/data/testSupport";
 import {
   agentGuidanceDriftFindingsStore,
   CORE_AGENT_RUN_ACTION_ID,
+  createAgentRun,
   createChokePoint,
   createHeartbeat,
   createDocStore,
   createItemWithClient,
+  createPendingApprovalRequest,
   createRelationWithClient,
   ensureItemAutomation,
+  finishAgentRun,
   transcriptionSourceLink,
   writeComputed,
   TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY,
@@ -123,6 +126,10 @@ interface SpaceRowIds extends StableSpaceRows {
   findingId: string;
   /** Not named by a request as an id: the version of the instructions of `projectItemId`. */
   guidanceUpdatedAt: string;
+  /** A failed run of `heartbeatId` that can be retried. */
+  runId: string;
+  /** A pending approval request of a finished run of `projectItemId`. */
+  approvalRequestId: string;
 }
 
 type SpaceIdSlot = Exclude<
@@ -443,6 +450,36 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       await ensureItemAutomation(client, item.id);
       return item.id;
     });
+    const { runId, approvalRequestId } = await withTransaction(pool, async (client) => {
+      // Raw SQL: only the sweep inserts an occurrence, at a time the test cannot set.
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO heartbeat_occurrences (heartbeat_id, scheduled_for, rule_snapshot, status)
+         VALUES ($1, now(), '{"kind":"interval","minutes":60}'::jsonb, 'failed') RETURNING id`,
+        [heartbeat.id],
+      );
+      const failed = await createAgentRun(client, {
+        projectItemId: project.id,
+        heartbeatId: heartbeat.id,
+        heartbeatOccurrenceId: rows[0]!.id,
+        triggeredBy: "heartbeat",
+        task: "Probe",
+      });
+      await finishAgentRun(client, failed.id, "error", "internal");
+      const asking = await createAgentRun(client, {
+        projectItemId: project.id,
+        triggeredBy: "heartbeat",
+        task: "Probe",
+      });
+      await finishAgentRun(client, asking.id, "done", "Asked");
+      const request = await createPendingApprovalRequest(client, {
+        agentRunId: asking.id,
+        toolName: "probe.tool",
+        riskClass: "write",
+        payload: { moduleToolName: "probe.tool", args: {} },
+        resourceSnapshot: { kind: "module_tool", resourceId: "probe.tool", sha256: null },
+      });
+      return { runId: failed.id, approvalRequestId: request.id };
+    });
     const eventRelation = (await chokePoint.listProperties(transcriptsDatabaseId)).find(
       (candidate) => candidate.key === "event",
     );
@@ -482,6 +519,8 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       heartbeatId: heartbeat.id,
       findingId: finding.id,
       guidanceUpdatedAt: guidance.updatedAt,
+      runId,
+      approvalRequestId,
     };
   });
 }
@@ -516,6 +555,9 @@ async function spaceFootprint(tenantId: string): Promise<Record<string, TableFoo
     "project_heartbeats",
     "project_agent_guidance",
     "agent_guidance_drift_findings",
+    "agent_runs",
+    "approval_requests",
+    "agent_database_grants",
   ];
   // `table` is a fixed literal from the `tables` array above, never caller input.
   const statement = tables
@@ -547,6 +589,39 @@ interface SpaceCase {
  * One case per entry that declares `space`. An entry without it needs none: its space form is refused for everyone.
  */
 export const SPACE_CASES: Record<string, SpaceCase> = {
+  "approval queue": { success: 200, slots: [], build: () => GET("/api/approval-requests") },
+  "approval request count": { success: 200, slots: [], build: () => GET("/api/approval-requests/count") },
+  "approval request detail": {
+    success: 200,
+    slots: ["approvalRequestId"],
+    build: (ids) => GET(`/api/approval-requests/${ids.approvalRequestId}`),
+  },
+  "approval decision": {
+    success: 200,
+    slots: ["approvalRequestId"],
+    build: (ids) => PATCH(`/api/approval-requests/${ids.approvalRequestId}`, { decision: "rejected" }),
+  },
+  "list agent runs": {
+    success: 200,
+    slots: ["projectItemId"],
+    // The list of an unknown or foreign project is empty.
+    foreignStatus: 200,
+    build: (ids) => GET(`/api/agent-runs?projectItemId=${ids.projectItemId}`),
+  },
+  "agent run detail": { success: 200, slots: ["runId"], build: (ids) => GET(`/api/agent-runs/${ids.runId}`) },
+  "agent run steps": { success: 200, slots: ["runId"], build: (ids) => GET(`/api/agent-runs/${ids.runId}/steps`) },
+  "retry agent run": { success: 202, slots: ["runId"], build: (ids) => POST(`/api/agent-runs/${ids.runId}/retry`) },
+  "project database grants": {
+    success: 200,
+    slots: ["projectItemId"],
+    build: (ids) => GET(`/api/projects/${ids.projectItemId}/database-grants`),
+  },
+  "project database grant set": {
+    success: 200,
+    slots: ["projectItemId", "databaseId"],
+    build: (ids) =>
+      PATCH(`/api/projects/${ids.projectItemId}/database-grants`, { databaseId: ids.databaseId, access: "none" }),
+  },
   "project heartbeats": {
     success: 200,
     slots: ["projectItemId"],
@@ -1120,26 +1195,32 @@ export function registerSpaceRoutePart(part: number): void {
         });
         return;
       }
+      const level = entry.space;
 
       it(label, async () => {
         const run = SPACE_CASES[entry.name];
         if (!run) throw new Error(`no space case for '${entry.name}'`);
         const { owner, editor, viewer, onlyB, nobody, spaceAId } = spaceWorld;
-        const writers = entry.space === "write" ? [owner, editor] : [owner, editor, viewer];
+        const permitted = { read: [owner, editor, viewer], write: [owner, editor], owner: [owner] }[level];
+        const refusals = {
+          read: { members: [], code: "" },
+          write: { members: [viewer], code: "space_read_only" },
+          owner: { members: [editor, viewer], code: "space_owner_required" },
+        }[level];
 
-        for (const member of writers) {
+        for (const member of permitted) {
           const answer = await send(member, inSpaceForm(spaceAId, run.build(await spaceRowsOf(spaceAId), member)));
           expect(answer.status, `${member.email}: ${answer.text}`).toBe(run.success);
         }
         // A refused request consumes nothing, so the refused callers share one set of rows.
         const refusedRows = await spaceRowsOf(spaceAId);
-        if (entry.space === "write") {
-          const request = run.build(refusedRows, viewer);
+        for (const member of refusals.members) {
+          const request = run.build(refusedRows, member);
           const before = await spaceFootprint(spaceAId);
-          const refused = await send(viewer, inSpaceForm(spaceAId, request));
-          expect(refused.status, refused.text).toBe(403);
-          expect(readString(refused.text, "error", "code")).toBe("space_read_only");
-          expect(await spaceFootprint(spaceAId)).toEqual(before);
+          const refused = await send(member, inSpaceForm(spaceAId, request));
+          expect(refused.status, `${member.email}: ${refused.text}`).toBe(403);
+          expect(refused.text).toContain(`"${refusals.code}"`);
+          expect(await spaceFootprint(spaceAId), "the refused member wrote").toEqual(before);
         }
         for (const stranger of [onlyB, nobody]) {
           const request = run.build(refusedRows, stranger);

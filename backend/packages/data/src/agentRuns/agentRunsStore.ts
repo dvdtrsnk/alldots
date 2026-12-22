@@ -1,6 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import { assertKnownValue } from "../dbRowValidation.js";
-import { getTenantKind, getTenantOwnerUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { withTransaction, requireSingleRow } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
@@ -142,12 +142,17 @@ async function resolveActorUserId(
     if (parent) return parent.actorUserId;
     if (userId) return userId;
   }
+  await holdSpaceOwner(client);
   const ownerUserId = await getTenantOwnerUserId(client);
   if (!ownerUserId) throw new Error("Cannot create an agent run: the current tenant has no user");
   return ownerUserId;
 }
 
 export async function createAgentRun(client: Pool | PoolClient, input: CreateAgentRunInput): Promise<AgentRunRow> {
+  // In a space the hold on its owner has to last until the run is inserted, so a bare pool gets one transaction.
+  if (client instanceof Pool && (await getTenantKind(client)) === "space") {
+    return withTransaction(client, (c) => createAgentRun(c, input));
+  }
   let parent: AgentRunRow | null = null;
   if (input.parentRunId) {
     parent = await getAgentRun(client, input.parentRunId);
@@ -182,12 +187,17 @@ export async function createAgentRun(client: Pool | PoolClient, input: CreateAge
 
 /**
  * `null` when the run was already retried: the unique key on `(tenant_id, retry_of_run_id)` decides inside the
- * insert, so of two concurrent callers exactly one gets a row. The retry takes the retried run's actor.
+ * insert, so of two concurrent callers exactly one gets a row. The retry takes the retried run's actor, read after any
+ * running ownership transfer of a space committed.
  */
 export async function createChainedAgentRun(
   client: Pool | PoolClient,
   input: CreateAgentRunInput & { retryOfRunId: string },
 ): Promise<AgentRunRow | null> {
+  if (client instanceof Pool && (await getTenantKind(client)) === "space") {
+    return withTransaction(client, (c) => createChainedAgentRun(c, input));
+  }
+  await holdSpaceOwner(client);
   const { rows } = await client.query<AgentRunDbRow>(
     `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id)
      SELECT $2, $3, $4, r.id, $5, $6, $7, $8, $9, $10, r.actor_user_id
@@ -216,6 +226,17 @@ export async function createChainedAgentRun(
     throw new NotFoundError(`Agent run '${input.retryOfRunId}' not found`);
   }
   return null;
+}
+
+/** Every run of the tenant in scope whose actor is `fromUserId` gets `toUserId`. */
+export async function reassignAgentRunActor(
+  client: PoolClient,
+  input: { fromUserId: string; toUserId: string },
+): Promise<void> {
+  await client.query("UPDATE agent_runs SET actor_user_id = $2 WHERE actor_user_id = $1", [
+    input.fromUserId,
+    input.toUserId,
+  ]);
 }
 
 export async function getRetrySuccessorId(client: Pool | PoolClient, runId: string): Promise<string | null> {
