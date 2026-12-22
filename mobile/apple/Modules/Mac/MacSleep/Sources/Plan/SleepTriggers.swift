@@ -116,7 +116,7 @@ private extension SleepTriggers {
             }
             Button(role: .destructive) { delete(trigger) } label: { Text("sleep.trigger.delete", bundle: .module) }
         }
-        .macPopover(item: edited { !$0.isNew && $0.id == trigger.id }, edge: .leading, width: 300) { editor($0) }
+        .macPopover(item: edited { !$0.isNew && $0.id == trigger.id }, width: 300) { editor($0) }
     }
 
     func editor(_ editing: SleepTriggerEditing) -> some View {
@@ -269,6 +269,7 @@ private extension SleepTriggerEditor {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .buttonSizing(.flexible)
         .accessibilityIdentifier(MacSleepIdentifiers.triggerDirection)
     }
 

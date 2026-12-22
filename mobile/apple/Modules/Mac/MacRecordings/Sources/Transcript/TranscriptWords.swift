@@ -71,6 +71,7 @@ private extension TranscriptWords {
                             query: state.query,
                             showsSpeaker: place == 0 || state.segments[place - 1].speaker != segment.speaker
                                 || !state.query.isEmpty,
+                            isMenuOpen: state.speakerMenu == segment.speaker,
                             store: store
                         )
                         .id(segment.index)
@@ -123,6 +124,9 @@ private struct TranscriptSegment: View {
     let query: String
     /// Whether the voice is named: not when it only goes on.
     let showsSpeaker: Bool
+    /// Whether the voice is the one being given to somebody.
+    let isMenuOpen: Bool
+    /// Not observed, so that the lines a tick of the player leaves alone are not drawn again.
     let store: TranscriptStore
     @State private var isHovering = false
     @Environment(\.macTextScale)
@@ -133,7 +137,7 @@ private struct TranscriptSegment: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             timeButton
             VStack(alignment: .leading, spacing: 2) {
-                if showsSpeaker { TranscriptSpeaker(segment: segment, store: store) }
+                if showsSpeaker { TranscriptSpeaker(segment: segment, isMenuOpen: isMenuOpen, store: store) }
                 Text(highlighted)
                     .font(.system(size: 14 * textScale))
                     .lineSpacing(2)
@@ -217,6 +221,7 @@ private struct TranscriptSpeaker: View {
 
     // MARK: - Dependencies
     let segment: TranscriptSegmentRow
+    let isMenuOpen: Bool
     let store: TranscriptStore
     /// Whether the popover belongs to this line: a voice speaks on many.
     @State private var isAsking = false
@@ -247,7 +252,7 @@ private struct TranscriptSpeaker: View {
 
     private var isShown: Binding<Bool> {
         Binding(
-            get: { isAsking && store.state.speakerMenu == segment.speaker },
+            get: { isAsking && isMenuOpen },
             set: { isOpen in
                 guard !isOpen else { return }
                 isAsking = false

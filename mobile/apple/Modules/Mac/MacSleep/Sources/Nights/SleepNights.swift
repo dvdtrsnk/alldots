@@ -210,7 +210,9 @@ private struct SleepNightColumn: View {
             .overlay(alignment: .top) {
                 if night.isChanged { SleepChangedMark().frame(width: 7, height: 7).padding(.top, 5) }
             }
-            .frame(width: 20, height: max(CGFloat(range.place(night.end)) * height - top, 6))
+            .frame(maxWidth: 20)
+            .padding(.horizontal, 4)
+            .frame(height: max(CGFloat(range.place(night.end)) * height - top, 6))
             .offset(y: top)
     }
 
