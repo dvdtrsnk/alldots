@@ -53,9 +53,15 @@ final class MailCommandTests: XCTestCase {
         ]
         for (press, command) in keys { XCTAssertEqual(MailKeys.command(press, face: face), command) }
         XCTAssertEqual(MailKeys.command(MacKeyPress(.character("e")), face: MailFace(isPutAway: true)), .restore)
-        XCTAssertEqual(MailKeys.step(MacKeyPress(.character("j"))), 1)
-        XCTAssertEqual(MailKeys.step(MacKeyPress(.character("k"))), -1)
-        XCTAssertNil(MailKeys.step(MacKeyPress(.character("j"), isCommand: true)))
+    }
+
+    func testTheKeysThatMoveInTheList() {
+        let steps: [(MacKeyPress.Key, Int?)] = [
+            (.character("j"), 1), (.downArrow, 1), (.character("k"), -1), (.upArrow, -1), (.home, -7), (.end, 7),
+            (.character("e"), nil)
+        ]
+        for (key, step) in steps { XCTAssertEqual(MailKeys.step(MacKeyPress(key), count: 7), step) }
+        XCTAssertNil(MailKeys.step(MacKeyPress(.downArrow, isCommand: true), count: 7))
     }
 
     func testTheMenuOffersToFileOrToPutBackAndRunsWhatIsPicked() {

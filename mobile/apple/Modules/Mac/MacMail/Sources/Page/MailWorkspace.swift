@@ -57,7 +57,7 @@ final class MailWorkspace: ObservableObject {
 
     private struct OpenRow {
 
-        let thread: MailThreadItem
+        var thread: MailThreadItem
         let index: Int
         let view: [String?]
     }
@@ -78,7 +78,12 @@ final class MailWorkspace: ObservableObject {
         guard let openRow, openRow.view == threads.state.view, !leaving.contains(openRow.thread.id),
             !rows.contains(where: { $0.id == openRow.thread.id })
         else { return rows }
-        rows.insert(openRow.thread.read(), at: min(openRow.index, rows.count))
+        // The newest thread is first, but in the results of a search.
+        let time = openRow.thread.lastMessageAt
+        let place = threads.state.search.isEmpty
+            ? rows.firstIndex { $0.lastMessageAt < time } ?? rows.count
+            : min(openRow.index, rows.count)
+        rows.insert(openRow.thread, at: place)
         return rows
     }
 
@@ -167,6 +172,8 @@ final class MailWorkspace: ObservableObject {
                 cursor.follow(from: old.map(\.id), to: ids)
                 close()
                 if let next = cursor.current { select(next) }
+            } else if let thread = openRow?.thread, old.contains(where: { $0.id == open.id }) {
+                openRow?.thread = thread.marked(unread: false)
             }
         }
         leaving.formIntersection(ids)
@@ -192,9 +199,22 @@ final class MailWorkspace: ObservableObject {
         threads.send(.move(threadIds: ids, move))
     }
 
-    func setRead(_ ids: [String], _ read: Bool) { threads.send(.setRead(threadIds: ids, read)) }
+    func setRead(_ ids: [String], _ read: Bool) {
+        markOpenRow(ids, unread: !read)
+        threads.send(.setRead(threadIds: ids, read))
+    }
 
-    func setFlagged(_ ids: [String], _ flagged: Bool) { threads.send(.setFlagged(threadIds: ids, flagged)) }
+    func setFlagged(_ ids: [String], _ flagged: Bool) {
+        markOpenRow(ids, flagged: flagged)
+        threads.send(.setFlagged(threadIds: ids, flagged))
+    }
+
+    /// The row of the open thread follows by itself while the list has none.
+    private func markOpenRow(_ ids: [String], unread: Bool? = nil, flagged: Bool? = nil) {
+        guard let thread = openRow?.thread, ids.contains(thread.id) else { return }
+        objectWillChange.send()
+        openRow?.thread = thread.marked(unread: unread, flagged: flagged)
+    }
 }
 
 // MARK: - View
@@ -213,11 +233,12 @@ extension MailThreadItem {
     /// What a new message or a draft changes, and reading, flagging or filing does not.
     fileprivate var conversation: [String] { [lastMessageAt, String(messageCount), String(hasSempDraft)] }
 
-    fileprivate func read() -> MailThreadItem {
+    fileprivate func marked(unread: Bool? = nil, flagged: Bool? = nil) -> MailThreadItem {
         MailThreadItem(
             threadId: threadId, subject: subject, lastMessageAt: lastMessageAt, senderName: senderName,
             senderAddress: senderAddress, senderRelationship: senderRelationship, messageCount: messageCount,
-            preview: preview, hasAttachment: hasAttachment, unread: false, flagged: flagged,
+            preview: preview, hasAttachment: hasAttachment, unread: unread ?? self.unread,
+            flagged: flagged ?? self.flagged,
             mailboxNames: mailboxNames, projectName: projectName, companyName: companyName,
             hasSempDraft: hasSempDraft, fromSubproject: fromSubproject
         )

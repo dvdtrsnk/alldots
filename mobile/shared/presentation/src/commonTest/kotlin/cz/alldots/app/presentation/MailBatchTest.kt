@@ -90,11 +90,23 @@ class MailBatchTest : MainDispatcherTest() {
         val mail = repository()
         val vm = viewModel(mail)
         runCurrent()
-        vm.onAction(MailThreadsAction.SetRead(listOf("b", "gone"), read = true))
+        vm.onAction(MailThreadsAction.SetRead(listOf("b"), read = true))
         vm.onAction(MailThreadsAction.SetFlagged(listOf("a"), flagged = false))
         vm.onAction(MailThreadsAction.Move(emptyList(), MailThreadMove.TRASH))
         runCurrent()
         assertEquals(0, mail.read.count + mail.flag.count + mail.moves.count)
+        vm.close()
+    }
+
+    @Test fun `a thread that is not in the list is changed as well`() = runTest(dispatcher) {
+        val mail = repository()
+        val vm = viewModel(mail)
+        runCurrent()
+        vm.onAction(MailThreadsAction.SetRead(listOf("gone"), read = false))
+        vm.onAction(MailThreadsAction.SetFlagged(listOf("gone"), flagged = false))
+        runCurrent()
+        assertEquals(listOf("gone" to false), mail.read.asked)
+        assertEquals(listOf("gone" to false), mail.flag.asked)
         vm.close()
     }
 

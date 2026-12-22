@@ -164,12 +164,14 @@ enum MailKeys {
         }
     }
 
-    /// J and K move as the arrows do.
-    static func step(_ press: MacKeyPress) -> Int? {
-        guard press.isPlain, case .character(let key) = press.key else { return nil }
-        return switch key {
-        case "j": 1
-        case "k": -1
+    /// How far a key moves in a list of `count` rows: the arrows and J, K by one, Home and End to its ends.
+    static func step(_ press: MacKeyPress, count: Int) -> Int? {
+        guard press.isPlain else { return nil }
+        return switch press.key {
+        case .downArrow, .character("j"): 1
+        case .upArrow, .character("k"): -1
+        case .home: -count
+        case .end: count
         default: nil
         }
     }

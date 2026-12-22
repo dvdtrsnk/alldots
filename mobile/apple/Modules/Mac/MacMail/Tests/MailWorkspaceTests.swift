@@ -94,6 +94,9 @@ final class MailWorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.rows[1].unread, false)
         XCTAssertEqual(workspace.targets, ["b"])
         XCTAssertEqual(conversations.map(\.id), ["b"])
+        workspace.setRead(["b"], false)
+        workspace.setFlagged(["b"], true)
+        XCTAssertTrue(workspace.rows[1].unread && workspace.rows[1].flagged)
         workspace.click("c", modifiers: [])
         XCTAssertEqual(workspace.rows.map(\.id), ["a", "c"])
     }
@@ -170,6 +173,8 @@ final class MailWorkspaceTests: XCTestCase {
 // MARK: - Rows
 extension MailThreadItem {
 
+    private static let times = ["a": "2026-12-21T12:00:00Z", "b": "2026-12-21T11:00:00Z", "c": "2026-12-21T10:00:00Z"]
+
     static func row(
         _ id: String,
         unread: Bool = false,
@@ -177,7 +182,7 @@ extension MailThreadItem {
         count: Int = 1
     ) -> MailThreadItem {
         MailThreadItem(
-            threadId: id, subject: "Subject \(id)", lastMessageAt: "2026-12-21T10:00:00Z", senderName: "Petr",
+            threadId: id, subject: "Subject \(id)", lastMessageAt: times[id] ?? "", senderName: "Petr",
             senderAddress: "petr@novak.cz", messageCount: count, unread: unread, flagged: flagged
         )
     }

@@ -72,12 +72,6 @@ private struct MailPageContent: View {
         }, menu: { menu })
         .macCommands(commands)
         .macSempSubject(subject)
-        .macListKeys(
-            $workspace.cursor,
-            ids: workspace.rows.map(\.id),
-            onOpen: { perform(.openPage, [$0]) },
-            onDelete: { perform(.trash, $0) }
-        )
         .onMacKeyDown(handle)
         .observing(threads)
         .onChange(of: threads.state.threads) { old, new in workspace.rowsChanged(from: old, to: new) }
@@ -130,7 +124,7 @@ private extension MailPageContent {
                 .onTapGesture { floatsFolders = false }
             folderList
                 .frame(width: 230)
-                .background(.regularMaterial)
+                .background(MacColors.floating)
                 .overlay(alignment: .trailing) { Divider() }
                 .shadow(color: .black.opacity(0.18), radius: 12, x: 4)
                 .transition(.move(edge: .leading))
@@ -254,11 +248,25 @@ private extension MailPageContent {
         return [compose] + MailCommand.menuCommands(face) { perform($0) } + view
     }
 
+    /// The keys of a Mac list and the single keys of mail. Escape is the peek's while one thread is selected.
     func handle(_ press: MacKeyPress) -> Bool {
-        if let step = MailKeys.step(press) {
-            workspace.cursor.move(step, in: workspace.rows.map(\.id), extending: press.isShift)
+        let ids = workspace.rows.map(\.id)
+        if let step = MailKeys.step(press, count: ids.count) {
+            guard !workspace.place.isDrafts else { return false }
+            workspace.cursor.move(step, in: ids, extending: press.isShift)
             return true
         }
+        switch press.key {
+        case .character("a") where press.isCommand: workspace.cursor.selectAll(in: ids)
+        case .escape where workspace.cursor.selected.count > 1: workspace.cursor.clear()
+        case .return where press.isPlain && workspace.targets.count == 1: perform(.openPage)
+        case .delete where !workspace.targets.isEmpty: perform(.trash)
+        default: return command(press)
+        }
+        return true
+    }
+
+    private func command(_ press: MacKeyPress) -> Bool {
         guard let command = MailKeys.command(press, face: face), command.isEnabled(face) else { return false }
         perform(command)
         return true

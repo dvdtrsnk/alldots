@@ -114,12 +114,11 @@ private extension MailConversationView {
     }
 
     var replyButtons: some View {
-        HStack(spacing: 8) {
+        MailFlow(spacing: 8, lineSpacing: 8) {
             replyButton("mail.reply", "arrowshape.turn.up.left", .reply)
             replyButton("mail.replyAll", "arrowshape.turn.up.left.2", .replyAll)
             replyButton("mail.forward", "arrowshape.turn.up.right", .forward)
         }
-        .fixedSize()
     }
 
     func replyButton(_ title: LocalizedStringKey, _ symbol: String, _ mode: MailReplyMode) -> some View {

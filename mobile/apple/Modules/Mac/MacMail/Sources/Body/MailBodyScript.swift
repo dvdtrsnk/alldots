@@ -50,7 +50,10 @@ enum MailBodyScript {
       matchMedia("(prefers-color-scheme: dark)").addEventListener("change", makeReadable);
       new ResizeObserver(report).observe(document.body);
       new ResizeObserver(report).observe(message);
-      for (const image of message.querySelectorAll("img")) image.addEventListener("load", report);
+      for (const image of message.querySelectorAll("img")) {
+        image.addEventListener("load", report);
+        image.addEventListener("error", () => { image.style.display = "none"; });
+      }
       report();
     })();
     """

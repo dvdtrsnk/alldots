@@ -128,16 +128,16 @@ sealed interface MailThreadsAction {
     data class ToggleRead(val threadId: String) : MailThreadsAction
     data object DismissFailure : MailThreadsAction
 
-    /** A change of several shown threads at once, which is one step to undo. */
+    /** A change of several threads at once, which is one step to undo. One the list does not hold is changed too. */
     sealed interface Batch : MailThreadsAction
 
-    /** Marks the shown threads [threadIds] read or unread. */
+    /** Marks the threads [threadIds] read or unread. */
     data class SetRead(val threadIds: List<String>, val read: Boolean) : Batch
 
-    /** Flags or unflags the shown threads [threadIds]. */
+    /** Flags or unflags the threads [threadIds]. */
     data class SetFlagged(val threadIds: List<String>, val flagged: Boolean) : Batch
 
-    /** Moves the shown threads [threadIds] to the archive or the trash, or back to the inbox. */
+    /** Moves the threads [threadIds] to the archive or the trash, or back to the inbox. */
     data class Move(val threadIds: List<String>, val to: MailThreadMove) : Batch
 
     /** Asks the app to show [target]: a thread, the mailboxes, a new message or an account. */

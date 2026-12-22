@@ -55,6 +55,7 @@ private extension MailTasksSection {
                 .font(.system(size: 14))
                 .foregroundStyle(task.done ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.secondary))
                 .frame(width: 18)
+                .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: task.name)
@@ -62,13 +63,14 @@ private extension MailTasksSection {
                         .strikethrough(task.done)
                         .foregroundStyle(task.done ? .secondary : .primary)
                         .lineLimit(1)
-                        .help(task.name)
                     Spacer(minLength: 0)
                     Text(verbatim: MailFormatting.dueDay(task.date) ?? mailText("mail.tasks.noDate"))
                         .font(MacTypography.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize()
                 }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
                 HStack(spacing: 6) {
                     MailLinkChip(text: task.project.text ?? mailText("mail.thread.noProject"), link: task.project.link)
                     MailLinkChip(text: people(task), link: task.peopleLink)
@@ -77,12 +79,16 @@ private extension MailTasksSection {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 7)
-        .macRow()
-        .onTapGesture { send(.open(.task(taskId: task.id))) }
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { send(.open(.task(taskId: task.id))) }
-        .accessibilityIdentifier(MacMailIdentifiers.taskPrefix + task.id)
+        // The row is one button under its texts, so that the chips keep clicks of their own.
+        .background {
+            Button { send(.open(.task(taskId: task.id))) } label: {
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).macRow()
+            }
+            .buttonStyle(.plain)
+            .help(task.name)
+            .accessibilityLabel(Text(verbatim: task.name))
+            .accessibilityIdentifier(MacMailIdentifiers.taskPrefix + task.id)
+        }
     }
 
     /// The people of the conversation the task follows: none, the name of one, or how many.

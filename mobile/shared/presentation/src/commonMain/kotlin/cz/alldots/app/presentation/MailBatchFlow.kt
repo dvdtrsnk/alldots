@@ -22,7 +22,7 @@ internal interface MailBatchRows {
     /** Puts back what [hide] took away. */
     fun bringBack(threadIds: List<String>)
 
-    /** The batch ended; [failed] says a thread of it was not changed, for the reason [refusal] if the server named one. */
+    /** The batch ended; [failed] says a thread of it was not changed, for [refusal] if the server named a reason. */
     fun ended(failed: Boolean, refusal: MailRefusal?)
 }
 
@@ -48,7 +48,7 @@ internal class MailBatchFlow(
     }
 
     private fun setRead(threadIds: List<String>, read: Boolean) {
-        val changed = threadIds.filter { id -> rows.shown().any { it.threadId == id && it.unread == read } }
+        val changed = threadIds.changing { it.unread == read }
         changed.forEach { rows.showUnread(it, unread = !read) }
         run(
             changed,
@@ -59,7 +59,7 @@ internal class MailBatchFlow(
     }
 
     private fun setFlagged(threadIds: List<String>, flagged: Boolean) {
-        val changed = threadIds.filter { id -> rows.shown().any { it.threadId == id && it.flagged != flagged } }
+        val changed = threadIds.changing { it.flagged != flagged }
         changed.forEach { rows.showFlagged(it, flagged) }
         run(
             changed,
@@ -77,6 +77,12 @@ internal class MailBatchFlow(
             failed = { rows.bringBack(it) },
             done = { undo?.moved(it, to) },
         )
+    }
+
+    /** Those of [this] that a write changes; a thread the list has no row of may be either way, so it is written. */
+    private fun List<String>.changing(isChanged: (MailThreadItem) -> Boolean): List<String> {
+        val shown = rows.shown().associateBy { it.threadId }
+        return filter { id -> shown[id]?.let(isChanged) != false }
     }
 
     private fun run(
