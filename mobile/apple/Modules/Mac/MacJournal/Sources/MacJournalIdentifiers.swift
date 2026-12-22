@@ -24,6 +24,7 @@ enum MacJournalIdentifiers {
 
     // MARK: - Inbox
     static let inboxToggle = "journal.inbox.toggle"
+    static let inboxEarlier = "journal.inbox.earlier"
     /// Followed by the attachment id.
     static let inboxAttachmentPrefix = "journal.inbox.attachment."
     /// The following are followed by the Inbox item's id.

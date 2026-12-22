@@ -258,11 +258,13 @@ private extension JournalDiaryPage {
 // MARK: - Returns
 private extension JournalDiaryPage {
 
-    /// The person came back to the app, perhaps on a later day, or the date changed while it was open.
+    /// The person came back to the app, perhaps on a later day, or the date changed while it was open. An answer read
+    /// just before midnight still counts as fresh for five minutes, so the diary asks once more after that.
     static var returns: some Publisher<Notification, Never> {
         let center = NotificationCenter.default
+        let midnight = center.publisher(for: .NSCalendarDayChanged)
         return center.publisher(for: NSApplication.didBecomeActiveNotification)
-            .merge(with: center.publisher(for: .NSCalendarDayChanged))
+            .merge(with: midnight, midnight.delay(for: .seconds(330), scheduler: RunLoop.main))
             .receive(on: RunLoop.main)
     }
 }

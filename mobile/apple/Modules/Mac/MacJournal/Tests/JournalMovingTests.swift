@@ -64,6 +64,12 @@ final class JournalMovingTests: XCTestCase {
         XCTAssertEqual(draft.text, "coffee")
     }
 
+    // MARK: - Inbox
+    @MainActor
+    func testALongInboxStartsWithItsLatestItems() {
+        XCTAssertEqual([0, 12, 13, 47].map(JournalInboxSection.hiddenCount), [0, 0, 5, 39])
+    }
+
     // MARK: - Path
     func testTheWayDownLeadsBackToTheDayThePersonCameFrom() {
         var path = JournalPath()

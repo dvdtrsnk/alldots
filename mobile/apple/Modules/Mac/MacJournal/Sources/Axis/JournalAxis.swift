@@ -24,6 +24,7 @@ struct JournalAxis: NSViewRepresentable {
         view.onMove = onMove
         view.onPageScroll = onPageScroll
         view.menuForCell = menu
+        view.reducesMotion = context.environment.accessibilityReduceMotion
         view.update(rows: rows, selection: selection, today: today)
     }
 

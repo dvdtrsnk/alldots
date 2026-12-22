@@ -26,6 +26,8 @@ final class JournalAxisNSView: NSView {
     var menuForCell: (JournalAxisCell) -> NSMenu? = { _ in nil }
 
     // MARK: - Properties
+    /// Moves to a period at once, without the animation.
+    var reducesMotion = false
     var rowViews: [JournalAxisRowView] = []
     private var signatures: [JournalAxisRowSignature] = []
     private var selection = JournalSelection(kind: .day, start: "")
