@@ -938,7 +938,7 @@ describe("trashing a bound event", () => {
     { role: "editor" as const, binding: "attendee" as const },
     { role: "viewer" as const, binding: "observer" as const },
     { role: "viewer" as const, binding: "attendee" as const },
-  ])("gives b, an $role with an $binding binding, their own meeting back", async ({ role, binding }) => {
+  ])("gives b ($role, $binding) their own meeting back", async ({ role, binding }) => {
     const { world, eventId } = await pairedLunch(role, binding);
 
     await trash(world, eventId, world.a.userId);
