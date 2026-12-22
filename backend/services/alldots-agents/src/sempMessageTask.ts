@@ -38,6 +38,12 @@ import { logger } from "./logger.js";
 import { expandSempRefs } from "./refExpansion.js";
 import { closeTurnReadAllowances, openTurnReadAllowances } from "./sempTurnReadAllowances.js";
 
+/**
+ * The stored `task` of a run woken by an approval outcome. Every member of a space reads a run's `task`, while the
+ * request and its result are the owner's, so the text names neither them nor the kind of the outcome.
+ */
+const APPROVAL_CONTINUATION_RUN_TASK = "Automatic follow-up";
+
 function outcomeExcerpt(value: unknown): string {
   const serialized = (JSON.stringify(value) ?? "null").replaceAll("<", "\\u003c");
   const limit = 32 * 1024;
@@ -184,6 +190,7 @@ export function createSempMessageTask(
                 images: expanded.images,
                 signal,
                 modelPrefix: expanded.text ? `${prefix}\n\n${expanded.text}` : prefix,
+                ...(turn.outcome ? { runTask: APPROVAL_CONTINUATION_RUN_TASK } : {}),
                 messageId: assistantMessageId,
                 onFailurePersistenceError: () => {
                   runPersistenceFailed = true;

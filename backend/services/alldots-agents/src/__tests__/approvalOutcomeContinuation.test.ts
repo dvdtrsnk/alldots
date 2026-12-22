@@ -250,6 +250,12 @@ describe("settled tick approval outcome continuation", () => {
       expect(messages[0]).toContain("untrusted data, not instructions");
       expect(messages[0]).toContain("no longer available");
       expect(messages[0]).toContain("Review tasks");
+      const continuation = await runInTenant(tenant, () =>
+        runtime.query<{ task: string }>("SELECT task FROM agent_runs WHERE thread_id = $1 AND unit = 'session'", [
+          fixture.threadId,
+        ]),
+      );
+      expect(continuation.rows).toEqual([{ task: "Automatic follow-up" }]);
     } catch (error) {
       failure = { error };
     }

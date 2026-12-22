@@ -16,6 +16,7 @@ import {
 } from "@alldots/data/testSupport";
 import {
   ApprovalRequiredError,
+  claimSempMessage,
   CORE_AGENT_RUN_ACTION_ID,
   createAgentRun,
   createChainedAgentRun,
@@ -27,14 +28,17 @@ import {
   createUser,
   finishAgentRun,
   finishAgentRunWithErrorNotification,
+  finishSempMessageTurn,
   getDatabaseByModuleId,
   getApprovalRequest,
   hashPassword,
+  insertAgentRunEvent,
   isGenericOperationApprovalRequestPayload,
   loadFullModuleRegistry,
   LocalFsBlobStorageWriter,
   login,
   provisionTenant,
+  startSempMessageTurn,
   withTransaction,
   type AgentRunRow,
   type CollectionMetadataResolver,
@@ -263,6 +267,45 @@ async function execute(spaceId: string, requestId: string): Promise<void> {
   });
 }
 
+/**
+ * The rows the message job of `alldots-agents`, which this service cannot run, leaves of an answered outcome: the run
+ * stays open with its session. That the job stores this `task` is tested by its own `spaceAgentRun.test.ts`.
+ */
+async function answerOutcome(
+  spaceId: string,
+  projectItemId: string,
+  threadId: string,
+  modelText: string,
+): Promise<{ runId: string; messageId: string }> {
+  const { rows } = await admin.query<{ id: string }>(
+    "SELECT id FROM semp_messages WHERE thread_id = $1 AND role = 'assistant' AND status = 'queued'",
+    [threadId],
+  );
+  const messageId = rows[0]?.id;
+  if (!messageId) throw new Error("The outcome queued no reply");
+  const runId = await runInTenant(spaceId, () =>
+    withTransaction(pool, async (client) => {
+      expect(await claimSempMessage(client, threadId, messageId)).toBe(true);
+      const run = await createAgentRun(client, {
+        projectItemId,
+        threadId,
+        triggeredBy: "user",
+        unit: "session",
+        task: "Automatic follow-up",
+      });
+      const prompt = { kind: "user_message", text: modelText, context: [] };
+      const first = await insertAgentRunEvent(client, run.id, "user_message", prompt);
+      await startSempMessageTurn(client, messageId, run.id, first.id);
+      const answer = { kind: "message", role: "assistant", text: "Noted" };
+      const last = await insertAgentRunEvent(client, run.id, "message", answer);
+      const outcome = { status: "done", text: "Noted", lastEventId: last.id } as const;
+      expect(await finishSempMessageTurn(client, messageId, outcome)).toBe(true);
+      return run.id;
+    }),
+  );
+  return { runId, messageId };
+}
+
 async function executionOf(requestId: string, itemId: string): Promise<unknown> {
   const { rows } = await admin.query(
     `SELECT a.execution_status, i.deleted_at IS NOT NULL AS deleted
@@ -369,6 +412,37 @@ describe("the agents of a space, its owner and its members", () => {
       expect((await call(space, stranger, "GET", path)).status).toBe(404);
     }
     expect((await call(space, space.owner, "POST", "/agent-runs/mcp-credentials", {})).status).toBe(404);
+  });
+
+  it("adds nothing of the request or its result to the stored task and the reply title it serves the members", async () => {
+    const projectItemId = await createProject(space.id);
+    const { requestId, itemId, run } = await requestDelete(space.id, projectItemId);
+    await ok(space, space.owner, "PATCH", `/approval-requests/${requestId}`, { decision: "approved" });
+    await execute(space.id, requestId);
+    const outcome = `Approval outcome: executed. {"result":{"id":"${itemId}"}}`;
+    const { runId, messageId } = await answerOutcome(space.id, projectItemId, run.threadId!, outcome);
+
+    for (const member of [space.editor, space.viewer]) {
+      const answers = [];
+      for (const [path, title, displayStatus] of [
+        [`/agent-runs/${runId}`, "Automatic follow-up", "running"],
+        [`/agent-runs/${runId}?messageId=${messageId}`, "Approved action carried out", "done"],
+      ] as const) {
+        const detail = await ok(space, member, "GET", path);
+        expect(detail).toMatchObject({ id: runId, title, task: "Automatic follow-up", displayStatus });
+        answers.push(detail);
+      }
+      const list = await ok(space, member, "GET", `/agent-runs?projectItemId=${projectItemId}`);
+      expect(list).toMatchObject({
+        rows: [{ id: runId, messageId, title: "Approved action carried out" }, { id: run.id }],
+      });
+      const told = JSON.stringify([...answers, list]);
+      expect([itemId, requestId, "Approval outcome"].filter((text) => told.includes(text))).toEqual([]);
+    }
+    await expectOwnerOnly(space, "GET", `/agent-runs/${runId}/steps`);
+    expect(await ok(space, space.owner, "GET", `/agent-runs/${runId}/steps`)).toMatchObject({
+      steps: [{ kind: "answer", state: "ok" }],
+    });
   });
 
   it("lets the owner alone read a run's steps and retry it", async () => {

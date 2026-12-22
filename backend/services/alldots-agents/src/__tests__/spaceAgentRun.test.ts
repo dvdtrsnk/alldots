@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import { repairInterruptedRuns } from "@alldots/agent-runtime";
+import { replayApprovedGenericOperation } from "@alldots/application";
 import { composeProjectAgentGuidanceMarkdown, runInSpace, runInTenant } from "@alldots/shared";
 import {
   claimSempMessage,
@@ -11,6 +12,7 @@ import {
   createActionRegistry,
   createCoreTaskList,
   createItemWithClient,
+  createListAgentRunsRouteHandler,
   createAgentTaskList,
   createChokePoint,
   createHeartbeat,
@@ -19,12 +21,16 @@ import {
   createUser,
   decideAndEnqueueApprovalRequest,
   enqueueManualHeartbeatFire,
+  getAgentRun,
+  getAgentRunDetail,
   getDatabaseByModuleId,
+  listAgentRunEvents,
   listMcpToolRegistrationsForServer,
   loadFullModuleRegistry,
   projectAgentGuidanceStore,
   provisionTenant,
   reclassifyMcpTool,
+  resolveAgentRunReply,
   setProjectMcpGrantForAgentPage,
   sweepDueHeartbeats,
   withTransaction,
@@ -36,6 +42,7 @@ import {
   resetDatabase,
   storeCredential,
 } from "@alldots/data/testSupport";
+import { backendPid, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
 import {
   allowLoopbackOutboundForTests,
   startHttpContractServer,
@@ -62,6 +69,7 @@ let spaceId: string;
 let ownerId: string;
 let ownerTenantId: string;
 let editorId: string;
+let viewerId: string;
 
 function gatewayFor(responses: FauxResponseStep[]): GatewayModel {
   const faux = fauxProvider();
@@ -177,6 +185,42 @@ async function onlyRunOf(heartbeatId: string): Promise<StoredRun> {
   return run;
 }
 
+/** The one request of the run that waits for the owner's decision. */
+async function pendingRequestOf(run: StoredRun): Promise<string> {
+  const { rows } = await admin.query<{ id: string }>(
+    "SELECT id FROM approval_requests WHERE tenant_id = $1 AND agent_run_id = $2 AND status = 'pending'",
+    [spaceId, run.id],
+  );
+  expect(rows).toHaveLength(1);
+  const [request] = rows;
+  if (!request) throw new Error("The call was not held for approval");
+  return request.id;
+}
+
+async function decideAsOwner(approvalRequestId: string, decision: "approved" | "rejected"): Promise<void> {
+  await runInSpace(spaceId, { userId: ownerId, role: "owner", ownerOnly: true }, () =>
+    withTransaction(pool, (client) =>
+      decideAndEnqueueApprovalRequest(client, { approvalRequestId, decision, decidedByUserId: ownerId }),
+    ),
+  );
+}
+
+/** Runs the queued jobs that carry out approved requests. */
+async function executeApproved(): Promise<void> {
+  const execute = createCoreTaskList(
+    pool,
+    createActionRegistry(),
+    undefined,
+    undefined,
+    undefined,
+    registry,
+    undefined,
+    replayApprovedGenericOperation,
+  )[CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE];
+  if (!execute) throw new Error("Missing approval handler");
+  await runOnce({ pgPool: pool, taskList: { [CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE]: execute } });
+}
+
 async function problemsOfSource(sourceId: string): Promise<Array<{ user_id: string; kind: string }>> {
   const { rows } = await admin.query<{ user_id: string; kind: string }>(
     "SELECT user_id, kind FROM semp_problems WHERE tenant_id = $1 AND source_id = $2 AND resolved_at IS NULL",
@@ -200,11 +244,12 @@ beforeAll(async () => {
   // One at a time: concurrent provisioning deadlocks on the catalog locks of the seed.
   ({ id: ownerId, tenantId: ownerTenantId } = await newUser());
   ({ id: editorId } = await newUser());
+  ({ id: viewerId } = await newUser());
   spaceId = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
   // Raw SQL: an accepted invitation without its mail round trip.
   await admin.query(
-    "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'editor', 'active')",
-    [spaceId, editorId],
+    "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'editor', 'active'), ($1, $3, 'viewer', 'active')",
+    [spaceId, editorId, viewerId],
   );
 }, 180_000);
 
@@ -402,6 +447,213 @@ describe("the continuation after an approval outcome in a space", () => {
   });
 });
 
+describe("what the members read of the run that continues after an approval outcome", () => {
+  const RUN_TASK = "Automatic follow-up";
+  /** The run that asked for the approval, the older one of a project's two. */
+  const ASKING_ROW = { messageId: null, title: "Household" };
+  const members = () => [
+    { userId: editorId, role: "editor" as const },
+    { userId: viewerId, role: "viewer" as const },
+  ];
+
+  interface Asked {
+    project: string;
+    itemId: string;
+    /** Part of the item's name, which the result of the approved deletion holds. */
+    marker: string;
+    threadId: string;
+    requestId: string;
+  }
+
+  /** A finished run whose agent asked to delete an item. */
+  async function askToDelete(): Promise<Asked> {
+    const marker = randomUUID();
+    const tasks = await databaseId("tasks");
+    const item = await runInTenant(spaceId, () =>
+      createChokePoint(pool).createItem({ databaseId: tasks, properties: { name: `Marker ${marker}` } }),
+    );
+    const project = await createProject();
+    const heartbeat = await createAgentHeartbeat(project);
+    await fireAsEditor(heartbeat);
+    await work(gatewayFor([toolCall("item_delete", { itemId: item.id }), fauxAssistantMessage("Asked")]));
+    const run = await onlyRunOf(heartbeat);
+    return { project, itemId: item.id, marker, threadId: run.thread_id, requestId: await pendingRequestOf(run) };
+  }
+
+  const outcomes = [
+    {
+      kind: "executed",
+      title: "Approved action carried out",
+      decide: async ({ requestId }: Asked) => {
+        await decideAsOwner(requestId, "approved");
+        await executeApproved();
+      },
+    },
+    {
+      kind: "rejected",
+      title: "Action rejected",
+      decide: ({ requestId }: Asked) => decideAsOwner(requestId, "rejected"),
+    },
+    {
+      kind: "conflict",
+      title: "Approved action could not be carried out",
+      decide: async ({ requestId, itemId, marker }: Asked) => {
+        await decideAsOwner(requestId, "approved");
+        const tasks = await databaseId("tasks");
+        await runInTenant(spaceId, () =>
+          createChokePoint(pool).updateItem({
+            databaseId: tasks,
+            itemId,
+            propertiesPatch: { name: `Renamed ${marker}` },
+          }),
+        );
+        await executeApproved();
+      },
+    },
+  ];
+
+  /** Every text of the request's stored execution result that is long enough to tell something. */
+  async function resultTextsOf(requestId: string): Promise<string[]> {
+    const { rows } = await admin.query<{ result: unknown }>(
+      "SELECT execution_result_jsonb AS result FROM approval_requests WHERE id = $1",
+      [requestId],
+    );
+    const textsOf = (value: unknown): string[] => {
+      if (typeof value === "string") return value.length > 5 ? [value] : [];
+      return typeof value === "object" && value !== null ? Object.values(value).flatMap(textsOf) : [];
+    };
+    return textsOf(rows);
+  }
+
+  async function continuationOf(threadId: string): Promise<{ runId: string; messageId: string }> {
+    const { rows } = await admin.query<{ run_id: string; message_id: string }>(
+      `SELECT r.id AS run_id, m.id AS message_id
+         FROM agent_runs r JOIN semp_messages m ON m.agent_run_id = r.id AND m.role = 'assistant'
+        WHERE r.thread_id = $1 AND r.unit = 'session'`,
+      [threadId],
+    );
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    if (!row) throw new Error("The outcome was not answered by a run");
+    return { runId: row.run_id, messageId: row.message_id };
+  }
+
+  /** What the run detail route takes from the data layer, for the whole run or one reply. */
+  function readDetail(member: ReturnType<typeof members>[number], runId: string, messageId?: string) {
+    return runInSpace(spaceId, member, () =>
+      withTransaction(pool, async (client) => {
+        const run = await getAgentRun(client, runId);
+        if (!run) throw new Error("The member does not see the run");
+        const resolved = messageId === undefined ? undefined : await resolveAgentRunReply(client, run, messageId, "en");
+        const reply = resolved?.kind === "reply" ? resolved.reply : undefined;
+        expect(reply?.messageId).toBe(messageId);
+        return { ...run, ...(await getAgentRunDetail(client, run, undefined, reply)) };
+      }),
+    );
+  }
+
+  /** The project's run list as the route answers it to the viewer. */
+  async function listAsViewer(project: string): Promise<unknown> {
+    const { body } = await runInSpace(spaceId, { userId: viewerId, role: "viewer" }, () =>
+      createListAgentRunsRouteHandler(pool)({
+        identity: { user: { id: viewerId, locale: "en" } },
+        req: { url: `/api/agent-runs?projectItemId=${project}` },
+      }),
+    );
+    return body;
+  }
+
+  it.each(outcomes)(
+    "holds nothing of an outcome that is $kind, which the model and the durable event get in full",
+    async ({ kind, title, decide }) => {
+      const asked = await askToDelete();
+      await decide(asked);
+      const prompts: string[] = [];
+      await work(
+        gatewayFor([
+          (context) => {
+            prompts.push(JSON.stringify(context.messages));
+            return fauxAssistantMessage("Noted");
+          },
+        ]),
+      );
+      const { runId, messageId } = await continuationOf(asked.threadId);
+
+      const resultTexts = await resultTextsOf(asked.requestId);
+      // Only a rejected request was never replayed; the result of a deletion is the deleted item.
+      expect(resultTexts.length > 0).toBe(kind !== "rejected");
+      expect(resultTexts.includes(`Marker ${asked.marker}`)).toBe(kind === "executed");
+      const list = await listAsViewer(asked.project);
+      expect(list).toMatchObject({ rows: [{ id: runId, messageId, title }, ASKING_ROW] });
+      const answers: unknown[] = [list];
+      for (const member of members()) {
+        for (const scope of [undefined, messageId]) {
+          const detail = await readDetail(member, runId, scope);
+          expect(detail).toMatchObject({ task: RUN_TASK, title: scope === undefined ? RUN_TASK : title });
+          answers.push(detail);
+        }
+      }
+      const told = JSON.stringify(answers);
+      const hidden = [...resultTexts, asked.marker, asked.itemId, "Approval outcome", "approval-outcome-data"];
+      expect(hidden.filter((text) => told.includes(text))).toEqual([]);
+      const events = await runInTenant(spaceId, () => listAgentRunEvents(pool, runId));
+      const stored = JSON.stringify(events.filter((event) => event.kind === "user_message"));
+      expect(prompts).toHaveLength(1);
+      for (const text of [prompts[0], stored]) {
+        expect(text).toContain(`Approval outcome: ${kind}.`);
+        expect(resultTexts.filter((part) => !text?.includes(part))).toEqual([]);
+      }
+    },
+  );
+
+  it("shows the viewer the neutral title while the run has no reply yet", async () => {
+    const asked = await askToDelete();
+    await decideAsOwner(asked.requestId, "approved");
+    await executeApproved();
+    const blocker = await admin.connect();
+    let working: Promise<void> | undefined;
+    try {
+      await blocker.query("BEGIN");
+      // Stops the run at its first event, before its reply names it.
+      await blocker.query("LOCK TABLE agent_run_events IN SHARE MODE");
+      working = work(gatewayFor([fauxAssistantMessage("Noted")]));
+      await waitForBackendBlockedBy(admin, await backendPid(blocker));
+
+      expect(await listAsViewer(asked.project)).toMatchObject({
+        rows: [{ messageId: null, title: RUN_TASK, displayStatus: "running" }, ASKING_ROW],
+      });
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await working;
+    }
+    const continuation = await continuationOf(asked.threadId);
+    expect(await listAsViewer(asked.project)).toMatchObject({
+      rows: [
+        { id: continuation.runId, messageId: continuation.messageId, title: "Approved action carried out" },
+        ASKING_ROW,
+      ],
+    });
+  });
+
+  it("shows the viewer the neutral title of a run that failed before its turn started", async () => {
+    const asked = await askToDelete();
+    await decideAsOwner(asked.requestId, "approved");
+    await executeApproved();
+
+    await work({
+      ...gatewayFor([]),
+      get model(): never {
+        throw new Error("no model");
+      },
+    });
+
+    expect(await listAsViewer(asked.project)).toMatchObject({
+      rows: [{ messageId: null, title: RUN_TASK, displayStatus: "error" }, ASKING_ROW],
+    });
+  });
+});
+
 describe("the tools of an MCP server the owner copied into the space", () => {
   const TOKEN = "owners-bearer-token";
   let contract: McpContractServer;
@@ -479,27 +731,11 @@ describe("the tools of an MCP server the owner copied into the space", () => {
 
     await fireAsEditor(heartbeat);
     await work(gatewayFor([toolCall(modelToolName, { query: "squash" }), fauxAssistantMessage("Awaiting approval")]));
-    const run = await onlyRunOf(heartbeat);
-    const { rows } = await admin.query<{ id: string }>(
-      "SELECT id FROM approval_requests WHERE tenant_id = $1 AND agent_run_id = $2 AND status = 'pending'",
-      [spaceId, run.id],
-    );
-    const requestId = rows[0]?.id;
-    if (!requestId) throw new Error("The call was not held for approval");
+    const requestId = await pendingRequestOf(await onlyRunOf(heartbeat));
     expect(contract.getLastToolCall()).not.toMatchObject({ arguments: { query: "squash" } });
 
-    await runInSpace(spaceId, { userId: ownerId, role: "owner", ownerOnly: true }, () =>
-      withTransaction(pool, (client) =>
-        decideAndEnqueueApprovalRequest(client, {
-          approvalRequestId: requestId,
-          decision: "approved",
-          decidedByUserId: ownerId,
-        }),
-      ),
-    );
-    const execute = createCoreTaskList(pool, createActionRegistry())[CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE];
-    if (!execute) throw new Error("Missing approval handler");
-    await runOnce({ pgPool: pool, taskList: { [CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE]: execute } });
+    await decideAsOwner(requestId, "approved");
+    await executeApproved();
 
     expect(contract.getLastToolCall()).toMatchObject({ name: "search_web", arguments: { query: "squash" } });
     expect(contract.getObservedCredential()).toBe(TOKEN);
