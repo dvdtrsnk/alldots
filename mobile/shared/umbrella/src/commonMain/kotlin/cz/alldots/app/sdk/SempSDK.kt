@@ -19,6 +19,7 @@ import cz.alldots.app.presentation.SempThreadStart
 import cz.alldots.app.presentation.SempThreadViewModel
 import cz.alldots.app.presentation.SempViewModelFactory
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.merge
 
 /**
  * The Semp part of [HomeSDK]: the chat, its history, the status of Semp, the runs of the agent, the approval requests,
@@ -39,7 +40,8 @@ class SempSDK internal constructor(
         SempSession(),
         api.enabledAppModules,
         api.changes.events,
-        if (followsApprovals) sync.changes(SyncTopic.APPROVALS) else emptyFlow(),
+        // The count is first answered with the kept one, and a new one behind it is told as a change of the window.
+        if (followsApprovals) merge(sync.changes(SyncTopic.APPROVALS), api.changes.events) else emptyFlow(),
     )
 
     /**
