@@ -178,6 +178,8 @@ final class MailWorkspace: ObservableObject {
     func listChanged(from old: MailThreadsState, to new: MailThreadsState) {
         // While another view loads, the list has no rows to compare with.
         guard new.phase == .content else { return }
+        // The page tells of a change after it, when another filter may already show other rows: its own change follows.
+        guard new.view == threads.state.view else { return }
         rowsChanged(from: old.threads, to: new.threads, isRead: old.refreshing && !new.refreshing)
     }
 

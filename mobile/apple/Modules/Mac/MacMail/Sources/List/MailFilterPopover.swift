@@ -54,7 +54,7 @@ private extension MailFilterPopover {
                 isSelected: store.state.projectId == nil
             ) { store.send(.setProject(nil)) }
             .accessibilityIdentifier(MacMailIdentifiers.filterProjectPrefix + "everything")
-            ForEach(store.state.facets.projects) { project in
+            ForEach(projectsByPath) { project in
                 row(
                     ProjectPath.text(project.path),
                     color: Color(macHex: project.color) ?? .secondary,
@@ -72,6 +72,13 @@ private extension MailFilterPopover {
             MacStatusView(.failure(nil) { store.send(.refresh) }).frame(height: 160)
         } else {
             MacStatusView(.loading).frame(height: 80)
+        }
+    }
+
+    /// The server lists the projects by id; a menu is read by name, with subprojects under their parent.
+    var projectsByPath: [MailFilterOption] {
+        store.state.facets.projects.sorted {
+            ProjectPath.text($0.path).localizedStandardCompare(ProjectPath.text($1.path)) == .orderedAscending
         }
     }
 
