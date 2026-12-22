@@ -7,12 +7,14 @@ import cz.alldots.app.domain.PageContent
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -183,6 +185,29 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
         runCurrent()
         assertFalse(vm.state.value.deleted)
         assertEquals("Alldots iOS", vm.state.value.header?.title)
+        vm.close()
+    }
+
+    @Test fun `a refresh keeps the item on screen and a newer read supersedes an older one`() = runTest(dispatcher) {
+        fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+        val vm = CollectionViewModelFactory(fake, fake).itemViewModel("p1", "projects")
+        runCurrent()
+        val slow = CompletableDeferred<Unit>()
+        var reads = 0
+        fake.itemAnswer = {
+            reads += 1
+            if (reads == 1) withContext(NonCancellable) { slow.await() }
+            RepositoryResult.Content(projectItem("p1", if (reads == 1) "Old" else "Newer"))
+        }
+        vm.onAction(ItemAction.Refresh)
+        assertEquals("Alldots iOS", vm.state.value.header?.title)
+        runCurrent()
+        vm.onAction(ItemAction.Refresh)
+        runCurrent()
+        assertEquals("Newer", vm.state.value.header?.title)
+        slow.complete(Unit)
+        runCurrent()
+        assertEquals("Newer", vm.state.value.header?.title)
         vm.close()
     }
 }

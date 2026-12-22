@@ -610,28 +610,6 @@ class ItemViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a refresh keeps the item on screen and a newer read supersedes an older one`() = runTest(dispatcher) {
-        arrange()
-        val vm = open()
-        val slow = CompletableDeferred<Unit>()
-        var reads = 0
-        fake.itemAnswer = {
-            reads += 1
-            if (reads == 1) withContext(NonCancellable) { slow.await() }
-            RepositoryResult.Content(projectItem("p1", if (reads == 1) "Old" else "Newer"))
-        }
-        vm.onAction(ItemAction.Refresh)
-        assertEquals("Alldots iOS", vm.state.value.header?.title)
-        runCurrent()
-        vm.onAction(ItemAction.Refresh)
-        runCurrent()
-        assertEquals("Newer", vm.state.value.header?.title)
-        slow.complete(Unit)
-        runCurrent()
-        assertEquals("Newer", vm.state.value.header?.title)
-        vm.close()
-    }
-
     @Test fun `a refresh that fails keeps the item`() = runTest(dispatcher) {
         arrange()
         val vm = open()
