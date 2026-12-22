@@ -123,6 +123,20 @@ class OfflinePagesTest {
         assertEquals(listOf("GET p1", "GET p1"), server.sent)
     }
 
+    @Test fun `a frame that names a page reads that page again and leaves every other one`() = runTest {
+        val layer = layer()
+        server.put("p2", "Other")
+        layer.pages.read("p1")
+        layer.pages.read("p2")
+        server.put("p1", "# Plan\n\nChanged elsewhere")
+
+        layer.frameArrived(SyncFrame.PageChanged("p1").keptChange())
+
+        assertEquals("# Plan\n\nChanged elsewhere", layer.pages.read("p1").content().markdown)
+        assertEquals("Other", layer.pages.read("p2").content().markdown)
+        assertEquals(listOf("GET p1", "GET p2", "GET p1"), server.sent)
+    }
+
     @Test fun `without a connection a kept page is read from the device`() = runTest {
         val layer = layer()
         layer.pages.read("p1")

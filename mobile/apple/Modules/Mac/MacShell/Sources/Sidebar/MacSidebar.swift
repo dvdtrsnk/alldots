@@ -185,6 +185,7 @@ struct MacSidebarItemRow: View {
             .macRow(isSelected: item.destination.isPlace(of: window.current.destination))
         }
         .buttonStyle(.plain)
+        .help(item.title)
         .contextMenu { MacOpenActions(destination: item.destination, window: window) }
         .accessibilityIdentifier(MacShellIdentifiers.sidebarRowPrefix + item.id)
     }

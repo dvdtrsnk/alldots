@@ -227,7 +227,15 @@ private extension MacShellView {
             }
         } else if window.isMovingProject, let picker = projects.state.tree?.picker {
             MacFloatingPanel(width: 520, close: endMove) {
-                MacMoveProjectView(picker: picker, send: { projects.send(.tree($0)) }, close: endMove)
+                MacMoveProjectView(
+                    picker: picker,
+                    send: { action in
+                        // The parent opens, so that the project does not vanish from the sidebar.
+                        if case .move(_, let parentId) = action { preferences.expand(parentId) }
+                        projects.send(.tree(action))
+                    },
+                    close: endMove
+                )
             }
         }
     }

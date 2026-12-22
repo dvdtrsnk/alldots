@@ -301,7 +301,7 @@ class FakeSempApprovalRepository : SempApprovalRepository {
     var pending = mutableListOf(sempApproval())
     var decided = mutableListOf<SempApproval>()
     var listAnswer: RepositoryResult<SempApprovalsPage>? = null
-    var decideAnswer: RepositoryResult<SempApproval> =
+    var decideAnswer: RepositoryResult<SempApproval?> =
         RepositoryResult.Content(
             sempApproval(status = SempApprovalStatus.APPROVED, execution = SempApprovalExecution.QUEUED),
         )
@@ -324,7 +324,7 @@ class FakeSempApprovalRepository : SempApprovalRepository {
         return answer
     }
 
-    override suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval> {
+    override suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval?> {
         decisions += approvalId to approve
         return decideAnswer
     }
