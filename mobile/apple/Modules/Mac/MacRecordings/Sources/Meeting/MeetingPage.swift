@@ -1,0 +1,309 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import MacNotes
+import SwiftUI
+
+/// The page of an event: when and where it is and who takes part, the tasks it hosts and the ones its transcripts
+/// suggest, its recordings with the way to record or import one, and its notes. What the person records here belongs
+/// to the event. The suggestions and the recordings belong to the Transcripts app module and are left out while it is
+/// switched off. It shows on its own and inside the details of the event, which edit the event.
+struct MeetingPage: View {
+
+    // MARK: - Dependencies
+    private let eventId: String
+    private let models: any ScreenModelFactory
+    @StateObject private var store: MeetingStore
+    @ObservedObject private var center = TakeCenter.shared
+    @Environment(\.macNavigator)
+    private var navigator
+    @Environment(\.macPagePlacement)
+    private var placement
+
+    // MARK: - State
+    @State private var isImporting = false
+    /// The item that holds the notes. The state does not name it; the model does when it is asked for the notes.
+    @State private var notesId: String?
+
+    // MARK: - Init
+    init(eventId: String, models: any ScreenModelFactory) {
+        self.eventId = eventId
+        self.models = models
+        _store = StateObject(wrappedValue: ScreenStore(models.makeMeeting(eventId: eventId)))
+    }
+
+    // MARK: - Body
+    var body: some View {
+        content
+            .takeBar(for: purpose)
+            .recordingImport(
+                isPresented: $isImporting, isEnabled: center.take == nil && state.transcriptsEnabled, handle: importFile
+            )
+            .macPage(title: state.phase == .content ? state.title : nil, actions: { actions }, menu: { menu })
+            .macCommands(commands)
+            .macSempSubject(subject)
+            .macNotice(failureText) { store.send(.dismissFailure) }
+            .observing(store, onEffect: route)
+            .onChange(of: center.uploads) { store.send(.refresh) }
+            .onChange(of: state.phase, initial: true) { _, phase in
+                if phase == .content, notesId == nil { store.send(.openNotes) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MacRecordingsIdentifiers.meeting)
+    }
+}
+
+typealias MeetingStore = ScreenStore<MeetingState, MeetingAction, MeetingEffect>
+
+// MARK: - Subviews
+private extension MeetingPage {
+
+    var state: MeetingState { store.state }
+
+    @ViewBuilder var content: some View {
+        switch state.phase {
+        case .loading: MacStatusView(.loading)
+        case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
+        case .content:
+            MacReadingPage {
+                VStack(alignment: .leading, spacing: 30) {
+                    header
+                    MeetingTasks(store: store)
+                    if state.transcriptsEnabled { recordings }
+                    notes
+                }
+            }
+        }
+    }
+
+    var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: state.title)
+                .font(placement == .tab ? MacTypography.pageTitle : .system(size: 21, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 2) {
+                property("clock", "meeting.when", when)
+                if !state.place.isEmpty { property("mappin.and.ellipse", "meeting.place", state.place) }
+                PropertyRow(symbol: "person.2", title: Text("meeting.people", bundle: .module)) {
+                    if state.people.isEmpty { placeholder("meeting.people.none") }
+                    ForEach(state.people) { person in
+                        PropertyLink(text: person.name) {
+                            navigator.follow(.item(id: person.id, databaseKey: "people"))
+                        }
+                    }
+                }
+                PropertyRow(symbol: "folder", title: Text("meeting.context.project", bundle: .module)) {
+                    if let name = state.projectName { project(name) } else { placeholder("meeting.context.noProject") }
+                }
+                PropertyRow(symbol: "building.2", title: Text("meeting.context.company", bundle: .module)) {
+                    if let name = state.companyName { value(name) } else { placeholder("meeting.context.noCompany") }
+                }
+            }
+        }
+    }
+
+    var when: String {
+        let day = RecordingFormatting.eventDay(state.date) ?? ""
+        let times = RecordingFormatting.eventTimes(from: state.timeFrom, to: state.timeTo)
+            ?? String(localized: "meeting.allDay", bundle: .module)
+        return day.isEmpty ? times : "\(day) \u{00B7} \(times)"
+    }
+
+    func property(_ symbol: String, _ title: LocalizedStringKey, _ text: String) -> some View {
+        PropertyRow(symbol: symbol, title: Text(title, bundle: .module)) { value(text) }
+    }
+
+    func value(_ text: String) -> some View {
+        Text(verbatim: text)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .padding(.leading, 6)
+            .padding(.vertical, 5)
+    }
+
+    func project(_ name: String) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(Color(macHex: state.projectColor) ?? Color.secondary).frame(width: 8, height: 8)
+            Text(verbatim: name)
+        }
+        .padding(.leading, 6)
+        .padding(.vertical, 5)
+    }
+
+    func placeholder(_ key: LocalizedStringKey) -> some View {
+        Text(key, bundle: .module).foregroundStyle(.tertiary).padding(.leading, 6).padding(.vertical, 5)
+    }
+
+    var recordings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 2) {
+                MeetingHeading("meeting.recordings")
+                Spacer()
+                Button { isImporting = true } label: {
+                    Label { Text("meeting.import", bundle: .module) } icon: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                }
+                .buttonStyle(.macQuiet)
+                .disabled(center.take != nil)
+                .help(Text("meeting.import.subtitle", bundle: .module))
+                .accessibilityIdentifier(MacRecordingsIdentifiers.importButton)
+                recordButton
+            }
+            if state.recordings.isEmpty {
+                Text("meeting.record.subtitle", bundle: .module)
+                    .font(MacTypography.body)
+                    .foregroundStyle(.tertiary)
+            }
+            ForEach(state.recordings) { row in
+                MeetingRecording(row: row) { store.send(.openRecording(recordingId: row.id)) }
+            }
+        }
+    }
+
+    var recordButton: some View {
+        Button(action: record) {
+            HStack(spacing: 6) {
+                Circle().fill(Theme.Colors.destructive).frame(width: 9, height: 9)
+                Text(state.recordings.isEmpty ? "meeting.record.first" : "meeting.record.more", bundle: .module)
+                    .foregroundStyle(.primary)
+            }
+        }
+        .buttonStyle(.macQuiet)
+        .disabled(center.take != nil)
+        .accessibilityIdentifier(MacRecordingsIdentifiers.record)
+    }
+
+    var notes: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MeetingHeading("meeting.notes")
+            if let notesId {
+                MacNoteView(
+                    source: .page(itemId: notesId, titleEditable: false),
+                    models: models,
+                    title: state.title,
+                    minHeight: 160
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Actions
+private extension MeetingPage {
+
+    @ViewBuilder var actions: some View {
+        Button { store.send(.openDetails) } label: { Image(systemName: "info.circle") }
+            .macHelp(Text("meeting.details", bundle: .module))
+            .accessibilityIdentifier(MacRecordingsIdentifiers.details)
+    }
+
+    @ViewBuilder var menu: some View {
+        Button { store.send(.openDetails) } label: { Text("meeting.details", bundle: .module) }
+        if let notesId {
+            Button { navigator.follow(.note(itemId: notesId)) } label: { Text("meeting.notes.open", bundle: .module) }
+        }
+        Button { store.send(.refresh) } label: { Text("recordings.refresh", bundle: .module) }
+    }
+
+    var commands: [MacCommand] {
+        [
+            MacCommand(
+                "meeting.refresh", title: String(localized: "recordings.refresh", bundle: .module), menu: .view,
+                shortcut: MacShortcut("r")
+            ) { store.send(.refresh) }
+        ]
+    }
+
+    var purpose: TakePurpose {
+        .event(id: eventId, title: state.phase == .content ? state.title : nil)
+    }
+
+    var subject: SempTarget? {
+        guard state.phase == .content else { return nil }
+        return SempTarget(kind: .event, title: state.title, itemId: notesId ?? eventId)
+    }
+
+    var failureText: String? {
+        state.writeFailure.map { "\(String(localized: "meeting.failed", bundle: .module)). \($0.kind.macMessage)" }
+    }
+
+    func route(_ effect: MeetingEffect) {
+        switch effect {
+        case .showTask(let id): navigator.follow(.item(kind: .task, id: id))
+        case .showRecording(let id): navigator.follow(.transcript(recordingId: id))
+        case .showNotes(let id): notesId = id
+        case .showDetails(let id): navigator.follow(.item(kind: .event, id: id))
+        }
+    }
+
+    func record() { center.record(purpose, models: models, navigator: navigator) }
+
+    func importFile(_ url: URL) { center.importFile(url, for: purpose, models: models, navigator: navigator) }
+}
+
+/// The heading of a part of the page.
+struct MeetingHeading: View {
+
+    let title: LocalizedStringKey
+
+    init(_ title: LocalizedStringKey) { self.title = title }
+
+    var body: some View {
+        Text(title, bundle: .module).font(MacTypography.sectionTitle).accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One recording of the event: when and how long, and what it was about once it is transcribed.
+private struct MeetingRecording: View {
+
+    // MARK: - Dependencies
+    let row: RecordingRow
+    let open: () -> Void
+
+    // MARK: - Body
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "waveform")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text("meeting.recording.open", bundle: .module).font(MacTypography.bodyStrong)
+                        Text(verbatim: details).font(MacTypography.caption).foregroundStyle(.secondary)
+                    }
+                    if row.status == .error {
+                        Text("recording.chip.failed", bundle: .module).foregroundStyle(Theme.Colors.destructive)
+                    } else if row.processing {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("meeting.recording.processing", bundle: .module)
+                        }
+                        .foregroundStyle(.secondary)
+                    } else if let summary = row.shortSummary {
+                        Text(verbatim: summary)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .font(MacTypography.body)
+            .padding(8)
+            .macRow()
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -8)
+        .accessibilityIdentifier(MacRecordingsIdentifiers.rowPrefix + row.id)
+    }
+
+    private var details: String {
+        [RecordingFormatting.when(row.date), row.durationSeconds.map(RecordingFormatting.clock)]
+            .compactMap { $0 }
+            .joined(separator: " \u{00B7} ")
+    }
+}

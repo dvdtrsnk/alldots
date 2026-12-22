@@ -1,0 +1,173 @@
+import AppKit
+import Combine
+import CoreKit
+import MacKit
+import SwiftUI
+
+typealias RecorderStore = ScreenStore<RecorderState, RecorderAction, RecorderEffect>
+
+/// What a recording is for: it belongs to no event yet, or to the event `id`, whose title is known where the page of
+/// the event started it.
+enum TakePurpose: Equatable {
+
+    case noEvent
+    case event(id: String, title: String?)
+
+    var eventId: String? {
+        if case .event(let id, _) = self { id } else { nil }
+    }
+}
+
+/// One recording on its way, from the first second to the server.
+struct Take: Equatable {
+
+    let purpose: TakePurpose
+    let store: RecorderStore
+
+    static func == (left: Take, right: Take) -> Bool { left.store === right.store }
+}
+
+/// The one recording in hand. The Mac has one microphone and any number of windows, tabs and panels, and closing any
+/// of them must not end a recording, so the recorder belongs to the app and not to a page: a page starts it here and
+/// shows it, and while no page does, `TakeWindow` floats over the screen with its controls. It ends when it reached
+/// the server or was thrown away, and with the session of the person.
+@MainActor
+final class TakeCenter: ObservableObject {
+
+    static let shared = TakeCenter()
+
+    // MARK: - Published Properties
+    @Published private(set) var take: Take?
+    /// How many recordings reached the server, for the lists that read again after each.
+    @Published private(set) var uploads = 0
+
+    // MARK: - Properties
+    /// The place the recording was started from, where its page opens again.
+    private(set) var navigator = MacNavigator()
+    /// The pages in front that show the recording.
+    private var places: Set<UUID> = []
+    private var session: ScreenStore<SessionState, SessionAction, Never>?
+    private var tasks: [Task<Void, Never>] = []
+    private var observations: Set<AnyCancellable> = []
+    private lazy var window = TakeWindow(center: self)
+
+    // MARK: - Methods
+    /// Records with the microphone; with a recording in hand it does nothing.
+    func record(_ purpose: TakePurpose, models: any ScreenModelFactory, navigator: MacNavigator) {
+        begin(purpose, models: models, navigator: navigator)?.store.send(.start)
+    }
+
+    /// Sends the audio or video file at `url` as a recording. The recorder copies it while the app may still read it,
+    /// which is only while this call runs.
+    func importFile(_ url: URL, for purpose: TakePurpose, models: any ScreenModelFactory, navigator: MacNavigator) {
+        guard let take = begin(purpose, models: models, navigator: navigator) else { return }
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
+        take.store.send(.importFile(path: url.path))
+    }
+
+    /// Whether the page `id` is in front and shows the recording.
+    func show(_ isShown: Bool, in id: UUID) {
+        let changes = isShown ? places.insert(id).inserted : places.remove(id) != nil
+        if changes { placeWindow() }
+    }
+
+    /// Whether the recording needs a window of its own: something to control is in hand, and no page in front of the
+    /// person shows it.
+    static func needsWindow(_ state: RecorderState?, isShownOnPage: Bool, isAppActive: Bool) -> Bool {
+        guard let state, state.phase != .idle else { return false }
+        return !isShownOnPage || (!isAppActive && state.busy)
+    }
+}
+
+// MARK: - Life of a recording
+private extension TakeCenter {
+
+    func begin(_ purpose: TakePurpose, models: any ScreenModelFactory, navigator: MacNavigator) -> Take? {
+        if let take, take.store.currentState.phase != .idle { return nil }
+        end()
+        self.navigator = navigator
+        let take = Take(purpose: purpose, store: ScreenStore(models.makeRecorder(eventId: purpose.eventId)))
+        self.take = take
+        follow(take, session: ScreenStore(models.makeSession()))
+        return take
+    }
+
+    func follow(_ take: Take, session: ScreenStore<SessionState, SessionAction, Never>) {
+        self.session = session
+        tasks = [
+            Task { [weak self] in
+                await take.store.observe { [weak self] effect in
+                    switch effect {
+                    case .uploaded: self?.uploads += 1
+                    }
+                }
+            },
+            Task { await session.observe() }
+        ]
+        // The recorder is idle before the microphone is allowed and again when the recording is done with.
+        var hasBegun = false
+        take.store.$state.sink { [weak self] state in
+            if state.phase != .idle { hasBegun = true }
+            let isOver = hasBegun && state.phase == .idle
+            // The publisher sends before the store holds the new state.
+            Task { @MainActor in if isOver { self?.end(take) } else { self?.placeWindow() } }
+        }
+        .store(in: &observations)
+        session.$state.sink { [weak self] state in
+            guard state == .signedOut else { return }
+            Task { @MainActor in self?.end(take) }
+        }
+        .store(in: &observations)
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.publisher(for: name)
+                .sink { [weak self] _ in Task { @MainActor in self?.placeWindow() } }
+                .store(in: &observations)
+        }
+    }
+
+    func end(_ ended: Take) {
+        if take == ended { end() }
+    }
+
+    /// Lets go of the recorder; one that still records ends its take and drops it.
+    func end() {
+        tasks.forEach { $0.cancel() }
+        tasks = []
+        observations = []
+        session = nil
+        take = nil
+        placeWindow()
+    }
+
+    func placeWindow() {
+        window.show(Self.needsWindow(
+            take?.store.state, isShownOnPage: !places.isEmpty, isAppActive: NSApp?.isActive ?? true
+        ))
+    }
+}
+
+// MARK: - Page
+extension View {
+
+    /// Says that this view shows the recording in hand while it is in front, so that it needs no window of its own.
+    func showsTake(_ isShown: Bool = true) -> some View {
+        modifier(ShowsTake(isShown: isShown))
+    }
+}
+
+private struct ShowsTake: ViewModifier {
+
+    let isShown: Bool
+    @State private var id = UUID()
+    @Environment(\.macPageIsActive)
+    private var isActive
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isActive && isShown, initial: true) { _, isInFront in
+                TakeCenter.shared.show(isInFront, in: id)
+            }
+            .onDisappear { TakeCenter.shared.show(false, in: id) }
+    }
+}
