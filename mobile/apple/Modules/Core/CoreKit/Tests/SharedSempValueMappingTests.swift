@@ -22,6 +22,7 @@ private typealias SempRunStepKind = CoreKit.SempRunStepKind
 private typealias SempLineState = CoreKit.SempLineState
 private typealias SempStepsPhase = CoreKit.SempStepsPhase
 private typealias SempThreadType = CoreKit.SempThreadType
+private typealias SempEntry = CoreKit.SempEntry
 private typealias SempEntryRole = CoreKit.SempEntryRole
 private typealias SempDelivery = CoreKit.SempDelivery
 private typealias SempReplyPhase = CoreKit.SempReplyPhase
@@ -218,6 +219,18 @@ final class SharedSempValueMappingTests: XCTestCase {
             [SharedSDK.SempStepsPhase.none, .loading, .ready, .error].map(SempStepsPhase.init),
             [.none, .loading, .ready, .error]
         )
+    }
+
+    func testAnEntryKeepsWhenTheServerTookIt() {
+        func entry(_ createdAt: String?) -> SempEntry {
+            SempEntry(SharedSDK.SempEntry(
+                id: "m", role: .user, text: "Hi", systemKey: nil, chips: [], delivery: nil, deliveryFailure: nil,
+                replyPhase: .done, run: nil, changes: [], approvals: [], failure: nil, incomplete: false,
+                canRegenerate: false, createdAt: createdAt
+            ))
+        }
+        XCTAssertEqual(entry("2026-12-22T10:00:00Z").createdAt, "2026-12-22T10:00:00Z")
+        XCTAssertNil(entry(nil).createdAt)
     }
 
     func testThreadValuesMap() {

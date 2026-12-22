@@ -107,6 +107,59 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a decision the device took is shown at once and an answer older than it is passed over`() =
+        runTest(dispatcher) {
+            val fake = FakeSempApprovalRepository()
+            fake.decideAnswer = RepositoryResult.Content(null)
+            fake.getAnswers += RepositoryResult.Content(sempApproval())
+            fake.getAnswers += RepositoryResult.Content(approved(done))
+            val vm = approvals(fake)
+            runCurrent()
+
+            vm.onAction(SempApprovalsAction.Decide("ap1", approve = true))
+            runCurrent()
+            assertEquals(SempDecisionState.QUEUED, vm.state.value.items.single().decision)
+            advanceTimeBy(1_600)
+            assertEquals(SempDecisionState.QUEUED, vm.state.value.items.single().decision)
+            advanceTimeBy(1_600)
+            assertEquals(SempDecisionState.EXECUTED, vm.state.value.items.single().decision)
+            vm.close()
+
+            val other = approvals(fake)
+            runCurrent()
+            other.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+            runCurrent()
+            assertEquals(SempDecisionState.REJECTED, other.state.value.items.single().decision)
+            assertFalse(other.state.value.items.single().decisionFailed)
+            other.close()
+        }
+
+    @Test fun `a refresh brings new requests and keeps what was decided here`() = runTest(dispatcher) {
+        val fake = FakeSempApprovalRepository()
+        fake.decideAnswer = RepositoryResult.Content(null)
+        val vm = approvals(fake)
+        runCurrent()
+        vm.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+        runCurrent()
+
+        fake.pending += sempApproval("ap2")
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        val decisions = vm.state.value.items.associate { it.id to it.decision }
+        assertEquals(mapOf("ap1" to SempDecisionState.REJECTED, "ap2" to SempDecisionState.PENDING), decisions)
+
+        fake.pending.clear()
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
+
+        fake.listAnswer = sempFailure()
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
+        vm.close()
+    }
+
     @Test fun `a request that conflicted when it was carried out says so`() = runTest(dispatcher) {
         val fake = FakeSempApprovalRepository()
         fake.getAnswers += RepositoryResult.Content(

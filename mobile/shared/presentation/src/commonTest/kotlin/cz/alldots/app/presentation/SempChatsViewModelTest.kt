@@ -117,6 +117,46 @@ class SempChatsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a refresh takes the newest page over the older ones already read and survives a failure`() =
+        runTest(dispatcher) {
+            fun row(id: String, minute: Int) = sempThreadRow(id).copy(lastActivityAt = "2026-12-22T10:$minute:00Z")
+            val fake = FakeSempRepository(threadsAnswer = page(row("t3", 30), row("t2", 20), next = "c1"))
+            val vm = chats(fake)
+            runCurrent()
+            fake.threadsAnswer = page(row("t1", 10), next = "c2")
+            vm.onAction(SempChatsAction.LoadMore)
+            runCurrent()
+
+            fake.threadsAnswer = page(row("t2", 40), row("t3", 30), next = "c9")
+            vm.onAction(SempChatsAction.Refresh)
+            runCurrent()
+            assertEquals(listOf("t2", "t3", "t1"), vm.state.value.rows.map { it.id })
+
+            vm.onAction(SempChatsAction.LoadMore)
+            runCurrent()
+            assertEquals("c2", fake.threadQueries.last().cursor)
+
+            fake.threadsAnswer = sempFailure()
+            vm.onAction(SempChatsAction.Refresh)
+            runCurrent()
+            assertEquals(SempChatsPhase.READY, vm.state.value.phase)
+            assertTrue(vm.state.value.rows.isNotEmpty())
+            vm.close()
+        }
+
+    @Test fun `a request decided here does not come back with a list older than the decision`() = runTest(dispatcher) {
+        val approvals = FakeSempApprovalRepository()
+        approvals.decideAnswer = RepositoryResult.Content(null)
+        val vm = chats(FakeSempRepository(threadsAnswer = page(sempThreadRow("t1"))), approvals)
+        runCurrent()
+
+        vm.onAction(SempChatsAction.Decide("ap1", approve = false))
+        runCurrent()
+
+        assertEquals(emptyList(), vm.state.value.approvals)
+        vm.close()
+    }
+
     @Test fun `more rows are added after the ones shown`() = runTest(dispatcher) {
         val fake = FakeSempRepository(threadsAnswer = page(sempThreadRow("t1"), next = "c1"))
         val vm = chats(fake)
