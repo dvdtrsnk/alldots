@@ -49,6 +49,8 @@ final class MailWorkspace: ObservableObject {
     /// The threads this page moved, whose place the next one takes.
     private var leaving: Set<String> = []
     private var opening: Task<Void, Never>?
+    /// The view of the list the selection was made in.
+    private var shownView: [String?] = []
     /// The page reads the stores through the workspace, so a change of theirs is one of the workspace.
     private var threadsChanges: AnyCancellable?
     private var openChanges: AnyCancellable?
@@ -119,6 +121,7 @@ final class MailWorkspace: ObservableObject {
     /// The conversation follows a single selection; of several threads the page shows how many there are.
     private func follow(after delay: Duration) {
         opening?.cancel()
+        shownView = threads.state.view
         guard cursor.selected.count == 1, let id = cursor.selected.first else { return }
         guard id != open?.id else { return }
         guard delay > .zero else { return show(thread: id) }
@@ -167,9 +170,13 @@ final class MailWorkspace: ObservableObject {
             }
         }
         leaving.formIntersection(ids)
-        cursor.follow(from: old.map(\.id), to: rows.map(\.id))
-        // A search or a filter that holds the open thread too shows which one it is.
-        if cursor.selected.isEmpty, let open, ids.contains(open.id) { cursor.select(open.id) }
+        if threads.state.view == shownView {
+            cursor.follow(from: old.map(\.id), to: rows.map(\.id))
+        } else {
+            // Another search or filter selects nothing by itself, but shows where the open thread is in it.
+            shownView = threads.state.view
+            cursor.select(open.flatMap { ids.contains($0.id) ? $0.id : nil })
+        }
     }
 
     /// A change of the list did not go through, so the threads it was for stay.

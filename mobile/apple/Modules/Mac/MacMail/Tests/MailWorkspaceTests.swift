@@ -150,6 +150,7 @@ final class MailWorkspaceTests: XCTestCase {
         try await publish([rows[0]], filter: .flagged, to: workspace)
         XCTAssertEqual(workspace.rows.map(\.id), ["a"])
         XCTAssertEqual(workspace.open?.id, "b")
+        XCTAssertEqual(workspace.cursor.selected, [])
         try await publish(rows, to: workspace)
         XCTAssertTrue(workspace.cursor.isSelected("b"))
     }
