@@ -8,6 +8,7 @@ import cz.alldots.app.domain.SempPreview
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -69,6 +70,22 @@ class SempChatsViewModelTest : MainDispatcherTest() {
             assertTrue(vm.state.value.rows.single().waiting)
             vm.close()
         }
+
+    @Test fun `a change of the requests reads them again without the chats`() = runTest(dispatcher) {
+        val fake = FakeSempRepository(threadsAnswer = page(sempThreadRow("t1")))
+        val approvals = FakeSempApprovalRepository()
+        val changes = MutableSharedFlow<Unit>()
+        val vm = sempFactory(chats = fake, approvals = approvals, approvalChanges = changes).chatsViewModel()
+        runCurrent()
+
+        approvals.pending = mutableListOf(sempApproval("ap2"), sempApproval("ap3"))
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(listOf("ap2", "ap3"), vm.state.value.approvals.map { it.id })
+        assertEquals(2, vm.state.value.approvalCount)
+        assertEquals(1, fake.threadQueries.size)
+        vm.close()
+    }
 
     @Test fun `a filter asks for its kinds and keeps the rows while it reads`() = runTest(dispatcher) {
         val fake = FakeSempRepository(threadsAnswer = page(sempThreadRow("t1")))

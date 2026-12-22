@@ -55,6 +55,7 @@ import cz.alldots.app.domain.SempTickHeader
 import cz.alldots.app.domain.SempToolGrant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
@@ -309,9 +310,11 @@ class FakeSempApprovalRepository : SempApprovalRepository {
     var getCalls = 0
     val decisions = mutableListOf<Pair<String, Boolean>>()
     val listCalls = mutableListOf<Pair<Boolean, String?>>()
+    var listDelay = 0L
 
     override suspend fun list(pending: Boolean, cursor: String?): RepositoryResult<SempApprovalsPage> {
         listCalls += pending to cursor
+        delay(listDelay)
         return listAnswer ?: RepositoryResult.Content(SempApprovalsPage(if (pending) this.pending else decided, null))
     }
 
@@ -417,4 +420,5 @@ fun sempFactory(
     session: SempSession = SempSession(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     changes: Flow<Unit> = emptyFlow(),
-) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules, changes)
+    approvalChanges: Flow<Unit> = emptyFlow(),
+) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules, changes, approvalChanges)
