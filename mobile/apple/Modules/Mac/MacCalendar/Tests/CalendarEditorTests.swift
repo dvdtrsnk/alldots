@@ -1,5 +1,6 @@
 import CoreKit
 @testable import MacCalendar
+import MacKit
 import XCTest
 
 @MainActor
@@ -101,12 +102,12 @@ final class CalendarEditorTests: XCTestCase {
 
     func testLeavingThePageWritesWhatIsTypedInTheDetailsAndInTheFormOfANewItem() {
         let desk = CalendarDesk()
-        let board = CalendarBoard(
-            place: MacCalendarPlace(), model: ScriptedCalendarScreenModel(state: CalendarState()), desk: desk
+        let calendar = ScriptedCalendarScreenModel(
+            state: CalendarState(phase: .content, selectedDay: "2026-12-21", today: "2026-12-21")
         )
-        let (model, form) = (
-            ScriptedItemDetailsScreenModel(state: details()), ScriptedNewItemScreenModel(state: NewItemState())
-        )
+        let board = CalendarBoard(place: MacCalendarPlace(), model: calendar, desk: desk)
+        let model = ScriptedItemDetailsScreenModel(state: details())
+        let form = ScriptedNewItemScreenModel(state: NewItemState(phase: .editing, defaultDay: "2026-12-21"))
         let editor = CalendarEditor(kind: .event, key: "k", model: model, board: board, asker: asker)
         desk.keep(editor)
         editor.binding(.title).wrappedValue = "Dinner"

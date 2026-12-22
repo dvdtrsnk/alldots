@@ -39,14 +39,14 @@ final class TimelineHeaderDayView: NSView {
 
     // MARK: - Drawing
     override func draw(_ dirtyRect: NSRect) {
-        let soft: NSColor = day.isWeekend ? .tertiaryLabelColor : .secondaryLabelColor
+        let color: NSColor = day.isWeekend ? .secondaryLabelColor : .labelColor
         let name = CalendarPainter.text(
             isAlone ? CalendarFormats.fullWeekday(day.weekday) : CalendarFormats.weekday(day.weekday),
-            font: .systemFont(ofSize: 12.5), color: isToday ? CalendarPalette.today : soft
+            font: .systemFont(ofSize: 15), color: color
         )
         let number = CalendarPainter.text(
-            "\(day.parts.day)", font: .systemFont(ofSize: 15, weight: isToday ? .semibold : .regular),
-            color: isToday ? .white : day.isWeekend ? .secondaryLabelColor : .labelColor
+            "\(day.parts.day)", font: .systemFont(ofSize: 15, weight: isToday ? .medium : .regular),
+            color: isToday ? .white : color
         )
         let disc: CGFloat = isToday ? 25 : number.size().width
         let width = name.size().width + 5 + disc

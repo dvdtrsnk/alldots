@@ -22,10 +22,10 @@ enum CalendarPainter {
     }
 
     // MARK: - Fonts
-    static let titleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-    static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-    static let lineFont = NSFont.systemFont(ofSize: 11.5)
-    static let lineHeight: CGFloat = 14
+    static let titleFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    static let lineFont = NSFont.systemFont(ofSize: 12)
+    static let lineHeight: CGFloat = 15
 
     // MARK: - Shapes
     /// The shape of a block: its fill, the bar of its calendar at the leading edge and what outlines it.
@@ -56,7 +56,10 @@ enum CalendarPainter {
         if item.tentative, !isFull { stripes(tint, in: frame) }
         if !item.isTask, !item.isGhost, !isFull {
             tint.setFill()
-            CGRect(x: frame.minX, y: frame.minY, width: 3, height: frame.height).fill()
+            // Set in from the edge of the fill, as in the system Calendar.
+            let inset: CGFloat = frame.height < 20 ? 2 : 3
+            let bar = CGRect(x: frame.minX + 2, y: frame.minY + inset, width: 3, height: frame.height - inset * 2)
+            NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
         }
         NSGraphicsContext.restoreGraphicsState()
         outline(item, tint: tint, frame: frame, radius: radius, look: look)
