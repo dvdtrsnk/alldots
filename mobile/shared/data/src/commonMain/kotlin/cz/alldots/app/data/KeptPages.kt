@@ -63,13 +63,14 @@ internal class KeptPages(private val store: OfflineStore) {
     /**
      * Keeps [page]. With [clears], the [OfflineStore.clearedOf] the request that read it went out under, a page read
      * from the server is not kept when the answers were cleared or its space was lost since: it may hold what that
-     * removed.
+     * removed. A page kept for the item [from], the id the device made for the item of [page], is removed with it.
      */
-    suspend fun keep(account: String, page: KeptPage, clears: Long? = null) {
+    suspend fun keep(account: String, page: KeptPage, clears: Long? = null, from: String = page.itemId) {
         store.using(account, keeping = true) {
             if (clears != null && clears != store.clearedOf(page.space)) return@using
             page.space?.let { store.spaces.note(account, it) }
             write(account, page)
+            if (from != page.itemId) deleteCachePath(store.pageFile(account, keptFileName(page.space, from)))
         }
     }
 
@@ -244,7 +245,7 @@ class OfflinePages internal constructor(
         val text = if (current == null || current == from) markdown else NoteMerge.merge(from, markdown, current)
         val fresh = KeptPage(target, base.takeIf { etag.isNotEmpty() }, etag.takeIf { it.isNotEmpty() }, null, space)
         val page = (kept ?: fresh).copy(itemId = target, local = text)
-        if (kept == null) store.pages.keep(account, page) else store.pages.replace(account, page, from = kept.itemId)
+        store.pages.keep(account, page, from = kept?.itemId ?: target)
         val written = if (queued.waitsFor(target)) {
             sync.held(account, page, text, markdown)
         } else {

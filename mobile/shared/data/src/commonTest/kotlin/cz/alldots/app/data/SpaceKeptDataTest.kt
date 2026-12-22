@@ -612,6 +612,23 @@ class SpacePageRefusedTest : QueueReplayFixture() {
         assertEquals(listOf<String?>("Plan newer"), layer.queued().failures.map { it.write?.body })
     }
 
+    @Test fun `a text typed while the answers are cleared stays on the device`() = runTest {
+        repeat(ARRIVAL_STEPS) { step ->
+            val layer = layer()
+            val page = opened(layer)
+            answerSaves(failure(503, FailureKind.UNAVAILABLE))
+
+            val saving = launch { layer.save("Plan mine", page) }
+            repeat(step) { yield() }
+            layer.store.clearAnswers()
+            runCurrent()
+            saving.join()
+
+            assertEquals("Plan mine", layer.pages.localText("p1", SPACE_A), "$step")
+            layer.forgetSpaces(account, setOf(SPACE_A))
+        }
+    }
+
     @Test fun `a page saved or merged while its space is lost is not kept again`() = runTest {
         val routes = mapOf<String, (ApiRequest) -> ApiResponse?>(
             "saved" to { request -> success().takeIf { request.method == HttpMethod.Put } },
