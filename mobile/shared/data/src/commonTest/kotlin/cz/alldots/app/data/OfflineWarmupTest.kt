@@ -74,14 +74,14 @@ private fun diaryDay(day: String): String {
         """"item":$page,"inbox":[],"events":[],"birthdays":[]}"""
 }
 
+private const val WARM_HABITS = """{"today":"2026-11-23","habits":[{"seriesId":"s1","name":"Stretch","status":"active",
+    "enabledOn":"2026-11-20","stats":{"currentStreak":0,"bestStreak":0,"doneCount":0},"days":[]}]}"""
+
 /**
  * A server answering every read of the warm-up; each request is recorded as `METHOD path?query body`. [reachable]
  * false makes every request go unanswered, and [failing] answers `500` on those paths. It answers on [dispatcher],
  * so a test's scheduler runs the requests a background warm-up sends.
  */
-private const val WARM_HABITS = """{"today":"2026-11-23","habits":[{"seriesId":"s1","name":"Stretch","status":"active",
-    "enabledOn":"2026-11-20","stats":{"currentStreak":0,"bestStreak":0,"doneCount":0},"days":[]}]}"""
-
 private class WarmServer(dispatcher: CoroutineDispatcher) {
     val requests = mutableListOf<String>()
     var reachable = true

@@ -381,6 +381,26 @@ class QueuedWriteProjectionTest {
         )
     }
 
+    @Test fun `a queued completion of an earlier day leaves the state of today as it was`() {
+        val answer = okAnswer(
+            """{"today":"2026-11-24","habits":[
+               {"seriesId":"s1","stats":{"today":"pending"},"days":[
+                 {"date":"2026-11-23","state":"pending"},{"date":"2026-11-24","state":"pending"}]}]}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/habits", query = listOf("days" to "365"))
+        val write = pending(
+            QueuedRoute.OCCURRENCE,
+            HttpMethod.Post,
+            "/api/tasks/series/s1/occurrences/2026-11-23",
+            """{"status":"done"}""",
+            newId = "n7",
+        )
+        val habit = project(read, answer, write).json().getValue("habits").jsonArray.single().jsonObject
+
+        assertEquals(listOf("done", "pending"), habit.getValue("days").jsonArray.map { it.jsonObject.text("state") })
+        assertEquals("pending", habit.getValue("stats").jsonObject.text("today"))
+    }
+
     @Test fun `an answered invitation shows its new status`() {
         val answer = pending(
             QueuedRoute.INVITATION_ANSWER,

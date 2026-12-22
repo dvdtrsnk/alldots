@@ -246,7 +246,12 @@ internal object QueuedWriteProjection {
     }
 }
 
-/** [habit] with its [day] among [days] shown as [state], and its state of today when [day] is [today]. */
+/**
+ * [habit] with its [day] among [days] shown as [state], and its state of today when [day] is [today]. Streaks and
+ * rates stay as the server last computed them. Only a completion written through the occurrence route with a
+ * `status` shows, as the Habits screen writes it; one made from the task list or the calendar (an occurrence stored
+ * without a body, then a `PATCH` of the item) shows on the habit once the queue was sent.
+ */
 private fun habitMarked(
     habit: JsonObject,
     days: JsonArray,
