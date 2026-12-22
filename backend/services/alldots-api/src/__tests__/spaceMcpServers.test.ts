@@ -687,7 +687,13 @@ describe("the MCP servers of a space", () => {
     expect(await copied(space.editor, own, space.id, 200)).toBe(serverId);
     expect(await storedCredential(space.id, serverId)).toBe("successor-token");
     await runSyncs();
-    // Nothing the previous owner decided about the tool applies to the new owner's account.
+    // The classification is the sync's to derive again, not the previous owner's.
+    const { rows: registrations } = await admin.query(
+      "SELECT classification_source FROM mcp_tool_registrations WHERE id = $1",
+      [registrationId],
+    );
+    expect(registrations).toEqual([{ classification_source: "annotation" }]);
+    // The previous owner's grant and classification do not apply to the new owner's account.
     const listed = await inSpace(space, space.editor, "GET", `/projects/${projectId}/mcp-grants`);
     expect(grantList.parse(listed.body).rows).toEqual([
       expect.objectContaining({

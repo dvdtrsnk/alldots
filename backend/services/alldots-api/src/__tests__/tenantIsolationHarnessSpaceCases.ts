@@ -648,6 +648,7 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
   },
   "project mcp grant toggle": {
     success: 200,
+    // The route writes a grant for any project id; the personal case compares a foreign one with a random one.
     slots: ["mcpToolRegistrationId"],
     build: (ids) =>
       PATCH(`/api/projects/${ids.projectItemId}/mcp-grants/${ids.mcpToolRegistrationId}`, { granted: true }),

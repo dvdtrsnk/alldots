@@ -222,11 +222,10 @@ The project set on a mail thread never takes part in a send decision.
   never auto-granted and no operation requires them; page operations use the item capabilities.
 - A non-core module capability is granted only when every database the module declares exists, is live, owned by the
   run's project and writable. Activation is never a grant.
-- `project_mcp_grants` has exactly one writer: `setProjectMcpGrant` (`backend/packages/data/src/mcp/mcpGrantsAdminStore.ts`,
+- `project_mcp_grants` is granted by one writer: `setProjectMcpGrant` (`backend/packages/data/src/mcp/mcpGrantsAdminStore.ts`,
   off the package's public surface) reached only by `PATCH /api/projects/:projectItemId/mcp-grants/:mcpToolRegistrationId`.
-  In a space the route, the grant list, the reclassification and the sync are the owner's, over the space's own servers.
-  The one other write is the ownership transfer of a space (`resetMcpToolPermissions`), which only takes back: it
-  switches off every grant of the space's tools.
+  The only other write, `resetMcpToolPermissions` of a space's ownership transfer, switches grants off. In a space the
+  route, the grant list, the reclassification and the sync are the owner's, over the space's own servers.
   Confirm routes, sync jobs, agent tools, `/mcp`, credentials and heartbeats never grant; an MCP card's project
   selection only pre-fills read-class tools on the client. A grant decides visibility, approval decides execution.
 - `mcp_tool_registrations.risk_class`/`requires_approval` are owned by the annotation sync
