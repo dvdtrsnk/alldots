@@ -199,7 +199,7 @@ class OfflineWarmupTest {
                 "GET /api/transcripts?limit=100",
                 "GET /api/mail/threads/facets?includeSubprojects=true",
                 "GET /api/mail/mailboxes",
-                "GET /api/items/p1?include=links%2Cderived%2Crelations",
+                "GET /api/items/p1?include=links%2Cderived",
                 "GET /api/items/p1/related?includeSubprojects=true",
                 "GET /api/items/p1/page",
                 "GET /api/items/p1/page.md",

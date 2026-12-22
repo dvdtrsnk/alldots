@@ -13,6 +13,13 @@ final class MacCollectionsPagesTests: XCTestCase {
         XCTAssertNil(MacCollectionsPages.view(for: .habits, models: models))
     }
 
+    func testAnItemNamedWithoutItsDatabaseShowsTheDetailsOfATaskAndOfAnEvent() {
+        XCTAssertEqual(MacItemPage.details(itemId: "i1", databaseKey: "events"), .item(kind: .event, id: "i1"))
+        XCTAssertEqual(MacItemPage.details(itemId: "i1", databaseKey: "tasks"), .item(kind: .task, id: "i1"))
+        XCTAssertNil(MacItemPage.details(itemId: "i1", databaseKey: "projects"))
+        XCTAssertNil(MacItemPage.details(itemId: "i1", databaseKey: nil))
+    }
+
     func testItCreatesProjectsAndNothingElse() {
         let models = ScriptedScreenModelFactory()
         XCTAssertNotNil(MacCollectionsPages.quickCreate(.project(parentId: "p1"), models: models))

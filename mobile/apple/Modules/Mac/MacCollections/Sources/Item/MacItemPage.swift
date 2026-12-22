@@ -63,7 +63,9 @@ private extension MacItemPage {
         case .error where state.failure == .notFound && LaunchRetry.isPending(attempts): MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content:
-            if let header = state.header {
+            if let details = Self.details(itemId: itemId, databaseKey: state.header?.databaseKey) {
+                MacEmbeddedPage(details)
+            } else if let header = state.header {
                 ItemReadingPage(isNarrow: isNarrow) {
                     ItemPageContent(
                         state: state,
@@ -124,6 +126,20 @@ private extension MacItemPage {
             Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
         }
         .disabled(store.state.phase != .content)
+    }
+}
+
+// MARK: - Details
+extension MacItemPage {
+
+    /// The details that a task and an event have instead of an item page. A link in a note names an item without its
+    /// database, so only the item itself tells that it is one.
+    static func details(itemId: String, databaseKey: String?) -> MacDestination? {
+        switch databaseKey {
+        case DatabaseKey.tasks: .item(kind: .task, id: itemId)
+        case DatabaseKey.events: .item(kind: .event, id: itemId)
+        default: nil
+        }
     }
 }
 

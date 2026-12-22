@@ -345,6 +345,13 @@ class HttpCollectionReadsTest {
     }
 
     @Test
+    fun anItemOfADatabaseNotKnownYetAsksForNoRelations() = runTest {
+        val (reads, recorder) = reads(schemaAnd(PROJECT_JSON))
+        reads.item(PROJECT_ITEM, emptyList()).content()
+        assertEquals("links,derived", recorder.requests.last().url.parameters["include"])
+    }
+
+    @Test
     fun anItemIsReadWithLinksDerivedValuesAndTheNamedRelations() = runTest {
         val (reads, recorder) = reads(schemaAnd(PROJECT_JSON))
         reads.item(PROJECT_ITEM, listOf("company", "people")).content()
