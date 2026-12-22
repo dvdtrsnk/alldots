@@ -101,11 +101,11 @@ class MailThreadsViewModel internal constructor(
 
     /**
      * Applies a change of what the list shows and loads the list again behind a wait. A change that does not alter
-     * the state loads nothing.
+     * the state loads nothing. The rows of the view before are never shown as those of the new one.
      */
     private fun change(transform: (MailThreadsState) -> MailThreadsState) {
         if (transform(state.value) == state.value) return
-        update(transform)
+        update { transform(it).copy(phase = MailThreadsPhase.LOADING, threads = emptyList()) }
         load(showWait = true)
     }
 
