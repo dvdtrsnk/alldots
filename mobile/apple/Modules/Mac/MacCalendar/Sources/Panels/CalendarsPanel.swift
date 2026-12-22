@@ -213,8 +213,17 @@ struct CalendarPanelRow: View {
     }
 
     private func showOnly() {
-        for other in store.state.calendars where other.hidden == (other.id == calendar.id) {
-            store.send(.change(.toggleHidden(calendarId: other.id)))
+        store.send(.setAllHidden(true))
+        // The shared list takes one change at a time.
+        Task { [store, id = calendar.id] in
+            for _ in 0..<200 {
+                guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+                guard !store.currentState.busy else { continue }
+                if store.currentState.calendars.first(where: { $0.id == id })?.hidden == true {
+                    store.send(.change(.toggleHidden(calendarId: id)))
+                }
+                return
+            }
         }
     }
 }

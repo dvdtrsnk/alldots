@@ -41,10 +41,18 @@ struct CalendarDateField: View {
 
     // MARK: - State
     @State private var typed: Date?
+    /// What to do with the value now: the other field of the row may have been written since the typing began.
+    @State private var latest = Latest()
+
+    private final class Latest {
+
+        var commit: @MainActor (Date) -> Void = { _ in }
+    }
 
     // MARK: - Body
     var body: some View {
-        picker
+        latest.commit = commit
+        return picker
             .datePickerStyle(.field)
             .labelsHidden()
             .fixedSize()
@@ -67,7 +75,7 @@ struct CalendarDateField: View {
 
     private func finish(_ date: Date) {
         typed = nil
-        if date != value { commit(date) }
+        if date != value { latest.commit(date) }
     }
 }
 

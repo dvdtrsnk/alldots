@@ -28,12 +28,17 @@ final class CalendarEditor: ObservableObject, Identifiable {
     // MARK: - Published Properties
     @Published private var typed: [Field: String] = [:]
     @Published private(set) var isClosed = false
+    private var waiting: [ItemDetailsAction] = []
+    private var following: AnyCancellable?
 
     // MARK: - Init
     init(kind: ItemKind, key: String, model: any ItemDetailsScreenModel) {
         self.kind = kind
         self.key = key
         store = Store(model)
+        following = store.$state.map(\.askingScope).removeDuplicates().sink { [weak self] isAsking in
+            if !isAsking { self?.sendWaiting() }
+        }
     }
 
     // MARK: - Text
@@ -59,10 +64,10 @@ final class CalendarEditor: ObservableObject, Identifiable {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed != stored(field) else { return }
         switch field {
-        case .title: if !trimmed.isEmpty { store.send(.setTitle(trimmed)) }
-        case .place: store.send(.setPlace(trimmed))
-        case .url: store.send(.setUrl(trimmed))
-        case .notes: store.send(.setDescription(trimmed))
+        case .title: if !trimmed.isEmpty { enqueue(.setTitle(trimmed)) }
+        case .place: enqueue(.setPlace(trimmed))
+        case .url: enqueue(.setUrl(trimmed))
+        case .notes: enqueue(.setDescription(trimmed))
         }
     }
 
@@ -72,8 +77,23 @@ final class CalendarEditor: ObservableObject, Identifiable {
         isClosed = true
     }
 
-    /// Escape takes back what was typed into the field.
-    func drop(_ field: Field) { typed[field] = nil }
+    // MARK: - Changes
+    /// Makes a change after what was typed before it.
+    func send(_ action: ItemDetailsAction) {
+        Field.allCases.forEach(commit)
+        enqueue(action)
+    }
+
+    /// The shared details hold one change of a repeating event while they ask which occurrences it is for, so the next
+    /// one waits for the answer.
+    private func enqueue(_ action: ItemDetailsAction) {
+        waiting.append(action)
+        sendWaiting()
+    }
+
+    private func sendWaiting() {
+        while !waiting.isEmpty, !store.currentState.askingScope { store.send(waiting.removeFirst()) }
+    }
 }
 
 // MARK: - Board
@@ -91,7 +111,7 @@ extension CalendarBoard {
         editor.close()
         Task { [weak self] in
             repeat {
-                guard (try? await Task.sleep(for: .seconds(6))) != nil else { return }
+                guard (try? await Task.sleep(for: .seconds(30))) != nil else { return }
             } while editor.store.state.askingScope
             self?.editors.removeAll { $0 === editor }
         }
@@ -118,9 +138,11 @@ struct CalendarEditorHost: View {
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
-            .observing(store) { [weak board] effect in
+            .observing(store) { [weak board, editor] effect in
                 switch effect {
                 case .deleted:
+                    // An editor that is only kept for its last write has nothing on screen to close.
+                    guard !editor.isClosed else { return }
                     board?.isOpen = false
                     board?.selection = nil
                 case .showPerson(let personId):

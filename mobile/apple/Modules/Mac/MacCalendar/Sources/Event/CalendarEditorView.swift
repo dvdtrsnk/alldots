@@ -17,7 +17,6 @@ struct CalendarEditorView: View {
     /// The day view has room for it and lets it grow; a popover scrolls past a height.
     var isAtSide = false
     @FocusState private var focus: CalendarEditor.Field?
-    @State private var showsMore = false
 
     // MARK: - Init
     init(
@@ -60,33 +59,35 @@ private extension CalendarEditorView {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    heading
-                    Divider()
-                    if isEvent {
-                        CalendarEventSchedule(state: state, canEdit: canEdit, send: store.send)
-                        CalendarEventOptions(state: state, canEdit: canEdit, send: store.send)
-                    } else {
-                        CalendarTaskSchedule(state: state, send: store.send)
+                    VStack(alignment: .leading, spacing: 10) {
+                        heading
+                        Divider()
+                        if isEvent {
+                            CalendarEventSchedule(state: state, send: editor.send)
+                            CalendarEventOptions(state: state, send: editor.send)
+                        } else {
+                            CalendarTaskSchedule(state: state, send: editor.send)
+                        }
+                        CalendarProjectRow(state: state, send: editor.send) { open($0) }
+                        if !state.people.isEmpty || state.company != nil { relations }
                     }
-                    CalendarProjectRow(state: state, send: store.send) { open($0) }
-                    if !state.people.isEmpty || state.company != nil { relations }
+                    .disabled(!canEdit)
                     if let attendance = state.attendance {
                         Divider()
-                        CalendarAttendanceView(state: state, attendance: attendance, send: store.send)
+                        CalendarAttendanceView(state: state, attendance: attendance, send: editor.send)
                     }
                     Divider()
-                    notes
+                    notes.disabled(!canEdit)
                     if isEvent { link }
                 }
                 .padding(14)
-                .disabled(!canEdit && state.attendance == nil)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: isAtSide ? .infinity : 520)
             .fixedSize(horizontal: false, vertical: !isAtSide)
             if let attendance = state.attendance, attendance.canRespond {
                 Divider()
-                CalendarAnswerBar(attendance: attendance, send: store.send)
+                CalendarAnswerBar(attendance: attendance, send: editor.send)
             }
             Divider()
             footer
@@ -128,7 +129,7 @@ private extension CalendarEditorView {
     }
 
     var mark: some View {
-        TaskMarkButton(onToggle: { store.send(.toggleDone) }, onSkip: { store.send(.skip) }, mark: {
+        TaskMarkButton(onToggle: { editor.send(.toggleDone) }, onSkip: { editor.send(.skip) }, mark: {
             Image(systemName: markSymbol)
                 .font(.system(size: 16))
                 .foregroundStyle(Color(calendar: item.color))
@@ -147,7 +148,7 @@ private extension CalendarEditorView {
     var calendarMenu: some View {
         Menu {
             ForEach(calendars) { calendar in
-                Button { store.send(.selectCalendar(calendar.id)) } label: {
+                Button { editor.send(.selectCalendar(calendar.id)) } label: {
                     Label { Text(verbatim: calendar.name) } icon: { CalendarDot(color: calendar.color).image }
                 }
                 .disabled(calendar.id == state.calendar?.id)
@@ -202,6 +203,7 @@ private extension CalendarEditorView {
                 .textFieldStyle(.plain)
                 .focused($focus, equals: .url)
                 .onSubmit { editor.commit(.url) }
+                .disabled(!canEdit)
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorUrl)
             if let url = URL(string: editor.text(.url)), url.scheme?.hasPrefix("http") == true {
                 Link(destination: url) { Image(systemName: "arrow.up.right.square") }

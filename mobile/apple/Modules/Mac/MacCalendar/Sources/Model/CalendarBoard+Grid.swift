@@ -44,7 +44,7 @@ extension CalendarBoard: CalendarGridActions {
 
     // MARK: - Items
     func select(_ item: CalendarItem?, on day: CalDay, opens: Bool) {
-        if draft != nil, !isDraftOpen { draft = nil }
+        if !isDraftOpen { draft = nil }
         guard let item else {
             selection = nil
             isOpen = false
@@ -86,8 +86,7 @@ extension CalendarBoard: CalendarGridActions {
     func endDrag(commit: Bool) { send(.gesture(.endDrag(commit: commit))) }
 
     func copy(_ item: CalendarItem, to day: CalDay, minutes: Int?, allDay: Bool) {
-        send(.edit(.copy(itemId: item.id)))
-        send(.edit(.paste(day: day.key, rawStart: minutes ?? 0, allDay: allDay)))
+        send(.edit(.copyTo(itemId: item.id, day: day.key, rawStart: minutes, allDay: allDay)))
     }
 
     // MARK: - New event
@@ -103,6 +102,7 @@ extension CalendarBoard: CalendarGridActions {
     func openDraft() {
         guard draft != nil else { return }
         anchor = nil
+        newItem = nil
         isDraftOpen = true
     }
 
@@ -130,6 +130,17 @@ extension CalendarBoard: CalendarGridActions {
         selection = nil
         anchor = nil
         listedDay = day
+    }
+
+    /// Writes everything anew after the region changed.
+    func drawAgain() {
+        [timeline, month].compactMap { $0 as NSView? }.forEach(Self.drawAgain)
+        objectWillChange.send()
+    }
+
+    private static func drawAgain(_ view: NSView) {
+        view.needsDisplay = true
+        view.subviews.forEach(drawAgain)
     }
 
     func place(anchor: CGRect?) {

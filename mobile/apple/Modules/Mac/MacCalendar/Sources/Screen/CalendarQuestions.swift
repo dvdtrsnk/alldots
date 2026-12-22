@@ -98,6 +98,7 @@ struct CalendarNotices: ViewModifier {
             .onReceive(Self.notice(.NSCalendarDayChanged)) { _ in board.send(.navigation(.refresh)) }
             .onReceive(Self.notice(NSLocale.currentLocaleDidChangeNotification)) { _ in
                 CalendarFormats.localeChanged()
+                board.drawAgain()
             }
     }
 

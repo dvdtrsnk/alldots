@@ -1,5 +1,6 @@
 import AppKit
 import DesignSystem
+import MacKit
 import SwiftUI
 
 /// The colours of the calendar grid. The grid stands on the plain page colour, and what marks the present is the red of
@@ -9,9 +10,7 @@ enum CalendarPalette {
     // MARK: - Grid
     static let today = NSColor.systemRed
     static let line = NSColor.separatorColor
-    static let page = NSColor(name: nil) { appearance in
-        appearance.isDark ? NSColor(white: 0.117, alpha: 1) : .white
-    }
+    static let page = NSColor(MacColors.page)
     static let weekend = NSColor(name: nil) { appearance in
         appearance.isDark ? NSColor(white: 1, alpha: 0.028) : NSColor(white: 0, alpha: 0.022)
     }

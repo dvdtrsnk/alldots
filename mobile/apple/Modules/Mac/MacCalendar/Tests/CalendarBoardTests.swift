@@ -96,13 +96,13 @@ final class CalendarBoardTests: XCTestCase {
         ])
     }
 
-    func testAPasteGoesToTheClickedDayAtTheTimeTheItemHad() {
+    func testAPasteGoesToTheClickedDayAndLeavesTheTimeToTheItem() {
         let (board, model) = board(state(clipboard: CalendarClipboard(mode: .copied, title: "a")))
         board.copy(item("a"), cutting: false)
         board.select(nil, on: today + 1, opens: false)
         board.paste()
         XCTAssertEqual(
-            model.actions.last, .edit(.paste(day: (today + 1).key, rawStart: 600, allDay: false))
+            model.actions.last, .edit(.pasteAt(day: (today + 1).key, rawStart: nil))
         )
     }
 
@@ -133,5 +133,50 @@ final class CalendarBoardTests: XCTestCase {
         guard case .create(let draft)? = named.actions.last else { return XCTFail("nothing was created") }
         XCTAssertEqual(draft.title, "Lunch")
         XCTAssertEqual([draft.startMinutes, draft.endMinutes], [600, 660])
+    }
+
+    func testARefusedFormOpensAgainWithItsTextAfterTheOneThatIsOpen() async {
+        let (board, _) = board(state())
+        let model = ScriptedNewItemScreenModel(state: NewItemState(phase: .failed(.unavailable), defaultDay: today.key))
+        board.create(on: today, minutes: 600)
+        let refused = CalendarNewItem(model: model)
+        refused.title = "Lunch"
+        board.newItem = refused
+        board.leaveNewItem()
+        board.create(on: today + 1, minutes: 700)
+        XCTAssertNil(board.newItem, "another event begins with an empty form")
+        board.reopenRefused()
+        XCTAssertNil(board.newItem)
+        board.dropNewItem()
+        XCTAssertTrue(board.newItem === refused)
+        XCTAssertEqual(board.draft?.day, today)
+        XCTAssertTrue(board.isDraftOpen)
+    }
+
+    func testAnItemCreatedByAFormThatWasLeftDoesNotCloseTheOneOpenNow() {
+        let (board, _) = board(state())
+        board.create(on: today, minutes: 600)
+        let left = CalendarNewItem(
+            model: ScriptedNewItemScreenModel(state: NewItemState(phase: .editing, defaultDay: today.key))
+        )
+        left.title = "Lunch"
+        board.newItem = left
+        board.leaveNewItem()
+        board.create(on: today + 1, minutes: 700)
+        board.created("id", by: left)
+        XCTAssertTrue(board.isDraftOpen)
+        XCTAssertEqual(board.draft?.day, today + 1)
+        XCTAssertNil(board.selection)
+    }
+
+    func testAnItemOnAHiddenCalendarOpensBesideTheCalendar() {
+        let (board, _) = board(state(items: [item("series@\(today.key)")]))
+        var opened: [MacDestination] = []
+        board.open = { destination, _ in opened.append(destination) }
+        board.show(CalendarWanted(kind: .event, id: "series", day: today))
+        XCTAssertEqual(board.selectedItem?.id, "series@\(today.key)")
+        XCTAssertEqual(opened, [])
+        board.show(CalendarWanted(kind: .task, id: "hidden", day: today))
+        XCTAssertEqual(opened, [.item(kind: .task, id: "hidden")])
     }
 }

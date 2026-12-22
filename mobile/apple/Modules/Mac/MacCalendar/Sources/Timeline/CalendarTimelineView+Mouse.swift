@@ -120,7 +120,7 @@ extension CalendarTimelineView {
                 press = pressed(.emptyStrip, at: point)
                 return
             }
-            actions?.draw(CalendarDraft(day: day, endDay: day, allDay: true))
+            actions?.draw(CalendarDraft(day: day, endDay: day, allDay: true, hasTimes: false))
             actions?.openDraft()
         }
     }

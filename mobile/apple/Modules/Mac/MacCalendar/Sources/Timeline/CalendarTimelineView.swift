@@ -140,6 +140,15 @@ final class CalendarTimelineView: NSView {
     // MARK: - Layout
     override var isFlipped: Bool { true }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        // The display link and the timer would keep the view alive.
+        guard newWindow == nil else { return }
+        motion?.stop()
+        motion = nil
+        stopAutoscroll()
+    }
+
     override func layout() {
         super.layout()
         layOutRow()

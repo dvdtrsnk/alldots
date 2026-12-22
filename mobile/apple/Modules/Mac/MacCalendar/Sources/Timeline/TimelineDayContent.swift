@@ -9,9 +9,6 @@ struct TimelineDayContent: Equatable {
 
         let item: CalendarItem
         let range: ClosedRange<Int>
-        /// Whether its own start and end are on this day, where an edge can be taken.
-        let hasStart: Bool
-        let hasEnd: Bool
     }
 
     // MARK: - Properties

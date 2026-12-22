@@ -33,7 +33,6 @@ extension CalendarBoard {
 
     func copy(_ item: CalendarItem, cutting: Bool) {
         guard item.editable, item.kind == .event || item.kind == .task else { return }
-        copiedStart = item.timeFrom
         send(.edit(cutting ? .cut(itemId: item.id) : .copy(itemId: item.id)))
     }
 
@@ -46,8 +45,7 @@ extension CalendarBoard {
 
     func paste(on day: CalDay, minutes: Int?) {
         guard state.clipboard != nil else { return }
-        let start = minutes ?? copiedStart
-        send(.edit(.paste(day: day.key, rawStart: start ?? 0, allDay: start == nil)))
+        send(.edit(.pasteAt(day: day.key, rawStart: minutes)))
     }
 
     func duplicate(_ item: CalendarItem) {
@@ -113,7 +111,7 @@ extension CalendarBoard {
             guard let timeline else { return false }
             let visible = timeline.scroll.contentView.bounds
             timeline.scrollHours(to: visible.minY + CGFloat(steps) * timeline.metrics.hourHeight)
-        case .month: month?.go(toWeekOf: (month?.topWeek ?? day.monday) + steps * 7, animated: true)
+        case .month: month.map { $0.go(toWeek: $0.restingWeek + steps * 7, animated: true) }
         case .year: move(to: day + steps * 7)
         }
         return true
@@ -131,7 +129,10 @@ extension CalendarBoard {
         var items: [(day: CalDay, item: CalendarItem)] = []
         for number in run.lowerBound.number...run.upperBound.number {
             let day = CalDay(number)
-            let ofDay = (days[day]?.items ?? []).filter { $0.kind != .sleep }.sorted { $0.comesBefore($1) }
+            // The month draws no traces.
+            let ofDay = (days[day]?.items ?? [])
+                .filter { $0.kind != .sleep && ($0.kind != .trace || mode != .month) }
+                .sorted { $0.comesBefore($1) }
             items += ofDay.filter { seen.insert($0.key).inserted }.map { (day, $0) }
         }
         guard !items.isEmpty else { return false }

@@ -28,7 +28,8 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     /// The last day of the repeat, nil without an end.
     @Published var repeatEnd: String?
     @Published var isFlagged = false
-    @Published private(set) var isSent = false
+    /// When the item is, as the form was handed over.
+    private(set) var draft: CalendarDraft?
 
     // MARK: - Constants
     /// An event repeats at most monthly; the server has no yearly rule for it.
@@ -42,13 +43,17 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     // MARK: - Methods
     var hasTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    var isRefused: Bool { if case .failed = store.state.phase { true } else { false } }
+
     /// The calendar the event goes to: the chosen one, else the default.
     var calendar: NewItemCalendar? {
         let calendars = store.state.calendars
         return calendars.first { $0.id == calendarId } ?? calendars.first(where: \.isDefault) ?? calendars.first
     }
 
-    func edited() {
+    /// Something was changed: an earlier refusal no longer holds, and a repeat ends no earlier than it begins.
+    func edited(_ draft: CalendarDraft) {
+        if let end = repeatEnd, end < draft.day.key { repeatEnd = draft.day.key }
         if kind == .event, !Self.eventRepeats.contains(repeatRule) { repeatRule = .never }
         store.send(.edited)
     }
@@ -56,7 +61,7 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     /// Hands the form over with the times of `draft`.
     func submit(_ draft: CalendarDraft) {
         guard hasTitle, store.state.phase != .saving else { return }
-        isSent = true
+        self.draft = draft
         let isEvent = kind == .event
         let hasEnd = isEvent && !draft.allDay
         let repeats = isEvent && repeatRule != .never
@@ -128,10 +133,13 @@ extension CalendarDraft {
         end = minutes - days * Self.full
     }
 
-    mutating func setAllDay(_ isAllDay: Bool) {
+    /// An event drawn over whole days has no times of its own yet: it takes the next full hour.
+    mutating func setAllDay(_ isAllDay: Bool, now: Date = .now) {
         guard isAllDay != allDay else { return }
         allDay = isAllDay
-        guard !isAllDay, end <= start, endDay == day else { return }
-        setEnd(after: start + 60)
+        guard !isAllDay, !hasTimes else { return }
+        hasTimes = true
+        start = min((Calendar.current.component(.hour, from: now) + 1) * 60, Self.full - 60)
+        end = start + 60
     }
 }

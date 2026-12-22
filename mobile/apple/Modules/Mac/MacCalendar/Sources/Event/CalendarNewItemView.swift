@@ -28,6 +28,9 @@ struct CalendarNewItemView: View {
 
     private var isEvent: Bool { form.kind == .event }
 
+    /// A task without a project is grey.
+    private var color: String { isEvent ? form.calendar?.color ?? "" : "#8E8E93" }
+
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -45,16 +48,9 @@ struct CalendarNewItemView: View {
             Divider()
             footer
         }
-        .onAppear { isNaming = true }
-        .onChange(of: form.kind) { form.edited() }
-        .onChange(of: form.title) { _, title in
-            form.edited()
-            draft.title = title
-        }
-        .onChange(of: draft) { form.edited() }
-        .onChange(of: form.calendar?.color, initial: true) { _, color in
-            draft.color = isEvent ? color ?? "" : "#8E8E93"
-        }
+        .onChange(of: form.title, initial: true) { _, title in draft.title = title }
+        .onChange(of: draft) { form.edited(draft) }
+        .onChange(of: color, initial: true) { _, color in draft.color = color }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCalendarIdentifiers.newItem)
     }
@@ -86,6 +82,7 @@ private extension CalendarNewItemView {
                 .textFieldStyle(.plain)
                 .font(.system(size: 16, weight: .semibold))
                 .focused($isNaming)
+                .macInitialFocus($isNaming)
                 .onSubmit(submit)
                 .accessibilityIdentifier(MacCalendarIdentifiers.newItemTitle)
                 if isEvent { calendarMenu }

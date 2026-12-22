@@ -89,6 +89,12 @@ final class CalendarMonthView: NSView {
     // MARK: - Layout
     override var isFlipped: Bool { true }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        // The display link would keep the view alive.
+        if newWindow == nil { motion?.stop() }
+    }
+
     override func layout() {
         super.layout()
         let top = Self.namesHeight
@@ -106,6 +112,9 @@ final class CalendarMonthView: NSView {
         tile()
         tellAnchor()
     }
+
+    /// The week the view rests on or is on its way to.
+    var restingWeek: CalDay { motion == nil ? topWeek : start }
 
     var topWeek: CalDay {
         guard rowHeight > 0 else { return start }
@@ -157,7 +166,8 @@ final class CalendarMonthView: NSView {
 
     /// The day at two fifths of the view's height names the month: the view of a month begins with the end of the one
     /// before it and ends in the next.
-    private func tellMonth() {
+    func tellMonth() {
+        guard rowHeight > 0 else { return }
         let middle = scroll.contentView.bounds.minY + scroll.contentView.bounds.height * 0.4
         let monday = origin + Int((middle / rowHeight).rounded(.down)) * 7
         actions?.arrived(at: monday + 3)
@@ -204,8 +214,10 @@ final class CalendarMonthView: NSView {
             in: self, from: scroll.contentView.bounds.minY, to: goal
         ) { [weak self] offset, isDone in
             guard let self else { return }
-            if isDone { motion = nil }
             scrollTo(isDone ? goal : offset)
+            guard isDone else { return }
+            motion = nil
+            if press?.isDragging != true { tellMonth() }
         }
     }
 }

@@ -11,7 +11,7 @@ final class TimelineDayView: NSView {
         case block(CalendarItem, edge: CalendarEdge?)
         case check(CalendarItem)
         case taskRow(CalendarEventTask, host: CalendarItem, isCheck: Bool)
-        case carried(edge: CalendarEdge?)
+        case carried
         case sleep(CalendarSleep, edge: CalendarEdge?)
         case empty
     }
@@ -87,12 +87,9 @@ final class TimelineDayView: NSView {
     // MARK: - Hit testing
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func hit(at point: CGPoint) -> Hit {
-        if let carriedFrame, carriedFrame.insetBy(dx: 0, dy: -2).contains(point), let carried = content.carried {
-            return .carried(edge: edge(
-                at: point, in: carriedFrame, hasStart: carried.hasStart, hasEnd: carried.hasEnd
-            ))
-        }
+    /// What lies at `point`; `underCarried` looks past the block the pointer carries.
+    func hit(at point: CGPoint, underCarried: Bool = false) -> Hit {
+        if !underCarried, carriedFrame?.contains(point) == true { return .carried }
         for (layout, _) in layouts.reversed() where layout.frame.contains(point) {
             let item = layout.item
             if let check = layout.check, item.canToggle, check.insetBy(dx: -4, dy: -4).contains(point) {

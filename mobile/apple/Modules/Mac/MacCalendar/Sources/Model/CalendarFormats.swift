@@ -15,8 +15,6 @@ enum CalendarFormats {
     // MARK: - Days
     static func date(_ day: CalDay) -> Date { Date(timeIntervalSince1970: Double(day.number) * 86_400) }
 
-    static func day(_ date: Date) -> CalDay { CalDay(Int((date.timeIntervalSince1970 / 86_400).rounded(.down))) }
-
     /// `December`, the month alone.
     static func month(_ day: CalDay) -> String { format(day, template: "LLLL") }
 
@@ -30,9 +28,6 @@ enum CalendarFormats {
 
     /// `Mon 12/21`, a day beside other words.
     static func shortDay(_ day: CalDay) -> String { formatter("EEEdM").string(from: date(day)) }
-
-    /// `12/21/2026`, the day alone.
-    static func numericDay(_ day: CalDay) -> String { formatter("dMy").string(from: date(day)) }
 
     /// `Mon`, from the ISO weekday.
     static func weekday(_ weekday: Int) -> String {

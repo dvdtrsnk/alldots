@@ -12,6 +12,8 @@ struct CalendarDraft: Equatable {
     var allDay = false
     var start = 0
     var end = 60
+    /// Whether the times were chosen; an event drawn over whole days has none.
+    var hasTimes = true
     var title = ""
     /// `#RRGGBB` of the calendar it would go to; empty until one is known.
     var color = ""

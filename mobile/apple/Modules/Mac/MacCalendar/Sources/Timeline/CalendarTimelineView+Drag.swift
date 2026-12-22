@@ -13,7 +13,9 @@ extension CalendarTimelineView {
         case .empty(let minutes): stretchDraft(from: minutes, to: point, press: press)
         case .emptyStrip:
             let day = day(at: point)
-            actions?.draw(CalendarDraft(day: min(press.day, day), endDay: max(press.day, day), allDay: true))
+            actions?.draw(CalendarDraft(
+                day: min(press.day, day), endDay: max(press.day, day), allDay: true, hasTimes: false
+            ))
         case .night(let sleep, let edge):
             let delta = Int(((point.y - press.start.y) / metrics.hourHeight * 60).rounded())
             actions?.drag(.sleepDrag(night: sleep.night, edge: edge, deltaMinutes: delta))
@@ -33,7 +35,7 @@ extension CalendarTimelineView {
         let day = day(at: point)
         let minutes = minutes(at: point)
         if let edge {
-            let raw = item.allDay ? nil : snappedEdge(minutes)
+            let raw = item.allDay ? nil : minutes
             actions?.drag(.dragEdge(itemId: item.id, edge: edge, day: day.key, rawMinutes: raw))
             return
         }
@@ -67,13 +69,10 @@ extension CalendarTimelineView {
         }
     }
 
-    /// An edge near the present or the edge of another item would snap to neither: the shared layer snaps to quarters.
-    private func snappedEdge(_ minutes: Int) -> Int { TimelineMetrics.snapped(minutes) }
-
     /// The event under the pointer a task can be put into: its middle, so that a task can still be put beside it.
     private func event(at point: CGPoint, besides item: CalendarItem) -> CalendarItem? {
         guard let view = days[day(at: point)] else { return nil }
-        let found: CalendarItem? = switch view.hit(at: convert(point, to: view)) {
+        let found: CalendarItem? = switch view.hit(at: convert(point, to: view), underCarried: true) {
         case .block(let event, edge: nil): event
         case .taskRow(_, let event, _): event
         default: nil
@@ -99,7 +98,9 @@ extension CalendarTimelineView {
         // Drawn across the days it lasts all of them.
         let day = day(at: point)
         guard day == press.day else {
-            actions?.draw(CalendarDraft(day: min(press.day, day), endDay: max(press.day, day), allDay: true))
+            actions?.draw(CalendarDraft(
+                day: min(press.day, day), endDay: max(press.day, day), allDay: true, hasTimes: false
+            ))
             return
         }
         let start = min(anchor, here)
@@ -116,12 +117,8 @@ extension CalendarTimelineView {
     func drop(_ press: TimelinePress, at point: CGPoint) {
         switch press.what {
         case .item(let item, _):
-            guard press.isCopying, let drag = input.drag else {
-                actions?.endDrag(commit: true)
-                return
-            }
-            actions?.endDrag(commit: false)
-            guard let day = CalDay(key: drag.date) else { return }
+            actions?.endDrag(commit: !press.isCopying)
+            guard press.isCopying, let drag = input.drag, let day = CalDay(key: drag.date) else { return }
             actions?.copy(item, to: day, minutes: drag.startMinutes, allDay: drag.allDay)
         case .taskRow(let task, let event):
             actions?.draw(nil)
@@ -138,7 +135,7 @@ extension CalendarTimelineView {
     private func drop(_ task: CalendarEventTask, from event: CalendarItem, at point: CGPoint) {
         let day = day(at: point)
         if !isOnStrip(point), let view = days[day] {
-            switch view.hit(at: convert(point, to: view)) {
+            switch view.hit(at: convert(point, to: view), underCarried: true) {
             case .block(let other, _) where other.kind == .event && other.editable,
                  .taskRow(_, let other, _) where other.kind == .event && other.editable:
                 // Let go over its own event it stays there.

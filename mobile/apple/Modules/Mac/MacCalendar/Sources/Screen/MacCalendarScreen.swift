@@ -146,7 +146,9 @@ private extension MacCalendarScreen {
     var hosts: some View {
         ZStack {
             ForEach(board.editors) { CalendarEditorHost(editor: $0, board: board) }
-            if let form = board.newItem { CalendarNewItemHost(form: form, board: board).id(form.id) }
+            ForEach(board.sentItems + [board.newItem].compactMap { $0 }) { form in
+                CalendarNewItemHost(form: form, board: board)
+            }
         }
     }
 

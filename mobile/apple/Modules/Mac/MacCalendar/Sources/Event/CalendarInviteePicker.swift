@@ -47,6 +47,7 @@ private struct CalendarInviteeList: View {
             }
             .textFieldStyle(.plain)
             .focused($isSearching)
+            .macInitialFocus($isSearching)
             .padding(10)
             .accessibilityIdentifier(MacCalendarIdentifiers.inviteeSearch)
             Divider()
@@ -58,7 +59,6 @@ private struct CalendarInviteeList: View {
             Divider()
             footer
         }
-        .task { isSearching = true }
         .observing(store) { effect in
             switch effect {
             case .confirmed(let invitees, let mailboxId): confirm(invitees, mailboxId)

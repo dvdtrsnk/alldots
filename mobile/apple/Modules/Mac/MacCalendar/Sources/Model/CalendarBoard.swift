@@ -20,7 +20,10 @@ final class CalendarBoard: ObservableObject {
         let id: String
         let day: CalDay
 
-        func matches(_ item: CalendarItem) -> Bool { item.key == key || item.id == id }
+        /// A search and a new series name a repeating event by its series, whose occurrence is on the day.
+        func matches(_ item: CalendarItem) -> Bool {
+            item.key == key || item.id == id || item.key.hasPrefix(id + "@")
+        }
     }
 
     // MARK: - Dependencies
@@ -60,13 +63,16 @@ final class CalendarBoard: ObservableObject {
     weak var month: CalendarMonthView?
     /// The last empty place that was clicked, where a paste goes.
     var pastePlace: (day: CalDay, minutes: Int?)?
-    var copiedStart: Int?
     /// The colour of the calendar a new event goes to.
     var defaultColor = ""
     /// The selected item is to be scrolled into view once its day is there.
     var wantsReveal = false
     /// The form of the drawn event.
     @Published var newItem: CalendarNewItem?
+    /// Forms that were left and wait for the server.
+    @Published var sentItems: [CalendarNewItem] = []
+    /// An item that is to be shown on its day once the day is read.
+    var wanted: CalendarWanted?
     var lastToggle: (id: String, time: TimeInterval)?
     var scout: CalendarScout?
     private var refreshAhead: Task<Void, Never>?
@@ -122,7 +128,8 @@ extension CalendarBoard {
         if case .content = new.phase {
             if case .content = old.phase { if isEdited { readAheadAgain() } } else { readAhead() }
         }
-        if isBehind, new.drag == nil, new.askingScope == nil, !new.busy { tellDay() }
+        showWanted()
+        if isBehind, new.isAtRest { tellDay() }
     }
 
     private func takeAhead(_ states: [CalendarDayState]) {
@@ -230,7 +237,7 @@ extension CalendarBoard {
     /// Tells the shared calendar the day, so that it holds the days around it. While something is dragged it keeps the
     /// ones it has, because the dragged item is among them.
     private func tellDay() {
-        guard state.drag == nil, state.sleepDrag == nil, state.askingScope == nil else {
+        guard [state, store.currentState].allSatisfy(\.isAtRest) else {
             isBehind = true
             return
         }
@@ -249,4 +256,44 @@ extension CalendarBoard {
         isDraftOpen = false
         listedDay = nil
     }
+}
+
+// MARK: - An item from elsewhere
+extension CalendarBoard {
+
+    /// Goes to the day of an item that a search or a list names, and opens it there.
+    func show(_ item: CalendarWanted) {
+        if mode == .year { show(.week, day: item.day) } else { reveal(item.day) }
+        wanted = item
+        showWanted()
+    }
+
+    private func showWanted() {
+        guard let wanted, days.isLoaded(wanted.day) else { return }
+        self.wanted = nil
+        let selection = Selection(key: wanted.id, id: wanted.id, day: wanted.day)
+        guard let item = days[wanted.day]?.items.first(where: selection.matches) else {
+            // On a calendar that is hidden it has no place in the grid.
+            open(.item(kind: wanted.kind, id: wanted.id), .peek)
+            return
+        }
+        self.selection = Selection(key: item.key, id: item.id, day: wanted.day)
+        wantsReveal = true
+        isOpen = true
+    }
+}
+
+// MARK: - Rest
+private extension CalendarState {
+
+    /// Nothing is dragged, asked or written, so the days can be turned without losing any of it.
+    var isAtRest: Bool { drag == nil && sleepDrag == nil && askingScope == nil && !busy }
+}
+
+/// An item to show, by its id and its day.
+struct CalendarWanted {
+
+    let kind: ItemKind
+    let id: String
+    let day: CalDay
 }

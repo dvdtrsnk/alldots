@@ -41,7 +41,7 @@ extension CalendarTimelineView {
         of item: CalendarItem, from first: CalDay, to last: CalDay, minutes: (start: Int, end: Int), on day: CalDay
     ) -> TimelineDayContent.Carried? {
         CalendarItem.range(from: first, minutes.start, to: last, minutes.end, on: day).map {
-            TimelineDayContent.Carried(item: item, range: $0, hasStart: day == first, hasEnd: day == last)
+            TimelineDayContent.Carried(item: item, range: $0)
         }
     }
 

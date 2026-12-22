@@ -99,7 +99,9 @@ extension CalendarMonthView {
                 actions?.drag(.dragToDay(itemId: item.id, day: (day + -press.grabbedDays).key, rawStart: nil))
             }
         case .empty:
-            actions?.draw(CalendarDraft(day: min(day, press.day), endDay: max(day, press.day), allDay: true))
+            actions?.draw(CalendarDraft(
+                day: min(day, press.day), endDay: max(day, press.day), allDay: true, hasTimes: false
+            ))
         }
     }
 
@@ -123,14 +125,15 @@ extension CalendarMonthView {
                 actions?.select(item, on: press.day, opens: true)
                 return
             }
-            guard press.isCopying, let drag = input.drag, let day = CalDay(key: drag.date) else {
-                actions?.endDrag(commit: true)
-                return
-            }
-            actions?.endDrag(commit: false)
-            actions?.copy(item, to: day, minutes: item.timeFrom, allDay: item.allDay)
+            actions?.endDrag(commit: !press.isCopying)
+            tellMonth()
+            guard press.isCopying, let drag = input.drag, let day = CalDay(key: drag.date) else { return }
+            actions?.copy(item, to: day, minutes: nil, allDay: item.allDay)
         case .empty:
-            if press.isDragging { actions?.openDraft() }
+            if press.isDragging {
+                tellMonth()
+                actions?.openDraft()
+            }
         }
     }
 

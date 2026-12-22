@@ -121,51 +121,66 @@ extension CalendarBoard {
         isDraftOpen = false
         draft = nil
         newItem = nil
+        reopenRefused()
     }
 
     /// The form was closed by a click beside it: what has a title is created, an empty form is dropped.
     func leaveNewItem() {
         guard isDraftOpen else { return }
         isDraftOpen = false
-        guard let newItem, newItem.hasTitle else {
+        guard let form = newItem, let draft, form.hasTitle else {
             dropNewItem()
             return
         }
-        if !newItem.isSent { submitNewItem() }
+        // It goes on without the form, so that another item can be drawn meanwhile.
+        sentItems.append(form)
+        newItem = nil
+        form.submit(draft)
     }
 
-    func created(_ id: String) {
-        let day = draft?.day
+    func created(_ id: String, by form: CalendarNewItem) {
+        sentItems.removeAll { $0 === form }
+        let isShown = newItem === form || (newItem == nil && !isDraftOpen)
+        guard isShown, let day = form.draft?.day else { return }
         dropNewItem()
-        guard let day else { return }
         selection = Selection(key: id, id: id, day: day)
+    }
+
+    /// A form that was left and refused opens again with the reason, after the one that is open now.
+    func reopenRefused() {
+        guard !isDraftOpen, let form = sentItems.first(where: \.isRefused), let draft = form.draft else { return }
+        sentItems.removeAll { $0 === form }
+        self.draft = draft
+        openDraft()
+        newItem = form
+        reveal(draft.day)
     }
 }
 
-/// Follows the shared model of the form for as long as the page keeps it.
+/// Follows the shared model of a form for as long as the page keeps it.
 struct CalendarNewItemHost: View {
 
-    @ObservedObject var form: CalendarNewItem
+    // MARK: - Dependencies
+    let form: CalendarNewItem
     @ObservedObject private var store: CalendarNewItem.Store
     let board: CalendarBoard
 
+    // MARK: - Init
     init(form: CalendarNewItem, board: CalendarBoard) {
         self.form = form
         store = form.store
         self.board = board
     }
 
+    // MARK: - Body
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
-            .observing(store) { [weak board] effect in
+            .observing(store) { [weak board, form] effect in
                 switch effect {
-                case .created(let id): board?.created(id)
+                case .created(let id): board?.created(id, by: form)
                 }
             }
-            // A form that was left and could not be created opens again with the reason.
-            .onChange(of: store.state.phase) { _, phase in
-                if case .failed = phase { board.openDraft() }
-            }
+            .onChange(of: store.state.phase) { board.reopenRefused() }
     }
 }

@@ -122,10 +122,7 @@ struct CalendarSearchPanel: View {
     /// Goes to the day of the entry and selects it there.
     private func show(_ entry: CalendarAgendaEntry, on key: String) {
         guard let day = CalDay(key: key) else { return }
-        if board.mode == .year { board.show(.week, day: day) } else { board.reveal(day) }
-        board.selection = CalendarBoard.Selection(key: entry.id, id: entry.id, day: day)
-        board.wantsReveal = true
-        board.isOpen = true
+        board.show(CalendarWanted(kind: entry.kind == .event ? .event : .task, id: entry.id, day: day))
     }
 }
 

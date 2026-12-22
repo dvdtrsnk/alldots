@@ -8,7 +8,6 @@ struct CalendarEventSchedule: View {
 
     // MARK: - Dependencies
     let state: ItemDetailsState
-    let canEdit: Bool
     let send: (ItemDetailsAction) -> Void
 
     // MARK: - Body
@@ -74,7 +73,6 @@ struct CalendarEventOptions: View {
 
     // MARK: - Dependencies
     let state: ItemDetailsState
-    let canEdit: Bool
     let send: (ItemDetailsAction) -> Void
 
     // MARK: - Body
@@ -273,6 +271,7 @@ struct CalendarProjectPicker: View {
             }
             .textFieldStyle(.plain)
             .focused($isSearching)
+            .macInitialFocus($isSearching)
             .padding(10)
             .accessibilityIdentifier(MacCalendarIdentifiers.projectSearch)
             Divider()
@@ -282,10 +281,7 @@ struct CalendarProjectPicker: View {
             case .ready: list
             }
         }
-        .task {
-            send(.loadChoices)
-            isSearching = true
-        }
+        .task { send(.loadChoices) }
         .onDisappear { send(.searchProjects("")) }
     }
 
