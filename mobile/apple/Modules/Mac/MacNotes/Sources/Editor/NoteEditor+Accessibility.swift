@@ -6,6 +6,8 @@ final class NoteMarkerElement: NSAccessibilityElement {
 
     // MARK: - Properties
     private let press: @MainActor () -> Void
+    /// Where the button is on the screen now.
+    var place: (@MainActor () -> NSRect)?
 
     // MARK: - Init
     init(role: NSAccessibility.Role, identifier: String, label: String, press: @escaping @MainActor () -> Void) {
@@ -17,6 +19,11 @@ final class NoteMarkerElement: NSAccessibilityElement {
     }
 
     // MARK: - NSAccessibilityElement
+    override func accessibilityFrame() -> NSRect {
+        let place = place
+        return MainActor.assumeIsolated { place?() ?? .zero }
+    }
+
     override func accessibilityPerformPress() -> Bool {
         let press = press
         MainActor.assumeIsolated { press() }
@@ -29,7 +36,8 @@ extension NoteEditor {
 
     /// The boxes, arrows and subpages of the note.
     func accessibilityMarkers() -> [NSAccessibilityElement] {
-        rows.rows.enumerated().flatMap { index, row -> [NSAccessibilityElement] in
+        guard markerElements.isEmpty else { return markerElements }
+        markerElements = rows.rows.enumerated().flatMap { index, row -> [NSAccessibilityElement] in
             let block = row.block
             var elements: [NSAccessibilityElement] = []
             if NoteOutline.folds(block) {
@@ -62,28 +70,35 @@ extension NoteEditor {
             }
             return elements
         }
+        return markerElements
     }
 
     private func framed(
         _ element: NoteMarkerElement, _ index: Int, isWide: Bool = false, isHint: Bool = false
     ) -> NoteMarkerElement {
+        element.setAccessibilityParent(textView)
+        element.place = { [weak self] in
+            guard let self, index < rows.count else { return .zero }
+            let rect = markerRect(index, isWide: isWide, isHint: isHint)
+            return textView.window?.convertToScreen(textView.convert(rect, to: nil)) ?? .zero
+        }
+        return element
+    }
+
+    private func markerRect(_ index: Int, isWide: Bool, isHint: Bool) -> NSRect {
         let row = textView.rowRect(index)
         let block = rows.rows[index].block
-        let baseline = textView.baseline(index)
-        var rect = NSRect(
+        if isHint {
+            let left = textView.gutter + style.textIndent(block)
+            return NSRect(
+                x: left, y: row.maxY - style.hintHeight, width: row.width - left, height: style.hintHeight
+            )
+        }
+        return NSRect(
             x: textView.gutter + CGFloat(block.indent) * style.step,
-            y: baseline - 16 * style.scale,
+            y: textView.baseline(index) - 16 * style.scale,
             width: isWide ? row.width - textView.gutter : style.markerWidth(block),
             height: 20 * style.scale
         )
-        if isHint {
-            rect = NSRect(
-                x: textView.gutter + style.textIndent(block), y: row.maxY - style.hintHeight,
-                width: row.width - textView.gutter - style.textIndent(block), height: style.hintHeight
-            )
-        }
-        element.setAccessibilityParent(container)
-        element.setAccessibilityFrame(textView.window?.convertToScreen(textView.convert(rect, to: nil)) ?? .zero)
-        return element
     }
 }

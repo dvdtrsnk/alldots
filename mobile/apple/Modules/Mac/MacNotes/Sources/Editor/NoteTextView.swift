@@ -233,40 +233,10 @@ final class NoteTextView: NSTextView {
         editor?.drawDecorations(in: dirtyRect)
         super.draw(dirtyRect)
     }
-}
-
-/// Holds the text view of a note and tells assistive apps of the boxes, arrows and subpages drawn in it, which a text
-/// view has no way to name as its children.
-final class NoteContainerView: NSView {
-
-    // MARK: - Dependencies
-    let textView: NoteTextView
-
-    // MARK: - Init
-    init(_ textView: NoteTextView) {
-        self.textView = textView
-        super.init(frame: textView.frame)
-        addSubview(textView)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    // MARK: - NSView
-    override var isFlipped: Bool { true }
-
-    override func layout() {
-        super.layout()
-        textView.frame = bounds
-    }
 
     // MARK: - Accessibility
-    override func isAccessibilityElement() -> Bool { true }
-
-    override func accessibilityRole() -> NSAccessibility.Role? { .group }
-
     override func accessibilityChildren() -> [Any]? {
-        [textView] + (textView.editor?.accessibilityMarkers() ?? [])
+        (super.accessibilityChildren() ?? []) + (editor?.accessibilityMarkers() ?? [])
     }
 }
 

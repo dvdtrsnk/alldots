@@ -26,7 +26,9 @@ final class NoteEditor: NSObject, ObservableObject {
     // MARK: - Dependencies
     let store: ScreenStore<NoteEditorState, NoteEditorAction, NoteEditorEffect>
     let textView = NoteTextView.make()
-    private(set) lazy var container = NoteContainerView(textView)
+    /// The elements the text view tells assistive apps of, which refer to them without keeping them; made anew when the
+    /// rows change.
+    var markerElements: [NSAccessibilityElement] = []
     var options = NoteEditorOptions()
     var navigator = MacNavigator()
 
@@ -248,6 +250,7 @@ extension NoteEditor {
             }
         }
         rows.replace(next)
+        markerElements = []
         restore(selection, from: old)
         contentChanged()
     }
