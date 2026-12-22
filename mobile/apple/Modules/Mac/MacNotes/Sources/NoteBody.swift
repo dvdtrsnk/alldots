@@ -65,7 +65,7 @@ struct NoteBody: View {
         content
             .observing(editor.store, onEffect: { handle($0) })
             .onAppear { focus?.editor = editor }
-            .onDisappear { editor.send(.flush) }
+            .onDisappear { finish() }
             .onChange(of: text) { _, text in
                 if let text { editor.send(.showText(text)) }
             }
@@ -115,6 +115,20 @@ private extension NoteBody {
         }
         options.onLeaveUp = focus?.onLeaveUp
         return options
+    }
+
+    /// Writes what is still being typed. A note kept as text hands it to its owner, for which the editor is listened to
+    /// a moment longer: the observation of the view ended with the view.
+    func finish() {
+        editor.send(.flush)
+        guard case .text = source else { return }
+        Task { [editor, onTextChanged] in
+            let listening = Task {
+                await editor.store.observe { if case .textChanged(let markdown) = $0 { onTextChanged(markdown) } }
+            }
+            try? await Task.sleep(for: .seconds(1))
+            listening.cancel()
+        }
     }
 
     func handle(_ effect: NoteEditorEffect) {
