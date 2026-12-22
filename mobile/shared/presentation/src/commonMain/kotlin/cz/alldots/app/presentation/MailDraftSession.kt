@@ -108,23 +108,25 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
     }
 
     /** It runs to its end also when the screen closes, or the draft would stay in both mailboxes. */
-    private suspend fun move(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> =
-        // What comes after it, a send above all, is not for a screen that closed.
-        withContext(NonCancellable) { moved(old, fields) }.also { currentCoroutineContext().ensureActive() }
-
-    private suspend fun moved(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> =
-        when (val moved = MailDraftMove(drafts).move(old, fields)) {
-            is MailWrite.Done -> if (isDiscarded) {
-                mailAttempt { drafts.discard(moved.value.draft.id) }
-                MailWrite.Failed(null)
-            } else {
-                val taken = moved.value.files
-                copies = copies.mapValues { (_, id) -> taken[id] ?: id } + taken
-                draft = moved.value.draft
-                MailWrite.Done(moved.value.draft)
+    private suspend fun move(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> {
+        val written = withContext(NonCancellable) {
+            when (val moved = MailDraftMove(drafts).move(old, fields)) {
+                is MailWrite.Done -> if (isDiscarded) {
+                    mailAttempt { drafts.discard(moved.value.draft.id) }
+                    MailWrite.Failed(null)
+                } else {
+                    val taken = moved.value.files
+                    copies = copies.mapValues { (_, id) -> taken[id] ?: id } + taken
+                    draft = moved.value.draft
+                    MailWrite.Done(moved.value.draft)
+                }
+                is MailWrite.Failed -> moved
             }
-            is MailWrite.Failed -> moved
         }
+        // What comes after it, a send above all, is not for a screen that closed.
+        currentCoroutineContext().ensureActive()
+        return written
+    }
 
     private suspend fun changing(
         write: suspend () -> RepositoryResult<MailOutcome<MailDraft>>,
