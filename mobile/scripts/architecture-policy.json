@@ -24,7 +24,7 @@
   },
   "apple": {
     "systemModules": ["AVFoundation", "AlarmKit", "AppIntents", "AuthenticationServices", "BackgroundTasks", "Combine", "CoreGraphics", "CoreHaptics", "CoreImage", "Foundation", "ImageIO", "MediaPlayer", "MessageUI", "Network", "Observation", "PDFKit", "PhotosUI", "QuickLook", "Security", "SwiftUI", "Synchronization", "UniformTypeIdentifiers", "UserNotifications", "VideoToolbox", "VisionKit", "XCTest"],
-    "macSystemModules": ["AppKit", "CoreText", "EventKit", "QuickLookThumbnailing", "QuickLookUI", "Quartz", "ServiceManagement", "WebKit"],
+    "macSystemModules": ["AppKit", "Charts", "CoreText", "EventKit", "QuickLookThumbnailing", "QuickLookUI", "Quartz", "ServiceManagement", "WebKit"],
     "externalModules": ["FactoryKit", "NavigatorUI"],
     "kotlinFrameworkTarget": "CoreKit",
     "targets": {
