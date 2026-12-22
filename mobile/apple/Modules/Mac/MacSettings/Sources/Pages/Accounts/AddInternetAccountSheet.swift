@@ -113,6 +113,7 @@ private struct InternetPasswordForm: View {
     @State private var smtpHost = ""
     @State private var caldavUrl = ""
     @FocusState private var isFirstFocused: Bool
+    @FocusState private var isPasswordFocused: Bool
 
     // MARK: - Body
     var body: some View {
@@ -130,6 +131,7 @@ private struct InternetPasswordForm: View {
                 .macInitialFocus($isFirstFocused)
                 .accessibilityIdentifier(MacSettingsIdentifiers.addAddress)
                 SecureField(text: $password) { Text(verbatim: passwordLabel) }
+                    .focused($isPasswordFocused)
                     .accessibilityIdentifier(MacSettingsIdentifiers.addPassword)
                 if provider == .other { servers }
             } footer: {
@@ -152,6 +154,11 @@ private struct InternetPasswordForm: View {
         }
         .onSubmit(submit)
         .disabled(store.state.connecting)
+        .onChange(of: store.state.connecting) { _, isConnecting in
+            guard !isConnecting, store.state.connectFailure?.isAboutThePassword == true else { return }
+            // The fields take the keyboard again only once they are enabled.
+            Task { isPasswordFocused = true }
+        }
     }
 
     // MARK: - Subviews

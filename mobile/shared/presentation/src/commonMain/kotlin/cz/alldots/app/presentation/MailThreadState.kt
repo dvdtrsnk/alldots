@@ -194,7 +194,7 @@ sealed interface MailThreadAction {
 }
 
 sealed interface MailThreadEffect {
-    /** The thread was moved away; the screen goes back. */
+    /** The thread was moved away or is gone; the screen goes back. */
     data object Close : MailThreadEffect
     data class Compose(val start: MailComposeStart) : MailThreadEffect
     data class OpenTask(val taskId: String) : MailThreadEffect

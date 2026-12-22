@@ -196,7 +196,8 @@ enum CalendarInvitationTime {
         return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 
-    /// The end of an all-day invitation is the midnight after its last day. An unknown zone falls back to this Mac's.
+    /// The days of an all-day invitation are stored as their midnights in UTC, whatever its zone, and its end is its
+    /// last day. An unknown zone falls back to this Mac's.
     static func words(
         from startText: String?, to endText: String?, zone: String?, allDay: Bool, allDayWords: String,
         locale: Locale = .current
@@ -204,7 +205,7 @@ enum CalendarInvitationTime {
         guard let start = startText.flatMap(instant) else { return nil }
         let end = endText.flatMap(instant).flatMap { $0 > start ? $0 : nil }
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+        calendar.timeZone = allDay ? .gmt : zone.flatMap(TimeZone.init(identifier:)) ?? .current
         calendar.locale = locale
         let write = { (date: Date, template: String) in
             let formatter = DateFormatter()
@@ -217,8 +218,7 @@ enum CalendarInvitationTime {
         let day = { write($0, "EEEdM") }
         let time = { write($0, "jm") }
         if allDay {
-            let last = end.map { $0.addingTimeInterval(-1) } ?? start
-            let days = calendar.isDate(start, inSameDayAs: last) ? day(start) : "\(day(start)) – \(day(last))"
+            let days = end.map { "\(day(start)) – \(day($0))" } ?? day(start)
             return "\(days) · \(allDayWords)"
         }
         guard let end else { return "\(day(start)) · \(time(start))" }

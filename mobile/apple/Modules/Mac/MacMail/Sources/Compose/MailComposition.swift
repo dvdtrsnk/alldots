@@ -22,6 +22,8 @@ final class MailComposition: ObservableObject {
     /// What is typed into the header fields and is no recipient yet.
     @Published var typed: [MailRecipientField: String] = [:]
     @Published private(set) var isSeeded = false
+    /// Whether the person may write already. What they write before the quote of a reply comes goes over it.
+    @Published private(set) var isWritable = false
 
     // MARK: - Properties
     /// The message was sent, discarded or closed: nothing of it is left to keep.
@@ -42,6 +44,7 @@ final class MailComposition: ObservableObject {
         store = ScreenStore(models.makeMailCompose(start: start))
         // Nothing has to come for a blank message, so the person writes while the accounts are read.
         isSeeded = start == .new
+        isWritable = isSeeded || start.isReply
         store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &changes)
         store.$state.sink { [weak self] in self?.follow($0) }.store(in: &changes)
     }
@@ -53,7 +56,7 @@ final class MailComposition: ObservableObject {
 
     /// Whether going away would lose something the drafts do not have.
     var losesWriting: Bool {
-        guard isSeeded, !isFinished else { return false }
+        guard isWritable, !isFinished else { return false }
         return !writing.isBlank && (writing != stored || !uncommitted.isEmpty)
     }
 
@@ -182,9 +185,20 @@ private extension MailComposition {
 
     /// Puts the draft into the fields.
     func seed(_ state: MailComposeState) {
-        subject = state.initialSubject
-        text = state.initialBody
-        stored = MailWriting(state: state, subject: subject, body: text)
+        stored = MailWriting(state: state, subject: state.initialSubject, body: state.initialBody)
+        if subject.isEmpty { subject = state.initialSubject }
+        text += state.initialBody
         isSeeded = true
+        isWritable = true
+    }
+}
+
+// MARK: - Start
+extension MailComposeStart {
+
+    /// An answer in a thread, whose recipients and quote the server prepares; a draft and a forward start from more.
+    var isReply: Bool {
+        if case .reply(_, _, let mode) = self { return mode != .forward }
+        return false
     }
 }
