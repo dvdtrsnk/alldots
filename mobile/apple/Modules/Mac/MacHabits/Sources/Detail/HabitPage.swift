@@ -33,6 +33,7 @@ struct HabitPage: View {
                 actions: { openTaskButton },
                 menu: { menu }
             )
+            .macSempSubject(subject)
             .macCommands(commands)
             .macNotice(store.state.failureText) { store.send(.dismissFailure) }
             .habitStop($stopping, store: store)
@@ -51,6 +52,13 @@ struct HabitPage: View {
 private extension HabitPage {
 
     var habit: HabitRow? { store.state.habits.first { $0.id == seriesId } }
+
+    /// Semp takes the task the habit is, which it has as long as it goes on.
+    var subject: SempTarget? {
+        habit.flatMap { habit in
+            habit.currentItemId.map { SempTarget(kind: .task, title: habit.title, itemId: $0) }
+        }
+    }
 
     @ViewBuilder var content: some View {
         switch store.state.phase {

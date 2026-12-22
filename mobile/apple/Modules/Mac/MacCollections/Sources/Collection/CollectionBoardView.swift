@@ -60,7 +60,11 @@ private extension CollectionBoardView {
             in: .rect(cornerRadius: MacMetrics.Radius.large)
         )
         .dropDestination(for: CollectionItemDrag.self) { drags, _ in drop(drags, on: section) } isTargeted: { isOver in
-            if isOver, groupKey != nil { targeted = section.id } else if targeted == section.id { targeted = nil }
+            if isOver, groupKey != nil, dragState.drag != nil {
+                targeted = section.id
+            } else if targeted == section.id {
+                targeted = nil
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.boardColumnPrefix + section.key)

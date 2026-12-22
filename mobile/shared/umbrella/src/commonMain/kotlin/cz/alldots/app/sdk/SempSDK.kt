@@ -40,13 +40,15 @@ class SempSDK internal constructor(
         SempSession(),
         api.enabledAppModules,
         api.changes.events,
-        // The count is first answered with the kept one, and a new one behind it is told as a change of the window.
+        // The requests and their count are first answered with the kept ones, and new ones behind them are told as a
+        // change of the window.
         if (followsApprovals) merge(sync.changes(SyncTopic.APPROVALS), api.changes.events) else emptyFlow(),
     )
 
     /**
-     * The same Semp with a session of its own, for one of several windows over one [HomeSDK]. Its bubble also counts
-     * the waiting requests again when the server reports a change of one, as such a window shows the count all the time.
+     * The same Semp with a session of its own, for one of several windows over one [HomeSDK]. It also reads the waiting
+     * requests and their count again when the server reports a change of one, as such a window shows the count all the
+     * time and keeps its pages open.
      */
     fun forWindow(): SempSDK = SempSDK(api, sync, followsApprovals = true)
 

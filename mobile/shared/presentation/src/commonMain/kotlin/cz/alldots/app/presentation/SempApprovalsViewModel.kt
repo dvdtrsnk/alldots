@@ -9,6 +9,8 @@ import cz.alldots.app.domain.SempApprovalsPage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 enum class SempApprovalsPhase { LOADING, READY, ERROR }
@@ -57,12 +59,14 @@ sealed interface SempApprovalsEffect {
 /**
  * The queue of approval requests: those that wait for a decision and those that were decided. A request is approved
  * or rejected here, and an approved one is followed until the server has carried it out. A decided request stays in
- * the waiting list, with how it came out, until the person leaves the tab.
+ * the waiting list, with how it came out, until the person leaves the tab. Each of [approvalChanges] reads the list
+ * again.
  */
 class SempApprovalsViewModel internal constructor(
     private val list: ListSempApprovals,
     private val count: CountSempApprovals,
     private val approvalFlow: SempApprovalFlow,
+    approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempApprovalsState, SempApprovalsAction, SempApprovalsEffect>(SempApprovalsState()) {
     private var loadJob: Job? = null
     private var moreJob: Job? = null
@@ -74,6 +78,9 @@ class SempApprovalsViewModel internal constructor(
 
     init {
         load()
+        reloadOnChanges(approvalChanges) {
+            if (state.value.phase == SempApprovalsPhase.LOADING) refreshesAgain = true else refresh()
+        }
     }
 
     override fun onAction(action: SempApprovalsAction) {

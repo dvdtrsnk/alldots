@@ -1,10 +1,12 @@
 import CoreKit
 import MacKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Rows of a collection on their way: to another section or another project of the same page, to a column of the
 /// board, or to Semp; another app takes the title of the first as text.
+///
+/// It travels as an object for Semp, which reads only `target`: a drop is given no type but the first one of a drag.
+/// So a drop here is offered the objects of other pages too, which carry no `items` and are refused.
 struct CollectionItemDrag: Codable, Transferable, Sendable {
 
     // MARK: - Item
@@ -23,16 +25,9 @@ struct CollectionItemDrag: Codable, Transferable, Sendable {
 
     // MARK: - Transferable
     static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: .collectionItem)
-        ProxyRepresentation { MacSempDrag(target: $0.target) }
+        CodableRepresentation(contentType: .sempTarget)
+        ProxyRepresentation(exporting: \.target.title)
     }
-}
-
-// MARK: - Type
-extension UTType {
-
-    /// Declared in the Info.plist of the app.
-    static let collectionItem = UTType(exportedAs: "cz.alldots.collection-item")
 }
 
 // MARK: - Moves

@@ -54,6 +54,7 @@ private struct NotePageContent: View {
             }
         }
         .macPage(title: title, icon: MacPageIcon(symbol: "doc.text"), breadcrumb: breadcrumb)
+        .macSempSubject(title.map { SempTarget(kind: .note, title: $0, itemId: itemId) })
         .macCommands(NoteCommands.all(editor))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacNotesIdentifiers.page)

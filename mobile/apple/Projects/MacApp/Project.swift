@@ -51,11 +51,6 @@ let project = Project(
                         "UTTypeConformsTo": ["public.data"],
                     ],
                     [
-                        "UTTypeIdentifier": "cz.alldots.collection-item",
-                        "UTTypeDescription": "Alldots collection item",
-                        "UTTypeConformsTo": ["public.data"],
-                    ],
-                    [
                         "UTTypeIdentifier": "cz.alldots.semp-target",
                         "UTTypeDescription": "Alldots object for Semp",
                         "UTTypeConformsTo": ["public.data"],

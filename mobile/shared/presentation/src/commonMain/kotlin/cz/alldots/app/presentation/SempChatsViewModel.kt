@@ -16,6 +16,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 enum class SempChatsPhase { LOADING, READY, ERROR }
@@ -92,14 +94,16 @@ internal class SempChatsReads(
 
 /**
  * The history of chats and automatic-task threads, searched and filtered by the server, and the approval requests of
- * the chats that wait for a decision, which can be decided here.
+ * the chats that wait for a decision, which can be decided here and are read again after each of [approvalChanges].
  */
 class SempChatsViewModel internal constructor(
     private val reads: SempChatsReads,
     private val approvalFlow: SempApprovalFlow,
+    approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempChatsState, SempChatsAction, SempChatsEffect>(SempChatsState()) {
     private var loadJob: Job? = null
     private var moreJob: Job? = null
+    private var approvalsJob: Job? = null
     private var cursor: String? = null
 
     /** A refresh asked for while the list was being read, which runs after it. */
@@ -108,6 +112,7 @@ class SempChatsViewModel internal constructor(
 
     init {
         load(wait = false)
+        reloadOnChanges(approvalChanges, ::readApprovals)
     }
 
     override fun onAction(action: SempChatsAction) {
@@ -166,7 +171,8 @@ class SempChatsViewModel internal constructor(
                             phase = SempChatsPhase.READY,
                             rows = threads.value.rows.map { row -> row.toChatRow() },
                             hasMore = cursor != null,
-                            approvals = (approvals as? RepositoryResult.Content)?.value.waiting(),
+                            approvals = (approvals as? RepositoryResult.Content)?.value
+                                ?.waiting(it.approvals).orEmpty(),
                             approvalCount = (count as? RepositoryResult.Content)?.value ?: 0,
                         )
                     }
@@ -176,12 +182,6 @@ class SempChatsViewModel internal constructor(
             }
             readDone()
         }
-    }
-
-    /** The requests to show of [this] page, with the note of a decision the server refused. */
-    private fun SempApprovalsPage?.waiting(): List<SempApprovalItem> {
-        val shown = state.value.approvals.associateBy { it.id }
-        return this?.rows.orEmpty().take(SHOWN_APPROVALS).map { it.toItem().readAfter(shown[it.id]) }
     }
 
     /** Runs the refresh that was asked for during the read that just ended. */
@@ -205,13 +205,20 @@ class SempChatsViewModel internal constructor(
             val count = guarded { reads.count() }
             currentCoroutineContext().ensureActive()
             (threads as? RepositoryResult.Content)?.value?.let(::adoptNewest)
-            update {
-                it.copy(
-                    approvals = (approvals as? RepositoryResult.Content)?.value?.waiting() ?: it.approvals,
-                    approvalCount = (count as? RepositoryResult.Content)?.value ?: it.approvalCount,
-                )
-            }
+            update { it.with(approvals, count) }
             readDone()
+        }
+    }
+
+    /** Reads the waiting requests again, without the chats. A decision on its way reads everything once it is over. */
+    private fun readApprovals() {
+        if (decisions.values.any { it.isActive }) return
+        approvalsJob?.cancel()
+        approvalsJob = viewModelScope.launch {
+            val approvals = guarded { reads.approvals(true, null) }
+            val count = guarded { reads.count() }
+            currentCoroutineContext().ensureActive()
+            if (state.value.phase == SempChatsPhase.READY) update { it.with(approvals, count) }
         }
     }
 
@@ -271,6 +278,19 @@ class SempChatsViewModel internal constructor(
         }
     }
 }
+
+/** The requests to show of [this] page, with the note of a decision the server refused, which [shown] have. */
+private fun SempApprovalsPage.waiting(shown: List<SempApprovalItem>): List<SempApprovalItem> =
+    rows.take(SHOWN_APPROVALS).map { row -> row.toItem().readAfter(shown.firstOrNull { it.id == row.id }) }
+
+/** This state with what was read of the requests; what could not be read stays as it is. */
+private fun SempChatsState.with(
+    approvals: RepositoryResult<SempApprovalsPage>?,
+    count: RepositoryResult<Int>?,
+): SempChatsState = copy(
+    approvals = (approvals as? RepositoryResult.Content)?.value?.waiting(this.approvals) ?: this.approvals,
+    approvalCount = (count as? RepositoryResult.Content)?.value ?: approvalCount,
+)
 
 private fun SempThreadRow.toChatRow() = SempChatRow(
     id = id,

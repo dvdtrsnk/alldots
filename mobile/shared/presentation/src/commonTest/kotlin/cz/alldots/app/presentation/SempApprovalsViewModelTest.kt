@@ -6,6 +6,7 @@ import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
 import cz.alldots.app.domain.SempApprovalsPage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -184,6 +185,32 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
         assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
         vm.close()
     }
+
+    @Test fun `a change of the requests reads the list again and one during the first read is not lost`() =
+        runTest(dispatcher) {
+            val fake = FakeSempApprovalRepository()
+            val changes = MutableSharedFlow<Unit>()
+            val vm = sempFactory(approvals = fake, approvalChanges = changes).approvalsViewModel()
+            runCurrent()
+            assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
+
+            fake.pending = mutableListOf(sempApproval("ap2"))
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("ap2"), vm.state.value.items.map { it.id })
+
+            fake.listDelay = 100
+            vm.onAction(SempApprovalsAction.Retry)
+            runCurrent()
+            changes.emit(Unit)
+            advanceTimeBy(50)
+            assertEquals(SempApprovalsPhase.LOADING, vm.state.value.phase)
+            val reads = fake.listCalls.size
+            advanceTimeBy(200)
+            assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
+            assertEquals(reads + 1, fake.listCalls.size)
+            vm.close()
+        }
 
     @Test fun `a request that conflicted when it was carried out says so`() = runTest(dispatcher) {
         val fake = FakeSempApprovalRepository()

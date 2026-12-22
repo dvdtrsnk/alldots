@@ -1,5 +1,7 @@
 import CoreKit
 @testable import MacCollections
+import MacKit
+import UniformTypeIdentifiers
 import XCTest
 
 /// The lines of the table, and what drags of its rows ask for.
@@ -32,6 +34,32 @@ final class CollectionMovesTests: XCTestCase {
             .moveToSection(itemId: "nested", fromSection: "home", toSection: "home")
         ])
         XCTAssertEqual(drag.movesToTopLevel, [.tree(.clearParent(projectId: "nested"))])
+    }
+
+    /// A drop is given no type but the first one of a drag, so that one has to serve both Semp and the table.
+    func testARowTravelsAsAnObjectForSempAndAnObjectOfAnotherPageIsNoRow() throws {
+        let target = SempTarget.item(id: "a", title: "Ada", databaseKey: "people")
+        let row = CollectionItemDrag(items: [.init(id: "a", section: "", hasParent: false)], target: target)
+        let provider = NSItemProvider()
+        provider.register(row)
+        XCTAssertEqual(provider.registeredTypeIdentifiers.first, UTType.sempTarget.identifier)
+
+        let data = try JSONEncoder().encode(row)
+        XCTAssertEqual(try JSONDecoder().decode(MacSempDrag.self, from: data).target, target)
+        XCTAssertEqual(try JSONDecoder().decode(CollectionItemDrag.self, from: data).items, row.items)
+        let foreign = try JSONEncoder().encode(MacSempDrag(target: target))
+        XCTAssertThrowsError(try JSONDecoder().decode(CollectionItemDrag.self, from: foreign))
+    }
+
+    func testAnItemIsNamedToSempAsWhatItIs() {
+        let kinds: [String: SempTargetKind] = [
+            "projects": .project, "people": .person, "companies": .company, "events": .event, "files": .file,
+            "tasks": .task, "books": .book, "movies": .movie, "recipes": .recipe, "healthRecords": .health,
+            "journal": .journal, "transcripts": .recording, "emails": .other
+        ]
+        for (key, kind) in kinds {
+            XCTAssertEqual(SempTarget.item(id: "a", title: "A", databaseKey: key).kind, kind, key)
+        }
     }
 
     func testAProjectCannotBeDroppedOnItselfOrBelowItself() {

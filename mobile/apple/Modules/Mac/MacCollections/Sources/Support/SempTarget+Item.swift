@@ -11,6 +11,13 @@ extension SempTarget {
         case DatabaseKey.companies: .company
         case DatabaseKey.events: .event
         case DatabaseKey.files: .file
+        case DatabaseKey.tasks: .task
+        case DatabaseKey.books: .book
+        case DatabaseKey.movies: .movie
+        case "recipes": .recipe
+        case "healthRecords": .health
+        case "journal": .journal
+        case "transcripts": .recording
         default: .other
         }
         return SempTarget(kind: kind, title: title, meta: meta, itemId: id)

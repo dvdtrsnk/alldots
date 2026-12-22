@@ -10,7 +10,8 @@ public final class MacSempObjects: ObservableObject {
     // MARK: - Published Properties
     /// The objects that wait to be attached, dropped on the panel or given with `MacNavigator.showSemp(_:about:)`.
     @Published public private(set) var waiting: [SempTarget] = []
-    /// The thing the page in front shows, if the page says so with `.macSempSubject(_:)`.
+    /// The thing the page in front shows, the one in the peek while it is open, if the page says so with
+    /// `.macSempSubject(_:)`.
     @Published public private(set) var subject: SempTarget?
 
     private var following: AnyCancellable?

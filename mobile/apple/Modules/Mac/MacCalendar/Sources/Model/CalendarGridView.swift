@@ -15,6 +15,13 @@ class CalendarGridView: NSView, NSMenuItemValidation {
         }
     }
 
+    // MARK: - Drag
+    /// Whether an item held at `point` left the grid, where it is not moved in time any more but is on its way to Semp:
+    /// at a side, or over the top up to the header of the page. A little beyond an edge it still scrolls the grid.
+    func isOutside(_ point: CGPoint) -> Bool {
+        point.x < bounds.minX - 12 || point.x > bounds.maxX + 12 || point.y < bounds.minY - 20
+    }
+
     // MARK: - Edit menu
     @objc
     func cut(_ sender: Any?) { actions?.edit(.cut) }
