@@ -43,6 +43,7 @@ internal class SempThreadLoader(
 
     fun stopPolling() {
         pollJob?.cancel()
+        store.change { copy(asking = false) }
     }
 
     suspend fun notice() {
@@ -83,6 +84,7 @@ internal class SempThreadLoader(
 
     fun ensurePolling() {
         if (pollJob?.isActive == true || !store.data.awaitsReply) return
+        store.change { copy(asking = true) }
         pollJob = store.scope.launch {
             var polls = 0
             while (store.data.awaitsReply && polls < MAX_POLLS) {
@@ -90,6 +92,7 @@ internal class SempThreadLoader(
                 polls++
                 store.data.threadId?.let { reload(it) }
             }
+            store.change { copy(asking = false) }
         }
     }
 

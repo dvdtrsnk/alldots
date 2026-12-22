@@ -144,16 +144,22 @@ class SempChatsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a request decided here does not come back with a list older than the decision`() = runTest(dispatcher) {
+    @Test fun `a request decided here leaves the list and its count even while more chats load`() = runTest(dispatcher) {
         val approvals = FakeSempApprovalRepository()
         approvals.decideAnswer = RepositoryResult.Content(null)
-        val vm = chats(FakeSempRepository(threadsAnswer = page(sempThreadRow("t1"))), approvals)
+        approvals.getAnswers += RepositoryResult.Content(sempApproval(status = SempApprovalStatus.REJECTED))
+        val vm = chats(FakeSempRepository(threadsAnswer = page(sempThreadRow("t1"), next = "c1")), approvals)
         runCurrent()
 
         vm.onAction(SempChatsAction.Decide("ap1", approve = false))
+        approvals.pending.clear()
         runCurrent()
+        assertEquals(0, vm.state.value.approvalCount)
+        vm.onAction(SempChatsAction.LoadMore)
+        advanceTimeBy(6_000)
 
         assertEquals(emptyList(), vm.state.value.approvals)
+        assertFalse(vm.state.value.loadingMore)
         vm.close()
     }
 

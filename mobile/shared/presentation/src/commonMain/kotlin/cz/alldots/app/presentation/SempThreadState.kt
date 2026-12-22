@@ -126,6 +126,8 @@ data class SempThreadState(
     val notice: SempNotice? = null,
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
+    /** Whether the chat asks for the awaited reply by itself; it gives up after a while, until it is refreshed. */
+    val asking: Boolean = false,
 )
 
 sealed interface SempThreadAction {

@@ -57,7 +57,7 @@ class HttpSempRepository(private val api: AuthenticatedApi) : SempRepository {
 
     override suspend fun send(request: SempSendRequest): RepositoryResult<SempSendReceipt> {
         val refs = request.context.map { ref ->
-            when (val resolved = ref.withDatabase()) {
+            when (val resolved = ref.stored().withDatabase()) {
                 is RepositoryResult.Failure -> return resolved
                 is RepositoryResult.Content -> resolved.value
             }
@@ -72,6 +72,10 @@ class HttpSempRepository(private val api: AuthenticatedApi) : SempRepository {
         return api.send(HttpMethod.Post, path, body = ApiJson.encodeToString(body)).decode<SempSendReceiptDto>()
             .map { SempSendReceipt(it.threadId, it.messageId, it.assistantMessageId) }
     }
+
+    /** An occurrence the server has not stored has only an id of the device; the message names its series instead. */
+    private fun SempRefInput.stored(): SempRefInput =
+        SeriesOccurrence.parse(id)?.takeIf { kind == SempRefKind.ITEM }?.let { copy(id = it.seriesId) } ?: this
 
     /** An item named without its database (a row that only knows its id) is given the database it is in. */
     private suspend fun SempRefInput.withDatabase(): RepositoryResult<SempRefInput> =

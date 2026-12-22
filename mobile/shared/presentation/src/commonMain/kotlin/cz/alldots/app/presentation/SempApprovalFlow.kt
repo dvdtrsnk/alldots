@@ -26,11 +26,15 @@ internal sealed interface SempApprovalUpdate {
 private const val SETTLE_POLL_MILLIS = 1_500L
 private const val SETTLE_MAX_POLLS = 20
 
+/** How often a rejection the device has taken is read again: it is final, unless the server refuses it. */
+private const val REJECTED_POLLS = 3
+
 /**
  * Decides one request and then watches it until it was carried out: an approved request is queued first, and the
  * server runs it a moment later, so the answer is read again until it is no longer queued (or a bounded number of
- * times). An answer that still says "pending" is older than the decision and is passed over. Every step is reported to
- * [publish], so the screen shows "deciding", "carrying out" and the result.
+ * times). A decision the device has taken is read again too: until the server has it, a read shows it as taken, so one
+ * that says "pending" means the server refused it. Every step is reported to [publish], so the screen shows "deciding",
+ * "carrying out" and the result.
  */
 internal class SempApprovalFlow(private val decide: DecideSempApproval, private val get: GetSempApproval) {
 
@@ -44,29 +48,49 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
             null -> return publish(SempApprovalUpdate.Failed(null))
         }
         publish(item?.let(SempApprovalUpdate::Answered) ?: SempApprovalUpdate.Taken(approve))
-        var decision = item?.decision ?: if (approve) SempDecisionState.QUEUED else SempDecisionState.REJECTED
+        settle(approvalId, isTaken = item == null, item?.decision ?: takenAs(approve), publish)
+    }
+
+    private suspend fun settle(
+        approvalId: String,
+        isTaken: Boolean,
+        from: SempDecisionState,
+        publish: (SempApprovalUpdate) -> Unit,
+    ) {
+        var decision = from
+        val limit = if (decision == SempDecisionState.REJECTED && isTaken) REJECTED_POLLS else SETTLE_MAX_POLLS
         var polls = 0
-        while (decision == SempDecisionState.QUEUED && polls < SETTLE_MAX_POLLS) {
+        while (polls < limit && (decision == SempDecisionState.QUEUED || limit == REJECTED_POLLS)) {
             delay(SETTLE_POLL_MILLIS)
             polls++
             val next = (guarded { get(approvalId) } as? RepositoryResult.Content)?.value?.toItem()
             currentCoroutineContext().ensureActive()
-            if (next != null && next.decision != SempDecisionState.PENDING) {
-                decision = next.decision
-                publish(SempApprovalUpdate.Answered(next))
+            when {
+                next == null -> Unit
+                next.decision == SempDecisionState.PENDING ->
+                    return publish(SempApprovalUpdate.Failed(FailureKind.REJECTED))
+                else -> {
+                    decision = next.decision
+                    publish(SempApprovalUpdate.Answered(next))
+                }
             }
         }
     }
 }
 
+private fun takenAs(approve: Boolean) = if (approve) SempDecisionState.QUEUED else SempDecisionState.REJECTED
+
 /**
- * The request as it was read again, next to [previous], how the screen shows it: a decision the device has taken stays
- * while the read is older than it, and a request that still waits keeps the note that the last decision on it failed.
+ * The request as it was read again, next to [previous], how the screen showed it: one that still waits keeps the note
+ * that the last decision on it failed, one that is being decided stays as it is, and one that was decided and waits
+ * again was refused by the server.
  */
 internal fun SempApprovalItem.readAfter(previous: SempApprovalItem?): SempApprovalItem = when {
     previous == null || decision != SempDecisionState.PENDING -> this
-    previous.decision != SempDecisionState.PENDING -> previous
-    else -> copy(decisionFailed = previous.decisionFailed, decisionFailure = previous.decisionFailure)
+    previous.decision == SempDecisionState.PENDING ->
+        copy(decisionFailed = previous.decisionFailed, decisionFailure = previous.decisionFailure)
+    previous.decision == SempDecisionState.APPROVING || previous.decision == SempDecisionState.REJECTING -> previous
+    else -> copy(decisionFailed = true, decisionFailure = FailureKind.REJECTED)
 }
 
 /** Applies [update] to [item]: a decision in flight, the answer of the server, or a failure back to pending. */
@@ -77,7 +101,7 @@ internal fun SempApprovalItem.after(update: SempApprovalUpdate): SempApprovalIte
         decisionFailure = null,
     )
     is SempApprovalUpdate.Taken -> copy(
-        decision = if (update.approve) SempDecisionState.QUEUED else SempDecisionState.REJECTED,
+        decision = takenAs(update.approve),
     )
     is SempApprovalUpdate.Answered -> update.item
     is SempApprovalUpdate.Failed -> copy(

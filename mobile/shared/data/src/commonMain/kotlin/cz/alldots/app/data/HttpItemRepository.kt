@@ -296,7 +296,7 @@ private fun Schedule.properties(kind: ItemKind): Map<String, JsonElement> = buil
 private const val SERIES_ROWS = 50
 
 /** An occurrence of a series that is not a stored row yet, named `series@YYYY-MM-DD` as the calendar names it. */
-private data class SeriesOccurrence(val seriesId: String, val day: CalendarDay) {
+internal data class SeriesOccurrence(val seriesId: String, val day: CalendarDay) {
 
     /** [series] as this occurrence: under its id, on its day, a last day kept as far from the first. */
     fun of(series: WorkItem): WorkItem {

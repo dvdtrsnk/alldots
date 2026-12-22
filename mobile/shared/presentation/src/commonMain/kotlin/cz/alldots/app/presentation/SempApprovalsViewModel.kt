@@ -67,6 +67,9 @@ class SempApprovalsViewModel internal constructor(
     private var loadJob: Job? = null
     private var moreJob: Job? = null
     private var cursor: String? = null
+
+    /** A refresh asked for while the list was being read, which runs after it. */
+    private var refreshesAgain = false
     private val decisions = mutableMapOf<String, Job>()
 
     init {
@@ -120,18 +123,32 @@ class SempApprovalsViewModel internal constructor(
                 is RepositoryResult.Failure -> update { it.copy(phase = SempApprovalsPhase.ERROR, failure = page.kind) }
                 null -> update { it.copy(phase = SempApprovalsPhase.ERROR, failure = null) }
             }
+            readDone()
         }
     }
 
+    /** Runs the refresh that was asked for during the read that just ended. */
+    private fun readDone() {
+        loadJob = null
+        if (refreshesAgain) refresh()
+    }
+
     private fun refresh() {
+        refreshesAgain = false
         if (state.value.phase != SempApprovalsPhase.READY) return load()
-        if (loadJob?.isActive == true || moreJob?.isActive == true) return
+        if (loadJob?.isActive == true) {
+            refreshesAgain = true
+            return
+        }
+        moreJob?.cancel()
+        update { it.copy(loadingMore = false) }
         loadJob = viewModelScope.launch {
             val page = guarded { list(state.value.tab == SempApprovalsTab.PENDING, null) }
             val pending = guarded { count() }
             currentCoroutineContext().ensureActive()
             (page as? RepositoryResult.Content)?.value?.let(::adoptNewest)
             update { it.copy(pendingCount = (pending as? RepositoryResult.Content)?.value ?: it.pendingCount) }
+            readDone()
         }
     }
 
@@ -175,7 +192,14 @@ class SempApprovalsViewModel internal constructor(
                 update { current ->
                     current.copy(items = current.items.map { if (it.id == approvalId) it.after(change) else it })
                 }
+                if (change !is SempApprovalUpdate.Deciding) recount()
             }
+        }
+    }
+
+    /** Reads how many requests wait, which a decision changes at once. */
+    private fun recount() {
+        viewModelScope.launch {
             val pending = guarded { count() }
             currentCoroutineContext().ensureActive()
             (pending as? RepositoryResult.Content)?.let { result -> update { it.copy(pendingCount = result.value) } }
