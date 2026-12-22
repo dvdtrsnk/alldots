@@ -83,10 +83,12 @@ final class CalendarDesk {
     private func quit() {
         boards.compactMap(\.board).forEach(leave)
         editors.forEach { $0.stopAsking() }
-        editors.forEach { $0.finishNow() }
+        let asked = editors.filter { $0.finishNow() }
         guard !editors.isEmpty || !forms.isEmpty else { return }
-        // The device takes a write a moment after it was asked for.
-        let end = Date(timeIntervalSinceNow: 0.8)
+        // The device takes a write a moment after it was asked for. One occurrence of a series is first stored on its
+        // own, which the server has to answer before the change follows; nobody has to look at the windows meanwhile.
+        if !asked.isEmpty { NSApp.windows.forEach { $0.orderOut(nil) } }
+        let end = Date(timeIntervalSinceNow: asked.isEmpty ? 0.8 : 4)
         while Date() < end { RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
     }
 }

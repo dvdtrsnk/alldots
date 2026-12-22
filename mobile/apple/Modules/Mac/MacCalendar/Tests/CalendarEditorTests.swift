@@ -101,7 +101,7 @@ final class CalendarEditorTests: XCTestCase {
         }
         editor.stopAsking()
         editor.binding(.title).wrappedValue = "Dinner"
-        editor.finishNow()
+        XCTAssertTrue(editor.finishNow())
         XCTAssertEqual(model.actions, [.applyScope(.thisEvent), .setTitle("Dinner")])
         XCTAssertEqual(asker.answers.count, 1, "Only the sheet from before the app quit")
     }
