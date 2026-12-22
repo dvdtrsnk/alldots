@@ -710,12 +710,13 @@ class MergedCalendarZonesTest {
         val party = timed("party", "20:00", "21:00").copy(tenant = inLondon)
 
         EditCalendarEntry(calendar).moveToEvent(shown, party, emptyList())
+        EditCalendarEntry(calendar).pullOutOfEvents(shown, shown.schedule)
         EditCalendarEntry(calendar).duplicate(shown, shown.schedule)
         EditCalendarEntry(calendar).reschedule(shown, times("10:00", "10:30"))
 
-        assertEquals(List(3) { stored.schedule }, london.scheduled.map { it.first.schedule })
+        assertEquals(List(4) { stored.schedule }, london.scheduled.map { it.first.schedule })
         assertEquals(
-            listOf(stored.schedule, stored.schedule, times("09:00", "09:30")),
+            List(3) { stored.schedule } + times("09:00", "09:30"),
             london.scheduled.map { it.second },
         )
     }

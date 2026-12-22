@@ -84,8 +84,8 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
 
     /** A task dragged out of its events to [schedule]: it sits in none of them afterwards. */
     suspend fun pullOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        // The day is the one the person dropped it on, also when that is the day it is shown on.
-        repository.pull(task.copy(spaceSchedule = null), schedule)
+        // A task without a time gets the day the person dropped it on, also when that is the day it is shown on.
+        repository.pull(if (task.schedule.allDay) task.copy(spaceSchedule = null) else task, schedule)
 
     /**
      * Takes [task] out of the events it sits in, keeping its day and time, and puts it into [event]. When it cannot be
