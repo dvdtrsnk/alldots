@@ -40,7 +40,12 @@ struct MacSidebar: View {
                 VStack(alignment: .leading, spacing: 1) {
                     MacSidebarSearchRow(window: window)
                     ForEach(MacSidebarItem.areas(shell.content, requests: bubble.state.badge)) { item in
-                        MacSidebarItemRow(item: item, window: window)
+                        if item.destination == .semp() {
+                            MacSidebarItemRow(item: item, window: window)
+                                .sempDropTarget { window.showSemp(about: $0) }
+                        } else {
+                            MacSidebarItemRow(item: item, window: window)
+                        }
                     }
                     MacSidebarProjects(window: window, shell: shell)
                     collections

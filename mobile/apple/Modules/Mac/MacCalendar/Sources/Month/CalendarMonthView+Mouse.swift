@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 
 /// What the pointer holds in the month.
 struct MonthPress {
@@ -84,8 +85,15 @@ extension CalendarMonthView {
             press.isDragging = true
             self.press = press
         }
+        // Beside the calendar an item is not moved in time any more, it is on its way to Semp.
+        if case .item(let item, edge: nil) = press.what, let target = item.sempTarget, isBeside(point) {
+            _ = cancelDrag()
+            return beginSempDrag(target, event: event)
+        }
         follow(point)
     }
+
+    private func isBeside(_ point: CGPoint) -> Bool { point.x < bounds.minX - 12 || point.x > bounds.maxX + 12 }
 
     private func follow(_ point: CGPoint) {
         guard let press else { return }

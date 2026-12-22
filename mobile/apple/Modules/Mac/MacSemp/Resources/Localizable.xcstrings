@@ -241,6 +241,70 @@
         }
       }
     },
+    "semp.agent.quit.leave" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesto ukončit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit anyway"
+          }
+        }
+      }
+    },
+    "semp.agent.quit.stay" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zůstat"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stay"
+          }
+        }
+      }
+    },
+    "semp.agent.quit.text" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Když teď aplikaci ukončíš, o poslední změny přijdeš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you quit now, the last changes will be lost."
+          }
+        }
+      }
+    },
+    "semp.agent.quit.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instrukce se nepodařilo uložit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The instructions could not be saved"
+          }
+        }
+      }
+    },
     "semp.agent.runs" : {
       "localizations" : {
         "cs" : {
@@ -3441,6 +3505,22 @@
         }
       }
     },
+    "semp.reply.checkAgain" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkontrolovat znovu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check again"
+          }
+        }
+      }
+    },
     "semp.reply.copy" : {
       "localizations" : {
         "cs" : {
@@ -3489,6 +3569,38 @@
         }
       }
     },
+    "semp.reply.givenUp" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odpověď zatím nepřišla"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No answer has come yet"
+          }
+        }
+      }
+    },
+    "semp.reply.givenUp.hint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zpráva je uložená. Chat už se na odpověď sám neptá."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your message is saved. The chat has stopped checking for the answer by itself."
+          }
+        }
+      }
+    },
     "semp.reply.incomplete" : {
       "localizations" : {
         "cs" : {
@@ -3501,6 +3613,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "One of the steps did not work, so the answer may be incomplete."
+          }
+        }
+      }
+    },
+    "semp.reply.notTaken" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Semp se do toho zatím nepustil…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Semp has not started on it yet…"
+          }
+        }
+      }
+    },
+    "semp.reply.notTaken.hint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zpráva je uložená. Odpověď přijde, jakmile se k ní Semp dostane."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your message is saved. The answer comes as soon as Semp gets to it."
           }
         }
       }

@@ -8,6 +8,7 @@ enum MacSempIdentifiers {
     static let newChat = "semp.newChat"
     static let entryPrefix = "semp.entry."
     static let progress = "semp.progress"
+    static let checkAgain = "semp.checkAgain"
     static let runChipPrefix = "semp.runLine."
     static let wholeRun = "semp.wholeRun"
     static let changePrefix = "semp.change."

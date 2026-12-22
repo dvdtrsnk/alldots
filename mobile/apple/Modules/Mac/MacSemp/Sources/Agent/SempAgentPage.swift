@@ -9,7 +9,7 @@ struct SempAgentPage: View {
 
     // MARK: - Dependencies
     private let projectId: String
-    @StateObject private var store: ScreenStore<SempProjectAgentState, SempProjectAgentAction, SempProjectAgentEffect>
+    @StateObject private var work: SempInstructionsWork.Page
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.macPagePlacement)
@@ -18,7 +18,7 @@ struct SempAgentPage: View {
     // MARK: - Init
     init(projectId: String, models: any ScreenModelFactory) {
         self.projectId = projectId
-        _store = StateObject(wrappedValue: ScreenStore(models.makeSempProjectAgent(projectId: projectId)))
+        _work = StateObject(wrappedValue: SempInstructionsWork.Page(models.makeSempProjectAgent(projectId: projectId)))
     }
 
     // MARK: - Body
@@ -37,13 +37,15 @@ struct SempAgentPage: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSempIdentifiers.projectAgent)
-            // The fields save what was written last as they go.
-            .onDisappear { SempFarewell.keep(store, for: .seconds(10)) }
+            .onAppear { SempInstructionsWork.shared.open(work) }
+            .onDisappear { SempInstructionsWork.shared.close(work) }
     }
 }
 
 // MARK: - Subviews
 private extension SempAgentPage {
+
+    var store: ScreenStore<SempProjectAgentState, SempProjectAgentAction, SempProjectAgentEffect> { work.store }
 
     var state: SempProjectAgentState { store.state }
 
@@ -121,9 +123,12 @@ private extension SempAgentPage {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 2)
             ForEach(SempSection.allCases, id: \.self) { section in
-                SempSectionEditor(section: section, text: state.sections.text(of: section)) {
-                    store.send(.saveSection(section, text: $0))
-                }
+                SempSectionEditor(
+                    section: section,
+                    text: state.sections.text(of: section),
+                    write: { work.drafts[section] = $0 },
+                    save: { work.flush() }
+                )
             }
         }
     }

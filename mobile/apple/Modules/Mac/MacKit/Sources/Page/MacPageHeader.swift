@@ -63,6 +63,7 @@ private extension MacPageHeader {
         Button { navigator.toggleSemp() } label: { Image(systemName: "sparkles") }
             .macHelp(Text("header.semp", bundle: .module))
             .accessibilityIdentifier(MacKitIdentifiers.semp)
+            .sempDropTarget { navigator.showSemp(about: $0) }
     }
 
     /// The page of the panel as a page of a tab, where a modifier key asks for it if one is down.

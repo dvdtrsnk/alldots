@@ -202,6 +202,8 @@ private extension SempApprovalsPage {
     }
 
     func decide(_ approve: Bool) {
+        // ⌘⌫ and ⌘⏎ belong to a text that has the keyboard, in the panel beside this page for one.
+        guard !(NSApp.keyWindow?.firstResponder is any NSTextInputClient) else { return }
         let current = store.state.items.first { $0.id == cursor.current }
         guard let current, current.decision == .pending else { return }
         store.send(.decide(approvalId: current.id, approve: approve))

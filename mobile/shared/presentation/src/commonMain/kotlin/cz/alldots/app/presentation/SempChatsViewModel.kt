@@ -101,10 +101,10 @@ class SempChatsViewModel internal constructor(
     private var loadJob: Job? = null
     private var moreJob: Job? = null
     private var cursor: String? = null
-    private val decisions = mutableMapOf<String, Job>()
 
-    /** The requests decided here. A list read before the server has the decision still names them. */
-    private val decided = mutableSetOf<String>()
+    /** A refresh asked for while the list was being read, which runs after it. */
+    private var refreshesAgain = false
+    private val decisions = mutableMapOf<String, Job>()
 
     init {
         load(wait = false)
@@ -174,16 +174,31 @@ class SempChatsViewModel internal constructor(
                 is RepositoryResult.Failure -> update { it.copy(phase = SempChatsPhase.ERROR, failure = threads.kind) }
                 null -> update { it.copy(phase = SempChatsPhase.ERROR, failure = null) }
             }
+            readDone()
         }
     }
 
-    /** The requests to show of [this] page: the first that nobody decided here. */
-    private fun SempApprovalsPage?.waiting(): List<SempApprovalItem> =
-        this?.rows.orEmpty().filter { it.id !in decided }.take(SHOWN_APPROVALS).map { it.toItem() }
+    /** The requests to show of [this] page, with the note of a decision the server refused. */
+    private fun SempApprovalsPage?.waiting(): List<SempApprovalItem> {
+        val shown = state.value.approvals.associateBy { it.id }
+        return this?.rows.orEmpty().take(SHOWN_APPROVALS).map { it.toItem().readAfter(shown[it.id]) }
+    }
+
+    /** Runs the refresh that was asked for during the read that just ended. */
+    private fun readDone() {
+        loadJob = null
+        if (refreshesAgain) refresh()
+    }
 
     private fun refresh() {
+        refreshesAgain = false
         if (state.value.phase != SempChatsPhase.READY) return load(wait = false)
-        if (loadJob?.isActive == true || moreJob?.isActive == true) return
+        if (loadJob?.isActive == true) {
+            refreshesAgain = true
+            return
+        }
+        moreJob?.cancel()
+        update { it.copy(loadingMore = false) }
         loadJob = viewModelScope.launch {
             val threads = guarded { reads.threads(query(null)) }
             val approvals = guarded { reads.approvals(true, null) }
@@ -196,6 +211,7 @@ class SempChatsViewModel internal constructor(
                     approvalCount = (count as? RepositoryResult.Content)?.value ?: it.approvalCount,
                 )
             }
+            readDone()
         }
     }
 
@@ -230,6 +246,15 @@ class SempChatsViewModel internal constructor(
         }
     }
 
+    /** Reads how many requests wait, which a decision changes at once. */
+    private fun recount() {
+        viewModelScope.launch {
+            val count = guarded { reads.count() }
+            currentCoroutineContext().ensureActive()
+            (count as? RepositoryResult.Content)?.let { result -> update { it.copy(approvalCount = result.value) } }
+        }
+    }
+
     private fun decide(approvalId: String, approve: Boolean) {
         if (state.value.approvals.none { it.id == approvalId } || decisions[approvalId]?.isActive == true) return
         decisions[approvalId] = viewModelScope.launch {
@@ -239,12 +264,10 @@ class SempChatsViewModel internal constructor(
                         approvals = current.approvals.map { if (it.id == approvalId) it.after(change) else it },
                     )
                 }
+                if (change !is SempApprovalUpdate.Deciding) recount()
             }
             val settled = state.value.approvals.firstOrNull { it.id == approvalId }?.decision
-            if (settled != SempDecisionState.PENDING) {
-                decided += approvalId
-                refresh()
-            }
+            if (settled != SempDecisionState.PENDING) refresh()
         }
     }
 }

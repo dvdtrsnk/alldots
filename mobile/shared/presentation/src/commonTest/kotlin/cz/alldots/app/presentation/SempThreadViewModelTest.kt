@@ -259,6 +259,23 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the asking gives up after a while and says so until the chat is refreshed`() = runTest(dispatcher) {
+        val waiting =
+            sempConversationPage(sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.QUEUED, null))
+        val vm = thread(FakeSempRepository(messageAnswers = mutableListOf(waiting)))
+        runCurrent()
+        assertTrue(vm.state.value.asking)
+
+        advanceTimeBy(700_000)
+        assertFalse(vm.state.value.asking)
+        assertEquals(SempReplyPhase.THINKING, vm.state.value.entries.last().replyPhase)
+
+        vm.onAction(SempThreadAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.asking)
+        vm.close()
+    }
+
     @Test fun `closing the screen stops the asking`() = runTest(dispatcher) {
         val waiting =
             sempConversationPage(sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.QUEUED, null))

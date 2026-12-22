@@ -11,6 +11,8 @@ struct SempEntryView: View {
     let entry: SempEntry
     /// Whether this is the last message, whose buttons always show.
     let isLast: Bool
+    /// Whether the conversation asks for a reply that is not there yet.
+    let isAsking: Bool
     let databaseKeys: [String: String]
     let send: (SempThreadAction) -> Void
     @State private var isHovering = false
@@ -96,8 +98,7 @@ private extension SempEntryView {
                 )
             }
             switch entry.replyPhase {
-            case .thinking: SempProgressLine(text: Text("semp.reply.thinking", bundle: .module))
-            case .working: SempProgressLine(text: Text("semp.reply.working", bundle: .module))
+            case .thinking, .working: SempWaitingReply(entry: entry, isAsking: isAsking, send: send)
             case .failed: failedReply
             case .done: EmptyView()
             }
