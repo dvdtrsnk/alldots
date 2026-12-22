@@ -89,15 +89,20 @@ struct TasksPage: View {
 private extension TasksPage {
 
     @ViewBuilder var content: some View {
-        switch state.phase {
-        case .loading: MacStatusView(.loading)
-        case .failure(let failure): MacStatusView(.failure(failure) { store.send(.retry) })
-        case .content:
+        if case .loading = state.phase {
+            MacStatusView(.loading)
+        } else {
             VStack(spacing: 0) {
+                // A list that did not load leaves the way to the other ones.
                 toolbar
-                list
+                if case .failure(let failure) = state.phase {
+                    MacStatusView(.failure(failure) { store.send(.retry) })
+                } else {
+                    list
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onChange(of: state.tab) { _, _ in pendingTab = nil }
         }
     }
 

@@ -14,12 +14,14 @@ extension TasksPage {
                     TasksTabButton(tab: tab, isSelected: tab == shownTab) { select(tab) }
                 }
                 Spacer(minLength: 8)
-                Text(verbatim: TasksWords.openCount(state.openCount))
-                    .font(MacTypography.caption)
-                    .foregroundStyle(.tertiary)
-                    .contentTransition(.numericText())
-                    .animation(motion, value: state.openCount)
-                    .accessibilityIdentifier(MacTasksIdentifiers.openCount)
+                if state.phase == .content {
+                    Text(verbatim: TasksWords.openCount(state.openCount))
+                        .font(MacTypography.caption)
+                        .foregroundStyle(.tertiary)
+                        .contentTransition(.numericText())
+                        .animation(motion, value: state.openCount)
+                        .accessibilityIdentifier(MacTasksIdentifiers.openCount)
+                }
             }
             if state.filterActive { chips }
         }
