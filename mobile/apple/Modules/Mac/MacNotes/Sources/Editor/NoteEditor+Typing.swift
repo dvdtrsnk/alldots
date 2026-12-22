@@ -145,13 +145,15 @@ extension NoteEditor: NSTextStorageDelegate {
         composedBlock = nil
         for row in rows.rows where ids.contains(row.block.id) {
             let (id, runs) = (row.block.id, row.block.runs)
-            if let composed, composed.id == id, let now = state.blocks.first(where: { $0.id == id }),
-               now.runs != composed.runs {
+            let shown = state.blocks.first { $0.id == id }
+            if let composed, composed.id == id, let now = shown, now.runs != composed.runs {
                 store.sendNow(.typing(Self.replay(from: composed, to: row.block, on: now)))
                 continue
             }
             store.sendNow(.typing(
-                appliesPrefix ? .setRuns(blockId: id, runs: runs) : .setRunsVerbatim(blockId: id, runs: runs)
+                appliesPrefix
+                    ? .setRuns(blockId: id, runs: runs, from: shown?.runs)
+                    : .setRunsVerbatim(blockId: id, runs: runs, from: shown?.runs)
             ))
         }
     }

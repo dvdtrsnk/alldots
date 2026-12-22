@@ -110,9 +110,9 @@ private extension SharedNoteEditorScreenModel {
             SharedSDK.NoteEditorActionSetRuns(
                 blockId: blockId, runs: runs.map(\.shared), appliesPrefix: true, from: from?.map(\.shared)
             )
-        case .setRunsVerbatim(let blockId, let runs):
+        case .setRunsVerbatim(let blockId, let runs, let from):
             SharedSDK.NoteEditorActionSetRuns(
-                blockId: blockId, runs: runs.map(\.shared), appliesPrefix: false, from: nil
+                blockId: blockId, runs: runs.map(\.shared), appliesPrefix: false, from: from?.map(\.shared)
             )
         case .enter(let blockId, let offset, let folded):
             SharedSDK.NoteEditorActionEnter(blockId: blockId, offset: Int32(offset), folded: folded)

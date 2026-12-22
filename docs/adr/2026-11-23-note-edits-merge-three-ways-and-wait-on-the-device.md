@@ -89,8 +89,9 @@ path beside the Markdown route. Rejected too: last writer wins, which loses what
    too. A note editor showing that item reads it again quietly, after its write when a change waits to be written, and
    keeps the ids of the blocks it still shows: the server announces this device's own writes too, so a reread
    follows every save, and it must not move the caret.
-9. **Typing held back.** An editor that sends typing only in a pause says what text it was typed in
-   (`SetRuns.from`); what reached the line from elsewhere meanwhile is merged with it by character, not overwritten.
+9. **Typing.** An editor sends the whole line and the text it was typed in (`SetRuns.from`): what reached the line
+   from elsewhere before the editor showed it, as while the iPhone holds typing back for a pause, is merged with it by
+   character, not overwritten.
 
 This narrows §4 of [[2026-11-19-apple-apps-edit-pages-with-a-native-note-editor]]: a stale version is merged instead
 of discarding the local change, and a change made without a connection is kept on the device. Everything else in that
