@@ -3,11 +3,18 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { runInTenant } from "@alldots/shared";
+import { createGenericOperationGateway } from "@alldots/application";
+import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
+import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
+import { CAPABILITY_IDS, runInTenant } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
+  createActionRegistry,
+  createAgentRun,
+  createApiCoreTaskList,
+  createCollectionMetadataResolver,
   createSpace,
   createUser,
   getSystemTimezone,
@@ -1393,6 +1400,262 @@ describe("space membership routes", () => {
 
       const summary = await call(owner, "GET", "/api/spaces");
       expect(spaceList.parse(await summary.json()).spaces).toMatchObject([{ name: "Same", timezone: "Europe/Prague" }]);
+    });
+  });
+
+  const inTenant = <T>(tenantId: string, read: (client: PoolClient) => Promise<T>): Promise<T> =>
+    runInTenant(tenantId, () => withTransaction(runtimePool, read));
+
+  const spacePrefix = (spaceId: string): string => `/api/spaces/${spaceId}/api`;
+
+  async function databaseIdOf(caller: Caller, prefix: string, moduleId: string): Promise<string> {
+    const response = await call(caller, "GET", `${prefix}/databases?limit=200`);
+    const { databases } = z
+      .object({ databases: z.array(z.object({ id: z.string(), ownerModuleId: z.string().nullable() })) })
+      .parse(await response.json());
+    const database = databases.find((candidate) => candidate.ownerModuleId === moduleId);
+    if (!database) throw new Error(`The tenant lists no ${moduleId} database`);
+    return database.id;
+  }
+
+  const versionOf = async (caller: Caller, itemPath: string): Promise<string> =>
+    z.object({ version: z.string() }).parse(await (await call(caller, "GET", itemPath)).json()).version;
+
+  async function newTask(
+    caller: Caller,
+    prefix: string,
+    properties: Record<string, unknown> = { name: "Shopping" },
+  ): Promise<string> {
+    const databaseId = await databaseIdOf(caller, prefix, "tasks");
+    const response = await call(caller, "POST", `${prefix}/databases/${databaseId}/items`, { properties });
+    expect(response.status).toBe(201);
+    return z.object({ id: z.string() }).parse(await response.json()).id;
+  }
+
+  describe("the System settings item", () => {
+    interface SettingsItem {
+      databaseId: string;
+      itemId: string;
+    }
+
+    async function settingsItem(caller: Caller, prefix: string): Promise<SettingsItem> {
+      const databaseId = await databaseIdOf(caller, prefix, "systemSettings");
+      const queried = await call(caller, "POST", `${prefix}/databases/${databaseId}/query`, {});
+      const { items } = z.object({ items: z.array(z.object({ id: z.string() })) }).parse(await queried.json());
+      const [item] = items;
+      if (!item) throw new Error("The System settings database has no item");
+      return { databaseId, itemId: item.id };
+    }
+
+    /** What a refused write must leave alone: every settings item, the zone members read and the daily heartbeats. */
+    async function settingsState(owner: Caller, spaceId: string, databaseId: string) {
+      const listed = spaceList.parse(await (await call(owner, "GET", "/api/spaces")).json());
+      return inTenant(spaceId, async (client) => ({
+        zone: listed.spaces.find((space) => space.id === spaceId)?.timezone,
+        items: (
+          await client.query<{ id: string; properties: unknown; trashed: boolean }>(
+            "SELECT id, properties, deleted_at IS NOT NULL AS trashed FROM items WHERE database_id = $1 ORDER BY id",
+            [databaseId],
+          )
+        ).rows,
+        fires: (
+          await client.query<{ at: Date }>(
+            `SELECT next_fire_at AS at FROM project_heartbeats
+              WHERE enabled AND rule->>'kind' = 'dailyTime' ORDER BY id`,
+          )
+        ).rows.map((row) => row.at.toISOString()),
+      }));
+    }
+
+    it.each(["editor", "owner"] as const)(
+      "refuses every write of it to the %s of a space, and the owner's route then still changes the zone",
+      async (role) => {
+        const owner = await newCaller();
+        const editor = await newCaller();
+        const spaceId = await newSpace(owner);
+        await joinSpace(owner, spaceId, editor, "editor");
+        const caller = role === "owner" ? owner : editor;
+        const prefix = spacePrefix(spaceId);
+        const { databaseId, itemId } = await settingsItem(caller, prefix);
+        const itemPath = `${prefix}/items/${itemId}`;
+        const createPath = `${prefix}/databases/${databaseId}/items`;
+        const ifVersion = await versionOf(caller, itemPath);
+        const before = await settingsState(owner, spaceId, databaseId);
+        expect(before).toMatchObject({ zone: "Europe/Prague", items: [{ id: itemId, trashed: false }] });
+        expect(before.fires).not.toEqual([]);
+
+        const writes: [Method, string, unknown?][] = [
+          ["PATCH", itemPath, { properties: { timezone: "Asia/Tokyo" }, ifVersion }],
+          ["PATCH", itemPath, { properties: { name: "Renamed" }, ifVersion }],
+          ["PATCH", itemPath, { properties: {}, ifVersion }],
+          ["POST", createPath, { properties: { name: "Second", timezone: "Asia/Tokyo" } }],
+          ["POST", createPath, { properties: {} }],
+          ["DELETE", itemPath],
+          ["POST", `${itemPath}/restore`],
+          ["POST", `${prefix}/trash/restore`, { itemIds: [itemId] }],
+        ];
+        for (const [method, path, body] of writes) {
+          expect(await outcome(await call(caller, method, path, body)), `${method} ${path}`).toEqual([
+            403,
+            "owner_violation",
+          ]);
+        }
+        expect(await settingsState(owner, spaceId, databaseId)).toEqual(before);
+
+        const change = { timezone: "Asia/Tokyo" };
+        expect(await outcome(await call(editor, "PATCH", `/api/spaces/${spaceId}`, change))).toEqual([
+          403,
+          "space_owner_required",
+        ]);
+        expect(await settingsState(owner, spaceId, databaseId)).toEqual(before);
+        expect((await call(owner, "PATCH", `/api/spaces/${spaceId}`, change)).status).toBe(200);
+        const after = await settingsState(owner, spaceId, databaseId);
+        expect(after).toMatchObject({
+          zone: "Asia/Tokyo",
+          items: [{ id: itemId, properties: { timezone: "Asia/Tokyo" }, trashed: false }],
+        });
+        expect(after.items).toHaveLength(1);
+        expect(after.fires).toHaveLength(before.fires.length);
+        for (const [index, fire] of after.fires.entries()) expect(fire).not.toBe(before.fires[index]);
+      },
+    );
+
+    it("refuses an agent run of the space the same writes and queues no approval request", async () => {
+      const owner = await newCaller();
+      const spaceId = await newSpace(owner);
+      const prefix = spacePrefix(spaceId);
+      const { databaseId, itemId } = await settingsItem(owner, prefix);
+      const projects = await databaseIdOf(owner, prefix, "projects");
+      const created = await call(owner, "POST", `${prefix}/databases/${projects}/items`, {
+        properties: { name: "Home" },
+      });
+      const agentProjectItemId = z.object({ id: z.string() }).parse(await created.json()).id;
+      const run = await inTenant(spaceId, (client) =>
+        createAgentRun(client, { projectItemId: agentProjectItemId, triggeredBy: "heartbeat", task: "Probe" }),
+      );
+      const gateway = createGenericOperationGateway(
+        runtimePool,
+        await createCollectionMetadataResolver(moduleRegistry),
+      );
+      const asAgent = (operation: "item.create" | "item.patch" | "item.delete", input: unknown): Promise<unknown> =>
+        runInTenant(spaceId, () =>
+          gateway.invoke(
+            operation,
+            { userId: owner.userId, runId: run.id, agentProjectItemId },
+            new Set(CAPABILITY_IDS),
+            input,
+          ),
+        );
+      const approvalRequests = async (): Promise<string[]> =>
+        inTenant(spaceId, async (client) =>
+          (await client.query<{ tool_name: string }>("SELECT tool_name FROM approval_requests")).rows.map(
+            (row) => row.tool_name,
+          ),
+        );
+      const before = await settingsState(owner, spaceId, databaseId);
+      const ifVersion = await versionOf(owner, `${prefix}/items/${itemId}`);
+
+      for (const [operation, input] of [
+        ["item.patch", { itemId, properties: { timezone: "Asia/Tokyo" }, ifVersion }],
+        ["item.create", { databaseId, properties: { name: "Second", timezone: "Asia/Tokyo" } }],
+        ["item.delete", { itemId }],
+      ] as const) {
+        await expect(asAgent(operation, input), operation).rejects.toMatchObject({
+          status: 403,
+          code: "owner_violation",
+        });
+      }
+
+      expect(await approvalRequests()).toEqual([]);
+      expect(await settingsState(owner, spaceId, databaseId)).toEqual(before);
+
+      // The same run's delete of an ordinary item is queued.
+      const taskId = await newTask(owner, prefix);
+      await expect(asAgent("item.delete", { itemId: taskId })).rejects.toMatchObject({ code: "approval_required" });
+      expect(await approvalRequests()).toEqual(["item.delete"]);
+    });
+
+    it("leaves an editor every write of an ordinary item of the space", async () => {
+      const owner = await newCaller();
+      const editor = await newCaller();
+      const spaceId = await newSpace(owner);
+      await joinSpace(owner, spaceId, editor, "editor");
+      const prefix = spacePrefix(spaceId);
+      const itemPath = `${prefix}/items/${await newTask(editor, prefix)}`;
+
+      const patch = { properties: { name: "Groceries" }, ifVersion: await versionOf(editor, itemPath) };
+      expect((await call(editor, "PATCH", itemPath, patch)).status).toBe(200);
+      expect((await call(editor, "DELETE", itemPath)).status).toBe(200);
+      expect((await call(editor, "GET", itemPath)).status).toBe(404);
+      expect((await call(editor, "POST", `${itemPath}/restore`)).status).toBe(200);
+
+      expect(await (await call(editor, "GET", itemPath)).json()).toMatchObject({ properties: { name: "Groceries" } });
+    });
+
+    it("stays the person's own in a personal tenant, who changes the zone and trashes and restores it", async () => {
+      const person = await newCaller();
+      const itemPath = `/api/items/${(await settingsItem(person, "/api")).itemId}`;
+      const zone = (): Promise<string> => inTenant(person.tenantId, (client) => getSystemTimezone(client));
+
+      const patch = { properties: { timezone: "Asia/Tokyo" }, ifVersion: await versionOf(person, itemPath) };
+      expect((await call(person, "PATCH", itemPath, patch)).status).toBe(200);
+      expect(await zone()).toBe("Asia/Tokyo");
+      expect((await call(person, "DELETE", itemPath)).status).toBe(200);
+      expect((await call(person, "POST", `${itemPath}/restore`)).status).toBe(200);
+      expect((await call(person, "GET", itemPath)).status).toBe(200);
+    });
+  });
+
+  describe("the search documents of a space", () => {
+    const REBUILD = CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL;
+
+    const rebuildsOf = async (tenantId: string): Promise<unknown[]> =>
+      (await readJobPayloadsByIdentifier(adminPool, REBUILD)).filter(
+        (payload) => z.looseObject({ tenantId: z.string() }).parse(payload).tenantId === tenantId,
+      );
+
+    async function runRebuilds(): Promise<void> {
+      const task = createApiCoreTaskList(runtimePool, createActionRegistry())[REBUILD];
+      if (!task) throw new Error(`No task ${REBUILD}`);
+      await runOnce({ pgPool: adminPool }, { [REBUILD]: task });
+    }
+
+    async function isFound(caller: Caller, prefix: string, term: string, itemId: string): Promise<boolean> {
+      const response = await call(caller, "GET", `${prefix}/search?scope=task&q=${encodeURIComponent(term)}`);
+      expect(response.status).toBe(200);
+      const { groups } = z
+        .object({ groups: z.array(z.object({ items: z.array(z.object({ itemId: z.string() })) })) })
+        .parse(await response.json());
+      return groups.some((group) => group.items.some((item) => item.itemId === itemId));
+    }
+
+    it("are rebuilt in the new language after the owner changes it, and by no other change", async () => {
+      const owner = await newCaller({ locale: "cs" });
+      const spaceId = await newSpace(owner, "Domov");
+      const prefix = spacePrefix(spaceId);
+      const taskId = await newTask(owner, prefix, { name: "Zavolat", status: "done" });
+      const foundBy = async (): Promise<Record<string, boolean>> => ({
+        Splněno: await isFound(owner, prefix, "Splněno", taskId),
+        Done: await isFound(owner, prefix, "Done", taskId),
+      });
+      await runRebuilds();
+      expect(await foundBy()).toEqual({ Splněno: true, Done: false });
+
+      for (const update of [
+        { locale: "cs" },
+        { name: "Doma" },
+        { name: "Dům", locale: "cs", timezone: "Asia/Tokyo" },
+      ]) {
+        expect((await call(owner, "PATCH", `/api/spaces/${spaceId}`, update)).status).toBe(200);
+      }
+      expect(await rebuildsOf(spaceId)).toEqual([]);
+
+      expect((await call(owner, "PATCH", `/api/spaces/${spaceId}`, { locale: "en" })).status).toBe(200);
+      expect(await rebuildsOf(spaceId)).toHaveLength(1);
+      expect(await rebuildsOf(owner.tenantId)).toEqual([]);
+      await runRebuilds();
+
+      expect(await foundBy()).toEqual({ Splněno: false, Done: true });
     });
   });
 });
