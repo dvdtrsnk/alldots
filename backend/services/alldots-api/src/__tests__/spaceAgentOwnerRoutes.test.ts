@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { CAPABILITY_IDS, runInTenant, type AiGatewayClientPort } from "@alldots/shared";
 import {
@@ -18,9 +18,11 @@ import {
   ApprovalRequiredError,
   CORE_AGENT_RUN_ACTION_ID,
   createAgentRun,
+  createChainedAgentRun,
   createChokePoint,
   createCollectionMetadataResolver,
   createHeartbeat,
+  createPendingApprovalRequest,
   createSpace,
   createUser,
   finishAgentRun,
@@ -509,6 +511,76 @@ describe("a transfer of a space's ownership", () => {
       { user_id: owner.userId, open: false },
       { user_id: editor.userId, open: true },
     ]);
+  });
+
+  async function lockWaiters(): Promise<number> {
+    const waiting = await admin.query(
+      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    );
+    return waiting.rowCount ?? 0;
+  }
+
+  // Each writer is handed the pool, as an agent session hands it, so it has to open the transaction itself. `block`
+  // stops it between naming the owner and its insert, without stopping the transfer.
+  const holdRunInserts = (client: PoolClient) => client.query("LOCK TABLE agent_runs IN SHARE MODE");
+
+  it.each([
+    {
+      title: "a new run",
+      block: holdRunInserts,
+      write: (run: AgentRunRow) =>
+        createAgentRun(pool, { projectItemId: run.projectItemId, triggeredBy: "user", task: "Answer" }),
+      stored: "SELECT actor_user_id AS user_id FROM agent_runs WHERE id = $1",
+    },
+    {
+      title: "a chained retry",
+      block: holdRunInserts,
+      write: (run: AgentRunRow) =>
+        createChainedAgentRun(pool, { retryOfRunId: run.id, triggeredBy: "heartbeat", task: "Answer" }),
+      stored: "SELECT actor_user_id AS user_id FROM agent_runs WHERE id = $1",
+    },
+    {
+      title: "an approval request",
+      // An uncommitted request of the same tool call: the writer's insert waits to see whether it commits.
+      block: (client: PoolClient, spaceId: string, run: AgentRunRow) =>
+        client.query(
+          `INSERT INTO approval_requests (tenant_id, agent_run_id, tool_name, risk_class, payload, resource_snapshot, tool_call_id)
+           VALUES ($1, $2, 'probe.tool', 'write', '{}', '{}', 'call-1')`,
+          [spaceId, run.id],
+        ),
+      write: (run: AgentRunRow) =>
+        createPendingApprovalRequest(pool, {
+          agentRunId: run.id,
+          toolName: "probe.tool",
+          riskClass: "write",
+          payload: { moduleToolName: "probe.tool", args: {} },
+          resourceSnapshot: { kind: "module_tool", resourceId: "probe.tool", sha256: null },
+          toolCallId: "call-1",
+        }),
+      stored: "SELECT user_id FROM notifications WHERE source_table = 'approval_requests' AND source_id = $1",
+    },
+  ])("waits for $title that is being written and hands it to the new owner", async ({ block, write, stored }) => {
+    const fresh = await newSpace();
+    const run = await startRun(fresh.id, await createProject(fresh.id));
+    const blocker = await admin.connect();
+    let writing: Promise<{ id: string } | null>;
+    let transferring: Promise<Answer>;
+    try {
+      await blocker.query("BEGIN");
+      await block(blocker, fresh.id, run);
+      writing = runInTenant(fresh.id, () => write(run));
+      await expect.poll(lockWaiters).toBe(1);
+      transferring = send(fresh.owner, "POST", `/api/spaces/${fresh.id}/ownership`, { userId: fresh.editor.userId });
+      await expect.poll(lockWaiters).toBe(2);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+    }
+    const written = await writing;
+
+    expect((await transferring).status).toBe(200);
+    const { rows } = await admin.query(stored, [written?.id]);
+    expect(rows).toEqual([{ user_id: fresh.editor.userId }]);
   });
 
   it("runs the instructions' next drift pass for the new owner", async () => {

@@ -1,5 +1,5 @@
-import type { PoolClient } from "pg";
-import { requireAffectedRows, requireSingleRow, type Queryable } from "../db/pool.js";
+import { Pool, type PoolClient } from "pg";
+import { requireAffectedRows, requireSingleRow, withTransaction, type Queryable } from "../db/pool.js";
 import { RISK_CLASSES, type RiskClass } from "@alldots/shared";
 import { AGENT_RUN_ROOT_MAX_HOPS } from "../agentRuns/agentRunsStore.js";
 import { lockAppModuleSwitches } from "../appModules/closedAppModuleDatabases.js";
@@ -10,7 +10,7 @@ import {
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { assertKnownValue, assertShape } from "../dbRowValidation.js";
 import { ValidationError } from "../errors.js";
-import { holdSpaceOwner } from "../auth/usersStore.js";
+import { getTenantKind, holdSpaceOwner } from "../auth/usersStore.js";
 import { enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { touchSempThreadActivityOfRun } from "../semp/sempThreadActivity.js";
@@ -380,6 +380,10 @@ export async function insertPendingApprovalRequest(
   client: Queryable,
   input: CreatePendingApprovalRequestInput,
 ): Promise<{ request: ApprovalRequest; inserted: boolean }> {
+  // In a space the hold on its owner has to last until the request is inserted, so a bare pool gets one transaction.
+  if (client instanceof Pool && (await getTenantKind(client)) === "space") {
+    return withTransaction(client, (c) => insertPendingApprovalRequest(c, input));
+  }
   const toolCallId = input.toolCallId ?? null;
   // An ownership transfer of a space waits for this request, and then tells the new owner of it.
   await holdSpaceOwner(client);
@@ -441,7 +445,10 @@ export async function reassignApprovalRequestActor(
   );
 }
 
-/** Every pending request of the tenant in scope, whoever decides it, the closed ones included. Oldest first. */
+/**
+ * Every pending request of the tenant in scope, whoever decides it, one that names what a disabled app module hides
+ * included. Oldest first.
+ */
 export async function listEveryPendingApprovalRequest(client: PoolClient): Promise<ApprovalRequest[]> {
   const { rows } = await client.query<ApprovalRequestRow>(
     "SELECT * FROM approval_requests WHERE status = 'pending' ORDER BY requested_at, id",

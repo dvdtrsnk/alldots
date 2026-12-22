@@ -149,6 +149,10 @@ async function resolveActorUserId(
 }
 
 export async function createAgentRun(client: Pool | PoolClient, input: CreateAgentRunInput): Promise<AgentRunRow> {
+  // In a space the hold on its owner has to last until the run is inserted, so a bare pool gets one transaction.
+  if (client instanceof Pool && (await getTenantKind(client)) === "space") {
+    return withTransaction(client, (c) => createAgentRun(c, input));
+  }
   let parent: AgentRunRow | null = null;
   if (input.parentRunId) {
     parent = await getAgentRun(client, input.parentRunId);
@@ -190,6 +194,9 @@ export async function createChainedAgentRun(
   client: Pool | PoolClient,
   input: CreateAgentRunInput & { retryOfRunId: string },
 ): Promise<AgentRunRow | null> {
+  if (client instanceof Pool && (await getTenantKind(client)) === "space") {
+    return withTransaction(client, (c) => createChainedAgentRun(c, input));
+  }
   await holdSpaceOwner(client);
   const { rows } = await client.query<AgentRunDbRow>(
     `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id)
