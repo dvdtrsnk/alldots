@@ -105,6 +105,35 @@ private extension SharedCalendarScreenModel {
     }
 
     static func gesture(_ action: CalendarGesture) -> any SharedSDK.CalendarAction {
+        drag(action) ?? inPlace(action)
+    }
+
+    /// Carrying an item or one of its edges; nil for any other gesture.
+    static func drag(_ action: CalendarGesture) -> (any SharedSDK.CalendarAction)? {
+        switch action {
+        case .dragMove(let id, let day, let rawStart, let overAllDayRow, let overEventId):
+            SharedSDK.CalendarActionGestureDragMove(
+                itemId: id,
+                day: day,
+                rawStart: Int32(rawStart),
+                overAllDayRow: overAllDayRow,
+                overEventId: overEventId
+            )
+        case .dragToDay(let id, let day, let rawStart):
+            SharedSDK.CalendarActionGestureDragToDay(
+                itemId: id, day: day, rawStart: rawStart.map { KotlinInt(int: Int32($0)) }
+            )
+        case .dragEdge(let id, let edge, let day, let raw):
+            SharedSDK.CalendarActionGestureDragEdge(
+                itemId: id, edge: edge.shared, day: day, rawMinutes: raw.map { KotlinInt(int: Int32($0)) }
+            )
+        case .dragResize(let id, let edge, let raw):
+            SharedSDK.CalendarActionGestureDragResize(itemId: id, edge: edge.shared, rawMinutes: Int32(raw))
+        default: nil
+        }
+    }
+
+    static func inPlace(_ action: CalendarGesture) -> any SharedSDK.CalendarAction {
         switch action {
         case .tap(let id): SharedSDK.CalendarActionGestureTap(itemId: id)
         case .tapBackground: SharedSDK.CalendarActionGestureTapBackground.shared
@@ -117,16 +146,6 @@ private extension SharedCalendarScreenModel {
                 itemId: id, day: day, rawStart: Int32(rawStart), overAllDayRow: overAllDayRow
             )
         case .moveToEvent(let id, let eventId): SharedSDK.CalendarActionGestureMoveToEvent(itemId: id, eventId: eventId)
-        case .dragMove(let id, let day, let rawStart, let overAllDayRow, let overEventId):
-            SharedSDK.CalendarActionGestureDragMove(
-                itemId: id,
-                day: day,
-                rawStart: Int32(rawStart),
-                overAllDayRow: overAllDayRow,
-                overEventId: overEventId
-            )
-        case .dragResize(let id, let edge, let raw):
-            SharedSDK.CalendarActionGestureDragResize(itemId: id, edge: edge.shared, rawMinutes: Int32(raw))
         case .endDrag(let commit): SharedSDK.CalendarActionGestureEndDrag(commit: commit)
         case .applyScope(let scope): SharedSDK.CalendarActionGestureApplyScope(scope: scope.shared)
         case .cancelScope: SharedSDK.CalendarActionGestureCancelScope.shared
@@ -134,6 +153,7 @@ private extension SharedCalendarScreenModel {
             SharedSDK.CalendarActionGestureSleepDrag(night: night, edge: edge?.shared, deltaMinutes: Int32(delta))
         case .endSleepDrag(let commit): SharedSDK.CalendarActionGestureEndSleepDrag(commit: commit)
         case .moveToDay(let id, let day): SharedSDK.CalendarActionGestureMoveToDay(itemId: id, day: day)
+        case .dragMove, .dragToDay, .dragEdge, .dragResize: preconditionFailure("drag(_:) maps these")
         }
     }
 
@@ -144,6 +164,12 @@ private extension SharedCalendarScreenModel {
         case .duplicate(let id): SharedSDK.CalendarActionEditDuplicate(itemId: id)
         case .paste(let day, let rawStart, let allDay):
             SharedSDK.CalendarActionEditPaste(day: day, rawStart: Int32(rawStart), allDay: allDay)
+        case .pasteAt(let day, let rawStart):
+            SharedSDK.CalendarActionEditPasteAt(day: day, rawStart: rawStart.map { KotlinInt(int: Int32($0)) })
+        case .copyTo(let id, let day, let rawStart, let allDay):
+            SharedSDK.CalendarActionEditCopyTo(
+                itemId: id, day: day, rawStart: rawStart.map { KotlinInt(int: Int32($0)) }, allDay: allDay
+            )
         case .delete(let id): SharedSDK.CalendarActionEditDelete(itemId: id)
         case .deleteFollowing(let id): SharedSDK.CalendarActionEditDeleteFollowing(itemId: id)
         case .dismissProblem: SharedSDK.CalendarActionEditDismissProblem.shared
