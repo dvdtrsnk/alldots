@@ -17,6 +17,15 @@ final class LaunchAnimationTests: XCTestCase {
         }
     }
 
+    /// Nothing of the letter has begun before its time, not even by a rounding error: a dot takes the colour of its leg
+    /// as soon as it has grown at all.
+    func testTheLetterHasNotBegunBeforeItsTime() {
+        for place in stride(from: 0.0, through: 1, by: 0.125) {
+            XCTAssertEqual(LaunchTimeline.dotGrowth(place: place, at: 0.5), 0, "growth at \(place)")
+            XCTAssertEqual(LaunchTimeline.legWidth(place: place, at: 0.5), 0, "width at \(place)")
+        }
+    }
+
     /// The logo at rest is finished: full legs with their light edge, and none of the dots of the paper left.
     func testTheLogoIsFinishedAtRest() {
         for place in stride(from: 0.0, through: 1, by: 0.05) {

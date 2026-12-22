@@ -85,6 +85,8 @@ enum LaunchTimeline {
     }
 
     private static func overshoot(_ value: Double) -> Double {
+        // Exactly 0 before the start, which the rounding of the curve below misses.
+        guard value > 0 else { return 0 }
         let pull = 0.9
         return 1 + (pull + 1) * pow(value - 1, 3) + pull * pow(value - 1, 2)
     }

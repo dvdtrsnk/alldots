@@ -98,6 +98,7 @@ private extension LaunchCover {
         guard startedAt == nil else { return }
         startedAt = .now
         let rest = reduceMotion ? LaunchTimeline.calmRest : LaunchTimeline.rest
+        // A cancelled wait counts as finished too: content that goes away and comes back must not stay covered.
         try? await Task.sleep(for: .seconds(rest))
         isLogoFinished = true
     }
