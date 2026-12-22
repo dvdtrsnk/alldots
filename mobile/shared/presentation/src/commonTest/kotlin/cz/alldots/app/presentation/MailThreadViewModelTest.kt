@@ -35,6 +35,28 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         ),
     )
 
+    @Test fun `a quiet reload tells no failure and closes a thread that is gone`() = runTest(dispatcher) {
+        val mail = ScriptedMailRepository(
+            thread = MailCall(
+                mailContent(mailDetail()),
+                mailFailure(FailureKind.UNAVAILABLE),
+                mailFailure(FailureKind.NOT_FOUND),
+            ),
+        )
+        val vm = viewModel(mail)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        assertEquals(MailThreadPhase.CONTENT, vm.state.value.phase)
+        assertFalse(vm.state.value.actionFailed || vm.state.value.refreshing)
+        assertEquals(emptyList(), effects)
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Close), effects)
+        vm.close()
+    }
+
     @Test fun `shows the thread with the last message open and the drafts left out of the messages`() =
         runTest(dispatcher) {
             val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))))
