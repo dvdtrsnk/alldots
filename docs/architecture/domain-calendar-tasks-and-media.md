@@ -222,7 +222,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - Event series (a `recurrence` rule or a raw `recurrenceRule`) expanded by `expandEventOccurrences`
     (`calendar/eventOccurrences.ts`): virtual entries (`readOnly: true`, `overridden: false`) for rule dates without
     an item, real items (`overridden: true`) placed by their own dates, trashed items give nothing; at most 100
-    entries per series;
+    entries per series, unless the caller sets `maxEntriesPerSeries`, as the space calendar feed does (a series that
+    reaches a set limit is logged by its id);
   - derived entries (birthdays, holidays) with a non-item id and `readOnly: true`;
   - sleep nights: id `sleep:<night>`, `readOnly: false` (edited through the sleep module, never `/api/items`);
   - subscribed events: stored rows of `subscribedEvents`, `readOnly: true`, told apart by `databaseId`.
@@ -230,8 +231,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - Every Event and Task entry carries the inputs of its reminder (`reminderInputs`, `calendar/timelineRead.ts`): an
   Event its `alertMinutes` and `travelMinutes`, `notifications: false` and `alarm: false`, a Task `notifications`,
   `alarm` (its reminder rings as a system alarm on the phone) and `null` minutes; a
-  virtual occurrence takes its series' values, and a subscribed event has none. The mobile apps plan their local
-  reminders from them.
+  virtual occurrence takes its series' values, and a subscribed event has none. An Event whose `cancelled` is set has
+  `null` for both minutes, whatever is stored. The mobile apps plan their local reminders from these values and not from
+  the `status`.
 - In a space the timeline and the agenda, which keeps what the timeline keeps, are the requesting member's own day:
   - Every stored row is read with the member's personal values projected onto it (`projectPersonalValues`), so the
     `alertMinutes` and `travelMinutes` of an Event entry and the `notifications` and `alarm` of a Task entry are the
@@ -265,10 +267,13 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   in the space form only (`read`); in the personal form the handler answers 404.
 - `GET /api/calendar/feeds/<token>` answers `text/calendar; charset=utf-8` with no session
   (`createCalendarFeedRequestListener`). `serveSpaceCalendarFeed` (`calendar/spaceCalendarFeed.ts`) looks the token's
-  hash up in `space_calendar_feeds`, requires the member's `active` membership of an `active` space and reads in
+  hash up in `space_calendar_feeds`, requires that the member's own account is `active` (`findCalendarFeedOwner`) and
+  their `active` membership of an `active` space, and reads in
   `runInSpace` as that member, so the feed is the member's own day: `readCalendarTimeline` from 30 days before to 365
   days after the space's today, without sleep, keeping the Event entries. Tasks, birthdays and holidays are never
   written, and neither is an alarm, an attendee, an organizer or a personal value.
+- The feed holds every occurrence of an Event series in its window. The timeline's 100 entries per series do not apply to
+  it; its own bound of 1000 guards against stored nonsense. A subscribed series keeps the timeline's cut.
 - One `VEVENT` per Event entry (`renderCalendarFeed`, `calendar/spaceCalendarFeedIcs.ts`, which escapes and folds as
   `icalendarWriter.ts` does). `UID` is the Event's `icalUid`, else its item id with `@alldots`; an occurrence of a
   series carries the series Event's `UID` and a `RECURRENCE-ID` of the start the rule gave it (its `occurrenceDate` at
@@ -277,7 +282,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   is `cancelled`, which an Event entry carries when its `cancelled` property is set (an Event of a calendar binding the
   provider deleted, see *Calendar bindings*); a cancelled occurrence of a series is a trashed item, absent from the
   timeline and so from the feed.
-- The feed's token is in the URL path and lives until it is replaced or revoked, or the member's membership ends
+- The feed's token is in the URL path and lives until it is replaced or revoked, or the member's membership ends. While
+  the member's account is not `active` it answers 404; its row stays, so it works again after a reactivation
   (see *Secret links* in `tenancy-and-security.md`).
 
 ### Calendar bindings
@@ -936,9 +942,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 - The reminders feed (`GET /api/calendar/reminders`, `calendar/remindersFeedRouteHandler.ts`) lists stored rows and
   the occurrences of raw-rule series; the virtual occurrences of a `recurrence` series are not listed. Its candidate
   read reaches past the requested window by the longest alert plus travel time the Events write rules allow, so an
-  Event that far after the window still reminds within it.
+  Event that far after the window still reminds within it. An Event whose `cancelled` is set is not listed, nor is a
+  virtual occurrence of such a series; a stored occurrence follows its own `cancelled`.
 - Reminders hooks fire on a value change of `date`, `endDate`, `timeFrom`, `alertMinutes`, `travelMinutes`,
-  `notifications`, `alarm`, `status`, `timeZone`, `recurrenceRule`, `exceptionDates` on Events/Tasks (judged against the hook context's `previous`), on calendar `notify`, on
+  `notifications`, `alarm`, `status`, `timeZone`, `recurrenceRule`, `exceptionDates`, `cancelled` on Events/Tasks (judged against the hook context's `previous`), on calendar `notify`, on
   tenant `timezone`, and on trash/restore. Defaults and transform-set `null`s on create are not changes.
 - Payload is `{ tenantId }` only; the handler checks it against the envelope tenant and sends a silent APNs push to
   active `ios` registrations, writing no `notifications` rows. In a personal tenant these are the user's; in a space

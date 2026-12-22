@@ -914,8 +914,9 @@ decides what is pushed is always their own, read in their personal tenant.
 - A space calendar feed link is the exception: its token is in the URL path (`/api/calendar/feeds/<token>`), because a calendar app subscribes to a plain URL, and it lives until the member
   replaces or revokes it or their membership ends. Only its SHA-256 hash is stored (`space_calendar_feeds`); the token is shown once,
   by the answer that makes it. The public listener counts a well-formed token under `calendarFeed` per hash of the
-  token before reading, and a token that is malformed, unknown, replaced, revoked or of a member who is no longer an
-  `active` member of an `active` space answers the same 404.
+  token before reading, and a token that is malformed, unknown, replaced, revoked, of a member who is no longer an
+  `active` member of an `active` space or of a member whose own account is not `active` answers the same 404. A
+  suspension leaves the link's row, so the link answers again after a reactivation.
 
 ## Admin plane
 

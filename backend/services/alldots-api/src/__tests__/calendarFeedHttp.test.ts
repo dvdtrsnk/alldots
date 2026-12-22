@@ -77,10 +77,10 @@ describe("a space calendar feed over HTTP", () => {
     await runtimePool?.end();
   });
 
-  async function newCaller(): Promise<Caller> {
+  async function newCaller(role: "admin" | "member" = "member"): Promise<Caller> {
     const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
     const email = `${randomUUID()}@example.test`;
-    const user = await createUser(adminPool, { tenantId, email, passwordHash: await hashPassword(PASSWORD) });
+    const user = await createUser(adminPool, { tenantId, email, passwordHash: await hashPassword(PASSWORD), role });
     await provisionTenant(runtimePool, tenantId);
     const { token } = await runInTenant(tenantId, () =>
       login(adminPool, { email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" }),
@@ -204,6 +204,35 @@ describe("a space calendar feed over HTTP", () => {
       expect([path, await shapeOf(await call(null, "GET", path))]).toEqual([path, unknown]);
     }
     expect((await call(null, "GET", newPath)).status).toBe(200);
+  });
+
+  it("answers a suspended member's link like an unknown token until the account is reactivated", async () => {
+    const space = await newSpace();
+    const admin = await newCaller("admin");
+    const suspended = space.viewer;
+    await addEvent(space.id, space.owner, { name: "Dinner", date: nextWeek, timeFrom: "19:00" });
+    const suspendedPath = await makeLink(space.id, suspended);
+    const otherPaths = [await makeLink(space.id, space.owner), await makeLink(space.id, space.editor)];
+    const readSummaries = async (path: string): Promise<string[] | null> => {
+      const feed = await call(null, "GET", path);
+      expect([path, feed.status]).toEqual([path, 200]);
+      return (await feed.text()).match(/^SUMMARY:.*$/gm);
+    };
+    for (const path of [suspendedPath, ...otherPaths]) expect(await readSummaries(path)).toEqual(["SUMMARY:Dinner"]);
+    const unknown = await shapeOf(
+      await call(null, "GET", `/api/calendar/feeds/${randomBytes(32).toString("base64url")}`),
+    );
+    expect(unknown.status).toBe(404);
+
+    expect((await call(admin, "POST", `/api/admin/accounts/${suspended.userId}/suspend`)).status).toBe(200);
+
+    expect(await shapeOf(await call(null, "GET", suspendedPath))).toEqual(unknown);
+    await addEvent(space.id, space.owner, { name: "Lunch", date: nextWeek, timeFrom: "20:00" });
+    expect(await shapeOf(await call(null, "GET", suspendedPath))).toEqual(unknown);
+    for (const path of otherPaths) expect(await readSummaries(path)).toEqual(["SUMMARY:Dinner", "SUMMARY:Lunch"]);
+
+    expect((await call(admin, "POST", `/api/admin/accounts/${suspended.userId}/reactivate`)).status).toBe(200);
+    expect(await readSummaries(suspendedPath)).toEqual(["SUMMARY:Dinner", "SUMMARY:Lunch"]);
   });
 
   it("answers 404 to a method other than GET", async () => {

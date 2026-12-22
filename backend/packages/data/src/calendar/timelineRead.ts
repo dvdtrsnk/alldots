@@ -197,15 +197,19 @@ function minutes(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** What a client needs to remind of an Event or a Task itself, read from the item's (or its template's) properties. */
+/**
+ * What a client needs to remind of an Event or a Task itself, read from the item's (or its template's) properties. A
+ * cancelled Event has no minutes, whatever is stored: the phones plan from these two values and not from the status.
+ */
 export function reminderInputs(
   kind: CalendarTimelineItem["kind"],
   properties: Record<string, unknown>,
 ): Pick<CalendarTimelineItem, "alertMinutes" | "travelMinutes" | "notifications" | "alarm"> {
+  const cancelled = properties[EVENT_CANCELLED_PROPERTY_KEY] === true;
   return kind === "event"
     ? {
-        alertMinutes: minutes(properties.alertMinutes),
-        travelMinutes: minutes(properties.travelMinutes),
+        alertMinutes: cancelled ? null : minutes(properties.alertMinutes),
+        travelMinutes: cancelled ? null : minutes(properties.travelMinutes),
         notifications: false,
         alarm: false,
       }
@@ -602,6 +606,8 @@ interface CalendarTimelineInput {
    * who has no per-database grant.
    */
   includeSleep?: boolean;
+  /** For a caller whose range is longer than the timeline route's; see `CalendarTimelineContext`. */
+  maxEntriesPerSeries?: number;
 }
 
 /**
@@ -630,6 +636,7 @@ export async function readCalendarTimeline(
     now: clock.now(at),
     at,
     includeSleep: input.includeSleep ?? true,
+    maxEntriesPerSeries: input.maxEntriesPerSeries,
     lookups: createCalendarTimelineLookups(client),
   };
   const read: CalendarTimelineEntry[] = [];
