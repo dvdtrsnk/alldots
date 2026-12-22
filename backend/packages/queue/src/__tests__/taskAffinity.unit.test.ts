@@ -37,6 +37,12 @@ describe("CORE_TASK_AFFINITY", () => {
     expect(TASK_TENANCY[CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE]).toBe("system");
   });
 
+  it("declares the tenant-scoped calendarMergeProposals task in the API set", () => {
+    expect(CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS).toBe("calendarMergeProposals");
+    expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS]).toBe("api");
+    expect(TASK_TENANCY[CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS]).toBe("tenant");
+  });
+
   it("declares the tenant-scoped Semp thread title task in the API set", () => {
     expect(CORE_TASK_NAMES.SEMP_THREAD_TITLE).toBe("sempThreadTitle");
     expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.SEMP_THREAD_TITLE]).toBe("api");

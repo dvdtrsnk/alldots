@@ -1,11 +1,14 @@
 import type { Pool } from "pg";
+import { z } from "zod";
+import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runInTenant } from "@alldots/shared";
 import type { RemoteEvent } from "../calendar/sync/adapter.js";
+import { handleCalendarMergeProposalsTask } from "../calendar/eventMergeProposals.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { storeCredential } from "../credentials/externalCredentialsStore.js";
-import { withTransaction } from "../db/pool.js";
+import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { ensureMailAccountSyncState } from "../mail/mailAccountSyncStateStore.js";
 import { writeMailboxAddresses } from "../mail/mailboxAddresses.js";
 import { FakeCalendarProvider, remoteFields } from "./fakeCalendarSyncAdapter.js";
@@ -43,6 +46,32 @@ export async function runAccountSyncPass(
     handleCalendarAccountSyncTask(pool, { accountItemId }, { adapters: fake.registry() }),
   );
   if (result?.kind !== "applied") throw new Error(`The sync pass did not apply: ${result?.kind ?? "no result"}`);
+}
+
+const mergeProposalJobRow = z.object({
+  id: z.string(),
+  max_attempts: z.number(),
+  payload: z.object({ tenantId: z.uuid(), payload: z.record(z.string(), z.unknown()) }),
+});
+
+/** The `calendarMergeProposals` jobs the tenant has queued, oldest first. */
+export async function queuedMergeProposalJobs(adminPool: Pool, tenantId: string) {
+  const { rows } = await adminPool.query(
+    `SELECT jobs.id::text AS id, jobs.max_attempts, jobs.payload FROM graphile_worker._private_jobs jobs
+       JOIN graphile_worker._private_tasks tasks ON tasks.id = jobs.task_id
+      WHERE tasks.identifier = $1 AND jobs.payload->>'tenantId' = $2 ORDER BY jobs.id`,
+    [CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, tenantId],
+  );
+  return z.array(mergeProposalJobRow).parse(rows);
+}
+
+/** Runs the tenant's queued `calendarMergeProposals` jobs as the worker runs them; each leaves the queue. */
+export async function runQueuedMergeProposalJobs(adminPool: Pool, pool: Pool, tenantId: string): Promise<void> {
+  for (const job of await queuedMergeProposalJobs(adminPool, tenantId)) {
+    await runInTenant(tenantId, () => handleCalendarMergeProposalsTask(pool, job.payload.payload));
+    const removed = await adminPool.query("DELETE FROM graphile_worker._private_jobs WHERE id = $1", [job.id]);
+    requireAffectedRows(removed, "queued job removal");
+  }
 }
 
 /**

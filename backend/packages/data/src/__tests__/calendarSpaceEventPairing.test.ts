@@ -23,6 +23,7 @@ import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { acceptSpaceInvitation, inviteToSpace } from "../tenancy/spaceInvitations.js";
+import { leaveSpace } from "../tenancy/spaceMembers.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
@@ -491,6 +492,31 @@ describe("pairing the personal copies of a space Event", () => {
     expect(await bindingsOf(world, cancelledId)).toHaveLength(1);
     expect(await personalEventCount(world.b, "Lunch")).toBe(1);
     expect(await boundRows(world.b)).toEqual([]);
+  });
+});
+
+describe("joining a space whose attached event lost its source of truth", () => {
+  it.each([
+    { role: "editor" as const, becomes: "sourceOfTruth" },
+    { role: "viewer" as const, becomes: "observer" },
+  ])("pairs the existing personal copy of an $role, whose binding is then an $becomes", async ({ role, becomes }) => {
+    const world = await newWorld({ bMember: false });
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    await pass(world.b);
+    const eventId = await attach(world);
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => activateMembership(client, world.space, world.b.userId, role)),
+    );
+
+    await runPairing(world, { userId: world.b.userId });
+
+    expect((await bindingsOf(world, eventId)).map(({ who, role, state }) => ({ who, role, state }))).toEqual([
+      { who: "a", role: "sourceOfTruth", state: "ended" },
+      { who: "b", role: becomes, state: "active" },
+    ]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(0);
+    expect(await boundRows(world.b)).toEqual([{ remote_id: "lunch-b", space_event_id: eventId }]);
   });
 });
 

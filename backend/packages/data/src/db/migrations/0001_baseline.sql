@@ -1448,8 +1448,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.email_change_tokens TO alldots
 
 -- A personal Event of an account calendar that looks like a live Event of one of the member's spaces (the same name,
 -- date and start time) with another UID. `open` waits for the member's answer; the member accepts it (the Event is paired
--- into the space Event) or dismisses it, and a decided pair is not proposed again. `space_tenant_id` and `space_event_id`
--- name the space Event and have no key: the space is another tenant.
+-- into the space Event, and the row goes) or dismisses it, and a `dismissed` pair is not proposed again. `space_tenant_id`
+-- and `space_event_id` name the space Event and have no key: the space is another tenant.
 CREATE TABLE public.event_merge_proposals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
@@ -1460,7 +1460,7 @@ CREATE TABLE public.event_merge_proposals (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     decided_at timestamp with time zone,
     CONSTRAINT event_merge_proposals_decided_check CHECK (((state = 'open'::text) = (decided_at IS NULL))),
-    CONSTRAINT event_merge_proposals_state_check CHECK ((state = ANY (ARRAY['open'::text, 'accepted'::text, 'dismissed'::text])))
+    CONSTRAINT event_merge_proposals_state_check CHECK ((state = ANY (ARRAY['open'::text, 'dismissed'::text])))
 );
 
 COMMENT ON TABLE public.event_merge_proposals IS 'alldots:tenancy=tenant';

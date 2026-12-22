@@ -1,14 +1,16 @@
 // `event_merge_proposals`: a personal Event of an account calendar that looks like a live Event of one of the member's
 // spaces (the same name, date and start time) but has another UID gets an `open` proposal and a notification in the
-// member's personal tenant. Nothing merges on its own: the member accepts the proposal (`eventMergeProposalAccept.ts`) or
-// dismisses it here, and a decided pair is not proposed again. This module is the table's only writer.
+// member's personal tenant. Nothing merges on its own: the member accepts the proposal (`eventMergeProposalAccept.ts`),
+// which removes the row with the personal Event, or dismisses it here, which keeps the row so the pair is not proposed
+// again. This module is the table's only writer.
 //
-// Two triggers look for a match, each with no transaction open: the calendar sync, for the personal Events a batch
-// created, and the pairing job of a space Event, for the member's personal Events. Names compare trimmed and ignoring
-// case; the date and the start time (empty for an all-day Event) compare as stored.
+// Two triggers look for a match, each with no transaction open: the task `calendarMergeProposals`, queued by the calendar
+// sync for the personal Events a batch created, and the pairing job of a space Event, for the member's personal Events.
+// Names compare trimmed and ignoring case; the date and the start time (empty for an all-day Event) compare as stored.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
+import { getTenantUserId } from "../auth/usersStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
@@ -226,17 +228,17 @@ async function recordProposals(pool: Pool, userId: string, lookalikes: readonly 
   }
 }
 
+const createdEventsSchema = z.strictObject({ eventItemIds: z.array(z.uuid()).min(1) });
+
 /**
- * After the sync created these personal Events: proposes a merge with each live space Event of the member's spaces that
- * looks like one of them. Exceptions, trashed and cancelled Events are not proposed. Call it with no transaction open.
+ * Task `calendarMergeProposals`, in the personal tenant's scope: proposes a merge of each of the created personal Events
+ * with each live space Event of the user's spaces that looks like it. Exceptions, trashed and cancelled Events are not
+ * proposed. A repeated run adds nothing.
  */
-export async function proposeMergesOfCreatedEvents(
-  pool: Pool,
-  userId: string | null,
-  created: readonly { eventItemId: string }[],
-): Promise<void> {
-  if (userId === null || created.length === 0) return;
-  const eventItemIds = created.map((change) => change.eventItemId);
+export async function handleCalendarMergeProposalsTask(pool: Pool, payload: unknown): Promise<void> {
+  const { eventItemIds } = createdEventsSchema.parse(payload);
+  const userId = await withTransaction(pool, (client) => getTenantUserId(client));
+  if (userId === null) return;
   const personal = await inPersonalTenantOf(pool, userId, (client) => readPersonalSlots(client, eventItemIds));
   await recordProposals(pool, userId, await findLookalikes(pool, userId, personal));
 }
@@ -321,17 +323,19 @@ export async function getOpenProposal(client: PoolClient, proposalId: string): P
 }
 
 /**
- * Decides an `open` proposal and resolves its notification. A proposal that is not open, because it was decided in the
- * meantime, is a `NotFoundError`.
+ * Decides an `open` proposal and resolves its notification: an accepted one is deleted, a dismissed one kept. A
+ * proposal that is not open, because it was decided in the meantime, is a `NotFoundError`.
  */
 export async function decideProposal(
   client: PoolClient,
   proposalId: string,
-  state: "accepted" | "dismissed",
+  decision: "accept" | "dismiss",
 ): Promise<void> {
   const { rowCount } = await client.query(
-    "UPDATE event_merge_proposals SET state = $2, decided_at = now() WHERE id = $1 AND state = 'open'",
-    [proposalId, state],
+    decision === "accept"
+      ? "DELETE FROM event_merge_proposals WHERE id = $1 AND state = 'open'"
+      : "UPDATE event_merge_proposals SET state = 'dismissed', decided_at = now() WHERE id = $1 AND state = 'open'",
+    [proposalId],
   );
   if (rowCount === 0) throw new NotFoundError("Not found");
   await resolveNotificationsBySource(client, { sourceTable: MERGE_PROPOSAL_SOURCE_TABLE, sourceId: proposalId });
@@ -415,5 +419,5 @@ export async function listMergeProposals(
 
 /** Marks the member's open proposal `dismissed` and resolves its notification; 404 for one that is not open. */
 export async function dismissMergeProposal(pool: Pool, userId: string, proposalId: string): Promise<void> {
-  await inPersonalTenantOf(pool, userId, (client) => decideProposal(client, proposalId, "dismissed"));
+  await inPersonalTenantOf(pool, userId, (client) => decideProposal(client, proposalId, "dismiss"));
 }
