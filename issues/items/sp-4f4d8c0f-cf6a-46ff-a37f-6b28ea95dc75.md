@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-4f4d8c0f-cf6a-46ff-a37f-6b28ea95dc75"
 title: "[shared-spaces-8 16/25] End a suspended member's calendar feed, and show a space's calendar completely and without cancelled reminders"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-0ab21926-948a-400e-a70d-c16a7554ead6"
 assignees: []
 milestone: null
 createdAt: "2026-12-22T12:36:49.618Z"
-updatedAt: "2026-12-22T12:43:06.750Z"
-closedAt: null
+updatedAt: "2026-12-22T15:23:50.585Z"
+closedAt: "2026-12-22T15:23:50.585Z"
 source: null
 approval: {"specSha256":"4251f5d839715d9a4dc9f40e26b2cd4f6e3bbe6a0eed98542fd6243565f6d2da","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-22T12:43:06.750Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"b14d96d5797d2c8623621bc3e3fa877ba216d031","at":"2026-12-22T15:23:50.585Z"}
 ---
 **Blocked by:** none
 
