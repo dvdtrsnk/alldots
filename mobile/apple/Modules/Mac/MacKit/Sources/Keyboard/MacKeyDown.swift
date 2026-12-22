@@ -61,13 +61,17 @@ public struct MacKeyPress: Equatable, Sendable {
     }
 }
 
+/// A view that takes the focus to let its text be selected but takes no typing, though AppKit sees it as a text input:
+/// a web view that shows a message. Single keys pressed in it reach the page.
+public protocol MacReadOnlyText: AnyObject {}
+
 // MARK: - Modifier
 extension View {
 
     /// Hands the keys pressed while this page is in front to `handle`, which answers whether it used the key. Nothing
-    /// has to have the focus. Keys typed into a text, and keys pressed while a sheet, a popover or the command palette
-    /// is open or the page is behind another tab, never arrive. `isEnabled` is for a page with several lists, of which
-    /// one takes the keys.
+    /// has to have the focus. Keys typed into a text (a `MacReadOnlyText` takes only those with ⌘), and keys pressed
+    /// while a sheet, a popover or the command palette is open or the page is behind another tab, never arrive.
+    /// `isEnabled` is for a page with several lists, of which one takes the keys.
     public func onMacKeyDown(
         isEnabled: Bool = true,
         _ handle: @escaping @MainActor (MacKeyPress) -> Bool
@@ -89,7 +93,7 @@ private struct MacKeyDownReader: NSViewRepresentable {
 }
 
 /// Listens to the key events of its window while it is in one.
-private final class MacKeyDownView: NSView {
+final class MacKeyDownView: NSView {
 
     // MARK: - Properties
     var handle: (@MainActor (MacKeyPress) -> Bool)?
@@ -111,6 +115,12 @@ private final class MacKeyDownView: NSView {
 
     isolated deinit { stop() }
 
+    /// Whether the focused view `responder` has a use of its own for the key.
+    static func isTaken(_ press: MacKeyPress, by responder: NSResponder?) -> Bool {
+        if responder is any MacReadOnlyText { return press.isCommand }
+        return responder is any NSTextInputClient
+    }
+
     // MARK: - Private
     private func stop() {
         monitor.map(NSEvent.removeMonitor)
@@ -120,8 +130,8 @@ private final class MacKeyDownView: NSView {
     private func takes(_ event: NSEvent) -> Bool {
         guard
             let handle, let window, event.window === window, window.isKeyWindow, window.attachedSheet == nil,
-            !isHiddenOrHasHiddenAncestor, !(window.firstResponder is any NSTextInputClient),
-            let press = MacKeyPress(event: event)
+            !isHiddenOrHasHiddenAncestor, let press = MacKeyPress(event: event),
+            !Self.isTaken(press, by: window.firstResponder)
         else { return false }
         return handle(press)
     }
