@@ -27,7 +27,6 @@ struct MailComposeView: View {
     /// Who a new message is for.
     private let address: String?
     private let onTitle: (String) -> Void
-    private let onSave: () -> Void
     private let close: () -> Void
 
     // MARK: - State
@@ -50,14 +49,12 @@ struct MailComposeView: View {
         models: any ScreenModelFactory,
         session: MailComposeSession,
         onTitle: @escaping (String) -> Void = { _ in },
-        onSave: @escaping () -> Void = {},
         close: @escaping () -> Void
     ) {
         _store = StateObject(wrappedValue: ScreenStore(models.makeMailCompose(start: start)))
         self.session = session
         self.address = address
         self.onTitle = onTitle
-        self.onSave = onSave
         self.close = close
     }
 
@@ -71,11 +68,7 @@ struct MailComposeView: View {
                 }
             }
             .onChange(of: state.phase, initial: true) { _, phase in if phase == .editing { seed() } }
-            .onChange(of: state.savePhase) { _, phase in
-                guard phase == .saved else { return }
-                saved = writing
-                onSave()
-            }
+            .onChange(of: state.savePhase) { _, phase in if phase == .saved { saved = writing } }
             .onChange(of: state.sendPhase) { _, phase in if phase == .sent { closeAfterSending() } }
             .onChange(of: session.closeRequests) { _, _ in leave() }
             .onChange(of: title, initial: true) { _, new in onTitle(new) }

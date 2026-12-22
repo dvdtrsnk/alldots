@@ -14,7 +14,7 @@ private const val DATABASES =
     """{"databases":[{"id":"db-e","key":"emails","name":"E"},{"id":"db-f","key":"folders","name":"F"}]}"""
 
 private fun items(vararg ids: String) =
-    """{"items":[${ids.joinToString(",") { """{"id":"$it","databaseId":"db","properties":{}}""" }}]}"""
+    """{"items":[${ids.joinToString(",") { """{"id":"$it","databaseId":"db","version":"1","properties":{}}""" }}]}"""
 
 private fun draft(id: String, updatedAt: String) =
     """{"id":"$id","mailboxId":"m1","from":"me@x.cz","mode":"new","version":"1","updatedAt":"$updatedAt"}"""
@@ -41,7 +41,9 @@ class HttpMailUnsentDraftsTest {
         for (refusal in refusals) {
             val server = server(refusal)
 
-            val answer = HttpMailDraftRepository(server.api()).unsent()
+            val repository = HttpMailDraftRepository(server.api())
+
+            val answer = repository.unsent()
 
             val drafts = assertIs<RepositoryResult.Content<List<MailDraft>>>(answer).value
             assertEquals(listOf("d2", "d1"), drafts.map { it.id })
@@ -49,6 +51,15 @@ class HttpMailUnsentDraftsTest {
             val folders = server.bodies.filter { "\"folder\"" in it }
             assertTrue("\"f1\"" in folders[0] && "\"f2\"" in folders[1])
             assertTrue(server.bodies.any { "specialPurpose" in it && "drafts" in it })
+
+            // A draft that did not change is not read again; one whose files did is.
+            repository.detach("d1", "f9")
+            val before = server.requests.size
+            repository.unsent()
+            assertEquals(
+                listOf("/api/mail/drafts/d1", "/api/mail/drafts/copy"),
+                server.requests.drop(before).map { it.url.encodedPath }.filter { "/drafts/" in it },
+            )
         }
     }
 

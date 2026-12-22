@@ -6,12 +6,10 @@ import SwiftUI
 
 /// The windows messages are written in, one for each message.
 @MainActor
-final class MailComposeWindows: NSObject, ObservableObject {
+final class MailComposeWindows: NSObject {
 
     // MARK: - Properties
     static let shared = MailComposeWindows()
-    /// Counts what the editors may have changed in the drafts: one was saved or its window closed.
-    @Published private(set) var changes = 0
     private var editors: [NSWindow: Editor] = [:]
 
     private struct Editor {
@@ -47,7 +45,6 @@ final class MailComposeWindows: NSObject, ObservableObject {
             models: models,
             session: session,
             onTitle: { [weak window] in window?.title = $0 },
-            onSave: { [weak self] in self?.changes += 1 },
             close: { [weak window] in window?.close() }
         )
         let controller = NSHostingController(rootView: editor
@@ -89,7 +86,6 @@ extension MailComposeWindows: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         editors[window] = nil
-        changes += 1
         // The editor ends its work with the window, not when AppKit lets go of it.
         window.contentViewController = nil
     }

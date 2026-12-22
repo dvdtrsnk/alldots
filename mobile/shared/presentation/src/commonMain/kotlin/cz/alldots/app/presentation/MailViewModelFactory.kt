@@ -58,7 +58,7 @@ class MailViewModelFactory(
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel =
         MailComposeViewModel(start, drafts, mailboxes)
 
-    fun draftsViewModel(): MailDraftsViewModel = MailDraftsViewModel(drafts)
+    fun draftsViewModel(): MailDraftsViewModel = MailDraftsViewModel(drafts, changes)
 
     fun foldersViewModel(): MailFoldersViewModel =
         MailFoldersViewModel(mail, mailboxes, sync.changes(SyncTopic.MAIL_ACCOUNTS))

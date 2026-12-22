@@ -36,6 +36,9 @@ class HttpMailDraftRepository internal constructor(
 ) : MailDraftRepository {
     constructor(api: AuthenticatedApi) : this(api, ItemsApi(api))
 
+    /** The drafts the last list read, by id. A change of a draft's files need not change its version, so it leaves here. */
+    private var listed = emptyMap<String, MailDraft>()
+
     override suspend fun create(
         fields: MailDraftFields,
         threadId: String?,
@@ -70,25 +73,28 @@ class HttpMailDraftRepository internal constructor(
             .then { folders ->
                 val found = folders.map { queryMessages(it.id) }
                 found.firstNotNullOfOrNull { it as? RepositoryResult.Failure }
-                    ?: RepositoryResult.Content(found.filterIsInstance<RepositoryResult.Content<List<String>>>())
+                    ?: RepositoryResult.Content(found.filterIsInstance<RepositoryResult.Content<List<ItemDto>>>())
             }
-            .then { found -> readAll(found.flatMap { it.value }.distinct()) }
+            .then { found -> readAll(found.flatMap { it.value }.distinctBy { it.id }) }
 
-    private suspend fun queryMessages(folderId: String): RepositoryResult<List<String>> =
-        items.queryAll(EMAILS_KEY, RelationFilter.contains("folder", folderId)).map { all -> all.map { it.id } }
+    private suspend fun queryMessages(folderId: String): RepositoryResult<List<ItemDto>> =
+        items.queryAll(EMAILS_KEY, RelationFilter.contains("folder", folderId))
 
     private suspend fun ItemsApi.queryAll(databaseKey: String, filter: JsonObject): RepositoryResult<List<ItemDto>> =
         databaseId(databaseKey).then { queryAll(it, ItemQuery(filter = filter), DRAFT_LIMIT) }
 
-    private suspend fun readAll(ids: List<String>): RepositoryResult<List<MailDraft>> {
+    /** Reads the drafts of [messages]; one whose version was read before is not read again. */
+    private suspend fun readAll(messages: List<ItemDto>): RepositoryResult<List<MailDraft>> {
         val drafts = mutableListOf<MailDraft>()
-        for (id in ids) {
-            when (val answer = read(id)) {
+        for (message in messages) {
+            val known = listed[message.id]?.takeIf { it.version == message.version }
+            when (val answer = if (known == null) read(message.id) else RepositoryResult.Content(known)) {
                 is RepositoryResult.Content -> drafts += answer.value
                 is RepositoryResult.Failure ->
                     if (answer.kind != FailureKind.NOT_FOUND && answer.kind != FailureKind.REJECTED) return answer
             }
         }
+        listed = drafts.associateBy { it.id }
         return RepositoryResult.Content(drafts.sortedByDescending { it.updatedAt })
     }
 
@@ -121,6 +127,7 @@ class HttpMailDraftRepository internal constructor(
         val body = buildJsonObject { put("fileItemId", fileItemId) }
         val attached = api.send(HttpMethod.Post, "${draftPath(draftId)}/attachments", body = body.toString())
             .draftOutcome()
+        listed = listed - draftId
         val taken = attached is RepositoryResult.Content && attached.value is MailOutcome.Done
         if (!taken) api.send(HttpMethod.Delete, "/api/items/${fileItemId.encodeURLPathPart()}")
         return attached
@@ -128,7 +135,7 @@ class HttpMailDraftRepository internal constructor(
 
     override suspend fun detach(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>> =
         api.send(HttpMethod.Delete, "${draftPath(draftId)}/attachments/${fileItemId.encodeURLPathPart()}")
-            .draftOutcome()
+            .draftOutcome().also { listed = listed - draftId }
 
     override suspend fun send(draftId: String): RepositoryResult<MailOutcome<MailSentDraft>> =
         api.send(HttpMethod.Post, "${draftPath(draftId)}/send", body = "{}").mailOutcome {

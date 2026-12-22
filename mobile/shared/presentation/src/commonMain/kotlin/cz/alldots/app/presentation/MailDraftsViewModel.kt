@@ -5,22 +5,29 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 
 private const val PREVIEW_LENGTH = 200
 
 /**
  * The messages the person or Semp began and did not send, of every mailbox. The thread lists do not show them: a draft
- * belongs to a thread there only once the mail provider has it. The list is read when it is asked for.
+ * belongs to a thread there only once the mail provider has it. The list is read again once the writes of this window
+ * ([changes]) have been quiet for a moment.
  */
+@OptIn(FlowPreview::class)
 class MailDraftsViewModel internal constructor(
     private val drafts: MailDraftRepository,
+    changes: Flow<Unit>,
 ) : ScreenViewModel<MailDraftsState, MailDraftsAction, Nothing>(MailDraftsState()) {
     private var loadJob: Job? = null
 
     init {
+        reloadOnChanges(changes.debounce(REMOTE_REFRESH_DELAY_MILLIS)) { onAction(MailDraftsAction.Refresh) }
         load()
     }
 

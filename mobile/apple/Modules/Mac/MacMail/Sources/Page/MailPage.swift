@@ -34,7 +34,6 @@ private struct MailPageContent: View {
     @ObservedObject var folders: MailFoldersStore
     @ObservedObject var workspace: MailWorkspace
     @ObservedObject var drafts: MailDraftsStore
-    @ObservedObject private var editors = MailComposeWindows.shared
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.mailComposer)
@@ -85,8 +84,6 @@ private struct MailPageContent: View {
         .onChange(of: threads.state.actionFailed) { _, failed in if failed { workspace.refused() } }
         .onChange(of: workspace.cursor) { _, _ in workspace.moved() }
         .onChange(of: isActive) { _, active in if active { refreshLists() } }
-        // The server names no draft it has not filed at the mail provider in its lists, nor tells of its changes.
-        .onChange(of: editors.changes) { _, _ in drafts.send(.refresh) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacMailIdentifiers.page)
     }

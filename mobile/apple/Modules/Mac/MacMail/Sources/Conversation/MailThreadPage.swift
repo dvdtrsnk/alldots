@@ -9,7 +9,6 @@ struct MailThreadPage: View {
     let threadId: String
     @StateObject private var store: MailThreadStore
     @StateObject private var drafts: MailDraftsStore
-    @ObservedObject private var editors = MailComposeWindows.shared
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.macPageIsActive)
@@ -40,7 +39,6 @@ struct MailThreadPage: View {
                 return true
             }
             .onChange(of: isActive) { _, active in if active { store.send(.refresh) } }
-            .onChange(of: editors.changes) { _, _ in drafts.send(.refresh) }
     }
 }
 
