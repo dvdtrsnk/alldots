@@ -48,9 +48,9 @@ interface CopiedServer {
 /**
  * Reads the server in the user's personal tenant, then writes it in the space, one transaction each. The space gets
  * it switched on with its tool sync queued; a live server of the space with the same `connectionConfig` is updated
- * instead of copied twice. A refusal writes nothing: 404 for an unknown server or a space the user is no active
- * member of, 403 `space_owner_required` for another member, 409 `mcp_server_not_copyable` for a server without an
- * `http` or `sse` connection (a `stdio` one included) or with an OAuth credential.
+ * instead of copied twice. Refused before anything is written: 404 for an unknown server or a space the user is no
+ * active member of, 403 `space_owner_required` for another member, 409 `mcp_server_not_copyable` for a server without
+ * an `http` or `sse` connection (a `stdio` one included) or with an OAuth credential.
  */
 export async function copyMcpServerToSpace(
   pool: Pool,

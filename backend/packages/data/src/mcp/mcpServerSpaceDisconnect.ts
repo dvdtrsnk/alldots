@@ -11,7 +11,7 @@ import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
  */
 export async function disconnectSpaceMcpServers(client: PoolClient): Promise<void> {
   const database = await databasesStore.getDatabaseByModuleId(client, MCP_SERVERS_MODULE_ID);
-  if (!database) throw new Error("The space has no mcpServers database");
+  if (!database) return;
   // Held, so the purge sweep deletes none of them between this read and the writes.
   for (const server of await itemsStore.lockAllItemsInDatabaseForShare(client, database.id)) {
     await deleteCredential(client, server.id);
