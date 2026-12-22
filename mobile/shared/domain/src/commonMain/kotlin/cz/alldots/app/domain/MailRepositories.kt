@@ -99,6 +99,9 @@ interface MailDraftRepository {
     /** Stores [file] in Files and attaches it to the draft, whose new version the answer carries. */
     suspend fun attach(draftId: String, file: MailDraftFile): RepositoryResult<MailOutcome<MailDraft>>
 
+    /** Attaches the Files item [fileItemId], which is stored already. */
+    suspend fun attachStored(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>>
+
     /** Takes the file [fileItemId] off the draft; its Files item stays. */
     suspend fun detach(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>>
 

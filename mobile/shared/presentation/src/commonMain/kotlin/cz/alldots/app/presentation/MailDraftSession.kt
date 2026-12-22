@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftFields
 import cz.alldots.app.domain.MailDraftFile
+import cz.alldots.app.domain.MailDraftMode
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailPrefill
@@ -87,8 +88,46 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
     /** Updates the draft, or makes one of a blank message. */
     private suspend fun store(fields: MailDraftFields): MailWrite<MailDraft> {
         val existing = draft
+        if (existing != null && existing.mailboxId != fields.mailboxId) return move(existing, fields)
         if (existing != null) return changing { drafts.update(existing.id, existing.version, fields) }
         return changing { drafts.create(fields, threadId = null) }.also { if (it is MailWrite.Done) isTemporary = true }
+    }
+
+    /**
+     * The server keeps a draft in the mailbox it was made in, so for another sender it is made again there, with the
+     * same files. [old] goes only once the new draft has everything; one that could not be finished goes itself.
+     */
+    private suspend fun move(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> {
+        val made = mailWrite { remake(old, fields) }
+        if (made !is MailWrite.Done) return made
+        val filled = fill(made.value, old, fields)
+        val left = if (filled is MailWrite.Done) old else made.value
+        // The message is safe in the other draft; one the server would not delete stays in the drafts.
+        mailAttempt { drafts.discard(left.id) }
+        if (filled is MailWrite.Done) draft = filled.value
+        return filled
+    }
+
+    private suspend fun remake(old: MailDraft, fields: MailDraftFields): RepositoryResult<MailOutcome<MailDraft>> {
+        val source = old.sourceEmailId
+        return if (old.mode == MailDraftMode.NEW || source == null) {
+            drafts.create(fields, old.threadId)
+        } else {
+            drafts.createPrefilled(MailPrefill(fields.mailboxId, old.mode, source, body = ""))
+        }
+    }
+
+    /** Gives the draft [made] the text of [fields] and the files of [old]. */
+    private suspend fun fill(made: MailDraft, old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> {
+        val wanted = old.fileItemIds()
+        val steps = buildList<suspend (MailDraft) -> RepositoryResult<MailOutcome<MailDraft>>> {
+            if (old.mode != MailDraftMode.NEW) add { drafts.update(it.id, it.version, fields) }
+            (wanted - made.fileItemIds().toSet()).forEach { id -> add { drafts.attachStored(it.id, id) } }
+            (made.fileItemIds() - wanted.toSet()).forEach { id -> add { drafts.detach(it.id, id) } }
+        }
+        return steps.fold<_, MailWrite<MailDraft>>(MailWrite.Done(made)) { done, step ->
+            if (done is MailWrite.Done) mailWrite { step(done.value) } else done
+        }
     }
 
     private suspend fun changing(

@@ -124,13 +124,19 @@ class HttpMailDraftRepository internal constructor(
             is RepositoryResult.Failure -> return uploaded
             is RepositoryResult.Content -> uploaded.value.id
         }
-        val body = buildJsonObject { put("fileItemId", fileItemId) }
-        val attached = api.send(HttpMethod.Post, "${draftPath(draftId)}/attachments", body = body.toString())
-            .draftOutcome()
-        listed = listed - draftId
+        val attached = attachStored(draftId, fileItemId)
         val taken = attached is RepositoryResult.Content && attached.value is MailOutcome.Done
         if (!taken) api.send(HttpMethod.Delete, "/api/items/${fileItemId.encodeURLPathPart()}")
         return attached
+    }
+
+    override suspend fun attachStored(
+        draftId: String,
+        fileItemId: String,
+    ): RepositoryResult<MailOutcome<MailDraft>> {
+        val body = buildJsonObject { put("fileItemId", fileItemId) }
+        return api.send(HttpMethod.Post, "${draftPath(draftId)}/attachments", body = body.toString())
+            .draftOutcome().also { listed = listed - draftId }
     }
 
     override suspend fun detach(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>> =
