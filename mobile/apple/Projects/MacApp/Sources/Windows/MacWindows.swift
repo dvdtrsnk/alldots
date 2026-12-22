@@ -161,13 +161,17 @@ extension MacWindows {
         )
         window.isReleasedWhenClosed = false
         window.title = MacDestination.settings().kindTitle
+        // The page draws its title itself; the window's names it in the Window menu.
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 720, height: 480)
         window.delegate = self
         let controller = NSHostingController(rootView: MacSettingsHost(
-            selection: settingsSelection, pages: composition.pages, navigation: MacSettingsNavigation(windows: self)
+            selection: settingsSelection, pages: composition.pages, navigation: MacSettingsNavigation(windows: self),
+            notifications: composition.notifications
         ))
         controller.sizingOptions = []
+        controller.sceneBridgingOptions = [.title]
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 820, height: 580))
         window.center()
