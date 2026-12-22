@@ -14,4 +14,6 @@ public enum MacKitIdentifiers {
     public static let message = "state.message"
     public static let retry = "state.retry"
     public static let emptyAction = "state.action"
+    public static let notice = "state.notice"
+    public static let noticeDismiss = "state.notice.dismiss"
 }

@@ -45,6 +45,17 @@ public final class ScreenStore<State: Equatable & Sendable, Action: Sendable, Ef
         take(model.state)
     }
 
+    /// Sends `action`, which writes, and keeps the store until `isWriting` ends: a page that closes meanwhile would
+    /// otherwise release the shared ViewModel and cancel the write with it.
+    public func send(_ action: Action, keepingWhile isWriting: @escaping @MainActor (State) -> Bool) {
+        send(action)
+        Task { @MainActor in
+            for _ in 0..<300 where isWriting(currentState) {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
     /// Applies states and hands effects to `onEffect` until the surrounding task is cancelled. One observer at a time:
     /// a newer one takes the effects over.
     public func observe(onEffect: @escaping @MainActor @Sendable (Effect) -> Void = { _ in }) async {

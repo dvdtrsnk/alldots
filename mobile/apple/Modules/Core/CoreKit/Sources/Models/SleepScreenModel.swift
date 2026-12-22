@@ -250,6 +250,8 @@ public struct SleepState: Equatable, Sendable {
 public enum SleepAction: Equatable, Sendable {
 
     case retry
+    /// Reads the sleep data again after every write of the app from now on, for a page that stays open beside others.
+    case followChanges
     case open(SleepPage)
     case back
     /// A switch, a minutes choice and a sound show at once and are written only by `commitSettings`.

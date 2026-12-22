@@ -31,7 +31,8 @@ public struct MacReadingPage<Content: View>: View {
         }
         .paperScroll(paper)
         .background {
-            MacPaper(scroll: paper).padding(.top, placement == .embedded ? 0 : -MacMetrics.pageHeaderHeight)
+            // Inside another page the paper would start with an edge in the middle of it.
+            if placement != .embedded { MacPaper(scroll: paper).padding(.top, -MacMetrics.pageHeaderHeight) }
         }
     }
 }

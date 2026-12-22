@@ -26,6 +26,18 @@ final class ScreenStoreTests: XCTestCase {
         XCTAssertEqual(model.actions, [.retry])
     }
 
+    func testAWriteKeepsTheStoreOfAClosedPageUntilItIsOver() async throws {
+        let model = ScriptedOverviewScreenModel(state: .loading)
+        var store: ScreenStore<OverviewState, OverviewAction, OverviewTarget>? = ScreenStore(model)
+        weak var kept = store
+        store?.send(.retry) { $0 == .loading }
+        store = nil
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNotNil(kept)
+        model.publish(.content(OverviewContent(inboxPending: 1)))
+        try await eventually { kept == nil }
+    }
+
     func testAnActionSentNowIsAnsweredBeforeTheNextOne() {
         let model = AnsweringModel()
         let store = ScreenStore(model)

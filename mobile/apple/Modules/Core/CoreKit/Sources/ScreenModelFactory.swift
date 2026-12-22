@@ -86,6 +86,8 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     func makeMailThread(threadId: String) -> any MailThreadScreenModel
     func makeMailCompose(start: MailComposeStart) -> any MailComposeScreenModel
     func makeMailFolders() -> any MailFoldersScreenModel
+    /// The unsent drafts of every mailbox.
+    func makeMailDrafts() -> any MailDraftsScreenModel
     /// The mail signals of a project: which people, domains and keywords mark its threads, with the threads they match.
     func makeProjectMailSignals(projectId: String) -> any ProjectMailSignalsScreenModel
 

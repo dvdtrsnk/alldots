@@ -1,0 +1,186 @@
+import Combine
+import CoreKit
+import Foundation
+import MacKit
+
+typealias MailComposeStore = ScreenStore<MailComposeState, MailComposeAction, MailComposeEffect>
+
+/// A message being written: what the person typed, over the shared model that keeps the recipients, the files and the
+/// draft. It outlives the view it is written in, so that what is typed reaches the drafts also when the view goes away.
+@MainActor
+final class MailComposition: ObservableObject {
+
+    // MARK: - Dependencies
+    let start: MailComposeStart
+    let store: MailComposeStore
+    /// Who a new message is for.
+    private let address: String?
+
+    // MARK: - Published Properties
+    @Published var subject = ""
+    @Published var text = ""
+    /// What is typed into the header fields and is no recipient yet.
+    @Published var typed: [MailRecipientField: String] = [:]
+    @Published private(set) var isSeeded = false
+
+    // MARK: - Properties
+    /// The message was sent, discarded or closed: nothing of it is left to keep.
+    private(set) var isFinished = false
+    /// Whether the drafts hold a version of it that the person wanted there.
+    private(set) var isInDrafts: Bool
+    private var isReady = false
+    private var stored = MailWriting()
+    /// What the save under way was asked to store. The person may type on meanwhile.
+    private var saving: MailWriting?
+    private var changes: Set<AnyCancellable> = []
+
+    // MARK: - Init
+    init(start: MailComposeStart, address: String? = nil, models: any ScreenModelFactory) {
+        self.start = start
+        self.address = address
+        if case .draft = start { isInDrafts = true } else { isInDrafts = false }
+        store = ScreenStore(models.makeMailCompose(start: start))
+        // Nothing has to come for a blank message, so the person writes while the accounts are read.
+        isSeeded = start == .new
+        store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &changes)
+        store.$state.sink { [weak self] in self?.follow($0) }.store(in: &changes)
+    }
+
+    // MARK: - Reading
+    var state: MailComposeState { store.state }
+
+    var writing: MailWriting { MailWriting(state: store.currentState, subject: subject, body: text) }
+
+    /// Whether going away would lose something the drafts do not have.
+    var losesWriting: Bool {
+        guard isSeeded, !isFinished else { return false }
+        return !writing.isBlank && (writing != stored || !uncommitted.isEmpty)
+    }
+
+    var canSend: Bool {
+        state.phase == .editing && state.sendPhase != .sending
+            && !(state.toRecipients.isEmpty && (typed[.primary] ?? "").isEmpty)
+            && state.attachments.allSatisfy { $0.phase == .ready }
+    }
+
+    private var uncommitted: [MailRecipient] {
+        MailRecipientField.allCases.flatMap { MailAddressText.recipients(in: typed[$0] ?? "") }
+            .filter(\.looksLikeAnAddress)
+    }
+}
+
+// MARK: - Writing
+extension MailComposition {
+
+    /// Adds the recipients typed into `field`. What is no address stays to be corrected, and the shared layer says that
+    /// it is none; answers whether nothing stayed.
+    @discardableResult
+    func commit(_ field: MailRecipientField) -> Bool {
+        // The recipients taken before the editor is ready would be lost, so they wait in their field.
+        guard store.currentState.phase == .editing else { return false }
+        let found = MailAddressText.recipients(in: typed[field] ?? "")
+        found.forEach { store.send($0.adding(to: field)) }
+        typed[field] = found.filter { !$0.looksLikeAnAddress }.map(\.address).joined(separator: " ")
+        return typed[field, default: ""].isEmpty
+    }
+
+    private func commitAll() -> Bool {
+        MailRecipientField.allCases.map { commit($0) }.allSatisfy(\.self)
+    }
+
+    func attach(_ files: [MailComposeFile]) {
+        guard !files.isEmpty else { return }
+        store.send(.attachFiles(files, subject: subject, body: text))
+    }
+
+    /// Sends the message, unless a header still holds something that is no address.
+    func send() {
+        guard canSend, commitAll() else { return }
+        store.send(.send(subject: subject, body: text))
+    }
+
+    func save(closing: Bool = false) {
+        _ = commitAll()
+        saving = writing
+        store.send(.saveDraft(subject: subject, body: text, close: closing))
+    }
+
+    /// Closes without saving: a draft made only for this message goes, one that was there stays as it was.
+    func abandon() { store.send(.cancel) }
+
+    func discard() { store.send(.discard) }
+
+    func finish() { isFinished = true }
+}
+
+// MARK: - Keeping
+extension MailComposition {
+
+    /// Brings what is written to the drafts, and answers whether nothing was lost. It goes on without a view.
+    func keep() async -> Bool {
+        if losesWriting { await wait { $0.phase != .loading } }
+        guard store.currentState.phase == .editing else { return !losesWriting }
+        let following = Task { [weak self, store] in
+            await store.observe { [weak self] effect in
+                switch effect {
+                case .close: self?.isFinished = true
+                }
+            }
+        }
+        defer { following.cancel() }
+        if store.currentState.sendPhase == .sending { await wait { $0.sendPhase != .sending } }
+        if store.currentState.sendPhase == .sent { isFinished = true }
+        if isFinished { return true }
+        guard losesWriting else {
+            abandon()
+            await wait { $0.discardFailed }
+            return true
+        }
+        guard store.currentState.senderId != nil else { return false }
+        save(closing: true)
+        await wait { $0.savePhase == .failed }
+        return isFinished
+    }
+
+    /// Waits for the save under way and answers whether the drafts have what is written.
+    func saved() async -> Bool {
+        guard store.currentState.senderId != nil else { return false }
+        await wait { $0.savePhase != .saving }
+        return store.currentState.savePhase == .saved
+    }
+
+    /// Waits until the message is finished or `condition` holds, for as long as the server may take to answer.
+    private func wait(until condition: (MailComposeState) -> Bool) async {
+        let end = ContinuousClock.now + .seconds(150)
+        while !isFinished, !condition(store.currentState), ContinuousClock.now < end {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+    }
+}
+
+// MARK: - Private
+private extension MailComposition {
+
+    func follow(_ state: MailComposeState) {
+        if state.phase == .editing && !isReady {
+            isReady = true
+            if !isSeeded { seed(state) }
+            stored.senderId = state.senderId
+            if let address { store.send(.addAddress(address, field: .primary)) }
+        }
+        if state.sendPhase == .sent { isFinished = true }
+        if state.savePhase == .saved, let written = saving {
+            stored = written
+            saving = nil
+            isInDrafts = true
+        }
+    }
+
+    /// Puts the draft into the fields.
+    func seed(_ state: MailComposeState) {
+        subject = state.initialSubject
+        text = state.initialBody
+        stored = MailWriting(state: state, subject: subject, body: text)
+        isSeeded = true
+    }
+}

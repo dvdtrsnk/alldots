@@ -49,12 +49,15 @@ extension XCTestCase {
         bodyPhase: SharedSDK.MailBodyPhase = .ready,
         bodyFailure: SharedSDK.FailureKind? = nil,
         bodyUnavailable: SharedSDK.MailContentUnavailable? = nil,
-        attachments: [SharedSDK.MailAttachmentItem] = []
+        attachments: [SharedSDK.MailAttachmentItem] = [],
+        bodyHtml: String? = nil,
+        remoteImages: SharedSDK.MailRemoteImages = .none
     ) -> SharedSDK.MailMessageItem {
         SharedSDK.MailMessageItem(
             emailId: "e1", fromName: "Petr", fromAddress: "p@x.cz", own: true, toNames: ["David"],
             date: "2026-10-20T12:41:00Z", bodyText: bodyText, preview: "Náhled", bodyPhase: bodyPhase,
-            bodyFailure: bodyFailure, bodyUnavailable: bodyUnavailable, attachments: attachments, expanded: true
+            bodyFailure: bodyFailure, bodyUnavailable: bodyUnavailable, attachments: attachments, expanded: true,
+            ccNames: ["Jana"], bodyHtml: bodyHtml, remoteImages: remoteImages
         )
     }
 
@@ -109,7 +112,10 @@ extension XCTestCase {
             acting: true,
             creatingTask: true,
             actionFailed: true,
-            actionRefusal: actionRefusal
+            actionRefusal: actionRefusal,
+            otherDrafts: [
+                SharedSDK.MailThreadDraft(id: "d2", date: "2026-10-21T08:00:00Z", toNames: ["Petr"], preview: "Děkuji")
+            ]
         )
     }
 
@@ -117,7 +123,9 @@ extension XCTestCase {
         _ phase: SharedSDK.MailComposePhase,
         failure: SharedSDK.FailureKind? = nil,
         refusal: SharedSDK.MailRefusal? = nil,
-        sendRefusal: SharedSDK.MailRefusal? = nil
+        sendRefusal: SharedSDK.MailRefusal? = nil,
+        attachments: [SharedSDK.MailComposeAttachment] = [],
+        savePhase: SharedSDK.MailDraftSavePhase = .idle
     ) -> SharedSDK.MailComposeState {
         SharedSDK.MailComposeState(
             phase: phase,
@@ -135,7 +143,12 @@ extension XCTestCase {
             sendFailure: .rejected,
             sendRefusal: sendRefusal,
             sentFrom: "Gmail",
-            discardFailed: true
+            discardFailed: true,
+            bcc: [SharedSDK.MailRecipient(name: "", address: "b@x.cz")],
+            attachments: attachments,
+            savePhase: savePhase,
+            saveFailure: .unavailable,
+            saveRefusal: .draftsFolderMissing
         )
     }
 
