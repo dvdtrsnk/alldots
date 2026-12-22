@@ -53,7 +53,7 @@ class FakeNotePages : NotePageRepository {
      */
     var writeAnswer: ((itemId: String, markdown: String) -> PageWrite)? = null
 
-    /** Whether the server cannot be reached: the device keeps what is written in [kept], and nothing else is answered. */
+    /** Whether the server cannot be reached: the device keeps what is written in [kept] and answers summaries, nothing else. */
     var offline = false
     val kept = mutableMapOf<String, String>()
 
@@ -66,7 +66,7 @@ class FakeNotePages : NotePageRepository {
 
     private fun <T> answer(call: String, value: () -> T): RepositoryResult<T> {
         calls += call
-        val refused = offline || failing?.let(call::startsWith) == true
+        val refused = (offline && !call.startsWith("info")) || failing?.let(call::startsWith) == true
         return if (refused) {
             RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         } else {

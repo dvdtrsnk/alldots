@@ -134,11 +134,7 @@ internal class NotePageStore(
             ensureActive()
             val current = generation == seen && !host.state.saving
             if (current && isGone(source, answered) && gone()) return@launch
-            // The version this device holds already (most often the echo of its own write) is not applied again:
-            // applying it in place would race with typing the editor has not reported yet.
-            val news = (answered as? Answer.Done)?.value
-                ?.takeIf { it.etag != etag || it.title != host.state.title || it.path.toPath() != host.state.path }
-                ?.takeIf { current }
+            val news = (answered as? Answer.Done)?.value?.takeIf { current && it.isNews(host.state, etag, saved) }
             if (news != null) apply(news, inPlace = true)
         }
     }
@@ -324,6 +320,21 @@ private fun shownAfterMerge(
     val current = NoteDocument.markdown(blocks, origin)
     val shown = if (current == sent) written else NoteMerge.merge(sent, current, written)
     return NoteMerge.adopt(blocks, NoteDocument.parse(shown, newId))
+}
+
+/**
+ * Whether this answer differs from what the editor holds: [state], the version [etag] and the Markdown [saved]. What it
+ * holds already (most often the echo of its own write) is not applied again: applying it in place would race with typing
+ * the editor has not reported yet. An undo kept on the device leaves the version as it was, so the text counts too.
+ */
+private fun NoteSnapshot.isNews(state: NoteEditorState, etag: String?, saved: String) = this.etag != etag ||
+    title != state.title || path.toPath() != state.path || canonical(markdown) != saved
+
+/** [markdown] as the editor writes it back unchanged. */
+private fun canonical(markdown: String): String {
+    var last = 0
+    val read = NoteDocument.parse(markdown) { "read-${++last}" }
+    return NoteDocument.markdown(read.blocks, read.source)
 }
 
 /** The page was read again because it changed elsewhere; editing ends. */
