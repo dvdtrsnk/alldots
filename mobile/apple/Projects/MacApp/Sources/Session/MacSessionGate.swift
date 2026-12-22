@@ -28,8 +28,10 @@ struct MacSessionGate: View {
             .background(MacColors.page)
             .modifier(PreviewFallbackNotice(support: composition.preview))
             .sheet(item: $content.passwordReset) { link in
-                MacPasswordResetView(models: composition.models, serverUrl: link.serverUrl, token: link.token)
-                    .id(link.id)
+                MacPasswordResetView(
+                    models: composition.models, serverUrl: MacAppComposition.resetServer(of: link), token: link.token
+                )
+                .id(link.id)
             }
             .tint(Theme.Colors.appAccent)
             .accessibilityElement(children: .contain)
