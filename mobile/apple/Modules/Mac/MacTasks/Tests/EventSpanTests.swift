@@ -6,9 +6,9 @@ import XCTest
 /// Which day a typed end of an event means.
 final class EventSpanTests: XCTestCase {
 
-    private func event(_ from: String?, _ to: String?, until last: String? = nil) -> ItemDetailsState {
+    private func event(_ start: String?, _ end: String?, until last: String? = nil) -> ItemDetailsState {
         ItemDetailsState(
-            phase: .content, kind: .event, title: "A", date: "2026-12-22", endDate: last, timeFrom: from, timeTo: to
+            phase: .content, kind: .event, title: "A", date: "2026-12-22", endDate: last, timeFrom: start, timeTo: end
         )
     }
 

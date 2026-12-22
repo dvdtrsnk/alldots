@@ -35,7 +35,11 @@ extension ItemDetailsPage {
                 allowsNoDate: !isEvent && state.repeats == .never,
                 hasTime: false,
                 change: { new in
-                    if isEvent, let day = new.date { send(.setStart(date: day, time: nil)) } else { send(.setDate(new.date)) }
+                    if isEvent, let day = new.date {
+                        send(.setStart(date: day, time: nil))
+                    } else {
+                        send(.setDate(new.date))
+                    }
                 },
                 close: { openEditor = nil }
             )

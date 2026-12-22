@@ -27,7 +27,8 @@ enum EventSpan {
         return day(first, plus: end > start ? 0 : 1).map { .setEnd(date: $0, time: time) }
     }
 
-    /// Ends the event on `day`; nil is the day it starts. An end that would then be before the start is an hour after it.
+    /// Ends the event on `day`; nil is the day it starts. An end that would then be before the start is an hour after
+    /// it.
     static func end(on day: String?, of state: ItemDetailsState) -> ItemDetailsAction? {
         guard let first = state.date else { return nil }
         let last = day ?? first
@@ -40,7 +41,9 @@ enum EventSpan {
 
     // MARK: - Private
     private static func days(_ state: ItemDetailsState) -> Int {
-        guard let first = state.date.flatMap(IsoDay.date), let last = state.endDate.flatMap(IsoDay.date) else { return 0 }
+        guard let first = state.date.flatMap(IsoDay.date), let last = state.endDate.flatMap(IsoDay.date) else {
+            return 0
+        }
         return max(IsoDay.calendar.dateComponents([.day], from: first, to: last).day ?? 0, 0)
     }
 
