@@ -202,9 +202,11 @@ private extension MacCollectionPage {
         return MacPageIcon(symbol: symbol, hex: header.color)
     }
 
-    /// The item whose collection this is, when it hangs on one.
+    /// The project whose collection this is, when it hangs on one.
     var breadcrumb: [MacCrumb] {
-        guard let id = target.ownerItemId, let name = CollectionTitleHints.itemTitle(id: id) else { return [] }
+        let filtered = target.filteredItemId.flatMap { projects.icon(of: $0) == nil ? nil : $0 }
+        guard let id = target.ownerItemId ?? filtered else { return [] }
+        guard let name = CollectionTitleHints.itemTitle(id: id) else { return [] }
         return [MacCrumb(name, destination: .project(id: id))]
     }
 
@@ -363,7 +365,7 @@ private struct PendingCreation {
 }
 
 // MARK: - Targets
-private extension CollectionTarget {
+extension CollectionTarget {
 
     /// The project the collection hangs on.
     var ownerItemId: String? {
@@ -372,5 +374,19 @@ private extension CollectionTarget {
         case .ofItem(_, _, let itemId, _): itemId
         case .matching(_, _, _, let subtreeOf): subtreeOf
         }
+    }
+
+    /// The item a filter by one relation asks for, as the filter of a project's own items without its subprojects'. It
+    /// may be an item of any database.
+    var filteredItemId: String? {
+        guard case .matching(_, _, let filterJson, _) = self else { return nil }
+        let filter = try? JSONDecoder().decode(RelationFilter.self, from: Data(filterJson.utf8))
+        return filter.flatMap { $0.type == "relation_contains" ? $0.value : nil }
+    }
+
+    private struct RelationFilter: Decodable {
+
+        let type: String
+        let value: String
     }
 }

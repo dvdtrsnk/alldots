@@ -45,9 +45,7 @@ private extension CollectionBoardView {
                 LazyVStack(spacing: 7) {
                     ForEach(section.flatRows) { row in card(row) }
                     if state.hasMore {
-                        Color.clear.frame(height: 1)
-                            .id(state.sections.reduce(0) { $0 + $1.rows.count })
-                            .onAppear { page.send(.loadMore) }
+                        LoadMoreRow(count: state.loadedCount, isLoading: state.loadingMore) { page.send(.loadMore) }
                     }
                 }
                 .padding(.bottom, 8)

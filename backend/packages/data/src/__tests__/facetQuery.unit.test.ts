@@ -57,7 +57,17 @@ describe("excludeFacetConditions (issue #1759)", () => {
     });
   });
 
-  it("refuses a condition on the facet inside or, at any depth below it", () => {
+  it("removes an or of nothing but conditions on the facet, which chooses several of its values", () => {
+    const either: FilterNode = { type: "or", nodes: [done, open] };
+    expect(excludeFacetConditions(either, status)).toBeUndefined();
+    expect(excludeFacetConditions({ type: "and", nodes: [flagged, either] }, status)).toEqual({
+      type: "and",
+      nodes: [flagged],
+    });
+    expect(excludeFacetConditions({ type: "or", nodes: [either, open] }, status)).toBeUndefined();
+  });
+
+  it("refuses a condition on the facet beside another one inside or, at any depth below it", () => {
     expectRefusedOnFilter({ type: "or", nodes: [done, flagged] }, status);
     expectRefusedOnFilter({ type: "and", nodes: [flagged, { type: "or", nodes: [dated, done] }] }, status);
     expectRefusedOnFilter({ type: "or", nodes: [flagged, { type: "and", nodes: [dated, done] }] }, status);

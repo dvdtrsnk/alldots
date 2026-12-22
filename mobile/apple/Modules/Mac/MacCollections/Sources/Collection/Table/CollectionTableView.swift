@@ -190,13 +190,9 @@ extension CollectionTableView {
 
     @ViewBuilder var footer: some View {
         if state.hasMore {
-            HStack(spacing: 8) {
-                if state.loadingMore { ProgressView().controlSize(.small) }
-            }
-            .frame(height: TableMetrics.rowHeight)
-            .padding(.leading, TableMetrics.gutter)
-            .id(state.sections.reduce(0) { $0 + $1.rows.count })
-            .onAppear { page.send(.loadMore) }
+            LoadMoreRow(count: state.loadedCount, isLoading: state.loadingMore) { page.send(.loadMore) }
+                .frame(height: TableMetrics.rowHeight)
+                .padding(.leading, TableMetrics.gutter)
         } else if state.canCreate {
             NewRowField(isCreating: state.creating) { page.create($0, .row) }
                 .padding(.leading, TableMetrics.gutter)
