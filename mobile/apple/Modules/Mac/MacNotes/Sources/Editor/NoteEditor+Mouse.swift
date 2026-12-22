@@ -172,6 +172,13 @@ enum NoteLink {
         }
     }
 
+    /// The page of an item on the way to a subpage.
+    static func destination(_ step: NoteEditorPathStep) -> MacDestination {
+        if let page = step.journalPage { return .journal(page) }
+        if step.databaseKey == "pages" { return .note(itemId: step.itemId) }
+        return .collectionItem(id: step.itemId, databaseKey: step.databaseKey)
+    }
+
     /// Whether `text` is one web address and nothing else.
     static func isAddress(_ text: String) -> Bool {
         guard !text.contains(where: \.isWhitespace), let url = URL(string: text), let scheme = url.scheme else {

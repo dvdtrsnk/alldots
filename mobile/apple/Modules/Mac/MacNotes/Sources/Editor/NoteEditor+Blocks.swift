@@ -21,7 +21,7 @@ extension NoteEditor {
                 select(NSRange(location: rows.starts[head], length: 0))
             }
         }
-        textView.insertionPointColor = blockSelection == nil ? .labelColor : .clear
+        textView.insertionPointColor = blockSelection == nil ? .textInsertionPointColor : .clear
         textView.needsDisplay = true
         formatBar.update()
     }

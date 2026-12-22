@@ -175,6 +175,11 @@ final class NoteTextView: NSTextView {
         editor?.textChanged()
     }
 
+    /// The titles of subpages and code are not spelled.
+    override func setSpellingState(_ value: Int, range charRange: NSRange) {
+        super.setSpellingState(editor?.isSpelled(charRange) == false ? 0 : value, range: charRange)
+    }
+
     override func setSelectedRanges(
         _ ranges: [NSValue],
         affinity: NSSelectionAffinity,

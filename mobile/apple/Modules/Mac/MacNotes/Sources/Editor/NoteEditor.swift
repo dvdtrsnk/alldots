@@ -7,8 +7,10 @@ import MacKit
 struct NoteFace: Equatable {
 
     var phase = NoteEditorPhase.loading
+    /// The page's own title: a subpage's is the last of its path, as the server titles every page of notes alike.
     var title = ""
-    var titleEditable = false
+    /// The way to a subpage from its outermost item, itself last; empty for any other page.
+    var path: [NoteEditorPathStep] = []
     var wordCount = 0
     var lastEditedAt: String?
     var problem: NoteEditorProblem?
@@ -119,8 +121,8 @@ extension NoteEditor {
     private func show(_ state: NoteEditorState) {
         let face = NoteFace(
             phase: state.phase,
-            title: state.title,
-            titleEditable: state.titleEditable,
+            title: state.path.last?.title ?? state.title,
+            path: state.path,
             wordCount: state.wordCount,
             lastEditedAt: state.lastEditedAt,
             problem: state.problem
@@ -131,7 +133,14 @@ extension NoteEditor {
         caretRequest = state.caretRequest
         if let caret { folded = NoteOutline.revealing(caret.blockId, in: state.blocks, folded: folded) }
         render(NoteOutline.rows(state.blocks, folded: folded))
-        if let caret { place(caret) }
+        if let caret { place(caret) } else { keepCaretOffSubpages() }
+    }
+
+    /// A subpage takes no caret: where one is left on it, as after a line was made one, the subpage is selected.
+    private func keepCaretOffSubpages() {
+        guard isFocused, blockSelection == nil, !rows.isEmpty, textView.selectedRange().length == 0 else { return }
+        let block = rows.rows[rows.index(at: textView.selectedRange().location)].block
+        if block.type == .page { blockSelection = NoteBlockSelection(block.id) }
     }
 
     /// Shows the state again after something kept it from being shown: a composition, or a change of the folds.
@@ -305,6 +314,8 @@ extension NoteEditor {
             blockSelection = nil
             slashMenu.close()
             send(.flush)
+        } else {
+            keepCaretOffSubpages()
         }
         formatBar.update()
         textView.needsDisplay = true

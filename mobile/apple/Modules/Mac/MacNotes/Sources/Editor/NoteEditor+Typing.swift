@@ -155,6 +155,13 @@ extension NoteEditor: NSTextStorageDelegate {
 // MARK: - Typing attributes
 extension NoteEditor {
 
+    func isSpelled(_ range: NSRange) -> Bool {
+        guard !rows.isEmpty, range.location < rows.length else { return false }
+        let format = textView.textStorage?.attribute(.noteFormat, at: range.location, effectiveRange: nil)
+        let isCode = (format as? NoteFormat)?.run.code == true
+        return rows.rows[rows.index(at: range.location)].block.type != .page && !isCode
+    }
+
     /// The format of the text before `location` in its block, or behind it at the start of the block. A link ends where
     /// its text ends.
     func format(at location: Int) -> NoteFormat {

@@ -27,7 +27,8 @@ final class NoteLayoutManager: NSLayoutManager {
                 rect.origin.x = line.minX + location(forGlyphAt: part.location).x
             }
             if takesEnd { rect.size.width += Self.lineEnd }
-            let font = textStorage?.attribute(.font, at: last, effectiveRange: nil) as? NSFont ?? .systemFont(ofSize: 15)
+            let stored = textStorage?.attribute(.font, at: last, effectiveRange: nil) as? NSFont
+            let font = stored ?? .systemFont(ofSize: 15)
             let baseline = line.minY + location(forGlyphAt: part.location).y
             NSRect(
                 x: rect.minX + origin.x,
