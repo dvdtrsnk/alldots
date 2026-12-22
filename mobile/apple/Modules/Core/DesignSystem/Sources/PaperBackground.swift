@@ -79,9 +79,9 @@ private struct PaperScrollPlace: Equatable {
 }
 
 /// The paper behind a page, as in the diary's design: a soft blue haze at the top left and warm sand at the top right
-/// that fade into an off-white page. In dark appearance the same shape in deep, muted tones. The haze belongs to the top
-/// of the page and scrolls away with it by `scroll`; below it the paper's plain colour goes on for as long as the page
-/// does.
+/// that fade into an off-white page. In dark appearance the same shape in deep, muted tones. The haze belongs to the
+/// top of the page and scrolls away with it by `scroll`; below it the paper's plain colour goes on for as long as the
+/// page does.
 public struct PaperBackground: View {
 
     // MARK: - Dependencies
