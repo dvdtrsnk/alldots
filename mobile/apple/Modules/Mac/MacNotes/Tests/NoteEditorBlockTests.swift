@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 @testable import MacNotes
 import XCTest
 
@@ -93,6 +94,21 @@ final class NoteEditorBlockTests: XCTestCase {
             XCTAssertEqual(note.lines, lines)
             drag.draggingPasteboard.releaseGlobally()
         }
+    }
+
+    func testASubpageOpensWhereTheKeysOfTheClickSaidEvenWhenTheyAreUpAgain() throws {
+        let note = NoteEditorFixture("one")
+        let shell = RecordingMacNavigator()
+        note.editor.apply(note.editor.options, navigator: shell.navigator)
+        let block = try XCTUnwrap(note.editor.rows.rows.first?.block)
+        let page = MacDestination.note(itemId: "p1")
+        note.editor.openPage(block, .newTab)
+        note.editor.show(subpage: page, isNew: false)
+        note.editor.openPage(block, nil)
+        note.editor.show(subpage: page, isNew: false)
+        note.editor.openPage(block, .backgroundTab)
+        note.editor.show(subpage: page, isNew: true)
+        XCTAssertEqual(shell.calls, [.open(page, .newTab), .open(page, .current), .open(page, .current)])
     }
 
     func testSelectedBlocksThatAreGoneAreNotSelectedAnyMore() {
