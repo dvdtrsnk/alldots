@@ -87,6 +87,12 @@ data class ItemDetailsState(
     val habit: Boolean = false,
     /** The habit switch is being saved. */
     val habitSaving: Boolean = false,
+    /** The task this task is a subtask of; `null` for a task at the top and for an event. */
+    val parent: EntityRef? = null,
+    /** A task that can have subtasks: the server keeps repeating tasks out of task trees. */
+    val canHaveSubtasks: Boolean = false,
+    /** The tasks below the task, each under its parent; empty until [ItemDetailsAction.LoadSubtasks] asked for them. */
+    val subtasks: List<SubtaskRow> = emptyList(),
     /** The calendar of an event. */
     val calendar: EntityRef? = null,
     /** Minutes before the start an event alerts, `null` for no alert. */
@@ -95,10 +101,4 @@ data class ItemDetailsState(
     val travelMinutes: Int? = null,
     /** The link of an event. */
     val url: String = "",
-    /** The task this task is a subtask of; `null` for a task at the top and for an event. */
-    val parent: EntityRef? = null,
-    /** A task that can have subtasks: the server keeps repeating tasks out of task trees. */
-    val canHaveSubtasks: Boolean = false,
-    /** The tasks below the task, each under its parent; empty until [ItemDetailsAction.LoadSubtasks] asked for them. */
-    val subtasks: List<SubtaskRow> = emptyList(),
 )

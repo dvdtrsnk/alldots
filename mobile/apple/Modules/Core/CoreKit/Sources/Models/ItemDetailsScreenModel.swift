@@ -82,6 +82,12 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// A change of an occurrence of a repeating event waits to be told whether it is for this occurrence alone or for
     /// the later ones too.
     public var askingScope: Bool
+    /// The task this task is a subtask of; `nil` for a task at the top and for an event.
+    public var parent: EntityRef?
+    /// A task that can have subtasks; a repeating one cannot.
+    public var canHaveSubtasks: Bool
+    /// The tasks below the task, each under its parent; empty until `loadSubtasks` asked for them.
+    public var subtasks: [SubtaskRow]
     /// The calendar of an event.
     public var calendar: EntityRef?
     /// Minutes before the start an event alerts; `nil` is no alert.
@@ -90,12 +96,6 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var travelMinutes: Int?
     /// The link of an event.
     public var url: String
-    /// The task this task is a subtask of; `nil` for a task at the top and for an event.
-    public var parent: EntityRef?
-    /// A task that can have subtasks; a repeating one cannot.
-    public var canHaveSubtasks: Bool
-    /// The tasks below the task, each under its parent; empty until `loadSubtasks` asked for them.
-    public var subtasks: [SubtaskRow]
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -138,13 +138,13 @@ public struct ItemDetailsState: Equatable, Sendable {
         sentAnswer: AttendanceReply? = nil,
         repeating: Bool = false,
         askingScope: Bool = false,
+        parent: EntityRef? = nil,
+        canHaveSubtasks: Bool = false,
+        subtasks: [SubtaskRow] = [],
         calendar: EntityRef? = nil,
         alertMinutes: Int? = nil,
         travelMinutes: Int? = nil,
-        url: String = "",
-        parent: EntityRef? = nil,
-        canHaveSubtasks: Bool = false,
-        subtasks: [SubtaskRow] = []
+        url: String = ""
     ) {
         self.phase = phase
         self.kind = kind

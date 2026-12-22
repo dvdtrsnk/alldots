@@ -39,9 +39,9 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, ItemDetailsAction.Delete,
         ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
         is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
+        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
         is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
-        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         -> null
     }
 
@@ -87,9 +87,9 @@ internal object ItemDetailsChanges {
         ItemDetailsAction.SkipOccurrence, ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing,
         is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
         is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
+        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
         is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
-        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         -> null
     }
 
@@ -119,10 +119,10 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.RemoveFile, is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
             ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance,
             is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
-            is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel,
-            is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
-            ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask,
+            is ItemDetailsAction.SetHabit, ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask,
             is ItemDetailsAction.ToggleSubtask,
+            is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel,
+            is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }

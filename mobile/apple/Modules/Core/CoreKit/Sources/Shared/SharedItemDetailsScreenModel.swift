@@ -88,13 +88,13 @@ extension SharedItemDetailsScreenModel {
             sentAnswer: state.sentAnswer.map(AttendanceReply.init),
             repeating: state.repeating,
             askingScope: state.askingScope,
+            parent: state.parent.map(EntityRef.init),
+            canHaveSubtasks: state.canHaveSubtasks,
+            subtasks: state.subtasks.map(subtask),
             calendar: state.calendar.map(EntityRef.init),
             alertMinutes: state.alertMinutes.map { Int(truncating: $0) },
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
-            url: state.url,
-            parent: state.parent.map(EntityRef.init),
-            canHaveSubtasks: state.canHaveSubtasks,
-            subtasks: state.subtasks.map(subtask)
+            url: state.url
         )
     }
 
