@@ -858,6 +858,23 @@ describe("creating and changing a heartbeat in a personal tenant", () => {
     expect(await onlyHeartbeat(owner, project)).toMatchObject({ name: "New", task: "Sort the notes", enabled: true });
   });
 
+  it.each([{ name: "Renamed" }, { rule: { kind: "dailyTime", at: "06:15" } }, { task: "Sort the notes" }])(
+    "changes %o alone and keeps the rest",
+    async (change) => {
+      const owner = await tenantSession();
+      const project = await createProject(owner, "Review");
+      const id = await createHeartbeatOf(owner, project, { name: "Old" });
+      const before = await onlyHeartbeat(owner, project);
+
+      const answer = await send(owner, "PATCH", `/api/heartbeats/${id}`, change);
+
+      expect(answer.status).toBe(200);
+      const kept = { name: before.name, rule: before.rule, task: before.task, enabled: true };
+      expect(updatedSchema.parse(answer.body)).toMatchObject({ id, ...kept, ...change });
+      expect(await onlyHeartbeat(owner, project)).toMatchObject({ ...kept, ...change });
+    },
+  );
+
   const invalidRule = { kind: "interval", minutes: 0 };
   const unknownDatabaseRule = { kind: "onItemEvent", databaseId: randomUUID(), event: "create" };
   it.each([
