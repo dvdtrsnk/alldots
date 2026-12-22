@@ -117,6 +117,13 @@ final class AppComposition: ObservableObject {
         insideChat: true
     )
 
+    /// The router of an agent page or a run on the stack of `tab`; `space` is the shared space it shows, nil for the
+    /// person's own.
+    func sempRouter(in tab: AppTab, space: String?) -> AppSempRouter {
+        guard let space else { return sempRouter }
+        return AppSempRouter(presenter: sempChat, context: navigation, tab: { tab }, insideChat: false, space: space)
+    }
+
     // MARK: - Notifications
     /// Sends when a tapped notification waits for a scene, and once when a scene subscribes.
     var notificationArrivals: AnyPublisher<Void, Never> {

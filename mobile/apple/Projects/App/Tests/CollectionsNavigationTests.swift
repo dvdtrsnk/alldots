@@ -63,7 +63,7 @@ final class CollectionsNavigationTests: XCTestCase {
                 .collection(projects, tab: .journal)
             ]
         )
-        XCTAssertEqual(calendarStack.pushed, [.sempProjectAgent(projectId: "p2")])
+        XCTAssertEqual(calendarStack.pushed, [.sempProjectAgent(projectId: "p2", tab: .calendar)])
         XCTAssertTrue(overview.pushed.isEmpty)
     }
 
@@ -170,7 +170,7 @@ final class CollectionsNavigationTests: XCTestCase {
         let overview = StackSpy()
         context.register(overview, for: .overview)
         AppCollectionsRouter(context: context, tab: .overview).showProjectAgent(projectId: "p1")
-        XCTAssertEqual(overview.pushed, [.sempProjectAgent(projectId: "p1")])
+        XCTAssertEqual(overview.pushed, [.sempProjectAgent(projectId: "p1", tab: .overview)])
     }
 
     @MainActor

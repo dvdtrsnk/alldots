@@ -12,6 +12,10 @@ import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpEventBindingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpSearchRepository
+import cz.alldots.app.data.HttpSempProjectAgentRepository
+import cz.alldots.app.data.HttpSempProjectTaskRepository
+import cz.alldots.app.data.HttpSempRunRepository
+import cz.alldots.app.data.HttpSempSpaceAgentRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
 import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SpaceCalendars
@@ -43,6 +47,10 @@ import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
+import cz.alldots.app.presentation.SempProjectAgentViewModel
+import cz.alldots.app.presentation.SempProjectAgentViewModelFactory
+import cz.alldots.app.presentation.SempRunViewModel
+import cz.alldots.app.presentation.SempSpace
 import cz.alldots.app.presentation.SpaceRecordingsViewModelFactory
 import cz.alldots.app.presentation.TasksStart
 import cz.alldots.app.presentation.TasksViewModel
@@ -58,9 +66,9 @@ import kotlinx.coroutines.flow.merge
 /**
  * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
  * what they request, keep, queue and reload on is the space's and no other tenant's. Its recordings, recorder and
- * transcripts and the page of an event read and write the space's. [recorder] and [player] are the device's microphone and speaker. A route of a family that stays
- * personal (the tasks routes, the calendar, mail, the Inbox, Semp, the journal, sleep and habits) is not sent from
- * here; [HomeSDK.space] hands it out.
+ * transcripts, the page of an event and the agent of a project read and write the space's. [recorder] and [player] are
+ * the device's microphone and speaker. A route of a family that stays personal (the tasks routes, the calendar, mail,
+ * the Inbox, the chat with Semp, the journal, sleep and habits) is not sent from here; [HomeSDK.space] hands it out.
  *
  * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
  * the space's screens end on it.
@@ -171,6 +179,19 @@ class SpaceContentSDK internal constructor(
         api.changes.events,
         access,
     )
+
+    private val agents = SempProjectAgentViewModelFactory(
+        HttpSempProjectAgentRepository(api),
+        HttpSempProjectTaskRepository(api),
+        HttpSempRunRepository(api),
+        SempSpace(access, HttpSempSpaceAgentRepository(api, spaceId)),
+    )
+
+    /** The agent of the project [projectId] of the space. */
+    fun projectAgentViewModel(projectId: String): SempProjectAgentViewModel = agents.projectAgentViewModel(projectId)
+
+    /** The run [runId] of an agent of the space; [messageId] narrows it to one answer of a chat run. */
+    fun runViewModel(runId: String, messageId: String?): SempRunViewModel = agents.runViewModel(runId, messageId)
 
     /** The overview of the space: its pinned projects and its collections. */
     fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()

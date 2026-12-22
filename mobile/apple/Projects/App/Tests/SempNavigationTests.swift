@@ -128,6 +128,25 @@ final class SempNavigationTests: XCTestCase {
         )
     }
 
+    // MARK: - In a space
+    @MainActor
+    func testTheRouterOfASpaceOpensARunOnTheTabsStackAndNeverTheChat() {
+        let presenter = SempChatPresenter()
+        let context = NavigationContext()
+        let stack = SempStackSpy()
+        context.register(stack, for: .calendar)
+        let router = AppSempRouter(
+            presenter: presenter, context: context, tab: { .calendar }, insideChat: false, space: "s1"
+        )
+
+        router.showRun(runId: "r1", messageId: nil)
+        router.showThread(threadId: "t1", title: nil)
+        router.showApprovals()
+
+        XCTAssertEqual(stack.pushed, [.sempSpaceRun(runId: "r1", messageId: nil, tab: .calendar, space: "s1")])
+        XCTAssertFalse(presenter.isPresented)
+    }
+
     // MARK: - Destinations
     @MainActor
     func testTheProjectAgentOpensFromAProjectOnItsTabsStack() {
@@ -137,14 +156,17 @@ final class SempNavigationTests: XCTestCase {
 
         AppCollectionsRouter(context: context, tab: .overview).showProjectAgent(projectId: "p1")
 
-        XCTAssertEqual(stack.pushed, [.sempProjectAgent(projectId: "p1")])
+        XCTAssertEqual(stack.pushed, [.sempProjectAgent(projectId: "p1", tab: .overview)])
     }
 
     func testOnlyTheDestinationsPresentedAsSheetsGetTheirOwnBubble() {
         XCTAssertTrue(AppDestination.profile().presentsAsSheet)
         XCTAssertTrue(AppDestination.calendars.presentsAsSheet)
         XCTAssertTrue(AppDestination.newItem(day: "2026-10-21").presentsAsSheet)
-        XCTAssertFalse(AppDestination.sempProjectAgent(projectId: "p").presentsAsSheet)
+        XCTAssertFalse(AppDestination.sempProjectAgent(projectId: "p", tab: .overview).presentsAsSheet)
+        XCTAssertFalse(
+            AppDestination.sempSpaceRun(runId: "r", messageId: nil, tab: .overview, space: "s1").presentsAsSheet
+        )
         XCTAssertFalse(AppDestination.sempStatus.presentsAsSheet)
         XCTAssertFalse(AppDestination.collectionItem(itemId: "i", databaseKey: nil, tab: .overview).presentsAsSheet)
     }

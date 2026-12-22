@@ -202,7 +202,7 @@ private extension AppScene {
     @ViewBuilder
     static func destinationContent(_ destination: AppDestination, composition: AppComposition) -> some View {
         switch destination {
-        case .pending, .profile, .sempProjectAgent, .sempStatus, .appBlockingSettings:
+        case .pending, .profile, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings:
             ShellDestination(destination: destination, composition: composition)
         case .space(let spaceId, let name, let tab):
             SpaceDestination(spaceId: spaceId, name: name, tab: tab, composition: composition)
@@ -269,7 +269,7 @@ private extension AppScene {
             )
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
-             .sempProjectAgent, .sempStatus, .appBlockingSettings, .recordings, .transcript, .habits:
+             .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .recordings, .transcript, .habits:
             EmptyView()
         }
     }
@@ -308,8 +308,8 @@ private extension AppScene {
                 MailScreenFactory.projectSignals { composition.models.makeProjectMailSignals(projectId: projectId) }
             )
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
-             .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus,
-             .appBlockingSettings, .recordings, .transcript, .calendarAgenda, .habits:
+             .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempSpaceRun,
+             .sempStatus, .appBlockingSettings, .recordings, .transcript, .calendarAgenda, .habits:
             AnyView(EmptyView())
         }
     }

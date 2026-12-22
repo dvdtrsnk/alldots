@@ -17,8 +17,8 @@ extension AppScene {
             transcriptView(recordingId: recordingId, tab: tab, space: space, composition: composition)
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders,
-             .mailCompose, .projectMailSignals, .sempProjectAgent, .sempStatus, .appBlockingSettings, .calendarAgenda,
-             .habits:
+             .mailCompose, .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings,
+             .calendarAgenda, .habits:
             EmptyView()
         }
     }

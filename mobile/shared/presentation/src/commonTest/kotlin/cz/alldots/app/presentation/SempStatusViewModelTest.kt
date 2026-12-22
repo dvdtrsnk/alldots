@@ -308,7 +308,7 @@ class SempStatusViewModelTest : MainDispatcherTest() {
             SempStatusFixes(
                 cz.alldots.app.domain.RetrySempRun(FakeSempRunRepository()),
                 cz.alldots.app.domain.RetrySempReply(FakeSempRepository()),
-                cz.alldots.app.domain.EditSempProjectAgent(FakeSempProjectAgentRepository()),
+                FakeSempProjectAgentRepository(),
             ),
         )
         runCurrent()

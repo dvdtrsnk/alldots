@@ -86,22 +86,32 @@ public struct SempToolRow: Equatable, Identifiable, Sendable {
     }
 }
 
+/// A tool server with its tools. `connection` is set for a server of a space, which its owner syncs and disconnects.
 public struct SempToolServer: Equatable, Identifiable, Sendable {
 
     public let id: String
     public let name: String
     public let online: Bool
     public let tools: [SempToolRow]
+    public let connection: SempServerConnection?
 
-    public init(id: String, name: String, online: Bool, tools: [SempToolRow]) {
+    public init(
+        id: String,
+        name: String,
+        online: Bool,
+        tools: [SempToolRow],
+        connection: SempServerConnection? = nil
+    ) {
         self.id = id
         self.name = name
         self.online = online
         self.tools = tools
+        self.connection = connection
     }
 }
 
-/// An automatic task of the project; `lastErrorSummary` is the server's text when the last run failed.
+/// An automatic task of the project; `lastErrorSummary` is the server's text when the last run failed. `rule` is nil
+/// for a kind the app only names.
 public struct SempTaskRow: Equatable, Identifiable, Sendable {
 
     public let id: String
@@ -113,6 +123,9 @@ public struct SempTaskRow: Equatable, Identifiable, Sendable {
     public let lastFailed: Bool
     public let lastWaiting: Bool
     public let lastErrorSummary: String?
+    public let task: String
+    public let rule: SempTaskRule?
+    public let start: SempTaskStart
 
     public init(
         id: String,
@@ -123,7 +136,10 @@ public struct SempTaskRow: Equatable, Identifiable, Sendable {
         lastAt: String?,
         lastFailed: Bool,
         lastWaiting: Bool,
-        lastErrorSummary: String?
+        lastErrorSummary: String?,
+        task: String,
+        rule: SempTaskRule?,
+        start: SempTaskStart = .idle
     ) {
         self.id = id
         self.name = name
@@ -134,10 +150,13 @@ public struct SempTaskRow: Equatable, Identifiable, Sendable {
         self.lastFailed = lastFailed
         self.lastWaiting = lastWaiting
         self.lastErrorSummary = lastErrorSummary
+        self.task = task
+        self.rule = rule
+        self.start = start
     }
 }
 
-/// One run of the project's agent; `messageId` is set for one answer of a chat run.
+/// One run of the project's agent; `messageId` is set for one answer of a chat run and `costUsd` is nil in a space.
 public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
 
     public let id: String
@@ -147,7 +166,7 @@ public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
     public let trigger: SempRunTriggerKind
     public let startedAt: String
     public let durationMs: Int64?
-    public let costUsd: Double
+    public let costUsd: Double?
     public let display: SempRunDisplay
     public let errorSummary: String?
 
@@ -159,7 +178,7 @@ public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
         trigger: SempRunTriggerKind,
         startedAt: String,
         durationMs: Int64?,
-        costUsd: Double,
+        costUsd: Double?,
         display: SempRunDisplay,
         errorSummary: String?
     ) {
@@ -176,6 +195,10 @@ public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
     }
 }
 
+/// The page of a project's agent. `canEdit` says whether the person may edit the instructions and the automatic tasks
+/// and decide a finding, `canManage` whether they manage the tools; `inSpace` marks the agent of a space's project,
+/// whose owner also manages its `databases` and the connections of its `servers`. `form` is the open form of a task,
+/// `choice` the open choice of a server to connect.
 public struct SempProjectAgentState: Equatable, Sendable {
 
     public var phase: SempPhase
@@ -183,7 +206,13 @@ public struct SempProjectAgentState: Equatable, Sendable {
     public var sections: SempSections
     public var saveState: SempSaveState
     public var finding: SempFinding?
+    public var inSpace: Bool
+    public var canEdit: Bool
+    public var canManage: Bool
     public var servers: [SempToolServer]
+    public var choice: SempServerChoice?
+    public var databases: [SempDatabaseRow]
+    public var form: SempTaskForm?
     public var tasks: [SempTaskRow]
     public var runs: [SempAgentRunRow]
     public var partialFailure: Bool
@@ -195,7 +224,13 @@ public struct SempProjectAgentState: Equatable, Sendable {
         sections: SempSections = SempSections(purpose: "", allowed: "", notAllowed: "", general: ""),
         saveState: SempSaveState = .idle,
         finding: SempFinding? = nil,
+        inSpace: Bool = false,
+        canEdit: Bool = true,
+        canManage: Bool = true,
         servers: [SempToolServer] = [],
+        choice: SempServerChoice? = nil,
+        databases: [SempDatabaseRow] = [],
+        form: SempTaskForm? = nil,
         tasks: [SempTaskRow] = [],
         runs: [SempAgentRunRow] = [],
         partialFailure: Bool = false,
@@ -206,7 +241,13 @@ public struct SempProjectAgentState: Equatable, Sendable {
         self.sections = sections
         self.saveState = saveState
         self.finding = finding
+        self.inSpace = inSpace
+        self.canEdit = canEdit
+        self.canManage = canManage
         self.servers = servers
+        self.choice = choice
+        self.databases = databases
+        self.form = form
         self.tasks = tasks
         self.runs = runs
         self.partialFailure = partialFailure
@@ -221,6 +262,29 @@ public enum SempDriftAnswer: Equatable, Sendable {
     case dismiss
 }
 
+/// What a person does with an automatic task besides switching it.
+public enum SempTaskAction: Equatable, Sendable {
+
+    case run(taskId: String)
+    /// Opens the form of a task, or of a new one when `taskId` is nil.
+    case openForm(taskId: String?)
+    /// Closes the form; ignored while it is being saved.
+    case closeForm
+    /// Saves the open form; `rule` is ignored for a task whose rule the app does not edit.
+    case saveForm(name: String, task: String, rule: SempTaskRule?)
+}
+
+/// What the owner of a space does with the connections of its tool servers.
+public enum SempServerAction: Equatable, Sendable {
+
+    case sync(serverId: String)
+    case disconnect(serverId: String)
+    /// Opens the choice of the person's own servers.
+    case choose
+    case closeChoice
+    case connect(ownServerId: String)
+}
+
 public enum SempProjectAgentAction: Equatable, Sendable {
 
     case retry
@@ -229,6 +293,9 @@ public enum SempProjectAgentAction: Equatable, Sendable {
     case resolveDrift(SempDriftAnswer)
     case setTool(registrationId: String, granted: Bool)
     case setTask(taskId: String, enabled: Bool)
+    case setDatabase(databaseId: String, access: SempDatabaseAccess)
+    case task(SempTaskAction)
+    case server(SempServerAction)
     case openTask(taskId: String)
     case openRun(rowId: String)
     case dismissFailure

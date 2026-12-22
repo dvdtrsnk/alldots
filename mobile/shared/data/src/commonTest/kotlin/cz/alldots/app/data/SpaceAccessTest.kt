@@ -209,4 +209,67 @@ class SpaceAccessTest {
 
         assertEquals(false, api.spaceAccess(SPACE_A).readOnly.value)
     }
+
+    @Test fun `only the owner of the space owns it and nobody does before a role is read`() = runTest {
+        listOf("owner" to true, "editor" to false, "viewer" to false).forEach { (role, owner) ->
+            roles = mapOf(SPACE_A to role)
+            val access = api().spaceAccess(SPACE_A)
+            assertEquals(false, access.owner.value, role)
+
+            access.refresh()
+
+            assertEquals(owner, access.owner.value, role)
+        }
+    }
+
+    @Test fun `a request refused because it is the owner's ends the ownership and is counted`() = runTest {
+        roles = mapOf(SPACE_A to "owner", SPACE_B to "owner")
+        refusal = "space_owner_required"
+        val api = api()
+        val access = api.spaceAccess(SPACE_A).apply { refresh() }
+        val other = api.spaceAccess(SPACE_B).apply { refresh() }
+
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+
+        assertEquals(false, access.owner.value)
+        assertEquals(1, access.ownerRefusals.value)
+        assertEquals(false, access.readOnly.value)
+        assertEquals(true, other.owner.value)
+        assertEquals(0, other.ownerRefusals.value)
+    }
+
+    @Test fun `a write refused as read-only ends the ownership too`() = runTest {
+        roles = mapOf(SPACE_A to "owner")
+        val api = api()
+        val access = api.spaceAccess(SPACE_A).apply { refresh() }
+
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+
+        assertEquals(false, access.owner.value)
+        assertEquals(true, access.readOnly.value)
+        assertEquals(0, access.ownerRefusals.value)
+    }
+
+    @Test fun `the role read from the server replaces the one of the kept list`() = runTest {
+        roles = mapOf(SPACE_A to "owner")
+        val api = api(offline = true)
+        val access = api.spaceAccess(SPACE_A)
+        access.refresh()
+        assertEquals(true, access.owner.value)
+
+        roles = mapOf(SPACE_A to "viewer")
+        access.refresh()
+        assertEquals(true, access.owner.value, "The kept list still names the earlier role.")
+        access.refreshFromServer()
+        assertEquals(false, access.owner.value)
+        assertEquals(true, access.readOnly.value)
+
+        // The list read is the one the device keeps from then on.
+        access.refresh()
+        assertEquals(true, access.readOnly.value)
+
+        listAnswer = HttpStatusCode.ServiceUnavailable
+        access.refreshFromServer()
+        assertEquals(true, access.readOnly.value)
+    }
 }

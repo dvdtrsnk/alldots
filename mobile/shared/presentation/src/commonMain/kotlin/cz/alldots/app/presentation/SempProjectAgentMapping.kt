@@ -1,13 +1,34 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.SempDatabaseGrant
 import cz.alldots.app.domain.SempDriftFinding
 import cz.alldots.app.domain.SempDriftKind
 import cz.alldots.app.domain.SempGuidance
+import cz.alldots.app.domain.SempMcpServer
 import cz.alldots.app.domain.SempProjectRun
 import cz.alldots.app.domain.SempProjectTask
 import cz.alldots.app.domain.SempRunStatus
 import cz.alldots.app.domain.SempRunTrigger
 import cz.alldots.app.domain.SempToolGrant
+import cz.alldots.app.domain.SpaceAccess
+
+/**
+ * This state for the member of the space of [access], or for the person's own project without one: what they may do,
+ * and nothing of what they may not.
+ */
+internal fun SempProjectAgentState.allowedBy(access: SpaceAccess?): SempProjectAgentState {
+    val mayEdit = access == null || !access.readOnly.value
+    val mayManage = access == null || access.owner.value
+    return copy(
+        inSpace = access != null,
+        canEdit = mayEdit,
+        canManage = mayManage,
+        form = form.takeIf { mayEdit },
+        servers = if (mayManage) servers else emptyList(),
+        choice = choice.takeIf { mayManage },
+        databases = if (mayManage) databases else emptyList(),
+    )
+}
 
 internal fun SempGuidance.toSections() = SempSections(purpose, allowed, notAllowed, general)
 
@@ -42,6 +63,27 @@ internal fun List<SempToolGrant>.toServers(): List<SempToolServer> =
         )
     }
 
+/**
+ * The servers connected to a space with the tools of [grants], in the order they were connected, then any other
+ * server that offers a tool.
+ */
+internal fun List<SempMcpServer>.withTools(grants: List<SempToolGrant>): List<SempToolServer> {
+    val offering = grants.toServers()
+    val connected = map { server ->
+        val offered = offering.firstOrNull { it.id == server.id }
+        SempToolServer(
+            id = server.id,
+            name = server.name,
+            online = offered?.online ?: server.active,
+            tools = offered?.tools.orEmpty(),
+            connection = SempServerConnection(server.url, server.sync),
+        )
+    }
+    return connected + offering.filter { offered -> none { it.id == offered.id } }
+}
+
+internal fun SempDatabaseGrant.toRow() = SempDatabaseRow(databaseId, name, access)
+
 internal fun List<SempToolServer>.withTool(registrationId: String, granted: Boolean): List<SempToolServer> =
     map { server ->
         server.copy(
@@ -49,16 +91,19 @@ internal fun List<SempToolServer>.withTool(registrationId: String, granted: Bool
         )
     }
 
-internal fun SempProjectTask.toRow() = SempTaskRow(
+/** The row of a task; a task [inSpace] offers no thread. */
+internal fun SempProjectTask.toRow(inSpace: Boolean) = SempTaskRow(
     id = id,
     name = name,
     ruleLabel = ruleLabel,
     enabled = enabled,
-    threadId = threadId,
+    threadId = threadId.takeUnless { inSpace },
     lastAt = lastAt,
     lastFailed = lastFailed,
     lastWaiting = lastWaiting,
     lastErrorSummary = lastErrorSummary,
+    task = task,
+    rule = rule,
 )
 
 internal fun SempProjectRun.toRow() = SempAgentRunRow(

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// What the screens of a collection or an item offer in a shared space. A member who can only read keeps every control
 /// that reads and the ones that set their own reminder, alarm, pin and private note (those fields say so themselves
-/// through `FieldView.editable`); a space has no mail, no mail signals, no Semp.
+/// through `FieldView.editable`); a space has no mail, no mail signals and nothing for the person's own Semp chat.
 struct SpaceControls: Equatable {
 
     // MARK: - Properties
@@ -29,7 +29,7 @@ struct SpaceControls: Equatable {
     /// Whether the person may create, rename, move, upload, delete or write a page.
     var canEdit: Bool { !readOnly }
 
-    /// Whether the mail of a project, the signals that mark it and the agent that works in it are offered.
+    /// Whether the mail of a project, the signals that mark it and dropping a row on the Semp bubble are offered.
     var showsPersonalFeatures: Bool { !inSpace }
 
     /// The collections connected to an item that a space has: its mail threads are not among them.
@@ -65,7 +65,7 @@ struct ReadOnlyNotice: View {
 // MARK: - Modifiers
 extension View {
 
-    /// Makes `row` an object the Semp bubble can be dropped on, except in a space, which has no Semp.
+    /// Makes `row` an object the Semp bubble can be dropped on, except in a space: the bubble is the person's own chat.
     func sempDropTarget(of row: CollectionRow, _ appearance: CollectionAppearance) -> some View {
         modifier(SempDropTarget(row: row, appearance: appearance))
     }

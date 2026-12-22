@@ -24,6 +24,9 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     /// The event of each page asked for, in order.
     private(set) var meetings: [String] = []
     private(set) var transcripts: [String] = []
+    /// The project of each agent page asked for, in order.
+    private(set) var projectAgents: [String] = []
+    private(set) var runs: [String] = []
 
     // MARK: - Init
     init(overview: ScriptedOverviewScreenModel = ScriptedOverviewScreenModel(state: .loading)) {
@@ -80,6 +83,16 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     func makeMeeting(eventId: String) -> any MeetingScreenModel {
         meetings.append(eventId)
         return ScriptedMeetingScreenModel(state: meetingState)
+    }
+
+    func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel {
+        projectAgents.append(projectId)
+        return ScriptedSempProjectAgentScreenModel(state: SempProjectAgentState(phase: .ready, inSpace: true))
+    }
+
+    func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel {
+        runs.append(runId)
+        return ScriptedSempRunScreenModel(state: SempRunState(inSpace: true, phase: .loading))
     }
 
     func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel {

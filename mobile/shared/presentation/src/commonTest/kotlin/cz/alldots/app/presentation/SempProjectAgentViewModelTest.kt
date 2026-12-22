@@ -10,7 +10,6 @@ import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempGuidanceDocument
 import cz.alldots.app.domain.SempGuidanceSave
 import cz.alldots.app.domain.SempProjectRun
-import cz.alldots.app.domain.SempProjectTask
 import cz.alldots.app.domain.SempRunStatus
 import cz.alldots.app.domain.SempRunTrigger
 import cz.alldots.app.domain.SempToolGrant
@@ -58,14 +57,11 @@ private fun projectRun(
 private fun grant(id: String, server: String, granted: Boolean = false, asks: Boolean = false) =
     SempToolGrant(id, "Tool $id", id, asks, granted, server, "Server $server", true)
 
-private fun task(id: String, enabled: Boolean = true, thread: String? = "th-$id") =
-    SempProjectTask(id, "Task $id", "Daily", enabled, thread, "2026-10-21T08:30:00.000Z", false, false, null)
-
 @OptIn(ExperimentalCoroutinesApi::class)
 class SempProjectAgentViewModelTest : MainDispatcherTest() {
 
     private fun agent(fake: FakeSempProjectAgentRepository, runs: FakeSempRunRepository = FakeSempRunRepository()) =
-        sempFactory(agent = fake, runs = runs).projectAgentViewModel("p1")
+        sempAgentFactory(fake, runs).projectAgentViewModel("p1")
 
     private fun TestScope.effectsOf(vm: SempProjectAgentViewModel): List<SempProjectAgentEffect> {
         val list = mutableListOf<SempProjectAgentEffect>()
@@ -78,7 +74,8 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         fake.grantsAnswer = RepositoryResult.Content(
             listOf(grant("g1", "s1", true, true), grant("g2", "s1"), grant("g3", "s2")),
         )
-        fake.tasksAnswer = RepositoryResult.Content(listOf(task("t1"), task("t2", enabled = false, thread = null)))
+        fake.tasksAnswer =
+            RepositoryResult.Content(listOf(sempTask("t1"), sempTask("t2", enabled = false, thread = null)))
         val runs = FakeSempRunRepository(
             projectRunsAnswer = RepositoryResult.Content(
                 listOf(
@@ -323,7 +320,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
 
     @Test fun `an automatic task switches at once and goes back when the server refuses it`() = runTest(dispatcher) {
         val fake = FakeSempProjectAgentRepository()
-        fake.tasksAnswer = RepositoryResult.Content(listOf(task("t1")))
+        fake.tasksAnswer = RepositoryResult.Content(listOf(sempTask("t1")))
         val vm = agent(fake)
         runCurrent()
 
@@ -343,7 +340,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
     @Test fun `a task opens its thread and a run opens itself and a task without a thread opens nothing`() =
         runTest(dispatcher) {
             val fake = FakeSempProjectAgentRepository()
-            fake.tasksAnswer = RepositoryResult.Content(listOf(task("t1"), task("t2", thread = null)))
+            fake.tasksAnswer = RepositoryResult.Content(listOf(sempTask("t1"), sempTask("t2", thread = null)))
             val runs = FakeSempRunRepository(
                 projectRunsAnswer = RepositoryResult.Content(
                     listOf(projectRun("r1", "m1", SempRunTrigger.TICK, done, null)),

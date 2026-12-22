@@ -25,6 +25,12 @@ final class SharedSpaceScreenModelTests: XCTestCase {
         XCTAssertTrue(item.state.inSpace)
         let page = space.makeNoteEditor(source: .page(itemId: "n1", titleEditable: true))
         XCTAssertNotNil(page as? SharedNoteEditorScreenModel)
+        let agent = space.makeSempProjectAgent(projectId: "p1")
+        XCTAssertNotNil(agent as? SharedSempProjectAgentScreenModel)
+        XCTAssertTrue(agent.state.inSpace)
+        let run = space.makeSempRun(runId: "r1", messageId: nil)
+        XCTAssertNotNil(run as? SharedSempRunScreenModel)
+        XCTAssertTrue(run.state.inSpace)
     }
 
     @MainActor

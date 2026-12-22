@@ -181,7 +181,14 @@ final class SempViewModelTests: XCTestCase {
         observer.cancel()
         XCTAssertEqual(router.calls, [.thread("t", nil), .run("r", "m")])
         viewModel.send(.saveSection(.allowed, text: "- read"))
-        XCTAssertEqual(model.actions, [.saveSection(.allowed, text: "- read")])
+        viewModel.send(.task(.saveForm(name: "Weekly", task: "Sum up", rule: .interval(minutes: 60))))
+        XCTAssertEqual(
+            model.actions,
+            [
+                .saveSection(.allowed, text: "- read"),
+                .task(.saveForm(name: "Weekly", task: "Sum up", rule: .interval(minutes: 60)))
+            ]
+        )
     }
 
     // MARK: - Bubble

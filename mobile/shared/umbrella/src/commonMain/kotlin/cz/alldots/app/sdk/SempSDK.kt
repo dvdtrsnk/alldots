@@ -3,6 +3,7 @@ package cz.alldots.app.sdk
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.HttpSempApprovalRepository
 import cz.alldots.app.data.HttpSempProjectAgentRepository
+import cz.alldots.app.data.HttpSempProjectTaskRepository
 import cz.alldots.app.data.HttpSempRepository
 import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempStatusRepository
@@ -10,6 +11,7 @@ import cz.alldots.app.presentation.SempApprovalsViewModel
 import cz.alldots.app.presentation.SempBubbleViewModel
 import cz.alldots.app.presentation.SempChatsViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModel
+import cz.alldots.app.presentation.SempProjectAgentViewModelFactory
 import cz.alldots.app.presentation.SempRunViewModel
 import cz.alldots.app.presentation.SempSession
 import cz.alldots.app.presentation.SempStatusViewModel
@@ -23,16 +25,19 @@ import cz.alldots.app.presentation.SempViewModelFactory
  * as long as the SDK, that is, as long as the window. Every call creates a new ViewModel that the caller owns.
  */
 class SempSDK internal constructor(api: AuthenticatedApi) {
+    private val runs = HttpSempRunRepository(api)
+    private val tasks = HttpSempProjectTaskRepository(api)
     private val viewModels = SempViewModelFactory(
         HttpSempRepository(api),
         HttpSempStatusRepository(api),
-        HttpSempRunRepository(api),
+        runs,
         HttpSempApprovalRepository(api),
-        HttpSempProjectAgentRepository(api),
+        tasks,
         SempSession(),
         api.enabledAppModules,
         api.changes.events,
     )
+    private val agents = SempProjectAgentViewModelFactory(HttpSempProjectAgentRepository(api), tasks, runs)
 
     /**
      * A conversation. [threadId] names the thread of [SempThreadStart.EXISTING]; [inboxItemId] the Inbox item of
@@ -51,12 +56,12 @@ class SempSDK internal constructor(api: AuthenticatedApi) {
     fun statusViewModel(): SempStatusViewModel = viewModels.statusViewModel()
 
     /** The run [runId]; [messageId] narrows it to one answer of a chat run. */
-    fun runViewModel(runId: String, messageId: String?): SempRunViewModel = viewModels.runViewModel(runId, messageId)
+    fun runViewModel(runId: String, messageId: String?): SempRunViewModel = agents.runViewModel(runId, messageId)
 
     fun approvalsViewModel(): SempApprovalsViewModel = viewModels.approvalsViewModel()
 
     fun projectAgentViewModel(projectId: String): SempProjectAgentViewModel =
-        viewModels.projectAgentViewModel(projectId)
+        agents.projectAgentViewModel(projectId)
 
     fun bubbleViewModel(): SempBubbleViewModel = viewModels.bubbleViewModel()
 }

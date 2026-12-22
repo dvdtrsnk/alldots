@@ -177,8 +177,8 @@ struct SleepDestination: View {
             .itemZoomDestination(ItemZoomID.sleep(night: night))
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
-             .projectMailSignals, .sempProjectAgent, .sempStatus, .appBlockingSettings, .recordings, .transcript,
-             .calendarAgenda, .habits:
+             .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .recordings,
+             .transcript, .calendarAgenda, .habits:
             EmptyView()
         }
     }
@@ -201,10 +201,15 @@ struct ShellDestination: View {
                 navigation: composition.navigation,
                 notifications: composition.notifications
             )
-        case .sempProjectAgent(let projectId):
+        case .sempProjectAgent(let projectId, let tab, let space):
             SempScreenFactory.projectAgent(
-                makeModel: { composition.models.makeSempProjectAgent(projectId: projectId) },
-                router: composition.sempRouter
+                makeModel: { composition.models(in: space).makeSempProjectAgent(projectId: projectId) },
+                router: composition.sempRouter(in: tab, space: space)
+            )
+        case .sempSpaceRun(let runId, let messageId, let tab, let space):
+            SempScreenFactory.run(
+                makeModel: { composition.models(in: space).makeSempRun(runId: runId, messageId: messageId) },
+                router: composition.sempRouter(in: tab, space: space)
             )
         case .sempStatus:
             SempScreenFactory.status(

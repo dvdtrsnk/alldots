@@ -3,15 +3,11 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.DecideSempApproval
-import cz.alldots.app.domain.EditSempProjectAgent
 import cz.alldots.app.domain.GetSempApproval
 import cz.alldots.app.domain.ListSempApprovals
-import cz.alldots.app.domain.ListSempProjectRuns
 import cz.alldots.app.domain.ListSempThreads
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.LoadSempConversation
-import cz.alldots.app.domain.LoadSempProjectAgent
-import cz.alldots.app.domain.LoadSempRun
 import cz.alldots.app.domain.LoadSempRunSteps
 import cz.alldots.app.domain.LoadSempStatus
 import cz.alldots.app.domain.LoadSempStatusSummary
@@ -19,7 +15,7 @@ import cz.alldots.app.domain.RegenerateSempReply
 import cz.alldots.app.domain.RetrySempReply
 import cz.alldots.app.domain.RetrySempRun
 import cz.alldots.app.domain.SempApprovalRepository
-import cz.alldots.app.domain.SempProjectAgentRepository
+import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempRepository
 import cz.alldots.app.domain.SempRunRepository
 import cz.alldots.app.domain.SempStatusRepository
@@ -41,7 +37,7 @@ class SempViewModelFactory(
     private val status: SempStatusRepository,
     private val runs: SempRunRepository,
     private val approvals: SempApprovalRepository,
-    private val agent: SempProjectAgentRepository,
+    private val tasks: SempProjectTaskRepository,
     private val session: SempSession,
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val changes: Flow<Unit> = emptyFlow(),
@@ -71,7 +67,7 @@ class SempViewModelFactory(
                 SendSempMessage(chats),
                 RetrySempReply(chats),
                 RegenerateSempReply(chats),
-                EditSempProjectAgent(agent),
+                tasks,
             )
         val origin = SempThreadOrigin(
             start, threadId, inboxItemId,
@@ -91,21 +87,13 @@ class SempViewModelFactory(
 
     fun statusViewModel(): SempStatusViewModel = SempStatusViewModel(
         LoadSempStatus(status),
-        SempStatusFixes(RetrySempRun(runs), RetrySempReply(chats), EditSempProjectAgent(agent)),
+        SempStatusFixes(RetrySempRun(runs), RetrySempReply(chats), tasks),
         enabledAppModules,
         changes,
     )
 
-    fun runViewModel(runId: String, messageId: String?): SempRunViewModel =
-        SempRunViewModel(runId, messageId, LoadSempRun(runs), LoadSempRunSteps(runs), RetrySempRun(runs))
-
     fun approvalsViewModel(): SempApprovalsViewModel =
         SempApprovalsViewModel(ListSempApprovals(approvals), CountSempApprovals(approvals), approvalFlow())
-
-    fun projectAgentViewModel(projectId: String): SempProjectAgentViewModel = SempProjectAgentViewModel(
-        projectId,
-        SempProjectAgentCases(LoadSempProjectAgent(agent), EditSempProjectAgent(agent), ListSempProjectRuns(runs)),
-    )
 
     fun bubbleViewModel(): SempBubbleViewModel =
         SempBubbleViewModel(session, CountSempApprovals(approvals), ListSempThreads(chats))

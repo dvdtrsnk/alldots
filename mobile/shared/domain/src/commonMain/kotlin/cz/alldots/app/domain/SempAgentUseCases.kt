@@ -84,8 +84,6 @@ class LoadSempProjectAgent(private val repository: SempProjectAgentRepository) {
     suspend fun drift(projectId: String) = repository.drift(projectId)
 
     suspend fun grants(projectId: String) = repository.grants(projectId)
-
-    suspend fun tasks(projectId: String) = repository.tasks(projectId)
 }
 
 class EditSempProjectAgent(private val repository: SempProjectAgentRepository) {
@@ -108,8 +106,4 @@ class EditSempProjectAgent(private val repository: SempProjectAgentRepository) {
 
     suspend fun setGrant(projectId: String, registrationId: String, granted: Boolean) =
         repository.setGrant(projectId, registrationId, granted)
-
-    suspend fun setTaskEnabled(taskId: String, enabled: Boolean) = repository.setTaskEnabled(taskId, enabled)
-
-    suspend fun runTask(taskId: String) = repository.runTask(taskId)
 }

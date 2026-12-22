@@ -117,7 +117,7 @@ final class SpaceScreensNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testASpaceHasNoMailAndNoAgentOfAProject() {
+    func testASpaceHasNoMailOfAProjectAndOpensItsAgentInTheSpace() {
         let context = NavigationContext()
         let overview = SpaceStackSpy()
         context.register(overview, for: .overview)
@@ -125,9 +125,11 @@ final class SpaceScreensNavigationTests: XCTestCase {
 
         collections.showProjectMail(projectId: "p1", includeSubprojects: false)
         collections.showProjectMailSignals(projectId: "p1")
+        XCTAssertEqual(overview.pushed, [])
+
         collections.showProjectAgent(projectId: "p1")
 
-        XCTAssertEqual(overview.pushed, [])
+        XCTAssertEqual(overview.pushed, [.sempProjectAgent(projectId: "p1", tab: .overview, space: "s1")])
     }
 
     func testTheSameItemOfAnotherSpaceIsAnotherSheetAndOnlyItsSheetsArePresented() {

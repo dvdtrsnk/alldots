@@ -27,10 +27,7 @@ struct SempSectionEditor: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                title.font(.subheadline.weight(.semibold))
-            }
+            SempSectionHeading(section: section)
             TextEditor(text: $draft)
                 .focused($focused)
                 .frame(minHeight: 70)
@@ -42,7 +39,7 @@ struct SempSectionEditor: View {
                         placeholder.foregroundStyle(.tertiary).padding(12).allowsHitTesting(false)
                     }
                 }
-                .accessibilityIdentifier(SempIdentifiers.sectionPrefix + name)
+                .accessibilityIdentifier(SempIdentifiers.sectionPrefix + section.name)
         }
         .onChange(of: focused) { _, isFocused in
             if !isFocused { save(draft) }
@@ -57,16 +54,56 @@ struct SempSectionEditor: View {
 // MARK: - Subviews
 private extension SempSectionEditor {
 
-    var name: String {
+    var placeholder: Text {
         switch section {
-        case .purpose: "purpose"
-        case .allowed: "allowed"
-        case .notAllowed: "notAllowed"
-        case .general: "general"
+        case .purpose: Text("semp.agent.placeholder.purpose", bundle: .module)
+        case .allowed: Text("semp.agent.placeholder.allowed", bundle: .module)
+        case .notAllowed: Text("semp.agent.placeholder.notAllowed", bundle: .module)
+        case .general: Text("semp.agent.placeholder.general", bundle: .module)
+        }
+    }
+}
+
+// MARK: - Reading
+/// One part of the project's instructions for a person who may only read them.
+struct SempSectionText: View {
+
+    // MARK: - Dependencies
+    let section: SempSection
+    let text: String
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SempSectionHeading(section: section)
+            Group {
+                if text.isEmpty {
+                    Text("semp.agent.section.empty", bundle: .module).foregroundStyle(.secondary)
+                } else {
+                    Text(text).textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier(SempIdentifiers.sectionPrefix + section.name)
+        }
+    }
+}
+
+// MARK: - Heading
+private struct SempSectionHeading: View {
+
+    // MARK: - Dependencies
+    let section: SempSection
+
+    // MARK: - Body
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            title.font(.subheadline.weight(.semibold))
         }
     }
 
-    var color: Color {
+    private var color: Color {
         switch section {
         case .purpose: Theme.Colors.accent
         case .allowed: Theme.Colors.sempSuccess
@@ -75,7 +112,7 @@ private extension SempSectionEditor {
         }
     }
 
-    var title: Text {
+    private var title: Text {
         switch section {
         case .purpose: Text("semp.agent.section.purpose", bundle: .module)
         case .allowed: Text("semp.agent.section.allowed", bundle: .module)
@@ -83,13 +120,18 @@ private extension SempSectionEditor {
         case .general: Text("semp.agent.section.general", bundle: .module)
         }
     }
+}
 
-    var placeholder: Text {
-        switch section {
-        case .purpose: Text("semp.agent.placeholder.purpose", bundle: .module)
-        case .allowed: Text("semp.agent.placeholder.allowed", bundle: .module)
-        case .notAllowed: Text("semp.agent.placeholder.notAllowed", bundle: .module)
-        case .general: Text("semp.agent.placeholder.general", bundle: .module)
+// MARK: - Name
+private extension SempSection {
+
+    /// The section's name in an accessibility identifier.
+    var name: String {
+        switch self {
+        case .purpose: "purpose"
+        case .allowed: "allowed"
+        case .notAllowed: "notAllowed"
+        case .general: "general"
         }
     }
 }

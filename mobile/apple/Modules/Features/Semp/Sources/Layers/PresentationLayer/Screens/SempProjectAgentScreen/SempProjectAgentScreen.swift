@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// The agent of one project: its instructions (AGENT.md), what Semp does that they do not agree with, the tools it may
-/// use, its automatic tasks and its latest runs.
+/// use, its automatic tasks and its latest runs. In a space the page shows each member what their role allows, and the
+/// owner also the databases and the tool servers of the space.
 struct SempProjectAgentScreen: View {
 
     // MARK: - Dependencies
@@ -29,7 +30,36 @@ struct SempProjectAgentScreen: View {
                     Button { viewModel.send(.dismissFailure) } label: { Text("semp.action.dismiss", bundle: .module) }
                 }
             )
+            .sheet(item: form) { SempTaskFormSheet(form: $0.form, send: { viewModel.send(.task($0)) }) }
+            .sheet(isPresented: isChoosingServer) {
+                SempServerChoiceSheet(
+                    choice: state.choice ?? SempServerChoice(phase: .idle),
+                    send: { viewModel.send(.server($0)) }
+                )
+            }
             .task { await viewModel.observe() }
+    }
+}
+
+// MARK: - Sheets
+/// The open form as the item of its sheet, one per task.
+private struct SempOpenTaskForm: Identifiable {
+
+    let form: SempTaskForm
+    var id: String? { form.taskId }
+}
+
+private extension SempProjectAgentScreen {
+
+    var form: Binding<SempOpenTaskForm?> {
+        Binding(
+            get: { state.form.map(SempOpenTaskForm.init) },
+            set: { if $0 == nil { viewModel.send(.task(.closeForm)) } }
+        )
+    }
+
+    var isChoosingServer: Binding<Bool> {
+        Binding(get: { state.choice != nil }, set: { if !$0 { viewModel.send(.server(.closeChoice)) } })
     }
 }
 
@@ -51,11 +81,11 @@ private extension SempProjectAgentScreen {
         case .failure(let failure):
             StatusView(.failure(message: Text(FailureKind.sempMessage(for: failure)), retry: viewModel.retry))
         case .ready:
-            form
+            page
         }
     }
 
-    var form: some View {
+    var page: some View {
         List {
             Section { heading }.listRowBackground(Color.clear)
             if state.partialFailure {
@@ -71,36 +101,38 @@ private extension SempProjectAgentScreen {
                 }
             }
             if let finding = state.finding { Section { drift(finding) } }
-            Section {
-                ForEach(SempSection.allCases, id: \.self) { section in
-                    SempSectionEditor(section: section, text: state.sections.text(of: section)) {
-                        viewModel.send(.saveSection(section, text: $0))
-                    }
-                }
-            } header: {
-                header("semp.agent.instructions", detail: "AGENT.md")
+            instructions
+            if state.canManage {
+                SempAgentToolsSection(state: state, send: viewModel.send)
+                if state.inSpace { SempAgentDatabasesSection(databases: state.databases, send: viewModel.send) }
             }
+            SempAgentTasksSection(state: state, send: viewModel.send)
             Section {
-                ForEach(state.servers) { server in serverRows(server) }
-            } header: {
-                header("semp.agent.tools", detail: toolCount)
-            } footer: {
-                Text("semp.agent.tools.footer", bundle: .module)
-            }
-            Section {
-                ForEach(state.tasks) { task in taskRow(task) }
-            } header: {
-                Text("semp.agent.tasks", bundle: .module)
-            } footer: {
-                Text("semp.agent.tasks.footer", bundle: .module)
-            }
-            Section {
-                ForEach(state.runs) { run in runRow(run) }
+                ForEach(state.runs) { run in droppableRunRow(run) }
             } header: {
                 Text("semp.agent.runs", bundle: .module)
             }
         }
         .groupedListStyle()
+    }
+
+    var instructions: some View {
+        Section {
+            ForEach(SempSection.allCases, id: \.self) { section in
+                let text = state.sections.text(of: section)
+                if state.canEdit {
+                    SempSectionEditor(section: section, text: text) { viewModel.send(.saveSection(section, text: $0)) }
+                } else {
+                    SempSectionText(section: section, text: text)
+                }
+            }
+        } header: {
+            HStack {
+                Text("semp.agent.instructions", bundle: .module)
+                Spacer()
+                Text(verbatim: "AGENT.md").textCase(nil)
+            }
+        }
     }
 
     var heading: some View {
@@ -117,24 +149,6 @@ private extension SempProjectAgentScreen {
                 }
             }
         }
-    }
-
-    func header(_ title: LocalizedStringKey, detail: String) -> some View {
-        HStack {
-            Text(title, bundle: .module)
-            Spacer()
-            Text(detail).textCase(nil)
-        }
-    }
-
-    var toolCount: String {
-        let all = state.servers.flatMap(\.tools)
-        return String(
-            format: String(localized: "semp.agent.tools.count", bundle: .module),
-            locale: .current,
-            all.filter(\.granted).count,
-            all.count
-        )
     }
 
     @ViewBuilder var saveLabel: some View {
@@ -161,104 +175,33 @@ private extension SempProjectAgentScreen {
                     .frame(width: 8, height: 8)
             }
             Text(finding.claim).font(.footnote).foregroundStyle(.secondary)
-            HStack {
-                if finding.canAllow {
-                    Button { viewModel.send(.resolveDrift(.allow)) } label: {
-                        Text("semp.agent.drift.allow", bundle: .module)
-                    }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier(SempIdentifiers.driftAllow)
+            if state.canEdit { driftAnswers(finding) }
+        }
+    }
+
+    func driftAnswers(_ finding: SempFinding) -> some View {
+        HStack {
+            if finding.canAllow {
+                Button { viewModel.send(.resolveDrift(.allow)) } label: {
+                    Text("semp.agent.drift.allow", bundle: .module)
                 }
-                if finding.canForbid {
-                    Button { viewModel.send(.resolveDrift(.forbid)) } label: {
-                        Text("semp.agent.drift.forbid", bundle: .module)
-                    }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier(SempIdentifiers.driftForbid)
-                }
-                Button { viewModel.send(.resolveDrift(.dismiss)) } label: {
-                    Text("semp.agent.drift.dismiss", bundle: .module)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier(SempIdentifiers.driftAllow)
+            }
+            if finding.canForbid {
+                Button { viewModel.send(.resolveDrift(.forbid)) } label: {
+                    Text("semp.agent.drift.forbid", bundle: .module)
                 }
                     .buttonStyle(.bordered)
-                    .accessibilityIdentifier(SempIdentifiers.driftDismiss)
+                    .accessibilityIdentifier(SempIdentifiers.driftForbid)
             }
-            .controlSize(.small)
-        }
-    }
-
-    @ViewBuilder
-    func serverRows(_ server: SempToolServer) -> some View {
-        HStack {
-            Text(server.name).font(.subheadline.weight(.semibold))
-            Spacer()
-            Text(server.online ? "semp.agent.server.online" : "semp.agent.server.offline", bundle: .module)
-                .font(.caption)
-                .foregroundStyle(server.online ? Theme.Colors.sempSuccess : Theme.Colors.secondaryText)
-        }
-        ForEach(server.tools) { tool in
-            Toggle(isOn: toolBinding(tool)) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(tool.label)
-                    if tool.requiresApproval {
-                        Text("semp.agent.tool.asks", bundle: .module).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+            Button { viewModel.send(.resolveDrift(.dismiss)) } label: {
+                Text("semp.agent.drift.dismiss", bundle: .module)
             }
-            .opacity(server.online ? 1 : 0.55)
-            .accessibilityIdentifier(SempIdentifiers.toolPrefix + tool.registrationId)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier(SempIdentifiers.driftDismiss)
         }
-    }
-
-    func toolBinding(_ tool: SempToolRow) -> Binding<Bool> {
-        Binding(
-            get: { tool.granted },
-            set: { viewModel.send(.setTool(registrationId: tool.registrationId, granted: $0)) }
-        )
-    }
-
-    func taskRow(_ task: SempTaskRow) -> some View {
-        HStack {
-            Button { viewModel.send(.openTask(taskId: task.id)) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(task.name)
-                    Text(task.ruleLabel).font(.caption).foregroundStyle(.secondary)
-                    Text(lastText(task))
-                        .font(.caption)
-                        .foregroundStyle(task.lastFailed ? Theme.Colors.destructive : .secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(task.threadId == nil)
-            Spacer()
-            Toggle(
-                isOn: Binding(
-                    get: { task.enabled },
-                    set: { viewModel.send(.setTask(taskId: task.id, enabled: $0)) }
-                )
-            ) {
-                Text(task.name)
-            }
-            .labelsHidden()
-            .accessibilityIdentifier(SempIdentifiers.taskPrefix + task.id)
-        }
-    }
-
-    func lastText(_ task: SempTaskRow) -> String {
-        guard let last = task.lastAt, let ago = SempTime.started(last) else {
-            return String(localized: "semp.agent.task.never", bundle: .module)
-        }
-        if task.lastFailed {
-            return String(
-                format: String(localized: "semp.agent.task.failed", bundle: .module),
-                locale: .current,
-                ago,
-                task.lastErrorSummary ?? ""
-            )
-        }
-        if task.lastWaiting {
-            return String(format: String(localized: "semp.agent.task.waiting", bundle: .module), locale: .current, ago)
-        }
-        return String(format: String(localized: "semp.agent.task.ok", bundle: .module), locale: .current, ago)
+        .controlSize(.small)
     }
 
     func runRow(_ run: SempAgentRunRow) -> some View {
@@ -279,8 +222,18 @@ private extension SempProjectAgentScreen {
             }
         }
         .listRowButton()
-        .dropTarget(SempTarget(kind: .run, title: run.title, meta: meta(run), runId: run.runId))
         .accessibilityIdentifier(SempIdentifiers.runRowPrefix + run.id)
+    }
+
+    /// A run as an object for the Semp bubble, which is the person's own and knows no run of a space.
+    @ViewBuilder
+    func droppableRunRow(_ run: SempAgentRunRow) -> some View {
+        if state.inSpace {
+            runRow(run)
+        } else {
+            runRow(run)
+                .dropTarget(SempTarget(kind: .run, title: run.title, meta: meta(run), runId: run.runId))
+        }
     }
 
     func icon(_ trigger: SempRunTriggerKind) -> String {
@@ -304,31 +257,87 @@ private extension SempProjectAgentScreen {
         var parts: [String] = []
         parts.append(SempTime.started(run.startedAt) ?? run.startedAt)
         if let duration = run.durationMs { parts.append(SempTime.duration(milliseconds: duration)) }
-        if run.costUsd > 0 { parts.append(SempTime.cost(run.costUsd)) }
-        if run.display == .waitingApproval { parts.append(String(localized: "semp.run.waiting", bundle: .module)) }
+        if let cost = run.costUsd, cost > 0 { parts.append(SempTime.cost(cost)) }
+        if run.display == .waitingApproval {
+            parts.append(
+                state.inSpace
+                    ? String(localized: "semp.run.status.waiting", bundle: .module)
+                    : String(localized: "semp.run.waiting", bundle: .module)
+            )
+        }
         if run.display == .error, let summary = run.errorSummary { parts.append(summary) }
         return parts.joined(separator: " · ")
     }
 }
 
-#Preview {
-    NavigationStack {
+#Preview("The agent of an own project") {
+    NavigationStack { SempProjectAgentScreen.preview(.preview) }
+}
+
+#Preview("The owner of a space") {
+    var state = SempProjectAgentState.preview
+    state.inSpace = true
+    state.servers = [
+        SempToolServer(
+            id: "m1",
+            name: "Notes",
+            online: true,
+            tools: [SempToolRow(registrationId: "g1", label: "Search notes", requiresApproval: true, granted: true)],
+            connection: SempServerConnection(url: "https://mcp.example.com", sync: .ok)
+        )
+    ]
+    state.databases = [
+        SempDatabaseRow(id: "d1", name: "Tasks", access: .write),
+        SempDatabaseRow(id: "d2", name: "Files", access: .none)
+    ]
+    return NavigationStack { SempProjectAgentScreen.preview(state) }
+}
+
+#Preview("A viewer of a space") {
+    var state = SempProjectAgentState.preview
+    state.inSpace = true
+    state.canEdit = false
+    state.canManage = false
+    return NavigationStack { SempProjectAgentScreen.preview(state) }
+}
+
+private extension SempProjectAgentScreen {
+
+    static func preview(_ state: SempProjectAgentState) -> SempProjectAgentScreen {
         SempProjectAgentScreen(
             viewModel: SempProjectAgentViewModel(
-                model: ScriptedSempProjectAgentScreenModel(
-                    state: SempProjectAgentState(
-                        phase: .ready,
-                        projectName: "Alldots iOS",
-                        sections: SempSections(
-                            purpose: "Pomáhat s vývojem.",
-                            allowed: "- číst úkoly",
-                            notAllowed: "",
-                            general: ""
-                        )
-                    )
-                ),
+                model: ScriptedSempProjectAgentScreenModel(state: state),
                 router: PreviewSempRouter()
             )
         )
     }
+}
+
+private extension SempProjectAgentState {
+
+    static let preview = SempProjectAgentState(
+        phase: .ready,
+        projectName: "Alldots iOS",
+        sections: SempSections(
+            purpose: "Pomáhat s vývojem.",
+            allowed: "- číst úkoly",
+            notAllowed: "",
+            general: ""
+        ),
+        tasks: [
+            SempTaskRow(
+                id: "h1",
+                name: "Týdenní přehled",
+                ruleLabel: "Každé pondělí v 8:00",
+                enabled: true,
+                threadId: nil,
+                lastAt: nil,
+                lastFailed: false,
+                lastWaiting: false,
+                lastErrorSummary: nil,
+                task: "Napiš, co se tenhle týden děje.",
+                rule: .weekly(weekdays: [1], time: "08:00")
+            )
+        ]
+    )
 }

@@ -3,6 +3,8 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.domain.SpaceAccess
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
@@ -16,6 +18,19 @@ internal fun ViewModel.followReadOnly(access: SpaceAccess?, changed: (Boolean) -
         access.refresh()
         access.readOnly.collect { changed(it) }
     }
+}
+
+/**
+ * Follows the member's role in the space of [access] for as long as the screen lives, for a screen that shows the owner
+ * more than the others: [changed] runs whenever [SpaceAccess.readOnly] or [SpaceAccess.owner] did, and a request
+ * the server refused because it is the owner's reads the role from the server. The screen itself reads the role before
+ * it asks for anything. A screen outside a space passes `null` and follows nothing.
+ */
+internal fun ViewModel.followRole(access: SpaceAccess?, changed: () -> Unit) {
+    if (access == null) return
+    viewModelScope.launch { merge(access.readOnly, access.owner).collect { changed() } }
+    // The first value counts the refusals before this screen.
+    viewModelScope.launch { access.ownerRefusals.drop(1).collect { access.refreshFromServer() } }
 }
 
 /**

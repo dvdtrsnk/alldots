@@ -3,7 +3,9 @@ import SempFeature
 
 /// Routes of the Semp feature. The router of a screen inside the chat pushes onto the chat's stack; the router of a
 /// screen in a tab (the agent page of a project) opens the chat on the page it asks for. Pages of the app that the chat
-/// reaches (an item a reply changed, a project) open in the tab the person came from, behind the closing chat.
+/// reaches (an item a reply changed, a project) open in the tab the person came from, behind the closing chat. The
+/// router of a screen of a shared space opens a run on the tab's stack in that space, and never the chat, which holds
+/// only the person's own threads, runs and requests.
 @MainActor
 final class AppSempRouter {
 
@@ -12,13 +14,21 @@ final class AppSempRouter {
     private let context: NavigationContext
     private let tab: () -> AppTab
     private let insideChat: Bool
+    private let space: String?
 
     // MARK: - Init
-    init(presenter: SempChatPresenter, context: NavigationContext, tab: @escaping () -> AppTab, insideChat: Bool) {
+    init(
+        presenter: SempChatPresenter,
+        context: NavigationContext,
+        tab: @escaping () -> AppTab,
+        insideChat: Bool,
+        space: String? = nil
+    ) {
         self.presenter = presenter
         self.context = context
         self.tab = tab
         self.insideChat = insideChat
+        self.space = space
     }
 }
 
@@ -42,7 +52,12 @@ extension AppSempRouter: SempRouting {
     }
 
     func showRun(runId: String, messageId: String?) {
-        show(.run(runId: runId, messageId: messageId))
+        if let space {
+            let tab = tab()
+            context.push(.sempSpaceRun(runId: runId, messageId: messageId, tab: tab, space: space), in: tab)
+        } else {
+            show(.run(runId: runId, messageId: messageId))
+        }
     }
 
     func showApprovals() {
@@ -98,6 +113,7 @@ private extension AppSempRouter {
     }
 
     func show(_ route: SempRoute) {
+        guard space == nil else { return }
         if insideChat {
             presenter.push(route)
         } else {

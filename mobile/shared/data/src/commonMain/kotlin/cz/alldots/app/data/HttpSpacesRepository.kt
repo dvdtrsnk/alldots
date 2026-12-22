@@ -146,7 +146,7 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
 private fun calendarPath(spaceId: String, route: String) = "/api/spaces/$spaceId/api/calendar/$route"
 
 /** [this] mapped by [transform], which answers `null` for a row the app cannot read: then the whole list is unreadable. */
-private fun <T, R : Any> List<T>.mapAll(transform: (T) -> R?): RepositoryResult<List<R>> {
+internal fun <T, R : Any> List<T>.mapAll(transform: (T) -> R?): RepositoryResult<List<R>> {
     val mapped = map(transform)
     return if (mapped.any { it == null }) {
         RepositoryResult.Failure(FailureKind.INVALID_DATA)
@@ -164,7 +164,7 @@ private fun SpaceRole.wireName(): String = when (this) {
     SpaceRole.VIEWER -> "viewer"
 }
 
-private fun String.toRole(): SpaceRole? = when (this) {
+internal fun String.toRole(): SpaceRole? = when (this) {
     "owner" -> SpaceRole.OWNER
     "editor" -> SpaceRole.EDITOR
     "viewer" -> SpaceRole.VIEWER

@@ -188,46 +188,11 @@ class HttpSempProjectAgentRepositoryTest {
     }
 
     @Test
-    fun `a grant and an automatic task are switched with a patch`() = runTest {
-        val repository = repository { json("{}") }
+    fun `a grant is switched with a patch`() = runTest {
+        repository { json("{}") }.setGrant("p1", "g1", true)
 
-        repository.setGrant("p1", "g1", true)
-        repository.setTaskEnabled("h1", false)
-        repository.runTask("h1")
-
-        assertEquals(
-            listOf("/api/projects/p1/mcp-grants/g1", "/api/heartbeats/h1", "/api/heartbeats/h1/trigger"),
-            requests.map { it.url.encodedPath },
-        )
-        assertEquals(listOf(HttpMethod.Patch, HttpMethod.Patch, HttpMethod.Post), requests.map { it.method })
-        assertEquals("""{"granted":true}""", bodies[0])
-        assertEquals("""{"enabled":false}""", bodies[1])
-    }
-
-    @Test
-    fun `the tasks map their rule their thread and how the last run went`() = runTest {
-        val repository = repository {
-            json(
-                """{"rows":[{"id":"h1","name":"Morning","rule":{"kind":"cron"},"ruleLabel":"Mon-Fri 8:30",""" +
-                    """"enabled":true,""" +
-                    """"nextFireAt":null,"lastOccurrence":{"at":"t1","status":"ok","errorSummary":null},""" +
-                    """"threadId":"th"},""" +
-                    """{"id":"h2","name":"Backlog","ruleLabel":"Fridays","enabled":false,"lastOccurrence":""" +
-                    """{"at":"t2","status":"failed","errorSummary":"GitHub down"},"threadId":null},""" +
-                    """{"id":"h3","name":"Issues","ruleLabel":"On issue","enabled":true,"lastOccurrence":""" +
-                    """{"at":"t3","status":"waiting_approval","errorSummary":null}},""" +
-                    """{"id":"h4","name":"New","ruleLabel":"Daily","enabled":true,"lastOccurrence":null}]}""",
-            )
-        }
-
-        val tasks = (repository.tasks("p1") as RepositoryResult.Content).value
-
-        assertEquals("/api/projects/p1/heartbeats", requests.single().url.encodedPath)
-        assertEquals("th", tasks[0].threadId)
-        assertTrue(!tasks[0].lastFailed && !tasks[0].lastWaiting)
-        assertTrue(tasks[1].lastFailed)
-        assertEquals("GitHub down", tasks[1].lastErrorSummary)
-        assertTrue(tasks[2].lastWaiting)
-        assertNull(tasks[3].lastAt)
+        assertEquals("/api/projects/p1/mcp-grants/g1", requests.single().url.encodedPath)
+        assertEquals(HttpMethod.Patch, requests.single().method)
+        assertEquals("""{"granted":true}""", bodies.single())
     }
 }
