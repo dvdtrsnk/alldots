@@ -75,6 +75,12 @@ class NoteMergeTest {
         )
     }
 
+    @Test fun `a line split at a space is the line the other side went on with`() {
+        val split = NoteMerge.merge("two K0", "two K0K1", note("two B1", "&#x20;K0 B2"))
+        assertEquals(1, split.split("K1").size - 1)
+        assertEquals(1, split.split("K0").size - 1, split)
+    }
+
     @Test fun `a text written in place of one the other side took away stays whole`() {
         assertEquals("a0ax", NoteMerge.merge("row0", "a0ax", EMPTY_LINE))
         assertEquals("a0ax", NoteMerge.merge("row0", EMPTY_LINE, "a0ax"))

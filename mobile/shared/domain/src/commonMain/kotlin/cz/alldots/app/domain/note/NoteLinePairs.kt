@@ -50,21 +50,25 @@ internal fun isWrittenOnFrom(before: String, text: String) = before.isNotEmpty()
 
 /** How alike [before] is to its first part, when its rest was moved to the [next] line and both may go on; or `null`. */
 private fun splitLikeness(before: String, after: String, next: String?): Int? {
-    val rest = before.removePrefix(before.commonPrefixWith(after))
-    val isSplit = next != null && rest.isNotEmpty() && rest.length < before.length && next.startsWith(rest)
+    // Both parts can go on with the same letter, so each place up to the first other letter may be the split.
+    val places = 1..minOf(before.commonPrefixWith(after).length, before.length - 1)
+    val isSplit = next != null && places.any { next.startsWith(before.substring(it)) }
     return if (isSplit) 1 + before.length else null
 }
 
+private const val WHOLE_REST = 3
+
 /**
  * How much of two lines is the same at their start and end, 0 for two different lines; an empty line is any line. All
- * of the shorter one counts when the rest of it stands in one piece in the longer one, written on at both its ends.
+ * of the shorter one counts when the rest of it, more than a letter or two that any word may hold, stands in one piece
+ * in the longer one, written on at both its ends.
  */
 internal fun likeness(before: String, after: String): Int {
     val (short, long) = if (before.length <= after.length) before to after else after to before
     val start = short.commonPrefixWith(long).length
     val end = minOf(short.commonSuffixWith(long).length, short.length - start)
     val rest = short.substring(start, short.length - end)
-    val isWhole = start + end > 0 && rest in long.substring(start, long.length - end)
+    val isWhole = start + end > 0 && rest.length >= WHOLE_REST && rest in long.substring(start, long.length - end)
     return when {
         short.isEmpty() -> 1
         isWhole -> 1 + short.length

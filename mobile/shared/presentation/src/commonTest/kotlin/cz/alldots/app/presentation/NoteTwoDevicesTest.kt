@@ -28,6 +28,9 @@ private class TypingPerson(
     private var from = ""
     private var caret = 0
     private var timer: Job? = null
+
+    /** The lines whose block was gone from the screen while they were typed in. */
+    val lost = mutableListOf<String>()
     private var request = vm.state.value.caretRequest
 
     init {
@@ -41,7 +44,7 @@ private class TypingPerson(
             request = state.caretRequest
             state.caret?.let { edit(it.blockId) }
         }
-        check(state.blocks.any { it.id == blockId }) { "The block typed in is gone from the screen" }
+        if (state.blocks.none { it.id == blockId }) lost += text
         if (timer == null) state.blocks.firstOrNull { it.id == blockId }?.let { show(it.text()) }
     }
 
@@ -132,12 +135,13 @@ class NoteTwoDevicesTest : MainDispatcherTest() {
             }
         }.forEach { it.join() }
         delay(1.minutes)
+        val gone = people.flatMap { it.lost }
         val shown = people.map { it.shown() }
         following.forEach { it.cancel() }
         editors.forEach { it.close() }
         val wrong = words.flatten().filter { server.page.split(it).size != 2 }
-        return "seed $seed: $wrong in\n${server.page}\nshown as $shown"
-            .takeIf { wrong.isNotEmpty() || shown[0] != shown[1] }
+        return "seed $seed: $wrong in\n${server.page}\nshown as $shown, gone $gone"
+            .takeIf { wrong.isNotEmpty() || gone.isNotEmpty() || shown[0] != shown[1] }
     }
 
     @Test fun `every word typed on two devices at once is on both of them once`() =
