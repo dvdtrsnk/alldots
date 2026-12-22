@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -9,18 +10,92 @@ public struct MacSettingsView: View {
     // MARK: - Dependencies
     @Binding private var selection: MacSettingsPage
     private let models: any ScreenModelFactory
+    /// The person and the figures of the badges, which the sidebar and two of the pages show.
+    @StateObject private var profile: ScreenStore<ProfileState, ProfileAction, AccountPage>
+    /// Which app modules are on, for the row of App blocking and the page of the modules.
+    @StateObject private var modules: ScreenStore<
+        AppModulesSettingsState, AppModulesSettingsAction, AppModulesSettingsEffect
+    >
+    @State private var moduleFailure: Failed?
 
     // MARK: - Init
     public init(selection: Binding<MacSettingsPage>, models: any ScreenModelFactory) {
         _selection = selection
         self.models = models
+        _profile = StateObject(wrappedValue: ScreenStore(models.makeProfile()))
+        _modules = StateObject(wrappedValue: ScreenStore(models.makeAppModulesSettings()))
     }
 
     // MARK: - Body
     public var body: some View {
-        MacSettingsPages.view(for: .settings(selection), models: models)
-            .id(selection)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(MacSettingsIdentifiers.window)
+        HStack(spacing: 0) {
+            SettingsSidebar(selection: $selection, profile: profile.state, appBlocking: showsAppBlocking)
+            MacColors.separator.frame(width: 1)
+            VStack(spacing: 0) {
+                header
+                page.id(selection).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .font(MacTypography.body)
+        .ignoresSafeArea(edges: .top)
+        .navigationTitle(Text(verbatim: selection.title))
+        .observing(profile)
+        .observing(modules) { effect in
+            switch effect {
+            case .failed(let kind): moduleFailure = Failed(kind: kind)
+            }
+        }
+        .settingsFailure("profile.failed.title", moduleFailure) { moduleFailure = nil }
+        .settingsFailure("profile.failed.title", profile.state.writeFailure) { profile.send(.dismissFailure) }
+        .onMacKeyDown { press in
+            guard press.isCommand, press.key == .character("["), selection.row != selection else { return false }
+            selection = selection.row
+            return true
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MacSettingsIdentifiers.window)
+    }
+}
+
+// MARK: - Subviews
+private extension MacSettingsView {
+
+    var showsAppBlocking: Bool {
+        selection == .appBlocking || modules.state.modules.contains { $0.key == .appBlocking && $0.enabled }
+    }
+
+    var header: some View {
+        HStack(spacing: 4) {
+            if selection.row != selection {
+                Button { selection = selection.row } label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(.macIcon)
+                    .macHelp(Text("settings.back", bundle: .module))
+                    .accessibilityIdentifier(MacSettingsIdentifiers.back)
+            }
+            Text(verbatim: selection.title)
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.leading, selection.row == selection ? 20 : 12)
+        .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48, alignment: .leading)
+    }
+
+    @ViewBuilder var page: some View {
+        switch selection {
+        case .profile: ProfilePage(store: profile) { selection = $0 }
+        case .internetAccounts: InternetAccountsPage(models: models) { selection = $0 }
+        case .internetAccount(let id): InternetAccountPage(accountId: id, models: models) { selection = $0 }
+        case .calendars: CalendarsPage(models: models)
+        case .notifications: NotificationsPage(models: models)
+        case .appearance: AppearancePage()
+        case .modules: ModulesPage(store: modules) { selection = $0 }
+        case .devices: DevicesPage(models: models)
+        case .aiUsage: UsagePage(models: models)
+        case .semp: SempSettingsPage(store: profile)
+        case .appBlocking: AppBlockingPage(models: models) { selection = $0 }
+        case .trash: TrashList(models: models)
+        case .about: AboutPage(models: models, profile: profile.state)
+        }
     }
 }
