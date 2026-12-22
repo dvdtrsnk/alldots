@@ -125,7 +125,7 @@ internal class NotePageStore(
             // The version this device holds already (most often the echo of its own write) is not applied again:
             // applying it in place would race with typing the editor has not reported yet.
             val news = (answered as? Answer.Done)?.value
-                ?.takeIf { it.etag != etag || it.title != host.state.title }
+                ?.takeIf { it.etag != etag || it.title != host.state.title || it.path.toPath() != host.state.path }
                 ?.takeIf { current }
             if (news != null) apply(news, inPlace = true)
         }
@@ -193,6 +193,7 @@ internal class NotePageStore(
                 phase = NoteEditorPhase.CONTENT,
                 failure = null,
                 title = snapshot.title,
+                path = snapshot.path.toPath(),
                 blocks = blocks.toEditor(),
                 wordCount = NoteDocument.wordCount(blocks),
                 lastEditedAt = snapshot.lastEditedAt,

@@ -9,6 +9,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageInfo
 import cz.alldots.app.domain.note.NotePageRepository
+import cz.alldots.app.domain.note.NotePathStep
 import kotlinx.coroutines.CompletableDeferred
 
 /**
@@ -24,6 +25,9 @@ class FakeNotePages : NotePageRepository {
     /** The Markdown each replacement said it was edited from, in order. */
     val bases = mutableListOf<String>()
     var failing: String? = null
+
+    /** The way to each page that is a subpage. */
+    val paths = mutableMapOf<String, List<NotePathStep>>()
 
     /** When set, a replacement is written at once but answered only once it completes, as a slow server does. */
     var replaceGate: CompletableDeferred<Unit>? = null
@@ -101,7 +105,7 @@ class FakeNotePages : NotePageRepository {
     override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> {
         val summary = answer("info $itemId") {
             val count = if (markdown[itemId].isNullOrBlank()) 0 else blocks(itemId).size
-            NotePageInfo("Title of $itemId", List(count) { "s$it" }, "2026-11-01T10:00:00Z")
+            NotePageInfo("Title of $itemId", List(count) { "s$it" }, "2026-11-01T10:00:00Z", paths[itemId].orEmpty())
         }
         infoGate?.await()
         return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else summary

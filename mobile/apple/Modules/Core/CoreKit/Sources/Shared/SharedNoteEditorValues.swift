@@ -153,6 +153,19 @@ extension NoteEditorBlock {
     }
 }
 
+// MARK: - NoteEditorPathStep
+extension NoteEditorPathStep {
+
+    init(_ step: SharedSDK.NoteEditorPathStep) {
+        self.init(
+            itemId: step.itemId,
+            title: step.title,
+            databaseKey: step.databaseKey,
+            journalPage: step.journalPage.map(JournalPageRef.init)
+        )
+    }
+}
+
 // MARK: - NoteEditorCaret
 extension NoteEditorCaret {
 

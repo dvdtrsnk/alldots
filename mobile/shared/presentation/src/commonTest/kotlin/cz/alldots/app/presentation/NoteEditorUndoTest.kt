@@ -1,6 +1,9 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.JournalPeriod
+import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.PageWrite
+import cz.alldots.app.domain.note.NotePathStep
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -74,6 +77,25 @@ class NoteEditorUndoTest : NoteEditorTest() {
 
         assertEquals(listOf(UndoKind.EDIT_NOTE), kinds)
         assertEquals(NOTE_PAGE, pages.markdown["p1"])
+        vm.close()
+    }
+
+    @Test fun `a renamed subpage is given the title of its own path back`() = runTest(dispatcher) {
+        val period = JournalPeriod(JournalPeriodType.DAY, "2026-12-22")
+        pages.paths["p1"] = listOf(NotePathStep("d1", "", "journal", period), NotePathStep("p1", "Trip", "pages"))
+        val vm = noteViewModel().also { runCurrent() }
+        assertEquals(
+            NoteEditorPathStep("d1", "", "journal", JournalPageRef(JournalPeriodKind.DAY, "2026-12-22")),
+            vm.state.value.path.first(),
+        )
+        vm.onAction(NoteEditorAction.SetTitle("Renamed"))
+        runCurrent()
+        assertEquals("Renamed", vm.state.value.path.last().title)
+
+        undo.undo()
+        runCurrent()
+
+        assertEquals("rename p1 Trip", pages.calls.last { it.startsWith("rename") })
         vm.close()
     }
 

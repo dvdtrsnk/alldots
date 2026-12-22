@@ -47,12 +47,24 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             caretRequest: 0,
             maxIndent: 3,
             canUndo: true,
-            canRedo: false
+            canRedo: false,
+            path: [
+                SharedSDK.NoteEditorPathStep(
+                    itemId: "d", title: "", databaseKey: "journal",
+                    journalPage: SharedSDK.JournalPageRef(kind: .day, period: "2026-12-22")
+                )
+            ]
         )
         let shown = SharedNoteEditorScreenModel.state(state)
         XCTAssertEqual(shown.maxIndent, 3)
         XCTAssertTrue(shown.canUndo)
         XCTAssertFalse(shown.canRedo)
+        XCTAssertEqual(shown.path, [
+            NoteEditorPathStep(
+                itemId: "d", title: "", databaseKey: "journal",
+                journalPage: JournalPageRef(kind: .day, period: "2026-12-22")
+            )
+        ])
     }
 
     @MainActor

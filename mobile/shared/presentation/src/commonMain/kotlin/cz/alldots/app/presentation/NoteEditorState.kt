@@ -49,6 +49,17 @@ data class NoteEditorBlock(
 /** Where the cursor goes after an edit: [offset] UTF-16 units into the text of [blockId]. */
 data class NoteEditorCaret(val blockId: String, val offset: Int)
 
+/**
+ * One item on the way to a subpage, the subpage itself last. [title] is its own, empty when it has none; a page of the
+ * diary names the [journalPage] it is.
+ */
+data class NoteEditorPathStep(
+    val itemId: String,
+    val title: String,
+    val databaseKey: String?,
+    val journalPage: JournalPageRef? = null,
+)
+
 /** Why the note shows a notice: the page changed elsewhere and was read again, or a write failed. */
 enum class NoteEditorProblem { RELOADED, FAILED }
 
@@ -58,7 +69,8 @@ enum class NoteEditorProblem { RELOADED, FAILED }
  * on every move) tells the screen where to put the cursor after an edit; `null` ends editing. [working] is set
  * while a subpage operation runs. [saving] is set while a change waits to be written. [maxIndent] is the deepest
  * indent a block may have. [canUndo] and [canRedo] say whether [NoteEditorAction.Undo] and [NoteEditorAction.Redo]
- * have an edit of this editor to take back or repeat.
+ * have an edit of this editor to take back or repeat. [path] leads to a subpage from its outermost item and is empty
+ * for any other page.
  */
 data class NoteEditorState(
     val phase: NoteEditorPhase = NoteEditorPhase.LOADING,
@@ -77,6 +89,7 @@ data class NoteEditorState(
     val maxIndent: Int = NOTE_MAX_INDENT,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val path: List<NoteEditorPathStep> = emptyList(),
 )
 
 sealed interface NoteEditorAction {

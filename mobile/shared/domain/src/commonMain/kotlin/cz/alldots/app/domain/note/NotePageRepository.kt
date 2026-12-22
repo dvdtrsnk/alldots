@@ -1,14 +1,32 @@
 package cz.alldots.app.domain.note
 
+import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
 
 /**
- * What the server says about a page beside its Markdown: its [title], the server ids of its blocks in order (which
- * the subpage operations name) and when it was last edited (`null` for a page never written).
+ * One item on the way to a subpage: the item whose page holds the next one, or the subpage itself. [title] is its own,
+ * empty when it has none; a page of the diary names its [period].
  */
-data class NotePageInfo(val title: String, val blockIds: List<String>, val lastEditedAt: String?)
+data class NotePathStep(
+    val itemId: String,
+    val title: String,
+    val databaseKey: String?,
+    val period: JournalPeriod? = null,
+)
+
+/**
+ * What the server says about a page beside its Markdown: its [title], the server ids of its blocks in order (which
+ * the subpage operations name) and when it was last edited (`null` for a page never written). [path] leads to a subpage
+ * from the outermost item to the subpage itself; it is empty for the page of any other item.
+ */
+data class NotePageInfo(
+    val title: String,
+    val blockIds: List<String>,
+    val lastEditedAt: String?,
+    val path: List<NotePathStep> = emptyList(),
+)
 
 /**
  * The page routes the note editor uses. The page itself is read and replaced as canonical Markdown against its

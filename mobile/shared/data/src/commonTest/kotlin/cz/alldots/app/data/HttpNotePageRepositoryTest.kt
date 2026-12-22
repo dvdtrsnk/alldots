@@ -1,8 +1,11 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.JournalPeriod
+import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.note.NotePageInfo
+import cz.alldots.app.domain.note.NotePathStep
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
@@ -11,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 
 private const val SUMMARY = """{"docId":"d1","kind":"page","title":"Notes","blocks":[
     {"id":"b1","type":"h1","indent":0,"done":false,"text":"Plan"},
@@ -33,6 +37,27 @@ class HttpNotePageRepositoryTest {
         )
         assertEquals(HttpMethod.Get, recorder.requests.single().method)
         assertEquals("/api/items/i1/page", recorder.requests.single().url.encodedPath)
+    }
+
+    @Test
+    fun theSummaryOfASubpageLeadsToItFromItsOutermostItem() = runTest {
+        val recorder = Recorder {
+            json(
+                """{"title":"Notes","blocks":[],"breadcrumbs":[
+                {"itemId":"d1","title":"","databaseKey":"journal","journal":{"type":"day","period":"2026-12-22"}},
+                {"itemId":"p1","title":"Trip","databaseKey":"pages"}]}""",
+            )
+        }
+
+        val info = repository(recorder).info("p1")
+
+        assertEquals(
+            listOf(
+                NotePathStep("d1", "", "journal", JournalPeriod(JournalPeriodType.DAY, "2026-12-22")),
+                NotePathStep("p1", "Trip", "pages"),
+            ),
+            assertIs<RepositoryResult.Content<NotePageInfo>>(info).value.path,
+        )
     }
 
     @Test
