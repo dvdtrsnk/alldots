@@ -54,6 +54,9 @@ class MeetingViewModel internal constructor(
     private var loadJob: Job? = null
     private var pollJob: Job? = null
 
+    /** Whether a refresh was asked for while a change ran; it runs after the change. */
+    private var refreshWaits = false
+
     /** The event that is the page, once the server named it. */
     private var pageId: String? = null
 
@@ -67,7 +70,10 @@ class MeetingViewModel internal constructor(
         if (isClosed) return
         when (action) {
             MeetingAction.Retry -> read(showWait = true)
-            MeetingAction.Refresh -> {
+            // A read supersedes what runs, and a change that has two writes would lose the second one.
+            MeetingAction.Refresh -> if (state.value.working) {
+                refreshWaits = true
+            } else {
                 val showWait = state.value.phase != MeetingPhase.CONTENT
                 read(showWait = showWait, refreshing = !showWait)
             }
@@ -215,6 +221,11 @@ class MeetingViewModel internal constructor(
                     fresh is Answer.Rejected -> idle.copy(writeFailure = Failed(fresh.kind))
                     else -> idle
                 }
+            }
+            if (refreshWaits) {
+                refreshWaits = false
+                onAction(MeetingAction.Refresh)
+                return@launch
             }
             if (state.value.recordings.any { it.processing }) schedulePoll()
         }
