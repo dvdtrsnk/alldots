@@ -5,6 +5,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempApprovalsPage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -27,6 +28,12 @@ data class SempApprovalsState(
 
 sealed interface SempApprovalsAction {
     data object Retry : SempApprovalsAction
+
+    /**
+     * Reads the newest requests of the tab again behind the list, for a queue that comes back to the front. What was
+     * decided here stays until the person leaves the tab, and the whole list stays when the read fails.
+     */
+    data object Refresh : SempApprovalsAction
 
     data class SetTab(val tab: SempApprovalsTab) : SempApprovalsAction
 
@@ -70,6 +77,7 @@ class SempApprovalsViewModel internal constructor(
         if (isClosed) return
         when (action) {
             SempApprovalsAction.Retry -> load()
+            SempApprovalsAction.Refresh -> refresh()
             is SempApprovalsAction.SetTab -> if (action.tab != state.value.tab) {
                 update { it.copy(tab = action.tab, phase = SempApprovalsPhase.LOADING, items = emptyList()) }
                 load()
@@ -112,6 +120,35 @@ class SempApprovalsViewModel internal constructor(
                 is RepositoryResult.Failure -> update { it.copy(phase = SempApprovalsPhase.ERROR, failure = page.kind) }
                 null -> update { it.copy(phase = SempApprovalsPhase.ERROR, failure = null) }
             }
+        }
+    }
+
+    private fun refresh() {
+        if (state.value.phase != SempApprovalsPhase.READY) return load()
+        if (loadJob?.isActive == true || moreJob?.isActive == true) return
+        loadJob = viewModelScope.launch {
+            val page = guarded { list(state.value.tab == SempApprovalsTab.PENDING, null) }
+            val pending = guarded { count() }
+            currentCoroutineContext().ensureActive()
+            (page as? RepositoryResult.Content)?.value?.let(::adoptNewest)
+            update { it.copy(pendingCount = (pending as? RepositoryResult.Content)?.value ?: it.pendingCount) }
+        }
+    }
+
+    /** Puts [page], the newest requests, over the older pages and over what was decided here. */
+    private fun adoptNewest(page: SempApprovalsPage) {
+        val shown = state.value.items.associateBy { it.id }
+        val newest = page.rows.map { row -> row.toItem().readAfter(shown[row.id]) }
+        val ids = newest.map { it.id }.toSet()
+        val oldest = newest.lastOrNull()?.requestedAt
+        val waits = state.value.tab == SempApprovalsTab.PENDING
+        val kept = state.value.items.filter { item ->
+            val isOlder = page.nextCursor != null && oldest != null && item.requestedAt <= oldest
+            item.id !in ids && (isOlder || waits && item.decision != SempDecisionState.PENDING)
+        }
+        if (kept.none { it.requestedAt <= oldest.orEmpty() }) cursor = page.nextCursor
+        update {
+            it.copy(items = (newest + kept).sortedByDescending { item -> item.requestedAt }, hasMore = cursor != null)
         }
     }
 

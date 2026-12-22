@@ -47,6 +47,9 @@ interface SempApprovalRepository {
     /** One request in any status, as it stands now. */
     suspend fun get(approvalId: String): RepositoryResult<SempApproval>
 
-    /** Approves or rejects [approvalId]; the answer is the request as it stands after the decision. */
-    suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval>
+    /**
+     * Approves or rejects [approvalId]. The answer is the request as it stands after the decision, or `null` when the
+     * device has taken the decision and the server is still to hear of it.
+     */
+    suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval?>
 }
