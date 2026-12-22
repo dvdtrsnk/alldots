@@ -105,6 +105,44 @@ final class InboxWorkTests: XCTestCase {
         XCTAssertNil(work.takeLeft())
     }
 
+    func testAPageThatGoesAfterItsSessionEndedLeavesNothing() async throws {
+        let desk = makeDesk()
+        desk.writing.draft.text = "Private"
+        desk.drafts.write("typed", in: field, of: "a")
+        work.sessionEnded()
+        work.close(desk)
+        XCTAssertFalse(work.hasWork)
+        XCTAssertFalse(inbox.actions.contains(.setText(cardId: "a", key: "name", text: "typed")))
+        XCTAssertEqual(makeDesk().writing.draft.text, "")
+    }
+
+    func testACaptureUnderWayWhenTheSessionEndsLeavesNothing() async throws {
+        for endsBeforeThePageCloses in [true, false] {
+            let desk = makeDesk()
+            desk.writing.draft.text = "Private"
+            let capture = try XCTUnwrap(captures.last)
+            capture.publish(InboxCaptureState(sending: true))
+            if endsBeforeThePageCloses { work.sessionEnded() }
+            work.close(desk)
+            if !endsBeforeThePageCloses { work.sessionEnded() }
+            capture.publish(InboxCaptureState(failure: Failed(kind: .unavailable)))
+            try await Task.sleep(for: .seconds(1.5))
+            XCTAssertFalse(work.hasWork)
+            XCTAssertNil(work.takeLeft())
+        }
+    }
+
+    func testAPageThatComesBackKeepsItsTextWhenItClosesAgain() async throws {
+        let desk = makeDesk()
+        work.close(desk)
+        work.open(desk)
+        try await Task.sleep(for: .seconds(1.5))
+        desk.writing.draft.text = "Buy milk"
+        XCTAssertTrue(work.hasWork)
+        work.close(desk)
+        XCTAssertEqual(makeDesk().writing.draft.text, "Buy milk")
+    }
+
     // MARK: - Keyboard
     func testATextBesideThePageIsElsewhereAndOneInItIsNot() {
         let window = NSWindow(
