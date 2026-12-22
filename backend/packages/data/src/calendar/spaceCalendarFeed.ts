@@ -22,6 +22,12 @@ export const CALENDAR_FEED_PATH_PREFIX = "/api/calendar/feeds/";
 export const CALENDAR_FEED_DAYS_BACK = 30;
 export const CALENDAR_FEED_DAYS_AHEAD = 365;
 
+/**
+ * A rule gives at most one date a day, so a series fills the window with 396 entries and the few that began before it
+ * or were moved into it; only a stored series that makes no sense reaches this.
+ */
+const MAX_FEED_ENTRIES_PER_SERIES = 1000;
+
 type EventEntry = CalendarTimelineItem | CalendarEventOccurrence;
 
 function isEventEntry(entry: CalendarTimelineEntry): entry is EventEntry {
@@ -74,6 +80,7 @@ export async function readSpaceCalendarFeed(client: PoolClient, at: Date): Promi
     to: shiftDays(today, CALENDAR_FEED_DAYS_AHEAD),
     shape: "full",
     includeSleep: false,
+    maxEntriesPerSeries: MAX_FEED_ENTRIES_PER_SERIES,
   });
   const entries = timeline.items.filter(isEventEntry);
   // A virtual occurrence has no item of its own: it reads its series' values.
@@ -122,9 +129,10 @@ export async function readSpaceCalendarFeed(client: PoolClient, at: Date): Promi
 }
 
 /**
- * The feed of the link with this token, read as the link's member; `null` for a token no link has and for a member
- * who is no longer an `active` member of an `active` space. A membership that ends after the check but before the
- * read is a `NotFoundError` from the read's transaction.
+ * The feed of the link with this token, read as the link's member; `null` for a token no link has, for a member whose
+ * own account is not `active` and for one who is no longer an `active` member of an `active` space. A membership that
+ * ends after the check but before the read is a `NotFoundError` from the read's transaction; a read that passed the
+ * check before the account was suspended finishes.
  */
 export async function serveSpaceCalendarFeed(pool: Pool, token: string, at: Date): Promise<string | null> {
   const member = await runAsSystem("calendarFeedLink", async () => {

@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import ICAL from "ical.js";
 import { DateTime } from "luxon";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
@@ -14,18 +14,21 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
+import { logger } from "../calendar/logger.js";
 import { readSpaceCalendarFeed, serveSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import {
   createCalendarFeedLinkReplaceRouteHandler,
   createCalendarFeedLinkRevokeRouteHandler,
   createCalendarFeedLinkStatusRouteHandler,
 } from "../calendar/spaceCalendarFeedLinkRouteHandlers.js";
+import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
+import { transitionTenantStatus, type TenantStatus } from "../tenancy/tenantsStore.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -134,6 +137,16 @@ async function readFeed(token: string): Promise<ICAL.Component[]> {
 
 const summaries = (events: ICAL.Component[]): string[] =>
   events.map((event) => z.string().parse(event.getFirstPropertyValue("summary")));
+
+/** The days from `from` to `to`, both included, that fall on one of the ISO weekdays (Monday is 1). */
+function daysBetween(from: string, to: string, weekdays: number[]): string[] {
+  const days: string[] = [];
+  const last = DateTime.fromISO(to, { zone: "utc" });
+  for (let day = DateTime.fromISO(from, { zone: "utc" }); day <= last; day = day.plus({ days: 1 })) {
+    if (weekdays.includes(day.weekday)) days.push(day.toFormat("yyyy-MM-dd"));
+  }
+  return days;
+}
 
 const feedRows = async (spaceId: string, caller?: Caller): Promise<number> =>
   Number(
@@ -265,7 +278,7 @@ describe("the feed", () => {
     const seriesUid = (
       await adminPool.query<{ uid: string }>("SELECT properties->>'icalUid' AS uid FROM items WHERE id = $1", [series])
     ).rows[0]!.uid;
-    expect(standups).toHaveLength(100);
+    expect(standups).toHaveLength(261);
     for (const standup of standups) expect(standup.getFirstPropertyValue("uid")).toBe(seriesUid);
     const originalOf = (event: ICAL.Component): string =>
       z.string().parse(event.getFirstProperty("recurrence-id")?.toICALString());
@@ -335,6 +348,53 @@ describe("the feed", () => {
     expect(summaries(await readFeed(token))).toEqual(["Earliest", "Latest"]);
   });
 
+  it.each([
+    { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], weekdays: [1, 2, 3, 4, 5, 6, 7], count: 396 },
+    { days: ["mon", "tue", "wed", "thu", "fri"], weekdays: [1, 2, 3, 4, 5], count: 283 },
+    { days: ["tue", "thu"], weekdays: [2, 4], count: 113 },
+  ])("holds every occurrence of an open-ended series on $days in the window", async ({ days, weekdays, count }) => {
+    const space = await newSpace();
+    await createEvent(space, {
+      name: "Repeats",
+      date: "2026-10-05",
+      timeFrom: "09:00",
+      timeTo: "09:30",
+      recurrence: { kind: "weekdays", days },
+    });
+
+    const events = await readFeed(await createLink(space.editor));
+
+    const shown = events.map((event) => String(event.getFirstPropertyValue("dtstart")).slice(0, 10));
+    expect(shown).toHaveLength(count);
+    expect(shown).toEqual(daysBetween("2026-11-01", "2027-12-01", weekdays));
+    const timeline = await inSpace(space.editor, () =>
+      withTransaction(pool, (client) =>
+        readCalendarTimeline(client, { from: "2026-11-01", to: "2027-12-01", shape: "full", includeSleep: false }),
+      ),
+    );
+    expect(timeline.items.filter((item) => item.kind === "event")).toHaveLength(100);
+  });
+
+  it("stops at 1000 entries of one series and logs the series without its content", async () => {
+    const space = await newSpace();
+    // Each occurrence lasts three years, so far more than a thousand of them overlap the window.
+    const series = await createEvent(space, {
+      name: "Endless retreat",
+      date: "2024-01-01",
+      endDate: "2026-12-31",
+      recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+    });
+    const token = await createLink(space.editor);
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      expect(await readFeed(token)).toHaveLength(1000);
+      expect(warn.mock.calls.map(([fields]) => fields)).toEqual([{ seriesId: series, maxEntries: 1000 }]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("Endless retreat");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("leaves out an event the member hid, for that member only, and reads each member's own day", async () => {
     const space = await newSpace();
     const shared = await createEvent(space, { name: "Shared", date: "2026-12-03", timeFrom: "09:00" });
@@ -374,6 +434,34 @@ describe("a link that ended", () => {
     expect(await feedRows(space.id, removed)).toBe(0);
     expect(await feedRows(space.id, stays)).toBe(1);
   });
+
+  it.each<TenantStatus>(["suspended", "deleting"])(
+    "answers like an unknown token while the member's account is %s, and keeps its row",
+    async (status) => {
+      const space = await newSpace();
+      await createEvent(space, { name: "Dinner", date: "2026-12-03", timeFrom: "19:00" });
+      const token = await createLink(space.viewer);
+      const otherToken = await createLink(space.editor);
+      const { rows } = await adminPool.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE id = $1", [
+        space.viewer.userId,
+      ]);
+      const accountTenantId = rows[0]!.tenant_id;
+      const moveAccount = (from: TenantStatus, to: TenantStatus) =>
+        runAsSystem("test", () =>
+          withTransaction(pool, (client) => transitionTenantStatus(client, accountTenantId, [from], to)),
+        );
+      expect(summaries(await readFeed(token))).toEqual(["Dinner"]);
+
+      await moveAccount("active", status);
+
+      expect(await feedOf(token)).toBeNull();
+      expect(summaries(await readFeed(otherToken))).toEqual(["Dinner"]);
+      expect(await feedRows(space.id, space.viewer)).toBe(1);
+
+      await moveAccount(status, "active");
+      expect(summaries(await readFeed(token))).toEqual(["Dinner"]);
+    },
+  );
 
   it("refuses the read of a member whose membership ended after the link was looked up", async () => {
     const space = await newSpace();

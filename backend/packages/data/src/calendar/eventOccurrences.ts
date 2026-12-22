@@ -11,6 +11,7 @@ import {
   type EventSeriesDefinition,
   type SyncedEventSeriesDefinition,
 } from "./eventSeries.js";
+import { logger } from "./logger.js";
 import { expandRecurringSeries, shiftDays } from "./recurrenceExpansion.js";
 import { namesLocalStart, readEventTimeZone, scheduleInTenantZone } from "./syncedEventFields.js";
 import {
@@ -24,10 +25,13 @@ import {
 } from "./timelineRead.js";
 import type { CalendarEventOccurrence, CalendarTimelineContext, CalendarTimelineItem } from "./timelineSources.js";
 
-/** Earliest first. */
+/** Earliest first; the default of `maxEntriesPerSeries`. */
 export const MAX_OCCURRENCES_PER_SERIES = 100;
 
-export type EventOccurrenceRange = Pick<CalendarTimelineContext, "from" | "to" | "timezone" | "lookups">;
+export type EventOccurrenceRange = Pick<
+  CalendarTimelineContext,
+  "from" | "to" | "timezone" | "lookups" | "maxEntriesPerSeries"
+>;
 
 /**
  * Candidates have an object `recurrence` or a string `recurrenceRule` and are not occurrence items;
@@ -266,7 +270,7 @@ function isTaken(plan: SeriesPlan, occurrence: PlannedOccurrence, items: Occurre
  *   rule date is never also virtual.
  * - Dates are shifted as dates and wall-clock times in the series' zone, never instants, so DST there does not move
  *   an occurrence.
- * - At most `MAX_OCCURRENCES_PER_SERIES` per series; the caller bounds the range.
+ * - At most `range.maxEntriesPerSeries` per series, else `MAX_OCCURRENCES_PER_SERIES`; the caller bounds the range.
  *
  * The statement count does not depend on the number of series.
  */
@@ -296,6 +300,7 @@ export async function expandEventOccurrences(
     range,
   );
 
+  const { maxEntriesPerSeries } = range;
   const entries: CalendarEventOccurrence[] = [];
   for (const plan of plans) {
     const { item: seriesItem } = plan;
@@ -339,7 +344,10 @@ export async function expandEventOccurrences(
       });
     }
     own.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1));
-    entries.push(...own.slice(0, MAX_OCCURRENCES_PER_SERIES));
+    if (maxEntriesPerSeries !== undefined && own.length >= maxEntriesPerSeries) {
+      logger.warn({ seriesId: seriesItem.id, maxEntries: maxEntriesPerSeries }, "Event series reached its entry limit");
+    }
+    entries.push(...own.slice(0, maxEntriesPerSeries ?? MAX_OCCURRENCES_PER_SERIES));
   }
   return entries;
 }

@@ -203,6 +203,11 @@ export interface CalendarTimelineContext {
   at: Date;
   /** `false` for a caller without access to the sensitive sleep databases (an ungranted run, an `/mcp` session). */
   includeSleep: boolean;
+  /**
+   * How many entries of one Event series are kept, earliest first; `MAX_OCCURRENCES_PER_SERIES` when absent. A series
+   * that reaches a number given here is logged.
+   */
+  maxEntriesPerSeries?: number;
   lookups: CalendarTimelineLookups;
 }
 
