@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskReminder
@@ -45,18 +46,24 @@ private val SCHEMA = """{
       ${property("alertMinutes", "number", true)},
       ${property("travelMinutes", "number", true)},
       ${property("response", "select", true)},
-      ${property("privateNote", "longText", true)}
+      ${property("privateNote", "longText", true)},
+      ${property("timelineVisibility", "select", true)}
     ]},
     {"databaseId":"db-task","key":"tasks","name":"Tasks","properties":[
       ${property("name", "title", false)},
       ${property("notifications", "checkbox", true)},
-      ${property("alarm", "checkbox", true)}
+      ${property("alarm", "checkbox", true)},
+      ${property("timelineVisibility", "select", true)}
     ]}
   ]
 }"""
 
 private const val STORED =
     """{"id":"stored","databaseId":"db-task","version":"9","properties":{"name":"Water","date":"2026-12-24"}}"""
+
+/** The stored occurrence the unstored ones of the task series `s2` are read from. */
+private const val TASK_ROW = """{"id":"row-1","databaseId":"db-task","version":"2","properties":{"name":"Water",""" +
+    """"date":"2026-12-23","status":"notDone","seriesId":"s2","occurrenceDate":"2026-12-23"}}"""
 
 private data class SeriesRequest(val method: String, val path: String, val body: JsonObject?)
 
@@ -90,6 +97,8 @@ class HttpSpaceSeriesTest {
         val path = request.url.encodedPath.removePrefix(WIRE_SPACE)
         when {
             path == "/api/schema" -> json(SCHEMA)
+            path == "/api/databases" -> json("""{"databases":[{"id":"db-task","key":"tasks","name":"Tasks"}]}""")
+            path == "/api/databases/db-task/query" -> json("""{"items":[$TASK_ROW],"nextCursor":null}""")
             path == "/api/events/series/s1/split" ->
                 json("""{"id":"split","version":"5","properties":{"date":"2026-12-24"}}""")
             else -> json(STORED)
@@ -103,12 +112,15 @@ class HttpSpaceSeriesTest {
             SeriesRequest(requests[index].method.value, requests[index].url.encodedPath, body)
         }
 
+    /** The requests of [sent] that change something: neither a read nor a query. */
+    private fun Recorder.changes() = sent().filterNot { it.method == "GET" || it.path.endsWith("/query") }
+
     private fun calendarIn(recorder: Recorder) =
         HttpCalendarRepository(recorder.api.inSpace(SPACE_A), CalendarChanges())
 
-    private fun itemsIn(recorder: Recorder): HttpItemRepository {
+    private fun itemsIn(recorder: Recorder, viewer: Boolean = false): HttpItemRepository {
         val api = recorder.api.inSpace(SPACE_A)
-        return HttpItemRepository(ItemsApi(api), ItemWrites(api)) { "2026-12-24" }
+        return HttpItemRepository(ItemsApi(api), ItemWrites(api), onlyReads = { viewer }) { "2026-12-24" }
     }
 
     private fun newItem(kind: CalendarEntryKind, repeat: CalendarRepeat = CalendarRepeat.NEVER) = NewCalendarItem(
@@ -318,6 +330,73 @@ class HttpSpaceSeriesTest {
             writes,
         )
     }
+
+    /** An occurrence of [series] on [DAY]; [id] is its own id once it is stored. */
+    private fun occurrenceOf(kind: ItemKind, series: String, id: String = "$series@$DAY") = WorkItem(
+        kind,
+        id,
+        "1",
+        "Water",
+        Schedule("$DAY", null, null),
+        series = SeriesPlace(series, "$DAY"),
+    )
+
+    private fun ownValues(id: String, vararg values: Pair<String, JsonPrimitive>) = SeriesRequest(
+        "PUT",
+        "$WIRE_SPACE/api/items/$id/personal",
+        JsonObject(mapOf("values" to JsonObject(mapOf(*values)))),
+    )
+
+    /** Each change of a member's own values: its kind of item and the values it writes. */
+    private val ownChanges: List<Triple<ItemKind, ItemChange, Array<Pair<String, JsonPrimitive>>>> = listOf(
+        Triple(
+            ItemKind.EVENT,
+            ItemChange.Response(EventResponse.DECLINED),
+            arrayOf("response" to JsonPrimitive("declined")),
+        ),
+        Triple(ItemKind.EVENT, ItemChange.Alert(5), arrayOf("alertMinutes" to JsonPrimitive(5))),
+        Triple(ItemKind.EVENT, ItemChange.Travel(30), arrayOf("travelMinutes" to JsonPrimitive(30))),
+        Triple(ItemKind.EVENT, ItemChange.PrivateNote("Mine"), arrayOf("privateNote" to JsonPrimitive("Mine"))),
+        Triple(ItemKind.EVENT, ItemChange.InMyDay(false), arrayOf("timelineVisibility" to JsonPrimitive("hidden"))),
+        Triple(ItemKind.TASK, ItemChange.InMyDay(true), arrayOf("timelineVisibility" to JsonPrimitive("shown"))),
+        Triple(
+            ItemKind.TASK,
+            ItemChange.Reminder(TaskReminder.ALARM),
+            arrayOf("notifications" to JsonPrimitive(true), "alarm" to JsonPrimitive(true)),
+        ),
+    )
+
+    @Test fun `a viewer's own value of an occurrence that is not stored goes to the item of its series`() = runTest {
+        ownChanges.forEach { (kind, change, values) ->
+            val recorder = recorder()
+            val series = if (kind == ItemKind.EVENT) "s1" else "s2"
+
+            val answer = itemsIn(recorder, viewer = true).update(occurrenceOf(kind, series), change)
+
+            val shown = assertIs<RepositoryResult.Content<WorkItem>>(answer, "$change").value
+            assertEquals("$series@$DAY", shown.id, "$change")
+            val target = if (kind == ItemKind.EVENT) "s1" else "row-1"
+            assertEquals(listOf(ownValues(target, *values)), recorder.changes(), "$change")
+        }
+    }
+
+    @Test fun `an editor's own value of an occurrence stores it first and one of a stored occurrence is its own`() =
+        runTest {
+            ownChanges.forEach { (kind, change, values) ->
+                val (family, series) = if (kind == ItemKind.EVENT) "events" to "s1" else "tasks" to "s2"
+                val storing =
+                    SeriesRequest("POST", "$WIRE_SPACE/api/$family/series/$series/occurrences/$DAY", null)
+                val editor = recorder()
+                itemsIn(editor).update(occurrenceOf(kind, series), change)
+                assertEquals(listOf(storing, ownValues("stored", *values)), editor.changes(), "$change")
+
+                listOf(true, false).forEach { viewer ->
+                    val recorder = recorder()
+                    itemsIn(recorder, viewer).update(occurrenceOf(kind, series, id = "stored"), change)
+                    assertEquals(listOf(ownValues("stored", *values)), recorder.changes(), "$change viewer=$viewer")
+                }
+            }
+        }
 
     @Test fun `the habit of a series is not sent from a space`() = runTest {
         val recorder = recorder()

@@ -21,8 +21,9 @@ import kotlinx.serialization.json.put
 
 /**
  * The spaces of the person, `GET /api/spaces` and the routes below it, and their invitations, `GET
- * /api/space-invitations` and its answers. The three reads are kept on the device ([OfflineRoutes]); no write is
- * queued, so without a connection a write fails as unavailable.
+ * /api/space-invitations` and its answers. The three reads are kept on the device ([OfflineRoutes]); [currentMembers]
+ * reads the members past what is kept, and leaves that as it is. No write is queued, so without a connection a write
+ * fails as unavailable.
  */
 class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository {
 
@@ -48,7 +49,15 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
             .spaceOutcome { ignoreBody() }
 
     override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
-        api.send(HttpMethod.Get, "/api/spaces/$spaceId/members").spaceOutcome {
+        membersIn(api.send(HttpMethod.Get, membersPath(spaceId)))
+
+    override suspend fun currentMembers(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
+        membersIn(api.readFromServer(membersPath(spaceId)).also { api.offline?.observed(it) })
+
+    private fun membersPath(spaceId: String) = "/api/spaces/$spaceId/members"
+
+    private suspend fun membersIn(answer: ApiResponse): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
+        answer.spaceOutcome {
             decode<SpaceMembersDto>().then { dto -> dto.members.mapAll { it.toMember() } }
         }
 

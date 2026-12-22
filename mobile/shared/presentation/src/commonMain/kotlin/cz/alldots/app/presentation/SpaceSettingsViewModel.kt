@@ -64,7 +64,7 @@ class SpaceSettingsViewModel internal constructor(
                 write(invites = true) { spaces.invite(spaceId, action.email, action.role) }
             }
             is SpaceSettingsAction.Revoke -> if (current.invitations.any { it.id == action.invitationId }) {
-                write { spaces.revoke(spaceId, action.invitationId) }
+                write(namesRow = true) { spaces.revoke(spaceId, action.invitationId) }
             }
             is SpaceSettingsAction.Delete -> if (action.name == current.name) {
                 write(endsScreen = true) { spaces.delete(spaceId, action.name) }
@@ -88,13 +88,13 @@ class SpaceSettingsViewModel internal constructor(
     private fun onMemberAction(action: SpaceSettingsAction, current: SpaceSettingsState) {
         when (action) {
             is SpaceSettingsAction.ChangeRole -> if (action.role != SpaceRole.OWNER && current.manages(action.userId)) {
-                write { spaces.changeRole(spaceId, action.userId, action.role) }
+                write(namesRow = true) { spaces.changeRole(spaceId, action.userId, action.role) }
             }
             is SpaceSettingsAction.Remove -> if (current.manages(action.userId)) {
-                write { spaces.remove(spaceId, action.userId) }
+                write(namesRow = true) { spaces.remove(spaceId, action.userId) }
             }
             is SpaceSettingsAction.TransferOwnership -> if (current.manages(action.userId)) {
-                write { spaces.transferOwnership(spaceId, action.userId) }
+                write(namesRow = true) { spaces.transferOwnership(spaceId, action.userId) }
             }
             is SpaceSettingsAction.SaveProfile,
             is SpaceSettingsAction.Invite,
@@ -140,13 +140,16 @@ class SpaceSettingsViewModel internal constructor(
      * Runs a write; [endsScreen] says that its success leaves the person without the space, so the screen ends
      * without reading it again, [invites] that its success is the confirmation of an invitation, and [shows] the
      * address of a feed link its success made, which the state then shows once, and [revokesFeedLink] that its
-     * success ended the member's feed link.
+     * success ended the member's feed link. [namesRow] says that the write names a member or an invitation: one the
+     * server does not have any more is not a failure, the space is read again and shows who is there now. Any other
+     * write that is answered not found ends the screen.
      */
     private fun <T> write(
         endsScreen: Boolean = false,
         invites: Boolean = false,
         shows: (T) -> String? = { null },
         revokesFeedLink: Boolean = false,
+        namesRow: Boolean = false,
         call: suspend () -> RepositoryResult<SpaceOutcome<T>>,
     ) {
         if (state.value.working) return
@@ -156,13 +159,11 @@ class SpaceSettingsViewModel internal constructor(
             ensureActive()
             val address = when (written) {
                 is SpaceWrite.Done -> shows(written.value)
-                is SpaceWrite.Failed -> {
-                    if (written.failure.refusal == SpaceRefusal.NOT_FOUND) {
-                        endScreen()
-                    } else {
-                        update { it.copy(working = false, writeFailure = written.failure) }
-                    }
-                    return@launch
+                is SpaceWrite.Failed -> when {
+                    written.failure.refusal != SpaceRefusal.NOT_FOUND ->
+                        return@launch update { it.copy(working = false, writeFailure = written.failure) }
+                    namesRow -> null
+                    else -> return@launch endScreen()
                 }
             }
             if (endsScreen) return@launch endScreen()
@@ -198,7 +199,7 @@ class SpaceSettingsViewModel internal constructor(
     }
 
     private suspend fun readDetails(space: Space): SpaceRead {
-        val members = spaceWrite { spaces.members(spaceId) }
+        val members = spaceWrite { spaces.currentMembers(spaceId) }
         val invitations = if (space.role == SpaceRole.OWNER) {
             spaceWrite { spaces.invitations(spaceId) }
         } else {

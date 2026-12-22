@@ -7,8 +7,8 @@ import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedEvent
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -17,13 +17,14 @@ data class ItemMergeProposal(val id: String, val spaceName: String, val spaceEve
 
 /**
  * The merge proposals of the personal event of a Podrobnosti sheet: the space events it looks like, each of which the
- * person accepts or keeps apart. A failed read keeps what the sheet shows. [changed] runs whenever what the flow holds
+ * person accepts or keeps apart. An accepted one goes out after the edits of the sheet before it ([writes]) and is not
+ * sent when one of them failed. A failed read keeps what the sheet shows. [changed] runs whenever what the flow holds
  * may have changed; [merged] runs with the space event once a proposal was accepted, and [failed] with the reason when
  * a request failed for no reason the person can read.
  */
 internal class ItemMergeFlow(
     private val merges: EventMergeRepository,
-    private val scope: CoroutineScope,
+    private val writes: ItemDetailsWrites,
     private val eventId: () -> String,
     private val changed: () -> Unit,
     private val merged: (SharedEvent) -> Unit,
@@ -41,6 +42,7 @@ internal class ItemMergeFlow(
 
     /** The proposals that are not open any more, which a read started before they were decided may still list. */
     private val closed = mutableSetOf<String>()
+    private val scope = writes.scope
     private var loadJob: Job? = null
 
     fun load() {
@@ -62,31 +64,41 @@ internal class ItemMergeFlow(
         merging = true
         refusal = null
         changed()
-        scope.launch {
-            val result = guarded { merges.accept(proposalId) }
-            ensureActive()
-            when (result) {
-                is RepositoryResult.Content -> when (val outcome = result.value) {
-                    is EventMergeOutcome.Merged -> {
-                        close(proposalId)
-                        merged(outcome.event)
-                    }
-                    is EventMergeOutcome.Refused -> {
-                        merging = false
-                        refusal = outcome.refusal
-                    }
-                    EventMergeOutcome.Gone -> {
-                        merging = false
-                        close(proposalId)
-                    }
+        writes.afterEdits(
+            send = {
+                val result = guarded { merges.accept(proposalId) }
+                currentCoroutineContext().ensureActive()
+                ended(proposalId, result)
+            },
+            unsent = {
+                merging = false
+                changed()
+            },
+        )
+    }
+
+    private fun ended(proposalId: String, result: RepositoryResult<EventMergeOutcome>) {
+        when (result) {
+            is RepositoryResult.Content -> when (val outcome = result.value) {
+                is EventMergeOutcome.Merged -> {
+                    close(proposalId)
+                    merged(outcome.event)
                 }
-                is RepositoryResult.Failure -> {
+                is EventMergeOutcome.Refused -> {
                     merging = false
-                    failed(result.kind)
+                    refusal = outcome.refusal
+                }
+                EventMergeOutcome.Gone -> {
+                    merging = false
+                    close(proposalId)
                 }
             }
-            changed()
+            is RepositoryResult.Failure -> {
+                merging = false
+                failed(result.kind)
+            }
         }
+        changed()
     }
 
     fun dismiss(proposalId: String) {

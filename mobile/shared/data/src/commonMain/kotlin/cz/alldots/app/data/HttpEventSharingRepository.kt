@@ -30,7 +30,8 @@ private const val PROJECT_FIELD = "projectId"
 
 /**
  * Moving an event of the person's own tenant into a space, `POST /api/events/:id/attach-to-space` of the personal api.
- * No write is queued: without a connection it fails as unavailable.
+ * It is not queued: it goes out after every change that waits on the device, and fails without having been sent when
+ * they do not reach the server ([AuthenticatedApi.send]).
  */
 class HttpEventSharingRepository(private val api: AuthenticatedApi) : EventSharingRepository {
 
@@ -45,7 +46,8 @@ class HttpEventSharingRepository(private val api: AuthenticatedApi) : EventShari
             put("projectId", projectId)
             put("privateDetails", privateDetails)
         }
-        val answer = api.send(HttpMethod.Post, "/api/events/$eventId/attach-to-space", body = body.toString())
+        val path = "/api/events/$eventId/attach-to-space"
+        val answer = api.send(HttpMethod.Post, path, body = body.toString(), goesLast = true)
         val refusal = (answer as? ApiResponse.Failure)?.refusal()
         return if (refusal == null) {
             answer.decode<SharedEventDto>().map { EventShareOutcome.Shared(SharedEvent(it.spaceId, it.eventId)) }

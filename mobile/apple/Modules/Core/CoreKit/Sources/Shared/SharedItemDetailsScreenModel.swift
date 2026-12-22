@@ -54,6 +54,7 @@ extension SharedItemDetailsScreenModel {
         mapped.responseGoesToCalendar = state.responseGoesToCalendar
         mapped.cancelled = state.cancelled
         mapped.bindingReadOnly = state.bindingReadOnly
+        mapped.ownValuesOfSeries = state.ownValuesOfSeries
         mapped.bindingRefused = state.bindingRefused
         mapped.timezone = state.timezone
         return mapped

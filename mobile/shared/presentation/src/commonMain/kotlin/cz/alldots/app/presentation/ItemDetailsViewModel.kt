@@ -33,7 +33,9 @@ import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.pathMatches
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -70,6 +72,32 @@ internal class ItemDetailsDependencies(
     val habits: HabitsRepository = details.habits
 }
 
+/**
+ * The edits of a Podrobnosti sheet, which run in [scope] one at a time in the order they were asked for, and the
+ * requests that move the event out of the personal calendar, which run [afterEdits]. The other requests of the sheet (a
+ * delete, invitations, the habit, a dismissed merge) take no turn here.
+ */
+internal class ItemDetailsWrites(val scope: CoroutineScope) {
+    private val turn = Mutex()
+    private var failures = 0
+
+    suspend fun inTurn(write: suspend () -> Unit) = turn.withLock { write() }
+
+    /** An edit did not reach the server. */
+    fun failed() {
+        failures += 1
+    }
+
+    /**
+     * Runs [send] once every edit asked for before this call ended, or [unsent] when one of them failed since: the
+     * event would leave without that edit, and what the person is told is why it failed.
+     */
+    fun afterEdits(send: suspend () -> Unit, unsent: () -> Unit) {
+        val failedBefore = failures
+        scope.launch { inTurn { if (failures == failedBefore) send() else unsent() } }
+    }
+}
+
 /** The repositories only the Podrobnosti sheet reads: the attendance of an event and the habit of a task. */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -78,12 +106,14 @@ class DetailRepositories(val attendance: EventAttendanceRepository, val habits: 
 /**
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
  * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
- * the server holds, unless another write is under way, which brings the item itself. Text typed into a field arrives
- * only when it is committed. A change of the title, the place or the time of an occurrence of a repeating event first
- * asks whether it is for this occurrence alone or for the later ones too, and is written once it is answered; for the
- * later ones, the series is split at the occurrence. A change of the
- * title, the place or the time is told to the calendar ([CalendarChanges.edits]) as it is made and again when its write
- * ended or failed, so the calendar shows it as the sheet does.
+ * the server holds, unless another write is under way, which brings the item itself. Moving a personal event into a
+ * space and accepting its merge wait for the edits before them and are not sent after one that failed
+ * ([ItemDetailsWrites]); until they end no edit is taken, and a notice says so. Text typed into a field arrives only
+ * when it is committed. A change of the title, the place or the time of an occurrence of a repeating event first asks
+ * whether it is for this occurrence alone or for the later ones too, and is written once it is answered; for the later
+ * ones, the series is split at the occurrence. A change of the title, the place or the time is told to the calendar
+ * ([CalendarChanges.edits]) as it is made and again when its write ended or failed, so the calendar shows it as the
+ * sheet does.
  *
  * The item is read again whenever the server reports a change of the calendar or the invitations, or the window
  * learns of a change made outside it ([ItemChanges.elsewhere]; the window's own writes, this sheet's included, are not
@@ -111,8 +141,11 @@ class ItemDetailsViewModel internal constructor(
     private var timezone: String? = null
     private var zoneJob: Job? = null
     private var choicesJob: Job? = null
-    private val writes = Mutex()
+    private val writes = ItemDetailsWrites(viewModelScope)
     private var pendingWrites = 0
+
+    /** The refusals of bound events in the space that this sheet shows no message for: from before it, or shown. */
+    private var seenRefusals = dependencies.access?.bindingRefusals?.value.orEmpty()
 
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: ItemChange? = null
@@ -137,7 +170,7 @@ class ItemDetailsViewModel internal constructor(
         dependencies.sharing?.takeIf { kind == ItemKind.EVENT && dependencies.access == null }?.let { sharing ->
             ItemShareFlow(
                 sharing,
-                viewModelScope,
+                writes,
                 eventId = { item?.id ?: itemId },
                 changed = { publish() },
                 answered = { event ->
@@ -159,8 +192,8 @@ class ItemDetailsViewModel internal constructor(
         dependencies.merges?.takeIf { kind == ItemKind.EVENT && dependencies.access == null }?.let { merges ->
             ItemMergeFlow(
                 merges,
-                viewModelScope,
-                eventId = { item?.let { it.series?.seriesId ?: it.id } ?: itemId },
+                writes,
+                eventId = ::masterId,
                 changed = { publish() },
                 merged = { event -> leaveFor(event) },
                 failed = { failure -> update { it.copy(notice = failure) } },
@@ -173,7 +206,7 @@ class ItemDetailsViewModel internal constructor(
             ItemBindingFlow(
                 bindings,
                 viewModelScope,
-                eventId = { item?.let { it.series?.seriesId ?: it.id } ?: itemId },
+                eventId = ::masterId,
                 members = { userIds ->
                     names = dependencies.directory?.namesFor(userIds, names) ?: names
                     names?.views(userIds).orEmpty()
@@ -208,6 +241,9 @@ class ItemDetailsViewModel internal constructor(
             readOnly = only
             update { it }
         }
+        dependencies.access?.let { access ->
+            viewModelScope.launch { access.bindingRefusals.collect { showBindingRefusal() } }
+        }
         followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
             habitsEnabled = enabled
             if (enabled) habit?.refresh()
@@ -221,19 +257,28 @@ class ItemDetailsViewModel internal constructor(
 
     override val lifelong: (ItemDetailsState) -> ItemDetailsState
         get() = { state ->
-            state.copy(inSpace = dependencies.access != null, readOnly = readOnly, timezone = timezone)
+            state.copy(
+                inSpace = dependencies.access != null,
+                readOnly = readOnly,
+                ownValuesOfSeries = readOnly && item?.isUnstoredOccurrence == true,
+                timezone = timezone,
+            )
         }
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemDetailsAction) {
-        if (action.ignoredBy(this, readOnly || calendarBinding?.locks(dependencies.directory?.me) == true)) return
+        val locked = readOnly || calendarBinding?.locks(dependencies.directory?.me) == true
+        if (action.ignoredBy(this, locked)) return
         when (action) {
             ItemDetailsAction.Retry -> load(silent = false)
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null, bindingRefused = false) }
             ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
-            ItemDetailsAction.Delete -> delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
-            ItemDetailsAction.DeleteFollowing -> delete(undoable = false) { dependencies.items.deleteFollowing(it) }
-            is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
+            ItemDetailsAction.Delete ->
+                if (staying()) delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
+            ItemDetailsAction.DeleteFollowing ->
+                if (staying()) delete(undoable = false) { dependencies.items.deleteFollowing(it) }
+            // The change was asked for while the person could still make it: a locked sheet only ends the question.
+            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeUnless { locked || !staying() })
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
@@ -257,8 +302,19 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse,
             is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
-            -> edit(action)
+            -> if (staying()) edit(action)
         }
+    }
+
+    /**
+     * Whether the event stays where it is. While a share or an accepted merge takes it out of the personal calendar, or
+     * once one did, a change could only wait for it and then find the event gone, so the person is told that it was not
+     * made.
+     */
+    private fun staying(): Boolean {
+        val leaving = share?.leaving == true || merge?.merging == true
+        if (leaving) update { it.copy(notice = FailureKind.REJECTED) }
+        return !leaving
     }
 
     private fun edit(action: ItemDetailsAction) {
@@ -337,19 +393,23 @@ class ItemDetailsViewModel internal constructor(
                         it.copy(phase = ItemDetailsPhase.ERROR, failure = result.kind)
                     }
                 }
-                is RepositoryResult.Content -> {
-                    names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
-                    ensureActive()
-                    item = result.value
-                    publish()
-                    meeting?.load()
-                    habit?.refresh()
-                    calendarBinding?.load()
-                    merge?.load()
-                    if (result.value.onWritableAccountCalendar) share?.loadSpaces()
-                }
+                is RepositoryResult.Content -> show(result.value)
             }
         }
+    }
+
+    /** Shows [found], the item as it was just read, and reads what the sheet shows beside it. */
+    private suspend fun show(found: WorkItem) {
+        names = dependencies.directory?.namesFor(found.mentionedUsers(), names) ?: names
+        currentCoroutineContext().ensureActive()
+        item = found
+        publish()
+        showBindingRefusal()
+        meeting?.load()
+        habit?.refresh()
+        calendarBinding?.load()
+        merge?.load()
+        if (found.onWritableAccountCalendar) share?.loadSpaces()
     }
 
     /** Reads the item again after a change elsewhere; an answer that comes back while the sheet writes is dropped. */
@@ -362,17 +422,7 @@ class ItemDetailsViewModel internal constructor(
             ensureActive()
             if (pendingWrites > 0) return@launch
             when {
-                result is RepositoryResult.Content -> {
-                    names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
-                    ensureActive()
-                    item = result.value
-                    publish()
-                    meeting?.load()
-                    habit?.refresh()
-                    calendarBinding?.load()
-                    merge?.load()
-                    if (result.value.onWritableAccountCalendar) share?.loadSpaces()
-                }
+                result is RepositoryResult.Content -> show(result.value)
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
                     // A merge or a share removes the personal event: the sheet then leaves for the space event instead.
                     when {
@@ -409,7 +459,7 @@ class ItemDetailsViewModel internal constructor(
             var told = false
             try {
                 // The answer is applied before the next write starts, so the next write names the version of this one.
-                writes.withLock {
+                writes.inTurn {
                     val refusals = bindingRefusals()
                     val latest = item ?: current
                     // A split moves the later occurrences by as far as the change moves this one, so it is measured
@@ -430,6 +480,7 @@ class ItemDetailsViewModel internal constructor(
                     }
                     ensureActive()
                     pendingWrites -= 1
+                    if (result is RepositoryResult.Failure) writes.failed()
                     told = true
                     dependencies.calendar.ended(shown, result)
                     when (result) {
@@ -503,20 +554,31 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    /** How many writes of the member's the server refused for a bound event so far. */
-    private fun bindingRefusals(): Int = dependencies.access?.bindingRefusals?.value ?: 0
+    /** The event a calendar binding and a merge proposal name: the series of an occurrence, else the event itself. */
+    private fun masterId(): String = item?.let { it.series?.seriesId ?: it.id } ?: itemId
+
+    /** How many writes of the member's the server refused so far because the event of the sheet is bound. */
+    private fun bindingRefusals(): Int = dependencies.access?.bindingRefusals?.value?.get(masterId()) ?: 0
 
     /**
-     * Shows why a write failed: a message of its own when the server refused it because the event is synced with
-     * another member's calendar (a refusal counted since [refusals]), which leaves the rest of the space writable, else
-     * the notice of its failure.
+     * Shows the message of a write the server refused because the event of the sheet is synced with another member's
+     * calendar, once for each refusal since the sheet opened: one of a write that waited in the queue comes after the
+     * sheet took its change for written. It leaves the rest of the space writable.
+     */
+    private fun showBindingRefusal() {
+        val refusals = dependencies.access?.bindingRefusals?.value ?: return
+        val event = masterId()
+        if (refusals[event] == seenRefusals[event]) return
+        seenRefusals = refusals
+        update { it.copy(bindingRefused = true) }
+    }
+
+    /**
+     * Shows why a write failed: the message of [showBindingRefusal] when the server refused it for the binding (a
+     * refusal counted since [refusals]), else the notice of its failure.
      */
     private fun failed(kind: FailureKind, refusals: Int) {
-        if (bindingRefusals() != refusals) {
-            update { it.copy(bindingRefused = true) }
-        } else {
-            update { it.copy(notice = kind) }
-        }
+        if (bindingRefusals() != refusals) showBindingRefusal() else update { it.copy(notice = kind) }
     }
 
     /**

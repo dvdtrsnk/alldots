@@ -198,6 +198,10 @@ class AuthenticatedApi(
         return response
     }
 
+    /**
+     * Sends a request and answers what came back. [goesLast] is for a write that moves an item away from the personal
+     * tenant: it goes out only after every change that waits on the device ([OfflineLayer.sendLast]).
+     */
     suspend fun send(
         method: HttpMethod,
         path: String,
@@ -206,6 +210,7 @@ class AuthenticatedApi(
         extraHeaders: List<Pair<String, String>> = emptyList(),
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
+        goesLast: Boolean = false,
     ): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
@@ -216,18 +221,10 @@ class AuthenticatedApi(
         val layer = offline
         val response = when {
             layer == null -> transmit(session, request)
+            goesLast -> layer.sendLast(session, request) { transmit(session, it) }
             OfflineRoutes.keeps(method, path) -> layer.read(session, request) { transmit(session, it) }
             queued != null -> layer.write(session, queued, request) { transmit(session, it) }
-            else -> {
-                if (method == HttpMethod.Get) layer.writes.drained()
-                val sent = transmit(session, request)
-                if (sent is ApiResponse.Success && OfflineRoutes.changesKept(method, path)) {
-                    layer.wrote()
-                } else {
-                    layer.observed(sent)
-                }
-                sent
-            }
+            else -> layer.passOn(request) { transmit(session, it) }
         }
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
@@ -384,6 +381,18 @@ private fun refusalOf(stored: StoredSession?): ApiResponse.Failure = if (stored 
     ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
 } else {
     ApiResponse.Failure(FailureKind.NOT_FOUND, AuthenticatedApi.NOT_FOUND_STATUS)
+}
+
+/** Sends [request], which is outside the offline set and not queued; a read waits until the queue is sent. */
+private suspend fun OfflineLayer.passOn(
+    request: ApiRequest,
+    transmit: suspend (ApiRequest) -> ApiResponse,
+): ApiResponse {
+    if (request.method == HttpMethod.Get) writes.drained()
+    val response = transmit(request)
+    val changesKept = OfflineRoutes.changesKept(request.method, request.path)
+    if (response is ApiResponse.Success && changesKept) wrote() else observed(response)
+    return response
 }
 
 private fun wirePath(spaceId: String?, path: String): String = spaceId?.let { "/api/spaces/$it$path" } ?: path

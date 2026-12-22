@@ -335,6 +335,7 @@ class HttpSpacesRepositoryOfflineTest {
     private val directory = newTestDirectory()
     private val requests = mutableListOf<String>()
     private var reachable = true
+    private var members = MEMBERS
 
     private fun TestScope.repository(): HttpSpacesRepository {
         val engine = MockEngine { request ->
@@ -342,7 +343,7 @@ class HttpSpacesRepositoryOfflineTest {
             requests += "${request.method.value} ${request.url.encodedPath}"
             val body = when (request.url.encodedPath) {
                 "/api/spaces" -> if (request.method == HttpMethod.Get) SPACES else """{"space":$SPACE}"""
-                "/api/spaces/s1/members" -> MEMBERS
+                "/api/spaces/s1/members" -> members
                 "/api/space-invitations" -> OFFERS
                 else -> """{"ok":true}"""
             }
@@ -367,6 +368,21 @@ class HttpSpacesRepositoryOfflineTest {
         assertEquals(members, repository.members("s1").content())
         assertEquals(offers, repository.offers().content())
         assertEquals(sent, requests.size)
+    }
+
+    @Test fun `the current members are read from the server past the kept answer which stays as it was`() = runTest {
+        val repository = repository()
+        val kept = repository.members("s1").content()
+        members = MEMBERS.replace("\"left\"", "\"active\"")
+
+        val current = assertIs<SpaceOutcome.Done<List<SpaceMember>>>(repository.currentMembers("s1").content()).value
+
+        assertEquals(SpaceMemberState.ACTIVE, current.single { it.userId == "u3" }.state)
+        assertEquals(kept, repository.members("s1").content())
+        assertEquals(listOf("GET /api/spaces/s1/members", "GET /api/spaces/s1/members"), requests)
+
+        reachable = false
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), repository.currentMembers("s1"))
     }
 
     @Test fun `a write without a connection fails as unavailable and is not queued`() = runTest {

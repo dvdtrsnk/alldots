@@ -895,6 +895,15 @@ offline state
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 
+Two writes that move an event out of the personal tenant go out last: sharing it into a space and accepting its merge
+(`AuthenticatedApi.send` with `goesLast`, `OfflineLayer.sendLast`). They first replay the queue, even during a backoff
+or while the process counts itself offline, and write the kept note texts of the personal tenant, and they are sent only
+when the queue as stored is empty and no such text waits, with every id the device made replaced by the server's. When
+that takes longer than 10 seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the
+server refuses a queued write meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold
+them back. With nothing waiting they go out at once. Every other write outside the offline set goes out without this
+wait.
+
 A change on the server makes stale only the kept answers it can affect
 (`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)
 is what a frame names (`SyncFrame.keptChange`): the database and item of an `item` frame, the item of a page, a mail
@@ -954,63 +963,78 @@ event without opening it.
 An event of a space opens in the event sheet as a personal one does, with its Podrobnosti and its page, both over the
 space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/events/pages/:ref`, the event's tasks and
 the action items of its transcripts), and `SpaceContentSDK.meetingViewModel` builds the page over the space's api with
-Transcripts on. The page lists the event's tasks, its transcripts' action items and its recordings, with the recorder
-sending to the event's page in the space; its people, invitations, attendance and notes stay personal, so the page shows
-none of them and the invitee picker is empty. For a viewer (`MeetingState.readOnly`) the page adds and finishes nothing
-and shows no recorder or import. When the server refuses a viewer the page of an occurrence (`MeetingState.pageRefused`)
-the sheet drops its switch and keeps its Podrobnosti alone. The task and event routes of a space's recordings router
-open their sheets in the space. The Podrobnosti sheet of a space's task or event shows and writes the space's clock,
-wherever it was opened from; `ItemDetailsState.timezone` names the space's zone unless the person's is known to be the
-same, and the Apple sheet then says "Times are in <zone>" under the schedule of an item with a start time.
+Transcripts on. A change reported while a write of the page is under way does not cancel the write; the page is read
+once more when it ended. The page lists the event's tasks, its transcripts' action items and its recordings, with the
+recorder sending to the event's page in the space; its people, invitations, attendance and notes stay personal, so the
+page shows none of them and the invitee picker is empty. For a viewer (`MeetingState.readOnly`) the page adds and
+finishes nothing and shows no recorder or import. When the server refuses a viewer the page of an occurrence
+(`MeetingState.pageRefused`) the sheet drops its switch and keeps its Podrobnosti alone. The task and event routes of a
+space's recordings router open their sheets in the space. The Podrobnosti sheet of a space's task or event shows and
+writes the space's clock, wherever it was opened from; `ItemDetailsState.timezone` names the space's zone unless the
+person's is known to be the same, and the Apple sheet then says "Times are in <zone>" under the schedule of an item with
+a start time.
 
 A personal event moves into a space from its Podrobnosti sheet
-(`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads the
-event's `calendar` relation with its `kind` and `readOnly`, `ItemDetailsState.canShare` says it is an account calendar
-that takes changes and `shareSpaces` lists the spaces the person owns or edits. `ItemDetailsAction.LoadShareProjects`
-reads the projects of the picked space through that space's catalog, and `ShareToSpace` calls
-`POST /api/events/<id>/attach-to-space` (`EventSharingRepository`). A refusal (`EventShareRefusal`) is in
-`shareRefusal` and leaves the event as it was; success emits `SharedToSpace`, which the app routes to the event sheet of
-the space event. While a share runs and after it succeeded, a read that no longer finds the personal event does not close
-the sheet; when the share ends in a refusal or a failure, the sheet makes such a read again, so an event that is gone
-closes it. The Apple sheet asks before it moves the event.
+(`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads
+the event's `calendar` relation with its `kind` and `readOnly`, `ItemDetailsState.canShare` says it is an account
+calendar that takes changes and `shareSpaces` lists the spaces the person owns or edits.
+`ItemDetailsAction.LoadShareProjects` reads the projects of the picked space through that space's catalog, and
+`ShareToSpace` calls `POST /api/events/<id>/attach-to-space` (`EventSharingRepository`). The request waits for the edits
+of the sheet before it and names the event they left, then goes out last (above); after an edit that failed it is not
+sent and the notice of that edit stays. A refusal (`EventShareRefusal`) is in `shareRefusal` and leaves the event as it
+was; success emits `SharedToSpace`, which the app routes to the event sheet of the space event. While a share runs and
+after it succeeded, an edit or a delete asked for in the sheet is not made and shows the `REJECTED` notice, and a read
+that no longer finds the personal event does not close the sheet; when the share ends in a refusal or a failure, the
+sheet makes such a read again, so an event that is gone closes it. The Apple sheet asks before it moves the event.
 
-A personal event that looks like an event of one of the person's spaces has a merge proposal, which the Podrobnosti sheet
-offers; nothing merges until the person accepts it. The sheet of a personal event reads
+A personal event that looks like an event of one of the person's spaces has a merge proposal, which the Podrobnosti
+sheet offers; nothing merges until the person accepts it. The sheet of a personal event reads
 `GET /api/events/<id>/merge-proposals` (`EventMergeRepository`; the series' id for an occurrence) with every read of its
 item, and `ItemDetailsState.mergeProposals` names the space and its event for each; a failed read keeps what is shown.
 `AcceptMerge` calls `POST /api/calendar/merge-proposals/<id>/accept`: success announces the change and emits
 `SharedToSpace` with the space event, as sharing does. A `409 event_not_mergeable` sets `mergeRefusal` (`linkedContent`,
 `spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept or a dismissal while
-one runs is dropped. While an accept runs, a read that no longer finds the personal event does not close the sheet. `DismissMerge`
-calls `.../dismiss`, where a `404` counts as dismissed, and removes the proposal. Neither write is queued. The Apple
-sheet shows "This looks like <event> in <space>" with "Merge", which asks first, and "Keep apart".
+one runs is dropped. While an accept runs, a read that no longer finds the personal event does not close the sheet.
+`DismissMerge` calls `.../dismiss`, where a `404` counts as dismissed, and removes the proposal. Neither write is
+queued; an accept waits for the edits of the sheet and goes out last, as sharing does, and the sheet takes no edit
+meanwhile either. The Apple sheet shows "This looks like <event> in <space>" with "Merge", which asks first, and "Keep
+apart".
+
+The settings of a space list its members as the server has them (`SpacesRepository.currentMembers`, past the kept
+answer), while names and the member picker read the kept list (`members`). A `404` to an action on a member or an
+invitation means that row is gone: the space is read again and shown, and only a space that is gone closes the page. An
+open member picker reads its list again on every change the window learns of, keeps the marks and ignores a failed read.
 
 Every member of a space, a viewer included, has one calendar feed link of it, which the space settings page offers
 (`SpacesRepository.feedLink`, `replaceFeedLink` and `revokeFeedLink` call `/api/spaces/<id>/api/calendar/feed-link`).
 `SpaceSettingsState` holds whether the link is active and since when; the address of a link just made, the session's
-server address with the path the server answered, stays in `feedLinkUrl` only until the next write succeeds or the
-page is loaded again, because the server never shows it again. A failed write leaves the previous state with its failure.
-The Apple page offers Copy and Subscribe in Calendar (the same address with the `webcal` scheme) for that address, and
-asks before it replaces or revokes a link.
+server address with the path the server answered, stays in `feedLinkUrl` only until the next write succeeds or the page
+is loaded again, because the server never shows it again. A failed write leaves the previous state with its failure. The
+Apple page offers Copy and Subscribe in Calendar (the same address with the `webcal` scheme) for that address, and asks
+before it replaces or revokes a link.
 
-A space event can be bound to the calendars of several members, each with a role: the calendar its content is synced with
-(`sourceOfTruth`), a copy that follows it (`observer`) or the copy that carries a member's invitation (`attendee`). The
-Podrobnosti sheet of a space event reads `GET /api/events/<id>/bindings` (`EventBindingRepository`; the series' master
-for an occurrence, an empty list or `404` is no binding) with every read of its item, and the Events property
-`cancelled`. `ItemDetailsState.bindings` lists the active bindings, the source of truth first, each with its role and the
-member whose calendar it is, named from the space's members list (former members included); `bindingEnded` says the event
-has bindings but no active source of truth; `cancelled` says the provider deleted or cancelled the event. The Apple
-sheet says "Synced with <name>'s calendar" for the source of truth, "Also in <name>'s calendar" for an observer and
-"<name>'s invitation" for an attendee, or "No longer syncs with a calendar" for `bindingEnded`. `responseGoesToCalendar`
-holds when the person has an active `attendee` binding: their own answer to the event is then sent through their calendar,
-which the Apple sheet says under the answer's picker; this layer does not send it. While an active source of truth
-belongs to another member and its switch (`writeThrough`) is off, `bindingReadOnly` keeps the content read-only, every
-action but the member's own values and reminder being dropped as for a viewer; the rest of the space stays writable. A write the server refuses with `403 calendar_binding_read_only` is
-counted by the space's `SpaceAccess` (`bindingRefusals`) instead of ending the member's right to write, so the sheet shows
-`bindingRefused`, which `DismissNotice` clears, and reads the binding again. The member's switch is read and set on the
-space settings page through `SpacesRepository.writeThrough` and `setWriteThrough`
-(`/api/spaces/<id>/api/calendar/write-through`): an owner and an editor have it (`SpaceSettingsState.writeThrough`,
-`SetWriteThrough`), a viewer does not, and a failed write leaves the previous value with its failure.
+A space event can be bound to the calendars of several members, each with a role: the calendar its content is synced
+with (`sourceOfTruth`), a copy that follows it (`observer`) or the copy that carries a member's invitation (`attendee`).
+The Podrobnosti sheet of a space event reads `GET /api/events/<id>/bindings` (`EventBindingRepository`; the series'
+master for an occurrence, an empty list or `404` is no binding) with every read of its item, and the Events property
+`cancelled`. `ItemDetailsState.bindings` lists the active bindings, the source of truth first, each with its role and
+the member whose calendar it is, named from the space's members list (former members included); `bindingEnded` says the
+event has bindings but no active source of truth; `cancelled` says the provider deleted or cancelled the event. The
+Apple sheet says "Synced with <name>'s calendar" for the source of truth, "Also in <name>'s calendar" for an observer
+and "<name>'s invitation" for an attendee, or "No longer syncs with a calendar" for `bindingEnded`.
+`responseGoesToCalendar` holds when the person has an active `attendee` binding: their own answer to the event is then
+sent through their calendar, which the Apple sheet says under the answer's picker; this layer does not send it. While an
+active source of truth belongs to another member and its switch (`writeThrough`) is off, `bindingReadOnly` keeps the
+content read-only, every action but the member's own values and reminder being dropped as for a viewer (an answer to an
+open question about the series only ends the question); the rest of the space stays writable. A write the server refuses
+with `403 calendar_binding_read_only` is counted by the space's `SpaceAccess` (`bindingRefusals`, by the event the
+server names, the series' master for an occurrence) instead of ending the member's right to write. The open sheet of
+that event shows `bindingRefused` for each refusal since it opened, also one of a write that waited in the queue, and
+`DismissNotice` clears it; after a write that was sent directly it reads the binding again. A queued write refused with
+`403` is listed among the refused changes as `REJECTED`. The member's switch is read and set on the space settings page
+through `SpacesRepository.writeThrough` and `setWriteThrough` (`/api/spaces/<id>/api/calendar/write-through`): an owner
+and an editor have it (`SpaceSettingsState.writeThrough`, `SetWriteThrough`), a viewer does not, and a failed write
+leaves the previous value with its failure.
 
 The calendar merges the tenants of the person on the device
 (`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`, narrowed by
@@ -1038,12 +1062,17 @@ Today, search and the device's reminders follow the same tenants. The Today filt
 active space for the tasks of today in the member's day (`todayOfMember`: the Today filter and `timelineVisibility`
 `shown`, or no value and the member among the `assignees`); the rows are kept in `TasksState.spaceGroups`, one group per
 space named by it and below the personal ones, carry their tenant and are written in their space (a viewer's are not
-written; `TaskRow.canDelete` is `false` for them and a delete does nothing); a space that fails is named in `unavailableSpaces` and a lost one's rows
-leave. A space's task or event offers the switch "In my day" (`ItemChange.InMyDay`, `PUT /api/items/:id/personal` with
-`timelineVisibility`), which a viewer can set. `SearchEverywhere` (`shared/domain`) sends the query to the personal
-tenant and to each active space and merges the groups; a result carries its tenant and the space's name, opens in its
-space, and a space that fails is named in `SearchState.unavailableSpaces`. A space's own overview offers no search. The
-device's reminders read each active space's calendar windows too (Notifications).
+written; `TaskRow.canDelete` is `false` for them and a delete does nothing); a space that fails is named in
+`unavailableSpaces` and a lost one's rows leave. A space's task or event offers the switch "In my day"
+(`ItemChange.InMyDay`, `PUT /api/items/:id/personal` with `timelineVisibility`), which a viewer can set. A viewer's own
+values (the reminder and alert, the travel time, the answer, the private note and "In my day") of an occurrence that is
+not stored are written to the item the occurrence reads them from, the series' event or a row of the task series,
+because storing the occurrence is a write of the space. They then cover every occurrence that is not stored on its own,
+which `ItemDetailsState.ownValuesOfSeries` says and the Apple sheet shows under them; an editor's own value stores the
+occurrence. `SearchEverywhere` (`shared/domain`) sends the query to the personal tenant and to each active space and
+merges the groups; a result carries its tenant and the space's name, opens in its space, and a space that fails is named
+in `SearchState.unavailableSpaces`. A space's own overview offers no search. The device's reminders read each active
+space's calendar windows too (Notifications).
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
 `HomeSDK(cacheDirectory:)` names (Apple: the caches directory for the Keychain session store, none for the in-memory

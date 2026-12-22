@@ -1,7 +1,24 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.EventResponse.DECLINED
+import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.TaskReminder
+import cz.alldots.app.core.TimelineVisibility
+import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.WorkItem
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -41,6 +58,39 @@ private const val ENTRIES = """{"items":[
 
 /** The fields of an entry that a member's own values set. */
 private val REMINDER_FIELDS = listOf("alertMinutes", "travelMinutes", "notifications", "alarm")
+
+private const val VIEWER_SPACES =
+    """{"spaces":[{"id":"$SPACE_A","role":"viewer","timezone":"UTC","name":"S","locale":"en"}]}"""
+private const val VIEWER_DATABASES =
+    """{"databases":[{"id":"db-event","key":"events","name":"Events"},{"id":"db-task","key":"tasks","name":"Tasks"}]}"""
+
+private fun viewerDatabase(id: String, key: String, personal: List<Pair<String, String>>): String {
+    val properties = personal.joinToString(",") { (name, type) ->
+        """{"id":"p-$name","key":"$name","type":"$type","name":"$name","owner":"user","filterable":false,""" +
+            """"personal":true,"config":{}}"""
+    }
+    return """{"databaseId":"$id","key":"$key","name":"$key","properties":[$properties]}"""
+}
+
+private val VIEWER_SCHEMA = """{"tenant":{"timezone":"UTC","today":"2026-11-23"},"databases":[${
+    viewerDatabase(
+        "db-event",
+        "events",
+        listOf(
+            "alertMinutes" to "number",
+            "travelMinutes" to "number",
+            "response" to "select",
+            "privateNote" to "longText",
+            "timelineVisibility" to "select",
+        ),
+    )
+},${
+    viewerDatabase(
+        "db-task",
+        "tasks",
+        listOf("notifications" to "checkbox", "alarm" to "checkbox", "timelineVisibility" to "select"),
+    )
+}]}"""
 
 private fun own(values: String) = PERSONAL.copy(body = """{"values":$values}""")
 
@@ -213,4 +263,88 @@ class SpacePersonalQueueTest : QueueReplayFixture() {
                 assertEquals(if (space == null) "2" else "9", item.getValue("manualOrder").toString(), "$space")
             }
         }
+
+    /**
+     * The space's server for a viewer of the event series `s1` and the task series `s2`, whose stored occurrence is
+     * `row-1`: it keeps the member's own values, and refuses to store an occurrence, a write of the space.
+     */
+    private class ViewerServer {
+        val changes = mutableListOf<String>()
+        private val own = mutableMapOf<String, JsonObject>()
+        private val shared = mapOf(
+            "s1" to """"date":"2026-11-02","recurrence":{"preset":"daily"}""",
+            "row-1" to """"date":"2026-11-23","status":"notDone","seriesId":"s2","occurrenceDate":"2026-11-23"""",
+        )
+
+        private fun item(id: String): String {
+            val values = own[id].orEmpty().entries.joinToString("") { (key, value) -> ""","$key":$value""" }
+            val database = if (id == "s1") "db-event" else "db-task"
+            return """{"id":"$id","databaseId":"$database","version":"v1","properties":{"name":"Water",""" +
+                """${shared.getValue(id)}$values}}"""
+        }
+
+        fun answer(method: HttpMethod, path: String, body: String): Pair<HttpStatusCode, String> {
+            val inSpace = path.removePrefix("/api/spaces/$SPACE_A")
+            val id = inSpace.removePrefix("/api/items/").substringBefore('/')
+            if (method != HttpMethod.Get && !path.endsWith("/query")) changes += "${method.value} $inSpace"
+            return when {
+                path == "/api/spaces" -> HttpStatusCode.OK to VIEWER_SPACES
+                inSpace == "/api/schema" -> HttpStatusCode.OK to VIEWER_SCHEMA
+                inSpace == "/api/databases" -> HttpStatusCode.OK to VIEWER_DATABASES
+                inSpace.endsWith("/query") -> HttpStatusCode.OK to """{"items":[${item("row-1")}],"nextCursor":null}"""
+                inSpace.endsWith("/personal") -> {
+                    val values = Json.parseToJsonElement(body).jsonObject.getValue("values").jsonObject
+                    own[id] = JsonObject(own[id].orEmpty() + values)
+                    HttpStatusCode.OK to item(id)
+                }
+                method == HttpMethod.Get && id in shared -> HttpStatusCode.OK to item(id)
+                else -> HttpStatusCode.Forbidden to """{"error":{"code":"space_read_only","message":"Read-only"}}"""
+            }
+        }
+    }
+
+    private fun TestScope.viewerApi(server: ViewerServer, layer: OfflineLayer): AuthenticatedApi {
+        val config = MockEngineConfig()
+        // The engine answers on the test's own dispatcher, so the replay runs in the test's time.
+        config.dispatcher = StandardTestDispatcher(testScheduler)
+        config.addHandler { request ->
+            val body = request.body.toByteArray().decodeToString()
+            val (status, answer) = server.answer(request.method, request.url.encodedPath, body)
+            respond(answer, status, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val storage = InMemorySessionStorage().apply { save(QUEUE_SESSION) }
+        return AuthenticatedApi(ApiClient(MockEngine(config)), storage, offline = layer) {}
+    }
+
+    @Test fun `a viewer's own values of an occurrence that is not stored reach its series and stay shown`() = runTest {
+        val cases = listOf<Triple<ItemKind, ItemChange, (WorkItem) -> Boolean>>(
+            Triple(ItemKind.EVENT, ItemChange.Response(DECLINED)) { it.response == DECLINED },
+            Triple(ItemKind.EVENT, ItemChange.Alert(5)) { it.alertMinutes == 5 },
+            Triple(ItemKind.EVENT, ItemChange.Travel(30)) { it.travelMinutes == 30 },
+            Triple(ItemKind.EVENT, ItemChange.PrivateNote("Mine")) { it.privateNote == "Mine" },
+            Triple(ItemKind.EVENT, ItemChange.InMyDay(false)) { it.timelineVisibility == TimelineVisibility.HIDDEN },
+            Triple(ItemKind.TASK, ItemChange.InMyDay(true)) { it.timelineVisibility == TimelineVisibility.SHOWN },
+            Triple(ItemKind.TASK, ItemChange.Reminder(TaskReminder.ALARM)) { it.reminder == TaskReminder.ALARM },
+        )
+        cases.forEach { (kind, change, holds) ->
+            val server = ViewerServer()
+            val layer = layer()
+            val items = WorkData(viewerApi(server, layer).inSpace(SPACE_A)).details
+            val (series, target) = if (kind == ItemKind.EVENT) "s1" to "s1" else "s2" to "row-1"
+            val occurrence = "$series@2026-11-24"
+            val before = assertIs<RepositoryResult.Content<WorkItem>>(items.load(kind, occurrence)).value
+            assertEquals(false, holds(before), "$change")
+
+            val written = assertIs<RepositoryResult.Content<WorkItem>>(items.update(before, change), "$change").value
+            assertEquals(occurrence to true, written.id to holds(written), "$change")
+            runCurrent()
+
+            assertEquals(listOf("PUT /api/items/$target/personal"), server.changes, "$change")
+            assertEquals(emptyList(), layer.queued().writes, "$change")
+            assertEquals(emptyList(), layer.queued().failures, "$change")
+            layer.frameArrived()
+            val after = assertIs<RepositoryResult.Content<WorkItem>>(items.load(kind, occurrence), "$change").value
+            assertEquals(occurrence to true, after.id to holds(after), "$change")
+        }
+    }
 }

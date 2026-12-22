@@ -37,7 +37,7 @@ extension ItemDetailsScreen {
             .accessibilityLabel(Text("details.own.note", bundle: .module))
             .accessibilityIdentifier(TasksIdentifiers.ownNote)
         } footer: {
-            Text("details.own.footer", bundle: .module)
+            ownFooter("details.own.footer")
         }
     }
 
@@ -51,8 +51,16 @@ extension ItemDetailsScreen {
                 }
                 .accessibilityIdentifier(TasksIdentifiers.inMyDay)
             } footer: {
-                Text("details.inMyDay.footer", bundle: .module)
+                ownFooter("details.inMyDay.footer")
             }
+        }
+    }
+
+    /// What a section of the member's own values says under it: `key`, and that they cover the series when they do.
+    private func ownFooter(_ key: LocalizedStringKey) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            Text(key, bundle: .module)
+            if state.ownValuesOfSeries { Text("details.own.wholeSeries", bundle: .module) }
         }
     }
 

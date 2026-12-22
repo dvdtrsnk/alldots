@@ -8,8 +8,8 @@ import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedEvent
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -18,14 +18,15 @@ data class ShareSpace(val id: String, val name: String)
 
 /**
  * Moving the personal event of a Podrobnosti sheet into a space: the spaces the person may write to, the projects of
- * the one being picked, and the request. A failed read of either keeps what the sheet shows. [changed] runs whenever
+ * the one being picked, and the request, which goes out after the edits of the sheet before it ([writes]) and is not
+ * sent when one of them failed. A failed read of either keeps what the sheet shows. [changed] runs whenever
  * what the flow holds may have changed; [answered] runs once a request ended, with the event the space holds when the
  * move succeeded and `null` otherwise, and [failed] with the reason when the request failed for no reason the person
  * can read.
  */
 internal class ItemShareFlow(
     private val sharing: EventSharing,
-    private val scope: CoroutineScope,
+    private val writes: ItemDetailsWrites,
     private val eventId: () -> String,
     private val changed: () -> Unit,
     private val answered: (SharedEvent?) -> Unit,
@@ -54,6 +55,7 @@ internal class ItemShareFlow(
     /** A share is running or has succeeded: the event is leaving the personal calendar, or has left it. */
     val leaving get() = saving || moved
 
+    private val scope = writes.scope
     private var spacesLoaded = false
     private var spacesJob: Job? = null
     private var projectsJob: Job? = null
@@ -98,28 +100,34 @@ internal class ItemShareFlow(
         saving = true
         refusal = null
         changed()
-        scope.launch {
-            val result = guarded { sharing.share(eventId(), spaceId, projectId, privateDetails) }
-            ensureActive()
-            saving = false
-            when (result) {
-                is RepositoryResult.Content -> when (val outcome = result.value) {
-                    is EventShareOutcome.Shared -> {
-                        moved = true
-                        answered(outcome.event)
-                    }
-                    is EventShareOutcome.Refused -> {
-                        refusal = outcome.refusal
-                        answered(null)
-                    }
+        writes.afterEdits(
+            send = {
+                // The id is read here: an edit before this can store an occurrence or split its series.
+                val result = guarded { sharing.share(eventId(), spaceId, projectId, privateDetails) }
+                currentCoroutineContext().ensureActive()
+                ended(result)
+            },
+            unsent = { ended(null) },
+        )
+    }
+
+    /** The share ended with [result], or was not sent (`null`). */
+    private fun ended(result: RepositoryResult<EventShareOutcome>?) {
+        saving = false
+        var shared: SharedEvent? = null
+        when (result) {
+            is RepositoryResult.Content -> when (val outcome = result.value) {
+                is EventShareOutcome.Shared -> {
+                    moved = true
+                    shared = outcome.event
                 }
-                is RepositoryResult.Failure -> {
-                    failed(result.kind)
-                    answered(null)
-                }
+                is EventShareOutcome.Refused -> refusal = outcome.refusal
             }
-            changed()
+            is RepositoryResult.Failure -> failed(result.kind)
+            null -> Unit
         }
+        answered(shared)
+        changed()
     }
 
     fun dismissRefusal() {

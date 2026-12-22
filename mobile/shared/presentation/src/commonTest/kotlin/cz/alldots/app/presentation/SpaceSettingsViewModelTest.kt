@@ -248,16 +248,65 @@ class SpaceSettingsViewModelTest : MainDispatcherTest() {
         assertTrue(vm.isClosed)
     }
 
-    @Test fun `a write the server answers as unknown ends the screen`() = runTest(dispatcher) {
+    @Test fun `a write of the space the server answers as unknown ends the screen`() = runTest(dispatcher) {
         val spaces = FakeSpaces()
         val vm = viewModel(spaces)
         val effects = effectsOf(vm)
         runCurrent()
         spaces.refusal = SpaceRefusal.NOT_FOUND
-        vm.onAction(SpaceSettingsAction.Revoke("i1"))
+        vm.onAction(SpaceSettingsAction.SaveProfile("Domov", "UTC", "cs"))
         runCurrent()
         assertEquals(listOf<SpaceSettingsEffect>(SpaceSettingsEffect.Close), effects)
         assertTrue(vm.isClosed)
+    }
+
+    /** Each action that names a member or an invitation, which the server may not have any more. */
+    private val onARow = listOf(
+        SpaceSettingsAction.Remove("u3"),
+        SpaceSettingsAction.ChangeRole("u3", SpaceRole.EDITOR),
+        SpaceSettingsAction.TransferOwnership("u3"),
+        SpaceSettingsAction.Revoke("i1"),
+    )
+
+    @Test fun `an action on a member or an invitation that is gone shows who is there now`() = runTest(dispatcher) {
+        onARow.forEach { action ->
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            val effects = effectsOf(vm)
+            runCurrent()
+            spaces.refusal = SpaceRefusal.NOT_FOUND
+            spaces.members = spaces.members.filterNot { it.userId == "u3" }
+            spaces.invitations = emptyList()
+
+            vm.onAction(action)
+            runCurrent()
+
+            val state = vm.state.value
+            assertEquals(1, spaces.writes.size, "$action")
+            assertEquals(listOf(jana, petr), state.members, "$action")
+            assertTrue(state.invitations.isEmpty(), "$action")
+            assertEquals(false, state.working, "$action")
+            assertNull(state.writeFailure, "$action")
+            assertTrue(effects.isEmpty(), "$action")
+            vm.close()
+        }
+    }
+
+    @Test fun `an action on a member or an invitation of a space that is gone ends the screen`() = runTest(dispatcher) {
+        onARow.forEach { action ->
+            val spaces = FakeSpaces()
+            val vm = viewModel(spaces)
+            val effects = effectsOf(vm)
+            runCurrent()
+            spaces.refusal = SpaceRefusal.NOT_FOUND
+            spaces.spaces = emptyList()
+
+            vm.onAction(action)
+            runCurrent()
+
+            assertEquals(listOf<SpaceSettingsEffect>(SpaceSettingsEffect.Close), effects, "$action")
+            assertTrue(vm.isClosed, "$action")
+        }
     }
 
     @Test fun `each refusal code reaches the state as its own failure`() = runTest(dispatcher) {
@@ -575,4 +624,14 @@ class SpaceSettingsViewModelTest : MainDispatcherTest() {
             assertTrue(owned.isClosed)
             assertEquals(1, stored.spaceReadCancellations)
         }
+
+    @Test fun `the settings show the server's members and not the ones kept on the device`() = runTest(dispatcher) {
+        val spaces = FakeSpaces()
+        spaces.keptMembers = spaces.members.filter { it.userId == "u1" }
+        val vm = viewModel(spaces)
+        runCurrent()
+
+        assertEquals(listOf(jana, petr, eva), vm.state.value.members)
+        vm.close()
+    }
 }

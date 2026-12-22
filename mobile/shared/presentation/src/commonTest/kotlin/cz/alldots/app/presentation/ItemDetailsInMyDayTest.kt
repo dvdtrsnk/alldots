@@ -86,4 +86,25 @@ class ItemDetailsInMyDayTest : MainDispatcherTest() {
         assertEquals(emptyList(), fake.updates)
         same.close()
     }
+
+    @Test fun `only an occurrence that is not stored has a viewer's own values cover its series`() =
+        runTest(dispatcher) {
+            val stored = aTask("t1", seriesId = "s1")
+            val cases = listOf(
+                Triple(SpaceRole.VIEWER, stored.copy(id = "s1@2026-10-16"), true),
+                Triple(SpaceRole.VIEWER, stored.copy(id = "s1@2026-10-16", kind = ItemKind.EVENT), true),
+                Triple(SpaceRole.VIEWER, stored, false),
+                Triple(SpaceRole.VIEWER, aTask("t1"), false),
+                Triple(SpaceRole.EDITOR, stored.copy(id = "s1@2026-10-16"), false),
+                Triple(SpaceRole.OWNER, stored.copy(id = "s1@2026-10-16"), false),
+                Triple(null, stored.copy(id = "s1@2026-10-16"), false),
+            )
+            for ((role, item, marked) in cases) {
+                val vm = open(item, role)
+                runCurrent()
+
+                assertEquals(marked, vm.state.value.ownValuesOfSeries, "$role ${item.kind} ${item.id}")
+                vm.close()
+            }
+        }
 }

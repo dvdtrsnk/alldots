@@ -215,6 +215,62 @@ final class NoteEditorViewModelTests: XCTestCase {
         XCTAssertEqual(model.actions, [.retry], "Reading and retrying are still sent")
     }
 
+    func testANoteThatTurnsReadOnlyEndsItsEditingAndOneThatStaysEditableKeepsIt() async throws {
+        let blocks = [NoteEditorBlock(id: "a", type: .text)]
+        let start = NoteEditorState(phase: .content, blocks: blocks, maxIndent: 5)
+        var refused = start
+        refused.readOnly = true
+        refused.caret = NoteEditorCaret(blockId: "a", offset: 0)
+        refused.caretRequest += 1
+        var failed = start
+        failed.problem = .failed(.unavailable)
+        for variant in [NoteEditorVariant.full, .light] {
+            for (next, editing) in [(refused, String?.none), (failed, "a")] {
+                let model = ScriptedNoteEditorScreenModel(state: start, effects: [.pendingMark(.bold)])
+                let viewModel = NoteEditorViewModel(
+                    variant: variant,
+                    model: model,
+                    router: NoSubpagesRouter(),
+                    onTextChanged: { _ in }
+                )
+                viewModel.beginEditing("a", at: 0)
+                let observing = Task { await viewModel.observe() }
+                defer { observing.cancel() }
+                try await eventually { viewModel.pendingMark != nil }
+                let caret = viewModel.caretTarget
+
+                model.publish(next)
+                viewModel.takeCurrentState()
+
+                XCTAssertEqual(viewModel.editingBlockId, editing, "\(variant)")
+                XCTAssertEqual(viewModel.pendingMark == nil, editing == nil, "\(variant)")
+                XCTAssertEqual(viewModel.caretTarget, caret, "\(variant)")
+                viewModel.typing(.setRuns(blockId: "a", runs: [NoteEditorRun("x")]))
+                XCTAssertEqual(model.actions.isEmpty, editing == nil, "\(variant)")
+            }
+        }
+    }
+
+    func testAReadOnlyNoteTakesNoPendingMark() async throws {
+        for readOnly in [true, false] {
+            var state = NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5)
+            state.readOnly = readOnly
+            let model = ScriptedNoteEditorScreenModel(state: state, effects: [.pendingMark(.bold), .textChanged("x")])
+            var written: [String] = []
+            let viewModel = NoteEditorViewModel(
+                variant: .light,
+                model: model,
+                router: NoSubpagesRouter(),
+                onTextChanged: { written.append($0) }
+            )
+            let observing = Task { await viewModel.observe() }
+            defer { observing.cancel() }
+            try await eventually { written == ["x"] }
+
+            XCTAssertEqual(viewModel.pendingMark == nil, readOnly)
+        }
+    }
+
     private func eventually(_ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<200 {
             if condition() { return }

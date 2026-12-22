@@ -822,6 +822,7 @@
         "details.own.response.none",
         "details.own.response.tentative",
         "details.own.travel",
+        "details.own.wholeSeries",
         "details.titlePlaceholder",
         "failure.invalidData",
         "failure.notFound",

@@ -16,9 +16,16 @@ class WorkData(api: AuthenticatedApi) {
     private val writes = ItemWrites(api)
 
     val tasks: TaskRepository = HttpTaskRepository(items, writes)
-    val details: ItemRepository = HttpItemRepository(items, writes)
+    val details: ItemRepository = HttpItemRepository(items, writes, onlyReads = api::memberOnlyReads)
     val catalog: CatalogRepository = HttpCatalogRepository(items)
     val attendance: EventAttendanceRepository = HttpEventAttendanceRepository(api)
     val people: PeopleDirectory = HttpPeopleDirectory(items, writes)
     val mailboxes: MailboxRepository = HttpMailboxRepository(api, writes, items)
+}
+
+/** Whether the person can only read the space of [this] api; the role is read when nothing said so yet. */
+private suspend fun AuthenticatedApi.memberOnlyReads(): Boolean {
+    val access = spaceId?.let(::spaceAccess) ?: return false
+    if (!access.readOnly.value) access.refresh()
+    return access.readOnly.value
 }

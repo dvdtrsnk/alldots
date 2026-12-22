@@ -10,8 +10,10 @@ import cz.alldots.app.domain.EventBindingState
 import cz.alldots.app.domain.EventBindings
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -243,7 +245,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
     }
 
     @Test fun `the binding of an occurrence is read from its series`() = runTest(dispatcher) {
-        val vm = sheet(anEvent("e1@2026-12-24").copy(series = cz.alldots.app.domain.SeriesPlace("e1", "2026-12-24")))
+        val vm = sheet(anEvent("e1@2026-12-24").copy(series = SeriesPlace("e1", "2026-12-24")))
 
         assertEquals(listOf("e1"), bindings.reads)
         vm.close()
@@ -268,7 +270,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
             // The member turned their switch off after the sheet read it.
             work.onUpdate = { _, _ ->
                 bindings.answer = bound("u3", writeThrough = false)
-                access.bindingRefused()
+                access.bindingRefused("e1")
                 RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
             }
 
@@ -293,7 +295,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
         val vm = sheet()
         work.onDelete = { _, _ ->
             bindings.answer = bound("u3", writeThrough = false)
-            access.bindingRefused()
+            access.bindingRefused("e1")
             RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
         }
 
@@ -318,5 +320,118 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
         assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
         assertFalse(vm.state.value.bindingRefused)
         vm.close()
+    }
+
+    private fun anOccurrence() =
+        anEvent("series-1@2026-12-24").copy(series = SeriesPlace("series-1", "2026-12-24"))
+
+    @Test fun `a refusal that comes after the write was answered shows its message on the sheet of its event`() =
+        runTest(dispatcher) {
+            val cases = listOf(anEvent() to "e1", anOccurrence() to "series-1")
+            cases.forEach { (event, refused) ->
+                bindings.answer = bound("u3", writeThrough = true)
+                val vm = sheet(event)
+                vm.onAction(ItemDetailsAction.SetDescription("Agenda"))
+                runCurrent()
+                assertFalse(vm.state.value.bindingRefused)
+
+                access.bindingRefused("another")
+                runCurrent()
+                assertFalse(vm.state.value.bindingRefused, "another event")
+
+                repeat(2) {
+                    access.bindingRefused(refused)
+                    access.bindingRefused("another")
+                    runCurrent()
+                    assertTrue(vm.state.value.bindingRefused, refused)
+                    assertNull(vm.state.value.notice)
+                    vm.onAction(ItemDetailsAction.DismissNotice)
+                    access.bindingRefused("another")
+                    runCurrent()
+                    assertFalse(vm.state.value.bindingRefused, "another event after $refused")
+                }
+                assertFalse(access.readOnly.value)
+                vm.close()
+            }
+        }
+
+    @Test fun `a refusal from before the sheet opened shows no message and one while it loads does`() =
+        runTest(dispatcher) {
+            access.bindingRefused("series-1")
+            val before = sheet(anOccurrence())
+            assertFalse(before.state.value.bindingRefused)
+            before.close()
+
+            val gate = CompletableDeferred<Unit>()
+            work.onLoad = { _, _ ->
+                gate.await()
+                RepositoryResult.Content(anOccurrence())
+            }
+            val vm = work.factory(access, directoryOf(), bindings = bindings)
+                .itemDetailsViewModel(ItemKind.EVENT, "series-1@2026-12-24")
+            runCurrent()
+            access.bindingRefused("series-1")
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(vm.state.value.bindingRefused)
+            vm.close()
+        }
+
+    private val answers = listOf(
+        ItemDetailsAction.CancelScope,
+        ItemDetailsAction.ApplyScope(CalendarChangeScope.THIS_EVENT),
+        ItemDetailsAction.ApplyScope(CalendarChangeScope.FUTURE_EVENTS),
+    )
+
+    @Test fun `every answer ends the question of a sheet that turned read-only and writes nothing`() =
+        runTest(dispatcher) {
+            val locks = listOf<Pair<String, suspend (SpaceAccess) -> Unit>>(
+                "role" to { access -> access.writeRefused() },
+                "binding" to {
+                    bindings.answer = bound("u3", writeThrough = false)
+                    work.elsewhere.emit(Unit)
+                },
+            )
+            locks.forEach { (name, lock) ->
+                answers.forEach { answer ->
+                    bindings.answer = bound("u3", writeThrough = true)
+                    val access = SpaceAccess { SpaceRole.EDITOR }
+                    work.onLoad = { _, _ -> RepositoryResult.Content(anOccurrence()) }
+                    val vm = work.factory(access, directoryOf(), bindings = bindings)
+                        .itemDetailsViewModel(ItemKind.EVENT, "series-1@2026-12-24")
+                    runCurrent()
+                    val stored = vm.state.value.title
+                    vm.onAction(ItemDetailsAction.SetTitle("Moved"))
+                    assertTrue(vm.state.value.askingScope)
+                    lock(access)
+                    runCurrent()
+                    assertTrue(vm.state.value.readOnly || vm.state.value.bindingReadOnly, name)
+
+                    vm.onAction(answer)
+                    runCurrent()
+
+                    assertFalse(vm.state.value.askingScope, "$name $answer")
+                    assertEquals(stored, vm.state.value.title, "$name $answer")
+                    assertTrue(work.updates.isEmpty() && work.updatesFollowing.isEmpty(), "$name $answer")
+                    vm.close()
+                }
+            }
+        }
+
+    @Test fun `an editable sheet writes the change to the events its answer names`() = runTest(dispatcher) {
+        val written = answers.map { answer ->
+            work.updates.clear()
+            work.updatesFollowing.clear()
+            val vm = sheet(anOccurrence())
+            vm.onAction(ItemDetailsAction.SetTitle("Moved"))
+            vm.onAction(answer)
+            runCurrent()
+            assertFalse(vm.state.value.askingScope, "$answer")
+            vm.close()
+            work.updates.size to work.updatesFollowing.size
+        }
+        assertEquals(listOf(0 to 0, 1 to 0, 0 to 1), written)
     }
 }

@@ -19,6 +19,14 @@ extension SharedDetailsMappingTests {
     }
 
     @MainActor
+    func testDetailsMapsWhetherTheOwnValuesCoverTheSeries() {
+        for covers in [false, true] {
+            let state = Details.state(detailsState(.content, inSpace: true, readOnly: true, ownValuesOfSeries: covers))
+            XCTAssertEqual(state.ownValuesOfSeries, covers)
+        }
+    }
+
+    @MainActor
     func testDetailsMapsTheAssigneesAndWhoCreatedAndLastChangedTheItem() {
         let plain = Details.state(detailsState(.content))
         XCTAssertEqual(plain.assignees, [])
@@ -142,6 +150,7 @@ extension SharedDetailsMappingTests {
         askingScope: Bool = false,
         inSpace: Bool = false,
         readOnly: Bool = false,
+        ownValuesOfSeries: Bool = false,
         assignees: [SharedSDK.MemberView] = [],
         attribution: SharedSDK.Attribution? = nil,
         alertMinutes: Int32? = nil,
@@ -203,7 +212,7 @@ extension SharedDetailsMappingTests {
             askingScope: askingScope,
             sentAnswer: sentAnswer,
             canTrackHabit: true, habit: true, habitSaving: false,
-            inSpace: inSpace, readOnly: readOnly,
+            inSpace: inSpace, readOnly: readOnly, ownValuesOfSeries: ownValuesOfSeries,
             assignees: assignees,
             attribution: attribution,
             alertMinutes: alertMinutes.map { KotlinInt(int: $0) },

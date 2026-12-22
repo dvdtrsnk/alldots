@@ -3,6 +3,7 @@ package cz.alldots.app.domain
 import cz.alldots.app.core.SpaceRole
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * What the member may do in one space: nothing but read, and write their own personal values, when they are a viewer,
@@ -25,16 +26,17 @@ class SpaceAccess(private val role: suspend () -> SpaceRole?) {
         mutableReadOnly.value = true
     }
 
-    private val mutableBindingRefusals = MutableStateFlow(0)
+    private val mutableBindingRefusals = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     /**
      * How many writes of the member's the server refused because the event they changed is synced with another
-     * member's calendar. Unlike [writeRefused] it leaves the rest of the space writable.
+     * member's calendar, by the id of the event: for an occurrence the event of its series. The answer to a queued
+     * write counts when the replay gets it. Unlike [writeRefused] it leaves the rest of the space writable.
      */
-    val bindingRefusals: StateFlow<Int> = mutableBindingRefusals
+    val bindingRefusals: StateFlow<Map<String, Int>> = mutableBindingRefusals
 
-    /** The server refused a write of the member's because the event is bound to another member's calendar. */
-    fun bindingRefused() {
-        mutableBindingRefusals.value += 1
+    /** The server refused a write of the member's because [eventId] is bound to another member's calendar. */
+    fun bindingRefused(eventId: String) {
+        mutableBindingRefusals.update { it + (eventId to (it[eventId] ?: 0) + 1) }
     }
 }

@@ -26,7 +26,8 @@ fun offer(id: String, space: String = "Klub") = SpaceInvitationOffer(id, space, 
 
 /**
  * A server that keeps the spaces in memory and does what the real one does with each write. [refusal] and [failure]
- * make the next writes fail; [spacesStep] replaces the answer of the list of spaces.
+ * make the next writes fail; [spacesStep] replaces the answer of the list of spaces. [keptMembers], when set, are what
+ * the device answers [members] with instead of the server's.
  */
 class FakeSpaces(
     var spaces: List<Space> = listOf(FAMILY, TEAM),
@@ -43,6 +44,7 @@ class FakeSpaces(
     var feedLink = SpaceFeedLink(active = false, createdAt = null)
     var feedLinkRead: RepositoryResult<SpaceOutcome<SpaceFeedLink>>? = null
     var writeThrough = false
+    var keptMembers: List<SpaceMember>? = null
     var refusal: SpaceRefusal? = null
     var failure: FailureKind? = null
     var spacesStep: (suspend () -> RepositoryResult<List<Space>>)? = null
@@ -92,7 +94,10 @@ class FakeSpaces(
         spaces = spaces.filterNot { it.id == spaceId }
     }
 
-    override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> {
+    override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
+        keptMembers?.let { RepositoryResult.Content(SpaceOutcome.Done(it)) } ?: currentMembers(spaceId)
+
+    override suspend fun currentMembers(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> {
         if (spaces.none { it.id == spaceId }) {
             return RepositoryResult.Content(SpaceOutcome.Refused(SpaceRefusal.NOT_FOUND))
         }

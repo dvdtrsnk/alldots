@@ -31,8 +31,9 @@ private const val NOT_FOUND_STATUS = 404
 private const val NOT_MERGEABLE_CODE = "event_not_mergeable"
 
 /**
- * The merge proposals of the person's own events, in the personal api. No write is queued: without a connection it
- * fails as unavailable.
+ * The merge proposals of the person's own events, in the personal api. No write is queued: without a connection
+ * dismissing one fails as unavailable, and accepting one goes out after every change that waits on the device and fails
+ * without having been sent when they do not reach the server ([AuthenticatedApi.send]).
  */
 class HttpEventMergeRepository(private val api: AuthenticatedApi) : EventMergeRepository {
 
@@ -46,7 +47,7 @@ class HttpEventMergeRepository(private val api: AuthenticatedApi) : EventMergeRe
             }
 
     override suspend fun accept(proposalId: String): RepositoryResult<EventMergeOutcome> {
-        val answer = api.send(HttpMethod.Post, "/api/calendar/merge-proposals/$proposalId/accept")
+        val answer = api.send(HttpMethod.Post, "/api/calendar/merge-proposals/$proposalId/accept", goesLast = true)
         val refused = (answer as? ApiResponse.Failure)?.notAccepted()
         return if (refused == null) {
             // The answer names the space event the same way sharing an event into a space does.

@@ -31,6 +31,9 @@ class SpaceAccessTest {
     private var listAnswer = HttpStatusCode.OK
     private var refusal: String? = "space_read_only"
 
+    /** The event a refusal for a calendar binding names; the server names the series of an occurrence. */
+    private var refusedEvent = "series-1"
+
     private fun TestScope.api(offline: Boolean = false): AuthenticatedApi {
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -38,7 +41,7 @@ class SpaceAccessTest {
                 path == "/api/spaces" && listAnswer == HttpStatusCode.OK -> respond(list(), HttpStatusCode.OK, JSON)
                 path == "/api/spaces" -> respond("", listAnswer)
                 request.method == HttpMethod.Put && path.endsWith("/personal") ->
-                    respond("""{"error":{"code":"$refusal"}}""", HttpStatusCode.Forbidden, JSON)
+                    respond(refused(), HttpStatusCode.Forbidden, JSON)
                 else -> respond("{}", HttpStatusCode.OK, JSON)
             }
         }
@@ -51,6 +54,8 @@ class SpaceAccessTest {
         ).takeIf { offline }
         return AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
     }
+
+    private fun refused() = """{"error":{"code":"$refusal","details":{"eventId":"$refusedEvent"}}}"""
 
     private fun list() = """{"spaces":[${
         roles.entries.joinToString(",") { (id, role) ->
@@ -108,21 +113,25 @@ class SpaceAccessTest {
         assertEquals(false, api.spaceAccess(SPACE_B).readOnly.value)
     }
 
-    @Test fun `a write refused for the calendar binding is counted and leaves the space writable`() = runTest {
+    @Test fun `a write refused for the calendar binding counts for its event and keeps the space writable`() = runTest {
         val api = api()
         val access = api.spaceAccess(SPACE_A)
-        assertEquals(0, access.bindingRefusals.value)
+        assertEquals(emptyMap(), access.bindingRefusals.value)
 
         refusal = "calendar_binding_read_only"
         api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
 
-        assertEquals(1, access.bindingRefusals.value)
+        assertEquals(mapOf("series-1" to 1), access.bindingRefusals.value)
         assertEquals(false, access.readOnly.value)
-        assertEquals(0, api.spaceAccess(SPACE_B).bindingRefusals.value)
+        assertEquals(emptyMap(), api.spaceAccess(SPACE_B).bindingRefusals.value)
+
+        refusedEvent = "e2"
+        repeat(2) { api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY) }
+        assertEquals(mapOf("series-1" to 1, "e2" to 2), access.bindingRefusals.value)
 
         refusal = "space_read_only"
         api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
-        assertEquals(1, access.bindingRefusals.value)
+        assertEquals(mapOf("series-1" to 1, "e2" to 2), access.bindingRefusals.value)
         assertEquals(true, access.readOnly.value)
     }
 
@@ -155,6 +164,22 @@ class SpaceAccessTest {
             // The replay sends through the HTTP engine, which answers on a thread of its own, so the test waits for it.
             assertEquals(true, access.readOnly.first { it })
         }
+
+    @Test fun `a queued write refused for the calendar binding in the replay counts for its event`() = runTest {
+        refusal = "calendar_binding_read_only"
+        val api = api(offline = true)
+        val access = api.spaceAccess(SPACE_A)
+        val layer = checkNotNull(api.offline)
+        layer.observed(UNANSWERED)
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+        runCurrent()
+        assertEquals(emptyMap(), access.bindingRefusals.value)
+
+        layer.observed(success())
+
+        assertEquals(mapOf("series-1" to 1), access.bindingRefusals.first { it.isNotEmpty() })
+        assertEquals(false, access.readOnly.value)
+    }
 
     @Test fun `the access of a space the device lost is a new one that can write again`() = runTest {
         roles = mapOf(SPACE_A to "viewer")

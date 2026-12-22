@@ -100,6 +100,11 @@ data class ItemDetailsState(
     val inSpace: Boolean = false,
     /** The member can only read: the sheet offers no edit but the reminder and the alarm. */
     val readOnly: Boolean = false,
+    /**
+     * The member's own values cover the whole series but the occurrences changed on their own: they can only read, and
+     * the item is an occurrence that is not stored, which only a write of the space would give values of its own.
+     */
+    val ownValuesOfSeries: Boolean = false,
     /** The members a task of a space is assigned to, by name; always empty for an event and outside a space. */
     val assignees: List<MemberView> = emptyList(),
     /** Who created the item and who last changed it, in a space; `null` outside one or when neither is named. */
@@ -129,7 +134,7 @@ data class ItemDetailsState(
     val shareRefusal: EventShareRefusal? = null,
     /** The space events this personal event looks like, which the person may merge it into; empty until read. */
     val mergeProposals: List<ItemMergeProposal> = emptyList(),
-    /** The event is being merged into a space event, or was: no proposal can be accepted or dismissed. */
+    /** The event is being merged into a space event, or was: no proposal can be decided and no edit made. */
     val merging: Boolean = false,
     /** Why the server refused to merge the event; both events are as they were. */
     val mergeRefusal: EventMergeRefusal? = null,
@@ -146,7 +151,10 @@ data class ItemDetailsState(
      * which does not take the changes of others. The member's own values stay editable.
      */
     val bindingReadOnly: Boolean = false,
-    /** The server refused the last change because the event is synced with another member's calendar. */
+    /**
+     * The server refused a change of the event because it is synced with another member's calendar: the last one, or one
+     * made before that waited for the server.
+     */
     val bindingRefused: Boolean = false,
     /**
      * The IANA name of the space's zone, in which the days and times of the item are; `null` in the personal tenant,

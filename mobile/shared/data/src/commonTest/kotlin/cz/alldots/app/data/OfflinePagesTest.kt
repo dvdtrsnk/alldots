@@ -474,6 +474,42 @@ class OfflinePagesTest {
         assertEquals(listOf("p1"), told)
     }
 
+    @Test fun `writing what waits tells whether a text still waits and one the server refused does not`() = runTest {
+        val layer = layer()
+        assertEquals(false, layer.pages.writeWaiting())
+        layer.pages.read("p1", null)
+        server.down = true
+        layer.pages.write("p1", "# Offline", "\"v1\"", PLAN, null)
+        assertEquals(true, layer.pages.writeWaiting())
+
+        server.down = false
+        server.refusing = ApiResponse.Failure(FailureKind.UNAVAILABLE, 503)
+        assertEquals(true, layer.pages.writeWaiting())
+        server.refusing = ApiResponse.Failure(FailureKind.REJECTED, 400)
+        assertEquals(false, layer.pages.writeWaiting())
+
+        server.refusing = null
+        assertEquals(false, layer.pages.writeWaiting())
+        assertEquals("# Offline", server.pages["p1"])
+    }
+
+    @Test fun `the texts of the personal tenant are written without those of a space`() = runTest {
+        val layer = layer()
+        server.down = true
+        layer.pages.write("p1", "# Mine", "\"v1\"", PLAN, null)
+        layer.pages.write("p2", "# Ours", "\"v1\"", "", SPACE_A)
+        server.down = false
+        server.put("p2", "")
+        server.sent.clear()
+
+        assertEquals(false, layer.pages.writeWaiting(personalOnly = true))
+
+        assertEquals(listOf("PUT p1"), server.sent)
+        assertEquals("# Ours", layer.pages.localText("p2", SPACE_A))
+        assertEquals(false, layer.pages.writeWaiting())
+        assertEquals("# Ours", server.pages["p2"])
+    }
+
     @Test fun `a window still showing a page written in the background has its next change merged with it`() =
         runTest {
             val layer = layer()
