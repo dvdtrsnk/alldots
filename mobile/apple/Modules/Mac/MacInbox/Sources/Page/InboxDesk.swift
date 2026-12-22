@@ -38,7 +38,9 @@ final class InboxDesk: ObservableObject {
 
     // MARK: - Dependencies
     let inbox: InboxStore
-    let capture: InboxCaptureStore
+    /// What is written and not sent, which outlives the page.
+    let writing: InboxWriting
+    var capture: InboxCaptureStore { writing.capture }
     let day: InboxDayStore
     let drafts: InboxDrafts
     let attachments: InboxAttachments
@@ -74,21 +76,19 @@ final class InboxDesk: ObservableObject {
     /// The card a taken back decision returns, to be selected once it is listed.
     var returning: String?
     private var isNoteDelivered = false
-    /// The texts of captured items that were changed and neither saved nor given up, by the item's id.
-    private var sourceDrafts: [String: String] = [:]
     /// The attachments of the selected row whose pictures were asked for.
     private var prepared: [String] = []
     private var changes: Set<AnyCancellable> = []
 
     // MARK: - Init
-    init(models: any ScreenModelFactory) {
+    init(models: any ScreenModelFactory, work: InboxWork = .shared) {
         let inbox = InboxStore(models.makeInbox())
         let day = InboxDayStore(models.makeJournal(initialDay: IsoDay.string(from: .now)))
         self.inbox = inbox
         self.day = day
         state = inbox.state
         dayState = day.state
-        capture = InboxCaptureStore(models.makeInboxCapture())
+        writing = work.takeLeft() ?? InboxWriting(models: models)
         drafts = InboxDrafts { inbox.sendNow($0) }
         attachments = InboxAttachments(
             open: { owner, id in
@@ -243,6 +243,24 @@ extension InboxDesk {
         }
     }
 
+    /// Returns once what was typed is on its way.
+    func settled() async {
+        await withCheckedContinuation { continuation in settle { continuation.resume() } }
+    }
+
+    /// Whether something typed in a card is not on the server yet.
+    var hasUnsaved: Bool { !drafts.isEmpty || note.isEditing || isSaving }
+
+    var isSaving: Bool {
+        guard case .content(let content) = inbox.currentState else { return writing.isSending }
+        return writing.isSending || content.cards.contains(where: \.saving)
+    }
+
+    /// Whether the last change of a card did not go through.
+    var isEditRefused: Bool {
+        if case .content(let content) = inbox.currentState { content.problem == .edit } else { false }
+    }
+
     /// The editor of the page content `field` handed its Markdown over.
     func write(note text: String, in field: InboxField, of cardId: String) {
         inbox.sendNow(.setText(cardId: cardId, key: field.key, text: text))
@@ -267,13 +285,15 @@ extension InboxDesk {
         }
     }
 
-    func draft(of edit: SourceEdit) -> String { sourceDrafts[edit.itemId] ?? edit.original }
+    func draft(of edit: SourceEdit) -> String { writing.sourceDrafts[edit.itemId] ?? edit.original }
 
-    func write(_ text: String, in edit: SourceEdit) { sourceDrafts[edit.itemId] = text }
+    func write(_ text: String, in edit: SourceEdit) {
+        writing.sourceDrafts[edit.itemId] = text == edit.original ? nil : text
+    }
 
     /// Ends the change of `edit`: saves `text`, or gives up without one.
     func end(_ edit: SourceEdit, saving text: String?) {
-        sourceDrafts[edit.itemId] = nil
+        writing.sourceDrafts[edit.itemId] = nil
         editing = nil
         guard let text, text != edit.original else { return }
         capture.send(.editText(itemId: edit.itemId, text: text))

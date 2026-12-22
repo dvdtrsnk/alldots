@@ -1,3 +1,4 @@
+import AppKit
 import CoreKit
 import MacKit
 import SwiftUI
@@ -133,6 +134,12 @@ extension InboxPage {
         desk.inbox.sendNow(.pick(cardId: card.id, key: field.key, choiceId: field.options[index].id))
     }
 
+    /// Whether the command comes from keys pressed while the person works beside the page: in the Semp panel or in
+    /// the peek, ⌘Return must not decide the card. A command picked in the menu is meant for it.
+    var isTypedElsewhere: Bool {
+        NSApp.currentEvent?.type == .keyDown && (isWorkingAside || keyboard.isWritingElsewhere)
+    }
+
     // MARK: Menu bar
     var commands: [MacCommand] {
         let card = desk.card
@@ -145,7 +152,11 @@ extension InboxPage {
                 shortcut: MacShortcut(MacShortcut.return),
                 isEnabled: isCapturing || card != nil && isIdle
             ) {
-                if isCapturing { draft.sendRequests += 1 } else { desk.approveWithKey() }
+                if isCapturing {
+                    draft.sendRequests += 1
+                } else if !isTypedElsewhere {
+                    desk.approveWithKey()
+                }
             },
             MacCommand(
                 "inbox.menu.discard",

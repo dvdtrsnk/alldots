@@ -31,7 +31,7 @@ final class InboxDeskTests: XCTestCase {
         models.inbox = { [inbox] in inbox }
         models.journal = { [day] _ in day }
         models.inboxCapture = { [capture] in capture }
-        let desk = InboxDesk(models: models)
+        let desk = InboxDesk(models: models, work: InboxWork())
         self.desk = desk
         observing = [Task { await desk.inbox.observe() }, Task { await desk.day.observe() }]
         try await eventually { self.inbox.observations == 1 && self.day.observations == 1 }

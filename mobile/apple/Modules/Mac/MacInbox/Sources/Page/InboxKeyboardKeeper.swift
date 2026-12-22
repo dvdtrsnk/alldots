@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+/// Where the keyboard of the window is, as the page asks when a command arrives.
+@MainActor
+final class InboxKeyboard {
+
+    fileprivate(set) weak var page: NSView?
+
+    /// Whether the text being written is beside the page: in the panel at the side, or in the sidebar.
+    var isWritingElsewhere: Bool {
+        guard let page, let text = page.window?.firstResponder as? NSView, text is any NSTextInputClient else {
+            return false
+        }
+        let middle = page.convert(NSPoint(x: text.bounds.midX, y: text.bounds.midY), from: text).x
+        return middle < page.bounds.minX || middle > page.bounds.maxX
+    }
+}
+
 /// Keeps the single keys of the Inbox with its list.
 ///
 /// AppKit gives the keyboard to the first text field of a window when the window becomes the key one, also after a
@@ -12,10 +28,15 @@ import SwiftUI
 /// Delete pressed after a click in it must not decide the card beside it.
 struct InboxKeyboardKeeper: NSViewRepresentable {
 
+    let keyboard: InboxKeyboard
     /// Called with whether a click was at the trailing side of this view, in the panel.
     let onClick: @MainActor (Bool) -> Void
 
-    func makeNSView(context: Context) -> InboxKeyboardKeeperView { InboxKeyboardKeeperView() }
+    func makeNSView(context: Context) -> InboxKeyboardKeeperView {
+        let view = InboxKeyboardKeeperView()
+        keyboard.page = view
+        return view
+    }
 
     func updateNSView(_ view: InboxKeyboardKeeperView, context: Context) { view.onClick = onClick }
 }

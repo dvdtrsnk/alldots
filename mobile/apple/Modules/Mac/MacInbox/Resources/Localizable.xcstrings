@@ -1729,6 +1729,70 @@
         }
       }
     },
+    "inbox.quit.leave" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesto pokračovat"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Go on anyway"
+          }
+        }
+      }
+    },
+    "inbox.quit.stay" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zůstat"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stay"
+          }
+        }
+      }
+    },
+    "inbox.quit.text" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Když teď budeš pokračovat, o to, co máš v Inboxu rozepsané, přijdeš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you go on now, what you wrote there is lost."
+          }
+        }
+      }
+    },
+    "inbox.quit.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V Inboxu není něco uložené"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something in the Inbox is not saved"
+          }
+        }
+      }
+    },
     "inbox.recompute" : {
       "localizations" : {
         "cs" : {

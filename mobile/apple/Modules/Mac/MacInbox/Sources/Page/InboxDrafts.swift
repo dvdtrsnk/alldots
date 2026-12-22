@@ -36,6 +36,8 @@ final class InboxDrafts: ObservableObject {
         drafts[Place(cardId: cardId, key: field.key)]?.text ?? field.text
     }
 
+    var isEmpty: Bool { drafts.isEmpty }
+
     /// Whether anything typed in the card waits to be sent.
     func hasDraft(in cardId: String) -> Bool { drafts.keys.contains { $0.cardId == cardId } }
 

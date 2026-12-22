@@ -12,7 +12,7 @@ struct InboxPage: View {
 
     // MARK: - Dependencies
     @StateObject var desk: InboxDesk
-    @StateObject var draft = InboxCaptureDraft()
+    var draft: InboxCaptureDraft { desk.writing.draft }
     let models: any ScreenModelFactory
     @Environment(\.macNavigator)
     var navigator
@@ -31,6 +31,7 @@ struct InboxPage: View {
     @State var isCapturing = false
     /// Whether the last click was in the panel at the side, which then has the keyboard.
     @State var isWorkingAside = false
+    @State var keyboard = InboxKeyboard()
 
     /// The person comes back to the app, or the day changed while the page stayed open.
     private static var returns: some Publisher<Notification, Never> {
@@ -77,8 +78,9 @@ struct InboxPage: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
                 desk.drafts.commit()
             }
-            .onDisappear { desk.drafts.commit() }
-            .background { InboxKeyboardKeeper { isWorkingAside = $0 } }
+            .onAppear { InboxWork.shared.open(desk) }
+            .onDisappear { InboxWork.shared.close(desk) }
+            .background { InboxKeyboardKeeper(keyboard: keyboard) { isWorkingAside = $0 } }
             .onMacKeyDown(isEnabled: !isWorkingAside) { take($0) }
             .macCommands(commands)
             .macSempSubject(desk.card?.sempTarget ?? desk.item?.sempTarget)
