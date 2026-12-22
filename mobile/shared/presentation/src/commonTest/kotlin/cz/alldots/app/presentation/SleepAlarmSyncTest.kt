@@ -14,10 +14,6 @@ import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.LoadSleepAlarmNights
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepNight
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -27,6 +23,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 private val SYNC_ZONE = TimeZone.of("Europe/Prague")
 
@@ -200,7 +200,7 @@ class SleepAlarmSyncTest : MainDispatcherTest() {
         assertEquals(before, ledger.load())
     }
 
-    @Test fun `a device without alarms rings nothing and still takes the wake settings over and forgets them`() = runTest(dispatcher) {
+    @Test fun `a device without alarms rings nothing and still keeps the wake settings`() = runTest(dispatcher) {
         device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
         val settings = sleepSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("123"))
         val repository = FakeSleepRepository(

@@ -598,7 +598,8 @@ class ItemViewModelTest : MainDispatcherTest() {
     @Test fun `opening a related collection with nothing in it carries the relation that holds the project`() =
         runTest(dispatcher) {
             arrange()
-            fake.schemaAnswer = { RepositoryResult.Content(testSchema.copy(databases = testSchema.databases + eventsDb)) }
+            val withEvents = testSchema.copy(databases = testSchema.databases + eventsDb)
+            fake.schemaAnswer = { RepositoryResult.Content(withEvents) }
             val vm = open()
             vm.onAction(ItemAction.Navigate.OpenRelated(EVENTS))
             val received = mutableListOf<ItemEffect>()

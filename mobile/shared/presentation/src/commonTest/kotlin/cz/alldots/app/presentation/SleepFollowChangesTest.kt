@@ -55,7 +55,8 @@ class SleepFollowChangesTest : MainDispatcherTest() {
         }
 
     @Test fun `a night nobody touched follows its new times and a draft in hand stays`() = runTest(dispatcher) {
-        val moved = sleepContent(sleepOverview(night = sleepFridayNight(changed = true).copy(bed = sleepClock("22:00"))))
+        val moved =
+            sleepContent(sleepOverview(night = sleepFridayNight(changed = true).copy(bed = sleepClock("22:00"))))
         for ((edits, expected) in listOf(false to 22 * 60, true to 21 * 60)) {
             val vm = sleep(FakeSleepRepository(sleepContent(), moved), startOnNight = true)
             vm.onAction(SleepAction.FollowChanges)
@@ -109,6 +110,20 @@ class SleepFollowChangesTest : MainDispatcherTest() {
         runCurrent()
         assertTrue(vm.state.value.saveFailed)
         assertEquals(1, vm.state.value.plans.size)
+        vm.close()
+    }
+
+    @Test fun `a setting that was taken and refused later shows what the server holds`() = runTest(dispatcher) {
+        // The write waits on the device, which answers it at once; the server refuses it before the next read.
+        val vm = sleep(FakeSleepRepository(sleepContent()))
+        vm.onAction(SleepAction.FollowChanges)
+        runCurrent()
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, false))
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        changes.emit(Unit)
+        runCurrent()
+        assertTrue(vm.state.value.alarmSnooze)
         vm.close()
     }
 }

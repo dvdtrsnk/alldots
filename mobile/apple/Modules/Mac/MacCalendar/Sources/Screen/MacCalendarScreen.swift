@@ -19,6 +19,9 @@ struct MacCalendarScreen: View {
     // MARK: - State
     @AppStorage(CalendarBoard.Keys.showsPanel)
     private var showsPanel = true
+    /// The calendars lie over the grid, in a page too narrow for both beside each other.
+    @State private var isPanelOut = false
+    @State private var width: CGFloat = 1000
     @State private var isSearching: Bool
     @State private var query = ""
     @State private var showsInvitations = false
@@ -42,7 +45,13 @@ struct MacCalendarScreen: View {
             .macPage(title: String(localized: "calendar.title", bundle: .module), icon: nil) { headerActions }
             .macCommands(commands)
             .macSempSubject(board.selectedItem?.sempTarget)
-            .onMacKeyDown { board.handle($0) }
+            .onMacKeyDown { press in
+                if isPanelOut, press.key == .escape {
+                    isPanelOut = false
+                    return true
+                }
+                return board.handle(press)
+            }
             .background { hosts }
             .modifier(CalendarQuestions(board: board, calendars: calendars))
             .observing(board.store)
@@ -64,6 +73,7 @@ struct MacCalendarScreen: View {
                 board.askSemp = { navigator.showSemp(nil, about: [$0]) }
                 if isSearching { isTyping = true }
             }
+            .onDisappear { board.desk.leave(board) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacCalendarIdentifiers.page)
     }
@@ -87,8 +97,8 @@ private extension MacCalendarScreen {
 
     var columns: some View {
         HStack(spacing: 0) {
-            if showsPanel {
-                CalendarsPanel(store: calendars, board: board, showsMonth: board.mode != .day)
+            if showsPanel, !isNarrow {
+                panel
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 Divider()
             }
@@ -104,17 +114,55 @@ private extension MacCalendarScreen {
                     }
                 }
             }
-            if isSearching {
+            if isSearching, !isNarrow {
                 Divider()
-                CalendarSearchPanel(
-                    model: models.makeCalendarAgenda(from: board.state.today), query: query, board: board
-                ) { endSearch() }
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+                search
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .leading) { if isNarrow, isPanelOut { floatingPanel } }
+        .overlay(alignment: .trailing) {
+            if isNarrow, isSearching {
+                search.modifier(CalendarFloating()).transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { new in
+            width = new
+            if !isNarrow { isPanelOut = false }
+        }
         .animation(MacMetrics.animation, value: showsPanel)
+        .animation(MacMetrics.animation, value: isPanelOut)
         .animation(MacMetrics.animation, value: isSearching)
         .clipped()
+    }
+
+    /// The days of a week need the width of the calendars' panel, as beside a peek.
+    var isNarrow: Bool { width < 780 }
+
+    var panel: some View {
+        CalendarsPanel(store: calendars, board: board, showsMonth: board.mode != .day)
+    }
+
+    /// The calendars over the grid; a click beside them puts them away.
+    var floatingPanel: some View {
+        ZStack(alignment: .leading) {
+            Color.clear
+                .contentShape(.rect)
+                .onTapGesture { isPanelOut = false }
+                .accessibilityHidden(true)
+            panel.modifier(CalendarFloating())
+        }
+        .transition(.move(edge: .leading).combined(with: .opacity))
+    }
+
+    var search: some View {
+        CalendarSearchPanel(
+            model: models.makeCalendarAgenda(from: board.state.today), query: query, board: board
+        ) { endSearch() }
+    }
+
+    func togglePanel() {
+        if isNarrow { isPanelOut.toggle() } else { showsPanel.toggle() }
     }
 
     /// The day view has its details beside it where there is room for both.
@@ -142,10 +190,9 @@ private extension MacCalendarScreen {
         }
     }
 
-    /// What follows the edited items while the page keeps them.
+    /// What follows the forms of new items while the page keeps them.
     var hosts: some View {
         ZStack {
-            ForEach(board.editors) { CalendarEditorHost(editor: $0, board: board) }
             ForEach(board.sentItems + [board.newItem].compactMap { $0 }) { form in
                 CalendarNewItemHost(form: form, board: board)
             }
@@ -173,7 +220,7 @@ private extension MacCalendarScreen {
                     .padding(.trailing, 6)
                     .accessibilityIdentifier(MacCalendarIdentifiers.clipboard)
             }
-            Button { showsPanel.toggle() } label: { Image(systemName: "sidebar.squares.left") }
+            Button { togglePanel() } label: { Image(systemName: "sidebar.squares.left") }
                 .macHelp(Text("calendar.calendars", bundle: .module))
                 .accessibilityIdentifier(MacCalendarIdentifiers.panelToggle)
             Button { showsInvitations = true } label: { Image(systemName: "tray") }
@@ -255,8 +302,9 @@ private extension MacCalendarScreen {
             MacCommand("calendar.next", title: words("calendar.next"), menu: .page) { board.page(1) }
         ] + modes + [
             MacCommand(
-                "calendar.panel", title: words("calendar.calendars.show"), menu: .view, isOn: showsPanel
-            ) { showsPanel.toggle() },
+                "calendar.panel", title: words("calendar.calendars.show"), menu: .view,
+                isOn: isNarrow ? isPanelOut : showsPanel
+            ) { togglePanel() },
             MacCommand(
                 "calendar.taller", title: words("calendar.hours.taller"), menu: .view,
                 shortcut: MacShortcut("+", [.command, .option])
@@ -269,4 +317,16 @@ private extension MacCalendarScreen {
     }
 
     func words(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: .module) }
+}
+
+/// What lies over the grid of a narrow page.
+private struct CalendarFloating: ViewModifier {
+
+    func body(content: Content) -> some View {
+        content
+            .background(Color(nsColor: CalendarPalette.page))
+            .clipShape(.rect(cornerRadius: MacMetrics.Radius.small))
+            .shadow(color: .black.opacity(0.22), radius: 14, y: 3)
+            .padding(6)
+    }
 }

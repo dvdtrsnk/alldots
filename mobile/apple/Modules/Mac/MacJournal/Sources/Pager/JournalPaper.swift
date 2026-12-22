@@ -13,9 +13,9 @@ final class JournalPaper {
     var scroll: PaperScroll { scrolls[live] }
 
     // MARK: - Methods
-    func turn(to slot: Int) {
+    func turn(to slot: Int, animated: Bool) {
         guard slot != live else { return }
-        withAnimation(JournalPagerView.animation) { live = slot }
+        withAnimation(animated ? JournalPagerView.animation : nil) { live = slot }
     }
 
     /// The page of `slot` is another one, at its top.

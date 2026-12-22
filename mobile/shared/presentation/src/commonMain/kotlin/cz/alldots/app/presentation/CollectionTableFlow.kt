@@ -127,7 +127,8 @@ internal class CollectionTableFlow(
         val now = edited.getValue(held.id)
         // The answer of a write carries no relation targets, and one from the queue maybe the change alone, so it goes
         // over what the row shows.
-        val saved = (answered as? Answer.Done)?.value?.let { it.copy(values = held.changedBy(change).values + it.values) }
+        val saved = (answered as? Answer.Done)?.value
+            ?.let { it.copy(values = held.changedBy(change).values + it.values) }
         val next = saved?.changedBy(now.waiting) ?: held
         swap(now.shown, next)
         now.shown = next

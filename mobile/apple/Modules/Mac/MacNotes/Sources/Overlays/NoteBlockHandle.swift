@@ -16,7 +16,7 @@ final class NoteBlockHandle {
         symbol: "plus", identifier: MacNotesIdentifiers.add, title: "notes.handle.add"
     ) { [weak self] event in self?.addBlock(event) }
     private lazy var grip = NoteHandleButton(
-        symbol: "circle.grid.2x3.fill", identifier: MacNotesIdentifiers.handle, title: "notes.handle.grip"
+        symbol: nil, identifier: MacNotesIdentifiers.handle, title: "notes.handle.grip"
     ) { [weak self] event in self?.gripped(event) }
     /// Whether the menu of the grip is open or a block is being dragged: the handle then stays where it is.
     private var isHeld = false
@@ -49,6 +49,13 @@ final class NoteBlockHandle {
         grip.isHidden = false
     }
 
+    /// Hides the buttons while the person types, until the pointer moves again.
+    func rest() {
+        guard !isHeld, editor.textView.hoveredRow != nil else { return }
+        editor.textView.hoveredRow = nil
+        update()
+    }
+
     private var block: NoteEditorBlock? {
         guard let index = editor.textView.hoveredRow, index < editor.rows.count else { return nil }
         return editor.rows.rows[index].block
@@ -57,20 +64,19 @@ final class NoteBlockHandle {
     private func addBlock(_ event: NSEvent) {
         guard let block else { return }
         editor.textView.window?.makeFirstResponder(editor.textView)
-        if block.type == .text, block.length == 0, let start = editor.rows.location(of: .init(blockId: block.id, offset: 0)) {
+        let start = editor.rows.location(of: NoteEditorCaret(blockId: block.id, offset: 0))
+        if block.type == .text, block.length == 0, let start {
             editor.blockSelection = nil
             editor.select(NSRange(location: start, length: 0))
         } else {
             editor.insertBlock(besides: block.id, above: event.modifierFlags.contains(.option))
-            if event.modifierFlags.contains(.option), let index = editor.rows.index(of: block.id), index > 0 {
-                editor.select(NSRange(location: editor.rows.starts[index - 1], length: 0))
-            }
         }
         editor.slashMenu.openAtCaret()
     }
 
     private func gripped(_ event: NSEvent) {
-        guard let block, let index = editor.rows.index(of: block.id), let window = editor.textView.window else { return }
+        guard let block, let index = editor.rows.index(of: block.id),
+              let window = editor.textView.window else { return }
         window.makeFirstResponder(editor.textView)
         let selected = editor.blockSelection?.indices(in: editor.rows)
         if event.modifierFlags.contains(.shift), editor.blockSelection != nil {
@@ -87,7 +93,7 @@ final class NoteBlockHandle {
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseUp { return showMenu() }
             let distance = hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y)
-            if distance > 3 { return drag(index, from: start) }
+            if distance > 3 { return drag(from: start) }
         }
     }
 
@@ -97,12 +103,13 @@ final class NoteBlockHandle {
     }
 
     // MARK: - Dragging
-    private func drag(_ index: Int, from start: NSPoint) {
+    /// Follows the pointer with the chosen blocks. The note can change from elsewhere meanwhile, so the rows are looked
+    /// up again with every move.
+    private func drag(from start: NSPoint) {
         let view = editor.textView
         let ids = editor.chosenBlockIds
         let moving = Set(ids)
-        let first = editor.rows.rows.firstIndex { moving.contains($0.block.id) } ?? index
-        let last = editor.rows.rows.lastIndex { moving.contains($0.block.id) } ?? index
+        guard let (first, last) = rows(of: moving) else { return }
         let origin = view.convert(start, from: nil)
         let level = editor.rows.rows[first].block.indent
         let ghost = ghost(first...last)
@@ -111,7 +118,8 @@ final class NoteBlockHandle {
         defer { ghost.removeFromSuperview() }
         NSCursor.closedHand.push()
         defer { NSCursor.pop() }
-        editor.trackDrag { [editor] point in
+        editor.trackDrag { [self] point in
+            guard let (first, last) = rows(of: moving) else { return editor.drop = nil }
             ghost.setFrameOrigin(NSPoint(x: point.x - offset.x + view.gutter, y: point.y - offset.y))
             var target = editor.rows.rows.indices.first { view.rowRect($0).midY > point.y } ?? editor.rows.count
             if (first...(last + 1)).contains(target) { target = first }
@@ -127,6 +135,13 @@ final class NoteBlockHandle {
         guard let drop = editor.drop else { return }
         editor.drop = nil
         editor.move(drop.blockIds, before: drop.target, indent: drop.indent)
+    }
+
+    /// The first and the last row that shows one of `ids`.
+    private func rows(of ids: Set<String>) -> (first: Int, last: Int)? {
+        let shown = editor.rows.rows.indices.filter { ids.contains(editor.rows.rows[$0].block.id) }
+        guard let first = shown.first, let last = shown.last else { return nil }
+        return (first, last)
     }
 
     /// The dragged rows as they look, faded, under the pointer.
@@ -157,7 +172,8 @@ final class NoteBlockHandle {
 final class NoteHandleButton: NSView {
 
     // MARK: - Dependencies
-    private let symbol: String
+    /// nil draws the six dots of a grip.
+    private let symbol: String?
     private let pressed: @MainActor (NSEvent) -> Void
 
     // MARK: - State
@@ -167,7 +183,7 @@ final class NoteHandleButton: NSView {
 
     // MARK: - Init
     init(
-        symbol: String,
+        symbol: String?,
         identifier: String,
         title: String.LocalizationValue,
         pressed: @escaping @MainActor (NSEvent) -> Void
@@ -182,7 +198,9 @@ final class NoteHandleButton: NSView {
         setAccessibilityLabel(title)
         setAccessibilityIdentifier(identifier)
         addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self
         ))
     }
 
@@ -198,7 +216,8 @@ final class NoteHandleButton: NSView {
             NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
         }
         let configuration = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium)
-            .applying(.init(hierarchicalColor: isHovering ? .secondaryLabelColor : .tertiaryLabelColor))
+            .applying(.init(hierarchicalColor: tint))
+        guard let symbol else { return drawGrip() }
         guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(configuration) else { return }
         let origin = NSPoint(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2)
@@ -206,6 +225,18 @@ final class NoteHandleButton: NSView {
             in: NSRect(origin: origin, size: image.size), from: .zero, operation: .sourceOver, fraction: 1,
             respectFlipped: true, hints: nil
         )
+    }
+
+    private var tint: NSColor { isHovering ? .secondaryLabelColor : .tertiaryLabelColor }
+
+    private func drawGrip() {
+        tint.setFill()
+        for column in [-1.0, 1.0] {
+            for row in [-1.0, 0, 1.0] {
+                let center = NSPoint(x: bounds.midX + column * 2.2, y: bounds.midY + row * 4.2)
+                NSBezierPath(ovalIn: NSRect(x: center.x - 1.2, y: center.y - 1.2, width: 2.4, height: 2.4)).fill()
+            }
+        }
     }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }

@@ -69,7 +69,7 @@ private extension ItemPageContent {
 
     @ViewBuilder var mark: some View {
         if header.databaseKey == DatabaseKey.projects {
-            MacPageIconView(MacDestination.project(id: header.itemId).kindIcon, size: isNarrow ? 34 : 44)
+            MacPageIconView(.project(color: state.project?.color), size: isNarrow ? 34 : 44)
         } else {
             ItemBadge(
                 title: header.title,
@@ -249,7 +249,7 @@ private struct RelatedButton: View {
             }
         }
         .buttonStyle(RelatedButtonStyle(isQuiet: isEmpty))
-        .accessibilityValue(Text(verbatim: String(collection.count)))
+        .accessibilityValue(Text(verbatim: isCounted ? String(collection.count) : ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.relatedPrefix + (collection.databaseKey ?? collection.id))
     }
 

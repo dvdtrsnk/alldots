@@ -27,7 +27,7 @@ extension CalendarItem {
     var lastDay: CalDay? { endDate.flatMap(CalDay.init(key:)) ?? firstDay }
 
     /// The minutes of its day the item is drawn over. Its own end goes before the one the server works out, which stays
-    /// the old one for a moment after the event was moved.
+    /// the old one while a move of the event waits in the queue of the device.
     var drawnRange: ClosedRange<Int>? {
         guard let startMinutes else { return nil }
         let own = hasEnd && endDate == nil ? timeTo : nil

@@ -272,6 +272,7 @@ struct CalendarProjectPicker: View {
             .textFieldStyle(.plain)
             .focused($isSearching)
             .macInitialFocus($isSearching)
+            .onSubmit(chooseFirst)
             .padding(10)
             .accessibilityIdentifier(MacCalendarIdentifiers.projectSearch)
             Divider()
@@ -283,6 +284,13 @@ struct CalendarProjectPicker: View {
         }
         .task { send(.loadChoices) }
         .onDisappear { send(.searchProjects("")) }
+    }
+
+    /// Return takes the first project found.
+    private func chooseFirst() {
+        guard !state.projectSearch.isEmpty, let first = state.projectChoices.first else { return }
+        send(.selectProject(first.id))
+        done()
     }
 
     private var list: some View {

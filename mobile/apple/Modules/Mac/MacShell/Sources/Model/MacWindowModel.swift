@@ -124,6 +124,16 @@ extension MacWindowModel {
         update { $0.pages = MacPageStack(start) }
     }
 
+    /// Takes `page` away wherever it is: in front, behind another page or in a tab behind.
+    func leave(_ page: MacPageContext) {
+        for index in tabs.indices {
+            if !tabs[index].pages.leave(page) { tabs[index].pages = MacPageStack(entry(.start, .tab)) }
+            if tabs[index].peek?.leave(page) == false { tabs[index].peek = nil }
+        }
+        if panel?.leave(page) == false { panel = MacPageStack(entry(.semp(.new), .panel)) }
+        settle()
+    }
+
     /// Changes the active tab.
     private func update(_ change: (inout MacTab) -> Void) {
         change(&tabs[activeIndex])

@@ -8,7 +8,7 @@ extension SharedScreenModelFactory {
     }
 
     public func makeMailThread(threadId: String) -> any MailThreadScreenModel {
-        SharedMailThreadScreenModel(sdk.mail.threadViewModel(threadId: threadId))
+        SharedMailThreadScreenModel(sdk.mail.threadViewModel(threadId: threadId, showsHtml: Self.showsMailHTML))
     }
 
     public func makeMailCompose(start: MailComposeStart) -> any MailComposeScreenModel {
@@ -21,5 +21,14 @@ extension SharedScreenModelFactory {
 
     public func makeMailFolders() -> any MailFoldersScreenModel {
         SharedMailFoldersScreenModel(sdk.mail.foldersViewModel())
+    }
+
+    /// The iPhone shows the text of a message only, so nothing reads the HTML there.
+    private static var showsMailHTML: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
     }
 }

@@ -39,10 +39,11 @@ struct NoteHTMLReader {
     // MARK: - Tags
     private static let void: Set<String> = ["br", "hr", "img", "input", "meta", "link", "col", "source", "wbr"]
     private static let hidden: Set<String> = ["script", "style", "head", "title", "noscript", "template", "svg"]
+    private static let headings: Set<String> = ["h1", "h2", "h3", "h4", "h5", "h6"]
     private static let blockTags: Set<String> = [
         "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "table", "tr", "section",
         "article", "header", "footer", "main", "aside", "nav", "figure", "figcaption", "dl", "dt", "dd", "body", "html",
-        "tbody", "thead", "details", "summary", "form",
+        "tbody", "thead", "details", "summary", "form"
     ]
 
     private mutating func begin(_ name: String, _ attributes: [String: String], isClosed: Bool) {
@@ -73,6 +74,8 @@ struct NoteHTMLReader {
     private mutating func end(_ name: String) {
         guard let index = open.lastIndex(where: { $0.name == name }) else { return }
         if Self.blockTags.contains(name) { endBlock() }
+        // An empty heading or list item gives its type to nothing after it.
+        if name == "li" || Self.headings.contains(name) { shape = nil }
         open.removeSubrange(index...)
     }
 
@@ -273,7 +276,7 @@ struct NoteHTMLScanner {
         "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{00A0}", "ndash": "–", "mdash": "—",
         "hellip": "…", "bdquo": "„", "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "sbquo": "‚", "laquo": "«",
         "raquo": "»", "bull": "•", "middot": "·", "copy": "©", "reg": "®", "trade": "™", "euro": "€", "deg": "°",
-        "times": "×", "rarr": "→", "larr": "←", "shy": "", "zwnj": "", "zwj": "",
+        "times": "×", "rarr": "→", "larr": "←", "shy": "", "zwnj": "", "zwj": ""
     ]
 
     static func unescaped(_ text: String) -> String {

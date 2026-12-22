@@ -25,7 +25,7 @@ struct CalendarBlockLayout {
     init(item: CalendarItem, frame: CGRect) {
         self.item = item
         self.frame = frame
-        let isLow = frame.height < 24
+        let isLow = frame.height < 30
         let top = isLow ? 0 : CGFloat(3)
         if item.isTask {
             let side: CGFloat = 12
@@ -34,7 +34,7 @@ struct CalendarBlockLayout {
         } else {
             check = nil
         }
-        let leading: CGFloat = item.isTask ? 20 : item.isGhost ? 5 : 7
+        let leading: CGFloat = item.isTask ? 20 : item.isGhost ? 5 : 8
         content = CGRect(
             x: frame.minX + leading,
             y: frame.minY + top,
@@ -81,21 +81,39 @@ extension CalendarPainter {
             lowBlock(item, time: time, strong: strong, soft: soft, in: room)
             return
         }
+        if item.repeating, room.width > 64 {
+            repeats(color: soft, in: CGRect(x: room.maxX - 12, y: room.minY, width: 11, height: lineHeight))
+            room.size.width -= 15
+        }
         let reserved = layout.taskRows.isEmpty ? lineHeight : CGFloat(layout.taskRows.count) * (lineHeight + 1)
         let titleHeight = max(room.height - reserved, lineHeight)
-        room.origin.y += title(item, color: strong, isFull: isFull, in: room, height: titleHeight)
+        let titleRoom = room
+        room.size.width = layout.content.width
+        room.origin.y += title(item, color: strong, isFull: isFull, in: titleRoom, height: titleHeight)
         taskRows(layout, tint: isFull ? .white : tint, strong: strong, soft: soft)
         room.origin.y += CGFloat(layout.taskRows.count) * (lineHeight + 1)
-        var details = [(time, soft)]
+        var details: [(words: String, color: NSColor, symbol: String?)] = [(time, soft, "clock")]
         let noteWarns = item.noteWarns && !isFull
-        if let note = item.note { details.append((note, noteWarns ? CalendarPalette.warning : soft)) }
-        if let place = item.place, !place.isEmpty { details.append((place, soft)) }
-        for (words, color) in details where room.minY + lineHeight <= layout.frame.maxY + 1 {
-            line(text(words, font: detailFont, color: color), in: CGRect(
-                x: room.minX, y: room.minY, width: room.width, height: lineHeight
-            ))
+        if let note = item.note { details.append((note, noteWarns ? CalendarPalette.warning : soft, nil)) }
+        if let place = item.place, !place.isEmpty { details.append((place, soft, "location.circle")) }
+        for detail in details where room.minY + lineHeight <= layout.frame.maxY + 1 {
+            var row = CGRect(x: room.minX, y: room.minY, width: room.width, height: lineHeight)
+            let words = text(detail.words, font: detailFont, color: detail.color)
+            // The symbol gives way where the words need the room.
+            if let name = detail.symbol, words.size().width + 14 <= row.width || row.width > 90,
+                let image = symbol(name, color: detail.color, size: 9.5, weight: .regular) {
+                image.drawUpright(in: CGRect(x: row.minX, y: (row.midY - 5).rounded(), width: 11, height: 11))
+                row = row.divided(atDistance: 14, from: .minXEdge).remainder
+            }
+            line(words, in: row)
             room.origin.y += lineHeight
         }
+    }
+
+    /// The sign of a repeating event.
+    static func repeats(color: NSColor, in frame: CGRect) {
+        symbol("repeat", color: color, size: 9, weight: .medium)?
+            .drawUpright(in: CGRect(x: frame.minX, y: (frame.midY - 5).rounded(), width: frame.width, height: 10))
     }
 
     private static func timeWords(_ item: CalendarItem, range: ClosedRange<Int>, isCarried: Bool) -> String {

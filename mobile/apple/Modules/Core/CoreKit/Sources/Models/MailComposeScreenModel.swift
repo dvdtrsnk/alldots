@@ -195,7 +195,8 @@ public enum MailComposeAction: Equatable, Sendable {
     case addRecipient(name: String, address: String, field: MailRecipientField = .primary)
     /// A typed address; text that is no address raises `invalidAddress`.
     case addAddress(String, field: MailRecipientField = .primary)
-    case removeRecipient(address: String)
+    /// Without a field the address leaves the recipients and the copies, not the blind copies.
+    case removeRecipient(address: String, field: MailRecipientField? = nil)
     case selectSender(mailboxId: String)
     case send(subject: String, body: String)
     /// Attaches the files one after the other. The server keeps them with the draft, so a message without one is saved

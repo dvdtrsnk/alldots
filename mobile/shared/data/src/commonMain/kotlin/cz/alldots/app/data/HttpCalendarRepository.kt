@@ -16,12 +16,15 @@ import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The calendar over the backend: the timeline (`GET /api/calendar/timeline`), the calendars and the count of new
@@ -29,10 +32,12 @@ import kotlinx.serialization.json.buildJsonObject
  * not stored yet is stored first (`POST /api/events|tasks/series/:id/occurrences/:date`), and every write is made
  * against the version the timeline carried. A new event is created together with its calendar, and every create
  * sends its submission key as `Idempotency-Key`. Each successful write raises [changes].
+ * A timeline is decoded in [decoding]: months of a full calendar take longer than a frame of a scroll lasts.
  */
 class HttpCalendarRepository(
     private val api: AuthenticatedApi,
     private val changes: CalendarChanges,
+    private val decoding: CoroutineContext = EmptyCoroutineContext,
 ) : CalendarRepository {
     private val databases = CalendarDatabases(api)
 
@@ -43,7 +48,8 @@ class HttpCalendarRepository(
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> = coroutineScope {
         val query = listOf("from" to from.toString(), "to" to to.toString())
         val timelineRead = async {
-            api.send(HttpMethod.Get, "/api/calendar/timeline", query = query).decode<TimelineResponse>().toTimeline()
+            val answer = api.send(HttpMethod.Get, "/api/calendar/timeline", query = query)
+            withContext(decoding) { answer.decode<TimelineResponse>().toTimeline() }
         }
         val calendarsRead = async { databases.items(CalendarDatabaseKeys.CALENDARS) }
         val badgeRead = async { api.send(HttpMethod.Get, "/api/badge-counts").decode<BadgeCountsResponse>() }

@@ -81,7 +81,8 @@ extension SharedMailComposeScreenModel {
             SharedSDK.MailComposeActionAddRecipient(name: name, address: address, field: sharedField(field))
         case .addAddress(let text, let field):
             SharedSDK.MailComposeActionAddAddress(text: text, field: sharedField(field))
-        case .removeRecipient(let address): SharedSDK.MailComposeActionRemoveRecipient(address: address)
+        case .removeRecipient(let address, let field):
+            SharedSDK.MailComposeActionRemoveRecipient(address: address, field: field.map(sharedField))
         case .selectSender(let id): SharedSDK.MailComposeActionSelectSender(mailboxId: id)
         case .send(let subject, let body): SharedSDK.MailComposeActionSend(subject: subject, body: body)
         case .attachFiles(let files, let subject, let body):

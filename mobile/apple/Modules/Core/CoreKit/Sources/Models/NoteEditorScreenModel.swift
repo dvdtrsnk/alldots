@@ -114,6 +114,23 @@ public struct NoteEditorCaret: Equatable, Sendable {
     }
 }
 
+/// One item on the way to a subpage, the subpage itself last. `title` is its own, empty when it has none; a page of the
+/// diary names the `journalPage` it is.
+public struct NoteEditorPathStep: Equatable, Sendable {
+
+    public var itemId: String
+    public var title: String
+    public var databaseKey: String?
+    public var journalPage: JournalPageRef?
+
+    public init(itemId: String, title: String, databaseKey: String? = nil, journalPage: JournalPageRef? = nil) {
+        self.itemId = itemId
+        self.title = title
+        self.databaseKey = databaseKey
+        self.journalPage = journalPage
+    }
+}
+
 /// Why the note shows a notice: the page changed elsewhere and was read again, or a write failed.
 public enum NoteEditorProblem: Equatable, Sendable {
 
@@ -141,6 +158,8 @@ public struct NoteEditorState: Equatable, Sendable {
     /// Whether `undo` has an edit of this editor to take back, and `redo` one to repeat.
     public var canUndo: Bool
     public var canRedo: Bool
+    /// Leads to a subpage from its outermost item; empty for any other page.
+    public var path: [NoteEditorPathStep]
 
     public init(
         phase: NoteEditorPhase,
@@ -156,7 +175,8 @@ public struct NoteEditorState: Equatable, Sendable {
         caretRequest: Int = 0,
         maxIndent: Int,
         canUndo: Bool = false,
-        canRedo: Bool = false
+        canRedo: Bool = false,
+        path: [NoteEditorPathStep] = []
     ) {
         self.phase = phase
         self.title = title
@@ -172,6 +192,7 @@ public struct NoteEditorState: Equatable, Sendable {
         self.maxIndent = maxIndent
         self.canUndo = canUndo
         self.canRedo = canRedo
+        self.path = path
     }
 }
 

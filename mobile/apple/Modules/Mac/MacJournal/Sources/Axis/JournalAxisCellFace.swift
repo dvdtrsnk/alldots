@@ -14,7 +14,7 @@ final class JournalAxisCellFace {
 
     // MARK: - Properties
     let layer = CALayer()
-    private let text = CATextLayer()
+    let text = CATextLayer()
     private let pill = CALayer()
     private let hover = CALayer()
     private(set) var cell: JournalAxisCell?
@@ -49,7 +49,7 @@ final class JournalAxisCellFace {
         let font = NSFont.systemFont(ofSize: cell.kind.fontSize, weight: isEmphasized ? .semibold : .regular)
         let string = NSAttributedString(
             string: cell.title,
-            attributes: [.font: font, .foregroundColor: Self.color(of: cell)]
+            attributes: [.font: font, .foregroundColor: Self.color(of: cell).resolved]
         )
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -149,4 +149,12 @@ final class JournalAxisCellFace {
     /// How long the capsule takes to grow or shrink, and how small it is on a period that is not selected.
     private static let duration: CFTimeInterval = 0.25
     private static let shrunk: CGFloat = 0.2
+}
+
+// MARK: - Resolved
+private extension NSColor {
+
+    /// The color as it is in the current appearance. A text layer that gets the same string with the same dynamic color
+    /// keeps what it drew, also when the appearance has changed since.
+    var resolved: NSColor { NSColor(cgColor: cgColor) ?? self }
 }

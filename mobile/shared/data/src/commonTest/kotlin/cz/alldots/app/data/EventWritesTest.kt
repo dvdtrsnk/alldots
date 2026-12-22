@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
@@ -30,6 +31,19 @@ class EventWritesTest {
         }
         val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
         return WorkData(AuthenticatedApi(ApiClient(engine), storage, onSessionRejected = {}))
+    }
+
+    @Test
+    fun whatOnlyAnEventHasIsReadWithIt() = runTest {
+        val event = """{"id":"e","databaseId":"d","version":"2","properties":{"name":"Zubar","date":"2026-10-15",
+            "alertMinutes":15,"travelMinutes":30,"url":"https://zubar.test"},
+            "relations":{"calendar":[{"id":"k","title":"Zdraví","color":"#FF2D55"}]}}"""
+
+        val item = assertIs<RepositoryResult.Content<WorkItem>>(work(event).details.load(ItemKind.EVENT, "e")).value
+
+        assertEquals(EntityRef("k", "Zdraví", "#FF2D55"), item.calendar)
+        assertEquals(15 to 30, item.alertMinutes to item.travelMinutes)
+        assertEquals("https://zubar.test", item.url)
     }
 
     @Test

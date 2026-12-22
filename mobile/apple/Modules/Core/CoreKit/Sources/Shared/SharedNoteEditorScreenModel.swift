@@ -60,7 +60,8 @@ extension SharedNoteEditorScreenModel {
             caretRequest: Int(state.caretRequest),
             maxIndent: Int(state.maxIndent),
             canUndo: state.canUndo,
-            canRedo: state.canRedo
+            canRedo: state.canRedo,
+            path: state.path.map(NoteEditorPathStep.init)
         )
     }
 

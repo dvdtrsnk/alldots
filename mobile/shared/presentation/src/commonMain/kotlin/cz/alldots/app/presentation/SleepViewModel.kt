@@ -49,6 +49,10 @@ class SleepViewModel internal constructor(
         reloadOnChanges(changes) { session.reread() }
     }
 
+    private fun endSettings(writes: Boolean) {
+        if (writes) session.commitSettings() else session.discardSettings()
+    }
+
     private fun onDraftAction(action: SleepAction.Draft) {
         when (action) {
             is SleepAction.Draft.EditPlan -> session.editPlan(action.planId)
@@ -81,8 +85,8 @@ class SleepViewModel internal constructor(
             is SleepAction.PickSound -> session.pick(SleepSettingsChange(alarmSound = action.sound.toDomain()))
             is SleepAction.Draft -> onDraftAction(action)
             is SleepAction.Triggers -> onTriggerAction(action)
-            SleepAction.CommitSettings -> session.commitSettings()
-            SleepAction.DiscardSettings -> session.discardSettings()
+            SleepAction.CommitSettings, SleepAction.DiscardSettings ->
+                endSettings(writes = action == SleepAction.CommitSettings)
             SleepAction.ResetNight -> session.resetNight()
             SleepAction.DismissSaveFailure -> session.dismissSaveFailure()
         }

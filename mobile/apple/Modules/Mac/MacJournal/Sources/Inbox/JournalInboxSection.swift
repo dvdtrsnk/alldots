@@ -16,6 +16,8 @@ struct JournalInboxSection: View {
 
     // MARK: - State
     @State private var isDropTarget = false
+    /// Whether the person asked for the older items of a long list too.
+    @State private var showsAll = false
 
     // MARK: - Body
     var body: some View {
@@ -56,10 +58,38 @@ struct JournalInboxSection: View {
         if content.inbox.isEmpty && !isToday {
             JournalEmptyRow(text: Text("journal.inbox.none", bundle: .module))
         }
-        ForEach(content.inbox) { item in
+        let hidden = showsAll ? 0 : Self.hiddenCount(of: content.inbox.count)
+        if hidden > 0 { earlierButton(hidden) }
+        ForEach(content.inbox.dropFirst(hidden)) { item in
             JournalInboxRow(item: item, diary: diary, capture: capture)
         }
     }
+
+    private func earlierButton(_ count: Int) -> some View {
+        Button { showsAll = true } label: {
+            HStack(spacing: MacMetrics.Spacing.small) {
+                Image(systemName: "chevron.up").font(.system(size: 10, weight: .semibold))
+                Text(verbatim: String(
+                    format: String(localized: "journal.inbox.earlier", bundle: .module), locale: .current, count
+                ))
+                Spacer(minLength: 0)
+            }
+            .font(MacTypography.body)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, MacMetrics.Spacing.small)
+            .frame(minHeight: MacMetrics.tallRowHeight)
+            .macRow()
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(MacJournalIdentifiers.inboxEarlier)
+    }
+
+    /// How many of the oldest items a list of `count` starts without: a long one shows its latest, so that the row
+    /// that captures more and the note stay near the heading.
+    static func hiddenCount(of count: Int) -> Int { count > longest ? count - latest : 0 }
+
+    private static let longest = 12
+    private static let latest = 8
 
     private func attach(_ providers: [NSItemProvider]) {
         isOpen = true

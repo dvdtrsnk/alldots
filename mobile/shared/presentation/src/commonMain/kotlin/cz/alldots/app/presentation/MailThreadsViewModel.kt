@@ -63,7 +63,7 @@ class MailThreadsViewModel internal constructor(
 
     private val batch = MailBatchFlow(viewModelScope, mail, undo, BatchRows())
 
-    /** The rows a move hid until the server answers, by thread. */
+    /** The rows a move hid from the shown list until the server answers, by thread. */
     private val hidden = mutableMapOf<String, MailThreadSummary>()
 
     init {
@@ -105,6 +105,8 @@ class MailThreadsViewModel internal constructor(
      */
     private fun change(transform: (MailThreadsState) -> MailThreadsState) {
         if (transform(state.value) == state.value) return
+        // A move that fails puts its rows back only into the list it took them from.
+        hidden.clear()
         update { transform(it).copy(phase = MailThreadsPhase.LOADING, threads = emptyList()) }
         load(showWait = true)
     }

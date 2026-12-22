@@ -5,7 +5,6 @@ enum MacNotesIdentifiers {
     static let title = "notes.title"
     static let meta = "notes.meta"
     static let editor = "notes.editor"
-    static let below = "notes.below"
     static let formatBar = "notes.formatBar"
     static let slashMenu = "notes.slashMenu"
     static let linkAddress = "notes.link.address"

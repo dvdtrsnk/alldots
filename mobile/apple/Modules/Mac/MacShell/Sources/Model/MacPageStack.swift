@@ -79,6 +79,15 @@ struct MacPageStack {
         entries.remove(at: index)
         index -= 1
     }
+
+    /// Takes the page of `context` out of the history. False when it is the one that shows and none is before it.
+    mutating func leave(_ context: MacPageContext) -> Bool {
+        guard let position = entries.firstIndex(where: { $0.context === context }) else { return true }
+        guard position != index || canGoBack else { return false }
+        entries.remove(at: position)
+        if position <= index { index -= 1 }
+        return true
+    }
 }
 
 /// One tab: its history, the peek beside its page and whether it is pinned.

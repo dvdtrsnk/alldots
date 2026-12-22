@@ -14,7 +14,7 @@ final class JournalAxisRowView: NSView {
     private(set) var offset: CGFloat = 0
     /// Holds the periods; its place is the row's scroll.
     private let strip = CALayer()
-    private var shown: [Int: JournalAxisCellFace] = [:]
+    private(set) var shown: [Int: JournalAxisCellFace] = [:]
     private var spare: [JournalAxisCellFace] = []
     private var hovered: Int?
     private var selection: JournalSelection?
@@ -67,6 +67,8 @@ final class JournalAxisRowView: NSView {
     }
 
     private func refreshStyles() {
+        // One that waits for a period could get the one it showed last and keep the old colors.
+        spare = []
         effectiveAppearance.performAsCurrentDrawingAppearance {
             for face in shown.values {
                 face.layer.contentsScale = scale

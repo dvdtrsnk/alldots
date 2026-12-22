@@ -70,7 +70,7 @@ internal class SleepSession(
     var savedSkippedTriggers: List<String>? = null
 
     /** What was asked for while another write ran (a draft write, a commit of the settings); it runs in turn. */
-    private val waiting = ArrayDeque<() -> Unit>()
+    val waiting = ArrayDeque<() -> Unit>()
     private var saveFailed = false
     private var saveFailure: FailureKind? = null
 
@@ -193,11 +193,6 @@ internal class SleepSession(
             }
             while (!saving) (waiting.removeFirstOrNull() ?: break)()
         }
-    }
-
-    /** Runs [action] when the write that runs now is over, in turn with the writes that wait. */
-    fun afterWrite(action: () -> Unit) {
-        waiting.addLast(action)
     }
 
     fun publish() {

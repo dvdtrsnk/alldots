@@ -142,9 +142,13 @@ extension MailComposition {
         return isFinished
     }
 
-    /// Waits for the save under way and answers whether the drafts have what is written.
-    func saved() async -> Bool {
-        guard store.currentState.senderId != nil else { return false }
+    /// Saves what is written while its view stays, and answers whether nothing would be lost by leaving. A message on
+    /// its way out is waited for.
+    func saveToDrafts() async -> Bool {
+        await wait { $0.phase != .loading && $0.sendPhase != .sending }
+        if isFinished || store.currentState.sendPhase == .sent { return true }
+        guard store.currentState.phase == .editing, store.currentState.senderId != nil else { return false }
+        save()
         await wait { $0.savePhase != .saving }
         return store.currentState.savePhase == .saved
     }

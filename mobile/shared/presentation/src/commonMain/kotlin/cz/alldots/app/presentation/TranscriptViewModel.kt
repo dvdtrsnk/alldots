@@ -83,7 +83,9 @@ class TranscriptViewModel internal constructor(
     private fun speaker(action: TranscriptAction.Speaker) {
         when (action) {
             is TranscriptAction.Speaker.OpenMenu -> openSpeakerMenu(action.speaker)
-            TranscriptAction.Speaker.CloseMenu -> update { it.copy(speakerMenu = null, candidates = emptyList(), candidatesLoading = false) }
+            TranscriptAction.Speaker.CloseMenu -> update {
+                it.copy(speakerMenu = null, candidates = emptyList(), candidatesLoading = false)
+            }
             is TranscriptAction.Speaker.Assign -> assign(action.personId)
         }
     }
