@@ -116,9 +116,13 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   /api/calendar/merge-proposals/:id/{accept,dismiss}` are personal-form routes that reach the table through the session's
   user (`inPersonalTenantOf`) and answer another user's proposal, and an id that is none, with 404 (an empty list for the
   `GET`); the space form answers 404.
-- The attach operation is the one write that spans two tenants: one transaction in the member's personal tenant, one
-  in the space, each in its own scope and in sequence, never one transaction over both. Its personal side is reached
-  through the session's user (`inPersonalTenantOf`), never through an id from the request. `GET /api/events/:id/bindings`
+- The attach operation is the one write that spans two tenants: transactions in the member's personal tenant and in the
+  space, each in its own scope, never one transaction over both. They run in sequence and may repeat when the Event
+  changed in between. The one exception to the sequence: a repeated space transaction and the undo of an attach, while
+  they hold the Event's bindings, read the member's tenant once in a transaction of its own that takes no lock. The
+  personal side is reached through the session's user (`inPersonalTenantOf`), never through an id from the request. The
+  pairing job finishes or undoes an attach that a request left, and reaches the personal tenant through the user of the
+  Event's active `sourceOfTruth` binding, never through an id of its payload. `GET /api/events/:id/bindings`
   is served in the space form only (`read`) and answers a member every binding of a space Event, an empty list for an
   Event without one, 404 for an unknown Event and in the personal form. The sync's pairing of a member's calendar copy
   reads the member's spaces one at a time in the member's own scope and writes the binding from the member's personal

@@ -5,7 +5,7 @@
 // elsewhere creates its row through `ensureSyncedInvitation`.
 import type { PoolClient } from "pg";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
-import { lockItemById } from "../../chokePoint/itemsStore.js";
+import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { createItemWithClient, updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import type { SystemRelationWriteContext } from "../../chokePoint/relationEdgeContext.js";
@@ -24,6 +24,7 @@ import { CALENDAR_MODULE_ID } from "../calendarModuleId.js";
 import { lockInvitationOfUid, notifyInvitation } from "../invitationRows.js";
 import { logger } from "../logger.js";
 import type { RemoteEvent } from "./adapter.js";
+import { getAccountOfCalendar, type CalendarSyncIds } from "./calendarSyncStore.js";
 
 const CALENDAR_RELATION_CONTEXT: SystemRelationWriteContext = { ownerProcess: CALENDAR_MODULE_ID };
 
@@ -109,6 +110,23 @@ export function invitationOf(event: RemoteEvent, ownAddresses: ReadonlySet<strin
   const organizer = event.organizer?.email ?? null;
   if (organizer === null || ownAddresses.has(normalizeEmailAddress(organizer))) return null;
   return selfStatusOf(event, ownAddresses);
+}
+
+/**
+ * What a copy of an Event in an account calendar is of a space Event it pairs with: `attendee` when the account attends
+ * a meeting someone else organizes, else `observer`.
+ */
+export async function copyRoleOf(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  calendarItemId: string,
+  event: RemoteEvent,
+): Promise<"attendee" | "observer"> {
+  const accountItemId = await getAccountOfCalendar(client, ids, calendarItemId);
+  const account = accountItemId === null ? null : await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
+  if (account === null) return "observer";
+  const ownAddresses = new Set(await accountOwnAddresses(client, account.id, account.properties));
+  return invitationOf(event, ownAddresses) === null ? "observer" : "attendee";
 }
 
 /**

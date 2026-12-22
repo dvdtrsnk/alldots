@@ -651,7 +651,7 @@ describe("Google Calendar adapter", () => {
       const ref = await run((adapter) =>
         adapter.putEvent(calendar, { ref: null, fields, icalUid: "0f4c@alldots" }, signal()),
       );
-      expect(ref).toEqual({ remoteId: "newid", href: null, etag: '"e-new"' });
+      expect(ref).toEqual({ remoteId: "newid", href: null, etag: '"e-new"', icalUid: "0f4c@alldots" });
       const [insert] = google.requests;
       expect(insert?.query.get("sendUpdates")).toBe("none");
       expect(insert?.headers.get("if-match")).toBeNull();
@@ -668,6 +668,25 @@ describe("Google Calendar adapter", () => {
       });
     });
 
+    it.each([
+      { what: "a UID of the longest stored length", iCalUID: "u".repeat(2048), icalUid: "u".repeat(2048) },
+      { what: "no UID for a longer one", iCalUID: "u".repeat(2049), icalUid: null },
+      { what: "no UID when Google names none", iCalUID: undefined, icalUid: null },
+    ])("answers a create with $what", async ({ iCalUID, icalUid }) => {
+      google.on("POST", `/calendars/${PRIMARY}/events`, () => ({
+        status: 200,
+        body: { id: "newid", etag: '"e-new"', status: "confirmed", iCalUID },
+      }));
+      const run = adapterIn(await createGoogleAccount(GRANT));
+
+      expect(await run((adapter) => adapter.putEvent(calendar, { ref: null, fields }, signal()))).toEqual({
+        remoteId: "newid",
+        href: null,
+        etag: '"e-new"',
+        icalUid,
+      });
+    });
+
     it("a create for a local Event names the Google event after it, so a repeat writes onto the first one", async () => {
       const eventItemId = randomUUID();
       const first = googleEventIdOf(PRIMARY, eventItemId, 0);
@@ -680,7 +699,7 @@ describe("Google Calendar adapter", () => {
         const id = z.object({ id: z.string() }).parse(request.body).id;
         if (live.has(id) || cancelled.has(id)) return { status: 409 };
         live.add(id);
-        return { status: 200, body: { id, etag: '"e-1"', status: "confirmed" } };
+        return { status: 200, body: { id, etag: '"e-1"', status: "confirmed", iCalUID: `${id}@google.com` } };
       });
       for (const id of [first, second]) {
         google.on("GET", `/calendars/${PRIMARY}/events/${id}`, () => ({
@@ -688,7 +707,9 @@ describe("Google Calendar adapter", () => {
           body: { id, etag: '"e-1"', status: cancelled.has(id) ? "cancelled" : "confirmed" },
         }));
         google.on("PATCH", `/calendars/${PRIMARY}/events/${id}`, (request) =>
-          request.headers.get("if-match") === '"e-1"' ? { status: 200, body: { id, etag: '"e-2"' } } : { status: 412 },
+          request.headers.get("if-match") === '"e-1"'
+            ? { status: 200, body: { id, etag: '"e-2"', iCalUID: `${id}@google.com` } }
+            : { status: 412 },
         );
       }
       const run = adapterIn(await createGoogleAccount(GRANT));
@@ -696,10 +717,11 @@ describe("Google Calendar adapter", () => {
         run((adapter) => adapter.putEvent(calendar, { ref: null, fields, createKey: eventItemId }, signal()));
 
       // The first id names an event deleted in this calendar: the next generation's is used.
-      expect(await create()).toEqual({ remoteId: second, href: null, etag: '"e-1"' });
+      const icalUid = `${second}@google.com`;
+      expect(await create()).toEqual({ remoteId: second, href: null, etag: '"e-1"', icalUid });
       google.requests.length = 0;
       // A repeat (its answer lost) finds that event and writes the fields onto it, conditional on its etag.
-      expect(await create()).toEqual({ remoteId: second, href: null, etag: '"e-2"' });
+      expect(await create()).toEqual({ remoteId: second, href: null, etag: '"e-2"', icalUid });
       expect(google.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
         `POST /calendars/${PRIMARY}/events`,
         `GET /calendars/${PRIMARY}/events/${first}`,
@@ -750,14 +772,14 @@ describe("Google Calendar adapter", () => {
       }));
       google.on("PATCH", `/calendars/${PRIMARY}/events/uidid`, (request) =>
         request.headers.get("if-match") === '"e-1"'
-          ? { status: 200, body: { id: "uidid", etag: '"e-2"' } }
+          ? { status: 200, body: { id: "uidid", etag: '"e-2"', iCalUID: icalUid } }
           : { status: 412 },
       );
       const run = adapterIn(await createGoogleAccount(GRANT));
       const create = (key: string) =>
         run((adapter) => adapter.putEvent(calendar, { ref: null, fields, icalUid, createKey: key }, signal()));
 
-      expect(await create(createKey)).toEqual({ remoteId: "uidid", href: null, etag: '"e-1"' });
+      expect(await create(createKey)).toEqual({ remoteId: "uidid", href: null, etag: '"e-1"', icalUid });
       expect(google.requests[0]?.body).toMatchObject({
         iCalUID: icalUid,
         summary: "Standup",
@@ -768,7 +790,7 @@ describe("Google Calendar adapter", () => {
       // Deleted at Google: a repeat for the same local Event restores it.
       taken = { status: "cancelled", createKey };
       google.requests.length = 0;
-      expect(await create(createKey)).toEqual({ remoteId: "uidid", href: null, etag: '"e-2"' });
+      expect(await create(createKey)).toEqual({ remoteId: "uidid", href: null, etag: '"e-2"', icalUid });
       expect(google.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
         `POST /calendars/${PRIMARY}/events`,
         `GET /calendars/${PRIMARY}/events`,
@@ -824,7 +846,7 @@ describe("Google Calendar adapter", () => {
       google.on("PATCH", `/calendars/${PRIMARY}/events/standup`, (request) => {
         if (request.headers.get("if-match") !== current) return { status: 412 };
         current = '"e-2"';
-        return { status: 200, body: { id: "standup", etag: current } };
+        return { status: 200, body: { id: "standup", etag: current, iCalUID: "standup@google.com" } };
       });
       const run = adapterIn(await createGoogleAccount(GRANT));
 
@@ -833,7 +855,7 @@ describe("Google Calendar adapter", () => {
       const updated = await run((adapter) =>
         adapter.putEvent(calendar, { ref, fields, base: { ...fields, place: null } }, signal()),
       );
-      expect(updated).toEqual({ remoteId: "standup", href: null, etag: '"e-2"' });
+      expect(updated).toEqual({ remoteId: "standup", href: null, etag: '"e-2"', icalUid: "standup@google.com" });
       await expect(
         run((adapter) => adapter.putEvent(calendar, { ref, fields, base: { ...fields, place: null } }, signal())),
       ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
@@ -958,7 +980,7 @@ describe("Google Calendar adapter", () => {
       }));
       google.on("PATCH", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
         status: 200,
-        body: { id: "standup_20261125T140000Z", etag: '"o2"' },
+        body: { id: "standup_20261125T140000Z", etag: '"o2"', iCalUID: "standup@google.com" },
       }));
       const run = adapterIn(await createGoogleAccount(GRANT));
       const ref = await run((adapter) =>
@@ -980,7 +1002,12 @@ describe("Google Calendar adapter", () => {
           signal(),
         ),
       );
-      expect(ref).toEqual({ remoteId: "standup_20261125T140000Z", href: null, etag: '"o2"' });
+      expect(ref).toEqual({
+        remoteId: "standup_20261125T140000Z",
+        href: null,
+        etag: '"o2"',
+        icalUid: "standup@google.com",
+      });
       expect(google.requests.map((request) => `${request.method} ${request.headers.get("if-match")}`)).toEqual([
         "GET null",
         'PATCH "o1"',

@@ -803,17 +803,29 @@ describe("attaching an account calendar Event to a space", () => {
           (await count("SELECT count(*)::int AS n FROM databases WHERE parent_item_id = $1", [id])) === 1,
       },
     ])(
-      "answers a conflict and keeps $what that commits after the plan was read",
+      "refuses, undone, and keeps $what that commits after the plan was read",
       async ({ what, prepare, write, kept }) => {
         const id = await newEvent(`window: ${what}`);
         await personal(() => prepare(id));
 
         const answer = await attachDuring(id, (client) => write(client, id));
 
-        expect(answer).toBeInstanceOf(ConflictError);
-        expect(answer).toMatchObject({ status: 409, message: "The event changed while it was being attached" });
+        expect(answer).toMatchObject({
+          status: 409,
+          code: "event_not_attachable",
+          details: { reason: "linkedContent" },
+        });
         expect(await remoteStates(id)).toBe(1);
         expect(await kept(id)).toBe(true);
+        const name = `window: ${what}`;
+        expect((await spaceEvents(world.space)).filter((event) => event.properties.name === name)).toEqual([]);
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM space_event_bindings b JOIN items i ON i.id = b.event_id
+              WHERE i.properties->>'name' = $1 AND b.state = 'active'`,
+            [name],
+          ),
+        ).toBe(0);
         await expect(attach(id)).rejects.toMatchObject({ details: { reason: "linkedContent" } });
       },
     );

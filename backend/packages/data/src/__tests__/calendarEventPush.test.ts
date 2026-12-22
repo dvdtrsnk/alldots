@@ -297,11 +297,26 @@ describe("pushing local changes of synced Events", () => {
     );
     expect(swim?.remoteId).toBe(created.properties.icalUid);
     expect(await eventOf(swim!.remoteId)).toBe(created.id);
+    expect(await baseSnapshot(created.id)).toMatchObject({ icalUid: created.properties.icalUid });
     expect((await pushState(created.id))?.status).toBe("sent");
 
     const pass = await runPass(accountId, fake);
     expect(pass).toMatchObject({ kind: "applied", added: [], changed: [], cancelled: [] });
     expect(await pushState(created.id)).toMatchObject({ status: "sent" });
+  });
+
+  it("stores the UID the provider gave a created Event itself, and the next pass keeps it", async () => {
+    const fake = provider();
+    const accountId = await syncedAccount(fake);
+    const swim = await createEvent(await calendarOf("family"), "Swim");
+    fake.assignIcalUid = () => "assigned@provider.test";
+
+    expect(await runPush(swim, fake)).toEqual({ kind: "sent", operation: "create" });
+
+    expect((await properties(swim)).icalUid).not.toBe("assigned@provider.test");
+    expect(await baseSnapshot(swim)).toMatchObject({ icalUid: "assigned@provider.test" });
+    expect(await runPass(accountId, fake)).toMatchObject({ kind: "applied", added: [], changed: [], cancelled: [] });
+    expect(await baseSnapshot(swim)).toMatchObject({ icalUid: "assigned@provider.test" });
   });
 
   it("records nothing for the calendar sync's own writes, nor for an Event outside account calendars", async () => {
@@ -470,9 +485,11 @@ describe("pushing local changes of synced Events", () => {
       await createRelationWithClient(client, { ...edge, targetItemId: work }, undefined, USER);
     });
     expect(await pushState(dinner)).toMatchObject({ operation: "move", status: "pending" });
+    fake.assignIcalUid = () => "assigned@provider.test";
 
     expect(await runPush(dinner, fake)).toEqual({ kind: "sent", operation: "move" });
 
+    expect(await baseSnapshot(dinner)).toMatchObject({ icalUid: "assigned@provider.test" });
     expect(fake.events("family").map((event) => event.remoteId)).not.toContain("dinner");
     expect(fake.events("work").map((event) => event.remoteId)).toEqual(["dinner"]);
     const { rows } = await admin.query<{ calendar_item_id: string }>(
@@ -571,6 +588,8 @@ describe("pushing local changes of synced Events", () => {
     const fake = provider();
     await syncedAccount(fake);
     const swim = await createEvent(await calendarOf("family"), "Swim");
+    const uids = ["first@provider.test", "second@provider.test"];
+    fake.assignIcalUid = () => uids.shift() ?? "later@provider.test";
     fake.beforeNextPutAnswer = async () => {
       throw new CalendarSyncProviderError("providerUnavailable");
     };
@@ -582,6 +601,7 @@ describe("pushing local changes of synced Events", () => {
     const swims = fake.events("family").filter((event) => event.fields.name === "Swim");
     expect(swims.map((event) => event.fields.place)).toEqual(["Lake"]);
     expect(await eventOf(swims[0]!.remoteId)).toBe(swim);
+    expect(await baseSnapshot(swim)).toMatchObject({ icalUid: "first@provider.test" });
     expect(await pushState(swim)).toMatchObject({ status: "sent" });
   });
 

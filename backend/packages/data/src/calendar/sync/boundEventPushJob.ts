@@ -112,6 +112,8 @@ interface BoundPushTarget {
   masterId: string;
   bindingId: string;
   calendarItemId: string;
+  /** The space's zone: where a timed Event without one of its own is wall clock. */
+  spaceZone: string;
 }
 
 type Plan =
@@ -230,6 +232,7 @@ async function readTarget(
     masterId,
     bindingId: binding.id,
     calendarItemId: binding.calendarItemId,
+    spaceZone: await getSystemTimezone(client),
   };
 }
 
@@ -417,20 +420,20 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
   if (target.item.deletedAt !== null) return { kind: "delete", endpoint, state, ids };
   const calendar = await getItemById(client, ids.calendarsDatabaseId, state.calendarItemId);
   if (calendar?.properties.readOnly === true) return { kind: "failed", code: "calendarNotWritable" };
-  const zone = await getSystemTimezone(client);
-  assertValidTimezone(zone);
-  const fields = boundEventFields(target, state, zone);
+  assertValidTimezone(target.spaceZone);
+  const fields = boundEventFields(target, state);
   return fields === null ? { kind: "failed", code: "invalidEvent" } : { kind: "update", endpoint, state, ids, fields };
 }
 
 /**
  * The Event as the member's calendar should have it: its content from the space, its personal values and, for a
- * private binding, its description and link as the last snapshot has them.
+ * private binding, its description and link as the last snapshot has them. A timed Event without a zone is sent in the
+ * space's, an all-day one with the zone the snapshot has.
  */
-function boundEventFields(target: BoundPushTarget, state: BoundRemoteEvent, zone: string): RemoteEventFields | null {
+function boundEventFields(target: BoundPushTarget, state: BoundRemoteEvent): RemoteEventFields | null {
   const { item } = target;
   const isOverride = !isSeriesItem(item);
-  const local = localEventFields(item.properties, zone, isOverride);
+  const local = localEventFields(item.properties, target.spaceZone, isOverride);
   if (local === null) return null;
   const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
   const fields: RemoteEventFields = { ...local, alertMinutes: base.alertMinutes };
@@ -438,7 +441,7 @@ function boundEventFields(target: BoundPushTarget, state: BoundRemoteEvent, zone
     for (const key of PRIVATE_DETAIL_KEYS) assignBaseField(fields, base, key);
   }
   if (isOverride && fields.recurrenceId === null) fields.recurrenceId = base.recurrenceId;
-  if (readEventTimeZone(item.properties) === null && base.timeZone !== null) fields.timeZone = base.timeZone;
+  if (fields.timeFrom === null && readEventTimeZone(item.properties) === null) fields.timeZone = base.timeZone;
   return fields;
 }
 

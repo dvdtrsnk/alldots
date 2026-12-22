@@ -141,6 +141,18 @@ export interface RemoteEventRef {
   etag: string | null;
 }
 
+/** Where a written Event is at the provider now, and the UID the provider holds it under when its answer names it. */
+export interface PutRemoteEventResult extends RemoteEventRef {
+  icalUid?: string | null;
+}
+
+const MAX_ICAL_UID_LENGTH = 2048;
+
+/** The UID of a write's answer as a read reports it: `null` for a missing one or one longer than a sync stores. */
+export function reportedIcalUid(uid: string | null | undefined): string | null {
+  return uid && uid.length <= MAX_ICAL_UID_LENGTH ? uid : null;
+}
+
 /**
  * `ref` is `null` for an Event the provider does not have yet, which is sent whole. For one it has, `base` is the
  * provider's fields as last read or written: Google and Graph get only the properties whose modelled value differs from
@@ -194,9 +206,10 @@ export interface CalendarSyncAdapter {
   ): Promise<CalendarChanges>;
   /**
    * Creates the Event, or writes `fields` onto it when `ref` is set (conditional on `ref.etag` when the provider
-   * supports it). A conditional write the provider refuses throws `CalendarSyncEventConflictError`.
+   * supports it). A conditional write the provider refuses throws `CalendarSyncEventConflictError`. A new Event's
+   * answer names the UID it has at the provider, which is not always the one it was sent with.
    */
-  putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef>;
+  putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<PutRemoteEventResult>;
   deleteEvent(calendar: RemoteCalendar, event: RemoteEventRef, signal: AbortSignal): Promise<void>;
   /**
    * The provider's current version of one Event (a series master with the exception dates of `window`), or `null`

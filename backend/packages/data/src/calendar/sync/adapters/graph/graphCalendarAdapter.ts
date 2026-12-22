@@ -17,6 +17,7 @@ import { parseRecurrenceRule, recurrenceDatesInZone, shiftDays } from "../../../
 import {
   CalendarSyncEventConflictError,
   CalendarSyncProviderError,
+  reportedIcalUid,
   type AttendeeChange,
   type CalendarChanges,
   type CalendarSyncAdapter,
@@ -26,6 +27,7 @@ import {
   type InvitationResponse,
   type InvitedAttendee,
   type PutRemoteEventInput,
+  type PutRemoteEventResult,
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventRef,
@@ -214,7 +216,11 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     return this.fullChanges(round, window, signal);
   }
 
-  async putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef> {
+  async putEvent(
+    calendar: RemoteCalendar,
+    event: PutRemoteEventInput,
+    signal: AbortSignal,
+  ): Promise<PutRemoteEventResult> {
     const { ref, fields } = event;
     const body =
       event.base === undefined
@@ -274,7 +280,12 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
         saved = parseGraphEvent(reread.json);
       }
     }
-    return { remoteId: saved.id, href: null, etag: saved["@odata.etag"] ?? null };
+    return {
+      remoteId: saved.id,
+      href: null,
+      etag: saved["@odata.etag"] ?? null,
+      icalUid: reportedIcalUid(saved.iCalUId),
+    };
   }
 
   /** A cancelled Event, or one Microsoft no longer has, is `null`; a series is read with its instances in `window`. */

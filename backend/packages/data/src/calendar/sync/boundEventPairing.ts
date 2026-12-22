@@ -54,6 +54,26 @@ export async function listSeriesOccurrences(
   );
 }
 
+/**
+ * The live, not cancelled series masters and single Events of the space in scope whose UID is one of `uids`, by UID and
+ * then id.
+ */
+export async function listSpaceEventsByUid(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  uids: readonly string[],
+): Promise<{ id: string; uid: string }[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT id, properties->>'icalUid' AS uid
+       FROM items
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'icalUid' = ANY($2::text[])
+        AND properties->>$3 IS NULL AND COALESCE(properties->>$4, 'false') <> 'true'
+      ORDER BY properties->>'icalUid', id`,
+    [eventsDatabaseId, uids, EVENT_SERIES_ID_PROPERTY_KEY, EVENT_CANCELLED_PROPERTY_KEY],
+  );
+  return rows.map((raw) => uidRow.parse(raw));
+}
+
 async function readMatches(
   client: PoolClient,
   spaceId: string,
@@ -62,16 +82,13 @@ async function readMatches(
   const matches = new Map<string, SpaceEventMatch>();
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   if (events === null) return matches;
-  const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT DISTINCT ON (properties->>'icalUid') id, properties->>'icalUid' AS uid
-       FROM items
-      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'icalUid' = ANY($2::text[])
-        AND properties->>$3 IS NULL AND COALESCE(properties->>$4, 'false') <> 'true'
-      ORDER BY properties->>'icalUid', id`,
-    [events.id, lookups.map((lookup) => lookup.uid), EVENT_SERIES_ID_PROPERTY_KEY, EVENT_CANCELLED_PROPERTY_KEY],
+  const found = await listSpaceEventsByUid(
+    client,
+    events.id,
+    lookups.map((lookup) => lookup.uid),
   );
-  for (const raw of rows) {
-    const row = uidRow.parse(raw);
+  for (const row of found) {
+    if (matches.has(row.uid)) continue;
     const recurrenceIds = lookups.find((lookup) => lookup.uid === row.uid)?.recurrenceIds ?? [];
     const occurrences =
       recurrenceIds.length === 0

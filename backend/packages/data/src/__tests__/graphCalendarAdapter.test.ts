@@ -542,20 +542,26 @@ describe("Microsoft Graph calendar adapter", () => {
       description: "Bring numbers",
       alertMinutes: 10,
     });
-    const saved = (id: string, etag: string) => json({ id, "@odata.etag": etag, type: "singleInstance" });
+    const saved = (id: string, etag: string, iCalUId?: string) =>
+      json({ id, "@odata.etag": etag, type: "singleInstance", iCalUId });
 
     it("creates in the calendar with a transactionId that a retried create of the same Event repeats", async () => {
+      // Microsoft's rule: a transactionId it has seen answers the event the first request made, with the UID it gave it.
+      const transactions: string[] = [];
       const graph = new FakeGraph({
-        "POST /me/calendars/AAMkCal-work/events": () => saved("AAMkEv-new", 'W/"n1"'),
+        "POST /me/calendars/AAMkCal-work/events": (_url, { body }) => {
+          const { transactionId } = z.object({ transactionId: z.string() }).parse(body);
+          if (!transactions.includes(transactionId)) transactions.push(transactionId);
+          const number = transactions.indexOf(transactionId) + 1;
+          return saved(`AAMkEv-new${number}`, `W/"n${number}"`, `04000000E${number}`);
+        },
       });
       const adapter = adapterOn(graph);
       const createKey = randomUUID();
-      expect(await adapter.putEvent(WORK, { ref: null, fields, createKey }, signal())).toEqual({
-        remoteId: "AAMkEv-new",
-        href: null,
-        etag: 'W/"n1"',
-      });
-      await adapter.putEvent(WORK, { ref: null, fields, createKey }, signal());
+      const create = { ref: null, fields, createKey, icalUid: "0f4c@alldots" };
+      const made = { remoteId: "AAMkEv-new1", href: null, etag: 'W/"n1"', icalUid: "04000000E1" };
+      expect(await adapter.putEvent(WORK, create, signal())).toEqual(made);
+      expect(await adapter.putEvent(WORK, create, signal())).toEqual(made);
       // Another Event with the same fields, and the same Event changed since, are creates of their own.
       await adapter.putEvent(WORK, { ref: null, fields, createKey: randomUUID() }, signal());
       await adapter.putEvent(WORK, { ref: null, fields: { ...fields, place: "Room 2" }, createKey }, signal());
@@ -578,6 +584,22 @@ describe("Microsoft Graph calendar adapter", () => {
       expect(z.object({ transactionId: z.string() }).parse(second?.body).transactionId).toBe(
         z.object({ transactionId: z.string() }).parse(first?.body).transactionId,
       );
+    });
+
+    it.each([
+      { what: "a UID of the longest stored length", iCalUId: "u".repeat(2048), icalUid: "u".repeat(2048) },
+      { what: "no UID for a longer one", iCalUId: "u".repeat(2049), icalUid: null },
+      { what: "no UID when Microsoft names none", iCalUId: undefined, icalUid: null },
+    ])("answers a create with $what", async ({ iCalUId, icalUid }) => {
+      const graph = new FakeGraph({
+        "POST /me/calendars/AAMkCal-work/events": () => saved("AAMkEv-new", 'W/"n1"', iCalUId),
+      });
+      expect(await adapterOn(graph).putEvent(WORK, { ref: null, fields }, signal())).toEqual({
+        remoteId: "AAMkEv-new",
+        href: null,
+        etag: 'W/"n1"',
+        icalUid,
+      });
     });
 
     it("replaces an Event with If-Match, and a changed Event (412) is a conflict", async () => {
@@ -686,12 +708,15 @@ describe("Microsoft Graph calendar adapter", () => {
     });
 
     it("writes a series with its recurrence and deletes the occurrences its exception dates name", async () => {
+      const master = {
+        ...z.record(z.string(), z.unknown()).parse(fixture("standupMaster")),
+        iCalUId: "04000000STANDUP",
+      };
       const graph = new FakeGraph({
-        "POST /me/calendars/AAMkCal-work/events": () => json(fixture("standupMaster"), 201),
+        "POST /me/calendars/AAMkCal-work/events": () => json(master, 201),
         "GET /me/events/AAMkSeries-standup/instances": () => json(fixture("standupInstances")),
         "DELETE /me/events/AAMkSeries-standup-occ-1130": () => new Response(null, { status: 204 }),
-        "GET /me/events/AAMkSeries-standup": () =>
-          json({ ...z.record(z.string(), z.unknown()).parse(fixture("standupMaster")), "@odata.etag": 'W/"m2"' }),
+        "GET /me/events/AAMkSeries-standup": () => json({ ...master, "@odata.etag": 'W/"m2"' }),
       });
       const ref = await adapterOn(graph).putEvent(
         WORK,
@@ -709,7 +734,12 @@ describe("Microsoft Graph calendar adapter", () => {
         },
         signal(),
       );
-      expect(ref).toEqual({ remoteId: "AAMkSeries-standup", href: null, etag: 'W/"m2"' });
+      expect(ref).toEqual({
+        remoteId: "AAMkSeries-standup",
+        href: null,
+        etag: 'W/"m2"',
+        icalUid: "04000000STANDUP",
+      });
       const [create] = graph.graphRequests();
       expect(z.object({ recurrence: z.unknown() }).parse(create?.body).recurrence).toEqual({
         pattern: { type: "weekly", interval: 2, daysOfWeek: ["monday", "wednesday"], firstDayOfWeek: "monday" },
@@ -750,7 +780,8 @@ describe("Microsoft Graph calendar adapter", () => {
     it("makes a new override by changing the series' occurrence at its original start", async () => {
       const graph = new FakeGraph({
         ...workRoutes(),
-        "PATCH /me/events/AAMkSeries-standup-occ-1130": () => saved("AAMkSeries-standup-occ-1130", 'W/"o2"'),
+        "PATCH /me/events/AAMkSeries-standup-occ-1130": () =>
+          saved("AAMkSeries-standup-occ-1130", 'W/"o2"', "04000000STANDUP"),
       });
       const override = remoteFields({
         name: "Standup, later",
@@ -777,6 +808,7 @@ describe("Microsoft Graph calendar adapter", () => {
           remoteId: "AAMkSeries-standup-occ-1130",
           href: null,
           etag: 'W/"o2"',
+          icalUid: "04000000STANDUP",
         },
       );
       const patch = graph.graphRequests().find((request) => request.method === "PATCH");
