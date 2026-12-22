@@ -432,8 +432,12 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   updates and creation, blob row writes and every database, property, option and view write throw 403
   `space_read_only` when the scope's member is a `viewer` or the enclosing transaction found the role to be `viewer`,
   whatever route or path reached them. A role that became `viewer` while a request holds an editor scope thus fails
-  that request's next write and leaves its reads working. The routes that write heartbeats and instructions make the
-  same check inside their transaction.
+  that request's next write and leaves its reads working. The writes beside the choke point make the same check
+  (`assertMemberMayWrite`) inside their transaction: the routes that write heartbeats and instructions, and the
+  functions that set and clear an action item's state, queue a transcription, archive or restore a database, write a
+  task series' template and end or split an event series. A scope without a member (personal requests, workers, the
+  replay of an approved operation) is not refused. `PUT /api/calendar/write-through` writes the member's own membership
+  row, outside the scope, and its update matches an `active` owner or editor only.
 
 ### Notifications in a space
 

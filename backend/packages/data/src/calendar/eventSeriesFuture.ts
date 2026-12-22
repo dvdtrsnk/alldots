@@ -13,12 +13,14 @@ import {
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
+import { assertMemberMayWrite } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { firstOccurrenceAfter } from "../tasks/nextDueDate.js";
 import type { Weekday } from "../tasks/taskRecurrenceRule.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
+import { readActiveBinding } from "./boundEventWriteGuard.js";
 import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
 import { createEventInCalendar } from "./defaultCalendarCreateHook.js";
 import {
@@ -108,7 +110,8 @@ function notFound(seriesId: string): NotFoundError {
  * The series row is locked first. `null` for a trashed series with a `recurrence` rule. Unknown ids, other tenants'
  * ids (RLS) and rows of other databases are not found alike; a live Event that is no local series with a
  * `recurrence` rule (a plain Event, an occurrence item, a series with a raw `recurrenceRule`, a series in an account
- * calendar) answers 409 `conflict`.
+ * calendar, a space series that follows a member's calendar) answers 409 `conflict`, whoever asks. The binding is read
+ * without its lock: the bound sync locks the binding before the series row, which is already locked here.
  */
 async function lockLocalSeries(client: PoolClient, seriesId: string): Promise<LockedSeries | null> {
   const events = await databasesStore.getDatabaseByModuleId(client, EVENTS_MODULE_ID);
@@ -125,6 +128,7 @@ async function lockLocalSeries(client: PoolClient, seriesId: string): Promise<Lo
   const calendarId = (await liveEdgesOf(client, events.id, series.id, EVENT_CALENDAR_RELATION_KEY))?.edges[0]
     ?.counterpartId;
   if (calendarId !== undefined && (await isInAccountCalendar(client, calendarId))) throw conflict();
+  if ((await readActiveBinding(client, series.id)) !== null) throw conflict();
   const firstDay = firstOccurrenceAfter(definition.rule, shiftDays(definition.startDate, -1), definition.startDate);
   return { events, series, definition, calendarId, firstDay };
 }
@@ -177,6 +181,7 @@ async function endBefore(client: PoolClient, locked: LockedSeries, from: string,
  * for `from` and later are trashed. A repeated call changes nothing, including one for a series already trashed.
  */
 export async function endEventSeries(client: PoolClient, input: EndEventSeriesInput): Promise<void> {
+  assertMemberMayWrite();
   const seriesId = requireSeriesId(input.seriesId);
   const from = requireDate(input.from, "from");
   const locked = await lockLocalSeries(client, seriesId);
@@ -263,6 +268,7 @@ export async function splitEventSeries(
   client: PoolClient,
   input: SplitEventSeriesInput,
 ): Promise<SplitEventSeriesResult> {
+  assertMemberMayWrite();
   const seriesId = requireSeriesId(input.seriesId);
   const from = requireDate(input.from, "from");
   const to = input.to === undefined ? from : requireDate(input.to, "to");
