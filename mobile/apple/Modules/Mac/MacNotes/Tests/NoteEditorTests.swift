@@ -202,6 +202,17 @@ final class NoteEditorTests: XCTestCase {
         ])
     }
 
+    func testThePointerAtRestUnderTheSlashMenuChoosesNothingUntilItMoves() {
+        let note = NoteEditorFixture("")
+        note.type("/")
+        let menu = note.editor.slashMenu
+        let pointer = NSEvent.mouseLocation
+        menu.hovered(3, at: pointer)
+        XCTAssertEqual(menu.selected, 0)
+        menu.hovered(3, at: NSPoint(x: pointer.x + 1, y: pointer.y))
+        XCTAssertEqual(menu.selected, 3)
+    }
+
     func testInCodeNothingIsReadAsMarkdownAndPastedLinesStayLines() {
         let note = NoteEditorFixture("")
         note.type("```# a *b* __c__ - `d` /")
