@@ -359,12 +359,13 @@ class OfflinePagesTest {
         assertNull(layer.pages.localText("p1"))
     }
 
-    @Test fun `a write whose merge read is refused fails as it was refused and keeps the text`() = runTest {
+    @Test fun `a write whose merge read is refused answers why and keeps the text`() = runTest {
         val layer = layer()
         layer.pages.read("p1")
         server.put("p1", "$PLAN\n\nFrom the Mac")
         server.scripted[3] = ApiResponse.Failure(FailureKind.REJECTED, 403)
-        assertEquals(FailureKind.REJECTED, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN).failure())
+        val written = layer.pages.write("p1", "# Mine", "\"v1\"", PLAN).content()
+        assertEquals(PageWrite.Refused(FailureKind.REJECTED), written)
         assertEquals("# Mine", layer.pages.localText("p1"))
     }
 
@@ -423,14 +424,32 @@ class OfflinePagesTest {
         assertEquals("# Saved", server.pages["p1"])
     }
 
-    @Test fun `a refused write fails as the server refused it and its text stays on the device`() = runTest {
+    @Test fun `a refused write says why and its text stays on the device`() = runTest {
         val layer = layer()
         layer.pages.read("p1")
         server.refusing = ApiResponse.Failure(FailureKind.REJECTED, 400)
-        assertEquals(FailureKind.REJECTED, layer.pages.write("p1", "# x", "\"v1\"", PLAN).failure())
+        assertEquals(PageWrite.Refused(FailureKind.REJECTED), layer.pages.write("p1", "# x", "\"v1\"", PLAN).content())
         assertEquals("# x", layer.pages.localText("p1"))
         layer.frameArrived()
         assertEquals("# x", layer.pages.read("p1").content().markdown)
+    }
+
+    @Test fun `a refused write the device cannot keep is a failure`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1")
+        blockPages(layer)
+        server.refusing = ApiResponse.Failure(FailureKind.REJECTED, 400)
+        assertEquals(FailureKind.REJECTED, layer.pages.write("p1", "# x", "\"v1\"", PLAN).failure())
+    }
+
+    @Test fun `a write edited from a refused text replaces it`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1")
+        server.refusing = ApiResponse.Failure(FailureKind.REJECTED, 403)
+        layer.pages.write("p1", "$PLAN one", "\"v1\"", PLAN).content()
+        server.refusing = null
+        layer.pages.write("p1", "$PLAN one two", "\"v1\"", "$PLAN one").content()
+        assertEquals("$PLAN one two", server.pages["p1"])
     }
 
     @Test fun `a write of an item the server no longer has forgets the page with its text`() = runTest {

@@ -259,7 +259,8 @@ private class PageWriting(val account: String, val sender: QueueSender, val sent
  * the base's version. A success makes it the base, keeps the page fresh and makes every other kept answer stale (the
  * diary's period answer shows the text). A `409` or `412` reads the server, merges base, local and server with
  * [NoteMerge] and sends the merge, up to [MAX_PAGE_MERGE_ROUNDS] times. No answer, a `5xx` or a `429` keeps the text
- * on the device, and a `404` forgets the page with its local text: the server no longer has its item.
+ * on the device, any other refusal answers [PageWrite.Refused] with the text kept, and a `404` forgets the page with
+ * its local text: the server no longer has its item.
  */
 private class PageSync(private val store: OfflineStore, private val state: LayerState) {
     /**
@@ -325,7 +326,7 @@ private class PageSync(private val store: OfflineStore, private val state: Layer
             answer is ApiResponse.Success -> saved(writing.account, page, text, answer.etag ?: etag)
             answer.waits() -> Attempt.Waits
             answer.isGone() -> gone(writing.account, page.itemId)
-            !answer.isStale() -> Attempt.Finished(RepositoryResult.Failure(answer.failureKind()))
+            !answer.isStale() -> refused(writing.account, page, text, answer.failureKind())
             last -> Attempt.Finished(RepositoryResult.Content(PageWrite.Conflict))
             else -> rebased(writing, page, text)
         }
@@ -363,8 +364,16 @@ private class PageSync(private val store: OfflineStore, private val state: Layer
             }
             remote.waits() -> Attempt.Waits
             remote.isGone() -> gone(writing.account, page.itemId)
-            else -> Attempt.Finished(RepositoryResult.Failure(remote.failureKind()))
+            else -> refused(writing.account, page, text, remote.failureKind())
         }
+    }
+
+    /** The server refused [text] for [kind]: [PageWrite.Refused] when the device holds it, else a plain failure. */
+    private suspend fun refused(account: String, page: KeptPage, text: String, kind: FailureKind): Attempt.Finished {
+        val isHeld = store.pages.page(account, page.itemId)?.local == text
+        return Attempt.Finished(
+            if (isHeld) RepositoryResult.Content(PageWrite.Refused(kind)) else RepositoryResult.Failure(kind),
+        )
     }
 
     private suspend fun send(sender: QueueSender, itemId: String, markdown: String, etag: String): ApiResponse {

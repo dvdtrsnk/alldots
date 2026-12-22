@@ -55,12 +55,13 @@ path beside the Markdown route. Rejected too: last writer wins, which loses what
      sends it again.
    - No answer, a `5xx` or a `429`: the text waits on the device.
    - `404`: the page is forgotten with its local text, because the server no longer has the item to write it to.
-   - Any other failure is returned as it came; the text stays on the device.
+   - Any other refusal: the text stays on the device and the write answers `Refused` with the reason. The editor
+     edits its next change from that text, and writes even a change that only takes the refused one back.
    - A page without a version (`ETag`) reads the server first, then writes the local text over an empty page or
      merges with an empty base.
    - `PageWrite` says what the page holds: `Saved` (the server holds the text sent), `Merged` (the page holds the
      merge of the change with what changed elsewhere, on the server or, until it can be reached, on the device),
-     `Kept` (the device holds the text sent) or `Conflict`.
+     `Kept` (the device holds the text sent), `Refused` (so does it, and the server refused it) or `Conflict`.
 5. **One at a time.** Every page read, page write and background write of `OfflinePages` takes one lock that every
    window of the process shares, so a write in the background and the write of a window never interleave, and no
    read keeps an older answer over a text written meanwhile.

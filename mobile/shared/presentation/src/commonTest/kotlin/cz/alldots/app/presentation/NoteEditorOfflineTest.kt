@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.PageWrite
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +56,33 @@ class NoteEditorOfflineTest : NoteEditorTest() {
         typed(vm, 1, "Third")
         assertEquals(listOf(NOTE_PAGE, "# Plan\n\nSecond\n\n- one\n- two"), pages.bases)
     }
+
+    @Test fun `a change after a refused write is edited from the refused text and ends the banner`() =
+        runTest(dispatcher) {
+            val vm = loaded()
+            pages.writeAnswer = { _, _ -> PageWrite.Refused(FailureKind.REJECTED) }
+            typed(vm, 1, "Second")
+            assertEquals(NoteEditorProblem.FAILED, vm.state.value.problem)
+            assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+            pages.writeAnswer = null
+            typed(vm, 1, "Second and third")
+            assertEquals(listOf(NOTE_PAGE, NOTE_PAGE.replace("First idea", "Second")), pages.bases)
+            assertEquals(NOTE_PAGE.replace("First idea", "Second and third"), pages.markdown["p1"])
+            assertNull(vm.state.value.problem)
+            assertFalse(vm.state.value.saving)
+        }
+
+    @Test fun `taking a refused change back is written, as the device still holds the refused text`() =
+        runTest(dispatcher) {
+            val vm = loaded()
+            pages.writeAnswer = { _, _ -> PageWrite.Refused(FailureKind.REJECTED) }
+            typed(vm, 1, "Second")
+            pages.writeAnswer = null
+            typed(vm, 1, "First idea")
+            assertEquals(NOTE_PAGE.replace("First idea", "Second"), pages.bases.last())
+            assertEquals(2, pages.calls.count { it.startsWith("replace") })
+            assertNull(vm.state.value.problem)
+        }
 
     @Test fun `a change typed while a merged write was under way is merged into it and written after the pause`() =
         runTest(dispatcher) {
