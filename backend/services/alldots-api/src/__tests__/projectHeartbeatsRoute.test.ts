@@ -66,6 +66,7 @@ const heartbeatSchema = z
     nextFireAt: z.string().nullable(),
     lastOccurrence: lastOccurrenceSchema.nullable(),
     threadId: z.string().nullable(),
+    task: z.string(),
   })
   .strict();
 
@@ -748,5 +749,162 @@ describe("GET /api/projects/:id/heartbeats (issue gh-1910)", () => {
 
       expect((await getAnswer(null, project)).status).toBe(401);
     });
+  });
+});
+
+describe("creating and changing a heartbeat in a personal tenant", () => {
+  const updatedSchema = z
+    .object({
+      id: z.string(),
+      enabled: z.boolean(),
+      nextFireAt: z.string().nullable(),
+      name: z.string(),
+      rule: z.record(z.string(), z.unknown()),
+      task: z.string(),
+    })
+    .strict();
+  const refusalSchema = z.object({ error: z.object({ code: z.string(), details: z.unknown().optional() }) });
+  const creation = { name: "Weekly review", rule: WEEKDAYS_AT_EIGHT_THIRTY, task: "Plan the week" };
+
+  async function send(session: Session, method: "POST" | "PATCH", path: string, body: unknown) {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { ...session.headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) };
+  }
+
+  /** Every heartbeat row of the tenant, as the superuser reads it. */
+  async function storedHeartbeats(session: Session): Promise<unknown[]> {
+    const { rows } = await admin.query("SELECT * FROM project_heartbeats WHERE tenant_id = $1 ORDER BY id", [
+      session.tenant,
+    ]);
+    return rows;
+  }
+
+  beforeAll(async () => {
+    admin = getTestPool();
+    await resetDatabase(admin);
+    pool = await createRuntimeRolePool(admin, "alldots_data");
+    const dispatch = await createDispatcher(pool, {
+      passwordResetMailer: { async sendPasswordResetEmail() {} },
+      appBaseUrl: "https://example.test",
+      setupToken: "test",
+      moduleRegistry: await loadFullModuleRegistry(),
+      blobStorage: new LocalFsBlobStorageWriter(join(tmpdir(), `alldots-heartbeat-writes-${randomUUID()}`)),
+      maxFileSizeBytes: 1024,
+    });
+    server = createServer(dispatch);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing server address");
+    baseUrl = `http://127.0.0.1:${address.port}`;
+  }, 120_000);
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+    await pool?.end();
+    await admin?.end();
+  });
+
+  it("creates an enabled user automation and answers it as the list does", async () => {
+    const owner = await tenantSession();
+    const project = await createProject(owner, "Review");
+
+    const created = await send(owner, "POST", `/api/projects/${project}/heartbeats`, {
+      ...creation,
+      name: "  Weekly review  ",
+    });
+
+    expect(created.status).toBe(201);
+    const entry = heartbeatSchema.parse(created.body);
+    expect(entry).toMatchObject({ ...creation, enabled: true, lastOccurrence: null, threadId: null });
+    expect(await listHeartbeats(owner, project)).toEqual([entry]);
+    expect(await storedHeartbeats(owner)).toContainEqual(
+      expect.objectContaining({
+        id: entry.id,
+        origin: "user",
+        action_id: CORE_AGENT_RUN_ACTION_ID,
+        action_config: { task: "Plan the week" },
+      }),
+    );
+  });
+
+  it("changes any of name, rule, task and switch in one request, with the next fire time of the new rule", async () => {
+    const owner = await tenantSession();
+    const project = await createProject(owner, "Review");
+    const id = await createHeartbeatOf(owner, project, { name: "Old", enabled: false });
+
+    const answer = await send(owner, "PATCH", `/api/heartbeats/${id}`, {
+      name: "New",
+      rule: { kind: "interval", minutes: 30 },
+      task: "Sort the notes",
+      enabled: true,
+    });
+
+    expect(answer.status).toBe(200);
+    const updated = updatedSchema.parse(answer.body);
+    expect(updated).toMatchObject({
+      id,
+      enabled: true,
+      name: "New",
+      rule: { kind: "interval", minutes: 30 },
+      task: "Sort the notes",
+    });
+    const nextFireAt = Date.parse(updated.nextFireAt ?? "");
+    expect(nextFireAt).toBeGreaterThan(Date.now() + 29 * 60_000);
+    expect(nextFireAt).toBeLessThan(Date.now() + 31 * 60_000);
+    expect(await onlyHeartbeat(owner, project)).toMatchObject({ name: "New", task: "Sort the notes", enabled: true });
+  });
+
+  const invalidRule = { kind: "interval", minutes: 0 };
+  const unknownDatabaseRule = { kind: "onItemEvent", databaseId: randomUUID(), event: "create" };
+  it.each([
+    { title: "a refused rule", change: { rule: invalidRule }, field: "rule" },
+    { title: "a rule on an unknown database", change: { rule: unknownDatabaseRule }, field: "rule.databaseId" },
+    { title: "a blank name", change: { name: "  " }, field: "name" },
+    { title: "a task over the bound", change: { task: "a".repeat(4001) }, field: "task" },
+    { title: "a NUL character", change: { task: "a\u0000b" }, field: "task" },
+    { title: "an unknown member", change: { origin: "system" }, field: "body" },
+  ])("refuses $title on create and on change and stores nothing", async ({ change, field }) => {
+    const owner = await tenantSession();
+    const project = await createProject(owner, "Review");
+    const id = await createHeartbeatOf(owner, project, { name: "Kept" });
+    const before = await storedHeartbeats(owner);
+
+    for (const answer of [
+      await send(owner, "POST", `/api/projects/${project}/heartbeats`, { ...creation, ...change }),
+      await send(owner, "PATCH", `/api/heartbeats/${id}`, { name: "Changed", enabled: false, ...change }),
+    ]) {
+      expect(answer.status).toBe(400);
+      expect(refusalSchema.parse(answer.body).error).toEqual({ code: "validation_failed", details: { field } });
+    }
+    expect(await storedHeartbeats(owner)).toEqual(before);
+  });
+
+  it("refuses an empty change, a system heartbeat and a project that is unknown or in the trash", async () => {
+    const owner = await tenantSession();
+    const project = await createProject(owner, "Review");
+    const trashed = await createProject(owner, "Trashed");
+    await runInTenant(owner.tenant, async () => {
+      const projects = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "projects"));
+      if (!projects) throw new Error("The Projects database is missing");
+      await createChokePoint(pool).softDeleteItem(projects.id, trashed);
+    });
+    const user = await createHeartbeatOf(owner, project, { name: "Mine" });
+    const system = await createHeartbeatOf(owner, project, { name: "Theirs", origin: "system" });
+    const before = await storedHeartbeats(owner);
+
+    const empty = await send(owner, "PATCH", `/api/heartbeats/${user}`, {});
+    expect(empty.status).toBe(400);
+    const refused = await send(owner, "PATCH", `/api/heartbeats/${system}`, { name: "Renamed", task: "Other" });
+    expect(refused.status).toBe(403);
+    expect(refusalSchema.parse(refused.body).error.code).toBe("owner_violation");
+    for (const projectId of [trashed, randomUUID()]) {
+      const answer = await send(owner, "POST", `/api/projects/${projectId}/heartbeats`, creation);
+      expect(answer.status).toBe(404);
+    }
+    expect(await storedHeartbeats(owner)).toEqual(before);
   });
 });

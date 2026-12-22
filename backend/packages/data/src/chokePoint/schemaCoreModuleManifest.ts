@@ -49,6 +49,7 @@ export { createSyncChangesRouteHandler } from "../sync/syncChangesRoute.js";
 export { createTriggerHeartbeatRouteHandler } from "../scheduler/triggerHeartbeatRoute.js";
 export { createSetHeartbeatEnabledRouteHandler } from "../scheduler/setHeartbeatEnabledRoute.js";
 export { createProjectHeartbeatsRouteHandler } from "../scheduler/projectHeartbeatsRoute.js";
+export { createCreateHeartbeatRouteHandler } from "../scheduler/createHeartbeatRoute.js";
 export {
   createListAgentDatabaseGrantsRouteHandler,
   createPatchAgentDatabaseGrantRouteHandler,
@@ -157,6 +158,7 @@ export const manifest: ModuleManifest = {
       method: "PATCH",
       path: "/api/heartbeats/:id",
       handlerExport: "createSetHeartbeatEnabledRouteHandler",
+      space: "write",
       justification: "transactional-semantics",
     },
     {
@@ -277,6 +279,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/heartbeats/:id/trigger",
       handlerExport: "createTriggerHeartbeatRouteHandler",
+      space: "write",
       // The active-run and waiting-job checks and the enqueue commit together under the heartbeat's row lock.
       justification: "transactional-semantics",
     },
@@ -342,8 +345,18 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/projects/:id/heartbeats",
       handlerExport: "createProjectHeartbeatsRouteHandler",
+      space: "read",
       // A project's agent screen: the person's automations with rule label, last outcome and tick thread.
       justification: "single-consumer-read",
+    },
+    {
+      name: "createProjectHeartbeat",
+      method: "POST",
+      path: "/api/projects/:id/heartbeats",
+      handlerExport: "createCreateHeartbeatRouteHandler",
+      space: "write",
+      // The project's share lock and the insert commit together.
+      justification: "transactional-semantics",
     },
     {
       name: "projectAgentSummary",

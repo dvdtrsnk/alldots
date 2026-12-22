@@ -3,8 +3,7 @@ import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { publishProjectAgentInvalidation } from "../projectAgent/projectAgentInvalidation.js";
-import { publishSempThreadInvalidation } from "../realtimeHook.js";
-import { findTickThread } from "../semp/sempTickThreadStore.js";
+import { announceTickThread } from "../semp/sempTickThreadStore.js";
 import { CORE_AGENT_RUN_ACTION_ID } from "./actions.js";
 import type { HeartbeatAgentToolResult } from "./heartbeatAgentTools.js";
 import {
@@ -14,10 +13,14 @@ import {
   resolveHeartbeatReadScope,
   type HeartbeatReadScope,
 } from "./heartbeatRunScope.js";
-import { parseHeartbeatRule, type HeartbeatRuleKindRegistry } from "./rule.js";
 import {
-  HEARTBEAT_NAME_MAX_LENGTH,
-  HEARTBEAT_TASK_MAX_LENGTH,
+  heartbeatNameSchema,
+  heartbeatRuleArgSchema,
+  heartbeatTaskSchema,
+  requireValidRule,
+} from "./heartbeatFields.js";
+import type { HeartbeatRuleKindRegistry } from "./rule.js";
+import {
   createHeartbeat,
   lockHeartbeatForManualFire,
   setHeartbeatEnabled,
@@ -31,20 +34,6 @@ import {
  * Approval-gated (`requiresApproval`): a call becomes a `moduleTool` request and the handler runs only after a
  * person approves. Each tool's snapshot is hashed with the request and re-checked before the handler runs.
  */
-
-const heartbeatNameSchema = z.string().trim().min(1).max(HEARTBEAT_NAME_MAX_LENGTH);
-const heartbeatTaskSchema = z.string().trim().min(1).max(HEARTBEAT_TASK_MAX_LENGTH);
-
-/** Module rule kinds are only known at run time; `parseHeartbeatRule` does the real validation. */
-const heartbeatRuleArgSchema = z
-  .looseObject({ kind: z.string().min(1) })
-  .describe(
-    'The schedule of the automation, one of {"kind":"dailyTime","at":"HH:MM"}, ' +
-      '{"kind":"weekly","days":["mon","tue","wed","thu","fri","sat","sun"],"at":"HH:MM"}, ' +
-      '{"kind":"everyNDays","n":2,"at":"HH:MM"}, {"kind":"interval","minutes":60}, ' +
-      '{"kind":"onItemEvent","databaseId":"<database id>","event":"create"|"update"|"delete"} ' +
-      "or the rule kind of an active module.",
-  );
 
 export const heartbeatCreateArgsSchema = z
   .object({
@@ -80,15 +69,6 @@ export type HeartbeatSetEnabledTool = (currentRunId: string, args: unknown) => P
 
 const SYSTEM_HEARTBEAT_MESSAGE = "A system automation cannot be changed";
 
-function requireValidRule(rule: unknown, moduleRuleKinds: HeartbeatRuleKindRegistry): void {
-  try {
-    parseHeartbeatRule(rule, moduleRuleKinds);
-  } catch (err) {
-    // `parseHeartbeatRule` is a pure validator whose every throw is a rejection of the rule.
-    throw new ValidationError(`Invalid rule: ${err instanceof Error ? err.message : "rejected"}`, { field: "rule" });
-  }
-}
-
 async function requireProject(client: PoolClient, projectItemId: string): Promise<void> {
   if (!(await findLiveProject(client, projectItemId))) throw new NotFoundError(`Project ${projectItemId} not found`);
 }
@@ -122,12 +102,6 @@ async function runWrite(write: () => Promise<HeartbeatAgentToolResult>): Promise
     }
     throw err;
   }
-}
-
-/** A heartbeat gets its tick thread on its first run; one that never ran has nothing to announce. */
-async function announceTickThread(client: PoolClient, heartbeatId: string): Promise<void> {
-  const thread = await findTickThread(client, heartbeatId);
-  if (thread) publishSempThreadInvalidation(client, thread.tenantId, thread.id);
 }
 
 function changed(heartbeatId: string): HeartbeatAgentToolResult {

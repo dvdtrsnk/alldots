@@ -1,6 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import { assertKnownValue } from "../dbRowValidation.js";
-import { getTenantOwnerUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantOwnerUserId } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { withTransaction, requireSingleRow } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
@@ -45,9 +45,9 @@ export interface AgentRunRow {
   startedAt: string;
   finishedAt: string | null;
   /**
-   * Who this run's writes are attributed to: the session user of a root run that supplied one, else the tenant's
-   * user; a delegated run copies its parent's. Agent actor identity is derived from this column alone, never from
-   * tool input.
+   * Who this run's writes are attributed to. In a personal tenant: the session user of a root run that supplied one,
+   * else the tenant's user; a delegated run copies its parent's. In a space: the space's active owner when the run was
+   * created. Agent actor identity is derived from this column alone, never from tool input.
    */
   actorUserId: string;
 }
@@ -127,7 +127,7 @@ export interface CreateAgentRunInput {
   task: string;
   /**
    * The session user creating a root run; when omitted, the tenant's owner. Ignored for a delegated run, which
-   * inherits its parent's actor.
+   * inherits its parent's actor, and in a space, where the actor is the space's owner.
    */
   userId?: string;
 }
@@ -138,11 +138,13 @@ async function resolveActorUserId(
   parent: AgentRunRow | null,
   userId: string | undefined,
 ): Promise<string> {
-  if (parent) return parent.actorUserId;
-  if (userId) return userId;
-  const tenantUserId = await getTenantOwnerUserId(client);
-  if (!tenantUserId) throw new Error("Cannot create an agent run: the current tenant has no user");
-  return tenantUserId;
+  if ((await getTenantKind(client)) !== "space") {
+    if (parent) return parent.actorUserId;
+    if (userId) return userId;
+  }
+  const ownerUserId = await getTenantOwnerUserId(client);
+  if (!ownerUserId) throw new Error("Cannot create an agent run: the current tenant has no user");
+  return ownerUserId;
 }
 
 export async function createAgentRun(client: Pool | PoolClient, input: CreateAgentRunInput): Promise<AgentRunRow> {

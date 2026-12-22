@@ -9,6 +9,8 @@ import {
   type ProjectAgentGuidanceSections,
 } from "@alldots/shared";
 import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
+import { getTenantKind, getTenantOwnerUserId } from "../auth/usersStore.js";
+import { assertMemberMayWrite } from "../db/pool.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { guidanceReferenceStore, projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { guidanceDriftHeartbeatStore } from "../guidanceDrift/guidanceDriftHeartbeatStore.js";
@@ -37,6 +39,37 @@ export async function requireProjectOpenToPerson(tx: PoolClient, projectItemId: 
     throw error;
   }
   if (await isAppModuleSatellite(tx, projectItemId)) throw new NotFoundError("Project not found");
+}
+
+function guidanceOwnerRequired(): ForbiddenError {
+  return new ForbiddenError("Guidance owner required", undefined, "owner_violation");
+}
+
+/**
+ * Who may change existing guidance: in a personal tenant only the user the row names, in a space every member who may
+ * write, whoever the row names.
+ */
+export async function requireGuidanceEditor(
+  tx: PoolClient,
+  ownerUserId: string | null,
+  actorUserId: string,
+): Promise<void> {
+  assertMemberMayWrite();
+  if ((await getTenantKind(tx)) !== "space" && ownerUserId !== actorUserId) throw guidanceOwnerRequired();
+}
+
+/** The user a new guidance row names: the space's owner in a space, else the actor, who must be the tenant's user. */
+async function requireNewGuidanceOwner(tx: PoolClient, actorUserId: string): Promise<string> {
+  assertMemberMayWrite();
+  const ownerUserId = (await getTenantKind(tx)) === "space" ? await getTenantOwnerUserId(tx) : actorUserId;
+  if (ownerUserId === null) throw guidanceOwnerRequired();
+  try {
+    await guidanceReferenceStore.requireUser(tx, ownerUserId);
+  } catch (error) {
+    if (error instanceof GuidanceReferenceNotFoundError) throw guidanceOwnerRequired();
+    throw error;
+  }
+  return ownerUserId;
 }
 
 export async function loadGuidanceSections(tx: PoolClient, projectItemId: string) {
@@ -81,19 +114,10 @@ export async function saveGuidanceSections(
     updatedAt: existing?.updatedAt ?? null,
     ownerUserId: existing?.ownerUserId ?? null,
   };
-  if (existing && existing.ownerUserId !== input.actorUserId)
-    throw new ForbiddenError("Guidance owner required", undefined, "owner_violation");
+  if (existing) await requireGuidanceEditor(tx, existing.ownerUserId, input.actorUserId);
   if (current.updatedAt !== input.expectedUpdatedAt) throw new ConflictError("Guidance changed", { current });
   if (!existing && !markdown) return { sections: empty(), updatedAt: null };
-  if (!existing) {
-    try {
-      await guidanceReferenceStore.requireUser(tx, input.actorUserId);
-    } catch (error) {
-      if (error instanceof GuidanceReferenceNotFoundError)
-        throw new ForbiddenError("Guidance owner required", undefined, "owner_violation");
-      throw error;
-    }
-  }
+  const ownerUserId = existing?.ownerUserId ?? (await requireNewGuidanceOwner(tx, input.actorUserId));
   if (!markdown) {
     await projectAgentGuidanceStore.delete(tx, input.projectItemId);
     await guidanceDriftHeartbeatStore.disableDriftHeartbeat(tx, input.projectItemId);
@@ -108,7 +132,7 @@ export async function saveGuidanceSections(
   }
   const saved = await projectAgentGuidanceStore.upsert(tx, {
     projectItemId: input.projectItemId,
-    ownerUserId: existing?.ownerUserId ?? input.actorUserId,
+    ownerUserId,
     markdown,
   });
   await guidanceDriftHeartbeatStore.upsertDriftHeartbeat(tx, input.projectItemId);

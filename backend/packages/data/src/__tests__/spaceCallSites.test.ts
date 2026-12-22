@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
+import { randomUUID } from "node:crypto";
 import { runInTenant } from "@alldots/shared";
+import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
-import { SpaceTenantUserLookupError } from "../auth/usersStore.js";
+import { createUser, SpaceTenantUserLookupError } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { createSempChatThread, listSempThreadMessages } from "../sempThreads/sempThreadsStore.js";
 import { createActionRegistry } from "../scheduler/actions.js";
@@ -12,7 +14,13 @@ import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { createHeartbeatFireCoreTask } from "../scheduler/sweep.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createRuntimeRolePool, createTestSpace, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestSpace,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+} from "../testSupport/testDb.js";
 
 let adminPool: Pool;
 let dataPool: Pool;
@@ -110,6 +118,30 @@ describe("a heartbeat failure in a space", () => {
       [heartbeat.id],
     );
     expect(rows).toEqual([{ user_id: space.ownerUserId, kind: "heartbeat_error" }]);
+  });
+});
+
+describe("the actor of an agent run in a space", () => {
+  it("is the space's owner whatever user or parent run starts it", async () => {
+    const space = await seededSpace("en");
+    const editor = await createUser(adminPool, {
+      email: `${randomUUID()}@example.test`,
+      passwordHash: "unused",
+      tenantId: await createTestTenant(adminPool),
+    });
+
+    const runs = await runInTenant(space.tenantId, async () => {
+      const root = await createAgentRun(dataPool, { triggeredBy: "user", task: "Plan", userId: editor.id });
+      const unnamed = await createAgentRun(dataPool, { triggeredBy: "heartbeat", task: "Plan" });
+      const delegated = await createAgentRun(dataPool, {
+        triggeredBy: "supervisor",
+        task: "Plan",
+        parentRunId: root.id,
+      });
+      return [root, unnamed, delegated];
+    });
+
+    expect(runs.map((run) => run.actorUserId)).toEqual([space.ownerUserId, space.ownerUserId, space.ownerUserId]);
   });
 });
 
