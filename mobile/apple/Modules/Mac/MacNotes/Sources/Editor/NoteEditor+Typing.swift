@@ -115,6 +115,7 @@ extension NoteEditor: NSTextStorageDelegate {
     func startCode(_ block: NoteEditorBlock) {
         send(.batch([.typing(.setRunsVerbatim(blockId: block.id, runs: []))]))
         setTypingFormat(NoteFormat.plain.setting(.code, true))
+        typingRedrawn(rows.index(at: textView.selectedRange().location))
     }
 
     /// The marks around the text of a row, such as its placeholder, are drawn again.
