@@ -24,6 +24,16 @@ struct SystemSignIn {
     /// The scheme the server sends the browser back to; the app registers it.
     private static let callbackScheme = "alldots"
 
+    /// The person's own browser session, where a provider may know them already; macOS asks before it shares that one.
+    /// A Debug build started with `-AlldotsDebugPrivateBrowser YES` takes a private one, which macOS opens without
+    /// asking, so a sign-in can be tried without anybody at the Mac.
+    static func browserSession(in defaults: UserDefaults) -> WebAuthenticationSession.BrowserSession? {
+        #if DEBUG
+        if defaults.bool(forKey: "AlldotsDebugPrivateBrowser") { return .ephemeral }
+        #endif
+        return nil
+    }
+
     // MARK: - Dependencies
     private let authenticate: @MainActor (URL) async throws -> URL
     private let authorize: @MainActor (String) async throws -> AppleOutcome
@@ -33,8 +43,8 @@ struct SystemSignIn {
         self.init(
             authenticate: { url in
                 try await session.authenticate(
-                    using: url, callback: .customScheme(Self.callbackScheme), preferredBrowserSession: nil,
-                    additionalHeaderFields: [:]
+                    using: url, callback: .customScheme(Self.callbackScheme),
+                    preferredBrowserSession: Self.browserSession(in: .standard), additionalHeaderFields: [:]
                 )
             },
             authorize: { nonce in
