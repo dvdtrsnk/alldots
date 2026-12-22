@@ -3,6 +3,7 @@
 // `bound_event_remote_state` (`sync/calendarSyncStore.ts`).
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { requireAffectedRows } from "../db/pool.js";
 
 const BINDING_STATES = ["active", "ended"] as const;
 
@@ -397,6 +398,37 @@ async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: st
 export async function takeOverEndedSource(client: PoolClient, spaceId: string, eventId: string): Promise<void> {
   await lockSourceRows(client, spaceId, [eventId]);
   await promoteSuccessor(client, spaceId, eventId);
+}
+
+/**
+ * The member of the `sourceOfTruth` binding `source` deleted its copy of the Event and may hold another: ends `source`
+ * and makes the member's oldest active, writable `observer` binding of the Event its `sourceOfTruth`, with the
+ * `private_details` of `source`. `false`, with nothing changed, when the member holds none. The caller holds
+ * `lockSourceRows` and read `source` as active under it.
+ */
+export async function moveSourceToOwnCopy(
+  client: PoolClient,
+  spaceId: string,
+  eventId: string,
+  source: SpaceEventBinding,
+): Promise<boolean> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM space_event_bindings
+      WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role = 'observer' AND writable
+      ORDER BY created_at, id
+        FOR UPDATE`,
+    [spaceId, eventId, source.userId],
+  );
+  const successor = rows[0];
+  if (successor === undefined) return false;
+  // An Event has at most one active source, so the old one ends first.
+  requireAffectedRows({ rowCount: await endSpaceEventBindingsById(client, spaceId, [source.id]) }, "ended source");
+  const promoted = await client.query(
+    `UPDATE space_event_bindings SET role = 'sourceOfTruth', private_details = $3 WHERE tenant_id = $1 AND id = $2`,
+    [spaceId, successor.id, source.privateDetails],
+  );
+  requireAffectedRows(promoted, "the member's own successor");
+  return true;
 }
 
 const eventIdRow = z.object({ event_id: z.uuid() });

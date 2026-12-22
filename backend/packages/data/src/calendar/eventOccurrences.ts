@@ -151,10 +151,9 @@ async function readOccurrenceItems(
   return { taken, recurrenceIds, inRange };
 }
 
-/** One rule date of a series: its day and start in the series' zone, and where the tenant sees it. */
+/** One rule date of a series: its day in the series' zone, and where the tenant sees it. */
 interface PlannedOccurrence {
   occurrenceDate: string;
-  localStart: { date: string; time: string };
   schedule: Schedule;
 }
 
@@ -192,7 +191,7 @@ function fixedOccurrences(
       range.timezone,
     );
     if (!overlapsRange(schedule, range.from, range.to)) return [];
-    return [{ occurrenceDate: date, localStart: { date, time: local.timeFrom ?? "00:00" }, schedule }];
+    return [{ occurrenceDate: date, schedule }];
   });
 }
 
@@ -227,11 +226,7 @@ function syncedOccurrences(
     .filter(({ originalLocalStart }) =>
       definition.exceptions.every((entry) => !namesLocalStart(entry, originalLocalStart, item.allDay)),
     )
-    .map(({ originalLocalStart, schedule }) => ({
-      occurrenceDate: originalLocalStart.date,
-      localStart: originalLocalStart,
-      schedule,
-    }));
+    .map(({ originalLocalStart, schedule }) => ({ occurrenceDate: originalLocalStart.date, schedule }));
 }
 
 function planSeries(row: StoredRow, item: CalendarTimelineItem, range: EventOccurrenceRange): SeriesPlan | null {
@@ -249,11 +244,9 @@ function planSeries(row: StoredRow, item: CalendarTimelineItem, range: EventOccu
 }
 
 function isTaken(plan: SeriesPlan, occurrence: PlannedOccurrence, items: OccurrenceItems): boolean {
-  if (items.taken.has(occurrenceKey(plan.item.id, occurrence.occurrenceDate))) return true;
-  if (plan.kind === "fixed") return false;
-  return (items.recurrenceIds.get(plan.item.id) ?? []).some((entry) =>
-    namesLocalStart(entry, occurrence.localStart, plan.item.allDay),
-  );
+  const day = occurrence.occurrenceDate;
+  if (items.taken.has(occurrenceKey(plan.item.id, day))) return true;
+  return (items.recurrenceIds.get(plan.item.id) ?? []).some((entry) => entry.slice(0, 10) === day);
 }
 
 /**
@@ -261,9 +254,10 @@ function isTaken(plan: SeriesPlan, occurrence: PlannedOccurrence, items: Occurre
  * - A rule date without an item gives a virtual entry (`overridden: false`, `readOnly: true`, id
  *   `<seriesId>@<date>`); a trashed item cancels its date.
  * - A series with `recurrence` is expanded by the fixed rule, one with a raw `recurrenceRule` by
- *   `expandRecurringSeries` without its `exceptionDates`; an occurrence item with a matching `occurrenceDate` (or,
- *   for a raw rule, `recurrenceId`) stands in for its date. A raw rule outside the supported subset, or a zone that cannot be read,
- *   shows the series row once, where it lies, as a real entry.
+ *   `expandRecurringSeries` without its `exceptionDates`; an occurrence item stands in for the date its
+ *   `occurrenceDate` or the day of its `recurrenceId` names, whatever start it names there: no series starts twice a
+ *   day. A raw rule outside the supported subset, or a zone that cannot be read, shows the series row once, where it
+ *   lies, as a real entry.
  * - Rule dates and `occurrenceDate` are days in the series' `timeZone` (the tenant's when it has none); every
  *   entry's days and times are the tenant's wall clock.
  * - A live occurrence item is an entry when its own days overlap the range, whichever rule date it stands for; its

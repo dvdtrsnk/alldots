@@ -1,7 +1,7 @@
 // Turns one occurrence of a recurring Event into an Events item the first time a date of a series gets its own
 // change or something links to it: a copy of the series Event and its edges, in the caller's transaction and in the
-// series' zone. An occurrence of a synced series becomes an override the calendar sync can send: it also names the
-// original start.
+// series' zone. An occurrence of a synced series, which a space series that follows a member's calendar is too, becomes
+// an override the calendar sync can match: it also names the original start.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -10,7 +10,9 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { copyItemMemberValues, lockMembersWithValues } from "../personalValues/memberPropertyValuesStore.js";
 import type { ItemRow } from "../types.js";
+import { readActiveBinding } from "./boundEventWriteGuard.js";
 import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
 import { createEventInCalendar } from "./defaultCalendarCreateHook.js";
 import {
@@ -36,6 +38,7 @@ import {
   readEventTimeZone,
   withOverrideMaterialization,
 } from "./syncedEventFields.js";
+import { TIMELINE_VISIBILITY_KEY } from "./timelineVisibilityKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 
 const seriesIdSchema = z.uuid();
@@ -121,8 +124,11 @@ async function occursOn(
 
 /**
  * Run inside the caller's transaction. The occurrence's advisory lock is taken first, so two calls for one
- * occurrence serialize and the second finds the first's item. A trashed item is a cancelled occurrence and is not
- * recreated. The copy has no `recurrence` and keeps the series' length.
+ * occurrence serialize and the second finds the first's item. A sync takes no such lock but holds the series row while
+ * it stores a provider's exception, so the item is looked for again once that row is locked. A trashed item is a
+ * cancelled occurrence and is not recreated. The copy has no `recurrence` and keeps the series' length. In a space
+ * every member gets their own values of the series on it; `timelineVisibility` is left out, as a read falls back to
+ * the series' one.
  */
 export async function materializeEventOccurrence(
   client: PoolClient,
@@ -146,7 +152,10 @@ export async function materializeEventOccurrence(
   const existing = await findOccurrenceItem(client, events.id, seriesId, occurrenceDate);
   if (existing) return { item: existing, created: false };
 
+  await lockMembersWithValues(client, seriesId);
   const series = await itemsStore.lockItemById(client, events.id, seriesId);
+  const storedMeanwhile = await findOccurrenceItem(client, events.id, seriesId, occurrenceDate);
+  if (storedMeanwhile) return { item: storedMeanwhile, created: false };
   const occurs = series && series.deletedAt === null ? await occursOn(client, series.properties, occurrenceDate) : null;
   if (!series || occurs === null) throw new NotFoundError(`Series ${seriesId} not found`);
   if (!occurs) {
@@ -165,7 +174,8 @@ export async function materializeEventOccurrence(
   const calendar = (await liveEdgesOf(client, events.id, series.id, EVENT_CALENDAR_RELATION_KEY))?.edges[0];
   const synced =
     readSyncedEventSeries(series.properties) !== null ||
-    (calendar !== undefined && (await isInAccountCalendar(client, calendar.counterpartId)));
+    (calendar !== undefined && (await isInAccountCalendar(client, calendar.counterpartId))) ||
+    (await readActiveBinding(client, series.id)) !== null;
   const create = (createOptions: CreateItemWithClientOptions) =>
     calendar
       ? createEventInCalendar(client, { properties }, calendar.counterpartId, createOptions)
@@ -196,6 +206,11 @@ export async function materializeEventOccurrence(
     toItemId: created.id,
     writer: options.writer ?? SYSTEM_WRITER,
     userId: options.actingUserId,
+  });
+  await copyItemMemberValues(client, {
+    fromItemId: series.id,
+    toItemId: created.id,
+    exceptKeys: [TIMELINE_VISIBILITY_KEY],
   });
   const item = await itemsStore.getItemById(client, events.id, created.id);
   if (!item) throw new Error(`Item ${created.id} disappeared during its materialization`);

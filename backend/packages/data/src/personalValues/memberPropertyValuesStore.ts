@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { requireSingleRow, type Queryable } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
+import { lockActiveMemberUserIds } from "../tenancy/membershipsStore.js";
 import { PROPERTY_TYPES, type PropertyType } from "../types.js";
 
 /** A personal property of a database: what a read or a write needs to place a member's value. */
@@ -104,16 +105,38 @@ export async function deleteItemMemberValuesByKeys(
   return result.rowCount ?? 0;
 }
 
-/** Every member's rows of one item copied to another; a row the member already has on the target is kept. */
+/**
+ * Holds the memberships of the active members with values on the item, whose rows `copyItemMemberValues` references. A
+ * membership change holds a membership when it waits for the member's calendar bindings, so a transaction that locks a
+ * binding or a series and copies values afterwards calls this before those locks.
+ */
+export async function lockMembersWithValues(client: PoolClient, itemId: string): Promise<void> {
+  const { rows } = await client.query<{ user_id: string }>(
+    "SELECT DISTINCT user_id FROM member_property_values WHERE item_id = $1",
+    [itemId],
+  );
+  if (rows.length === 0) return;
+  await lockActiveMemberUserIds(
+    client,
+    rows.map((row) => row.user_id),
+  );
+}
+
+/**
+ * Every member's rows of one item copied to another, except those of the properties `exceptKeys` names; a row the
+ * member already has on the target is kept.
+ */
 export async function copyItemMemberValues(
   client: PoolClient,
-  input: { fromItemId: string; toItemId: string },
+  input: { fromItemId: string; toItemId: string; exceptKeys?: readonly string[] },
 ): Promise<void> {
   await client.query(
     `INSERT INTO member_property_values (user_id, item_id, property_id, value)
-     SELECT user_id, $2, property_id, value FROM member_property_values WHERE item_id = $1
+     SELECT m.user_id, $2, m.property_id, m.value FROM member_property_values m
+       JOIN properties p ON p.id = m.property_id
+      WHERE m.item_id = $1 AND p.key <> ALL($3::text[])
      ON CONFLICT (tenant_id, user_id, item_id, property_id) DO NOTHING`,
-    [input.fromItemId, input.toItemId],
+    [input.fromItemId, input.toItemId, [...(input.exceptKeys ?? [])]],
   );
 }
 
