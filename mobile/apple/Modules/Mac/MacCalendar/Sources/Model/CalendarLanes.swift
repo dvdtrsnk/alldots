@@ -92,26 +92,33 @@ private extension CalendarLanes {
 
         var isSpan: Bool { columns.count > 1 || continuesBefore || continuesAfter }
 
-        /// All-day events before tasks without a time, those before what has one, and the earlier before the later.
-        private var rank: Int {
-            guard item.allDay else { return 3 }
-            switch item.kind {
-            case .holiday: return 0
-            case .birthday, .event: return 1
-            case .task, .trace, .sleep: return 2
-            }
-        }
-
         static func comesFirst(_ one: Placed, _ other: Placed) -> Bool {
             if one.columns.lowerBound != other.columns.lowerBound {
                 return one.columns.lowerBound < other.columns.lowerBound
             }
             if one.columns.count != other.columns.count { return one.columns.count > other.columns.count }
-            if one.rank != other.rank { return one.rank < other.rank }
-            let (start, otherStart) = (one.item.startMinutes ?? 0, other.item.startMinutes ?? 0)
-            if start != otherStart { return start < otherStart }
-            if one.item.isClosed != other.item.isClosed { return !one.item.isClosed }
-            return one.item.key < other.item.key
+            return one.item.comesBefore(other.item)
+        }
+    }
+}
+
+// MARK: - Order in a day
+extension CalendarItem {
+
+    /// How the items of one day follow each other in a list: the events of the whole day, what has a time by its time,
+    /// the tasks without one, and last what is done or only tells of a day that is over.
+    func comesBefore(_ other: CalendarItem) -> Bool {
+        if rank != other.rank { return rank < other.rank }
+        let (start, otherStart) = (startMinutes ?? 0, other.startMinutes ?? 0)
+        return start == otherStart ? key < other.key : start < otherStart
+    }
+
+    private var rank: Int {
+        switch kind {
+        case .holiday: 0
+        case .birthday: 2
+        case .event: allDay ? 1 : 3
+        case .task, .trace, .sleep: isClosed || isGhost ? 5 : allDay ? 4 : 3
         }
     }
 }

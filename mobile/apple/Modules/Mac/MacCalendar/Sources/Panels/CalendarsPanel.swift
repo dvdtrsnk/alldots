@@ -12,6 +12,8 @@ struct CalendarsPanel: View {
     // MARK: - Dependencies
     @ObservedObject var store: CalendarListStore
     @ObservedObject var board: CalendarBoard
+    /// The day view has the small month at its other side.
+    let showsMonth: Bool
 
     static let width: CGFloat = 216
 
@@ -19,10 +21,12 @@ struct CalendarsPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             content
-            Divider()
-            CalendarMiniMonth(day: board.day, today: board.today, marks: { _ in 0 }) { board.reveal($0) }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+            if showsMonth {
+                Divider()
+                CalendarMiniMonth(day: board.day, today: board.today, marks: { _ in 0 }) { board.reveal($0) }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            }
         }
         .frame(width: Self.width)
         .accessibilityElement(children: .contain)

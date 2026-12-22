@@ -87,10 +87,8 @@ struct CalendarYearView: View {
         }
     }
 
-    /// What is planned on the day; what only marks a day that is over does not count.
-    private func count(_ day: CalDay) -> Int {
-        board.days[day]?.items.count { $0.kind == .event || $0.kind == .task } ?? 0
-    }
+    /// The events of the day; tasks and habits, which every day has, would shade them all alike.
+    private func count(_ day: CalDay) -> Int { board.days[day]?.items.count { $0.kind == .event } ?? 0 }
 }
 
 /// Tells of one step for each movement of two fingers across its part of the window.

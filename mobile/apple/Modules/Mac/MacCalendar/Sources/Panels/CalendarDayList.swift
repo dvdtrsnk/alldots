@@ -49,9 +49,7 @@ struct CalendarDayList: View {
     }
 
     private var items: [CalendarItem] {
-        (board.days[day]?.items ?? []).filter { $0.kind != .sleep }.sorted {
-            ($0.allDay ? -1 : $0.startMinutes ?? 0, $0.key) < ($1.allDay ? -1 : $1.startMinutes ?? 0, $1.key)
-        }
+        (board.days[day]?.items ?? []).filter { $0.kind != .sleep }.sorted { $0.comesBefore($1) }
     }
 
     private func open(_ item: CalendarItem) {

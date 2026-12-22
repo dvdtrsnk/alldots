@@ -61,6 +61,7 @@ extension CalendarBoard {
 
     /// A key pressed while nothing is being typed.
     func handle(_ press: MacKeyPress) -> Bool {
+        NSLog("DBG key %@ open=%d sel=%@", "\(press.key)", isOpen ? 1 : 0, selection?.key ?? "-")
         guard press.isPlain else { return false }
         switch press.key {
         case .escape: return escape()
@@ -131,9 +132,7 @@ extension CalendarBoard {
         var items: [(day: CalDay, item: CalendarItem)] = []
         for number in run.lowerBound.number...run.upperBound.number {
             let day = CalDay(number)
-            let ofDay = (days[day]?.items ?? []).sorted {
-                ($0.allDay ? -1 : $0.startMinutes ?? 0, $0.key) < ($1.allDay ? -1 : $1.startMinutes ?? 0, $1.key)
-            }
+            let ofDay = (days[day]?.items ?? []).filter { $0.kind != .sleep }.sorted { $0.comesBefore($1) }
             items += ofDay.filter { seen.insert($0.key).inserted }.map { (day, $0) }
         }
         guard !items.isEmpty else { return false }

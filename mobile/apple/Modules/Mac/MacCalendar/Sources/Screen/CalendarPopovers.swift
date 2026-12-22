@@ -41,11 +41,14 @@ struct CalendarPopovers: View {
             width: Self.width
         ) {
             if let item = board.selectedItem {
-                if item.hasDetails {
-                    CalendarEditorHolder(item: item, board: board, calendars: calendars, models: models).id(item.key)
-                } else {
-                    CalendarFactView(item: item)
+                Group {
+                    if item.hasDetails {
+                        CalendarEditorHolder(item: item, board: board, calendars: calendars, models: models).id(item.key)
+                    } else {
+                        CalendarFactView(item: item)
+                    }
                 }
+                .background { CalendarPopoverKeys { board.isOpen = false } }
             }
         }
     }

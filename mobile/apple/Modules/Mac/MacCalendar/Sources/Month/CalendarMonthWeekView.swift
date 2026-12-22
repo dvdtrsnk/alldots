@@ -161,7 +161,7 @@ final class CalendarMonthWeekView: NSView {
             frame.fill(using: .sourceOver)
         }
         CalendarPalette.line.setFill()
-        CGRect(x: 0, y: 0, width: bounds.width, height: 1).fill(using: .sourceOver)
+        CGRect(x: frame.minX, y: 0, width: frame.width, height: 1).fill(using: .sourceOver)
         if column > 0 {
             CGRect(x: frame.minX, y: 0, width: 1, height: bounds.height).fill(using: .sourceOver)
         }

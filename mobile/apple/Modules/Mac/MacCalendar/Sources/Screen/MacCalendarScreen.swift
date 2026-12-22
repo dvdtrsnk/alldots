@@ -88,7 +88,7 @@ private extension MacCalendarScreen {
     var columns: some View {
         HStack(spacing: 0) {
             if showsPanel {
-                CalendarsPanel(store: calendars, board: board)
+                CalendarsPanel(store: calendars, board: board, showsMonth: board.mode != .day)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 Divider()
             }

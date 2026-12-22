@@ -129,7 +129,7 @@ struct CalendarMonthGrid: View {
                 x: center.x - cell.width / 2 + 1, y: center.y - cell.height / 2 + 1, width: cell.width - 2,
                 height: cell.height - 2
             )
-            let strength = min(0.09 + Double(count) * 0.055, 0.5)
+            let strength = min(0.08 + Double(count - 1) * 0.07, 0.5)
             context.fill(
                 Path(roundedRect: tile, cornerRadius: 3), with: .color(Color(nsColor: .systemOrange).opacity(strength))
             )
