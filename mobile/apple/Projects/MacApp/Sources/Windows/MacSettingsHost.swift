@@ -1,0 +1,70 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import MacSettings
+import SwiftUI
+
+/// The page the Settings window shows.
+@MainActor
+final class MacSettingsSelection: ObservableObject {
+
+    @Published var page = MacSettingsPage.profile
+}
+
+/// The content of the Settings window, with the environment of a page.
+struct MacSettingsHost: View {
+
+    // MARK: - Dependencies
+    @ObservedObject var selection: MacSettingsSelection
+    let pages: MacPageFactory
+    let navigation: MacSettingsNavigation
+
+    // MARK: - Body
+    var body: some View {
+        MacSettingsView(selection: $selection.page, models: pages.models)
+            .environment(\.macNavigator, MacNavigator(navigation))
+            .environment(\.macPages, pages)
+            .environment(\.screenModels, pages.models)
+            .environment(\.macPagePlacement, .window)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .tint(Theme.Colors.appAccent)
+    }
+}
+
+/// The shell of the Settings window: a page of the settings opens in it, every other page in a main window.
+@MainActor
+final class MacSettingsNavigation: MacNavigating {
+
+    // MARK: - Dependencies
+    private weak var windows: MacWindows?
+
+    // MARK: - Init
+    init(windows: MacWindows) {
+        self.windows = windows
+    }
+
+    // MARK: - MacNavigating
+    func open(_ destination: MacDestination, _ disposition: MacDisposition) {
+        if case .settings(let page) = destination {
+            windows?.openSettings(page)
+        } else {
+            windows?.show(destination, disposition)
+        }
+    }
+
+    func showSemp(_ place: MacSempPlace?, about objects: [SempTarget]) {
+        windows?.show(.semp(place ?? .latest), .current)
+    }
+
+    func goBack() {}
+
+    func goForward() {}
+
+    func leave() {}
+
+    func closePeek() {}
+
+    func create(_ what: MacQuickCreate) { windows?.active?.create(what) }
+
+    func endCreate() { windows?.active?.endCreate() }
+}
