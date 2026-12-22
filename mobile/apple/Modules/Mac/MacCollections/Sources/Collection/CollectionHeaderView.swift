@@ -132,6 +132,7 @@ private extension CollectionHeaderView {
                     .textFieldStyle(.plain)
                     .font(MacTypography.body)
                     .focused($isSearchFocused)
+                    .macInitialFocus($isSearchFocused)
                     .onEscape(isEnabled: isSearchFocused, endSearch)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.searchField)
                 Button(action: endSearch) {

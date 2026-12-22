@@ -87,13 +87,15 @@ struct TableCursor: Equatable {
 
     mutating func clearSelection() { selected = [] }
 
-    /// Leaves the rows that are gone; the cell of one that is gone moves to the row that took its place.
+    /// Leaves the rows that are gone; the cell of one that is gone goes with its item to another section, or else to
+    /// the row that took its place.
     mutating func follow(from old: [RowRef], to rows: [RowRef]) {
         let present = Set(rows)
         selected.formIntersection(present)
         if let anchor, !present.contains(anchor) { self.anchor = nil }
         guard let lost = cell, !present.contains(lost.row) else { return }
-        let next = old.firstIndex(of: lost.row).flatMap { old[$0...].first(where: present.contains) } ?? rows.last
+        let next = rows.first { $0.id == lost.row.id }
+            ?? old.firstIndex(of: lost.row).flatMap { old[$0...].first(where: present.contains) } ?? rows.last
         cell = next.map { Cell(row: $0, column: lost.column) }
     }
 

@@ -99,11 +99,11 @@ private struct LongTextEditor: View {
             .font(MacTypography.body)
             .scrollContentBackground(.hidden)
             .focused($isFocused)
+            .macInitialFocus($isFocused)
             .frame(height: 160)
             .padding(8)
             .onAppear {
                 draft = FieldDraft.text(of: field.content, format: FieldFormat())
-                isFocused = true
             }
             .onKeyPress(.return, phases: .down) { press in
                 guard press.modifiers.contains(.command) else { return .ignored }

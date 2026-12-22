@@ -22,6 +22,7 @@ struct NewItemPanel: View {
             TextField(text: $name) { placeholder }
                 .textFieldStyle(.roundedBorder)
                 .focused($isFocused)
+                .macInitialFocus($isFocused)
                 .onSubmit(save)
                 .accessibilityIdentifier(MacCollectionsIdentifiers.newItemField)
             if let hint {
@@ -39,7 +40,6 @@ struct NewItemPanel: View {
         .font(MacTypography.body)
         .padding(14)
         .frame(width: 300)
-        .onAppear { isFocused = true }
         .popoverContent()
     }
 }

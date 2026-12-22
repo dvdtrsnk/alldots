@@ -46,7 +46,10 @@ struct CollectionTableView: View {
         .onMacKeyDown(isEnabled: editing == nil) { press in key(press, rows: rows, columns: columns) }
         .onChange(of: rows.map(\.ref)) { old, new in
             cursor.follow(from: old, to: new)
-            if let cell = editing, !new.contains(cell.row) { editing = nil }
+            // An edit that moves the item to another section goes on there.
+            if let cell = editing, !new.contains(cell.row) {
+                editing = cursor.cell.flatMap { $0.row.id == cell.row.id ? .init(row: $0.row, column: cell.column) : nil }
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.table)

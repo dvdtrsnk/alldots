@@ -47,7 +47,10 @@ final class ItemPageTests: XCTestCase {
     }
 
     func testAProjectListsNoSwitchesOfItsModulesAndABookNoCoverData() {
-        let project = PropertyLayout([field("pinned", .checkbox, .flag(true)), field("status")], databaseKey: "projects")
+        let project = PropertyLayout(
+            [field("pinned", .checkbox, .flag(true)), field("status")],
+            databaseKey: "projects"
+        )
         XCTAssertEqual(project.primary.map(\.propertyKey), ["status"])
         XCTAssertTrue(project.more.isEmpty)
         let book = PropertyLayout(

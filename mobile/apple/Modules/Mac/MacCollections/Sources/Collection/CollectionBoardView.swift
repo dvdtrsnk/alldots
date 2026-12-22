@@ -126,7 +126,7 @@ private struct BoardCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+            .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.medium))
             .overlay {
                 RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
                     .strokeBorder(Color.primary.opacity(isHovering ? 0.16 : 0.07), lineWidth: 1)

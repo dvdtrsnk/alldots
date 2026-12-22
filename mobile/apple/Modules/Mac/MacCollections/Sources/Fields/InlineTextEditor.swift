@@ -18,7 +18,7 @@ struct InlineTextEditor: View {
         InlineTextField(text: text, save: save, end: end)
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(MacColors.floating)
             .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.Colors.appAccent, lineWidth: 2) }
     }
 }

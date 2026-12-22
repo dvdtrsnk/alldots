@@ -39,6 +39,7 @@ struct NewProjectPanel: View {
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
                 .focused($isFocused)
+                .macInitialFocus($isFocused)
                 .onSubmit(save)
                 .accessibilityIdentifier(MacCollectionsIdentifiers.newProjectField)
             if let failure = store.state.writeFailure {
@@ -63,7 +64,6 @@ struct NewProjectPanel: View {
         }
         .padding(20)
         .frame(width: 420)
-        .onAppear { isFocused = true }
         .observing(store) { effect in
             navigator.endCreate()
             if case .openItem(let id, _) = effect { navigator.open(.project(id: id)) }

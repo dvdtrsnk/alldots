@@ -299,10 +299,10 @@ struct RenameField: View {
         TextField(text: $draft) { Text("item.title.placeholder", bundle: .module) }
             .textFieldStyle(.roundedBorder)
             .focused($isFocused)
+            .macInitialFocus($isFocused)
             .onSubmit { save(draft) }
             .onAppear {
                 draft = name
-                isFocused = true
             }
             .padding(10)
             .frame(width: 240)

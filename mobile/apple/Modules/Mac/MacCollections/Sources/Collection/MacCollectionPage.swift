@@ -44,7 +44,6 @@ struct MacCollectionPage: View {
     // MARK: - Body
     var body: some View {
         content
-            .background(Color(nsColor: .textBackgroundColor))
             .background { ItemSessionHost(sessions: sessions) }
             .macPage(title: title, icon: icon, breadcrumb: breadcrumb)
             .macCommands(commands)

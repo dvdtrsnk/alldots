@@ -74,6 +74,7 @@ struct AreaEditor: View {
                 TextField(text: $name) { Text("area.edit.name", bundle: .module) }
                     .textFieldStyle(.roundedBorder)
                     .focused($isNameFocused)
+                    .macInitialFocus($isNameFocused)
                     .onSubmit(save)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.areaName)
             }
@@ -98,7 +99,6 @@ struct AreaEditor: View {
         .font(MacTypography.body)
         .padding(14)
         .frame(width: 318)
-        .onAppear { isNameFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.areaPanel)
         .popoverContent()

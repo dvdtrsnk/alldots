@@ -18,9 +18,9 @@ struct EditorSearchField: View {
             .textFieldStyle(.plain)
             .font(MacTypography.body)
             .focused($isFocused)
+            .macInitialFocus($isFocused)
             .padding(.horizontal, 12)
             .frame(height: 34)
-            .onAppear { isFocused = true }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
             .onSubmit {

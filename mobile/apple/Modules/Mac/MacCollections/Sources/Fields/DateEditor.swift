@@ -24,6 +24,7 @@ struct DateEditor: View {
             TextField(text: $draft) { Text("editor.date.placeholder", bundle: .module) }
                 .textFieldStyle(.roundedBorder)
                 .focused($isFocused)
+                .macInitialFocus($isFocused)
                 .onSubmit { submit() }
                 .accessibilityIdentifier(MacCollectionsIdentifiers.editorText)
             header
@@ -44,7 +45,6 @@ struct DateEditor: View {
         .onAppear {
             draft = selected.map(format.dayDraft) ?? ""
             month = selected.flatMap(format.date(fromISO:)) ?? Date()
-            isFocused = true
         }
     }
 }

@@ -70,6 +70,14 @@ final class TableCursorTests: XCTestCase {
         XCTAssertNil(cursor.cell)
     }
 
+    func testTheCellGoesWithItsItemToAnotherSection() {
+        var cursor = TableCursor()
+        cursor.place(at: .init(row: rows[1], column: "tags"))
+        let moved = RowRef(section: "other", id: "b")
+        cursor.follow(from: rows, to: [rows[0], rows[2], moved])
+        XCTAssertEqual(cursor.cell, .init(row: moved, column: "tags"))
+    }
+
     // MARK: - Viewport
     func testTheTableScrollsNoFurtherThanTheCellNeeds() {
         let offset = { TableViewport.offset(100, length: 200, toShow: $0, $1) }
