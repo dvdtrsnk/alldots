@@ -30,20 +30,11 @@ struct MacResizeHandle: View {
                     .onHover { isHovering = $0 }
                     .gesture(drag)
                     .onTapGesture(count: 2) { width = standard }
-                    .accessibilityElement()
-                    .accessibilityLabel(Text(title, bundle: .module))
-                    .accessibilityValue(Text(verbatim: Int(width).formatted()))
-                    .accessibilityAdjustableAction(adjust)
-                    .accessibilityIdentifier(identifier)
+                    .accessibilityRepresentation {
+                        Slider(value: $width, in: range, step: 20) { Text(title, bundle: .module) }
+                            .accessibilityIdentifier(identifier)
+                    }
             }
-    }
-
-    private func adjust(_ direction: AccessibilityAdjustmentDirection) {
-        switch direction {
-        case .increment: width = (width + 20).clamped(to: range)
-        case .decrement: width = (width - 20).clamped(to: range)
-        @unknown default: break
-        }
     }
 
     private var drag: some Gesture {

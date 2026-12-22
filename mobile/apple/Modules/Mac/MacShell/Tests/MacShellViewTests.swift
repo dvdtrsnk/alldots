@@ -39,6 +39,20 @@ final class MacShellViewTests: XCTestCase {
         XCTAssertEqual(fields.map(\.stringValue), ["draft"])
     }
 
+    func testTheKeyboardLeavesTheSempPanelWithItAndComesBack() async throws {
+        let model = try await show()
+        model.showSemp()
+        let draft = try await field()
+        window.makeFirstResponder(draft)
+        XCTAssertNotNil(draft.currentEditor())
+        model.toggleSemp()
+        try await wait { draft.currentEditor() == nil }
+        XCTAssertTrue(window.firstResponder === window)
+        XCTAssertTrue(draft.window === window)
+        model.toggleSemp()
+        try await wait { draft.currentEditor() != nil }
+    }
+
     func testThePeekKeepsItsDraftBehindATabWithoutOneAndBehindTheSempPanel() async throws {
         let model = try await show()
         model.open(.item(kind: .task, id: "t"), .peek)

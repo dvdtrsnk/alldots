@@ -63,6 +63,7 @@ final class NoteTextView: NSTextView {
         corrects = true
         linkTextAttributes = [.cursor: NSCursor.pointingHand]
         setAccessibilityIdentifier(MacNotesIdentifiers.editor)
+        setAccessibilityLabel(String(localized: "notes.editor.label", bundle: .module))
         registerForDraggedTypes([.noteBlocks, .html, .string])
     }
 

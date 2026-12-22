@@ -193,6 +193,7 @@ private extension PropertyRow {
             FieldEditor(field: field, fields: all, store: store, edits: edits, commit: commit) { isOpen = false }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: field.name))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, edit)
         .accessibilityIdentifier(MacCollectionsIdentifiers.valuePrefix + field.propertyKey)

@@ -41,6 +41,7 @@ final class MacWindows: NSObject {
     /// Whether the windows of the last run are back; a link that started the app waits for them.
     private var hasOpened = false
     private static let key = "macWindows"
+    private static let appName = "Alldots"
 
     // MARK: - Init
     init(composition: MacAppComposition, defaults: UserDefaults = .standard) {
@@ -172,7 +173,7 @@ extension MacWindows {
 
     private func make(snapshot: MacWindowSnapshot?) -> Main {
         let window = MacWindow()
-        window.title = "Alldots"
+        window.title = Self.appName
         window.delegate = self
         let content = MacWindowContent(snapshot: snapshot)
         window.escape = { [weak content] in content?.model?.escape() ?? false }
@@ -266,7 +267,11 @@ private extension MacWindows {
     func frontChanged() {
         front = []
         for main in mains {
-            guard let page = main.content.model?.pageContext else { continue }
+            guard let page = main.content.model?.pageContext else {
+                // Nobody is signed in: the page of the person before must not name the window.
+                main.window.title = Self.appName
+                continue
+            }
             page.$title.combineLatest(page.$icon).receive(on: DispatchQueue.main)
                 .sink { [weak window = main.window, weak page] _ in
                     MainActor.assumeIsolated {
