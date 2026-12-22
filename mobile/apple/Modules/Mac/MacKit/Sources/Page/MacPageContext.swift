@@ -40,7 +40,12 @@ public final class MacPageContext: ObservableObject {
     @Published public private(set) var order: [MacDestination] = []
     /// The steps to the next (1) and the previous (-1) thing of `order` the page in the peek can take.
     @Published public var steps: Set<Int> = []
+    /// Whether a panel of the shell (the search, the quick create panel) floats over the page: its keys and its commands
+    /// rest meanwhile.
+    @Published public var isCovered = false
     @Published public private(set) var commands: [MacCommand] = []
+    /// The view the commands act on.
+    private var commandsOwner: UUID?
     /// What the page is about, for Semp.
     @Published public private(set) var subject: SempTarget?
 
@@ -84,10 +89,19 @@ public final class MacPageContext: ObservableObject {
         if self.order != order { self.order = order }
     }
 
-    public func setCommands(_ commands: [MacCommand]) {
-        // The closures of the commands reach the page through its state, so only what the menu shows is compared.
-        guard commands.map(\.face) != self.commands.map(\.face) else { return }
+    /// Takes the commands of the view `owner`. The closures of one view reach it through its state, so only what the
+    /// menu shows is compared; a view the page was made anew with replaces them always.
+    public func setCommands(_ commands: [MacCommand], owner: UUID) {
+        guard owner != commandsOwner || commands.map(\.face) != self.commands.map(\.face) else { return }
+        commandsOwner = owner
         self.commands = commands
+    }
+
+    /// The view `owner` is gone. Its commands would keep it and its models alive and act on nothing the person sees.
+    public func removeCommands(owner: UUID) {
+        guard owner == commandsOwner else { return }
+        commandsOwner = nil
+        if !commands.isEmpty { commands = [] }
     }
 }
 
@@ -98,4 +112,6 @@ extension EnvironmentValues {
     @Entry public var macPagePlacement = MacPagePlacement.tab
     /// Whether the page is in front in its window. Clocks and playback of a page behind another tab can rest.
     @Entry public var macPageIsActive = true
+    /// See `MacPageContext.isCovered`.
+    @Entry public var macPageIsCovered = false
 }
