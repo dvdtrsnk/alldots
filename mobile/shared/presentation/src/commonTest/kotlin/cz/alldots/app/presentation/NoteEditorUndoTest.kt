@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.PageWrite
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -8,6 +9,8 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+/** Two notes of this many lines that differ at both ends are past the size a comparison may have. */
+private const val LONG_NOTE_LINES = 2001
 private const val TRIP = "[Trip](alldots://page/t1)"
 
 /**
@@ -377,6 +380,24 @@ class NoteEditorUndoTest : NoteEditorTest() {
         assertEquals(written, pages.bases.size)
         assertEquals(NOTE_PAGE, pages.markdown["p1"])
         vm.close()
+    }
+
+    @Test fun `undo of a note too long to compare changes nothing and says so`() = runTest(dispatcher) {
+        val failures = mutableListOf<FailureKind>()
+        backgroundScope.launch { undo.failed.collect { failures += it } }
+        val lines = List(LONG_NOTE_LINES) { "Line $it" }
+        val sent = lines.joinToString("\n\n")
+        val page = (listOf("Above by B") + lines + "Below by B").joinToString("\n\n")
+        pages.put("p1", page)
+        NoteUndo(pages, undo).written("p1", before = sent.replace("Line 7\n", "Seven\n"), after = sent)
+        runCurrent()
+
+        undo.undo()
+        runCurrent()
+
+        assertEquals(listOf(FailureKind.REJECTED), failures)
+        assertEquals(emptyList(), pages.bases)
+        assertEquals(page, pages.markdown["p1"])
     }
 
     @Test fun `a renamed page is given its title back by undo`() = runTest(dispatcher) {
