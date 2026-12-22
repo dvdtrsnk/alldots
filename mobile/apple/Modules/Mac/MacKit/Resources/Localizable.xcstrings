@@ -177,6 +177,22 @@
         }
       }
     },
+    "notice.dismiss" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zavřít"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss"
+          }
+        }
+      }
+    },
     "page.calendar" : {
       "localizations" : {
         "cs" : {
@@ -237,6 +253,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Finance"
+          }
+        }
+      }
+    },
+    "page.habit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zvyk"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habit"
           }
         }
       }

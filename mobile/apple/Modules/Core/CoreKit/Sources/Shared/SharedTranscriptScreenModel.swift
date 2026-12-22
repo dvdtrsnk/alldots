@@ -72,6 +72,7 @@ extension SharedTranscriptScreenModel {
             candidates: state.candidates.map {
                 TranscriptCandidateRow(personId: $0.personId, name: $0.name, current: $0.current)
             },
+            candidatesLoading: state.candidatesLoading,
             player: player(state.player),
             working: state.working,
             writeFailure: state.writeFailure.map(Failed.init)

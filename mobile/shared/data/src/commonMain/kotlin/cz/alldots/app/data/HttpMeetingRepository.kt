@@ -46,8 +46,8 @@ internal data class MeetingSuggestionDto(
 )
 
 /**
- * The tasks of an event over the event routes of the server. A task is made in the tasks database with the event as
- * its host (`Tasks.hostEvents`), and finished through the same item write the Podrobnosti sheet uses.
+ * The tasks of an event over the event routes of the server. A task is made in the tasks database and then put
+ * into the event by the route of its own (the server takes `Tasks.hostEvents` from no item write), and finished through the same item write the Podrobnosti sheet uses.
  */
 internal class HttpMeetingRepository(
     private val api: AuthenticatedApi,
@@ -76,8 +76,8 @@ internal class HttpMeetingRepository(
                 put(WorkKeys.NAME, title)
                 put(WorkKeys.STATUS, "notDone")
             }
-            writes.create(database, properties, mapOf(WorkKeys.HOST_EVENTS to listOf(eventId)))
-        }.map { }
+            writes.create(database, properties)
+        }.then { task -> api.send(HttpMethod.Put, "/api/tasks/${task.id}/host-events/$eventId").ignoreBody() }
 
     override suspend fun setDone(taskId: String, done: Boolean): RepositoryResult<Unit> =
         details.load(ItemKind.TASK, taskId).then { task -> details.update(task, ItemChange.Done(done)) }.map { }

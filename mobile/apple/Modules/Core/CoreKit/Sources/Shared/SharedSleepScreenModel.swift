@@ -73,6 +73,7 @@ extension SharedSleepScreenModel {
     static func action(_ action: SleepAction) -> any SharedSDK.SleepAction {
         switch action {
         case .retry: SharedSDK.SleepActionRetry.shared
+        case .followChanges: SharedSDK.SleepActionFollowChanges.shared
         case .open(let page): SharedSDK.SleepActionOpen(screen: page.shared)
         case .back: SharedSDK.SleepActionBack.shared
         case .setSwitch(let target, let isOn): SharedSDK.SleepActionSetSwitch(target: target.shared, on: isOn)
