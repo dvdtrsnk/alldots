@@ -140,7 +140,10 @@ async function lockLocalSeries(client: PoolClient, seriesId: string): Promise<Lo
   return { events, series, definition, calendarId, firstDay };
 }
 
-/** The live occurrence items of the series for `from` and later, locked after the series row, in id order. */
+/**
+ * The live occurrence items of the series for `from` and later, locked after the series row, in id order. An exception a
+ * provider made names its day only by its `recurrenceId`.
+ */
 async function lockOccurrencesFrom(
   client: PoolClient,
   eventsDatabaseId: string,
@@ -150,7 +153,7 @@ async function lockOccurrencesFrom(
   const { rows } = await client.query<OccurrenceRow>(
     `SELECT id, properties FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = $2
-        AND properties->>'occurrenceDate' COLLATE "C" >= $3
+        AND coalesce(properties->>'occurrenceDate', left(properties->>'recurrenceId', 10)) COLLATE "C" >= $3
       ORDER BY id
       FOR NO KEY UPDATE`,
     [eventsDatabaseId, seriesId, from],
@@ -253,10 +256,8 @@ function newSeriesProperties(
 /** The occurrence stands for the new series' day `delta` days later and moves with it. */
 function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: number): Record<string, unknown> {
   const patch: Record<string, unknown> = { [EVENT_SERIES_ID_PROPERTY_KEY]: newSeriesId };
-  const day = occurrence.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
-  if (delta === 0 || !isCalendarDate(day)) return patch;
-  patch[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] = shiftDays(day, delta);
-  for (const key of ["date", "endDate"] as const) {
+  if (delta === 0) return patch;
+  for (const key of [EVENT_OCCURRENCE_DATE_PROPERTY_KEY, "date", "endDate"] as const) {
     const value = occurrence.properties[key];
     if (isCalendarDate(value)) patch[key] = shiftDays(value, delta);
   }

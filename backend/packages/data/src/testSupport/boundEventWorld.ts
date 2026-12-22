@@ -8,7 +8,10 @@ import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
-import { createSplitEventSeriesRouteHandler } from "../calendar/eventSeriesRouteHandlers.js";
+import {
+  createEndEventSeriesRouteHandler,
+  createSplitEventSeriesRouteHandler,
+} from "../calendar/eventSeriesRouteHandlers.js";
 import { serveSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import { createCalendarFeedLinkReplaceRouteHandler } from "../calendar/spaceCalendarFeedLinkRouteHandlers.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
@@ -16,7 +19,7 @@ import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { createCalendarTimelineRouteHandler } from "../calendar/timelineRouteHandler.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { withTransaction } from "../db/pool.js";
+import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
@@ -302,7 +305,10 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     /** Makes the next pass of the person list every event again. */
     async forgetCursors(person: Person): Promise<void> {
       // Raw SQL: only a provider's refusal of a cursor, which the fake never gives, clears it in production.
-      await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE tenant_id = $1", [person.tenantId]);
+      const cleared = await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE tenant_id = $1", [
+        person.tenantId,
+      ]);
+      requireAffectedRows(cleared, "the person's calendar cursors");
     },
 
     async create(world: BoundWorld, person: Person, properties: Record<string, unknown>): Promise<string> {
@@ -350,6 +356,15 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
       );
       await acceptMergeProposal(pool, person.userId, idRow.parse(rows[0]).id);
     },
+
+    end: (world: BoundWorld, person: Person, seriesId: string, from: string) =>
+      as(world, person, () =>
+        createEndEventSeriesRouteHandler(pool)({
+          params: { seriesId },
+          body: { from },
+          identity: { user: { id: person.userId } },
+        }),
+      ),
 
     split: (world: BoundWorld, person: Person, seriesId: string, body: { from: string; to?: string }) =>
       as(world, person, () =>

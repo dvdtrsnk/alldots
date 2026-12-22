@@ -156,7 +156,7 @@ export const seriesOccurrenceFollowPersonalWriteHook: PersonalValueWriteHook = a
   // The member's own write on an occurrence holds its row `FOR SHARE`, so a value it is setting is waited for.
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items
-      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'${EVENT_SERIES_ID_PROPERTY_KEY}' = $2
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = $2
       ORDER BY id
       FOR NO KEY UPDATE`,
     [database.id, item.id],

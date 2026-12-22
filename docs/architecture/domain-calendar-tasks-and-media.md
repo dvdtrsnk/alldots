@@ -192,30 +192,31 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   a lock, since they hold the series row and the bound sync locks the binding first.
   - `POST /api/events/series/:seriesId/end` `{ from }` (`200 { ended: true }`): a `from` on or before the first day
     trashes the series row as a delete of it does; otherwise the series' `recurrenceEnd` becomes the day before `from`
-    (an earlier end stays) and its live occurrence items with `occurrenceDate >= from` are trashed. A repeated call,
-    also for a series already trashed, changes nothing and answers the same.
+    (an earlier end stays) and its live occurrence items for `from` and later are trashed, each by its `occurrenceDate`
+    or, when it has none, as a provider's exception, the day of its `recurrenceId`. A repeated call, also for a series
+    already trashed, changes nothing and answers the same.
   - `POST /api/events/series/:seriesId/split` `{ from, to? }`: a `from` on or before the first day with `to` absent or
     equal answers `200` with the series row, which the client then edits. Otherwise it answers `201` with a new series
     starting on `to` (`from` when absent): the series' user fields (as materialization copies them, `endDate` keeping
     the length), edges without invitations and, in a space, each member's own values, the rule moved by `to - from` days
     (each weekday by that many days modulo 7, month dates clamped to 1..31) and `recurrenceEnd` moved alike. The live
-    occurrence items with `occurrenceDate >= from` move to it, their `occurrenceDate`, `date`, `endDate` and the day of
-    a `recurrenceId` they kept from an ended binding by as many days, and the old series ends the day before `from`, or
-    is trashed when the new one replaces all of it. The `nextOccurrenceDate` of the new series and of a kept old one is
-    recomputed. A `from` after the series' `recurrenceEnd` is `400` on `from`.
+    occurrence items for `from` and later, chosen as above, move to it, their `occurrenceDate`, `date`, `endDate` and
+    the day of a `recurrenceId` they kept from an ended binding by as many days, and the old series ends the day before
+    `from`, or is trashed when the new one replaces all of it. The `nextOccurrenceDate` of the new series and of a kept
+    old one is recomputed. A `from` after the series' `recurrenceEnd` is `400` on `from`.
 - A synced series may carry a raw `recurrenceRule` (RRULE text) and its `exceptionDates` instead of `recurrence`.
   It is expanded by `expandRecurringSeries` (`calendar/recurrenceExpansion.ts`, shared with subscribed events) in
   the series' zone, without the starts `exceptionDates` names; a rule outside the supported subset, or a zone that
   cannot be read, shows the series row once. Rule days and `occurrenceDate` are days in the series' zone; virtual
   ids are `<seriesId>@<that day>`.
-- An override is an occurrence item of a synced series: `seriesId` plus `recurrenceId`, the original start it
-  replaces (a day names that day's occurrence, a date-time the occurrence starting then). It replaces its occurrence
-  live or trashed, wherever its own days are: in the timeline an item whose `occurrenceDate`, or the day of whose
-  `recurrenceId`, is a rule day stands in for that day, for a series with `recurrence` and one with a raw rule alike, as
-  neither starts twice a day. The item keeps its day when the series' start time changes; `exceptionDates` are compared
-  with the exact start. The sync stores provider overrides; materializing an occurrence of a series with a raw rule, of
-  any series in an account calendar, or of a space series with an active `sourceOfTruth` binding creates one, copying
-  `timeZone` and naming `recurrenceId` (a date-time for a timed series), admitted by the create hook only inside
+- An override is an occurrence item of a synced series: `seriesId` plus `recurrenceId`, the original start it replaces
+  (a day or a date-time, either of which names that day's occurrence). It replaces its occurrence live or trashed,
+  wherever its own days are: in the timeline an item whose `occurrenceDate`, or the day of whose `recurrenceId`, is a
+  rule day stands in for that day, for a series with `recurrence` and one with a raw rule alike, as neither starts twice
+  a day. The item keeps its day when the series' start time changes; `exceptionDates` are compared with the exact start.
+  The sync stores provider overrides; materializing an occurrence of a series with a raw rule, of any series in an
+  account calendar, or of a space series with an active `sourceOfTruth` binding creates one, copying `timeZone` and
+  naming `recurrenceId` (a date-time for a timed series), admitted by the create hook only inside
   `withOverrideMaterialization`. A raw-rule date that the rule skips or excludes is `400 validation_failed`.
 - Editing rules (`syncedRecurrenceTransform`): a `recurrence` edit of an Event with a raw rule clears
   `recurrenceRule` and `exceptionDates` in the same write, so the sync serializes the simple rule; edits that do not
@@ -665,12 +666,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     Event, never in the member's or the snapshot's; an all-day one keeps the snapshot's. Google and Microsoft get only those that differ from the snapshot (*Internet
     account calendar sync*, *Partial writes*), so what the space does not hold of the member's event stays as it is.
   - A conflict (the provider's etag moved) merges as a personal Event does (`mergeEventFields` against the base
-    snapshot): the remote's changes the space Event does not hold are written to it as `CALENDAR_SYNC_WRITER` acting
-    for the member, the merged result is pushed when it still differs from the remote, and the member gets a
+    snapshot): the remote's changes the space Event does not hold are written to it as `CALENDAR_SYNC_WRITER` acting for
+    the member, the merged result is pushed when it still differs from the remote, and the member gets a
     `calendar_change_overwritten` notification in their personal tenant. A remote that was deleted meanwhile is taken as
-    the sync takes a deletion seen through the `sourceOfTruth` binding: the space Event is cancelled and, for a series
-    master or a single Event, every binding of it ends. The member's notification can be lost when the job fails
-    between the space write and the member's transaction; the retry does not repeat it.
+    the sync takes a deletion seen through the `sourceOfTruth` binding: for a series master or a single Event of which
+    the member has another copy that qualifies, the binding moves to that copy (*A move between the source member's own
+    calendars*); otherwise the space Event is cancelled and, for a series master or a single Event, every binding of it
+    ends. The member's notification can be lost when the job fails between the space write and the member's transaction;
+    the retry does not repeat it.
   - Trashing the bound Event (a series master or a single Event) deletes the source member's remote event and the states
     of the series, and then ends every active binding of the Event, whoever's and whatever its role, in the transaction
     that settles the intent. This holds for every outcome: sent, given up after `MAX_EVENT_PUSH_ATTEMPTS` or as

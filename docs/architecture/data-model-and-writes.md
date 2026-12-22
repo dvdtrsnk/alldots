@@ -307,14 +307,16 @@ empties the write registries.
   write deletes the member's row. The space's calendar `notify` defaults to `true`.
   - An item create or update in a space that names a personal property, from any writer, is refused with 400
     `validation_failed`, and a create does not expand a personal default. Series and duplicate writes that copy a
-    template leave personal values out in a space. A write in a personal tenant is unchanged.
+    template put no personal value into the new item's row in a space; which series writes copy the members' own
+    `member_property_values` rows is in `domain-calendar-tasks-and-media.md` (*Recurrence model*, *Event series and
+    occurrences*). A write in a personal tenant is unchanged.
   - A member writes their own values through `PUT /api/items/:id/personal` (`chokePoint.setPersonalValues`), in the
-    scope of `space: "read"`, so a viewer may. Every key must name a personal property of the item's database and
-    every value must pass the property's type check; the write is refused for an archived database, a closed app
-    module and a trashed item. It holds the item `FOR SHARE`, writes only the member's rows, runs
-    `registerPersonalValueWriteHook` hooks in its transaction (the Events reminder ranges, the reminders resync, the
-    Projects pin) and announces an item invalidation addressed to that member alone after the commit. In a personal
-    tenant the route updates the item itself.
+    scope of `space: "read"`, so a viewer may. Every key must name a personal property of the item's database and every
+    value must pass the property's type check; the write is refused for an archived database, a closed app module and a
+    trashed item. It holds the item `FOR SHARE`, writes only the member's rows, runs `registerPersonalValueWriteHook`
+    hooks in its transaction (the Events reminder ranges, an Event series' stored occurrences that follow its alert and
+    travel time, the reminders resync, the Projects pin) and announces an item invalidation addressed to that member
+    alone after the commit. In a personal tenant the route updates the item itself.
   - A project that becomes done or archived loses every member's `pinned` and `pinnedOrder` rows; a pin without an
     order goes last among the member's own pins.
   - A member-less scope (the system writer, a job) reads and writes no personal value in a space. The user's purge
