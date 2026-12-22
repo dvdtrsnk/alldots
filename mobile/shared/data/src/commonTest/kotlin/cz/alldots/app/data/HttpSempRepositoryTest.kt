@@ -233,7 +233,8 @@ class HttpSempRepositoryTest {
             }
         }
 
-        repository.send(SempSendRequest(null, null, "Hi", listOf(SempRefInput(SempRefKind.ITEM, "s1@2026-12-22", null))))
+        val occurrence = SempRefInput(SempRefKind.ITEM, "s1@2026-12-22", null)
+        repository.send(SempSendRequest(null, null, "Hi", listOf(occurrence)))
 
         val context = Json.parseToJsonElement(bodies.last()).jsonObject.getValue("context").toString()
         assertEquals("""[{"kind":"item","itemId":"s1","databaseId":"d2"}]""", context)

@@ -144,7 +144,7 @@ class SempChatsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a request decided here leaves the list and its count even while more chats load`() = runTest(dispatcher) {
+    @Test fun `a request decided here leaves the list even while more chats load`() = runTest(dispatcher) {
         val approvals = FakeSempApprovalRepository()
         approvals.decideAnswer = RepositoryResult.Content(null)
         approvals.getAnswers += RepositoryResult.Content(sempApproval(status = SempApprovalStatus.REJECTED))
