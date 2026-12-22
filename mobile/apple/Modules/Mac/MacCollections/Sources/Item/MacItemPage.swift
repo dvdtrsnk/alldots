@@ -71,7 +71,8 @@ private extension MacItemPage {
                         edits: edits,
                         isNarrow: isNarrow,
                         commit: commit,
-                        openRelated: openRelated
+                        openRelated: openRelated,
+                        openAgent: { navigator.open(.projectAgent(projectId: itemId)) }
                     )
                 }
             }

@@ -15,6 +15,7 @@ struct ItemPageContent: View {
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
     let openRelated: (RelatedView) -> Void
+    let openAgent: () -> Void
     @Environment(\.screenModels)
     private var models
 
@@ -52,6 +53,7 @@ struct ItemPageContent: View {
                 RelatedCollections(
                     related: related,
                     uncounted: state.project == nil ? nil : DatabaseKey.tasks,
+                    openAgent: state.project == nil ? nil : openAgent,
                     open: openRelated
                 )
             }
@@ -206,6 +208,8 @@ struct RelatedCollections: View {
     let related: [RelatedView]
     /// The database whose count is not known, so that none is shown for it.
     let uncounted: String?
+    /// Opens Semp's own settings for a project; an item that has none passes nothing.
+    let openAgent: (() -> Void)?
     let open: (RelatedView) -> Void
 
     // MARK: - Body
@@ -217,6 +221,7 @@ struct RelatedCollections: View {
                     let isCounted = collection.databaseKey != uncounted
                     RelatedButton(collection: collection, isCounted: isCounted) { open(collection) }
                 }
+                if let openAgent { AgentButton(action: openAgent) }
             }
         }
     }
@@ -228,7 +233,6 @@ private struct RelatedButton: View {
     let collection: RelatedView
     let isCounted: Bool
     let action: () -> Void
-    @State private var isHovering = false
 
     // MARK: - Body
     var body: some View {
@@ -243,17 +247,8 @@ private struct RelatedButton: View {
                     Text(verbatim: String(collection.count)).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            .font(MacTypography.body)
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(
-                Color.primary.opacity(isHovering ? 0.08 : (isEmpty ? 0.02 : 0.045)),
-                in: .rect(cornerRadius: MacMetrics.Radius.small)
-            )
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
+        .buttonStyle(RelatedButtonStyle(isQuiet: isEmpty))
         .accessibilityValue(Text(verbatim: String(collection.count)))
         .accessibilityIdentifier(MacCollectionsIdentifiers.relatedPrefix + (collection.databaseKey ?? collection.id))
     }
@@ -271,6 +266,45 @@ private struct RelatedButton: View {
 
     private var symbol: String {
         DatabaseKey.symbol(icon: collection.icon, key: collection.databaseKey)
+    }
+}
+
+/// What Semp may do in a project, next to what the project holds.
+private struct AgentButton: View {
+
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.Colors.appAccent)
+                Text("project.agent", bundle: .module)
+            }
+        }
+        .buttonStyle(RelatedButtonStyle(isQuiet: false))
+        .accessibilityIdentifier(MacCollectionsIdentifiers.projectAgent)
+    }
+}
+
+private struct RelatedButtonStyle: ButtonStyle {
+
+    let isQuiet: Bool
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(MacTypography.body)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                Color.primary.opacity(isHovering ? 0.08 : (isQuiet ? 0.02 : 0.045)),
+                in: .rect(cornerRadius: MacMetrics.Radius.small)
+            )
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(.rect)
+            .onHover { isHovering = $0 }
     }
 }
 
