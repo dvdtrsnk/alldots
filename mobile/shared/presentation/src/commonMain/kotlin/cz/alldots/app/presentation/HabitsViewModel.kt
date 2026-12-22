@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.HABITS_HISTORY_DAYS
 import cz.alldots.app.domain.Habit
 import cz.alldots.app.domain.HabitDayState
 import cz.alldots.app.domain.Habits
@@ -14,9 +15,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
-
-/** The days of history the screen loads: a year, which the detail of a habit shows and a card cuts to 12 weeks. */
-private const val HISTORY_DAYS = 365
 
 /**
  * The habits of the person with their streaks and days. Expected failures are state, cancellation is not; a retry or a
@@ -60,7 +58,7 @@ class HabitsViewModel internal constructor(
         update { if (showWait) HabitsState() else it.copy(refreshing = true) }
         loadJob = viewModelScope.launch {
             val result: RepositoryResult<Habits>? = try {
-                habits.load(HISTORY_DAYS)
+                habits.load(HABITS_HISTORY_DAYS)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

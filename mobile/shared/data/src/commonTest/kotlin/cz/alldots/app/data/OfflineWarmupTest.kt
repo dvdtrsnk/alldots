@@ -6,6 +6,7 @@ import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.HABITS_HISTORY_DAYS
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.PageDocument
@@ -78,6 +79,9 @@ private fun diaryDay(day: String): String {
  * false makes every request go unanswered, and [failing] answers `500` on those paths. It answers on [dispatcher],
  * so a test's scheduler runs the requests a background warm-up sends.
  */
+private const val WARM_HABITS = """{"today":"2026-11-23","habits":[{"seriesId":"s1","name":"Stretch","status":"active",
+    "enabledOn":"2026-11-20","stats":{"currentStreak":0,"bestStreak":0,"doneCount":0},"days":[]}]}"""
+
 private class WarmServer(dispatcher: CoroutineDispatcher) {
     val requests = mutableListOf<String>()
     var reachable = true
@@ -128,6 +132,7 @@ private class WarmServer(dispatcher: CoroutineDispatcher) {
         "/api/sleep/nights" -> """{"nights":[]}"""
         "/api/inbox/cards" -> """{"cards":[],"total":0}"""
         "/api/inbox-types" -> """{"types":[]}"""
+        "/api/habits" -> WARM_HABITS
         else -> if (path.endsWith("/query") || path == "/api/calendar/agenda") """{"items":[]}""" else "{}"
     }
 
@@ -194,6 +199,7 @@ class OfflineWarmupTest {
                 "POST /api/databases/db-sleepSettings/query {}",
                 "POST /api/databases/db-sleepPlans/query {}",
                 "GET /api/sleep/nights?from=2026-11-23&to=2026-11-23",
+                "GET /api/habits?days=365",
                 "GET /api/inbox/cards",
                 "GET /api/inbox-types",
                 "GET /api/transcripts?limit=100",
@@ -242,6 +248,8 @@ class OfflineWarmupTest {
         val work = WorkData(api)
         TaskScope.entries.forEach { scope -> work.tasks.tasks(scope).content() }
         HttpOverviewRepository(api).load().content()
+        val habits = HttpHabitsRepository(api).load(HABITS_HISTORY_DAYS).content()
+        assertEquals(listOf("Stretch"), habits.habits.map { it.name })
         assertEquals(listOf("Garden"), work.catalog.projects().content().map { it.title })
         assertEquals("Notes of the garden", HttpCollectionReads(api).page("p1").content().markdown)
         HttpNotePageRepository(api, journal).info("p1").content()

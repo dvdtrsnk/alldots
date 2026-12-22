@@ -25,6 +25,7 @@ internal object OfflineRoutes {
         "/api/app-modules",
         "/api/journal/periods/[^/]+/[^/]+",
         "/api/overview",
+        "/api/habits",
         "/api/sleep/nights",
         "/api/inbox/cards",
         "/api/inbox/cards/count",

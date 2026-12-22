@@ -23,6 +23,7 @@ private const val INVITATION_SEGMENT = 4
 private const val EVENTS_KEY = "events"
 private const val TASKS_KEY = "tasks"
 private const val STATUS_DONE = "done"
+private const val STATUS_WONT_DO = "wontDo"
 private const val STATUS_NOT_DONE = "notDone"
 
 /** The timeline and agenda fields an item change sets, by the item property that holds each. */
@@ -206,12 +207,18 @@ internal object QueuedWriteProjection {
     private fun occurrence(element: JsonElement, write: PendingWrite): JsonElement {
         val series = segment(write.request.path, SERIES_SEGMENT)
         val day = segment(write.request.path, OCCURRENCE_DATE_SEGMENT)
-        val made = write.newId ?: return element
+        val state = habitDayState(parseJsonObject(write.request.body)?.text("status"))
+        val today = (element as? JsonObject)?.text("today")
         return element.rewritten(change = { node ->
             val stored = node.text("kind") != null && node.text("seriesId") == series &&
                 node.text("occurrenceDate") == day
-            val storedFields = mapOf("id" to JsonPrimitive(made), "readOnly" to JsonPrimitive(false))
-            if (stored) JsonObject(node + storedFields) else node
+            val storedFields = mapOf("id" to JsonPrimitive(write.newId), "readOnly" to JsonPrimitive(false))
+            when {
+                stored && write.newId != null -> JsonObject(node + storedFields)
+                state != null && node.text("seriesId") == series && node["days"] is JsonArray ->
+                    habitMarked(node, day, state, today)
+                else -> node
+            }
         })
     }
 
@@ -237,6 +244,31 @@ internal object QueuedWriteProjection {
         }
         change["date"]?.let { put("effectiveDate", it) }
     }
+}
+
+/** The habit [habit] with its [day] shown as [state], and its state of today when [day] is [today]. */
+private fun habitMarked(habit: JsonObject, day: String?, state: String, today: String?): JsonObject {
+    val marked = (habit["days"] as JsonArray).map { entry ->
+        if (entry is JsonObject && entry.text("date") == day) {
+            JsonObject(entry + ("state" to JsonPrimitive(state)))
+        } else {
+            entry
+        }
+    }
+    val stats = habit.objectAt("stats")
+    val shown = if (stats != null && day == today && stats.containsKey("today")) {
+        mapOf("stats" to JsonObject(stats + ("today" to JsonPrimitive(state))))
+    } else {
+        emptyMap()
+    }
+    return JsonObject(habit + ("days" to JsonArray(marked)) + shown)
+}
+
+/** The state a habit's day takes from the [status] an occurrence is written with. */
+private fun habitDayState(status: String?): String? = when (status) {
+    STATUS_DONE -> "done"
+    STATUS_WONT_DO -> "skipped"
+    else -> null
 }
 
 /** [this] tree with every object passed through [change] (its children first) and the array elements [drop] names left out. */

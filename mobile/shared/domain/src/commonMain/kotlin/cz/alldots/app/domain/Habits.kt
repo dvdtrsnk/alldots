@@ -43,6 +43,9 @@ data class Habit(
 /** The habits of the person, [today] being the day the server judged them on. */
 data class Habits(val today: String, val habits: List<Habit>)
 
+/** The days of history the Habits screen loads: a year, which the detail of a habit shows and a card cuts to 12 weeks. */
+const val HABITS_HISTORY_DAYS = 365
+
 interface HabitsRepository {
     /** Every habit with the scheduled days of the last [days] days. */
     suspend fun load(days: Int): RepositoryResult<Habits>

@@ -345,6 +345,42 @@ class QueuedWriteProjectionTest {
         assertEquals(listOf(JsonPrimitive(false), JsonPrimitive(true)), entries.map { it["readOnly"] })
     }
 
+    @Test fun `a queued completion shows its day on the habit of its series and nowhere else`() {
+        val answer = okAnswer(
+            """{"today":"2026-11-24","habits":[
+               {"seriesId":"s1","stats":{"today":"pending"},"days":[
+                 {"date":"2026-11-23","state":"missed"},{"date":"2026-11-24","state":"pending"}]},
+               {"seriesId":"s2","stats":{"today":"pending"},"days":[{"date":"2026-11-24","state":"pending"}]}]}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/habits", query = listOf("days" to "365"))
+        val shown = listOf(
+            "done" to "done",
+            "wontDo" to "skipped",
+            "notDone" to "pending",
+        ).map { (status, state) ->
+            val write = pending(
+                QueuedRoute.OCCURRENCE,
+                HttpMethod.Post,
+                "/api/tasks/series/s1/occurrences/2026-11-24",
+                """{"status":"$status"}""",
+                newId = "n7",
+            )
+            val habits = project(read, answer, write).json().getValue("habits").jsonArray.map { it.jsonObject }
+            state to habits.map { habit ->
+                habit.getValue("days").jsonArray.map { it.jsonObject.text("state") } to
+                    habit.getValue("stats").jsonObject.text("today")
+            }
+        }
+        assertEquals(
+            listOf(
+                "done" to listOf(listOf("missed", "done") to "done", listOf("pending") to "pending"),
+                "skipped" to listOf(listOf("missed", "skipped") to "skipped", listOf("pending") to "pending"),
+                "pending" to listOf(listOf("missed", "pending") to "pending", listOf("pending") to "pending"),
+            ),
+            shown,
+        )
+    }
+
     @Test fun `an answered invitation shows its new status`() {
         val answer = pending(
             QueuedRoute.INVITATION_ANSWER,
