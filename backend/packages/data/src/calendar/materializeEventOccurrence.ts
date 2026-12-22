@@ -1,6 +1,7 @@
 // Turns one occurrence of a recurring Event into an Events item the first time a date of a series gets its own
-// change or something links to it: a copy of the series Event and its edges, in the caller's transaction. An
-// occurrence of a synced series becomes an override the calendar sync can send: it also names the original start.
+// change or something links to it: a copy of the series Event and its edges, in the caller's transaction and in the
+// series' zone. An occurrence of a synced series becomes an override the calendar sync can send: it also names the
+// original start.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -169,13 +170,15 @@ export async function materializeEventOccurrence(
     calendar
       ? createEventInCalendar(client, { properties }, calendar.counterpartId, createOptions)
       : createItemWithClient(client, { databaseId: events.id, properties }, createOptions);
-  let created: ItemRow;
+  const timeZone = readEventTimeZone(series.properties) ?? null;
+  if (timeZone !== null) properties[EVENT_TIME_ZONE_PROPERTY_KEY] = timeZone;
   if (synced) {
-    // The override keys have no owner process, so the write names none; the create hook admits them only here.
     const timeFrom = readTime(series.properties.timeFrom, "timeFrom") ?? null;
-    const timeZone = readEventTimeZone(series.properties) ?? null;
     properties[EVENT_RECURRENCE_ID_PROPERTY_KEY] = formatLocalStart({ date: occurrenceDate, time: timeFrom });
-    if (timeZone !== null) properties[EVENT_TIME_ZONE_PROPERTY_KEY] = timeZone;
+  }
+  let created: ItemRow;
+  if (synced || timeZone !== null) {
+    // The override keys have no owner process, so the write names none; the create hook admits them only in this scope.
     created = await withOverrideMaterialization(() =>
       create({ ...options, allowedSystemKeys: [...OCCURRENCE_PROPERTY_KEYS, ...OVERRIDE_PROPERTY_KEYS] }),
     );

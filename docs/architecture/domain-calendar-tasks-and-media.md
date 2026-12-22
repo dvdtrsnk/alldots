@@ -100,9 +100,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - `timeZone`, `recurrenceRule`, `exceptionDates` and `recurrenceId` are the provider fields of a synced Event:
   system-owned with no owner process (the sync writes them together with `seriesId`, and an Events pre-write
   transform clears the raw rule), written only by `CALENDAR_SYNC_WRITER`. `calendar/syncedEventFields.ts` refuses
-  any other writer naming them (`403 owner_violation`), except the calendar module's own two writes below, and
-  judges the values for every writer (`400 validation_failed`): a valid IANA zone (no fixed offsets), non-blank
-  RRULE text, a list of local starts, a local start; a raw rule never next to `recurrence` or on an occurrence item,
+  any other writer naming them (`403 owner_violation`), except the calendar module's own writes: the cleared raw
+  rule, the zone and original start of an occurrence item and the zone of a split's new series. It judges the values
+  for every writer (`400 validation_failed`): a valid IANA zone (no fixed offsets), non-blank RRULE text, a list of local starts, a local start; a raw rule never next to `recurrence` or on an occurrence item,
   `recurrenceId` only on one. A local start is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` in the Event's zone.
 - Readers convert to the tenant's wall clock before they compare or show anything (`scheduleInTenantZone`, applied
   by `toTimelineItems`): the timeline and its consumers (agenda, agent tool) and the reminders feed. Their candidate
@@ -114,6 +114,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   stored ones shown in the tenant's zone and stores the result in the Event's zone, so the Event keeps its zone and
   its unedited times their instant. An all-day result is not moved. The calendar sync and other system writers store
   their values as sent.
+- An occurrence item has the zone of its series, whatever kind of series it is, and the new series of a split the zone
+  of the old one. Times taken from a series, by an occurrence that follows it or that a split moves, are in the Event's
+  own zone already and are not converted (`withTimesInEventZone`).
 
 ### Recurrence model (Tasks and Events)
 
@@ -331,15 +334,16 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     active source, so a space transaction that holds the binding `FOR UPDATE` and finds no bound state (a short read in a
     transaction of its own in the member's tenant) knows that no move is done and none can end before it does.
   - The personal transaction share-locks the calendar, locks the Events and then takes the binding. It moves nothing when
-    an Event's version or provider snapshot, or the set of live exceptions of the series, differs from the plan, or when
-    one has linked content by then: the Event is not removed unless it is as the plan read it. The attempt then starts
-    over with a new plan, at most three times.
+    an Event's version, provider snapshot or calendar, the set of live exceptions of the series, or the choice of private
+    details differs from what the attempt read, or when one has linked content by then: the Event is not removed unless
+    it is as the plan read it. The attach then starts over with a new plan, with at most three attempts in all.
   - A repeated space transaction holds the Event's bindings (its `sourceOfTruth` rows, ended ones included, then the
     active ones in id order), looks for the bound state again, and locks the items, a series before its occurrences. It
     starts over when the move is done by then or an item is not at the version the attempt read, so it never overwrites a
     change made after the attach was finished. It refreshes the content, ends the member's source binding of another
     calendar when the event was moved in between and makes one for the new calendar, and trashes the occurrence item of an
-    exception the series no longer has. A cancelled Event is trashed and a new one made under its key.
+    exception the series no longer has. A cancelled Event is trashed, without
+    `description` and `url` when the attach is private, and a new one made under its key.
   - The choice of the member's own request applies until one of its space transactions has committed: it gives every
     active binding of the Event, the observers' included, the request's `private_details` (`setEventPrivateDetails`)
     before the content is refreshed, the order in which a sync takes its binding and the item. Its later attempts and the
@@ -384,7 +388,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     takes its `private_details` from the latest `sourceOfTruth` binding of the Event, so what the attached member keeps
     private stays out of the space whoever's sync sees it. The pairing holds the advisory lock
     `event-private-details:<space id>:<Event id>` shared from that read until it commits and a repeated attach that
-    changes the choice holds it exclusively, so the new binding gets the changed choice whichever of them is first.
+    sets the choice holds it exclusively, so the new binding gets the changed choice whichever of them is first.
   - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
     transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The

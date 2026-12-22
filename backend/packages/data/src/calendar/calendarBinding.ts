@@ -65,6 +65,7 @@ import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from 
 import {
   bindEventRemoteStates,
   getBoundEventRemoteStateOfSpaceEvent,
+  getEventAccountCalendar,
   getEventPushState,
   getEventRemoteState,
   resolveCalendarSyncIds,
@@ -555,13 +556,15 @@ function lookWhileBindingsAreHeld(
 }
 
 type PersonalSide =
-  { kind: "moved" } | { kind: "refused"; error: ConflictError | NotFoundError } | { kind: "planned"; plan: AttachPlan };
+  | { kind: "moved"; eventId: string }
+  | { kind: "refused"; error: ConflictError | NotFoundError }
+  | { kind: "planned"; plan: AttachPlan };
 
 function readPersonalSide(pool: Pool, attach: Attach, space: SpaceSide | null): Promise<PersonalSide> {
   const { userId, spaceId, personalEventId } = attach;
   return inPersonalTenantOf(pool, userId, async (client) => {
     if (space?.source?.userId === userId && (await isMoved(client, spaceId, space.eventId, space.source))) {
-      return { kind: "moved" };
+      return { kind: "moved", eventId: space.eventId };
     }
     const ids = await resolveCalendarSyncIds(client);
     if (ids === null || personalEventId === null) return { kind: "refused", error: new NotFoundError("Not found") };
@@ -663,13 +666,14 @@ async function writeSpaceEvents(
   const projectId = request?.projectId ?? null;
   if (projectId !== null) await requireLiveProject(client, projectId);
   const icalUid = text(icalUidOf(plan.master));
+  if (icalUid !== null) await lockSpaceEventUid(client, spaceId, icalUid);
+  // Before the look for the UID, which would take the Event of the member's own attach at the same time for another's.
+  const existing = await findSpaceEvent(client, eventsDatabaseId, attach, known);
+  if ((existing?.id ?? null) !== (space?.eventId ?? null)) throw attachOutdated();
   if (icalUid !== null) {
-    await lockSpaceEventUid(client, spaceId, icalUid);
     const sameUid = await listSpaceEventsByUid(client, eventsDatabaseId, [icalUid]);
     if (sameUid.some((event) => event.id !== space?.eventId)) throw new EventNotAttachableError("alreadyInSpace");
   }
-  const existing = await findSpaceEvent(client, eventsDatabaseId, attach, known);
-  if ((existing?.id ?? null) !== (space?.eventId ?? null)) throw attachOutdated();
 
   // Only the member's request sets the choice, and only until one of its transactions has committed.
   const setsChoice = request !== null && known === null;
@@ -682,7 +686,12 @@ async function writeSpaceEvents(
       calendarItemId: plan.calendarItemId,
     });
     // Its key makes a new Event: a cancelled one stays cancelled, only the calendar sync writes that.
-    if (space.cancelled) await trashSpaceEvents(client, eventsDatabaseId, userId, [...(space.versions?.keys() ?? [])]);
+    if (space.cancelled) {
+      const cancelledIds = [...(space.versions?.keys() ?? [])];
+      // The members can still read a trashed Event.
+      if (resumed.privateDetails) await clearPrivateDetails(client, eventsDatabaseId, userId, cancelledIds);
+      await trashSpaceEvents(client, eventsDatabaseId, userId, cancelledIds);
+    }
   }
   const privateDetails = resumed?.privateDetails ?? request?.privateDetails === true;
 
@@ -753,7 +762,7 @@ function unchanged(planned: PlannedEvent, current: ItemRow | null, snapshot: Rec
 }
 
 /**
- * The personal transaction: the Events must still be as the plan read them and have no linked content, their remote
+ * The personal transaction: the Events must still be as the plan read them, in its calendar, and have no linked content, their remote
  * states move to the space Events they bind, and the personal Events are removed for good (`removePersonalItems`). The
  * account calendar is locked before the Events, the order an Event write takes them in; the binding is held `FOR SHARE`
  * last and must still be the member's active source, so the move never follows an undo. Answers the space Events whose
@@ -773,7 +782,11 @@ async function moveToSpace(
     const current = await lockItemById(client, ids.eventsDatabaseId, event.item.id);
     const state = await getEventRemoteState(client, event.item.id);
     if (!unchanged(event, current, state?.baseSnapshot ?? null)) throw attachOutdated();
+    if (state?.calendarItemId !== plan.calendarItemId) throw attachOutdated();
   }
+  // The member moves an Event to another calendar by its edge alone, which changes no version.
+  const calendar = await getEventAccountCalendar(client, ids, plan.master.item.id);
+  if (calendar?.calendarItemId !== plan.calendarItemId) throw attachOutdated();
   const liveExceptions = await listLiveExceptionIds(client, ids.eventsDatabaseId, plan.master.item.id);
   if (!isDeepStrictEqual(liveExceptions, plan.exceptions.map((exception) => exception.item.id).sort())) {
     throw attachOutdated();
@@ -904,10 +917,7 @@ async function finishOrUndoAttach(pool: Pool, attach: Attach, spaceEventId: stri
   for (let attempt = 1; attempt <= MAX_ATTACH_ATTEMPTS; attempt++) {
     const space = await readSpaceSide(pool, attach, known);
     const personal = await readPersonalSide(pool, attach, space);
-    if (personal.kind === "moved") {
-      if (space === null) throw new Error("A finished attach has no space event");
-      return { kind: "attached", eventId: space.eventId };
-    }
+    if (personal.kind === "moved") return { kind: "attached", eventId: personal.eventId };
     if (personal.kind === "refused") return refuse(pool, attach, space?.eventId ?? null, personal.error);
     if (known !== null) {
       if (space === null || space.source === null) return { kind: "ended" };
@@ -993,11 +1003,13 @@ function readMasterId(pool: Pool, userId: string, eventId: string): Promise<stri
 
 /**
  * Attaches the Event, or the series an occurrence or exception belongs to, to the space as the member's. The user comes
- * from the session. It answers the space Event also when the pairing job or another request finished the attach. When it
- * refuses, no live space Event and no binding of the attach is left: 404 for a user who is no active member of an active
- * space or an Event that is gone, 403 for a viewer, 409 `event_not_attachable` with a `reason`, 400 for a project that is
- * not a live project of the space, 409 `conflict` when the Event kept changing. After any other failure the pairing job
- * settles what is left.
+ * from the session. It answers the space Event also when the pairing job or another request finished the attach. It
+ * refuses with 404 for a user who is no active member of an active space or an Event that is gone, 403 for a viewer, 409
+ * `event_not_attachable` with a `reason`, 400 for a project that is not a live project of the space, and 409 `conflict`
+ * when the Event kept changing. What an earlier attempt left in the space is undone when the Event is refused or kept
+ * changing. It stays without the member's binding when another space took the Event, when another member's calendar became
+ * its source or when the member lost the right to write. After any other failure, a refused project included, the pairing
+ * job settles what is left.
  */
 export async function attachEventToSpace(
   pool: Pool,

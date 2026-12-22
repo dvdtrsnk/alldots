@@ -12,6 +12,7 @@ import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { insertActiveSpaceEventBinding, setEventPrivateDetails } from "../calendar/calendarBindingStore.js";
 import { takeOverSpaceEventSource } from "../calendar/calendarSourceTakeover.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
+import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
 import { endEventSeries } from "../calendar/eventSeriesFuture.js";
 import type { CalendarSyncAdapter } from "../calendar/sync/adapter.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
@@ -26,7 +27,7 @@ import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
-import { withTransaction } from "../db/pool.js";
+import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
 import { readPageMarkdown } from "../docs/pageMarkdown.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
@@ -63,6 +64,10 @@ const mocks = vi.hoisted(() => ({
   atCalendarLock: null as { calendarItemId: string; run: () => Promise<void> } | null,
   /** Runs once after a look for the bound state of a space Event, before the transaction reads on. */
   afterStateLook: null as (() => Promise<void>) | null,
+  /** Runs once before a source binding is share-locked: after a move, before its unsent edits are handed over. */
+  atSourceShareLock: null as (() => Promise<void>) | null,
+  /** Lets the next queueing of a pairing for a member fail. */
+  failMemberPairing: false,
 }));
 
 vi.mock("../chokePoint/itemsStore.js", async (importOriginal) => {
@@ -92,6 +97,35 @@ vi.mock("../calendar/sync/calendarSyncStore.js", async (importOriginal) => {
       mocks.afterStateLook = null;
       if (run !== null) await run();
       return state;
+    },
+  };
+});
+
+vi.mock("../calendar/calendarBindingStore.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/calendarBindingStore.js")>();
+  return {
+    ...original,
+    getSourceOfTruthBinding: async (...args: Parameters<typeof original.getSourceOfTruthBinding>) => {
+      const run = args[3]?.lock === "share" ? mocks.atSourceShareLock : null;
+      if (run !== null) {
+        mocks.atSourceShareLock = null;
+        await run();
+      }
+      return original.getSourceOfTruthBinding(...args);
+    },
+  };
+});
+
+vi.mock("../calendar/sync/calendarAccountSyncEnqueue.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/sync/calendarAccountSyncEnqueue.js")>();
+  return {
+    ...original,
+    enqueueCalendarSpaceEventPairing: async (...args: Parameters<typeof original.enqueueCalendarSpaceEventPairing>) => {
+      if (mocks.failMemberPairing && "userId" in args[2]) {
+        mocks.failMemberPairing = false;
+        throw new Error("injected failure to queue the pairing");
+      }
+      return original.enqueueCalendarSpaceEventPairing(...args);
     },
   };
 });
@@ -425,6 +459,8 @@ afterAll(async () => {
 afterEach(() => {
   mocks.atCalendarLock = null;
   mocks.afterStateLook = null;
+  mocks.atSourceShareLock = null;
+  mocks.failMemberPairing = false;
 });
 
 describe("pairing the personal copies of a space Event", () => {
@@ -920,6 +956,13 @@ describe("the private details of an attach", () => {
     },
   );
 
+  const exceptionRow = z.object({
+    id: z.string(),
+    description: z.unknown(),
+    url: z.unknown(),
+    deleted: z.boolean(),
+  });
+
   it("are cleared from the exceptions of the series that a private repeat does not write", async () => {
     const moved = (remoteId: string, series: string, date: string) => {
       const event = exception(remoteId, series, `${date}T09:00`, date);
@@ -936,18 +979,20 @@ describe("the private details of an attach", () => {
     await pass(world.a);
     const exceptions = async () => {
       const { rows } = await admin.query(
-        `SELECT properties->>'recurrenceId' AS id, properties->>'description' AS description, properties->>'url' AS url
+        `SELECT properties->>'recurrenceId' AS id, properties->>'description' AS description, properties->>'url' AS url,
+                deleted_at IS NOT NULL AS deleted
            FROM items WHERE tenant_id = $1 AND properties->>'seriesId' = $2 ORDER BY 1`,
         [world.space, seriesId],
       );
-      return z.array(z.object({ id: z.string(), description: z.unknown(), url: z.unknown() })).parse(rows);
+      return z.array(exceptionRow).parse(rows);
     };
     const ids = ["2026-12-09T09:00", "2026-12-16T09:00"];
-    expect(await exceptions()).toEqual(ids.map((id) => ({ id, ...details })));
+    expect(await exceptions()).toEqual(ids.map((id) => ({ id, ...details, deleted: false })));
 
     await attachWith(world, true, "weekly");
 
-    expect(await exceptions()).toEqual(ids.map((id) => ({ id, ...hidden })));
+    // The attached series has no 9 December any more; 16 December is the observer's.
+    expect(await exceptions()).toEqual(ids.map((id) => ({ id, ...hidden, deleted: id === ids[0] })));
   });
 
   it.each([{ newer: true }, { newer: false }])(
@@ -1086,7 +1131,10 @@ describe("the private details of an attach", () => {
     expect(await detailsAsB(world, eventId)).toEqual(hidden);
   });
 
-  it("are the choice of an attach that meets the open first one with the other choice", async () => {
+  it.each([
+    { what: "of the same UID", uid: UID },
+    { what: "made before the UID changed", uid: "former@provider.example" },
+  ])("are the choice of an attach that meets the open first one $what with the other choice", async ({ uid }) => {
     const world = await worldWithDetails();
     const personalId = await personalEventId(world.a, "lunch");
     // What the space transaction of the first attach writes, not committed yet.
@@ -1094,12 +1142,15 @@ describe("the private details of an attach", () => {
       (fn) => runInSpace(world.space, { userId: world.a.userId, role: "editor" }, fn),
       pool,
       async (client) => {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+          `space-event-uid:${world.space}:${uid}`,
+        ]);
         const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
         const { item } = await createItemReportingReplay(
           client,
           {
             databaseId: events?.id ?? "",
-            properties: { name: "Lunch", date: "2026-12-10", ...details, icalUid: UID },
+            properties: { name: "Lunch", date: "2026-12-10", ...details, icalUid: uid },
             idempotencyKey: `calendarBinding:${personalId}`,
           },
           { writer: CALENDAR_BINDING_WRITER, actingUserId: world.a.userId, allowedSystemKeys: ["icalUid"] },
@@ -1125,7 +1176,7 @@ describe("the private details of an attach", () => {
     await held.done;
 
     expect(await answer).toBe("committed");
-    const [eventId, ...others] = await attachedEventIds(world);
+    const [eventId, ...others] = await attachedEventIds(world, [uid, UID]);
     if (eventId === undefined) throw new Error("no attached event");
     expect(others).toEqual([]);
     expect(await privacyOf(world, eventId)).toEqual([source(true)]);
@@ -1314,7 +1365,8 @@ async function runQueue(world: World): Promise<void> {
     );
     if (rows[0] === undefined) return;
     const job = queuedJobRow.parse(rows[0]);
-    await admin.query("DELETE FROM graphile_worker._private_jobs WHERE id = $1", [job.id]);
+    const removed = await admin.query("DELETE FROM graphile_worker._private_jobs WHERE id = $1", [job.id]);
+    requireAffectedRows(removed, "queued job removal");
     const { tenantId, payload } = job.payload;
     // Only `a` attaches events that are changed in the space.
     const { fake } = people.find((person) => person.tenantId === tenantId) ?? world.a;
@@ -1428,6 +1480,19 @@ describe("an event two members attach", () => {
     expect(await personalEventCount(world.b, "Lunch")).toBe(1);
     await runQueue(world);
     await expectOneEvent(world, eventId);
+  });
+
+  it("is refused to the second as already in the space also when the job cannot be queued", async () => {
+    const world = await worldWithBothCopies();
+    const eventId = await attach(world);
+    await admin.query("DELETE FROM graphile_worker._private_jobs");
+    mocks.failMemberPairing = true;
+
+    await expect(attachAs(world, world.b, "lunch-b")).rejects.toMatchObject(alreadyInSpace);
+
+    expect(mocks.failMemberPairing).toBe(false);
+    expect(await pairingJobs()).toEqual([]);
+    expect(await attachedEventIds(world)).toEqual([eventId]);
   });
 
   it("is attached once when both attach at the same time", async () => {
@@ -1614,7 +1679,8 @@ describe("an attach the member's request did not finish", () => {
         WHERE tenant_id = $1 AND event_id = $2 ORDER BY created_at, id`,
       [world.space, eventId],
     );
-    expect(rows).toEqual([
+    const binding = z.object({ id: z.uuid(), state: z.string(), private_details: z.boolean() });
+    expect(z.array(binding).parse(rows)).toEqual([
       { id: await calendarIdOf(world.a), state: "ended", private_details: true },
       { id: await calendarIdOf(world.a, "other"), state: "active", private_details: true },
     ]);
@@ -1647,17 +1713,21 @@ describe("an attach the member's request did not finish", () => {
     expect(await personalEventCount(world.a, "Lunch")).toBe(0);
   });
 
-  it("makes a new Event on the repeat when the first one was cancelled meanwhile", async () => {
-    const world = await newWorld();
+  it("makes a new Event on the repeat, and hides the details of the first one, when that was cancelled", async () => {
+    const event = lunch("lunch");
+    const details = { description: "Access code 4711", url: "https://example.test/call" };
+    const world = await newWorld({ aEvents: [{ ...event, fields: { ...event.fields, ...details } }] });
     const cancelledId = await takenOverByB(world);
     world.b.fake.deleteEvent("work", "lunch-b");
     await pass(world.b);
-    expect((await spaceItem(world, cancelledId)).properties.cancelled).toBe(true);
+    expect((await spaceItem(world, cancelledId)).properties).toMatchObject({ cancelled: true, ...details });
 
-    const eventId = await attach(world);
+    const eventId = await attachAs(world, world.a, "lunch", true);
 
     expect(eventId).not.toBe(cancelledId);
-    expect((await spaceItem(world, cancelledId)).deleted).toBe(true);
+    const cancelled = await spaceItem(world, cancelledId);
+    expect(cancelled.deleted).toBe(true);
+    expect([cancelled.properties.description ?? null, cancelled.properties.url ?? null]).toEqual([null, null]);
     expect(await attachedEventIds(world)).toEqual([eventId]);
     expect((await spaceItem(world, eventId)).properties.cancelled ?? null).toBeNull();
     expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "a", role: "sourceOfTruth" }]);
@@ -1678,7 +1748,7 @@ describe("an attach the member's request did not finish", () => {
         WHERE tenant_id = $1 AND deleted_at IS NULL AND properties->>'recurrenceId' = '2026-12-09T09:00'`,
       [world.space],
     );
-    expect(rows).toEqual([{ id: eventId }]);
+    expect(z.array(idRow).parse(rows)).toEqual([{ id: eventId }]);
     expect((await boundRows(world.a)).map((row) => row.remote_id)).toEqual(["weekly", "weekly-1"]);
     await runQueue(world);
     expect(await activeBindingsOf(world, trashedId)).toEqual([]);
@@ -1881,6 +1951,92 @@ describe("an attach whose event or space Event changes between its transactions"
 
     expect(world.a.fake.event("work", "lunch").fields).toMatchObject({ name: "Late lunch", timeFrom: "12:00" });
     expect(world.a.fake.writes.map((write) => write.kind)).toEqual(["put"]);
+  });
+
+  it("hands no edit that waits to the calendar of a member who became the source", async () => {
+    const world = await newWorld();
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    await pass(world.b);
+    const itemId = await personalEventId(world.a, "lunch");
+    const eventId = await unfinishedAttach(world);
+    await runPairing(world, { userId: world.b.userId });
+    await editPersonalEvent(world.a, itemId, { name: "Late lunch" });
+    let handedOver = false;
+    mocks.atSourceShareLock = AsyncResource.bind(async () => {
+      await setRole(world, world.a, "viewer");
+      handedOver = true;
+    });
+
+    expect(await attach(world)).toBe(eventId);
+
+    expect(handedOver).toBe(true);
+    expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "b", role: "sourceOfTruth" }]);
+    expect(
+      await count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1", [world.space]),
+    ).toBe(0);
+    await runQueue(world);
+    expect(world.b.fake.writes).toEqual([]);
+  });
+
+  it.each([
+    { what: "becomes a viewer", end: (world: World) => setRole(world, world.a, "viewer"), answer: { status: 403 } },
+    {
+      what: "leaves the space",
+      end: (world: World) => runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId)),
+      answer: { status: 404 },
+    },
+  ])("is refused and leaves the space Event when the member $what", async ({ end, answer }) => {
+    const world = await newWorld();
+    await betweenTheTransactions(world, () => end(world));
+
+    await expect(attach(world)).rejects.toMatchObject(answer);
+
+    const [eventId, ...others] = await attachedEventIds(world);
+    if (eventId === undefined) throw new Error("the space Event is gone");
+    expect(others).toEqual([]);
+    expect(await activeBindingsOf(world, eventId)).toEqual([]);
+    expect(await boundRows(world.a)).toEqual([]);
+    expect(await personalEventCount(world.a, "Lunch")).toBe(1);
+  });
+
+  it("is undone when the member moves the event to another calendar, and the move reaches the provider", async () => {
+    const world = await newWorld();
+    await addCalendar(world.a, "other");
+    const itemId = await personalEventId(world.a, "lunch");
+    await betweenTheTransactions(world, () => moveToCalendar(world.a, itemId, "other"));
+
+    await expect(attach(world)).rejects.toMatchObject({ details: { reason: "notAccountCalendar" } });
+
+    expect(await attachedEventIds(world)).toEqual([]);
+    expect(await personalEventCount(world.a, "Lunch")).toBe(1);
+    await runQueue(world);
+    expect(world.a.fake.events("work")).toEqual([]);
+    expect(world.a.fake.events("other").map((event) => event.fields.name)).toEqual(["Lunch"]);
+  });
+
+  it("binds the calendar the provider has moved the event to meanwhile", async () => {
+    const world = await newWorld();
+    await addCalendar(world.a, "other");
+    const itemId = await personalEventId(world.a, "lunch");
+    await betweenTheTransactions(world, async () => {
+      await moveToCalendar(world.a, itemId, "other");
+      await runInTenant(world.a.tenantId, () =>
+        handleCalendarEventPushTask(pool, { eventItemId: itemId }, { adapters: world.a.fake.registry() }),
+      );
+    });
+
+    const eventId = await attach(world);
+
+    const { rows } = await admin.query(
+      `SELECT b.calendar_item_id AS binding, s.calendar_item_id AS state FROM space_event_bindings b
+         JOIN bound_event_remote_state s ON s.space_event_id = b.event_id AND s.tenant_id = $2
+        WHERE b.event_id = $1 AND b.state = 'active'`,
+      [eventId, world.a.tenantId],
+    );
+    const other = await calendarIdOf(world.a, "other");
+    expect(z.array(z.object({ binding: z.uuid(), state: z.uuid() })).parse(rows)).toEqual([
+      { binding: other, state: other },
+    ]);
   });
 
   const changeByB = (world: World, eventId: string) =>
@@ -2125,7 +2281,10 @@ describe("attaching a meeting the account only attends", () => {
     expect(await storedStateCount(world.a, "lunch")).toBe(1);
   });
 
-  it("is refused by the id of an occurrence", async () => {
+  it.each([
+    { what: "an exception", idOf: (_masterId: string, exceptionId: string) => exceptionId },
+    { what: "an occurrence", idOf: (masterId: string) => formatOccurrenceId(masterId, "2026-12-16") },
+  ])("is refused by the id of $what of its series", async ({ idOf }) => {
     const attended = { organizer: ORGANIZER, attendees: [ORGANIZER], selfStatus: "accepted" };
     const world = await newWorld({
       aEvents: [
@@ -2134,7 +2293,17 @@ describe("attaching a meeting the account only attends", () => {
       ],
     });
 
-    await expect(attach(world, "weekly-1")).rejects.toMatchObject({ details: { reason: "invitation" } });
+    const eventId = idOf(await personalEventId(world.a, "weekly"), await personalEventId(world.a, "weekly-1"));
+
+    await expect(
+      attachEventToSpace(pool, {
+        userId: world.a.userId,
+        eventId,
+        spaceId: world.space,
+        projectId: null,
+        privateDetails: false,
+      }),
+    ).rejects.toMatchObject({ details: { reason: "invitation" } });
 
     expect(await attachedEventIds(world)).toEqual([]);
   });

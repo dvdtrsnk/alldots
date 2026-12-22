@@ -1,6 +1,7 @@
 // Keeps an Event series' occurrence items that no provider has following the series: a field the series changes is
 // changed on every such live occurrence item that still had the series' old value, in the series write's
-// transaction. A field an occurrence changed itself keeps its value. An occurrence a provider has (an override with a
+// transaction. The times are taken as the series stores them: both are in one zone. A field an occurrence changed itself
+// keeps its value. An occurrence a provider has (an override with a
 // remote state) is the provider's to change, through the calendar sync.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
@@ -12,6 +13,7 @@ import type { DatabaseRow } from "../types.js";
 import { copiedEndDate, EVENT_PROPERTY_KEYS } from "./duplicateCalendarItem.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { readEventSeries, readSyncedEventSeries } from "./eventSeries.js";
+import { withTimesInEventZone } from "./zonedEventEdit.js";
 
 /** The fields an occurrence copies from its series and keeps as they are on any day. */
 const FOLLOWED_KEYS = [...EVENT_PROPERTY_KEYS, "timeFrom", "timeTo"] as const;
@@ -82,10 +84,12 @@ export const seriesOccurrenceFollowItemUpdateHook: ItemUpdateHook = async ({
     if (occurrence === null) continue;
     const patch = followPatch(occurrence.properties, before, item.properties);
     if (Object.keys(patch).length === 0) continue;
-    await updateItemWithClient(
-      client,
-      { databaseId: database.id, itemId: occurrenceId, propertiesPatch: patch },
-      { writer },
+    await withTimesInEventZone(() =>
+      updateItemWithClient(
+        client,
+        { databaseId: database.id, itemId: occurrenceId, propertiesPatch: patch },
+        { writer },
+      ),
     );
   }
 };

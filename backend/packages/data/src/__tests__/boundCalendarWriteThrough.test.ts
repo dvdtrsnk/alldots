@@ -9,6 +9,8 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
+import { splitEventSeries } from "../calendar/eventSeriesFuture.js";
+import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
 import { readSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import type { RemoteEvent } from "../calendar/sync/adapter.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
@@ -19,7 +21,7 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, setRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
-import { getSystemTimezone } from "../systemSettings.js";
+import { getSystemSettingsDatabaseId, getSystemSettingsItemId, getSystemTimezone } from "../systemSettings.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, getCalendarWriteThrough, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
@@ -812,6 +814,23 @@ describe("the zone of an Event in a space whose zone is not its member's", () =>
     expect(await starts(zoned.space)).toEqual([`${DAY} 11:00`]);
   });
 
+  it("is the one its provider got it in, not the member's own after that changed", async () => {
+    const zoned = await newZonedWorld();
+    const remoteId = await createAndPush(zoned, { name: "Call", date: DAY, timeFrom: "10:00", timeTo: "11:00" });
+    const settings = await inTenant(zoned.member.tenantId, async (client) => ({
+      databaseId: await getSystemSettingsDatabaseId(client),
+      itemId: await getSystemSettingsItemId(client),
+    }));
+    await runInTenant(zoned.member.tenantId, () =>
+      chokePoint.updateItem({ ...settings, propertiesPatch: { timezone: "Asia/Tokyo" } }),
+    );
+    expect(await inTenant(zoned.member.tenantId, getSystemTimezone)).toBe("Asia/Tokyo");
+
+    const eventId = await attachRemote(zoned, remoteId);
+
+    expect(await propertiesOf(eventId)).toMatchObject({ timeFrom: "10:00", timeZone: "Europe/Prague" });
+  });
+
   it.each([{ seriesZone: null }, { seriesZone: "Europe/London" }])(
     "keeps the instants of a series in zone $seriesZone and of its exception without a zone",
     async ({ seriesZone }) => {
@@ -858,6 +877,59 @@ describe("the zone of an Event in a space whose zone is not its member's", () =>
     },
   );
 
+  it.each([
+    { prague: ["10:00", "11:00"], later: { timeFrom: "05:00", timeTo: "06:00" }, laterInPrague: "11:00" },
+    // The day before in New York.
+    { prague: ["01:00", "02:00"], later: { timeFrom: "20:00", timeTo: "21:00" }, laterInPrague: "02:00" },
+  ])(
+    "stays with the stored occurrences and the split of a series made at $prague.0 in Alldots",
+    async ({ prague: [timeFrom, timeTo], later, laterInPrague }) => {
+      const zoned = await newZonedWorld();
+      const remoteId = await createAndPush(zoned, {
+        name: "Swim",
+        date: "2026-12-02",
+        timeFrom,
+        timeTo,
+        recurrence: { kind: "weekdays", days: ["wed"] },
+      });
+      const seriesId = await attachRemote(zoned, remoteId);
+      const asUser = <T>(userId: string, work: (client: PoolClient) => Promise<T>) =>
+        runInSpace(zoned.space, { userId, role: "editor" }, () => withTransaction(pool, work));
+      const instants = async () =>
+        (await starts(zoned.space)).map((start) => instantIn("America/New_York", start)).sort((a, b) => a - b);
+      const inPrague = (days: string[], time: string) =>
+        days.map((day) => instantIn("Europe/Prague", `2026-12-${day} ${time}`));
+      const weeks = ["02", "09", "16", "23", "30"];
+      expect(await instants()).toEqual(inPrague(weeks, timeFrom ?? ""));
+
+      for (const occurrenceDate of ["2026-12-09", "2026-12-23"]) {
+        const { created } = await asUser(zoned.member.userId, (client) =>
+          materializeEventOccurrence(client, {
+            seriesId,
+            occurrenceDate,
+            options: { writer: USER_WRITER, actingUserId: zoned.member.userId },
+          }),
+        );
+        expect(created).toBe(true);
+      }
+      expect(await instants()).toEqual(inPrague(weeks, timeFrom ?? ""));
+
+      await editAndPush(zoned, seriesId, later);
+      expect(await instants()).toEqual(inPrague(weeks, laterInPrague));
+
+      await runAsSystem("test", () => leaveSpace(pool, zoned.space, zoned.member.userId));
+      await asUser(zoned.observer.userId, (client) =>
+        splitEventSeries(client, {
+          seriesId,
+          from: "2026-12-16",
+          to: "2026-12-17",
+          userId: zoned.observer.userId,
+        }),
+      );
+      expect(await instants()).toEqual(inPrague(["02", "09", "17", "24", "31"], laterInPrague));
+    },
+  );
+
   it("is the space's for a time given in the space to an all-day Event, also after the space's zone changed", async () => {
     const zoned = await newZonedWorld();
     await sync(zoned, remoteEvent("trip", { name: "Trip", date: DAY }, { icalUid: "trip@provider.example" }));
@@ -871,6 +943,11 @@ describe("the zone of an Event in a space whose zone is not its member's", () =>
       zoned.observer.userId,
       observerFake,
     );
+    const { rows } = await admin.query(
+      "SELECT role FROM space_event_bindings WHERE event_id = $1 AND user_id = $2 AND state = 'active'",
+      [eventId, zoned.observer.userId],
+    );
+    expect(z.array(z.object({ role: z.string() })).parse(rows)).toEqual([{ role: "observer" }]);
     const sent = () => zoned.fake.event("work", "trip").fields;
     /** The observer's calendar shows what the provider got, as a shared calendar does. */
     const observe = async () => {

@@ -1,6 +1,7 @@
 // The provider fields of a synced Event: its own zone, a raw RRULE with its exceptions, and the original start an
-// override replaces. The calendar sync and the calendar binding write them; the calendar module derives two writes of its own (clearing the
-// raw rule when the user edits `recurrence`, and copying zone and original start onto an override it materializes).
+// override replaces. The calendar sync and the calendar binding write them; the calendar module derives writes of its own:
+// it clears the raw rule when the user edits `recurrence`, copies the zone of a series onto an occurrence item it
+// materializes and onto the new series of a split, and the original start onto an override.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DateTime, IANAZone } from "luxon";
 import { instantToWallClock, wallClockToInstant } from "../calendarTime.js";
@@ -172,7 +173,10 @@ function assertRowShape(properties: Record<string, unknown>): void {
 
 const overrideScope = new AsyncLocalStorage<true>();
 
-/** Runs `fn` as the calendar module's materialization of an override, which may copy `OVERRIDE_PROPERTY_KEYS`. */
+/**
+ * Runs `fn` as the calendar module's create of an occurrence item or of a split's new series, which may copy
+ * `OVERRIDE_PROPERTY_KEYS` from the series.
+ */
 export function withOverrideMaterialization<T>(fn: () => Promise<T>): Promise<T> {
   return overrideScope.run(true, fn);
 }
@@ -211,8 +215,8 @@ function namedKeys(values: Record<string, unknown>): (typeof SYNCED_EVENT_PROPER
 }
 
 /**
- * Only the calendar sync and the calendar binding name the provider fields on a create, except the zone and original start an override
- * materialization copies. Values are judged for every writer.
+ * Only the calendar sync and the calendar binding name the provider fields on a create, except the zone and original
+ * start copied in `withOverrideMaterialization`. Values are judged for every writer.
  */
 export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, properties, writer }) => {
   if (!isEventsDatabase(database)) return;
