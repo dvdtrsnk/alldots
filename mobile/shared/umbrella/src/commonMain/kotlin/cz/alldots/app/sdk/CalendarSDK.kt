@@ -21,6 +21,7 @@ import cz.alldots.app.presentation.InvitationsViewModel
 import cz.alldots.app.presentation.NewCalendarItemViewModel
 import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.deviceMinutes
+import kotlinx.coroutines.Dispatchers
 
 /**
  * The calendar part of [HomeSDK]. Its ViewModels share one change counter, so a calendar hidden, an invitation
@@ -37,7 +38,7 @@ class CalendarSDK internal constructor(
     undo: UndoCenter,
 ) {
     private val viewModels = CalendarViewModelFactory(
-        HttpCalendarRepository(api, changes),
+        HttpCalendarRepository(api, changes, decoding = Dispatchers.Default),
         HttpCalendarCatalogRepository(api, changes),
         HttpInvitationRepository(api, changes),
         changes,
