@@ -167,4 +167,20 @@ final class SharedTasksActionMappingTests: XCTestCase {
             .openDetails(taskId: "t1")
         )
     }
+
+    @MainActor
+    func testTheActionsOnSeveralTasksKeepTheirOrder() throws {
+        let delete = try XCTUnwrap(
+            Tasks.action(.deleteAll(taskIds: ["t2", "t1"])) as? SharedSDK.TasksActionDeleteTasks
+        )
+        XCTAssertEqual(delete.taskIds, ["t2", "t1"])
+        let move = try XCTUnwrap(
+            Tasks.action(.moveTasks(
+                taskIds: ["t1", "t2"], section: .tomorrow, afterTaskId: "a", beforeTaskId: "b", ontoTaskId: "o"
+            )) as? SharedSDK.TasksActionMoveTasks
+        )
+        XCTAssertEqual(move.taskIds, ["t1", "t2"])
+        XCTAssertEqual(move.section, .tomorrow)
+        XCTAssertEqual([move.afterTaskId, move.beforeTaskId, move.ontoTaskId], ["a", "b", "o"])
+    }
 }

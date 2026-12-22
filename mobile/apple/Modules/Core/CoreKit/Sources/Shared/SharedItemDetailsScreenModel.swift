@@ -91,7 +91,10 @@ extension SharedItemDetailsScreenModel {
             calendar: state.calendar.map(EntityRef.init),
             alertMinutes: state.alertMinutes.map { Int(truncating: $0) },
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
-            url: state.url
+            url: state.url,
+            parent: state.parent.map(EntityRef.init),
+            canHaveSubtasks: state.canHaveSubtasks,
+            subtasks: state.subtasks.map(subtask)
         )
     }
 
@@ -104,6 +107,17 @@ extension SharedItemDetailsScreenModel {
         case .deleted: .deleted
         case .showPerson(let effect): .showPerson(personId: effect.personId)
         }
+    }
+
+    private static func subtask(_ row: SharedSDK.SubtaskRow) -> SubtaskRow {
+        SubtaskRow(
+            id: row.id,
+            title: row.title,
+            done: row.done,
+            skipped: row.skipped,
+            date: row.date,
+            depth: Int(row.depth)
+        )
     }
 
     private static func phase(_ state: SharedSDK.ItemDetailsState) -> ItemDetailsPhase {
@@ -178,6 +192,9 @@ extension ItemDetailsAction {
             )
         case .removeAttendee(let address, let onlyOccurrence):
             SharedSDK.ItemDetailsActionRemoveAttendee(address: address, onlyOccurrence: onlyOccurrence)
+        case .loadSubtasks: SharedSDK.ItemDetailsActionLoadSubtasks.shared
+        case .addSubtask(let title): SharedSDK.ItemDetailsActionAddSubtask(title: title)
+        case .toggleSubtask(let id): SharedSDK.ItemDetailsActionToggleSubtask(taskId: id)
         case .openPerson(let personId): SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
         }
     }

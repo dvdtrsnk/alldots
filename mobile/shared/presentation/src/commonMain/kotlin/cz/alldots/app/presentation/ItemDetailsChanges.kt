@@ -41,6 +41,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
         is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
         is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
+        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         -> null
     }
 
@@ -88,6 +89,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
         is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
         is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
+        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         -> null
     }
 
@@ -119,6 +121,8 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
             is ItemDetailsAction.SetHabit, is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel,
             is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
+            ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask,
+            is ItemDetailsAction.ToggleSubtask,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }

@@ -237,6 +237,18 @@ class WorkRepositoriesTest {
     }
 
     @Test
+    fun createPutsASubtaskUnderItsParent() = runTest {
+        val data = work { standard(it) }
+
+        data.tasks.create(NewTask("Nova", null, "p1", parentId = "t9"))
+
+        val sent = Json.parseToJsonElement(bodies.first { it.contains("\"properties\"") }).jsonObject
+        val keys = sent.getValue("relations").jsonArray
+            .map { it.jsonObject.getValue("propertyKey").jsonPrimitive.content }
+        assertEquals(listOf("project", "parent"), keys)
+    }
+
+    @Test
     fun createWithoutADateOrProjectSendsNeither() = runTest {
         val data = work { standard(it) }
 

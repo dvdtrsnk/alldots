@@ -175,4 +175,6 @@ data class NewTask(
     val timeFrom: String? = null,
     val flagged: Boolean = false,
     val description: String = "",
+    /** The task the new one is a subtask of, `null` for a task at the top. */
+    val parentId: String? = null,
 )
