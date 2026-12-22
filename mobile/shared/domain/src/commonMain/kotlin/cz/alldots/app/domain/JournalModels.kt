@@ -70,8 +70,11 @@ data class JournalPeriodPage(
     val birthdays: List<JournalBirthday>,
 )
 
-/** The Markdown of a page and the version token ([etag], quoted as the server sent it) a replacement must quote. */
-data class PageDocument(val markdown: String, val etag: String)
+/**
+ * The Markdown of a page and the version token ([etag], quoted as the server sent it) a replacement must quote.
+ * [onServer] is what the server held when it was last read: another text only while a change waits on the device.
+ */
+data class PageDocument(val markdown: String, val etag: String, val onServer: String = markdown)
 
 /**
  * The answer to replacing a page (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md):

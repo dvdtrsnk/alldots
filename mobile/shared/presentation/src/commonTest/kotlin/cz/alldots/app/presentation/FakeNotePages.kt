@@ -53,6 +53,10 @@ class FakeNotePages : NotePageRepository {
      */
     var writeAnswer: ((itemId: String, markdown: String) -> PageWrite)? = null
 
+    /** Whether the server cannot be reached: the device keeps what is written in [kept], and nothing else is answered. */
+    var offline = false
+    val kept = mutableMapOf<String, String>()
+
     fun put(itemId: String, page: String) {
         markdown[itemId] = page
         versions[itemId] = (versions[itemId] ?: 0) + 1
@@ -62,7 +66,7 @@ class FakeNotePages : NotePageRepository {
 
     private fun <T> answer(call: String, value: () -> T): RepositoryResult<T> {
         calls += call
-        val refused = failing?.let(call::startsWith) == true
+        val refused = offline || failing?.let(call::startsWith) == true
         return if (refused) {
             RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         } else {
@@ -71,7 +75,10 @@ class FakeNotePages : NotePageRepository {
     }
 
     override suspend fun read(itemId: String): RepositoryResult<PageDocument> {
-        val document = answer("read $itemId") { PageDocument(markdown[itemId].orEmpty(), etag(itemId)) }
+        val page = markdown[itemId].orEmpty()
+        val held = kept[itemId]
+        if (held != null) return RepositoryResult.Content(PageDocument(held, etag(itemId), onServer = page))
+        val document = answer("read $itemId") { PageDocument(page, etag(itemId)) }
         readGate?.await()
         return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else document
     }
@@ -84,6 +91,10 @@ class FakeNotePages : NotePageRepository {
     ): RepositoryResult<PageWrite> {
         bases += base
         replaceHold?.await()
+        if (offline) {
+            kept[itemId] = markdown
+            return RepositoryResult.Content(PageWrite.Kept)
+        }
         val written = replaced(itemId, markdown, etag)
         replaceGate?.await()
         return written

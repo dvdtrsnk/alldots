@@ -376,7 +376,7 @@ class OfflinePagesTest {
         assertEquals(PageWrite.Kept, layer.pages.write("p1", "# Offline", "\"v1\"", PLAN).content())
         assertEquals("# Offline", layer.pages.localText("p1"))
         layer.observed(NO_PAGE_ANSWER)
-        assertEquals(PageDocument("# Offline", "\"v1\""), layer.pages.read("p1").content())
+        assertEquals(PageDocument("# Offline", "\"v1\"", onServer = PLAN), layer.pages.read("p1").content())
         assertTrue(told.isEmpty())
     }
 
@@ -541,7 +541,7 @@ class OfflinePagesTest {
         runCurrent()
         layer.pages.writeWaiting()
         layer.wrote()
-        assertEquals(PageDocument("Diary offline", ""), layer.pages.read(itemId).content())
+        assertEquals(PageDocument("Diary offline", "", onServer = ""), layer.pages.read(itemId).content())
         assertTrue(server.sent.none { it == "PUT $itemId" || it == "GET $itemId" })
 
         server.down = false
