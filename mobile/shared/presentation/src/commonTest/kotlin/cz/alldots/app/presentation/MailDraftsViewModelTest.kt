@@ -2,6 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailAddress
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -16,11 +18,12 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailDraftsViewModelTest : MainDispatcherTest() {
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 10)
+    private val sync = SyncChanges()
 
     private fun factory(
         drafts: ScriptedMailDraftRepository,
         mail: ScriptedMailRepository = ScriptedMailRepository(),
-    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, changes)
+    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, changes, sync)
 
     @Test fun `the drafts are listed with their recipients and their text without the quote`() = runTest(dispatcher) {
         val draft = mailDraft(agent = false, body = "Dobrý den,\nděkuji.\n\n> citace", files = listOf("f1"))
@@ -59,7 +62,7 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         assertEquals(3, drafts.unsent.count)
     }
 
-    @Test fun `the writes of the window read the drafts again once they are quiet`() = runTest(dispatcher) {
+    @Test fun `writes here and elsewhere read the drafts again once they are quiet`() = runTest(dispatcher) {
         val drafts = ScriptedMailDraftRepository()
         val vm = factory(drafts).draftsViewModel()
         runCurrent()
@@ -69,6 +72,10 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         advanceTimeBy(REMOTE_REFRESH_DELAY_MILLIS + 1)
         runCurrent()
         assertEquals(2, drafts.unsent.count)
+        sync.raise(setOf(SyncTopic.MAIL_ACCOUNTS))
+        advanceTimeBy(REMOTE_REFRESH_DELAY_MILLIS + 1)
+        runCurrent()
+        assertEquals(3, drafts.unsent.count)
         vm.close()
     }
 

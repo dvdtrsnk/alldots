@@ -17,7 +17,7 @@ private const val PREVIEW_LENGTH = 200
 /**
  * The messages the person or Semp began and did not send, of every mailbox. The thread lists do not show them: a draft
  * belongs to a thread there only once the mail provider has it. The list is read again once the writes of this window
- * ([changes]) have been quiet for a moment.
+ * and those the server reports ([changes]) have been quiet for a moment.
  */
 @OptIn(FlowPreview::class)
 class MailDraftsViewModel internal constructor(
