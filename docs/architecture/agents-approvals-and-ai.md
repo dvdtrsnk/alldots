@@ -633,15 +633,16 @@ space's scope.
 - **What members see.** Members see results only. Every member lists a space project's runs and reads one (`GET
   /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`): the runs whose actor is the space's active owner, how
   each ended and its result; a run that waits says only that it waits. The detail carries `approvals` for the owner
-  alone. The steps, the retry, the approval requests and the project's database grants are the owner's. A run that
-  an approval outcome wakes stores a fixed text as its `task`, in both tenant kinds
-  (`backend/services/alldots-agents/src/sempMessageTask.ts`). An outcome answered in a session that is still open wakes no
-  run, and the run of that session keeps the `task` it has. In a space only approval outcomes wake such a run, so its
-  `task` is always the fixed text. The message with the outcome's kind and the execution result goes to the model and into
-  the run's `user_message` event, whose text no route of a space serves. The title of such a run is its `task`. The
-  title of its reply (its row in the list and the detail with `messageId`) is the localized text of whether the approved
-  action was carried out, was rejected or could not be carried out, which every member sees and which says nothing else
-  of the request or its result.
+  alone. The steps, the retry, the approval requests and the project's database grants are the owner's. A run that an
+  approval outcome wakes stores a fixed text as its `task`, in both tenant kinds
+  (`backend/services/alldots-agents/src/sempMessageTask.ts`). A rejection always wakes a new run. Any other outcome
+  wakes one unless a cached session can be reused (*Message order*); the run of a reused session keeps the `task` it
+  has. In a space only approval outcomes wake a run this way, so the `task` of such a run is always the fixed text. The
+  message with the outcome's kind and the execution result goes to the model and into the run's `user_message` event,
+  whose text no route of a space serves. The title of such a run is its `task`. The title of its reply (its row in the
+  list and the detail with `messageId`) is the localized text of whether the approved action was carried out, was
+  rejected or could not be carried out, which every member sees and which says nothing else of the request or its
+  result.
 - **Approvals.** The four approval routes serve a space to its owner, over the requests of the owner's runs, and an
   approved operation executes in the space.
 - **Costs.** An AI call made in a space carries no run id (*Budgets and accounting*), so a run of a space has no known
