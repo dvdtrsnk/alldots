@@ -215,8 +215,7 @@ extension SharedDetailsMappingTests {
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
             shareRefusal: shareRefusal, mergeProposals: mergeProposals, merging: merging, mergeRefusal: mergeRefusal,
             bindings: bindings, bindingEnded: bindingEnded, responseGoesToCalendar: responseGoesToCalendar,
-            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused,
-            timezone: timezone
+            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused, timezone: timezone
         )
     }
 }
