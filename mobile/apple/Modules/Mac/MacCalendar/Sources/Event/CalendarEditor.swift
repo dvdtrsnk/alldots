@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The editing of one event or task: its shared details and what is typed and not written yet. It belongs to the page
 /// and not to the popover that shows it, so that closing the popover writes what was typed, and a question about a
-/// repeating event is asked even then.
+/// repeating event is asked even then. `CalendarDesk` keeps it until that is done, even when the page is gone.
 @MainActor
 final class CalendarEditor: ObservableObject, Identifiable {
 
@@ -16,6 +16,17 @@ final class CalendarEditor: ObservableObject, Identifiable {
     enum Field: Hashable, CaseIterable {
 
         case title, place, url, notes
+
+        /// The text that `action` writes.
+        init?(writtenBy action: ItemDetailsAction) {
+            switch action {
+            case .setTitle: self = .title
+            case .setPlace: self = .place
+            case .setUrl: self = .url
+            case .setDescription: self = .notes
+            default: return nil
+            }
+        }
     }
 
     // MARK: - Properties
@@ -31,18 +42,35 @@ final class CalendarEditor: ObservableObject, Identifiable {
     /// The texts on their way to the shared details.
     private var sent: [Field: String] = [:]
     private var waiting: [ItemDetailsAction] = []
+    /// The text whose change the shared details were told last, which a question is then about.
+    private var asked: Field?
+    private var isAsking = false
+    private var isTelling = false
+    private let asker: any CalendarAsking
+    /// The page that shows the item, while there is one.
+    weak var board: CalendarBoard?
     private var following: AnyCancellable?
+    private var observing: Task<Void, Never>?
 
     // MARK: - Init
-    init(kind: ItemKind, key: String, model: any ItemDetailsScreenModel) {
+    init(
+        kind: ItemKind, key: String, model: any ItemDetailsScreenModel, board: CalendarBoard? = nil,
+        asker: any CalendarAsking = CalendarAlerts()
+    ) {
         self.kind = kind
         self.key = key
+        self.board = board
+        self.asker = asker
         store = Store(model)
         following = store.$state.sink { [weak self] state in
             self?.settle(state)
-            if !state.askingScope { self?.sendWaiting() }
+            self?.tell(state)
+            if state.askingScope { self?.ask() } else { self?.sendWaiting() }
         }
+        observing = Task { [store, weak self] in await store.observe { self?.handle($0) } }
     }
+
+    deinit { observing?.cancel() }
 
     // MARK: - Text
     func text(_ field: Field) -> String { typed[field] ?? stored(field) }
@@ -90,6 +118,11 @@ final class CalendarEditor: ObservableObject, Identifiable {
         }
     }
 
+    private func drop(_ field: Field) {
+        sent[field] = nil
+        typed[field] = nil
+    }
+
     /// The popover closed: everything typed is written.
     func close() {
         Field.allCases.forEach(commit)
@@ -111,7 +144,69 @@ final class CalendarEditor: ObservableObject, Identifiable {
     }
 
     private func sendWaiting() {
-        while !waiting.isEmpty, !store.currentState.askingScope { store.send(waiting.removeFirst()) }
+        while !waiting.isEmpty, !store.currentState.askingScope {
+            let action = waiting.removeFirst()
+            asked = Field(writtenBy: action)
+            store.send(action)
+        }
+    }
+}
+
+// MARK: - Questions
+extension CalendarEditor {
+
+    /// Asks what the shared details wait to be told. The question is not a part of the page, which may be gone or
+    /// behind another tab by now.
+    private func ask() {
+        guard store.currentState.askingScope, !isAsking else { return }
+        isAsking = true
+        asker.askScope(near: board?.window) { [weak self] scope in
+            guard let self, isAsking else { return }
+            isAsking = false
+            answer(scope)
+        }
+    }
+
+    /// nil drops the change; its field then shows the stored text again.
+    private func answer(_ scope: CalendarChangeScope?) {
+        if scope == nil, let field = asked { drop(field) }
+        store.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
+        sendWaiting()
+        // The next change may ask at once, which the store does not see as a change of the state.
+        ask()
+    }
+
+    private func tell(_ state: ItemDetailsState) {
+        guard let notice = state.notice, !isTelling else { return }
+        isTelling = true
+        asker.tell(notice, near: board?.window) { [weak self] in
+            self?.isTelling = false
+            self?.store.send(.dismissNotice)
+        }
+    }
+
+    /// Writes everything before the app quits, with the questions asked one after another on the spot.
+    func finishNow() {
+        close()
+        isAsking = false
+        while store.currentState.askingScope {
+            let scope = asker.askScopeNow()
+            store.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
+            sendWaiting()
+        }
+    }
+
+    private func handle(_ effect: ItemDetailsEffect) {
+        switch effect {
+        case .deleted:
+            // An editor that is only kept for its last write has nothing on screen to close.
+            guard !isClosed else { return }
+            board?.isOpen = false
+            board?.selection = nil
+        case .showPerson(let personId):
+            board?.isOpen = false
+            board?.open(.collectionItem(id: personId, databaseKey: "people"), nil)
+        }
     }
 }
 
@@ -120,64 +215,13 @@ extension CalendarBoard {
 
     /// Begins the editing of `item`, or goes on with it.
     func editor(for item: CalendarItem, models: any ScreenModelFactory) -> CalendarEditor {
-        if let known = editors.first(where: { $0.key == item.key && !$0.isClosed }) { return known }
+        if let known = desk.editor(for: item.key, in: self) { return known }
         let kind: ItemKind = item.isTask ? .task : .event
-        return CalendarEditor(kind: kind, key: item.key, model: models.makeItemDetails(kind: kind, itemId: item.id))
-    }
-
-    /// Keeps `editor` until what it writes is on its way and nothing is left to ask.
-    func retire(_ editor: CalendarEditor) {
-        editor.close()
-        Task { [weak self] in
-            repeat {
-                guard (try? await Task.sleep(for: .seconds(30))) != nil else { return }
-            } while editor.store.state.askingScope
-            self?.editors.removeAll { $0 === editor }
-        }
-    }
-}
-
-/// Follows an editor for as long as the page keeps it, whether or not its popover is open, and asks what it needs to
-/// know: which occurrences a change is for, and that a change was refused.
-struct CalendarEditorHost: View {
-
-    // MARK: - Dependencies
-    @ObservedObject var editor: CalendarEditor
-    @ObservedObject private var store: CalendarEditor.Store
-    let board: CalendarBoard
-
-    // MARK: - Init
-    init(editor: CalendarEditor, board: CalendarBoard) {
-        self.editor = editor
-        store = editor.store
-        self.board = board
-    }
-
-    // MARK: - Body
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .observing(store) { [weak board, editor] effect in
-                switch effect {
-                case .deleted:
-                    // An editor that is only kept for its last write has nothing on screen to close.
-                    guard !editor.isClosed else { return }
-                    board?.isOpen = false
-                    board?.selection = nil
-                case .showPerson(let personId):
-                    board?.isOpen = false
-                    board?.open(.collectionItem(id: personId, databaseKey: "people"), nil)
-                }
-            }
-            .modifier(CalendarScopeQuestion(isAsking: store.state.askingScope) { scope in
-                store.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
-            })
-            .alert(
-                Text("calendar.problem.title", bundle: .module),
-                isPresented: Binding(get: { store.state.notice != nil }, set: { _ in store.send(.dismissNotice) }),
-                actions: { Button { } label: { Text("calendar.problem.dismiss", bundle: .module) } },
-                message: { Text(verbatim: store.state.notice.macMessage) }
-            )
+        let editor = CalendarEditor(
+            kind: kind, key: item.key, model: models.makeItemDetails(kind: kind, itemId: item.id), board: self
+        )
+        desk.keep(editor)
+        return editor
     }
 }
 

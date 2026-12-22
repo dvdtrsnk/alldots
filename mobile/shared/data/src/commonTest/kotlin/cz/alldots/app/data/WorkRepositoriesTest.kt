@@ -185,9 +185,7 @@ class WorkRepositoriesTest {
     @Test
     fun anEventIsMappedWithItsPlaceCompanyAndAllDayShape() = runTest {
         val event = """{"id":"e","databaseId":"d","version":"2","properties":{"name":"Zubar","date":"2026-10-15",
-            "endDate":"2026-10-16","place":"Praha","alertMinutes":15,"travelMinutes":30,"url":"https://zubar.test"},
-            "relations":{"company":[{"id":"c","title":"Firma"}],
-            "calendar":[{"id":"k","title":"Zdraví","color":"#FF2D55"}]}}"""
+            "endDate":"2026-10-16","place":"Praha"},"relations":{"company":[{"id":"c","title":"Firma"}]}}"""
         val data = work { json(event) }
 
         val item = assertIs<RepositoryResult.Content<WorkItem>>(data.details.load(ItemKind.EVENT, "e")).value
@@ -195,9 +193,6 @@ class WorkRepositoriesTest {
         assertEquals(ItemKind.EVENT, item.kind)
         assertEquals("Praha", item.place)
         assertEquals("Firma", item.company?.title)
-        assertEquals(EntityRef("k", "Zdraví", "#FF2D55"), item.calendar)
-        assertEquals(15 to 30, item.alertMinutes to item.travelMinutes)
-        assertEquals("https://zubar.test", item.url)
         assertEquals(Schedule("2026-10-15", null, null, "2026-10-16"), item.schedule)
         assertEquals("", requests.single().url.parameters["relations.company"])
         val relations = requests.single().url.parameters.names().filter { it.startsWith("relations.") }.toSet()

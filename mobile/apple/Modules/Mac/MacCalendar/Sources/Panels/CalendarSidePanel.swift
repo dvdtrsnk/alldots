@@ -60,12 +60,10 @@ struct CalendarEditorHolder: View {
         }
         .onAppear {
             guard editor == nil else { return }
-            let made = board.editor(for: item, models: models)
-            if !board.editors.contains(where: { $0 === made }) { board.editors.append(made) }
-            editor = made
+            editor = board.editor(for: item, models: models)
         }
         .onDisappear {
-            editor.map(board.retire)
+            editor.map(board.desk.retire)
             editor = nil
         }
     }

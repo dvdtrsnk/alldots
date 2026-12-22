@@ -29,6 +29,8 @@ final class CalendarBoard: ObservableObject {
     // MARK: - Dependencies
     let store: ScreenStore<CalendarState, CalendarAction, CalendarEffect>
     let defaults: UserDefaults
+    /// Keeps what is being edited here until it is written.
+    let desk: CalendarDesk
     /// Opens another page; nil as the disposition is what the page's kind asks for.
     var open: @MainActor (MacDestination, MacDisposition?) -> Void = { _, _ in }
     /// Opens Semp with the item attached.
@@ -50,8 +52,6 @@ final class CalendarBoard: ObservableObject {
     /// Where the selected item, the draft or the listed day lies in the grid; nil while it is out of sight.
     @Published var anchor: CGRect?
     @Published var hourHeight: CGFloat
-    /// The items that are being edited: the one beside the selected item, and any that still writes what was typed.
-    @Published var editors: [CalendarEditor] = []
     /// The repeating event whose removal waits to be told which occurrences it is for.
     @Published var deleting: CalendarItem?
 
@@ -87,12 +87,14 @@ final class CalendarBoard: ObservableObject {
         place: MacCalendarPlace,
         model: any CalendarScreenModel,
         defaults: UserDefaults = .standard,
+        desk: CalendarDesk = .shared,
         makeAhead: (@MainActor (String) -> any CalendarScreenModel)? = nil
     ) {
         store = ScreenStore(model)
         let state = model.state
         self.state = state
         self.defaults = defaults
+        self.desk = desk
         mode = place.mode ?? defaults.string(forKey: Keys.mode).flatMap(Mode.init(rawValue:)) ?? .week
         day = place.day.flatMap(CalDay.init(key:)) ?? CalDay(key: state.selectedDay) ?? CalDay(0)
         let height = defaults.double(forKey: Keys.hourHeight)
@@ -101,6 +103,7 @@ final class CalendarBoard: ObservableObject {
             scout = CalendarScout(make: makeAhead) { [weak self] in self?.takeAhead($0) }
         }
         following = store.$state.sink { [weak self] in self?.take($0) }
+        desk.follow(self)
     }
 
     enum Keys {
@@ -190,6 +193,9 @@ extension CalendarBoard {
             isOpen = false
         }
     }
+
+    /// The window of the page while its grid is on screen.
+    var window: NSWindow? { timeline?.window ?? month?.window }
 
     var selectedItem: CalendarItem? {
         guard let selection else { return nil }

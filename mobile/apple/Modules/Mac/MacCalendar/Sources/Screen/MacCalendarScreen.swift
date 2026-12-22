@@ -64,6 +64,7 @@ struct MacCalendarScreen: View {
                 board.askSemp = { navigator.showSemp(nil, about: [$0]) }
                 if isSearching { isTyping = true }
             }
+            .onDisappear { board.desk.leave(board) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacCalendarIdentifiers.page)
     }
@@ -142,10 +143,9 @@ private extension MacCalendarScreen {
         }
     }
 
-    /// What follows the edited items while the page keeps them.
+    /// What follows the forms of new items while the page keeps them.
     var hosts: some View {
         ZStack {
-            ForEach(board.editors) { CalendarEditorHost(editor: $0, board: board) }
             ForEach(board.sentItems + [board.newItem].compactMap { $0 }) { form in
                 CalendarNewItemHost(form: form, board: board)
             }
