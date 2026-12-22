@@ -47,6 +47,9 @@ public struct MacNavigator {
         self.target = target
     }
 
+    /// Whether the place it leads to still exists; its window can have been closed.
+    public var isConnected: Bool { target != nil }
+
     // MARK: - Opening
     /// Opens `destination` where `disposition` says, `.current` when it says nothing.
     public func open(_ destination: MacDestination, _ disposition: MacDisposition = .current) {
