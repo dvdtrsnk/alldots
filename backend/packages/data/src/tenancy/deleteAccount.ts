@@ -5,7 +5,7 @@ import { getFailureStreak, recordLoginAttempt } from "../auth/loginAttemptsStore
 import { isLockedOut } from "../auth/loginLockout.js";
 import { verifyPassword } from "../auth/passwordHash.js";
 import { isRecentlyReauthenticated, revokeAllSessionsForUser } from "../auth/sessionsStore.js";
-import { getUserById } from "../auth/usersStore.js";
+import { getTenantKind, getUserById } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ChokePointError, NotFoundError } from "../errors.js";
 import { revokeAllPushSubscriptionsForUser } from "../push/pushSubscriptionsStore.js";
@@ -18,8 +18,8 @@ import {
 } from "./accountsAdminStore.js";
 import { logger } from "./logger.js";
 import {
-  lockActiveSpaceRow,
   lockAllSpaceMemberships,
+  lockSpaceRowForAccountDeletion,
   listOwnedSpaces,
   removeUserFromSpaces,
 } from "./membershipsStore.js";
@@ -56,7 +56,7 @@ export class SelfDeletionRequiresReauthenticationError extends ChokePointError {
   }
 }
 
-/** The account owns an `active` space that has another `active` member, or one that appeared during the deletion. */
+/** The account owns a space that has another `active` member, or one that appeared during the deletion. */
 export class SpaceOwnershipPendingError extends ChokePointError {
   declare readonly details: { spaceIds: string[] };
 
@@ -69,10 +69,11 @@ export class SpaceOwnershipPendingError extends ChokePointError {
 }
 
 /**
- * Starts a tenant's deletion in the caller's transaction: `deleting`, sessions and push registrations
- * revoked (a space has no users, so none), `tenant_keys` deleted (crypto-shred of tenant-sealed credentials),
- * deactivation published. Must run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`. A tenant whose users' identities
- * hold Apple refresh tokens keeps its key until the purge has revoked them
+ * Starts the deletion of an `active` or `suspended` tenant, or of a space that is still `provisioning`, in the caller's
+ * transaction: `deleting`, sessions and push registrations revoked (a space has no users, so none), `tenant_keys`
+ * deleted (crypto-shred of tenant-sealed credentials), deactivation published. Must run inside
+ * `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`. A tenant whose users' identities hold Apple
+ * refresh tokens keeps its key until the purge has revoked them
  * (docs/architecture/tenancy-and-security.md, "Account deletion and purge"); the check runs after the
  * status change, which waited for any link holding the tenant row.
  */
@@ -81,7 +82,13 @@ export async function beginTenantDeletion(client: PoolClient, tenantId: string):
   if (scope?.kind !== "tenant" || scope.tenantId !== tenantId.toLowerCase()) {
     throw new Error("beginTenantDeletion must run inside runInTenant for the tenant being deleted");
   }
-  await transitionTenantStatus(client, tenantId, ["active", "suspended"], "deleting");
+  const isSpace = (await getTenantKind(client)) === "space";
+  await transitionTenantStatus(
+    client,
+    tenantId,
+    isSpace ? ["provisioning", "active", "suspended"] : ["active", "suspended"],
+    "deleting",
+  );
   const { rows } = await client.query<{ id: string }>("SELECT id FROM users WHERE tenant_id = $1 ORDER BY id", [
     tenantId,
   ]);
@@ -116,13 +123,14 @@ async function lockUserAndGuardLastAdmin(
 
 /**
  * Begins the deletion of a space the user owned alone when the account deletion started, in its own transaction in the
- * space's scope. A space that is no longer `active`, or that the user no longer owns, is left as it is, so a repeat
- * is harmless. A space another member has joined since is `SpaceOwnershipPendingError`.
+ * space's scope. A space that is already being deleted, or that the user no longer owns, is left as it is, so a repeat
+ * is harmless. A space another member has joined since is `SpaceOwnershipPendingError`. For a space that is being
+ * seeded it waits until the seed's transaction ends; the user's row is not locked meanwhile.
  */
 async function deleteSpaceOwnedAlone(pool: Pool, spaceId: string, userId: string): Promise<void> {
   await runInTenant(spaceId, () =>
     withTransaction(pool, async (client) => {
-      if (!(await lockActiveSpaceRow(client, spaceId))) return;
+      if (!(await lockSpaceRowForAccountDeletion(client, spaceId))) return;
       const memberships = await lockAllSpaceMemberships(client, spaceId);
       const own = memberships.get(userId);
       if (own?.state !== "active" || own.role !== "owner") return;

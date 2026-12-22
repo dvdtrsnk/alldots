@@ -38,6 +38,14 @@ const noopMailer: PasswordResetMailer = {
 
 const moduleRegistry = await loadFullModuleRegistry();
 
+// The deploy seed is no part of the package's surface, so the module is loaded by its path.
+const seedPath = new URL("../../../../packages/data/src/db/runSeed.ts", import.meta.url).href;
+const { runSeed } = z
+  .object({
+    runSeed: z.custom<(pool: Pool) => Promise<{ tenantId: string }[]>>((value) => typeof value === "function"),
+  })
+  .parse(await import(seedPath));
+
 const spaceBody = z.object({
   id: z.string(),
   name: z.string(),
@@ -50,6 +58,7 @@ const spaceBody = z.object({
 const createdBody = z.object({ space: spaceBody });
 const listBody = z.object({ spaces: z.array(spaceBody) });
 const errorBody = z.object({ error: z.object({ code: z.string() }) });
+const fieldErrorBody = z.object({ error: z.object({ code: z.string(), details: z.object({ field: z.string() }) }) });
 
 interface Caller {
   userId: string;
@@ -118,6 +127,14 @@ describe("space routes", () => {
     expect(response.status).toBe(200);
     return listBody.parse(await response.json()).spaces;
   };
+  const rename = (caller: Caller, spaceId: string, name: string): Promise<Response> =>
+    fetch(`${baseUrl}/api/spaces/${spaceId}`, {
+      method: "PATCH",
+      headers: caller.headers,
+      body: JSON.stringify({ name }),
+    });
+  const membershipCount = async (): Promise<number> =>
+    (await adminPool.query<{ n: number }>("SELECT count(*)::int AS n FROM tenant_memberships")).rows[0]?.n ?? -1;
   const tenantCount = async (): Promise<number> =>
     (await adminPool.query<{ n: number }>("SELECT count(*)::int AS n FROM tenants")).rows[0]?.n ?? -1;
 
@@ -169,6 +186,39 @@ describe("space routes", () => {
       expect(response.status).toBe(400);
       expect(errorBody.parse(await response.json()).error.code).toBe("validation_failed");
       expect(await tenantCount()).toBe(tenants);
+    });
+
+    it("refuses a name with a NUL character on creation and rename, and the deploy seed still runs", async () => {
+      // The seed visits every tenant, so only those of this test may exist.
+      await resetDatabase(adminPool);
+      const caller = await newCaller("en");
+      const spaceId = await createSpace(runtimePool, { ownerUserId: caller.userId, name: "Family" });
+      const before = [await tenantCount(), await membershipCount()];
+
+      for (const response of [await post(caller, { name: "a\u0000b" }), await rename(caller, spaceId, "a\u0000b")]) {
+        expect(response.status).toBe(400);
+        expect(fieldErrorBody.parse(await response.json()).error).toMatchObject({
+          code: "validation_failed",
+          details: { field: "name" },
+        });
+      }
+
+      expect([await tenantCount(), await membershipCount()]).toEqual(before);
+      expect((await list(caller)).map(({ id, name }) => ({ id, name }))).toEqual([{ id: spaceId, name: "Family" }]);
+      const seeded = await runSeed(runtimePool);
+      expect(seeded.map((result) => result.tenantId)).toEqual(expect.arrayContaining([caller.tenantId, spaceId]));
+    });
+
+    it("accepts a non-ASCII name of exactly 120 characters on creation and rename", async () => {
+      const caller = await newCaller("en");
+      const created = await post(caller, { name: "ž".repeat(120) });
+      expect(created.status).toBe(201);
+      const { space } = createdBody.parse(await created.json());
+      expect(space.name).toBe("ž".repeat(120));
+
+      expect((await rename(caller, space.id, "😀".repeat(120))).status).toBe(200);
+
+      expect((await list(caller)).map((listed) => listed.name)).toEqual(["😀".repeat(120)]);
     });
 
     it("answers 429 with Retry-After to the 21st request of a user in a day, and only to that user", async () => {
