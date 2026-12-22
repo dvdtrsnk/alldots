@@ -951,8 +951,8 @@ offers; nothing merges until the person accepts it. The sheet of a personal even
 item, and `ItemDetailsState.mergeProposals` names the space and its event for each; a failed read keeps what is shown.
 `AcceptMerge` calls `POST /api/calendar/merge-proposals/<id>/accept`: success announces the change and emits
 `SharedToSpace` with the space event, as sharing does. A `409 event_not_mergeable` sets `mergeRefusal` (`linkedContent`,
-`spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept while one runs is
-dropped. While an accept runs, a read that no longer finds the personal event does not close the sheet. `DismissMerge`
+`spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept or a dismissal while
+one runs is dropped. While an accept runs, a read that no longer finds the personal event does not close the sheet. `DismissMerge`
 calls `.../dismiss`, where a `404` counts as dismissed, and removes the proposal. Neither write is queued. The Apple
 sheet shows "This looks like <event> in <space>" with "Merge", which asks first, and "Keep apart".
 

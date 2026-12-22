@@ -129,7 +129,7 @@ data class ItemDetailsState(
     val shareRefusal: EventShareRefusal? = null,
     /** The space events this personal event looks like, which the person may merge it into; empty until read. */
     val mergeProposals: List<ItemMergeProposal> = emptyList(),
-    /** The event is being merged into a space event, or was: no other proposal can be accepted. */
+    /** The event is being merged into a space event, or was: no proposal can be accepted or dismissed. */
     val merging: Boolean = false,
     /** Why the server refused to merge the event; both events are as they were. */
     val mergeRefusal: EventMergeRefusal? = null,

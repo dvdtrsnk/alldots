@@ -32,7 +32,7 @@ internal class ItemMergeFlow(
     var proposals: List<ItemMergeProposal> = emptyList()
         private set
 
-    /** A proposal is being accepted, or was: the event is leaving the personal calendar. */
+    /** A proposal is being accepted, or was: the event is leaving the personal calendar and nothing else is decided. */
     var merging = false
         private set
 
@@ -67,7 +67,10 @@ internal class ItemMergeFlow(
             ensureActive()
             when (result) {
                 is RepositoryResult.Content -> when (val outcome = result.value) {
-                    is EventMergeOutcome.Merged -> merged(outcome.event)
+                    is EventMergeOutcome.Merged -> {
+                        close(proposalId)
+                        merged(outcome.event)
+                    }
                     is EventMergeOutcome.Refused -> {
                         merging = false
                         refusal = outcome.refusal
@@ -87,6 +90,7 @@ internal class ItemMergeFlow(
     }
 
     fun dismiss(proposalId: String) {
+        if (merging) return
         scope.launch {
             val result = guarded { merges.dismiss(proposalId) }
             ensureActive()

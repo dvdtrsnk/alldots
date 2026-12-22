@@ -30,7 +30,7 @@ public struct EventMergeState: Equatable, Sendable {
 
     /// The space events the event looks like; empty until they are read.
     public var proposals: [MergeProposal]
-    /// The event is being merged into a space event, or was: no other proposal can be accepted.
+    /// The event is being merged into a space event, or was: no proposal can be accepted or dismissed.
     public var merging: Bool
     /// Why the server refused to merge the event.
     public var refusal: EventMergeRefusal?

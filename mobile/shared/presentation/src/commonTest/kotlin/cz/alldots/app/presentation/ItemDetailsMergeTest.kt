@@ -134,6 +134,8 @@ class ItemDetailsMergeTest : MainDispatcherTest() {
         assertEquals(listOf("m1"), merges.accepted)
         assertEquals(listOf<ItemDetailsEffect>(ItemDetailsEffect.SharedToSpace("s1", "e-s1")), received)
         assertEquals(1, announced.size)
+        assertEquals(listOf(SHOWN_TRAINING), vm.state.value.mergeProposals)
+        assertTrue(vm.state.value.merging)
         vm.close()
     }
 
@@ -182,23 +184,27 @@ class ItemDetailsMergeTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a read started before a dismissal does not bring the proposal back`() = runTest(dispatcher) {
-        val vm = open()
-        val late = CompletableDeferred<Unit>()
-        merges.onList = {
-            late.await()
-            RepositoryResult.Content(listOf(DENTIST, TRAINING))
+    @Test fun `a read started before a proposal is decided does not bring it back`() = runTest(dispatcher) {
+        val decisions = listOf(ItemDetailsAction.DismissMerge("m1"), ItemDetailsAction.AcceptMerge("m1"))
+        for (decision in decisions) {
+            val late = CompletableDeferred<Unit>()
+            merges.onList = { RepositoryResult.Content(listOf(DENTIST, TRAINING)) }
+            val vm = open()
+            merges.onList = {
+                late.await()
+                RepositoryResult.Content(listOf(DENTIST, TRAINING))
+            }
+            fake.serverChanges.emit(Unit)
+            runCurrent()
+
+            vm.onAction(decision)
+            runCurrent()
+            late.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(SHOWN_TRAINING), vm.state.value.mergeProposals, "$decision")
+            vm.close()
         }
-        fake.serverChanges.emit(Unit)
-        runCurrent()
-
-        vm.onAction(ItemDetailsAction.DismissMerge("m1"))
-        runCurrent()
-        late.complete(Unit)
-        runCurrent()
-
-        assertEquals(listOf(SHOWN_TRAINING), vm.state.value.mergeProposals)
-        vm.close()
     }
 
     @Test fun `a failed request shows a notice and keeps the proposal`() = runTest(dispatcher) {
@@ -216,14 +222,16 @@ class ItemDetailsMergeTest : MainDispatcherTest() {
         }
     }
 
-    @Test fun `a second accept while one runs sends nothing`() = runTest(dispatcher) {
+    @Test fun `a second accept or a dismissal while an accept runs sends nothing`() = runTest(dispatcher) {
         val vm = open()
 
         vm.onAction(ItemDetailsAction.AcceptMerge("m1"))
         vm.onAction(ItemDetailsAction.AcceptMerge("m2"))
+        vm.onAction(ItemDetailsAction.DismissMerge("m1"))
         runCurrent()
 
         assertEquals(listOf("m1"), merges.accepted)
+        assertTrue(merges.dismissed.isEmpty())
         vm.close()
     }
 
