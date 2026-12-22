@@ -52,6 +52,11 @@ public enum CalendarEdit: Equatable, Sendable {
     case copy(itemId: String)
     case duplicate(itemId: String)
     case paste(day: String, rawStart: Int, allDay: Bool)
+    /// Pastes on `day` at `rawStart`, or at the times the item has without one; an event keeps its length past
+    /// midnight too.
+    case pasteAt(day: String, rawStart: Int?)
+    /// Makes a copy as `pasteAt` would, and leaves the clipboard as it is.
+    case copyTo(itemId: String, day: String, rawStart: Int?, allDay: Bool)
     /// Deletes the item at once, as the system Calendar does.
     case delete(itemId: String)
     /// Deletes an occurrence of a repeating event and every later one.

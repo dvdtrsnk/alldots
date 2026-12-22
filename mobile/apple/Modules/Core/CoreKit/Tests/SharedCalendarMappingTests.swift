@@ -295,6 +295,14 @@ extension SharedCalendarMappingTests {
 private extension SharedCalendarMappingTests {
 
     func checkPointerDrags() throws {
+        let copy = SharedCalendarScreenModel.action(
+            .edit(.copyTo(itemId: "g", day: "2026-10-18", rawStart: 30, allDay: true))
+        ) as? SharedSDK.CalendarActionEditCopyTo
+        XCTAssertEqual([copy?.itemId, copy?.day], ["g", "2026-10-18"])
+        XCTAssertEqual(copy?.rawStart, 30)
+        XCTAssertEqual(copy?.allDay, true)
+        let paste = SharedCalendarScreenModel.action(.edit(.pasteAt(day: "2026-10-18", rawStart: 45)))
+        XCTAssertEqual((paste as? SharedSDK.CalendarActionEditPasteAt)?.rawStart, 45)
         let timed = try XCTUnwrap(
             SharedCalendarScreenModel.action(.gesture(.dragToDay(itemId: "g", day: "2026-10-18", rawStart: 610)))
                 as? SharedSDK.CalendarActionGestureDragToDay

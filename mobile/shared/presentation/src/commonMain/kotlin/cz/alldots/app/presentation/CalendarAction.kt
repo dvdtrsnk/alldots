@@ -125,6 +125,15 @@ sealed interface CalendarAction {
         /** Pastes the clipboard on [day], at [rawStart] unless [allDay]. */
         data class Paste(val day: String, val rawStart: Int, val allDay: Boolean) : Edit
 
+        /**
+         * Pastes the clipboard on [day] at [rawStart], or at the times the item has without one; an event keeps its
+         * length past midnight too.
+         */
+        data class PasteAt(val day: String, val rawStart: Int?) : Edit
+
+        /** Makes a copy of the item as [PasteAt] would, and leaves the clipboard as it is. */
+        data class CopyTo(val itemId: String, val day: String, val rawStart: Int?, val allDay: Boolean) : Edit
+
         /** Deletes the item at once, as the system Calendar does; the server keeps it restorable for 30 days. */
         data class Delete(val itemId: String) : Edit
 

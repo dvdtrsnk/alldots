@@ -136,6 +136,19 @@ class CalendarGesturesTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a copy or a paste of an event over midnight lands where the pointer put it`() = runTest(dispatcher) {
+        serve(LATE, TRIP)
+        val vm = loaded()
+        act(vm, CalendarAction.Edit.Cut("trip"))
+        act(vm, CalendarAction.Edit.CopyTo("late", "2026-10-18", 23 * 60, false))
+        assertEquals("2026-10-18" to "2026-10-19", repository.lastSchedule?.let { "${it.date}" to "${it.endDate}" })
+        assertEquals(CalendarClipboard(CalendarClipboardMode.CUT, TRIP.title), vm.state.value.clipboard)
+        act(vm, CalendarAction.Edit.Copy("late"))
+        act(vm, CalendarAction.Edit.PasteAt("2026-10-20", null))
+        assertEquals("2026-10-20 22:00", repository.lastSchedule?.let { "${it.date} ${it.timeFrom}" })
+        vm.close()
+    }
+
     @Test fun `a repeating event dropped on another day asks which occurrences move`() = runTest(dispatcher) {
         serve(STANDUP)
         val vm = loaded()

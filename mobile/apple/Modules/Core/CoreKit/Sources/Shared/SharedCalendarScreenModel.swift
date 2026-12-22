@@ -164,6 +164,12 @@ private extension SharedCalendarScreenModel {
         case .duplicate(let id): SharedSDK.CalendarActionEditDuplicate(itemId: id)
         case .paste(let day, let rawStart, let allDay):
             SharedSDK.CalendarActionEditPaste(day: day, rawStart: Int32(rawStart), allDay: allDay)
+        case .pasteAt(let day, let rawStart):
+            SharedSDK.CalendarActionEditPasteAt(day: day, rawStart: rawStart.map { KotlinInt(int: Int32($0)) })
+        case .copyTo(let id, let day, let rawStart, let allDay):
+            SharedSDK.CalendarActionEditCopyTo(
+                itemId: id, day: day, rawStart: rawStart.map { KotlinInt(int: Int32($0)) }, allDay: allDay
+            )
         case .delete(let id): SharedSDK.CalendarActionEditDelete(itemId: id)
         case .deleteFollowing(let id): SharedSDK.CalendarActionEditDeleteFollowing(itemId: id)
         case .dismissProblem: SharedSDK.CalendarActionEditDismissProblem.shared
