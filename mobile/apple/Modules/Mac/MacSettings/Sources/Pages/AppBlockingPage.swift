@@ -136,7 +136,7 @@ private extension AppBlockingPage {
         _ value: KeyPath<AppBlockingSettings, Value>,
         _ action: @escaping (Value) -> AppBlockingSettingsAction
     ) -> Binding<Value> {
-        Binding(get: { store.state.settings[keyPath: value] }, set: { store.send(action($0)) })
+        Binding(get: { store.state.settings[keyPath: value] }, set: { store.write(action($0)) })
     }
 }
 

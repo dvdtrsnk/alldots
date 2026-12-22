@@ -24,7 +24,7 @@ struct ModulesPage: View {
                 titleVisibility: .visible,
                 presenting: turningOff
             ) { key in
-                Button { store.send(.toggle(key, enabled: false)) } label: {
+                Button { store.write(.toggle(key, enabled: false)) } label: {
                     Text("modules.off.confirm", bundle: .module)
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.moduleConfirmOff)
@@ -69,7 +69,7 @@ struct ModulesPage: View {
     }
 
     private func set(_ key: AppModuleKey, _ enabled: Bool) {
-        if enabled { store.send(.toggle(key, enabled: true)) } else { turningOff = key }
+        if enabled { store.write(.toggle(key, enabled: true)) } else { turningOff = key }
     }
 }
 

@@ -100,7 +100,7 @@ private extension TrashList {
     var selection: [String] { cursor.selection(in: rows.map(\.id)) }
 
     func restore(_ ids: [String]) {
-        TrashRestore.actions(ids, in: store.currentState).forEach(store.send)
+        TrashRestore.actions(ids, in: store.currentState).forEach(store.write)
     }
 }
 

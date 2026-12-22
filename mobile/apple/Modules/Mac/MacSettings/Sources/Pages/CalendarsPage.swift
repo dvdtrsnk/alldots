@@ -15,9 +15,11 @@ struct CalendarsPage: View {
     private var navigator
     /// The changes made while another one is being written, which the shared model takes one at a time.
     @State private var waiting: [CalendarListChange] = []
-    /// The calendar whose settings are open, as the list last had it. The shared model forgets it when a list read
-    /// before a calendar was made arrives after it; only the person closes the settings here.
+    /// The calendar whose settings are open, as the list last had it. Only the person closes them: the shared model
+    /// forgets a new calendar once the server gives it an id of its own.
     @State private var detail: CalendarRow?
+    /// The calendars there were when the person added one.
+    @State private var beforeAdding: Set<String>?
 
     // MARK: - Init
     init(models: any ScreenModelFactory) {
@@ -33,17 +35,20 @@ struct CalendarsPage: View {
                 }
             }
             .onChange(of: store.state.busy) { _, isBusy in
-                if !isBusy, !waiting.isEmpty { store.send(.change(waiting.removeFirst())) }
+                if !isBusy, !waiting.isEmpty { store.write(.change(waiting.removeFirst())) }
             }
             .onChange(of: opened, initial: true) { _, opened in if let opened { detail = opened } }
-            .sheet(item: $detail, onDismiss: { store.send(.closeDetail) }, content: { calendar in
-                CalendarDetailSheet(calendar: calendar, store: store, change: change) { detail = nil }
-            })
+            .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { closeDetail() } })) {
+                if let detail {
+                    CalendarDetailSheet(calendar: detail, store: store, change: change, close: closeDetail)
+                }
+            }
             .settingsFailure(
                 "profile.failed.title", store.state.problem ? Failed(kind: store.state.problemFailure) : nil
             ) {
                 store.send(.dismissProblem)
             }
+            .onDisappear(perform: writeRest)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSettingsIdentifiers.calendars)
     }
@@ -98,7 +103,7 @@ private extension CalendarsPage {
 
     var toggleAll: some View {
         let anyShown = store.state.calendars.contains { !$0.hidden }
-        return Button { store.send(.setAllHidden(anyShown)) } label: {
+        return Button { store.write(.setAllHidden(anyShown)) } label: {
             Text(anyShown ? "calendars.hideAll" : "calendars.showAll", bundle: .module)
         }
         .disabled(store.state.busy || store.state.calendars.isEmpty)
@@ -108,15 +113,38 @@ private extension CalendarsPage {
     func rows(_ group: CalendarGroup) -> [CalendarRow] { store.state.calendars.filter { $0.group == group } }
 
     /// Adds a calendar with a default name; the shared model opens its settings once it exists.
-    func add() { store.send(.add(name: String(localized: "calendars.add.defaultName", bundle: .module))) }
-
-    func change(_ change: CalendarListChange) {
-        if store.currentState.busy { waiting.append(change) } else { store.send(.change(change)) }
+    func add() {
+        beforeAdding = Set(store.state.calendars.map(\.id))
+        store.write(.add(name: String(localized: "calendars.add.defaultName", bundle: .module)))
     }
 
-    /// The row of the calendar the shared model opened, or of the one that is open; nil while the list lacks it.
+    /// Writes the changes that still wait when the page goes, each once the model is done with the one before.
+    func writeRest() {
+        let rest = waiting
+        guard !rest.isEmpty else { return }
+        Task { [store] in
+            for change in rest {
+                for _ in 0..<100 where store.currentState.busy { try? await Task.sleep(for: .milliseconds(50)) }
+                store.write(.change(change))
+            }
+        }
+    }
+
+    func closeDetail() {
+        detail = nil
+        beforeAdding = nil
+        store.send(.closeDetail)
+    }
+
+    func change(_ change: CalendarListChange) {
+        if store.currentState.busy { waiting.append(change) } else { store.write(.change(change)) }
+    }
+
+    /// The row whose settings to show; nil while the list lacks it.
     var opened: CalendarRow? {
-        (store.state.detailId ?? detail?.id).flatMap { id in store.state.calendars.first { $0.id == id } }
+        CalendarRow.opened(
+            store.state.detailId ?? detail?.id, in: store.state.calendars, beforeAdding: beforeAdding
+        )
     }
 }
 
@@ -251,7 +279,7 @@ private struct CalendarDetailSheet: View {
             presenting: store.state.impact
         ) { _ in
             Button(role: .destructive) {
-                store.send(.confirmDelete)
+                store.write(.confirmDelete)
                 close()
             } label: {
                 Text("calendars.delete.confirm", bundle: .module)
@@ -317,6 +345,18 @@ private struct CalendarDetailSheet: View {
         .buttonStyle(.plain)
         .macHelp(Text(verbatim: name))
         .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}
+
+// MARK: - Opened
+extension CalendarRow {
+
+    /// The row `id` of `rows`, or, when it is gone after a calendar was added to `beforeAdding`, the added one: the
+    /// device gives a new calendar an id until the server answers with the lasting one.
+    static func opened(_ id: String?, in rows: [CalendarRow], beforeAdding: Set<String>?) -> CalendarRow? {
+        guard let id else { return nil }
+        if let row = rows.first(where: { $0.id == id }) { return row }
+        return beforeAdding.flatMap { before in rows.first { $0.group == .own && !before.contains($0.id) } }
     }
 }
 

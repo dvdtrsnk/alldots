@@ -32,7 +32,7 @@ struct SempSettingsPage: View {
 
     // MARK: - Private
     private var language: Binding<String> {
-        Binding(get: { store.state.locale ?? "" }, set: { store.send(.changeLocale($0)) })
+        Binding(get: { store.state.locale ?? "" }, set: { store.write(.changeLocale($0)) })
     }
 
     static func name(of locale: String) -> String {

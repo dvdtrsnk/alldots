@@ -68,7 +68,7 @@ private extension ProfilePage {
     var account: some View {
         Section {
             LabeledContent {
-                Button { store.send(.requestPasswordReset) } label: {
+                Button { store.write(.requestPasswordReset) } label: {
                     Text("profile.password.send", bundle: .module)
                 }
                 .disabled(state.resetPhase == .sending || state.email == nil)

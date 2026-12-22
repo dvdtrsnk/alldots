@@ -134,14 +134,14 @@ private extension NotificationsPage {
         _ hint: LocalizedStringKey?,
         _ choices: NotificationChoices
     ) -> some View {
-        Toggle(isOn: Binding(get: { choices.isOn(choice) }, set: { store.send(.set(choice, enabled: $0)) })) {
+        Toggle(isOn: Binding(get: { choices.isOn(choice) }, set: { store.write(.set(choice, enabled: $0)) })) {
             SettingsLabel(title, detail: hint)
         }
         .accessibilityIdentifier(MacSettingsIdentifiers.notificationSwitchPrefix + choice.identifier)
     }
 
     func level(_ choices: NotificationChoices) -> Binding<AccountProblemsLevel> {
-        Binding(get: { choices.problemsLevel }, set: { store.send(.setProblemsLevel($0)) })
+        Binding(get: { choices.problemsLevel }, set: { store.write(.setProblemsLevel($0)) })
     }
 }
 

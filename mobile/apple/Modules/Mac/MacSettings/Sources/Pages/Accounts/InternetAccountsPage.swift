@@ -41,6 +41,11 @@ struct InternetAccountsPage: View {
                 case .openSignIn(let url): showBrowser(url)
                 }
             }
+            .task {
+                // A name written as the page of an account was left reaches the server after this list was read.
+                guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                store.send(.refresh)
+            }
             .sheet(isPresented: $isAdding) { AddInternetAccountSheet(store: store) }
             .passwordSignIn(store.state.passwordSignIn) { store.send(.passwordSignIn($0)) }
             .settingsFailure("profile.failed.title", message: store.state.signInFailure?.message) {
