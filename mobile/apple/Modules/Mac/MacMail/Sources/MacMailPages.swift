@@ -61,7 +61,10 @@ private struct MailComposePanel: View {
     @StateObject private var session = MailComposeSession()
 
     var body: some View {
-        MailComposeView(start: start, models: models, session: session) { navigator.endCreate() }
+        MailComposeView(
+            start: start, models: models, session: session, onEscape: { navigator.endCreate() },
+            close: { navigator.endCreate() }
+        )
             .frame(maxWidth: .infinity)
             .frame(height: 460)
     }

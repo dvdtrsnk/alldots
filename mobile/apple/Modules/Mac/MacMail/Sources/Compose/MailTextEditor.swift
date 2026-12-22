@@ -10,6 +10,7 @@ struct MailTextEditor: NSViewRepresentable {
     @Binding var text: String
     /// A new number asks for the focus.
     let focusRequests: Int
+    let onEscape: (() -> Void)?
     let onFiles: ([MailComposeFile]) -> Void
 
     // MARK: - NSViewRepresentable
@@ -42,6 +43,7 @@ struct MailTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let view = scroll.documentView as? MailComposeTextView else { return }
         view.onFiles = onFiles
+        view.onEscape = onEscape
         view.isEditable = context.environment.isEnabled
         // The text of the view is the newer one while an input method composes a character in it.
         if view.string != text && !view.hasMarkedText() {
@@ -80,8 +82,13 @@ final class MailComposeTextView: NSTextView {
 
     // MARK: - Properties
     var onFiles: ([MailComposeFile]) -> Void = { _ in }
+    var onEscape: (() -> Void)?
 
     // MARK: - NSTextView
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape { onEscape() } else { super.cancelOperation(sender) }
+    }
+
     override func paste(_ sender: Any?) {
         let files = MailFileReader.files(in: .general)
         if files.isEmpty { pasteAsPlainText(sender) } else { onFiles(files) }

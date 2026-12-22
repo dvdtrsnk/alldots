@@ -17,13 +17,11 @@ struct MailSelectionView: View {
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
             Text(verbatim: mailText("mail.selected", count)).font(MacTypography.sectionTitle)
-            MailFlow(spacing: 8, lineSpacing: 8) {
-                ForEach(commands, id: \.self) { command in
-                    Button { perform(command) } label: {
-                        Label { Text(verbatim: command.title(face)) } icon: { Image(systemName: command.symbol(face)) }
-                    }
-                    .buttonStyle(.mailOutline)
-                    .disabled(!command.isEnabled(face))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons(commands[...]) }
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) { buttons(commands.prefix(2)) }
+                    HStack(spacing: 8) { buttons(commands.dropFirst(2)) }
                 }
             }
         }
@@ -31,6 +29,17 @@ struct MailSelectionView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacMailIdentifiers.selection)
+    }
+
+    private func buttons(_ commands: ArraySlice<MailCommand>) -> some View {
+        ForEach(commands, id: \.self) { command in
+            Button { perform(command) } label: {
+                Label { Text(verbatim: command.title(face)) } icon: { Image(systemName: command.symbol(face)) }
+            }
+            .buttonStyle(.mailOutline)
+            .disabled(!command.isEnabled(face))
+        }
+        .fixedSize()
     }
 
     private var commands: [MailCommand] {

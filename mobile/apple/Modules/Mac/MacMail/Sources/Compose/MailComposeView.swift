@@ -27,6 +27,8 @@ struct MailComposeView: View {
     /// Who a new message is for.
     private let address: String?
     private let onTitle: (String) -> Void
+    /// What Escape does; nothing in a window of the message's own.
+    private let onEscape: (() -> Void)?
     private let close: () -> Void
 
     // MARK: - State
@@ -49,12 +51,14 @@ struct MailComposeView: View {
         models: any ScreenModelFactory,
         session: MailComposeSession,
         onTitle: @escaping (String) -> Void = { _ in },
+        onEscape: (() -> Void)? = nil,
         close: @escaping () -> Void
     ) {
         _store = StateObject(wrappedValue: ScreenStore(models.makeMailCompose(start: start)))
         self.session = session
         self.address = address
         self.onTitle = onTitle
+        self.onEscape = onEscape
         self.close = close
     }
 
@@ -62,6 +66,7 @@ struct MailComposeView: View {
     var body: some View {
         content
             .background(MacColors.page)
+            .onExitCommand(perform: onEscape)
             .observing(store) { effect in
                 switch effect {
                 case .close: finish()
@@ -140,7 +145,7 @@ private extension MailComposeView {
             .padding(.horizontal, 18)
             // The suggestions of a recipient lie over the rows and the text below it.
             .zIndex(1)
-            MailTextEditor(text: $text, focusRequests: textFocus, onFiles: attach)
+            MailTextEditor(text: $text, focusRequests: textFocus, onEscape: onEscape, onFiles: attach)
                 .accessibilityIdentifier(MacMailIdentifiers.composeBody)
             if !state.attachments.isEmpty { files }
             Divider()
