@@ -1,6 +1,7 @@
 // Keeps the one System settings item of a space to its owner's change of the space (`updateSpace`). Its properties
 // belong to `SPACE_SETTINGS_OWNER_PROCESS`, and a system database without a user-owned property refuses a person's or an
-// agent's create and patch whole; ownership says nothing about the trash, which the hooks here refuse.
+// agent's create and patch whole; ownership says nothing about the trash, which the hooks here refuse. The purge
+// takes trashed items only, so it needs no guard.
 import type { PoolClient } from "pg";
 import { getTenantKind } from "../auth/usersStore.js";
 import type {
