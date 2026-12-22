@@ -10,6 +10,8 @@ public struct MacReadingPage<Content: View>: View {
     private let width: CGFloat
     private let content: Content
     @State private var paper = PaperScroll()
+    @Environment(\.macPagePlacement)
+    private var placement
 
     // MARK: - Init
     public init(width: CGFloat = MacMetrics.readingWidth, @ViewBuilder content: () -> Content) {
@@ -28,7 +30,9 @@ public struct MacReadingPage<Content: View>: View {
                 .frame(maxWidth: .infinity)
         }
         .paperScroll(paper)
-        .background { MacPaper(scroll: paper) }
+        .background {
+            MacPaper(scroll: paper).padding(.top, placement == .embedded ? 0 : -MacMetrics.pageHeaderHeight)
+        }
     }
 }
 
