@@ -21,9 +21,8 @@ internal class CollectionSchemaFollower(
     /** [opened], or the collection with the schema as it is now when [items] hold a choice [opened] does not know. */
     suspend fun follow(opened: OpenedCollection, items: List<CollectionItem>): OpenedCollection {
         if (!opened.database.lacksChoiceOf(items)) return opened
-        val refreshed = answer { reads.refreshSchema() }
-        if (refreshed !is Answer.Done) return opened
-        val again = answer { openCollection(config.databaseKey, config.databaseId) }
+        val refreshed = answer { reads.refreshSchema() } is Answer.Done
+        val again = if (refreshed) answer { openCollection(config.databaseKey, config.databaseId) } else null
         return (again as? Answer.Done)?.value ?: opened
     }
 }
