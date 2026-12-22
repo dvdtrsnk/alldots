@@ -73,7 +73,7 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
                 ),
             )
         }
-        return decodeItem(api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString()))
+        return decodeItem(api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString()), database)
     }
 
     override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit> =
@@ -158,16 +158,26 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         return decodeItem(api.upload("/api/files", RawBody(mimeType, bytes), headers))
     }
 
-    private suspend fun decodeItem(response: ApiResponse): RepositoryResult<CollectionItem> {
+    /**
+     * The item of [response]. The answer made up for a change of an item that only the queue knows yet, because it was
+     * just created, names no database; it is the item of [known] then.
+     */
+    private suspend fun decodeItem(
+        response: ApiResponse,
+        known: CollectionDatabase? = null,
+    ): RepositoryResult<CollectionItem> {
         val schema = when (val loaded = reads.schema()) {
             is RepositoryResult.Failure -> return loaded
             is RepositoryResult.Content -> loaded.value
         }
         return when (val result = response.decode<CollectionItemDto>()) {
             is RepositoryResult.Failure -> result
-            is RepositoryResult.Content -> result.value.decodeIn(schema)
+            is RepositoryResult.Content -> result.value.inDatabase(known).decodeIn(schema)
         }
     }
+
+    private fun CollectionItemDto.inDatabase(known: CollectionDatabase?): CollectionItemDto =
+        if (databaseId.isEmpty() && known != null) copy(databaseId = known.id) else this
 
     private fun decodeOption(response: ApiResponse): RepositoryResult<PropertyOption> =
         when (val result = response.decode<OptionDto>()) {

@@ -356,15 +356,17 @@ class ItemViewModelTest : MainDispatcherTest() {
             assertNull(vm.state.value.picker)
             runCurrent()
             assertEquals(
-                listOf("item:p1:company,people", "set:p1:people:person-2", "item:p1:company,people"),
+                listOf("item:p1:company,people", "link:p1:people:person-2", "item:p1:company,people"),
                 fake.calls,
             )
             vm.close()
         }
 
-    @Test fun `a relation that holds several targets is added to when it refuses a single replacement`() =
+    @Test fun `a relation of a person's own database is added to when it refuses a single replacement`() =
         runTest(dispatcher) {
             arrange()
+            val own = testSchema.databases.map { if (it.key == "projects") it.copy(key = null) else it }
+            fake.schemaAnswer = { RepositoryResult.Content(testSchema.copy(databases = own)) }
             val vm = open()
             fake.setRelationAnswer = { failure(FailureKind.REJECTED) }
             vm.onAction(ItemAction.Picker.Open("company"))
@@ -382,11 +384,11 @@ class ItemViewModelTest : MainDispatcherTest() {
         arrange()
         val vm = open()
         fake.setRelationAnswer = { failure(FailureKind.UNAVAILABLE) }
-        vm.onAction(ItemAction.Picker.Open("people"))
+        vm.onAction(ItemAction.Picker.Open("company"))
         runCurrent()
         vm.onAction(ItemAction.Picker.Choose("a"))
         runCurrent()
-        assertEquals(ItemWriteFailure("people", FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertEquals(ItemWriteFailure("company", FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
         assertTrue(fake.calls.none { it.startsWith("link:") })
         vm.close()
     }

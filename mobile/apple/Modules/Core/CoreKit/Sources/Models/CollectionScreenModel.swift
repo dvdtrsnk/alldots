@@ -254,6 +254,8 @@ public struct CollectionState: Equatable, Sendable {
     /// What the whole Projects database, whose projects nest, keeps besides its sections: the "Move under..." choice
     /// and the last refused move. The nested rows are in each section's `tree`.
     public var tree: ProjectTreeView?
+    /// The collection as a table, once the screen asked for one with `.table(.show)`.
+    public var table: CollectionTable?
 
     public init(
         phase: CollectionPhase = .loading,
@@ -278,7 +280,8 @@ public struct CollectionState: Equatable, Sendable {
         canUpload: Bool = false,
         creating: Bool = false,
         writeFailure: Failed? = nil,
-        tree: ProjectTreeView? = nil
+        tree: ProjectTreeView? = nil,
+        table: CollectionTable? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -303,6 +306,7 @@ public struct CollectionState: Equatable, Sendable {
         self.creating = creating
         self.writeFailure = writeFailure
         self.tree = tree
+        self.table = table
     }
 }
 
@@ -327,6 +331,7 @@ public enum CollectionAction: Equatable, Sendable {
     /// colour (`#RRGGBB`), an icon (an SF Symbol name or an emoji) or any of them; nil leaves that part as it is.
     case editSection(key: String, label: String?, color: String?, icon: String?)
     case tree(Tree)
+    case table(Table)
     case filter(Filter)
     case write(Write)
 

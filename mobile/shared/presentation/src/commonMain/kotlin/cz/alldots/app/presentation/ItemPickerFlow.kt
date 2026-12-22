@@ -7,14 +7,15 @@ import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.holdsSeveral
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
  * Pointing a relation of the item at another item: a search over the target database, then the choice. A choice
- * replaces the target of a single-valued relation; a relation that holds several targets refuses that, and the
- * choice is added to it instead.
+ * replaces the target of a single-valued relation and is added to one that holds several ([holdsSeveral]). For a
+ * relation of a database a person created, whose nature is not known, a refused replacement is added instead.
  */
 internal class ItemPickerFlow(
     private val host: FlowHost<ItemState, ItemEffect>,
@@ -68,7 +69,9 @@ internal class ItemPickerFlow(
     private fun choose(targetId: String) {
         val chosen = property ?: return
         close()
+        val holdsSeveral = database()?.holdsSeveral(chosen.key) == true
         mutate(chosen.key) {
+            if (holdsSeveral) return@mutate writes.link(itemId, chosen.key, targetId)
             val set = writes.setRelation(itemId, chosen.key, targetId)
             if (set is RepositoryResult.Failure && set.kind == FailureKind.REJECTED) {
                 writes.link(itemId, chosen.key, targetId)
