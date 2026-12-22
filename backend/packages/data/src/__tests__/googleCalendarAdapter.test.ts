@@ -966,8 +966,16 @@ describe("Google Calendar adapter", () => {
           calendar,
           {
             ref: null,
-            fields: { ...fields, recurrenceRule: null, exceptionDates: null, recurrenceId: "2026-11-25T09:00" },
+            fields: {
+              ...fields,
+              name: "Standup, once",
+              date: "2026-11-25",
+              recurrenceRule: null,
+              exceptionDates: null,
+              recurrenceId: "2026-11-25T09:00",
+            },
             seriesRef: { remoteId: "standup", href: null, etag: '"e-1"' },
+            base: fields,
           },
           signal(),
         ),
@@ -977,6 +985,11 @@ describe("Google Calendar adapter", () => {
         "GET null",
         'PATCH "o1"',
       ]);
+      expect(google.requests[1]?.body).toEqual({
+        summary: "Standup, once",
+        start: { dateTime: "2026-11-25T09:00:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-25T09:30:00", timeZone: "America/New_York" },
+      });
     });
 
     it("moves an event with Google's move, and reads one event back", async () => {

@@ -11,6 +11,7 @@ import {
   CalendarSyncReauthorizationRequiredError,
   CalendarSyncProviderError,
   type CalendarSyncAdapter,
+  type PutRemoteEventInput,
   type RemoteEvent,
 } from "../calendar/sync/adapter.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
@@ -928,6 +929,23 @@ describe("the page of an occurrence of a synced series", () => {
     return { accountId, pageId: eventId };
   }
 
+  /** Runs the push and answers what it wrote, as the adapter got it. */
+  async function writtenBy(eventItemId: string, fake: FakeCalendarProvider): Promise<PutRemoteEventInput[]> {
+    const written: PutRemoteEventInput[] = [];
+    const adapter = fake.adapter();
+    const recording: CalendarSyncAdapter = {
+      ...adapter,
+      putEvent: (calendar, input, signal) => {
+        written.push(input);
+        return adapter.putEvent(calendar, input, signal);
+      },
+    };
+    await runInTenant(tenant, () =>
+      handleCalendarEventPushTask(runtime, { eventItemId }, { adapters: { imap: () => recording } }),
+    );
+    return written;
+  }
+
   it("is sent nowhere while it equals its series", async () => {
     const fake = provider();
     const { pageId } = await seriesAndPage(fake);
@@ -941,7 +959,7 @@ describe("the page of an occurrence of a synced series", () => {
     expect(await pushJobs(pageId)).toBe(0);
   });
 
-  it("is sent as an override once its time changes", async () => {
+  it("is sent as an override of its series' content once its time changes", async () => {
     const fake = provider();
     const { pageId } = await seriesAndPage(fake);
 
@@ -949,6 +967,14 @@ describe("the page of an occurrence of a synced series", () => {
 
     expect(await pushState(pageId)).toMatchObject({ operation: "create", status: "pending" });
     expect(await pushJobs(pageId)).toBe(1);
+    expect(await writtenBy(pageId, fake)).toEqual([
+      expect.objectContaining({
+        ref: null,
+        seriesRef: expect.objectContaining({ remoteId: "weekly" }),
+        base: WEEKLY.fields,
+        fields: expect.objectContaining({ timeFrom: "09:00", timeTo: "09:30", recurrenceId: "2026-12-04T08:00" }),
+      }),
+    ]);
   });
 
   it("cancelled before it was sent is sent as an exception date of its series", async () => {
@@ -962,7 +988,13 @@ describe("the page of an occurrence of a synced series", () => {
         queueAffinity: createActionQueueAffinity(),
       }),
     );
-    await runPush(pageId, fake);
+    expect(await writtenBy(pageId, fake)).toEqual([
+      {
+        ref: { remoteId: "weekly", href: null, etag: WEEKLY.etag },
+        base: WEEKLY.fields,
+        fields: { ...WEEKLY.fields, exceptionDates: ["2026-12-04T08:00"] },
+      },
+    ]);
 
     expect(fake.event("family", "weekly").fields.exceptionDates).toContain("2026-12-04T08:00");
   });

@@ -759,20 +759,34 @@ describe("Microsoft Graph calendar adapter", () => {
         timeTo: "10:15",
         timeZone: "Europe/Prague",
         recurrenceId: "2026-11-30T09:00",
+        description: "Agenda",
+        alertMinutes: 5,
       });
+      const base = {
+        ...override,
+        name: "Standup",
+        date: "2026-11-02",
+        timeFrom: "09:00",
+        timeTo: "09:15",
+        recurrenceRule: STANDUP_RULE,
+        recurrenceId: null,
+      };
       const seriesRef = { remoteId: "AAMkSeries-standup", href: null, etag: 'W/"s1"' };
-      expect(await adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef }, signal())).toEqual({
-        remoteId: "AAMkSeries-standup-occ-1130",
-        href: null,
-        etag: 'W/"o2"',
-      });
+      expect(await adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef, base }, signal())).toEqual(
+        {
+          remoteId: "AAMkSeries-standup-occ-1130",
+          href: null,
+          etag: 'W/"o2"',
+        },
+      );
       const patch = graph.graphRequests().find((request) => request.method === "PATCH");
       expect(patch?.headers.get("if-match")).toBe('W/"ZlnW4RIAV06KYYwlrfNZvQAAAAAGtA=="');
-      expect(patch?.body).toMatchObject({
+      expect(patch?.body).toEqual({
         subject: "Standup, later",
         start: { dateTime: "2026-11-30T10:00:00", timeZone: "Central Europe Standard Time" },
+        end: { dateTime: "2026-11-30T10:15:00", timeZone: "Central Europe Standard Time" },
+        isAllDay: false,
       });
-      expect(patch?.body).not.toHaveProperty("recurrence");
     });
 
     it("refuses an override of an occurrence the series does not have", async () => {
@@ -785,7 +799,7 @@ describe("Microsoft Graph calendar adapter", () => {
         recurrenceId: "2026-11-18T09:00",
       });
       await expect(
-        adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef }, signal()),
+        adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef, base: override }, signal()),
       ).rejects.toBeInstanceOf(GraphCalendarWriteUnsupportedError);
       expect(graph.graphRequests().filter((request) => request.method === "PATCH")).toEqual([]);
     });

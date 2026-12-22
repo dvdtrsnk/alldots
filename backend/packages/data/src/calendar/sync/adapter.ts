@@ -145,10 +145,16 @@ export interface RemoteEventRef {
  * `ref` is `null` for an Event the provider does not have yet, which is sent whole. For one it has, `base` is the
  * provider's fields as last read or written: Google and Graph get only the properties whose modelled value differs from
  * it, since the model holds less than the provider does (a text rendering of a body, one reminder), and nothing at all
- * when none does. CalDAV compares with its resource instead.
+ * when none does. A new override (`seriesRef`) changes an instance Google and Graph have already, which still has its
+ * series' content: `seriesRef` is the series' Event, whose occurrence at `fields.recurrenceId` changes, and `base` the
+ * series' fields. CalDAV compares with its resource instead.
  */
 export type PutRemoteEventInput = RemoteEventContent &
-  ({ ref: null; base?: undefined } | { ref: RemoteEventRef; base: RemoteEventFields });
+  (
+    | { ref: null; seriesRef?: undefined; base?: undefined }
+    | { ref: null; seriesRef: RemoteEventRef; base: RemoteEventFields }
+    | { ref: RemoteEventRef; seriesRef?: undefined; base: RemoteEventFields }
+  );
 
 interface RemoteEventContent {
   fields: RemoteEventFields;
@@ -164,11 +170,6 @@ interface RemoteEventContent {
    * only a repeat with the same fields (its `transactionId`).
    */
   createKey?: string | null;
-  /**
-   * For a new override (`ref` `null`, `fields.recurrenceId` set): its series' Event at the provider, whose
-   * occurrence at `recurrenceId` the override changes.
-   */
-  seriesRef?: RemoteEventRef | null;
 }
 
 /**

@@ -328,8 +328,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
     purge of a space deletes its rows; the erasure of a deleted account keeps them, ended, with `user_id` null.
   - **Handover** (`endBindingsWithHandover`, `calendarBindingStore.ts`). When a `sourceOfTruth` binding ends any way
-    other than the cancellation of its Event (a leave, a removal, an account's deletion, a change of role to `viewer`,
-    the loss of the account or calendar, the erasure of a purged account), the Event's oldest (`created_at`) active
+    other than the cancellation of its Event or the settled push of its trash (a leave, a removal, an account's
+    deletion, a change of role to `viewer`, the loss of the account or calendar, the erasure of a purged account), the
+    Event's oldest (`created_at`) active
     `observer` binding that is `writable` and whose member holds an `active` `owner` or `editor` membership becomes
     its `sourceOfTruth` and takes the ended binding's `private_details`; an `attendee` binding never does. With no
     such binding the Event has none until one qualifies (below): it stays a space Event and nothing is written to a
@@ -639,8 +640,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph
   adapters leave out of the `PATCH` every property whose fields equal it (title, place, description, reminders, Google's
   `source`), and send the date, times, zone and recurrence as one group when any of them changed. When nothing is left
-  they send nothing and answer the Event's address and ETag as they got them. A create sends everything. CalDAV compares
-  with the resource itself (below).
+  they send nothing and answer the Event's address and ETag as they got them. The first write of one occurrence (a new
+  override) changes an instance Google and Graph have already, with its series' content, so it names the series' fields
+  as `base`: the date group is always sent, the rest only where the occurrence differs from its series. A create sends
+  everything. CalDAV compares with the resource itself (below).
 - **CalDAV** (`adapters/caldav/`, sync mode `imap`: iCloud and generic accounts). The protocol is `tsdav`'s request
   builders and multistatus parser; every `tsdav` call gets the session fetch of `caldavHttp.ts`, built on
   `createOutboundHttp()`: the stored user name and password as Basic credentials, 20 s per request, a 10 MiB body cap,

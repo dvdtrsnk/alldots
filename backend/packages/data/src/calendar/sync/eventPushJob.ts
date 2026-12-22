@@ -615,17 +615,18 @@ async function createRemote(
   operation: CalendarEventPushOperation,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
+  const content = { ref: null, fields, icalUid, createKey: context.eventItemId };
   let ref: RemoteEventRef;
   try {
     ref = await adapter.putEvent(
       endpoint.remote,
-      {
-        ref: null,
-        fields,
-        icalUid,
-        createKey: context.eventItemId,
-        ...(series ? { seriesRef: refOf(series.stored) } : {}),
-      },
+      series === null
+        ? content
+        : {
+            ...content,
+            seriesRef: refOf(series.stored),
+            base: baseFieldsOf(snapshotFields(series.stored.baseSnapshot)),
+          },
       context.signal,
     );
   } catch (error) {

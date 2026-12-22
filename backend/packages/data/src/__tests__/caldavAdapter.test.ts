@@ -566,7 +566,7 @@ describe("CalDAV adapter against a fake server", () => {
     const series = await caldav.putEvent(work, { ref: null, fields: STANDUP_FIELDS }, signal());
     const override = await caldav.putEvent(
       work,
-      { ref: null, fields: LATE_STANDUP_FIELDS, seriesRef: series },
+      { ref: null, fields: LATE_STANDUP_FIELDS, seriesRef: series, base: STANDUP_FIELDS },
       signal(),
     );
     expect(override).toMatchObject({
