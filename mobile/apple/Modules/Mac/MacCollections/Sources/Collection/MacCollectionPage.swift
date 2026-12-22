@@ -97,7 +97,8 @@ private extension MacCollectionPage {
                     isNaming: $isNaming,
                     isImporting: $isImporting,
                     uploads: uploads,
-                    page: page
+                    page: page,
+                    enterItems: enterItems
                 )
                 items(state)
             }
@@ -173,6 +174,11 @@ private extension MacCollectionPage {
                 .padding(.bottom, 18)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    func enterItems() {
+        let first = store.state.sections.lines(collapsed: collapsed).lazy.compactMap(\.row).first
+        cursor.place(at: first.map { .init(row: $0.ref, column: TableCursor.title) })
     }
 
     var selectedIds: [String] {

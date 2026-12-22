@@ -12,7 +12,7 @@ extension CollectionTableView {
             toggleSelection: { row in
                 keyboard.take()
                 if NSEvent.modifierFlags.contains(.shift) {
-                    cursor.select(to: row.ref, in: shown.refs)
+                    cursor.select(to: row.ref, in: shown.refs, except: shown.context)
                 } else {
                     cursor.toggle(row.ref)
                 }
@@ -27,7 +27,7 @@ extension CollectionTableView {
 
     func open(_ row: TableRow, _ disposition: MacDisposition?) {
         if NSEvent.modifierFlags.contains(.shift), !NSEvent.modifierFlags.contains(.command) {
-            return cursor.select(to: row.ref, in: shown.refs)
+            return cursor.select(to: row.ref, in: shown.refs, except: shown.context)
         }
         keyboard.take()
         cursor.place(at: TableCursor.Cell(row: row.ref, column: TableCursor.title))
@@ -38,7 +38,7 @@ extension CollectionTableView {
         keyboard.take()
         let flags = NSEvent.modifierFlags
         if flags.contains(.command) { return cursor.toggle(row.ref) }
-        if flags.contains(.shift) { return cursor.select(to: row.ref, in: shown.refs) }
+        if flags.contains(.shift) { return cursor.select(to: row.ref, in: shown.refs, except: shown.context) }
         edit(TableCursor.Cell(row: row.ref, column: column), row: row)
     }
 

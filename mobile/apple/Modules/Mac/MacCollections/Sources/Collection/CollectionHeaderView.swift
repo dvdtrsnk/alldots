@@ -17,6 +17,8 @@ struct CollectionHeaderView: View {
     @Binding var isImporting: Bool
     @ObservedObject var uploads: UploadQueue
     let page: CollectionPageActions
+    /// Puts the keyboard on the first item, where ↓ and Return lead from the search field.
+    let enterItems: () -> Void
 
     // MARK: - State
     @State private var query = ""
@@ -44,6 +46,8 @@ struct CollectionHeaderView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { query = state.search }
         .onChange(of: isSearching) { _, isSearching in if isSearching { isSearchFocused = true } }
+        // The search is over for ⌘F once the field has lost the keyboard; what was found stays.
+        .onChange(of: isSearchFocused) { _, isFocused in if !isFocused { isSearching = false } }
         .task(id: query) {
             guard query.trimmingCharacters(in: .whitespaces) != state.search else { return }
             guard (try? await Task.sleep(for: .milliseconds(180))) != nil else { return }
@@ -131,7 +135,7 @@ private extension CollectionHeaderView {
     }
 
     @ViewBuilder var search: some View {
-        if isSearching || !state.search.isEmpty {
+        if isSearching || !query.isEmpty || !state.search.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.secondary)
                 TextField(text: $query, prompt: searchPrompt) { searchPrompt }
@@ -140,6 +144,11 @@ private extension CollectionHeaderView {
                     .focused($isSearchFocused)
                     .macInitialFocus($isSearchFocused)
                     .onEscape(isEnabled: isSearchFocused, endSearch)
+                    .onSubmit(leaveSearch)
+                    .onKeyPress(.downArrow) {
+                        leaveSearch()
+                        return .handled
+                    }
                     .accessibilityIdentifier(MacCollectionsIdentifiers.searchField)
                 Button(action: endSearch) {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 11.5)).foregroundStyle(.tertiary)
@@ -160,6 +169,11 @@ private extension CollectionHeaderView {
 
     var searchPrompt: Text {
         state.header?.searchPlaceholder.map { Text(verbatim: $0) } ?? Text("picker.search", bundle: .module)
+    }
+
+    func leaveSearch() {
+        isSearchFocused = false
+        enterItems()
     }
 
     func endSearch() {

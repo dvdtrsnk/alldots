@@ -56,6 +56,18 @@ final class TableCursorTests: XCTestCase {
         XCTAssertEqual(cursor.ids(in: twice), ["a", "b", "c", "d"])
     }
 
+    func testARowThatOnlyShowsWhereAFoundOneBelongsIsNotSelectedWithOthers() {
+        var cursor = TableCursor()
+        cursor.selectAll(in: rows, except: [rows[1]])
+        XCTAssertEqual(cursor.ids(in: rows), ["a", "c", "d"])
+        cursor.place(at: .init(row: rows[0], column: "date"))
+        cursor.extend(by: 2, in: rows, except: [rows[1]])
+        XCTAssertEqual(cursor.ids(in: rows), ["a", "c"])
+        cursor.place(at: .init(row: rows[0], column: "date"))
+        cursor.select(to: rows[3], in: rows, except: [rows[1]])
+        XCTAssertEqual(cursor.ids(in: rows), ["a", "c", "d"])
+    }
+
     // MARK: - Following
     func testTheCellOfALostRowGoesToTheOneThatTookItsPlace() {
         var cursor = TableCursor()

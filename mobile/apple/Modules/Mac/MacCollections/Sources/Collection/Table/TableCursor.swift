@@ -1,8 +1,9 @@
 import AppKit
 
 /// Where the person is in a table: the cell the keyboard is on and the rows that are selected. The arrows move the
-/// cell; ⇧ with ↑ ↓ and clicks with ⌘ and ⇧ select rows, as in a list of the Finder. It is a value: the page keeps it
-/// in `@State` and tells it the rows and the columns in their order with every call.
+/// cell; ⇧ with ↑ ↓ and clicks with ⌘ and ⇧ select rows, as in a list of the Finder. A row that only shows where a
+/// found one belongs is not selected with others, so that a change of many leaves alone what was not searched for.
+/// It is a value: the page keeps it in `@State` and tells it the rows and the columns in their order with every call.
 struct TableCursor: Equatable {
 
     // MARK: - Cell
@@ -56,14 +57,14 @@ struct TableCursor: Equatable {
     }
 
     /// Moves the row and selects from the row the selection began at.
-    mutating func extend(by steps: Int, in rows: [RowRef]) {
+    mutating func extend(by steps: Int, in rows: [RowRef], except context: Set<RowRef> = []) {
         guard let cell, let index = rows.firstIndex(of: cell.row) else {
             return move(rows: steps, columns: 0, in: rows, columns: [Self.title])
         }
         let target = rows[min(max(index + steps, 0), rows.count - 1)]
         let start = anchor ?? cell.row
         self.cell = Cell(row: target, column: cell.column)
-        select(from: start, to: target, in: rows)
+        select(from: start, to: target, in: rows, except: context)
     }
 
     // MARK: - Selecting
@@ -74,14 +75,14 @@ struct TableCursor: Equatable {
     }
 
     /// Selects from the last row touched to `row`.
-    mutating func select(to row: RowRef, in rows: [RowRef]) {
+    mutating func select(to row: RowRef, in rows: [RowRef], except context: Set<RowRef> = []) {
         guard let anchor else { return toggle(row) }
-        select(from: anchor, to: row, in: rows)
+        select(from: anchor, to: row, in: rows, except: context)
         cell = Cell(row: row, column: cell?.column ?? Self.title)
     }
 
-    mutating func selectAll(in rows: [RowRef]) {
-        selected = Set(rows)
+    mutating func selectAll(in rows: [RowRef], except context: Set<RowRef> = []) {
+        selected = Set(rows).subtracting(context)
         anchor = rows.first
     }
 
@@ -99,9 +100,14 @@ struct TableCursor: Equatable {
         cell = next.map { Cell(row: $0, column: lost.column) }
     }
 
-    private mutating func select(from start: RowRef, to end: RowRef, in rows: [RowRef]) {
+    private mutating func select(
+        from start: RowRef,
+        to end: RowRef,
+        in rows: [RowRef],
+        except context: Set<RowRef>
+    ) {
         guard let first = rows.firstIndex(of: start), let last = rows.firstIndex(of: end) else { return }
         anchor = start
-        selected = Set(rows[min(first, last)...max(first, last)])
+        selected = Set(rows[min(first, last)...max(first, last)]).subtracting(context)
     }
 }

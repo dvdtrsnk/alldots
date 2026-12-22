@@ -14,7 +14,7 @@ extension CollectionTableView {
             guard !press.isCommand, !press.isControl else { return false }
             let step = press.key == .upArrow ? -1 : 1
             if press.isShift {
-                cursor.extend(by: step, in: refs)
+                cursor.extend(by: step, in: refs, except: shown.context)
             } else {
                 cursor.move(rows: step, columns: 0, in: refs, columns: keys)
             }
@@ -25,7 +25,7 @@ extension CollectionTableView {
             cursor.move(rows: 0, columns: step, in: refs, columns: keys)
         case .home, .end, .pageUp, .pageDown:
             cursor.move(rows: Self.jump(press.key, of: refs.count), columns: 0, in: refs, columns: keys)
-        case .character("a") where press.isCommand: cursor.selectAll(in: refs)
+        case .character("a") where press.isCommand: cursor.selectAll(in: refs, except: shown.context)
         case .escape:
             return leave()
         default:

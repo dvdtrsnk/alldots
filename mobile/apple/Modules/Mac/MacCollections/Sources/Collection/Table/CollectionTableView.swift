@@ -328,6 +328,8 @@ final class TableShown {
     private(set) var rows: [TableRow] = []
     private(set) var columns: [TableColumn] = []
     var refs: [RowRef] { rows.map(\.ref) }
+    /// The rows above a found one, which a search shows only for the place of what it found.
+    var context: Set<RowRef> { Set(rows.filter(\.isDimmed).map(\.ref)) }
 
     func remember(_ rows: [TableRow], columns: [TableColumn]) -> [TableRow] {
         self.rows = rows
