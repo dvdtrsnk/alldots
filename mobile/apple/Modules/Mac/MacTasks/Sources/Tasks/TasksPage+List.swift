@@ -198,8 +198,8 @@ private extension TasksPage {
         case .date:
             ScheduleEditor(
                 schedule: TaskBulk.commonSchedule(of: rows),
-                allowsNoDate: rows.allSatisfy { $0.repeats == .never },
                 hasMixedDays: Set(rows.map(\.date)).count > 1,
+                allowsNoDate: rows.allSatisfy { $0.repeats == .never },
                 change: { new in send(TaskBulk.reschedule(rows, from: TaskBulk.commonSchedule(of: rows), to: new)) },
                 close: { popover = nil }
             )

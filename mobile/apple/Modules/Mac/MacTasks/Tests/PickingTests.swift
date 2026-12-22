@@ -27,6 +27,15 @@ final class PickingTests: XCTestCase {
         XCTAssertEqual(TypedTime.stepped("23:50", by: 15), "23:45")
     }
 
+    func testATypedTimeCountsWithTheDayPickedBesideIt() {
+        let schedule = TaskSchedule(date: "2026-12-21", timeFrom: "09:00", timeTo: "10:00")
+        XCTAssertEqual(
+            schedule.typing(from: "930", to: nil).on("2026-12-24"),
+            TaskSchedule(date: "2026-12-24", timeFrom: "09:30", timeTo: "10:00")
+        )
+        XCTAssertEqual(schedule.typing(from: "soon", to: ""), schedule)
+    }
+
     // MARK: - Month
     func testAMonthStartsOnMondayAndHasSixWeeks() {
         let month = MonthGrid(containing: "2026-12-21", locale: Locale(identifier: "cs_CZ"))

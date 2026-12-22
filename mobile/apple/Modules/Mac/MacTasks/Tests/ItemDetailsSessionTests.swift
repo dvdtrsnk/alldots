@@ -50,6 +50,15 @@ final class ItemDetailsSessionTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setTitle("New"), .setPlace("Home")])
     }
 
+    func testNothingIsWrittenToADeletedItem() {
+        let session = session()
+        session.type("New", into: .title)
+        session.discard()
+        session.leave(.title)
+        XCTAssertFalse(session.finish())
+        XCTAssertEqual(model.actions, [])
+    }
+
     // MARK: - Scope
     func testAChangeThatIsHeldBackIsAskedAboutAndApplied() async {
         model.asks = true

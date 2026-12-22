@@ -22,6 +22,12 @@ final class TaskBulkTests: XCTestCase {
         XCTAssertEqual(TaskBulk.toggleFlag([done]), [.flag(taskId: "b", flagged: false)])
     }
 
+    func testWontDoLeavesFinishedTasksAloneWhileOneIsOpen() {
+        XCTAssertEqual(TaskBulk.skip([open, done]), [.skip(taskId: "a")])
+        XCTAssertEqual(TaskBulk.skip([done]), [.skip(taskId: "b")])
+        XCTAssertEqual(TaskBulk.skip([TaskRow(id: "s", title: "S", skipped: true)]), [])
+    }
+
     // MARK: - Schedule
     func testTheCommonScheduleLeavesOutWhatDiffers() {
         XCTAssertEqual(TaskBulk.commonSchedule(of: [open, done]), TaskSchedule(date: "2026-12-21"))
@@ -43,6 +49,28 @@ final class TaskBulkTests: XCTestCase {
         ])
     }
 
+    func testAChangedStartLeavesDifferentEndsAlone() {
+        let longer = TaskRow(id: "d", title: "D", date: "2026-12-21", timeFrom: "09:00", timeTo: "11:00")
+        let old = TaskBulk.commonSchedule(of: [open, longer])
+        XCTAssertEqual(TaskBulk.reschedule([open, longer], from: old, to: old.from("08:30")), [
+            .reschedule(taskId: "a", date: "2026-12-21", timeFrom: "08:30", timeTo: "10:00"),
+            .reschedule(taskId: "d", date: "2026-12-21", timeFrom: "08:30", timeTo: "11:00")
+        ])
+        XCTAssertEqual(TaskBulk.reschedule([open, longer], from: old, to: old.from(nil)), [
+            .reschedule(taskId: "a", date: "2026-12-21", timeFrom: nil, timeTo: nil),
+            .reschedule(taskId: "d", date: "2026-12-21", timeFrom: nil, timeTo: nil)
+        ])
+    }
+
+    func testANewDayForTasksOfDifferentTimesKeepsStartsAndEnds() {
+        let later = TaskRow(id: "d", title: "D", date: "2026-12-22", timeFrom: "14:00", timeTo: "15:00")
+        let old = TaskBulk.commonSchedule(of: [open, later])
+        XCTAssertEqual(TaskBulk.reschedule([open, later], from: old, to: old.on("2026-12-24")), [
+            .reschedule(taskId: "a", date: "2026-12-24", timeFrom: "09:00", timeTo: "10:00"),
+            .reschedule(taskId: "d", date: "2026-12-24", timeFrom: "14:00", timeTo: "15:00")
+        ])
+    }
+
     func testNoDayTakesTheDayFromTasksOfDifferentDays() {
         let old = TaskBulk.commonSchedule(of: [open, undated])
         XCTAssertEqual(TaskBulk.reschedule([open, undated], from: old, to: old.on(nil)), [
@@ -60,6 +88,15 @@ final class TaskBulkTests: XCTestCase {
         ])
         XCTAssertEqual(TaskBulk.withSubtasks(["p"], in: [group]), ["p", "p1", "p11"])
         XCTAssertEqual(TaskBulk.withSubtasks(["p1", "q"], in: [group]), ["p1", "p11", "q", "q1"])
+    }
+
+    func testOnlyTheTopmostOfTheSelectedTasksChangeTheirLevel() {
+        let group = TaskGroup(kind: .today, rows: [
+            TaskRow(id: "o", title: "O"), TaskRow(id: "p", title: "P"), TaskRow(id: "p1", title: "P1", depth: 1),
+            TaskRow(id: "p2", title: "P2", depth: 1)
+        ])
+        XCTAssertEqual(TaskBulk.topmost(["p", "p1", "p2"], in: [group]), ["p"])
+        XCTAssertEqual(TaskBulk.topmost(["p1", "p2"], in: [group]), ["p1", "p2"])
     }
 
     // MARK: - Delete
