@@ -38,6 +38,7 @@ private fun MailMessageDto.toDomain() = MailMessage(
     preview = preview,
     read = read,
     attachments = attachments.map { it.toDomain() },
+    bodyHtml = bodyHtml,
 )
 
 private fun MailTaskDto.toDomain() = MailThreadTask(

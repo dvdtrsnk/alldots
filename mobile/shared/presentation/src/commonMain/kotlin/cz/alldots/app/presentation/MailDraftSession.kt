@@ -1,0 +1,85 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftFields
+import cz.alldots.app.domain.MailDraftFile
+import cz.alldots.app.domain.MailDraftRepository
+import cz.alldots.app.domain.MailOutcome
+import cz.alldots.app.domain.MailPrefill
+import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The server's draft behind a message being written. Every write waits for the one before it, because each carries the
+ * version the last one answered.
+ */
+internal class MailDraftSession(private val drafts: MailDraftRepository) {
+    private val writes = Mutex()
+
+    var draft: MailDraft? = null
+        private set
+
+    /** Whether the draft was made only for this screen, so that leaving without sending it discards it. */
+    var isTemporary = false
+        private set
+
+    /** The draft the screen starts from, or none for a blank message. */
+    suspend fun open(start: MailComposeStart): MailWrite<MailDraft?> {
+        val opened: MailWrite<MailDraft?> = when (start) {
+            MailComposeStart.New -> MailWrite.Done(null)
+            is MailComposeStart.Reply -> {
+                val prefill = MailPrefill(start.mailboxId, start.mode.toDraftMode(), start.sourceEmailId, body = "")
+                mailWrite { drafts.createPrefilled(prefill) }.also { if (it is MailWrite.Done) isTemporary = true }
+            }
+            is MailComposeStart.Draft -> mailAttempt { drafts.read(start.draftId) }.toWrite()
+        }
+        if (opened is MailWrite.Done) draft = opened.value
+        return opened
+    }
+
+    /** Stores [fields]; [keep] says the person wants the draft to stay. */
+    suspend fun save(fields: MailDraftFields, keep: Boolean): MailWrite<MailDraft> = writes.withLock {
+        store(fields).also { if (it is MailWrite.Done && keep) isTemporary = false }
+    }
+
+    suspend fun send(fields: MailDraftFields): MailWrite<MailSentDraft> = writes.withLock {
+        when (val saved = store(fields)) {
+            is MailWrite.Done ->
+                mailWrite { drafts.send(saved.value.id) }.also { if (it is MailWrite.Done) draft = null }
+            is MailWrite.Failed -> saved
+        }
+    }
+
+    /** Attaches [file], to a new draft with [fields] when there is none yet. */
+    suspend fun attach(fields: MailDraftFields, file: MailDraftFile): MailWrite<MailDraft> = writes.withLock {
+        val existing = draft
+        when (val target = if (existing != null) MailWrite.Done(existing) else store(fields)) {
+            is MailWrite.Done -> changing { drafts.attach(target.value.id, file) }
+            is MailWrite.Failed -> target
+        }
+    }
+
+    suspend fun detach(fileItemId: String): MailWrite<MailDraft> = writes.withLock {
+        val existing = draft ?: return MailWrite.Failed(null)
+        changing { drafts.detach(existing.id, fileItemId) }
+    }
+
+    /** Discards the draft and answers whether it is gone. */
+    suspend fun discard(): Boolean = writes.withLock {
+        val unsent = draft ?: return true
+        mailAttempt { drafts.discard(unsent.id) } is RepositoryResult.Content
+    }
+
+    /** Updates the draft, or makes one of a blank message. */
+    private suspend fun store(fields: MailDraftFields): MailWrite<MailDraft> {
+        val existing = draft
+        if (existing != null) return changing { drafts.update(existing.id, existing.version, fields) }
+        return changing { drafts.create(fields, threadId = null) }.also { if (it is MailWrite.Done) isTemporary = true }
+    }
+
+    private suspend fun changing(
+        write: suspend () -> RepositoryResult<MailOutcome<MailDraft>>,
+    ): MailWrite<MailDraft> = mailWrite(write).also { if (it is MailWrite.Done) draft = it.value }
+}

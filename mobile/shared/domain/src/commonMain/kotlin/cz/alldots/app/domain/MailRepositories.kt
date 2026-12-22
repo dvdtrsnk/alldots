@@ -53,9 +53,13 @@ interface MailThreadChangesRepository {
 interface MailContentRepository {
     /**
      * The body of the message [emailId]; the server fetches it from the provider when it holds none, which can be
-     * slow and can be [MailContentOutcome.Unavailable].
+     * slow and can be [MailContentOutcome.Unavailable]. With [allowRemoteImages] its HTML keeps the addresses of images
+     * on other servers, which then learn that the message was opened.
      */
-    suspend fun messageContent(emailId: String): RepositoryResult<MailContentOutcome<MailMessageContent>>
+    suspend fun messageContent(
+        emailId: String,
+        allowRemoteImages: Boolean = false,
+    ): RepositoryResult<MailContentOutcome<MailMessageContent>>
 
     /**
      * Saves the attachment [attachmentId] of the message [emailId] into Files and answers the id of its Files item;
@@ -78,6 +82,12 @@ interface MailDraftRepository {
 
     suspend fun read(draftId: String): RepositoryResult<MailDraft>
 
+    /**
+     * The unsent drafts of every mailbox that can be gone on with here, the one written last first. A draft that is only
+     * a copy of one another mail app keeps is left out.
+     */
+    suspend fun unsent(): RepositoryResult<List<MailDraft>>
+
     suspend fun update(
         draftId: String,
         version: String,
@@ -85,6 +95,12 @@ interface MailDraftRepository {
     ): RepositoryResult<MailOutcome<MailDraft>>
 
     suspend fun discard(draftId: String): RepositoryResult<Unit>
+
+    /** Stores [file] in Files and attaches it to the draft, whose new version the answer carries. */
+    suspend fun attach(draftId: String, file: MailDraftFile): RepositoryResult<MailOutcome<MailDraft>>
+
+    /** Takes the file [fileItemId] off the draft; its Files item stays. */
+    suspend fun detach(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>>
 
     suspend fun send(draftId: String): RepositoryResult<MailOutcome<MailSentDraft>>
 

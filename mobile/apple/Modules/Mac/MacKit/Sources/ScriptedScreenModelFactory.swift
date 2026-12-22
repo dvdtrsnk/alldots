@@ -46,6 +46,7 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     public var mailThreads: (@MainActor (MailListStart) -> any MailThreadsScreenModel)?
     public var mailThread: (@MainActor (String) -> any MailThreadScreenModel)?
     public var mailCompose: (@MainActor (MailComposeStart) -> any MailComposeScreenModel)?
+    public var mailDrafts: (@MainActor () -> any MailDraftsScreenModel)?
     public var mailFolders: (@MainActor () -> any MailFoldersScreenModel)?
     public var projectMailSignals: (@MainActor (String) -> any ProjectMailSignalsScreenModel)?
     public var sempThread:
@@ -225,6 +226,10 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
 
     public func makeMailCompose(start: MailComposeStart) -> any MailComposeScreenModel {
         mailCompose?(start) ?? real.makeMailCompose(start: start)
+    }
+
+    public func makeMailDrafts() -> any MailDraftsScreenModel {
+        mailDrafts?() ?? real.makeMailDrafts()
     }
 
     public func makeMailFolders() -> any MailFoldersScreenModel {

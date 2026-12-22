@@ -1,9 +1,11 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailContact
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftFields
+import cz.alldots.app.domain.MailDraftFile
 import cz.alldots.app.domain.MailDraftMode
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailOutcome
@@ -11,9 +13,11 @@ import cz.alldots.app.domain.MailPrefill
 import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.map
+import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -26,7 +30,11 @@ private const val DRAFTS_PATH = "/api/mail/drafts"
  * send that is not the person's own, and an agent's send is a proposal the person approves elsewhere. A refusal with a
  * known code is [MailOutcome.Refused].
  */
-class HttpMailDraftRepository(private val api: AuthenticatedApi) : MailDraftRepository {
+class HttpMailDraftRepository internal constructor(
+    private val api: AuthenticatedApi,
+    private val items: ItemsApi,
+) : MailDraftRepository {
+    constructor(api: AuthenticatedApi) : this(api, ItemsApi(api))
 
     override suspend fun create(
         fields: MailDraftFields,
@@ -53,6 +61,37 @@ class HttpMailDraftRepository(private val api: AuthenticatedApi) : MailDraftRepo
     override suspend fun read(draftId: String): RepositoryResult<MailDraft> =
         api.send(HttpMethod.Get, draftPath(draftId)).decode<MailDraftDto>().map { it.toDomain() }
 
+    /**
+     * No route lists the drafts, so the messages in the Drafts folders are read as items and each of them as a draft. The
+     * server answers `404` or `409` for one it holds only as a copy.
+     */
+    override suspend fun unsent(): RepositoryResult<List<MailDraft>> =
+        items.queryAll(FOLDERS_KEY, Filter.equals("specialPurpose", "drafts"))
+            .then { folders ->
+                val found = folders.map { queryMessages(it.id) }
+                found.firstNotNullOfOrNull { it as? RepositoryResult.Failure }
+                    ?: RepositoryResult.Content(found.filterIsInstance<RepositoryResult.Content<List<String>>>())
+            }
+            .then { found -> readAll(found.flatMap { it.value }.distinct()) }
+
+    private suspend fun queryMessages(folderId: String): RepositoryResult<List<String>> =
+        items.queryAll(EMAILS_KEY, RelationFilter.contains("folder", folderId)).map { all -> all.map { it.id } }
+
+    private suspend fun ItemsApi.queryAll(databaseKey: String, filter: JsonObject): RepositoryResult<List<ItemDto>> =
+        databaseId(databaseKey).then { queryAll(it, ItemQuery(filter = filter), DRAFT_LIMIT) }
+
+    private suspend fun readAll(ids: List<String>): RepositoryResult<List<MailDraft>> {
+        val drafts = mutableListOf<MailDraft>()
+        for (id in ids) {
+            when (val answer = read(id)) {
+                is RepositoryResult.Content -> drafts += answer.value
+                is RepositoryResult.Failure ->
+                    if (answer.kind != FailureKind.NOT_FOUND && answer.kind != FailureKind.REJECTED) return answer
+            }
+        }
+        return RepositoryResult.Content(drafts.sortedByDescending { it.updatedAt })
+    }
+
     override suspend fun update(
         draftId: String,
         version: String,
@@ -67,6 +106,29 @@ class HttpMailDraftRepository(private val api: AuthenticatedApi) : MailDraftRepo
 
     override suspend fun discard(draftId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Delete, draftPath(draftId)).ignoreBody()
+
+    /** The upload comes first; a file the draft then does not take is deleted again, so no stray copy stays in Files. */
+    override suspend fun attach(draftId: String, file: MailDraftFile): RepositoryResult<MailOutcome<MailDraft>> {
+        val uploaded = api.upload(
+            "/api/files",
+            RawBody(file.mimeType, file.bytes),
+            listOf("X-Filename" to file.filename),
+        ).decode<MailUploadedFileDto>()
+        val fileItemId = when (uploaded) {
+            is RepositoryResult.Failure -> return uploaded
+            is RepositoryResult.Content -> uploaded.value.id
+        }
+        val body = buildJsonObject { put("fileItemId", fileItemId) }
+        val attached = api.send(HttpMethod.Post, "${draftPath(draftId)}/attachments", body = body.toString())
+            .draftOutcome()
+        val taken = attached is RepositoryResult.Content && attached.value is MailOutcome.Done
+        if (!taken) api.send(HttpMethod.Delete, "/api/items/${fileItemId.encodeURLPathPart()}")
+        return attached
+    }
+
+    override suspend fun detach(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>> =
+        api.send(HttpMethod.Delete, "${draftPath(draftId)}/attachments/${fileItemId.encodeURLPathPart()}")
+            .draftOutcome()
 
     override suspend fun send(draftId: String): RepositoryResult<MailOutcome<MailSentDraft>> =
         api.send(HttpMethod.Post, "${draftPath(draftId)}/send", body = "{}").mailOutcome {
@@ -86,6 +148,9 @@ class HttpMailDraftRepository(private val api: AuthenticatedApi) : MailDraftRepo
     private companion object {
         const val MODE_NEW = "new"
         const val CONTACT_LIMIT = "8"
+        const val DRAFT_LIMIT = 200
+        const val EMAILS_KEY = "emails"
+        const val FOLDERS_KEY = "folders"
     }
 }
 
