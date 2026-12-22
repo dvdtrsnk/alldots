@@ -51,6 +51,17 @@ final class CollectionMovesTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(CollectionItemDrag.self, from: foreign))
     }
 
+    func testAnItemIsNamedToSempAsWhatItIs() {
+        let kinds: [String: SempTargetKind] = [
+            "projects": .project, "people": .person, "companies": .company, "events": .event, "files": .file,
+            "tasks": .task, "books": .book, "movies": .movie, "recipes": .recipe, "healthRecords": .health,
+            "journal": .journal, "transcripts": .recording, "emails": .other
+        ]
+        for (key, kind) in kinds {
+            XCTAssertEqual(SempTarget.item(id: "a", title: "A", databaseKey: key).kind, kind, key)
+        }
+    }
+
     func testAProjectCannotBeDroppedOnItselfOrBelowItself() {
         let rows = [("a", 0), ("b", 1), ("c", 2), ("d", 0)].map { id, depth in
             var row = TableRow(ref: RowRef(section: "s", id: id), row: Self.row(id), sectionKey: "s")
