@@ -108,7 +108,7 @@ final class TimelineStripView: NSView {
     private(set) var content: Content
     /// Kept while the content stays: an element nobody holds is gone before it is asked anything.
     private var elements: [CalendarElement]?
-    var open: (@MainActor (CalendarItem) -> Void)?
+    var open: (@MainActor (CalendarItem, CalDay) -> Void)?
     private var columnWidth: CGFloat { bounds.width / CGFloat(content.columns) }
 
     // MARK: - Init
@@ -225,7 +225,10 @@ final class TimelineStripView: NSView {
         content.lanes.bars.map { bar in
             CalendarElement(
                 MacCalendarIdentifiers.item(bar.item.id), label: bar.item.spoken, frame: frame(of: bar), in: self
-            ) { [weak self] in self?.open?(bar.item) }
+            ) { [weak self] in
+                guard let self else { return }
+                open?(bar.item, content.first + bar.columns.lowerBound)
+            }
         }
     }
 }

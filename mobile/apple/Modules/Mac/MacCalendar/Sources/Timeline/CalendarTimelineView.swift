@@ -195,7 +195,7 @@ final class CalendarTimelineView: NSView {
             let first = stripStart(of: day)
             if strips[first] == nil {
                 let strip = TimelineStripView(content: stripContent(first: first))
-                strip.open = { [weak self] item in self?.actions?.select(item, on: day, opens: true) }
+                strip.open = { [weak self] item, day in self?.actions?.select(item, on: day, opens: true) }
                 strips[first] = strip
                 stripClip.addSubview(strip)
             }
