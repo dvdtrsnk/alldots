@@ -8,7 +8,7 @@ struct TimelinePress {
 
         case item(CalendarItem, edge: CalendarEdge?)
         /// A task taken out of the event it sits in.
-        case taskRow(CalendarEventTask, in: CalendarItem)
+        case taskRow(CalendarEventTask, host: CalendarItem)
         case empty(minutes: Int)
         case emptyStrip
         case night(CalendarSleep, edge: CalendarEdge?)
@@ -133,7 +133,7 @@ extension CalendarTimelineView {
             if isCheck {
                 if !task.isLocked { actions?.toggle(taskId: task.id, inEventId: item.id) }
             } else {
-                press = pressed(.taskRow(task, in: item), at: point)
+                press = pressed(.taskRow(task, host: item), at: point)
             }
         case .block(let item, let edge):
             var press = pressed(.item(item, edge: edge), at: point)

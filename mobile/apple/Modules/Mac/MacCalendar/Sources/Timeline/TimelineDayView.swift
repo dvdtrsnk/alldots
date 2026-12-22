@@ -10,7 +10,7 @@ final class TimelineDayView: NSView {
 
         case block(CalendarItem, edge: CalendarEdge?)
         case check(CalendarItem)
-        case taskRow(CalendarEventTask, in: CalendarItem, isCheck: Bool)
+        case taskRow(CalendarEventTask, host: CalendarItem, isCheck: Bool)
         case carried(edge: CalendarEdge?)
         case sleep(CalendarSleep, edge: CalendarEdge?)
         case empty
@@ -99,7 +99,7 @@ final class TimelineDayView: NSView {
                 return .check(item)
             }
             if let row = layout.taskRows.first(where: { $0.frame.contains(point) }) {
-                return .taskRow(row.task, in: item, isCheck: row.check.insetBy(dx: -3, dy: -3).contains(point))
+                return .taskRow(row.task, host: item, isCheck: row.check.insetBy(dx: -3, dy: -3).contains(point))
             }
             let isFirst = item.firstDay == content.day
             let isLast = item.lastDay == content.day

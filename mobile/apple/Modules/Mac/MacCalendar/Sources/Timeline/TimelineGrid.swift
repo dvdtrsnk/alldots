@@ -32,22 +32,25 @@ final class TimelineGridView: NSView {
     // MARK: - Drawing
     override func draw(_ dirtyRect: NSRect) {
         for hour in 0...24 {
-            let y = metrics.y(hour * 60)
-            guard dirtyRect.insetBy(dx: 0, dy: -10).minY <= y, y <= dirtyRect.maxY + 10 else { continue }
+            let offset = metrics.y(hour * 60)
+            guard dirtyRect.insetBy(dx: 0, dy: -10).minY <= offset, offset <= dirtyRect.maxY + 10 else { continue }
             CalendarPalette.line.setFill()
-            CGRect(x: TimelineMetrics.gutter - 5, y: y - 0.5, width: bounds.width, height: 1).fill(using: .sourceOver)
+            CGRect(x: TimelineMetrics.gutter - 5, y: offset - 0.5, width: bounds.width, height: 1)
+                .fill(using: .sourceOver)
             if metrics.hourHeight >= 84, hour < 24 { halfHour(at: metrics.y(hour * 60 + 30)) }
-            if !isCovered(hour * 60) { label(CalendarFormats.hour(hour), at: y, color: .secondaryLabelColor) }
+            if !isCovered(hour * 60) { label(CalendarFormats.hour(hour), at: offset, color: .secondaryLabelColor) }
         }
         if let carriedStart, carriedStart % 60 != 0 || !isShown(carriedStart) {
             label(CalendarFormats.clock(carriedStart), at: metrics.y(carriedStart), color: .labelColor)
         }
-        if let now { label(CalendarFormats.clock(now), at: metrics.y(now), color: CalendarPalette.today, isStrong: true) }
+        if let now {
+            label(CalendarFormats.clock(now), at: metrics.y(now), color: CalendarPalette.today, isStrong: true)
+        }
     }
 
-    private func halfHour(at y: CGFloat) {
+    private func halfHour(at offset: CGFloat) {
         CalendarPalette.line.withAlphaComponent(0.05).setFill()
-        CGRect(x: TimelineMetrics.gutter, y: y - 0.5, width: bounds.width, height: 1).fill(using: .sourceOver)
+        CGRect(x: TimelineMetrics.gutter, y: offset - 0.5, width: bounds.width, height: 1).fill(using: .sourceOver)
     }
 
     private func isShown(_ minutes: Int) -> Bool { minutes % 60 == 0 && !isCovered(minutes) }
@@ -61,10 +64,10 @@ final class TimelineGridView: NSView {
         return covers(carriedStart)
     }
 
-    private func label(_ words: String, at y: CGFloat, color: NSColor, isStrong: Bool = false) {
+    private func label(_ words: String, at offset: CGFloat, color: NSColor, isStrong: Bool = false) {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: isStrong ? .semibold : .regular)
         let text = CalendarPainter.text(words, font: font, color: color, alignment: .right)
-        CalendarPainter.line(text, in: CGRect(x: 2, y: y - 7, width: TimelineMetrics.gutter - 11, height: 14))
+        CalendarPainter.line(text, in: CGRect(x: 2, y: offset - 7, width: TimelineMetrics.gutter - 11, height: 14))
     }
 }
 

@@ -1,5 +1,5 @@
-import CoreKit
 import Combine
+import CoreKit
 import MacKit
 import SwiftUI
 

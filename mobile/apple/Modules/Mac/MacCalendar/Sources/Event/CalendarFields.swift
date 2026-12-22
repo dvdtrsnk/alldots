@@ -90,7 +90,10 @@ enum CalendarPickerDates {
     }
 
     /// `HH:mm` as the shared layer writes times.
-    static func text(_ minutes: Int) -> String { String(format: "%02d:%02d", minutes / 60, minutes % 60) }
+    static func text(of date: Date) -> String {
+        let minutes = minutes(of: date)
+        return String(format: "%02d:%02d", minutes / 60, minutes % 60)
+    }
 
     static func minutes(ofText text: String?) -> Int? {
         let parts = (text ?? "").split(separator: ":").compactMap { Int($0) }

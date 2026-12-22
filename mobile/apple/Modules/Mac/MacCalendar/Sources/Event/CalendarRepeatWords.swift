@@ -55,7 +55,8 @@ enum CalendarRepeatWords {
         case .weekly:
             rule.weekdays.sorted().map(CalendarFormats.weekday).joined(separator: ", ")
         case .monthly where rule.monthPattern == .days:
-            rule.monthDays.sorted().map { $0 == -1 ? String(localized: "repeat.rule.lastDay", bundle: .module) : "\($0)." }
+            rule.monthDays.sorted()
+                .map { $0 == -1 ? String(localized: "repeat.rule.lastDay", bundle: .module) : "\($0)." }
                 .joined(separator: ", ")
         case .daily, .monthly, .yearly, .dates:
             nil

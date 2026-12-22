@@ -102,7 +102,7 @@ final class CalendarMonthView: NSView {
         document.frame = CGRect(
             x: 0, y: 0, width: bounds.width, height: rowHeight * CGFloat(Self.weekCount)
         )
-        scrollTo(y: (CGFloat((first - origin) / 7) + part) * rowHeight)
+        scrollTo((CGFloat((first - origin) / 7) + part) * rowHeight)
         tile()
         tellAnchor()
     }
@@ -142,8 +142,8 @@ final class CalendarMonthView: NSView {
     }
 
     // MARK: - Scrolling
-    func scrollTo(y: CGFloat) {
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+    func scrollTo(_ offset: CGFloat) {
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: offset))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -194,16 +194,18 @@ final class CalendarMonthView: NSView {
         if animated, isNear, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             glide(to: goal)
         } else {
-            scrollTo(y: goal)
+            scrollTo(goal)
         }
     }
 
     private func glide(to goal: CGFloat) {
         motion?.stop()
-        motion = CalendarMotion(in: self, from: scroll.contentView.bounds.minY, to: goal) { [weak self] y, isDone in
+        motion = CalendarMotion(
+            in: self, from: scroll.contentView.bounds.minY, to: goal
+        ) { [weak self] offset, isDone in
             guard let self else { return }
             if isDone { motion = nil }
-            scrollTo(y: isDone ? goal : y)
+            scrollTo(isDone ? goal : offset)
         }
     }
 }

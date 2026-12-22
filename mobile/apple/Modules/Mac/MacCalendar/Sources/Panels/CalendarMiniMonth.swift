@@ -8,8 +8,6 @@ struct CalendarMiniMonth: View {
     // MARK: - Dependencies
     let day: CalDay
     let today: CalDay
-    /// How many items a day has, for the year; the small month in a panel marks none.
-    let marks: (CalDay) -> Int
     let choose: (CalDay) -> Void
 
     // MARK: - State
@@ -28,7 +26,7 @@ struct CalendarMiniMonth: View {
                 turn("chevron.right", by: 1, label: "calendar.nextMonth")
             }
             CalendarMonthGrid(
-                month: month, today: today, selected: day, numberSize: 11, marks: marks, showsOthers: true,
+                month: month, today: today, selected: day, numberSize: 11, marks: { _ in 0 }, showsOthers: true,
                 click: { day, _ in choose(day) }
             )
             .frame(height: 22 * 7)
@@ -73,7 +71,7 @@ struct CalendarMonthGrid: View {
                 .gesture(SpatialTapGesture(count: 2).onEnded { tap($0.location, in: proxy.size, count: 2) })
                 .simultaneousGesture(SpatialTapGesture().onEnded { tap($0.location, in: proxy.size, count: 1) })
                 .onContinuousHover { phase in
-                    if case .active(let place) = phase { hovered = day(at: place, in: proxy.size) } else { hovered = nil }
+                    hovered = if case .active(let place) = phase { day(at: place, in: proxy.size) } else { nil }
                 }
                 .accessibilityChildren {
                     ForEach(days, id: \.number) { day in
@@ -146,7 +144,7 @@ struct CalendarMonthGrid: View {
         } else if !isOfMonth {
             AnyShapeStyle(.quaternary)
         } else {
-            day.isWeekend ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+            AnyShapeStyle(day.isWeekend ? HierarchicalShapeStyle.secondary : .primary)
         }
         let number = Text(verbatim: "\(day.parts.day)")
             .font(.system(size: numberSize, weight: day == today ? .semibold : .regular))

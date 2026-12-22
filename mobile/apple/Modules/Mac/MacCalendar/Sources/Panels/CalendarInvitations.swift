@@ -102,7 +102,9 @@ private struct CalendarInvitationRow: View {
                     Text(verbatim: item.kicker).font(MacTypography.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     if let words = item.statusWords {
-                        Text(verbatim: words).font(.system(size: 11, weight: .semibold)).foregroundStyle(item.statusTint)
+                        Text(verbatim: words)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(item.statusTint)
                     }
                 }
                 Text(verbatim: item.title).font(MacTypography.bodyStrong)

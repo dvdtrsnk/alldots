@@ -66,7 +66,9 @@ extension CalendarItem {
 
     /// The minutes of `day` the item covers when it runs from `start` on `date` to `end` on `endDate`; nil when it is
     /// not on that day.
-    static func range(from date: CalDay, _ start: Int, to endDate: CalDay, _ end: Int, on day: CalDay) -> ClosedRange<Int>? {
+    static func range(
+        from date: CalDay, _ start: Int, to endDate: CalDay, _ end: Int, on day: CalDay
+    ) -> ClosedRange<Int>? {
         guard day >= date, day <= endDate else { return nil }
         let first = day == date ? start : 0
         let last = day == endDate ? end : CalendarFormats.minutesPerDay

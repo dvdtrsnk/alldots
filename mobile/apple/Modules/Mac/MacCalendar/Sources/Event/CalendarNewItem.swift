@@ -58,25 +58,27 @@ final class CalendarNewItem: ObservableObject, Identifiable {
         guard hasTitle, store.state.phase != .saving else { return }
         isSent = true
         let isEvent = kind == .event
-        // An end at midnight belongs to the day it closes, as the shared layer writes it.
+        let hasEnd = isEvent && !draft.allDay
+        let repeats = isEvent && repeatRule != .never
+        let endDay = draft.endDay > draft.day ? draft.endDay.key : ""
         store.send(.create(NewItemDraft(
             kind: kind,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             day: draft.day.key,
             timed: !draft.allDay,
             startMinutes: draft.start,
-            hasEnd: isEvent && !draft.allDay,
+            hasEnd: hasEnd,
             endMinutes: draft.end,
             place: isEvent ? place : "",
             calendarId: isEvent ? calendarId : "",
-            endDay: isEvent && draft.endDay > draft.day ? draft.endDay.key : "",
+            endDay: isEvent ? endDay : "",
             notes: notes,
             url: isEvent ? url : "",
             alertMinutes: isEvent ? alertMinutes : nil,
-            travelMinutes: isEvent && !draft.allDay ? travelMinutes : nil,
+            travelMinutes: hasEnd ? travelMinutes : nil,
             repeatRule: repeatRule,
             flagged: !isEvent && isFlagged,
-            repeatEnd: isEvent && repeatRule != .never ? repeatEnd ?? "" : ""
+            repeatEnd: repeats ? repeatEnd ?? "" : ""
         )))
     }
 

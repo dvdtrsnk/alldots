@@ -72,9 +72,10 @@ extension CalendarTimelineView {
 
     override func scrollWheel(with event: NSEvent) {
         if event.modifierFlags.contains(.command) {
-            let y = scroll.contentView.convert(event.locationInWindow, from: nil).y - scroll.contentView.bounds.minY
+            let hours = scroll.contentView
+            let hold = hours.convert(event.locationInWindow, from: nil).y - hours.bounds.minY
             let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.25 : event.scrollingDeltaY * 4
-            setHourHeight(metrics.hourHeight + step, keeping: y)
+            setHourHeight(metrics.hourHeight + step, keeping: hold)
             actions?.setHourHeight(metrics.hourHeight)
             return
         }

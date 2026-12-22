@@ -27,8 +27,8 @@ extension CalendarBoard: CalendarGridActions {
     }
 
     private func monthsBetween(_ day: CalDay, _ other: CalDay) -> Int {
-        let (from, to) = (day.parts, other.parts)
-        return (to.year - from.year) * 12 + to.month - from.month
+        let (mine, theirs) = (day.parts, other.parts)
+        return (theirs.year - mine.year) * 12 + theirs.month - mine.month
     }
 
     func openDay(_ day: CalDay) {

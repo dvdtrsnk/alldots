@@ -23,12 +23,14 @@ struct CalendarEventSchedule: View {
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorAllDay)
             }
             CalendarFormRow(label: "newItem.start") {
-                CalendarDateField(value: CalendarPickerDates.date(ofDay: first), components: .date, label: "newItem.start") {
+                CalendarDateField(
+                    value: CalendarPickerDates.date(ofDay: first), components: .date, label: "newItem.start"
+                ) {
                     send(.setStart(date: IsoDay.string(from: $0), time: nil))
                 }
                 if !state.allDay {
                     CalendarDateField(value: time(start), components: .hourAndMinute, label: "newItem.start") {
-                        send(.setStart(date: first, time: CalendarPickerDates.text(CalendarPickerDates.minutes(of: $0))))
+                        send(.setStart(date: first, time: CalendarPickerDates.text(of: $0)))
                     }
                 }
             }
@@ -43,7 +45,7 @@ struct CalendarEventSchedule: View {
                 }
                 if !state.allDay {
                     CalendarDateField(value: time(end), components: .hourAndMinute, label: "newItem.end") {
-                        send(.setEnd(date: last, time: CalendarPickerDates.text(CalendarPickerDates.minutes(of: $0))))
+                        send(.setEnd(date: last, time: CalendarPickerDates.text(of: $0)))
                     }
                 }
             }
@@ -192,7 +194,7 @@ struct CalendarTaskSchedule: View {
         CalendarDateField(
             value: CalendarPickerDates.time(minutes), components: .hourAndMinute, label: label
         ) {
-            commit(CalendarPickerDates.text(CalendarPickerDates.minutes(of: $0)))
+            commit(CalendarPickerDates.text(of: $0))
         }
     }
 }

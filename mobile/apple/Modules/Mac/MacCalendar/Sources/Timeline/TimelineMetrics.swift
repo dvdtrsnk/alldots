@@ -31,9 +31,9 @@ struct TimelineMetrics: Equatable {
 
     func y(_ minutes: Int) -> CGFloat { y(Double(minutes)) }
 
-    /// The minutes of the day at `y`, kept inside the day and not snapped.
-    func minutes(at y: CGFloat) -> Int {
-        min(max(Int(((y - Self.inset) / hourHeight * 60).rounded()), 0), CalendarFormats.minutesPerDay)
+    /// The minutes of the day at `offset`, kept inside the day and not snapped.
+    func minutes(at offset: CGFloat) -> Int {
+        min(max(Int(((offset - Self.inset) / hourHeight * 60).rounded()), 0), CalendarFormats.minutesPerDay)
     }
 
     static func snapped(_ minutes: Int, step: Int = 15) -> Int { (minutes + step / 2) / step * step }

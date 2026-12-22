@@ -61,7 +61,6 @@ extension CalendarBoard {
 
     /// A key pressed while nothing is being typed.
     func handle(_ press: MacKeyPress) -> Bool {
-        NSLog("DBG key %@ open=%d sel=%@", "\(press.key)", isOpen ? 1 : 0, selection?.key ?? "-")
         guard press.isPlain else { return false }
         switch press.key {
         case .escape: return escape()

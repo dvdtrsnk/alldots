@@ -214,15 +214,17 @@ final class CalendarTimelineView: NSView {
         let place = { (day: CalDay) in ((CGFloat(day.number) - self.position) * width).rounded() }
         let height = metrics.height
         for (day, view) in days {
-            let x = place(day)
-            view.frame = CGRect(x: x, y: 0, width: place(day + 1) - x, height: height)
-            headers[day]?.frame = CGRect(x: x, y: 0, width: place(day + 1) - x, height: headerClip.bounds.height)
+            let leading = place(day)
+            view.frame = CGRect(x: leading, y: 0, width: place(day + 1) - leading, height: height)
+            headers[day]?.frame = CGRect(
+                x: leading, y: 0, width: place(day + 1) - leading, height: headerClip.bounds.height
+            )
         }
         for (first, strip) in strips {
-            let x = place(first)
+            let leading = place(first)
             let needed = CGFloat(strip.laneCount) * TimelineMetrics.barPitch + 3
             strip.frame = CGRect(
-                x: x, y: -stripOffset, width: place(first + strip.content.columns) - x,
+                x: leading, y: -stripOffset, width: place(first + strip.content.columns) - leading,
                 height: max(needed, stripClip.bounds.height + stripOffset)
             )
         }

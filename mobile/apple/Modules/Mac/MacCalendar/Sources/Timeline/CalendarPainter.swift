@@ -46,7 +46,8 @@ enum CalendarPainter {
             shadow.set()
         }
         let isFull = look.isSelected || look.isCarried
-        let strength = item.isTask || item.isGhost ? 0.1 : 0.2
+        let isQuiet = item.isTask || item.isGhost
+        let strength = isQuiet ? 0.1 : 0.2
         (isFull ? tint : CalendarPalette.fill(tint, strength: strength)).setFill()
         shape.fill()
         NSGraphicsContext.restoreGraphicsState()
@@ -79,11 +80,11 @@ enum CalendarPainter {
     private static func stripes(_ tint: NSColor, in frame: CGRect) {
         let path = NSBezierPath()
         path.lineWidth = 2.5
-        var x = frame.minX - frame.height
-        while x < frame.maxX {
-            path.move(to: CGPoint(x: x, y: frame.maxY))
-            path.line(to: CGPoint(x: x + frame.height, y: frame.minY))
-            x += 8
+        var leading = frame.minX - frame.height
+        while leading < frame.maxX {
+            path.move(to: CGPoint(x: leading, y: frame.maxY))
+            path.line(to: CGPoint(x: leading + frame.height, y: frame.minY))
+            leading += 8
         }
         tint.withAlphaComponent(0.13).setStroke()
         path.stroke()

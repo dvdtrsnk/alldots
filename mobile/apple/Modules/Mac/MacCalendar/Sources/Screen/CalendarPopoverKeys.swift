@@ -32,7 +32,6 @@ struct CalendarPopoverKeys: NSViewRepresentable {
         isolated deinit { monitor.map(NSEvent.removeMonitor) }
 
         private func takes(_ event: NSEvent) -> Bool {
-            NSLog("DBG pop key %d win=%d key=%d", Int(event.keyCode), event.window === window ? 1 : 0, window?.isKeyWindow == true ? 1 : 0)
             // An input method that is composing a letter takes Escape for itself.
             guard event.keyCode == 53, event.window === window, window?.attachedSheet == nil,
                 (window?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true

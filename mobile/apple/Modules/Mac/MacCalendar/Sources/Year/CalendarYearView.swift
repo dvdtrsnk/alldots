@@ -75,7 +75,9 @@ struct CalendarYearView: View {
                 Color.clear
                     .frame(width: cell.width, height: cell.height)
                     .macPopover(
-                        isPresented: Binding(get: { board.listedDay != nil }, set: { if !$0 { board.listedDay = nil } }),
+                        isPresented: Binding(
+                            get: { board.listedDay != nil }, set: { if !$0 { board.listedDay = nil } }
+                        ),
                         edge: .trailing, width: 280
                     ) {
                         CalendarDayList(day: listed, board: board)

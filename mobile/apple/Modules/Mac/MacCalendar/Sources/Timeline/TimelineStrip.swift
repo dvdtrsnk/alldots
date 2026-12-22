@@ -183,7 +183,8 @@ final class TimelineStripView: NSView {
         let isPast = (bar.item.lastDay ?? content.first) < content.today
         let isSelected = !isLeft && bar.item.key == content.selectedKey
         context.saveGState()
-        context.setAlpha(isLeft ? 0.35 : isPast && !isSelected ? 0.6 : 1)
+        let isFaint = isPast && !isSelected
+        context.setAlpha(isLeft ? 0.35 : isFaint ? 0.6 : 1)
         context.beginTransparencyLayer(in: frame.insetBy(dx: -10, dy: -2), auxiliaryInfo: nil)
         CalendarPainter.bar(bar, in: frame, look: .init(isSelected: isSelected, isCarried: isCarried))
         context.endTransparencyLayer()

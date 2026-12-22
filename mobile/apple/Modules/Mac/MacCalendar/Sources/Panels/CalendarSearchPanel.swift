@@ -59,7 +59,9 @@ struct CalendarSearchPanel: View {
             switch state.searchPhase {
             case .idle, .searching: MacStatusView(.loading)
             case .empty:
-                MacStatusView(.empty(title: Text("calendar.agenda.noMatch", bundle: .module), symbol: "magnifyingglass"))
+                MacStatusView(.empty(
+                    title: Text("calendar.agenda.noMatch", bundle: .module), symbol: "magnifyingglass"
+                ))
             case .failure(let failure): MacStatusView(.failure(failure) { store.send(.search(query)) })
             case .results: list(state.matches, isAgenda: false)
             }
@@ -152,7 +154,11 @@ private struct CalendarAgendaRow: View {
                     }
                 }
                 Spacer(minLength: 4)
-                Text(verbatim: time).font(MacTypography.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                Text(verbatim: time)
+                    .font(MacTypography.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)

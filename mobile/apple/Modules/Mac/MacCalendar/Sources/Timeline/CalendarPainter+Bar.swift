@@ -72,7 +72,8 @@ extension CalendarPainter {
             item.shownTitle, font: isFilled ? titleFont : lineFont, color: strong, struck: item.isClosed
         )
         let soft = isFull ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor
-        let color = item.noteWarns && !isFull ? CalendarPalette.warning : soft
+        let warns = item.noteWarns && !isFull
+        let color = warns ? CalendarPalette.warning : soft
         let start = item.allDay ? nil : (item.timeFrom ?? item.startMinutes).map(CalendarFormats.clock)
         guard let beside = item.note ?? start else {
             line(title, in: room)

@@ -34,9 +34,11 @@ struct CalendarDayList: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(items, id: \.key) { item in
-                            CalendarListRow(item: item, toggle: { board.toggle(taskId: item.id, inEventId: nil) }) {
-                                open(item)
-                            }
+                            CalendarListRow(
+                                item: item,
+                                toggle: { board.toggle(taskId: item.id, inEventId: nil) },
+                                open: { open(item) }
+                            )
                         }
                     }
                     .padding(6)

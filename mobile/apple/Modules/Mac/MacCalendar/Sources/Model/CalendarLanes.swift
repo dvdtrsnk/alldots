@@ -118,7 +118,12 @@ extension CalendarItem {
         case .holiday: 0
         case .birthday: 2
         case .event: allDay ? 1 : 3
-        case .task, .trace, .sleep: isClosed || isGhost ? 5 : allDay ? 4 : 3
+        case .task, .trace, .sleep: taskRank
         }
+    }
+
+    private var taskRank: Int {
+        if isClosed || isGhost { return 5 }
+        return allDay ? 4 : 3
     }
 }

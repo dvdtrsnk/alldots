@@ -52,7 +52,9 @@ struct CalendarNewItemView: View {
             draft.title = title
         }
         .onChange(of: draft) { form.edited() }
-        .onChange(of: form.calendar?.color, initial: true) { _, color in draft.color = isEvent ? color ?? "" : "#8E8E93" }
+        .onChange(of: form.calendar?.color, initial: true) { _, color in
+            draft.color = isEvent ? color ?? "" : "#8E8E93"
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCalendarIdentifiers.newItem)
     }

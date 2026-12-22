@@ -85,13 +85,13 @@ final class CalendarMonthWeekView: NSView {
         return CGRect(x: left, y: 0, width: right - left, height: bounds.height)
     }
 
-    func column(at x: CGFloat) -> Int { min(max(Int(x / max(bounds.width, 1) * 7), 0), 6) }
+    func column(at left: CGFloat) -> Int { min(max(Int(left / max(bounds.width, 1) * 7), 0), 6) }
 
     func frame(of bar: CalendarBar) -> CGRect {
         let left = columnFrame(bar.columns.lowerBound).minX + 3
         let right = columnFrame(bar.columns.upperBound).maxX - 3
-        let y = Self.numberHeight + CGFloat(bar.lane) * Self.pitch
-        return CGRect(x: left, y: y, width: right - left, height: Self.lineHeight)
+        let offset = Self.numberHeight + CGFloat(bar.lane) * Self.pitch
+        return CGRect(x: left, y: offset, width: right - left, height: Self.lineHeight)
     }
 
     func frame(ofItem key: String) -> CGRect? { shown.first { $0.item.key == key }.map(frame(of:)) }
@@ -142,7 +142,9 @@ final class CalendarMonthWeekView: NSView {
                 format: String(localized: "calendar.month.more", bundle: .module), locale: .current, left[column]
             )
             CalendarPainter.line(
-                CalendarPainter.text(words, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor),
+                CalendarPainter.text(
+                    words, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor
+                ),
                 in: frame.insetBy(dx: 5, dy: 0)
             )
         }
@@ -221,7 +223,8 @@ final class CalendarMonthWeekView: NSView {
         let isLeft = !isCarried && item.id == content.leftId
         let isSelected = !isLeft && item.key == content.selectedKey
         context.saveGState()
-        context.setAlpha(isLeft ? 0.35 : isOver && !isSelected ? 0.55 : 1)
+        let isFaint = isOver && !isSelected
+        context.setAlpha(isLeft ? 0.35 : isFaint ? 0.55 : 1)
         context.beginTransparencyLayer(in: frame.insetBy(dx: -10, dy: -2), auxiliaryInfo: nil)
         CalendarPainter.bar(bar, in: frame, look: .init(isSelected: isSelected, isCarried: isCarried))
         context.endTransparencyLayer()

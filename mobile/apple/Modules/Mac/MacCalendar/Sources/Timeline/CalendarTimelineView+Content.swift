@@ -26,19 +26,21 @@ extension CalendarTimelineView {
     /// The part of the block the pointer carries, or of the new event, that falls on `day`.
     private func carried(on day: CalDay) -> TimelineDayContent.Carried? {
         if let draft = input.draft, !draft.allDay {
-            return part(of: draft.item, from: draft.day, draft.start, to: draft.endDay, draft.end, on: day)
+            return part(
+                of: draft.item, from: draft.day, to: draft.endDay, minutes: (draft.start, draft.end), on: day
+            )
         }
         guard let drag = input.drag, !drag.allDay, drag.intoEventId == nil, let start = drag.startMinutes,
             let end = drag.endMinutes, let first = CalDay(key: drag.date), let item = carriedItem
         else { return nil }
         let last = drag.endDate.flatMap(CalDay.init(key:)) ?? first
-        return part(of: item, from: first, start, to: last, end, on: day)
+        return part(of: item, from: first, to: last, minutes: (start, end), on: day)
     }
 
     private func part(
-        of item: CalendarItem, from first: CalDay, _ start: Int, to last: CalDay, _ end: Int, on day: CalDay
+        of item: CalendarItem, from first: CalDay, to last: CalDay, minutes: (start: Int, end: Int), on day: CalDay
     ) -> TimelineDayContent.Carried? {
-        CalendarItem.range(from: first, start, to: last, end, on: day).map {
+        CalendarItem.range(from: first, minutes.start, to: last, minutes.end, on: day).map {
             TimelineDayContent.Carried(item: item, range: $0, hasStart: day == first, hasEnd: day == last)
         }
     }
@@ -140,22 +142,22 @@ extension CalendarTimelineView {
         actions?.state(of: day)?.items.first { $0.key == key }?.startMinutes
     }
 
-    func scrollHours(to y: CGFloat) {
+    func scrollHours(to offset: CGFloat) {
         let most = max(metrics.height - scroll.contentView.bounds.height, 0)
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: min(max(y, 0), most)))
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: min(max(offset, 0), most)))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    /// Changes the height of an hour and keeps the time at `y` of the visible hours where it is.
-    func setHourHeight(_ height: CGFloat, keeping y: CGFloat) {
+    /// Changes the height of an hour and keeps the time at `offset` of the visible hours where it is.
+    func setHourHeight(_ height: CGFloat, keeping offset: CGFloat) {
         let limits = TimelineMetrics.hourHeights
         let clamped = min(max(height, limits.lowerBound), limits.upperBound)
         guard clamped != metrics.hourHeight else { return }
         let top = scroll.contentView.bounds.minY
-        let time = (top + y - TimelineMetrics.inset) / metrics.hourHeight
+        let time = (top + offset - TimelineMetrics.inset) / metrics.hourHeight
         metrics.hourHeight = clamped
         refresh()
-        scrollHours(to: time * clamped + TimelineMetrics.inset - y)
+        scrollHours(to: time * clamped + TimelineMetrics.inset - offset)
     }
 
     /// Brings the item into the visible hours, as Tab and the arrows of a search need it.

@@ -23,7 +23,7 @@ struct CalendarsPanel: View {
             content
             if showsMonth {
                 Divider()
-                CalendarMiniMonth(day: board.day, today: board.today, marks: { _ in 0 }) { board.reveal($0) }
+                CalendarMiniMonth(day: board.day, today: board.today) { board.reveal($0) }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
             }
@@ -281,7 +281,9 @@ struct CalendarSettingsView: View {
     }
 
     private var colors: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 8), count: 7), alignment: .leading, spacing: 8) {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.fixed(24), spacing: 8), count: 7), alignment: .leading, spacing: 8
+        ) {
             if calendar.group == .account, let remote = calendar.remoteColor {
                 swatch(
                     remote, name: String(localized: "calendars.detail.remoteColor", bundle: .module),

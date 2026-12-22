@@ -45,11 +45,11 @@ struct CalendarBlockLayout {
         let pitch = CalendarPainter.lineHeight + 1
         let room = Int((content.height - CalendarPainter.lineHeight) / pitch)
         for (index, task) in item.tasks.prefix(max(room, 0)).enumerated() {
-            let y = content.minY + CalendarPainter.lineHeight + 1 + CGFloat(index) * pitch
+            let offset = content.minY + CalendarPainter.lineHeight + 1 + CGFloat(index) * pitch
             rows.append(TaskRow(
                 task: task,
-                frame: CGRect(x: content.minX, y: y, width: content.width, height: pitch),
-                check: CGRect(x: content.minX, y: y + 2, width: 10, height: 10)
+                frame: CGRect(x: content.minX, y: offset, width: content.width, height: pitch),
+                check: CGRect(x: content.minX, y: offset + 2, width: 10, height: 10)
             ))
         }
         taskRows = rows
@@ -87,7 +87,8 @@ extension CalendarPainter {
         taskRows(layout, tint: isFull ? .white : tint, strong: strong, soft: soft)
         room.origin.y += CGFloat(layout.taskRows.count) * (lineHeight + 1)
         var details = [(time, soft)]
-        if let note = item.note { details.append((note, item.noteWarns && !isFull ? CalendarPalette.warning : soft)) }
+        let noteWarns = item.noteWarns && !isFull
+        if let note = item.note { details.append((note, noteWarns ? CalendarPalette.warning : soft)) }
         if let place = item.place, !place.isEmpty { details.append((place, soft)) }
         for (words, color) in details where room.minY + lineHeight <= layout.frame.maxY + 1 {
             line(text(words, font: detailFont, color: color), in: CGRect(

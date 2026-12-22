@@ -15,7 +15,7 @@ struct CalendarSidePanel: View {
     // MARK: - Body
     var body: some View {
         VStack(spacing: 0) {
-            CalendarMiniMonth(day: board.day, today: board.today, marks: { _ in 0 }) { board.reveal($0) }
+            CalendarMiniMonth(day: board.day, today: board.today) { board.reveal($0) }
                 .padding(.horizontal, 42)
                 .padding(.vertical, 12)
             Divider()
