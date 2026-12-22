@@ -14,8 +14,10 @@ import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -43,7 +45,9 @@ class HttpCalendarRepository(
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> = coroutineScope {
         val query = listOf("from" to from.toString(), "to" to to.toString())
         val timelineRead = async {
-            api.send(HttpMethod.Get, "/api/calendar/timeline", query = query).decode<TimelineResponse>().toTimeline()
+            val answer = api.send(HttpMethod.Get, "/api/calendar/timeline", query = query)
+            // Months of a full calendar take longer to decode than a frame of a scroll on the main thread lasts.
+            withContext(Dispatchers.Default) { answer.decode<TimelineResponse>().toTimeline() }
         }
         val calendarsRead = async { databases.items(CalendarDatabaseKeys.CALENDARS) }
         val badgeRead = async { api.send(HttpMethod.Get, "/api/badge-counts").decode<BadgeCountsResponse>() }
