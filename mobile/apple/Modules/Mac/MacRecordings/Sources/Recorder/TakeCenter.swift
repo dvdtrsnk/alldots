@@ -96,22 +96,22 @@ private extension TakeCenter {
     func follow(_ take: Take, session: ScreenStore<SessionState, SessionAction, Never>) {
         self.session = session
         tasks = [
-            Task { [weak self] in
-                await take.store.observe { [weak self] effect in
-                    switch effect {
-                    case .uploaded: self?.uploads += 1
-                    }
-                }
-            },
+            Task { await take.store.observe() },
             Task { await session.observe() }
         ]
-        // The recorder is idle before the microphone is allowed and again when the recording is done with.
-        var hasBegun = false
+        // The recorder is idle before the microphone is allowed and again when the recording is done with: after an
+        // upload it reached the server, and otherwise it was thrown away.
+        var last = RecorderPhase.idle
         take.store.$state.sink { [weak self] state in
-            if state.phase != .idle { hasBegun = true }
-            let isOver = hasBegun && state.phase == .idle
+            let isOver = state.phase == .idle && last != .idle
+            let isUploaded = isOver && last == .uploading
+            last = state.phase
             // The publisher sends before the store holds the new state.
-            Task { @MainActor in if isOver { self?.end(take) } else { self?.placeWindow() } }
+            Task { @MainActor in
+                guard isOver else { self?.placeWindow(); return }
+                self?.end(take)
+                if isUploaded { self?.uploads += 1 }
+            }
         }
         .store(in: &observations)
         session.$state.sink { [weak self] state in

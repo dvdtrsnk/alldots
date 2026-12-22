@@ -43,11 +43,12 @@ final class TakeWindow {
         let content = NSHostingView(rootView: FloatingTake(center: center))
         panel.contentView = content
         let size = content.fittingSize
+        // The lower corner, because the notifications of the system cover the upper one.
         let screen = NSApp.mainWindow?.screen ?? NSScreen.main
         let area = screen?.visibleFrame ?? .zero
         panel.setFrame(
             NSRect(
-                x: area.maxX - size.width - Self.margin, y: area.maxY - size.height - Self.margin,
+                x: area.maxX - size.width - Self.margin, y: area.minY + Self.margin,
                 width: size.width, height: size.height
             ),
             display: false

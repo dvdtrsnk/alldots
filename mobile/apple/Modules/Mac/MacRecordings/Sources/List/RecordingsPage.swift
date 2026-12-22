@@ -89,6 +89,7 @@ private extension RecordingsPage {
                         .padding(.horizontal, 8)
                         .padding(.top, 14)
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             }
             .macListKeys($cursor, ids: state.recordings.map(\.id), onOpen: open)

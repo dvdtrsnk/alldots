@@ -62,10 +62,6 @@ private extension HabitsPage {
         ScrollViewReader { reader in
             MacReadingPage(width: 1_080) {
                 VStack(alignment: .leading, spacing: 0) {
-                    // The lines are as wide as their columns, so the width there is for them is measured beside them.
-                    Color.clear.frame(height: 0).onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
-                        width = $0
-                    }
                     HabitsSummary(scheduled: sections.today.count, done: sections.doneToday)
                         .padding(.bottom, 20)
                     if width > 0 {
@@ -78,6 +74,9 @@ private extension HabitsPage {
                         )
                     }
                 }
+                // The width there is, also while the lines are still laid out for a wider place.
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             }
             .macListKeys($cursor, ids: sections.ids, onOpen: { open($0) }, onToggle: { $0.forEach(complete) })
             .onChange(of: cursor.current) { _, id in if let id { reader.scrollTo(id) } }
