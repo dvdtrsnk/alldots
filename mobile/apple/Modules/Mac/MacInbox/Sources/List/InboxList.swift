@@ -123,8 +123,8 @@ private extension InboxList {
                 .id(Self.top)
             }
             // A new capture goes to the top, over the rows the list was scrolled to.
-            .onChange(of: newestCapture) { _, newest in
-                if newest != nil, draft.notice == .captured { proxy.scrollTo(Self.top, anchor: .top) }
+            .onChange(of: newCapture) { _, new in
+                if new != nil { proxy.scrollTo(Self.top, anchor: .top) }
             }
             .onChange(of: selectedPlace) { _, place in
                 guard let id = place?.id else { return }
@@ -140,7 +140,11 @@ private extension InboxList {
 
     static var top: String { "top" }
 
-    var newestCapture: InboxRowID? { desk.captured.last.map { .item($0.id) } }
+    /// The newest captured item while the list says that a capture is kept, whichever of the two comes first.
+    var newCapture: InboxRowID? {
+        guard draft.notice == .captured else { return nil }
+        return desk.captured.last.map { .item($0.id) }
+    }
 
     /// The selected row and its section: a captured item that is changed leaves for another one, and stays in view.
     var selectedPlace: SelectedPlace? {
