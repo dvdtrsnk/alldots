@@ -31,6 +31,7 @@ final class MacAppComposition: ObservableObject {
     /// The preview backend of a preview build: its check, the fallback to production and the sign-in of its test user.
     let preview = PreviewSupport()
     let undo: MacUndo
+    private let openWork: MacOpenWork
     let preferences: MacShellPreferences
 
     // MARK: - Published Properties
@@ -61,9 +62,15 @@ final class MacAppComposition: ObservableObject {
         )
     }
 
-    init(models: any ScreenModelFactory, notifications: MacNotifications, defaults: UserDefaults = .standard) {
+    init(
+        models: any ScreenModelFactory,
+        notifications: MacNotifications,
+        defaults: UserDefaults = .standard,
+        openWork: MacOpenWork = .shared
+    ) {
         self.models = models
         self.defaults = defaults
+        self.openWork = openWork
         preferences = MacShellPreferences(defaults: defaults)
         self.notifications = notifications
         pages = MacPageFactory(models: models, areas: Self.areas)
@@ -120,7 +127,7 @@ private extension MacAppComposition {
         case .signedOut:
             models.stopLiveUpdates()
             undo.manager.removeAllActions()
-            MacOpenWork.shared.sessionEnded()
+            openWork.sessionEnded()
             shell?.forgetPerson()
             shell = nil
             person = nil
@@ -133,13 +140,13 @@ private extension MacAppComposition {
     func enter(_ user: SessionUser) {
         guard person != user else { return }
         if shell != nil {
-            MacOpenWork.shared.sessionEnded()
+            openWork.sessionEnded()
             shell?.forgetPerson()
             shell = nil
         }
         person = user
-        let shell = MacShellModel(pages: pages, preferences: preferences, defaults: defaults) { [session] in
-            Task { if await MacOpenWork.shared.finish() { session.send(.signOut) } }
+        let shell = MacShellModel(pages: pages, preferences: preferences, defaults: defaults) { [session, openWork] in
+            openWork.signOut { session.send(.signOut) }
         }
         shell.start()
         self.shell = shell

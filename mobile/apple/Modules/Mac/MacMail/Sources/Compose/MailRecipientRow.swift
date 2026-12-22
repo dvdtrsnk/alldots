@@ -97,7 +97,7 @@ private extension MailRecipientRow {
         }
         .onKeyPress(.delete) {
             guard typed.isEmpty, let last = recipients.last else { return .ignored }
-            store.send(.removeRecipient(address: last.address))
+            store.send(.removeRecipient(address: last.address, field: field))
             return .handled
         }
         .accessibilityLabel(Text(title, bundle: .module))
@@ -107,7 +107,7 @@ private extension MailRecipientRow {
     func capsule(_ person: MailRecipient) -> some View {
         HStack(spacing: 5) {
             Text(verbatim: person.label).font(MacTypography.body).lineLimit(1)
-            Button { store.send(.removeRecipient(address: person.address)) } label: {
+            Button { store.send(.removeRecipient(address: person.address, field: field)) } label: {
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
             }
             .buttonStyle(.plain)

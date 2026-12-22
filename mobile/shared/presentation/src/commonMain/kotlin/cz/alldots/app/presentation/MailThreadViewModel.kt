@@ -30,6 +30,7 @@ class MailThreadViewModel internal constructor(
     private val drafts: MailDraftRepository,
     content: MailContentRepository,
     private val undo: MailUndo? = null,
+    showsHtml: Boolean = false,
 ) : ScreenViewModel<MailThreadState, MailThreadAction, MailThreadEffect>(MailThreadState()) {
     private var loadJob: Job? = null
     private var expanded: Set<String>? = null
@@ -44,6 +45,7 @@ class MailThreadViewModel internal constructor(
     private val fetching = MailThreadFetchFlow(
         host,
         content,
+        showsHtml,
         { detail },
         { expanded.orEmpty() },
     )

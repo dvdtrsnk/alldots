@@ -58,7 +58,9 @@ private struct MailComposePanel: View {
     private var navigator
 
     init(start: MailComposeStart, models: any ScreenModelFactory) {
-        _composition = StateObject(wrappedValue: MailComposition(start: start, models: models))
+        _composition = StateObject(
+            wrappedValue: MailComposeWindows.shared.following(MailComposition(start: start, models: models))
+        )
     }
 
     var body: some View {

@@ -9,7 +9,7 @@ public protocol MacWorkKeeping: AnyObject {
     var hasWork: Bool { get }
     /// Saves it before the app ends or the person signs out; false when the person decided to stay.
     func finish() async -> Bool
-    /// The person signed out: what is theirs leaves the screen.
+    /// The session is over: what is of the person leaves the screen, and nothing of it may come back.
     func sessionEnded()
 }
 
@@ -21,6 +21,8 @@ public final class MacOpenWork {
     // MARK: - Properties
     public static let shared = MacOpenWork()
     private var keepers: [any MacWorkKeeping] = []
+    /// Whether `finish` was asked for because the person signs out, and not because the app quits.
+    public private(set) var isSigningOut = false
 
     // MARK: - Init
     public init() {}
@@ -38,6 +40,16 @@ public final class MacOpenWork {
             guard await keeper.finish() else { return false }
         }
         return true
+    }
+
+    /// Runs `end`, which signs the person out, once the work is saved; not when the person decided to stay.
+    @discardableResult
+    public func signOut(then end: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task {
+            isSigningOut = true
+            defer { isSigningOut = false }
+            if await finish() { end() }
+        }
     }
 
     public func sessionEnded() { keepers.forEach { $0.sessionEnded() } }
