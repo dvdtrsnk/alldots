@@ -62,6 +62,9 @@ internal class NotePageStore(
     private var edited = false
     private val writes = Mutex()
     private val writer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** The writes beside those of the blocks, such as the title. */
+    val otherWrites = NoteOtherWrites(writer)
     private var loadJob: Job? = null
     private var waitJob: Job? = null
 
@@ -208,6 +211,7 @@ internal class NotePageStore(
             source is NoteEditorSource.Text -> {
                 if (markdown != saved) host.emit(NoteEditorEffect.TextChanged(markdown))
                 saved = markdown
+                host.update { it.copy(saving = false) }
                 true
             }
             // A page nobody wrote on shows one empty block the server does not hold; a subpage operation needs it there.

@@ -99,6 +99,30 @@ class NoteEditorUndoTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `the title the server gives every page of notes does not rename a subpage`() = runTest(dispatcher) {
+        pages.paths["p1"] = listOf(NotePathStep("p1", "Trip", "pages"))
+        val vm = noteViewModel().also { runCurrent() }
+
+        vm.onAction(NoteEditorAction.SetTitle(vm.state.value.title))
+        runCurrent()
+
+        assertEquals(emptyList(), pages.calls.filter { it.startsWith("rename") })
+        vm.close()
+    }
+
+    @Test fun `text typed while a page is being renamed is kept and the rename outlives the editor`() =
+        runTest(dispatcher) {
+            val vm = noteViewModel().also { runCurrent() }
+            vm.onAction(NoteEditorAction.SetTitle("Renamed"))
+            vm.onAction(NoteEditorAction.SetRuns(vm.block(1).id, listOf(NoteEditorRun("Typed"))))
+            assertEquals("Typed", vm.texts()[1])
+            vm.close()
+            runCurrent()
+
+            assertEquals("rename p1 Renamed", pages.calls.last { it.startsWith("rename") })
+            assertEquals(NOTE_PAGE.replace("First idea", "Typed"), pages.markdown["p1"])
+        }
+
     @Test fun `a renamed page is given its title back by undo`() = runTest(dispatcher) {
         val vm = noteViewModel().also { runCurrent() }
         val original = vm.state.value.title

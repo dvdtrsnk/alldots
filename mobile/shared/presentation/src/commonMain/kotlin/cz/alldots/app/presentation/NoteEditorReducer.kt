@@ -52,13 +52,6 @@ internal object NoteEditorReducer {
             is NoteEditorAction.CommandEnter -> NoteReduction(NoteTyping.commandEnter(blocks, action.blockId))
             is NoteEditorAction.Paste ->
                 NotePaste.paste(blocks, NoteCaret(action.blockId, action.offset), action.text, newId).moved()
-            is NoteEditorAction.ReplaceRange -> NoteRanges.replace(
-                blocks,
-                action.start.toDomain(),
-                action.end.toDomain(),
-                action.blocks.map { it.toDomain() },
-                newId,
-            ).moved()
             is NoteEditorAction.ToggleMark -> toggleMark(blocks, action)
             is NoteEditorAction.SetLink -> setLink(blocks, action)
             is NoteEditorAction.ClearFormat -> restyle(blocks, action.blockId) {
@@ -94,6 +87,13 @@ internal object NoteEditorReducer {
                 NoteReduction(NoteStructure.duplicate(blocks, action.blockIds.toSet(), newId))
             is NoteEditorAction.Delete ->
                 NoteReduction(NoteStructure.delete(blocks, action.blockIds.toSet(), newId), movesCaret = true)
+            is NoteEditorAction.ReplaceRange -> NoteRanges.replace(
+                blocks,
+                action.start.toDomain(),
+                action.end.toDomain(),
+                action.blocks.map { it.toDomain() },
+                newId,
+            ).moved()
             NoteEditorAction.TapBelow -> NoteStructure.tapBelow(blocks, newId).moved()
             else -> null
         }

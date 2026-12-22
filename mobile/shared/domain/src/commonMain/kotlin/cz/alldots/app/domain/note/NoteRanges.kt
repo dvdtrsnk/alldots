@@ -1,5 +1,6 @@
 package cz.alldots.app.domain.note
 
+import cz.alldots.app.domain.InlineRun
 import cz.alldots.app.domain.PageBlockType
 
 /**
@@ -26,22 +27,34 @@ object NoteRanges {
     ): NoteChange {
         val from = blocks.indexOfFirst { it.id == start.blockId }
         val to = blocks.indexOfFirst { it.id == end.blockId }
-        if (from < 0 || to < from || (from == to && end.offset < start.offset)) return NoteChange(blocks, start)
-        val first = blocks[from]
-        val last = blocks[to]
-        val keepsFirst = first.type == PageBlockType.PAGE && start.offset > 0
-        val keepsLast = last.type == PageBlockType.PAGE && end.offset == 0 && (to > from || !keepsFirst)
-        val head = first.takeIf { it.type != PageBlockType.PAGE }
-            ?.let { it.copy(runs = NoteRuns.slice(it.runs, 0, start.offset)) }
-        val tail = last.takeIf { it.type != PageBlockType.PAGE }
-            ?.let { it.copy(runs = NoteRuns.slice(it.runs, end.offset, Int.MAX_VALUE)) }
-        val before = blocks.take(from) + listOfNotNull(first.takeIf { keepsFirst })
-        val after = listOfNotNull(last.takeIf { keepsLast }) + blocks.drop(to + 1)
-        val kept = (before + after).mapNotNull { it.pageId }.toSet()
-        val fitted = inserted.map { it.fitted(kept, first.indent, newId) }
-        val middle = joined(head, fitted, tail, NoteBlock(newId(), PageBlockType.TEXT, first.indent))
-        return NoteChange(NoteDocument.normalize(before + middle.blocks + after, newId), middle.caret)
+        val isStretch = from >= 0 && (to > from || (to == from && end.offset >= start.offset))
+        if (!isStretch) return NoteChange(blocks, start)
+        val (before, head) = blocks[from].cutAt(start.offset, keepsPage = start.offset > 0) { it.first }
+        val keepsLastPage = end.offset == 0 && (to > from || before == null)
+        val (after, tail) = blocks[to].cutAt(end.offset, keepsPage = keepsLastPage) { it.second }
+        val above = blocks.take(from) + listOfNotNull(before)
+        val below = listOfNotNull(after) + blocks.drop(to + 1)
+        val kept = (above + below).mapNotNull { it.pageId }.toSet()
+        val level = blocks[from].indent
+        val fitted = inserted.map { it.fitted(kept, level, newId) }
+        val middle = joined(head, fitted, tail, NoteBlock(newId(), PageBlockType.TEXT, level))
+        return NoteChange(NoteDocument.normalize(above + middle.blocks + below, newId), middle.caret)
     }
+
+    /**
+     * A block at one end of the stretch: the page block that stays whole beside it, or the block with the [part] of its
+     * text outside the stretch.
+     */
+    private fun NoteBlock.cutAt(
+        offset: Int,
+        keepsPage: Boolean,
+        part: (Pair<List<InlineRun>, List<InlineRun>>) -> List<InlineRun>,
+    ): Pair<NoteBlock?, NoteBlock?> =
+        if (type == PageBlockType.PAGE) {
+            takeIf { keepsPage } to null
+        } else {
+            null to copy(runs = part(NoteRuns.split(runs, offset)))
+        }
 
     /** What stands in the place of the stretch: [head], [inserted] and [tail] joined; [empty] when nothing is left. */
     private fun joined(

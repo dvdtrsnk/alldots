@@ -8,7 +8,6 @@ import cz.alldots.app.domain.note.NoteCaret
 import cz.alldots.app.domain.note.NoteMark
 import cz.alldots.app.domain.note.NoteMarker
 import cz.alldots.app.domain.note.NoteMarkers
-import cz.alldots.app.domain.note.NotePathStep
 
 internal fun NoteEditorRun.toDomain() = InlineRun(
     text = text,
@@ -41,15 +40,6 @@ internal fun InlineColor.toEditor(): NoteEditorColor = NoteEditorColor.valueOf(n
 internal fun NoteEditorBlockType.toDomain(): PageBlockType = PageBlockType.valueOf(name)
 
 internal fun NoteEditorMark.toDomain(): NoteMark = NoteMark.valueOf(name)
-
-private fun NotePathStep.toEditor() = NoteEditorPathStep(
-    itemId = itemId,
-    title = title,
-    databaseKey = databaseKey,
-    journalPage = period?.let { JournalPageRef(it.type.toKind(), it.key) },
-)
-
-internal fun List<NotePathStep>.toPath(): List<NoteEditorPathStep> = map { it.toEditor() }
 
 internal fun NoteEditorCaret.toDomain() = NoteCaret(blockId, offset)
 
