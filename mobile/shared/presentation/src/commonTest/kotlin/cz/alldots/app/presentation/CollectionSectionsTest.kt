@@ -259,6 +259,20 @@ class CollectionSectionsTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a moved item that only the queue knows keeps the values its answer leaves out`() = runTest(dispatcher) {
+        val vm = open(tagged("p1", "Alpha", "a"))
+        fake.updateAnswer = {
+            val made = tagged("p1", "Alpha", "b")
+            RepositoryResult.Content(made.copy(values = made.values.filterKeys { it == "tags" }, version = "queued"))
+        }
+        vm.onAction(CollectionAction.MoveToSection("p1", from = "a", to = "b"))
+        runCurrent()
+        val row = vm.state.value.sections.first { it.key == "b" }.rows.single()
+        assertEquals("Alpha", row.title)
+        assertEquals("inProgress", row.group?.key)
+        vm.close()
+    }
+
     @Test fun `moving to a tag the item already holds only removes the one it left`() = runTest(dispatcher) {
         fake.updateAnswer = { RepositoryResult.Content(tagged("p1", "Alpha", "b")) }
         val vm = open(tagged("p1", "Alpha", "a", "b"))

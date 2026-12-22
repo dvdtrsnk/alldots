@@ -11,6 +11,7 @@ import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -256,16 +257,24 @@ class CollectionTableTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a choice made after the collection was opened is named and one nobody knows is asked for once`() =
+    @Test fun `a choice made after the collection was opened is asked for until the schema names it`() =
         runTest(dispatcher) {
             val vm = open()
-            val held = beta.copy(values = beta.values + ("tags" to FieldValue.Choices(listOf("new"))))
-            fake.queryAnswer = { _, _ -> page(alpha, held) }
+            assertEquals(0, fake.calls.count { it == "refreshSchema" })
+            val later = beta.copy(values = beta.values + ("tags" to FieldValue.Choices(listOf("later"))))
+            fake.queryAnswer = { _, _ -> page(alpha, later) }
+
+            // The kept schema, which is older than the choice; then one that does not arrive; then one cut off.
             vm.onAction(CollectionAction.Refresh)
             runCurrent()
+            fake.schemaAnswer = { failure(FailureKind.UNAVAILABLE) }
             vm.onAction(CollectionAction.Refresh)
             runCurrent()
-            assertEquals(1, fake.calls.count { it == "refreshSchema" })
+            fake.schemaAnswer = { awaitCancellation() }
+            vm.onAction(CollectionAction.Refresh)
+            runCurrent()
+            assertEquals(3, fake.calls.count { it == "refreshSchema" })
+            assertTrue(vm.state.value.table!!.columns.first { it.propertyKey == "tags" }.options.none { it.key == "later" })
 
             val tags = projectsDb.properties.map { property ->
                 if (property.key != "tags") property
@@ -274,13 +283,15 @@ class CollectionTableTest : MainDispatcherTest() {
             fake.schemaAnswer = {
                 RepositoryResult.Content(testSchema.withDatabase(projectsDb.copy(properties = tags)))
             }
-            val later = beta.copy(values = beta.values + ("tags" to FieldValue.Choices(listOf("later"))))
-            fake.queryAnswer = { _, _ -> page(alpha, later) }
             vm.onAction(CollectionAction.Refresh)
             runCurrent()
             val content = vm.cell("p2", "tags").content as FieldContent.Choices
             assertEquals(listOf("Later"), content.options.map { it.label })
             assertTrue(vm.state.value.table!!.columns.first { it.propertyKey == "tags" }.options.any { it.key == "later" })
+            val asked = fake.calls.count { it == "refreshSchema" }
+            vm.onAction(CollectionAction.Refresh)
+            runCurrent()
+            assertEquals(asked, fake.calls.count { it == "refreshSchema" })
             vm.close()
         }
 

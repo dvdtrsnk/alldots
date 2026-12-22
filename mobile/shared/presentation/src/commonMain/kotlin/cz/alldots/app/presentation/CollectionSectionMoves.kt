@@ -165,7 +165,8 @@ internal class CollectionSectionMoves(
                     mapOf(property.key to item.values[property.key]),
                     mapOf(property.key to value),
                 )
-                replace(item.id) { saved.value }
+                // The answer of a write that waits in the queue may hold the change alone.
+                replace(item.id) { saved.value.copy(values = moved.values + saved.value.values) }
             }
             is Answer.Rejected -> {
                 putBack(item, moved)
