@@ -47,6 +47,7 @@ struct SempField: NSViewRepresentable {
         field.setAccessibilityPlaceholderValue(placeholder)
         field.apply(size: fontSize)
         field.onFocusChange = onFocusChange
+        field.onEscape = { _ = onKey?(.escape) }
         if field.string != text, !field.hasMarkedText() { field.replaceText(with: text) }
         if coordinator.focus != focus {
             coordinator.focus = focus
@@ -90,8 +91,6 @@ struct SempField: NSViewRepresentable {
                 return textView.isCaretOnFirstLine && onKey(.previous)
             case #selector(NSResponder.moveDown):
                 return textView.isCaretOnLastLine && onKey(.next)
-            case #selector(NSResponder.cancelOperation), #selector(NSTextView.complete):
-                return onKey(.escape)
             default: return false
             }
         }
@@ -123,7 +122,10 @@ final class SempFieldScrollView: NSScrollView {
     override func layout() {
         super.layout()
         field.minSize = NSSize(width: 0, height: contentSize.height)
-        field.setFrameSize(NSSize(width: contentSize.width, height: max(field.frame.height, contentSize.height)))
+        let height = field.height(fitting: contentSize.width)
+        field.setFrameSize(NSSize(width: contentSize.width, height: max(height, contentSize.height)))
+        // A text that has just got room for all its lines may still be scrolled to the last one.
+        if height <= contentSize.height { contentView.scroll(to: .zero) }
     }
 
     /// A field whose whole text shows leaves the wheel to the page around it.
@@ -141,6 +143,7 @@ final class SempFieldTextView: NSTextView {
         didSet { if placeholder != oldValue { needsDisplay = true } }
     }
     var onFocusChange: @MainActor (Bool) -> Void = { _ in }
+    var onEscape: @MainActor () -> Void = {}
     private var size: CGFloat = 0
     private var wantsFocus = false
 
@@ -164,6 +167,10 @@ final class SempFieldTextView: NSTextView {
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         autoresizingMask = [.width]
         isContinuousSpellCheckingEnabled = true
+        // Return sends the text, so nothing may be offered or changed in it at that moment.
+        isAutomaticSpellingCorrectionEnabled = false
+        isAutomaticTextCompletionEnabled = false
+        inlinePredictionType = .no
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
     }
@@ -229,6 +236,11 @@ final class SempFieldTextView: NSTextView {
             with: bounds, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes
         )
     }
+
+    /// Escape, which a text view otherwise answers with a list of words that complete the last one.
+    override func complete(_ sender: Any?) { onEscape() }
+
+    override func cancelOperation(_ sender: Any?) { onEscape() }
 
     override func becomeFirstResponder() -> Bool {
         defer { onFocusChange(true) }

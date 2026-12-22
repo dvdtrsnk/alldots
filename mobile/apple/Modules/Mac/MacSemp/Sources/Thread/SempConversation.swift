@@ -139,13 +139,21 @@ private extension SempConversation {
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .defaultScrollAnchor(.top, for: .alignment)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height - geometry.visibleRect.maxY < 120
             } action: { _, atEnd in isAtEnd = atEnd }
+            // A composer that grows or a window that shrinks does not cover the last message.
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, _ in
+                if isAtEnd { proxy.scrollTo(Self.end, anchor: .bottom) }
+            }
             .onChange(of: state.entries.last?.id) {
                 withAnimation(MacMetrics.animation) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            }
+            .onChange(of: state.entries.last?.replyPhase) { _, phase in
+                // An answer that has just come is read from its beginning.
+                guard isAtEnd, phase == .done, let last = state.entries.last, last.role == .assistant else { return }
+                withAnimation(MacMetrics.animation) { proxy.scrollTo(last.id, anchor: .top) }
             }
             .onChange(of: state.entries.first?.id) { _, first in
                 guard let anchor = firstBeforeOlder, first != anchor else { return }

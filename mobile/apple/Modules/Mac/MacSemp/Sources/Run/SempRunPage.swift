@@ -30,7 +30,8 @@ struct SempRunPage: View {
                 }
             }
             .macPage(
-                title: String(localized: "semp.run.title", bundle: .module), breadcrumb: SempCrumbs.semp(placement),
+                title: String(localized: "semp.run.title", bundle: .module), icon: SempCrumbs.run,
+                breadcrumb: SempCrumbs.semp(placement),
                 actions: { threadButton }
             )
             .accessibilityElement(children: .contain)

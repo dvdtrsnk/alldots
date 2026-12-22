@@ -48,7 +48,10 @@ struct SempApprovalsPage: View {
             onOpen: { store.send(.toggleDetails(approvalId: $0)) },
             onToggle: { ids in ids.forEach { store.send(.toggleDetails(approvalId: $0)) } }
         )
-        .macPage(title: String(localized: "semp.approvals.title", bundle: .module), breadcrumb: SempCrumbs.semp(placement))
+        .macPage(
+            title: String(localized: "semp.approvals.title", bundle: .module), icon: SempCrumbs.approvals,
+            breadcrumb: SempCrumbs.semp(placement)
+        )
         .macCommands(commands)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSempIdentifiers.approvals)

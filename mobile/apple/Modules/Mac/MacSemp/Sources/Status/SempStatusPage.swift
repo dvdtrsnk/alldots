@@ -30,7 +30,10 @@ struct SempStatusPage: View {
                 case .openMailbox(let mailboxId): navigator.open(.settings(.internetAccount(id: mailboxId)))
                 }
             }
-            .macPage(title: String(localized: "semp.status.title", bundle: .module), breadcrumb: SempCrumbs.semp(placement))
+            .macPage(
+                title: String(localized: "semp.status.title", bundle: .module), icon: SempCrumbs.status,
+                breadcrumb: SempCrumbs.semp(placement)
+            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSempIdentifiers.status)
     }
@@ -230,7 +233,7 @@ private struct SempIssueRow: View {
                         }
                     }
                 }
-                .buttonStyle(.macPrimary)
+                .buttonStyle(.sempOutline)
                 .disabled(issue.busy)
                 .accessibilityIdentifier(MacSempIdentifiers.issueFix)
             }
