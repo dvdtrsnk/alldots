@@ -92,6 +92,20 @@ final class CalendarEditorTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setTitle("Dinner"), .cancelScope])
     }
 
+    func testQuittingAsksOnTheSpotAndNotInASheet() async {
+        let (editor, model) = editor()
+        await publish(details(asking: true), by: model, to: editor)
+        asker.scopeNow = { [details] in
+            model.publish(details(false, nil))
+            return .thisEvent
+        }
+        editor.stopAsking()
+        editor.binding(.title).wrappedValue = "Dinner"
+        editor.finishNow()
+        XCTAssertEqual(model.actions, [.applyScope(.thisEvent), .setTitle("Dinner")])
+        XCTAssertEqual(asker.answers.count, 1, "Only the sheet from before the app quit")
+    }
+
     func testARefusalIsToldOnceAndDismissed() async {
         let (editor, model) = editor()
         await publish(details(notice: .rejected), by: model, to: editor)
@@ -130,6 +144,7 @@ final class CalendarEditorTests: XCTestCase {
 private final class ScriptedCalendarAsking: CalendarAsking {
 
     private(set) var answers: [@MainActor (CalendarChangeScope?) -> Void] = []
+    var scopeNow: @MainActor () -> CalendarChangeScope? = { nil }
     private(set) var told: [FailureKind?] = []
     private(set) var done: [@MainActor () -> Void] = []
 
@@ -137,7 +152,7 @@ private final class ScriptedCalendarAsking: CalendarAsking {
         answers.append(answer)
     }
 
-    func askScopeNow() -> CalendarChangeScope? { .thisEvent }
+    func askScopeNow() -> CalendarChangeScope? { scopeNow() }
 
     func tell(_ failure: FailureKind?, near window: NSWindow?, done: @escaping @MainActor () -> Void) {
         told.append(failure)

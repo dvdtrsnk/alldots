@@ -82,6 +82,7 @@ final class CalendarDesk {
     // MARK: - Private
     private func quit() {
         boards.compactMap(\.board).forEach(leave)
+        editors.forEach { $0.stopAsking() }
         editors.forEach { $0.finishNow() }
         guard !editors.isEmpty || !forms.isEmpty else { return }
         // The device takes a write a moment after it was asked for.
