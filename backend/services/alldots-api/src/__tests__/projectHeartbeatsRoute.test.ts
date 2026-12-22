@@ -772,7 +772,7 @@ describe("creating and changing a heartbeat in a personal tenant", () => {
       headers: { ...session.headers, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    return { status: res.status, body: (await res.json()) };
+    return { status: res.status, body: await res.json() };
   }
 
   /** Every heartbeat row of the tenant, as the superuser reads it. */
