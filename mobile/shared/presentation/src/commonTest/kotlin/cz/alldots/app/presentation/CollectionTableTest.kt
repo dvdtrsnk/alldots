@@ -274,7 +274,8 @@ class CollectionTableTest : MainDispatcherTest() {
             vm.onAction(CollectionAction.Refresh)
             runCurrent()
             assertEquals(3, fake.calls.count { it == "refreshSchema" })
-            assertTrue(vm.state.value.table!!.columns.first { it.propertyKey == "tags" }.options.none { it.key == "later" })
+            val unknown = vm.state.value.table!!.columns.first { it.propertyKey == "tags" }
+            assertTrue(unknown.options.none { it.key == "later" })
 
             val tags = projectsDb.properties.map { property ->
                 if (property.key != "tags") property
@@ -287,7 +288,8 @@ class CollectionTableTest : MainDispatcherTest() {
             runCurrent()
             val content = vm.cell("p2", "tags").content as FieldContent.Choices
             assertEquals(listOf("Later"), content.options.map { it.label })
-            assertTrue(vm.state.value.table!!.columns.first { it.propertyKey == "tags" }.options.any { it.key == "later" })
+            val known = vm.state.value.table!!.columns.first { it.propertyKey == "tags" }
+            assertTrue(known.options.any { it.key == "later" })
             val asked = fake.calls.count { it == "refreshSchema" }
             vm.onAction(CollectionAction.Refresh)
             runCurrent()

@@ -98,7 +98,9 @@ class WakeSettingsViewModel internal constructor(
     private var loadWaits = false
 
     init {
-        wake.settings.onEach { settings -> update { stateOf(settings, it.failure, it.loaded) } }.launchIn(viewModelScope)
+        wake.settings
+            .onEach { settings -> update { stateOf(settings, it.failure, it.loaded) } }
+            .launchIn(viewModelScope)
     }
 
     override fun onAction(action: WakeSettingsAction) {

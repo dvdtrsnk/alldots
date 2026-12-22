@@ -55,7 +55,8 @@ class SleepFollowChangesTest : MainDispatcherTest() {
         }
 
     @Test fun `a night nobody touched follows its new times and a draft in hand stays`() = runTest(dispatcher) {
-        val moved = sleepContent(sleepOverview(night = sleepFridayNight(changed = true).copy(bed = sleepClock("22:00"))))
+        val moved =
+            sleepContent(sleepOverview(night = sleepFridayNight(changed = true).copy(bed = sleepClock("22:00"))))
         for ((edits, expected) in listOf(false to 22 * 60, true to 21 * 60)) {
             val vm = sleep(FakeSleepRepository(sleepContent(), moved), startOnNight = true)
             vm.onAction(SleepAction.FollowChanges)
