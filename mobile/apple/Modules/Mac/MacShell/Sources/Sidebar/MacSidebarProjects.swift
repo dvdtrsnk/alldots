@@ -1,0 +1,327 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// The projects in the sidebar: the pinned ones, then all of them as a tree, each with its subprojects under a
+/// triangle. A project dragged onto another goes under it, and onto the heading to the top level.
+struct MacSidebarProjects: View {
+
+    // MARK: - Dependencies
+    @ObservedObject var window: MacWindowModel
+    let shell: MacShellModel
+    @ObservedObject private var store: ScreenStore<CollectionState, CollectionAction, CollectionEffect>
+    @ObservedObject private var preferences: MacShellPreferences
+    @State private var isHeaderTargeted = false
+
+    // MARK: - Init
+    init(window: MacWindowModel, shell: MacShellModel) {
+        self.window = window
+        self.shell = shell
+        store = shell.projects
+        preferences = shell.preferences
+    }
+
+    // MARK: - Body
+    var body: some View {
+        let outline = ProjectOutline(sections: store.state.sections)
+        VStack(alignment: .leading, spacing: 1) {
+            pinned(outline)
+            MacSidebarHeader(section: .projects, title: "sidebar.projects", preferences: preferences) {
+                Button { window.create(.project()) } label: { Image(systemName: "plus") }
+                    .buttonStyle(.macIcon)
+                    .macHelp(Text("project.new", bundle: .module))
+                    .accessibilityIdentifier(MacShellIdentifiers.newProject)
+            }
+            .background {
+                if isHeaderTargeted {
+                    RoundedRectangle(cornerRadius: MacMetrics.Radius.small).fill(dropFill).padding(.top, 14)
+                }
+            }
+            .dropDestination(for: MacSempDrag.self) { drags, _ in
+                drags.compactMap(\.projectId).forEach { store.send(.tree(.clearParent(projectId: $0))) }
+                return true
+            } isTargeted: { isHeaderTargeted = $0 }
+            if !preferences.isCollapsed(.projects) { tree(outline) }
+        }
+    }
+}
+
+// MARK: - Subviews
+private extension MacSidebarProjects {
+
+    var dropFill: Color { Theme.Colors.appAccent.opacity(Theme.Opacity.selectedFill) }
+
+    @ViewBuilder
+    func pinned(_ outline: ProjectOutline) -> some View {
+        let projects = shell.content?.projects ?? []
+        if !projects.isEmpty {
+            MacSidebarHeader(section: .pinned, title: "sidebar.pinned", preferences: preferences)
+            if !preferences.isCollapsed(.pinned) {
+                ForEach(projects) { project in
+                    // A pinned project the list leaves out, as a closed one, still has its row.
+                    let rows = outline.rows(from: [project.id]) { preferences.expanded.contains("pinned." + $0) }
+                    if rows.isEmpty {
+                        row(.init(node: .init(project), depth: 0, isExpanded: false), outline, prefix: "pinned.")
+                    } else {
+                        ForEach(rows) { row($0, outline, prefix: "pinned.") }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    func tree(_ outline: ProjectOutline) -> some View {
+        MacSidebarItemRow(item: MacSidebarItem("allProjects", .allProjects), window: window)
+        ForEach(outline.rows(from: outline.roots, isExpanded: preferences.expanded.contains)) {
+            row($0, outline, prefix: "")
+        }
+        if outline.isEmpty, store.state.phase == .error {
+            Button { store.send(.retry) } label: {
+                Text("sidebar.projects.failed", bundle: .module).font(MacTypography.caption)
+            }
+            .buttonStyle(.macQuiet)
+        }
+    }
+
+    func row(_ row: ProjectOutline.Row, _ outline: ProjectOutline, prefix: String) -> some View {
+        MacProjectRow(
+            row: row, prefix: prefix, outline: outline, window: window, shell: shell, preferences: preferences
+        )
+    }
+}
+
+/// One project of the tree. Under the pointer its icon turns into the triangle that opens its subprojects, and the
+/// buttons for its menu and a new subproject show.
+private struct MacProjectRow: View {
+
+    // MARK: - Dependencies
+    let row: ProjectOutline.Row
+    /// Tells the rows of the pinned projects from the tree's.
+    let prefix: String
+    let outline: ProjectOutline
+    @ObservedObject var window: MacWindowModel
+    let shell: MacShellModel
+    @ObservedObject var preferences: MacShellPreferences
+
+    // MARK: - State
+    @State private var isHovering = false
+    @State private var isTargeted = false
+    @State private var isRenaming = false
+    @State private var title = ""
+
+    // MARK: - Body
+    var body: some View {
+        Button {
+            window.open(destination, MacDisposition.requested ?? .current)
+        } label: {
+            HStack(spacing: 6) {
+                Color.clear.frame(width: 20, height: 20)
+                Text(verbatim: name).font(MacTypography.body).lineLimit(1)
+                Spacer(minLength: 0)
+                if isHovering { Color.clear.frame(width: 46) }
+            }
+            .padding(.leading, 6 + CGFloat(row.depth) * 14)
+            .padding(.trailing, 4)
+            .frame(height: MacMetrics.rowHeight)
+            .macRow(isSelected: window.current.destination == destination)
+            .opacity(row.node.isDimmed ? Theme.Opacity.dimmed : 1)
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .overlay(alignment: .leading) { leading.padding(.leading, 6 + CGFloat(row.depth) * 14) }
+        .overlay(alignment: .trailing) { if isHovering { trailing.padding(.trailing, 2) } }
+        .background {
+            if isTargeted {
+                RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
+                    .fill(Theme.Colors.appAccent.opacity(Theme.Opacity.selectedFill))
+            }
+        }
+        .onHover { isHovering = $0 }
+        .contextMenu { menu }
+        .sempDraggable(SempTarget(kind: .project, title: name, itemId: row.id))
+        .dropDestination(for: MacSempDrag.self) { drags, _ in drop(drags) } isTargeted: { isTargeted = $0 }
+        .task(id: isTargeted) { await openUnderDrag() }
+        .macPopover(isPresented: $isRenaming, edge: .trailing, width: 260) { renameField }
+        .accessibilityIdentifier(MacShellIdentifiers.projectPrefix + prefix + row.id)
+    }
+}
+
+// MARK: - Subviews
+private extension MacProjectRow {
+
+    var destination: MacDestination { .project(id: row.id) }
+
+    var name: String {
+        row.node.title.isEmpty ? String(localized: "project.untitled", bundle: .module) : row.node.title
+    }
+
+    @ViewBuilder var leading: some View {
+        if !row.node.children.isEmpty, isHovering {
+            Button { toggle() } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 4))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(row.isExpanded ? "sidebar.collapse" : "sidebar.expand", bundle: .module))
+            .accessibilityIdentifier(MacShellIdentifiers.projectTogglePrefix + prefix + row.id)
+        } else {
+            MacPageIconView(
+                MacPageIcon(symbol: "folder.fill", hex: row.node.color ?? "#8E8E93"), size: 20, style: .symbol
+            )
+            .allowsHitTesting(false)
+        }
+    }
+
+    var trailing: some View {
+        HStack(spacing: 0) {
+            Menu { menu } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .macHelp(Text("project.more", bundle: .module))
+            Button { addSubproject() } label: { Image(systemName: "plus") }
+                .macHelp(Text("project.newSubproject", bundle: .module))
+        }
+        .buttonStyle(.macRowIcon)
+    }
+
+    var renameField: some View {
+        TextField(text: $title) { Text("project.name", bundle: .module) }
+            .textFieldStyle(.roundedBorder)
+            .onSubmit {
+                isRenaming = false
+                let new = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !new.isEmpty, new != row.node.title { shell.projectEdits.rename(row.id, to: new) }
+            }
+            .padding(10)
+            .accessibilityIdentifier(MacShellIdentifiers.renameField)
+    }
+
+    @ViewBuilder var menu: some View {
+        MacOpenActions(destination: destination, window: window)
+        Divider()
+        Button { addSubproject() } label: { Text("project.newSubproject", bundle: .module) }
+        Button { title = row.node.title; isRenaming = true } label: { Text("project.rename", bundle: .module) }
+        Menu {
+            ForEach(ProjectStatus.allCases, id: \.self) { status in
+                Toggle(isOn: Binding(
+                    get: { row.node.status == status.rawValue },
+                    set: { _ in shell.projectEdits.setStatus(row.id, status.rawValue) }
+                )) { Text(status.title, bundle: .module) }
+            }
+        } label: {
+            Text("project.status", bundle: .module)
+        }
+        let isPinned = shell.content?.projects.contains { $0.id == row.id } ?? false
+        Button { shell.projectEdits.setPinned(row.id, !isPinned) } label: {
+            Text(isPinned ? "project.unpin" : "project.pin", bundle: .module)
+        }
+        Divider()
+        Button {
+            shell.projects.send(.tree(.openMovePicker(projectId: row.id)))
+            window.isMovingProject = true
+        } label: {
+            Text("project.moveUnder", bundle: .module)
+        }
+        if row.node.hasParent {
+            Button { shell.projects.send(.tree(.clearParent(projectId: row.id))) } label: {
+                Text("project.topLevel", bundle: .module)
+            }
+        }
+        Divider()
+        Button(role: .destructive) { shell.projectEdits.trash(row.id, title: name) } label: {
+            Text("project.trash", bundle: .module)
+        }
+    }
+}
+
+// MARK: - Actions
+private extension MacProjectRow {
+
+    func toggle() {
+        withAnimation(MacMetrics.animation) { preferences.toggleExpanded(prefix + row.id) }
+    }
+
+    func addSubproject() {
+        preferences.expand(prefix + row.id)
+        window.create(.project(parentId: row.id))
+    }
+
+    func drop(_ drags: [MacSempDrag]) -> Bool {
+        let moved = drags.compactMap(\.projectId).filter { outline.accepts($0, under: row.id) }
+        moved.forEach { shell.projects.send(.tree(.move(projectId: $0, parentId: row.id))) }
+        if !moved.isEmpty { preferences.expand(prefix + row.id) }
+        return !moved.isEmpty
+    }
+
+    /// A drag that rests on a closed project opens it, to be dropped on a project below.
+    func openUnderDrag() async {
+        guard isTargeted, !row.isExpanded, !row.node.children.isEmpty else { return }
+        guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
+        toggle()
+    }
+}
+
+/// The statuses of a project, by the keys the server stores.
+enum ProjectStatus: String, CaseIterable {
+
+    case inProgress, longTerm, done, archived
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .inProgress: "project.status.inProgress"
+        case .longTerm: "project.status.longTerm"
+        case .done: "project.status.done"
+        case .archived: "project.status.archived"
+        }
+    }
+}
+
+// MARK: - Drag
+extension MacSempDrag {
+
+    /// The project the drag carries.
+    var projectId: String? { target.kind == .project ? target.itemId : nil }
+}
+
+// MARK: - Pinned
+private extension ProjectOutline.Node {
+
+    init(_ project: OverviewProject) {
+        self.init(
+            id: project.id, title: project.name, color: project.color, status: project.status, isDimmed: false,
+            hasParent: false
+        )
+    }
+}
+
+/// A button on a row, smaller than one of a header.
+struct MacRowIconButtonStyle: ButtonStyle {
+
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 22, height: 22)
+            .background(
+                Color.primary.opacity(isHovering ? MacMetrics.Fill.selected : 0), in: .rect(cornerRadius: 5)
+            )
+            .contentShape(.rect)
+            .onHover { isHovering = $0 }
+    }
+}
+
+// MARK: - Style
+extension ButtonStyle where Self == MacRowIconButtonStyle {
+
+    static var macRowIcon: MacRowIconButtonStyle { MacRowIconButtonStyle() }
+}

@@ -1,118 +1,349 @@
 import AppKit
+import Combine
 import MacKit
+import MacShell
 
-/// The menu bar of the app.
+/// The menu bar of the app. It is made anew when the window in front, its page or the commands the page offers
+/// change, so every item says and does what is right for what the person sees. A command of the page wins over an item
+/// of the app with the same keys.
 @MainActor
 final class MacMainMenu: NSObject {
 
     // MARK: - Properties
     let menu = NSMenu()
     private let windows: MacWindows
+    private let composition: MacAppComposition
+    private var observations: Set<AnyCancellable> = []
+    /// The keys the commands of the page took.
+    private var taken: Set<MacShortcut> = []
+    private var keys: Any?
 
     // MARK: - Init
-    init(windows: MacWindows) {
+    init(windows: MacWindows, composition: MacAppComposition) {
         self.windows = windows
+        self.composition = composition
         super.init()
-        add(applicationMenu)
-        add(fileMenu)
-        add(editMenu)
-        add(goMenu)
-        let window = windowMenu
-        add(window)
-        NSApp.windowsMenu = window
+        windows.changes
+            .merge(with: composition.preferences.objectWillChange)
+            .debounce(for: .milliseconds(30), scheduler: DispatchQueue.main)
+            .sink { [weak self] in MainActor.assumeIsolated { self?.build() } }
+            .store(in: &observations)
+        build()
+        followKeysByPlace()
     }
 
-    private func add(_ submenu: NSMenu) {
-        let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
-        item.submenu = submenu
-        menu.addItem(item)
+    var dockMenu: NSMenu {
+        let menu = NSMenu()
+        guard windows.active != nil else { return menu }
+        for creation in [MacCreation.task, .event, .capture] {
+            menu.addItem(MacActionMenuItem(title: creation.title) { [weak self] in
+                NSApp.activate()
+                self?.windows.active?.create(creation.what)
+            })
+        }
+        menu.addItem(.separator())
+        menu.addItem(item("menu.file.newWindow") { $0.open() })
+        return menu
+    }
+}
+
+// MARK: - Building
+private extension MacMainMenu {
+
+    var window: MacWindowModel? { windows.active }
+    var commands: [MacCommand] { window?.frontContexts.flatMap(\.commands) ?? [] }
+
+    func build() {
+        // A menu that is open would lose its items under the pointer.
+        guard menu.highlightedItem == nil else { return }
+        let commands = commands
+        taken = Set(commands.filter(\.isEnabled).compactMap(\.shortcut))
+        var menus = [application, file(commands), edit(commands), view(commands)]
+        let page = commands.filter { $0.menu == .page }
+        if !page.isEmpty, let context = window?.pageContext {
+            menus.append(submenu(context.destination.kindTitle, items(of: page)))
+        }
+        menus.append(goMenu)
+        let windowMenu = windowMenu
+        let help = NSMenu(title: String(localized: "menu.help"))
+        menus += [windowMenu, help]
+        menu.items = menus.map { submenu in
+            let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            return item
+        }
+        NSApp.windowsMenu = windowMenu
+        NSApp.helpMenu = help
+    }
+
+    func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
+        let menu = NSMenu(title: title)
+        menu.autoenablesItems = true
+        items.forEach(menu.addItem)
+        return menu
+    }
+
+    /// The commands of the page for `menu`, after a separator.
+    func added(_ commands: [MacCommand], to menu: MacCommand.Menu) -> [NSMenuItem] {
+        let items = items(of: commands.filter { $0.menu == menu })
+        return items.isEmpty ? [] : [.separator()] + items
+    }
+
+    func items(of commands: [MacCommand]) -> [NSMenuItem] {
+        var used: Set<MacShortcut> = []
+        return commands.map { command in
+            let item = MacActionMenuItem(title: command.title, action: command.action)
+            item.isAvailable = command.isEnabled
+            item.state = command.isOn ? .on : .off
+            item.image = command.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            // Two pages in front may offer the same keys; the first one has them.
+            if let shortcut = command.shortcut, used.insert(shortcut).inserted { item.set(shortcut) }
+            return item
+        }
     }
 }
 
 // MARK: - Menus
 private extension MacMainMenu {
 
-    var applicationMenu: NSMenu {
-        let menu = NSMenu(title: "Alldots")
-        menu.addItem(own("menu.app.settings", #selector(openSettings), ","))
-        menu.addItem(.separator())
-        menu.addItem(standard("menu.app.hide", #selector(NSApplication.hide(_:)), "h"))
-        menu.addItem(standard("menu.app.quit", #selector(NSApplication.terminate(_:)), "q"))
-        return menu
+    var application: NSMenu {
+        let services = NSMenuItem(title: String(localized: "menu.app.services"), action: nil, keyEquivalent: "")
+        let servicesMenu = NSMenu()
+        services.submenu = servicesMenu
+        NSApp.servicesMenu = servicesMenu
+        return submenu("Alldots", [
+            item("menu.app.about") { $0.openSettings(.about) },
+            .separator(),
+            item("menu.app.settings", MacShortcut(","), isOn: window != nil) { $0.openSettings(.profile) },
+            .separator(),
+            services,
+            .separator(),
+            standard("menu.app.hide", #selector(NSApplication.hide(_:)), MacShortcut("h")),
+            standard(
+                "menu.app.hideOthers", #selector(NSApplication.hideOtherApplications(_:)),
+                MacShortcut("h", [.command, .option])
+            ),
+            standard("menu.app.showAll", #selector(NSApplication.unhideAllApplications(_:))),
+            .separator(),
+            standard("menu.app.quit", #selector(NSApplication.terminate(_:)), MacShortcut("q"))
+        ])
     }
 
-    var fileMenu: NSMenu {
-        let menu = NSMenu(title: String(localized: "menu.file"))
-        menu.addItem(own("menu.file.newWindow", #selector(newWindow), "N"))
-        menu.addItem(standard("menu.file.closeWindow", #selector(NSWindow.performClose(_:)), "w"))
-        return menu
+    func file(_ commands: [MacCommand]) -> NSMenu {
+        let creations: [NSMenuItem] = [
+            (MacCreation.task, MacShortcut("n")), (.event, MacShortcut("e", [.command, .shift])),
+            (.project, MacShortcut("p", [.command, .shift])), (.capture, MacShortcut("i", [.command, .shift])),
+            (.mail, MacShortcut("m", [.command, .shift]))
+        ].map { creation, shortcut in
+            own(creation.title, shortcut) { $0.create(creation.what) }
+        }
+        return submenu(String(localized: "menu.file"), creations + added(commands, to: .file) + [
+            .separator(),
+            tab("menu.file.newTab", MacShortcut("t")) { $0.newTab() },
+            item("menu.file.newWindow", MacShortcut("n", [.command, .shift])) { $0.open() },
+            tab("menu.file.reopenTab", MacShortcut("t", [.command, .shift]), isOn: window?.canReopen ?? false) {
+                $0.reopenTab()
+            },
+            .separator(),
+            closeTab,
+            standard(
+                "menu.file.closeWindow", #selector(NSWindow.performClose(_:)), MacShortcut("w", [.command, .shift])
+            )
+        ])
     }
 
-    var editMenu: NSMenu {
-        let menu = NSMenu(title: String(localized: "menu.edit"))
-        menu.addItem(standard("menu.edit.undo", Selector(("undo:")), "z"))
-        menu.addItem(standard("menu.edit.redo", Selector(("redo:")), "Z"))
-        menu.addItem(.separator())
-        menu.addItem(standard("menu.edit.cut", #selector(NSText.cut(_:)), "x"))
-        menu.addItem(standard("menu.edit.copy", #selector(NSText.copy(_:)), "c"))
-        menu.addItem(standard("menu.edit.paste", #selector(NSText.paste(_:)), "v"))
-        menu.addItem(standard("menu.edit.selectAll", #selector(NSText.selectAll(_:)), "a"))
-        return menu
+    /// ⌘W closes the tab, and a window without tabs, as the Settings, itself.
+    var closeTab: NSMenuItem {
+        item("menu.file.closeTab", MacShortcut("w")) { windows in
+            if let model = windows.keyModel {
+                model.closeActiveTab()
+            } else {
+                NSApp.keyWindow?.performClose(nil)
+            }
+        }
+    }
+
+    func edit(_ commands: [MacCommand]) -> NSMenu {
+        let find = submenu(String(localized: "menu.edit.spelling"), [
+            standard("menu.edit.showSpelling", #selector(NSText.showGuessPanel(_:)), MacShortcut(":")),
+            standard("menu.edit.checkSpelling", #selector(NSText.checkSpelling(_:)), MacShortcut(";")),
+            standard("menu.edit.spellWhileTyping", #selector(NSTextView.toggleContinuousSpellChecking(_:)))
+        ])
+        let spelling = NSMenuItem(title: find.title, action: nil, keyEquivalent: "")
+        spelling.submenu = find
+        return submenu(String(localized: "menu.edit"), [
+            standard("menu.edit.undo", Selector(("undo:")), MacShortcut("z")),
+            standard("menu.edit.redo", Selector(("redo:")), MacShortcut("z", [.command, .shift])),
+            .separator(),
+            standard("menu.edit.cut", #selector(NSText.cut(_:)), MacShortcut("x")),
+            standard("menu.edit.copy", #selector(NSText.copy(_:)), MacShortcut("c")),
+            standard("menu.edit.paste", #selector(NSText.paste(_:)), MacShortcut("v")),
+            standard(
+                "menu.edit.pastePlain", #selector(NSTextView.pasteAsPlainText(_:)),
+                MacShortcut("v", [.command, .option, .shift])
+            ),
+            standard("menu.edit.delete", #selector(NSText.delete(_:))),
+            standard("menu.edit.selectAll", #selector(NSText.selectAll(_:)), MacShortcut("a"))
+        ] + added(commands, to: .edit) + [.separator(), spelling])
+    }
+
+    func view(_ commands: [MacCommand]) -> NSMenu {
+        let preferences = composition.preferences
+        let isHidden = preferences.isSidebarHidden
+        let isSempOpen = window?.isSempOpen ?? false
+        return submenu(String(localized: "menu.view"), [
+            tab(isHidden ? "menu.view.showSidebar" : "menu.view.hideSidebar", MacShortcut("\\")) { _ in
+                preferences.isSidebarHidden.toggle()
+            },
+            tab(isSempOpen ? "menu.view.hideSemp" : "menu.view.showSemp", MacShortcut("j")) { $0.toggleSemp() }
+        ] + added(commands, to: .view) + [
+            .separator(),
+            item("menu.view.zoomIn", MacShortcut("+"), isOn: preferences.canZoomIn) { _ in preferences.zoomIn() },
+            item("menu.view.zoomOut", MacShortcut("-"), isOn: preferences.canZoomOut) { _ in preferences.zoomOut() },
+            item("menu.view.zoomReset", MacShortcut("0")) { _ in preferences.zoomReset() },
+            .separator(),
+            standard(
+                "menu.view.fullScreen", #selector(NSWindow.toggleFullScreen(_:)), MacShortcut("f", [.command, .control])
+            )
+        ])
     }
 
     var goMenu: NSMenu {
-        let menu = NSMenu(title: String(localized: "menu.go"))
-        menu.addItem(own("menu.go.back", #selector(goBack), "["))
-        menu.addItem(own("menu.go.forward", #selector(goForward), "]"))
-        menu.addItem(.separator())
-        menu.addItem(own("menu.go.semp", #selector(toggleSemp), "j"))
-        return menu
+        let places = MacShellPlaces.areas(composition.shell).enumerated().map { index, place in
+            let shortcut = index < 9 ? MacShortcut("\(index + 1)", [.command, .control]) : nil
+            return own(place.title, shortcut) { $0.open(place.destination) }
+        }
+        return submenu(String(localized: "menu.go"), [
+            tab("menu.go.back", MacShortcut("["), isOn: window?.canGoBack ?? false) { $0.goBack() },
+            tab("menu.go.forward", MacShortcut("]"), isOn: window?.canGoForward ?? false) { $0.goForward() },
+            .separator(),
+            tab("menu.go.search", MacShortcut("k")) { $0.toggleSearch() },
+            tab("menu.go.today", MacShortcut("t", [.command, .control])) { $0.open(.journal()) },
+            .separator()
+        ] + places)
     }
 
     var windowMenu: NSMenu {
-        let menu = NSMenu(title: String(localized: "menu.window"))
-        menu.addItem(standard("menu.window.minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
-        menu.addItem(standard("menu.window.zoom", #selector(NSWindow.performZoom(_:)), ""))
-        return menu
+        submenu(String(localized: "menu.window"), [
+            standard("menu.window.minimize", #selector(NSWindow.performMiniaturize(_:)), MacShortcut("m")),
+            standard("menu.window.zoom", #selector(NSWindow.performZoom(_:))),
+            .separator(),
+            tab("menu.window.nextTab", MacShortcut("]", [.command, .shift])) { $0.selectTab(steps: 1) },
+            tab("menu.window.previousTab", MacShortcut("[", [.command, .shift])) { $0.selectTab(steps: -1) },
+            .separator(),
+            standard("menu.window.front", #selector(NSApplication.arrangeInFront(_:)))
+        ])
     }
+}
+
+// MARK: - Items
+private extension MacMainMenu {
 
     /// An item the responder chain answers.
-    func standard(_ title: String.LocalizationValue, _ action: Selector, _ key: String) -> NSMenuItem {
-        NSMenuItem(title: String(localized: title), action: action, keyEquivalent: key)
+    func standard(_ title: String.LocalizationValue, _ action: Selector, _ shortcut: MacShortcut? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: String(localized: title), action: action, keyEquivalent: "")
+        if let shortcut { item.set(shortcut) }
+        return item
     }
 
-    /// An item this object answers.
-    func own(_ title: String.LocalizationValue, _ action: Selector, _ key: String) -> NSMenuItem {
-        let item = standard(title, action, key)
-        item.target = self
+    /// An item of the app; it loses its keys to a command of the page that has the same.
+    func item(
+        _ title: String.LocalizationValue,
+        _ shortcut: MacShortcut? = nil,
+        isOn isAvailable: Bool = true,
+        action: @escaping @MainActor (MacWindows) -> Void
+    ) -> NSMenuItem {
+        let item = MacActionMenuItem(title: String(localized: title)) { [windows] in action(windows) }
+        item.isAvailable = isAvailable
+        if let shortcut, !taken.contains(shortcut) { item.set(shortcut) }
+        return item
+    }
+
+    /// An item that needs a window with someone signed in.
+    func tab(
+        _ title: String.LocalizationValue,
+        _ shortcut: MacShortcut? = nil,
+        isOn isAvailable: Bool = true,
+        action: @escaping @MainActor (MacWindowModel) -> Void
+    ) -> NSMenuItem {
+        own(String(localized: title), shortcut, isOn: isAvailable, action: action)
+    }
+
+    func own(
+        _ title: String,
+        _ shortcut: MacShortcut?,
+        isOn isAvailable: Bool = true,
+        action: @escaping @MainActor (MacWindowModel) -> Void
+    ) -> NSMenuItem {
+        let item = MacActionMenuItem(title: title) { [windows] in windows.active.map(action) }
+        item.isAvailable = isAvailable && window != nil
+        if let shortcut, !taken.contains(shortcut) { item.set(shortcut) }
         return item
     }
 }
 
-// MARK: - Actions
-extension MacMainMenu: NSMenuItemValidation {
+// MARK: - Keys by place
+private extension MacMainMenu {
 
-    @objc
-    private func openSettings() { windows.openSettings(.profile) }
-
-    @objc
-    private func newWindow() { windows.open() }
-
-    @objc
-    private func goBack() { windows.active?.goBack() }
-
-    @objc
-    private func goForward() { windows.active?.goForward() }
-
-    @objc
-    private func toggleSemp() { windows.active?.toggleSemp() }
-
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        switch item.action {
-        case #selector(goBack): windows.active?.canGoBack ?? false
-        case #selector(goForward): windows.active?.canGoForward ?? false
-        case #selector(toggleSemp): windows.active != nil
-        default: true
+    /// The shortcuts whose characters a Czech or another national keyboard has elsewhere or only with Shift, by the
+    /// place of the key: the digits, the brackets, the backslash, plus and minus. ⌃Tab is read here because a menu
+    /// item shows only one of the two ways to the next tab.
+    func followKeysByPlace() {
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.takes(event) ?? false } ? nil : event
         }
+    }
+
+    func takes(_ event: NSEvent) -> Bool {
+        guard let model = windows.keyModel, !model.isCovered else { return false }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
+            model.selectTab(steps: flags.contains(.shift) ? -1 : 1)
+            return true
+        }
+        guard flags == .command || flags == [.command, .shift], let key = Self.places[event.keyCode],
+              !taken.contains(MacShortcut(key, flags))
+        else { return false }
+        return flags == .command ? press(key, model) : pressShifted(key, model)
+    }
+
+    static var places: [UInt16: String] {
+        [
+            18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0", 33: "[",
+            30: "]", 42: "\\", 24: "+", 27: "-"
+        ]
+    }
+
+    func press(_ key: String, _ model: MacWindowModel) -> Bool {
+        let preferences = composition.preferences
+        switch key {
+        case "[": model.goBack()
+        case "]": model.goForward()
+        case "\\": preferences.isSidebarHidden.toggle()
+        case "+": preferences.zoomIn()
+        case "-": preferences.zoomOut()
+        case "0": preferences.zoomReset()
+        default: Int(key).map(model.selectTab(number:))
+        }
+        return true
+    }
+
+    func pressShifted(_ key: String, _ model: MacWindowModel) -> Bool {
+        switch key {
+        case "[": model.selectTab(steps: -1)
+        case "]": model.selectTab(steps: 1)
+        case "+": composition.preferences.zoomIn()
+        default: return false
+        }
+        return true
+    }
+}
+
+// MARK: - Keys
+private extension NSMenuItem {
+
+    func set(_ shortcut: MacShortcut) {
+        keyEquivalent = shortcut.key
+        keyEquivalentModifierMask = shortcut.modifiers
     }
 }

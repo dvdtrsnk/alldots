@@ -1,0 +1,311 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// The content of one window of a signed-in person: the sidebar, the tabs over the page with the peek beside it, and
+/// the Semp panel. In a narrow window the peek and the panel float over the page instead of squeezing it.
+public struct MacShellView: View {
+
+    // MARK: - Dependencies
+    @ObservedObject private var window: MacWindowModel
+    @ObservedObject private var preferences: MacShellPreferences
+    @ObservedObject private var projects: ScreenStore<CollectionState, CollectionAction, CollectionEffect>
+    private let shell: MacShellModel
+
+    // MARK: - State
+    /// Whether the hidden sidebar slid in over the page.
+    @State private var isSidebarOver = false
+    @State private var isFullScreen = false
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
+
+    // MARK: - Init
+    public init(window: MacWindowModel, shell: MacShellModel) {
+        self.window = window
+        self.shell = shell
+        preferences = shell.preferences
+        projects = shell.projects
+    }
+
+    // MARK: - Body
+    public var body: some View {
+        GeometryReader { proxy in
+            let layout = layout(width: proxy.size.width)
+            HStack(spacing: 0) {
+                if !preferences.isSidebarHidden {
+                    sidebar.frame(width: preferences.sidebarWidth)
+                    MacResizeHandle(
+                        width: $preferences.sidebarWidth, range: MacShellPreferences.sidebarWidths,
+                        standard: MacShellPreferences.sidebarDefault, identifier: MacShellIdentifiers.sidebarEdge
+                    )
+                    .zIndex(1)
+                }
+                VStack(spacing: 0) {
+                    strip
+                    Rectangle().fill(MacColors.separator).frame(height: 1)
+                    content(layout)
+                }
+            }
+            .overlay(alignment: .leading) { if preferences.isSidebarHidden { slidingSidebar } }
+        }
+        .overlay { floating }
+        // The rows and buttons of the shell have their keys in the menu bar; a focus ring on one of them after a click
+        // would only be noise. The pages keep theirs.
+        .focusEffectDisabled()
+        .ignoresSafeArea()
+        .background(MacColors.page)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MacShellIdentifiers.shell)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            isFullScreen = NSApp.keyWindow?.styleMask.contains(.fullScreen) ?? false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
+            isFullScreen = false
+        }
+    }
+}
+
+// MARK: - Layout
+private extension MacShellView {
+
+    /// How the space beside the sidebar is shared.
+    struct Layout {
+
+        /// Whether the peek stands beside the page rather than over it, and the same for the panel.
+        let peekIsInline: Bool
+        let panelIsInline: Bool
+        /// The widths they get, which leave a strip of the page visible.
+        let peek: CGFloat
+        let panel: CGFloat
+    }
+
+    /// The narrowest a page gets before what is beside it floats over it.
+    static var pageMinimum: CGFloat { 440 }
+
+    func layout(width: CGFloat) -> Layout {
+        let content = width - (preferences.isSidebarHidden ? 0 : preferences.sidebarWidth)
+        let panel = min(preferences.panelWidth, content - 60)
+        let panelIsInline = content - panel >= Self.pageMinimum
+        let left = window.isSempOpen && panelIsInline ? content - panel : content
+        let peek = min(preferences.peekWidth, left - 60)
+        return Layout(
+            peekIsInline: left - peek >= Self.pageMinimum, panelIsInline: panelIsInline, peek: peek, panel: panel
+        )
+    }
+
+    func animated(_ change: () -> Void) {
+        withAnimation(reduceMotion ? nil : MacMetrics.animation, change)
+    }
+}
+
+// MARK: - Sidebar
+private extension MacShellView {
+
+    var sidebar: some View {
+        MacSidebar(window: window, shell: shell) {
+            animated {
+                preferences.isSidebarHidden.toggle()
+                isSidebarOver = false
+            }
+        }
+    }
+
+    /// While the sidebar is hidden, the pointer at the window's left edge slides it in, and leaving it out again.
+    var slidingSidebar: some View {
+        ZStack(alignment: .leading) {
+            Color.clear
+                .frame(width: 6)
+                .contentShape(.rect)
+                .onHover { if $0 { animated { isSidebarOver = true } } }
+                .padding(.top, MacMetrics.tabStripHeight)
+            if isSidebarOver {
+                sidebar
+                    .frame(width: preferences.sidebarWidth)
+                    .overlay(alignment: .trailing) { Rectangle().fill(MacColors.separator).frame(width: 1) }
+                    .shadow(color: .black.opacity(0.18), radius: 18, x: 4)
+                    .onHover { if !$0 { animated { isSidebarOver = false } } }
+                    .transition(.move(edge: .leading))
+            }
+        }
+    }
+
+    var strip: some View {
+        let isHidden = preferences.isSidebarHidden
+        let makesRoom = isHidden && !isFullScreen
+        return MacTabStrip(
+            window: window,
+            inset: makesRoom ? 68 : 0,
+            showSidebar: isHidden ? { animated { preferences.isSidebarHidden = false } } : nil
+        )
+    }
+}
+
+// MARK: - Pages
+private extension MacShellView {
+
+    func content(_ layout: Layout) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                MacPagesHost(entry: window.current, keep: window.mounted) { place($0, window.tabNavigation) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if layout.peekIsInline { peek(layout) }
+            }
+            .overlay(alignment: .trailing) { if !layout.peekIsInline { floats { peek(layout) } } }
+            if layout.panelIsInline { panel(layout) }
+        }
+        .overlay(alignment: .trailing) { if !layout.panelIsInline { floats { panel(layout) } } }
+        .clipped()
+        .onChange(of: layout.panelIsInline, initial: true) { _, isInline in window.showsOnePanel = !isInline }
+    }
+
+    @ViewBuilder
+    func peek(_ layout: Layout) -> some View {
+        if let peek = window.activeTab.peek, layout.panelIsInline || !window.isSempOpen {
+            HStack(spacing: 0) {
+                MacResizeHandle(
+                    width: $preferences.peekWidth, range: MacShellPreferences.peekWidths,
+                    standard: MacShellPreferences.peekDefault, sizesTrailing: true,
+                    identifier: MacShellIdentifiers.peekEdge
+                )
+                .zIndex(1)
+                MacPagesHost(entry: peek.current, keep: window.mounted) { place($0, window.peekNavigation) }
+                    .frame(width: layout.peek)
+            }
+            .background(MacColors.page)
+        }
+    }
+
+    /// The Semp panel stays mounted while it is closed, so an answer goes on arriving and a draft is kept.
+    @ViewBuilder
+    func panel(_ layout: Layout) -> some View {
+        if let panel = window.panel {
+            HStack(spacing: 0) {
+                MacResizeHandle(
+                    width: $preferences.panelWidth, range: MacShellPreferences.panelWidths,
+                    standard: MacShellPreferences.panelDefault, sizesTrailing: true,
+                    identifier: MacShellIdentifiers.panelEdge
+                )
+                .zIndex(1)
+                MacPagesHost(entry: panel.current, keep: Set(panel.entries.suffix(4).map(\.id))) {
+                    place($0, window.panelNavigation)
+                }
+                .frame(width: layout.panel)
+                .modifier(MacSempDrop(objects: window.sempObjects))
+            }
+            .background(MacColors.page)
+            .frame(width: window.isSempOpen ? nil : 0, alignment: .leading)
+            .opacity(window.isSempOpen ? 1 : 0)
+            .allowsHitTesting(window.isSempOpen)
+            .accessibilityHidden(!window.isSempOpen)
+        }
+    }
+
+    func floats(@ViewBuilder _ content: () -> some View) -> some View {
+        content().compositingGroup().shadow(color: .black.opacity(0.2), radius: 16, x: -3)
+    }
+
+    func place(_ entry: MacPageEntry, _ navigation: MacPlaceNavigation) -> some View {
+        MacPlaceView(entry: entry, navigation: navigation, window: window, shell: shell)
+    }
+}
+
+// MARK: - Floating panels
+private extension MacShellView {
+
+    @ViewBuilder var floating: some View {
+        if window.isSearching {
+            MacFloatingPanel(width: 720, close: window.endSearch) { MacPalette(window: window, shell: shell) }
+        } else if let what = window.creating {
+            MacFloatingPanel(width: 560, close: window.endCreate) {
+                MacQuickCreateView(what: what, pages: shell.pages)
+                    .environment(\.macNavigator, MacNavigator(window.tabNavigation))
+                    .environment(\.macPages, shell.pages)
+                    .environment(\.screenModels, shell.pages.models)
+                    .environment(\.macPagePlacement, .window)
+                    .id(what)
+            }
+        } else if window.isMovingProject, let picker = projects.state.tree?.picker {
+            MacFloatingPanel(width: 520, close: endMove) {
+                MacMoveProjectView(picker: picker, send: { projects.send(.tree($0)) }, close: endMove)
+            }
+        }
+    }
+}
+
+// MARK: - Moving a project
+private extension MacShellView {
+
+    func endMove() {
+        window.isMovingProject = false
+        projects.send(.tree(.closeMovePicker))
+    }
+}
+
+/// One page in its place, with the environment a page reads.
+struct MacPlaceView: View {
+
+    // MARK: - Dependencies
+    let entry: MacPageEntry
+    let navigation: MacPlaceNavigation
+    let window: MacWindowModel
+    let shell: MacShellModel
+    @ObservedObject private var context: MacPageContext
+    @ObservedObject private var preferences: MacShellPreferences
+
+    // MARK: - Init
+    init(entry: MacPageEntry, navigation: MacPlaceNavigation, window: MacWindowModel, shell: MacShellModel) {
+        self.entry = entry
+        self.navigation = navigation
+        self.window = window
+        self.shell = shell
+        context = entry.context
+        preferences = shell.preferences
+    }
+
+    // MARK: - Body
+    var body: some View {
+        page
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(MacColors.page)
+            .environment(\.macPageContext, context)
+            .environment(\.macPagePlacement, context.placement)
+            .environment(\.macPageIsActive, context.isActive)
+            .environment(\.macNavigator, MacNavigator(navigation))
+            .environment(\.macPages, shell.pages)
+            .environment(\.screenModels, shell.pages.models)
+            .environment(\.macSempObjects, window.sempObjects)
+            .environment(\.macTextScale, preferences.textScale)
+            .tint(Theme.Colors.appAccent)
+    }
+
+    @ViewBuilder private var page: some View {
+        switch context.destination {
+        case .start: MacStartPage(window: window, shell: shell)
+        default: shell.pages.view(for: context.destination) ?? AnyView(MacPlaceholderPage(context.destination))
+        }
+    }
+}
+
+/// Takes the objects of the app dropped on the Semp panel into the next message.
+private struct MacSempDrop: ViewModifier {
+
+    let objects: MacSempObjects
+    @State private var isTargeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+                        .strokeBorder(Theme.Colors.appAccent, lineWidth: 2)
+                        .padding(4)
+                        .allowsHitTesting(false)
+                }
+            }
+            .dropDestination(for: MacSempDrag.self) { drags, _ in
+                objects.add(drags.map(\.target))
+                return true
+            } isTargeted: { isTargeted = $0 }
+    }
+}
