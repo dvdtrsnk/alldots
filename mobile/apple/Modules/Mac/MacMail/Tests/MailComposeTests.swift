@@ -82,10 +82,16 @@ final class MailComposeTests: XCTestCase {
     }
 
     // MARK: - Text
-    func testTheQuotedLinesOfAReplyAreQuiet() {
+    func testAReplyIsWrittenOverItsQuietQuote() {
         let view = MailComposeTextView(usingTextLayoutManager: true)
-        view.string = "Ahoj\n> citace"
-        view.quietQuotes()
+        view.write("Ahoj\n> citace")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
+        view.string = "Díky"
+        view.setSelectedRange(NSRange(location: 4, length: 0))
+        view.write("Díky\n\n> citace")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 4, length: 0))
+        view.write("Ahoj\n> citace")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
         let color = { (index: Int) in
             view.textStorage?.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
         }

@@ -30,8 +30,7 @@ struct MailTextEditor: NSViewRepresentable {
         view.autoresizingMask = .width
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         view.textContainer?.widthTracksTextView = true
-        view.string = text
-        view.quietQuotes()
+        view.write(text)
         let scroll = NSScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
@@ -47,14 +46,11 @@ struct MailTextEditor: NSViewRepresentable {
         view.isEditable = context.environment.isEnabled
         // The text of the view is the newer one while an input method composes a character in it.
         if view.string != text && !view.hasMarkedText() {
-            view.string = text
-            view.setSelectedRange(NSRange(location: 0, length: 0))
-            view.quietQuotes()
+            view.write(text)
         }
         if context.coordinator.answeredRequests != focusRequests {
             context.coordinator.answeredRequests = focusRequests
-            // The view may be on its way into the window.
-            DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+            view.takeFocus()
         }
     }
 
@@ -83,6 +79,23 @@ final class MailComposeTextView: NSTextView {
     // MARK: - Properties
     var onFiles: ([MailComposeFile]) -> Void = { _ in }
     var onEscape: (() -> Void)?
+
+    private var awaitsWindow = false
+
+    // MARK: - Focus
+    /// Takes the keyboard, once the view is in a window if it is on its way into one.
+    func takeFocus() {
+        awaitsWindow = window == nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if awaitsWindow && window != nil { takeFocus() }
+    }
 
     // MARK: - NSTextView
     override func cancelOperation(_ sender: Any?) {
@@ -114,7 +127,16 @@ final class MailComposeTextView: NSTextView {
         return true
     }
 
-    // MARK: - Quotes
+    // MARK: - Text
+    /// Shows `text` with the caret before it, because a reply is written over what it quotes, or where it is when the
+    /// text only grew under what is written.
+    func write(_ text: String) {
+        let caret = text.hasPrefix(string) ? selectedRange() : NSRange(location: 0, length: 0)
+        string = text
+        setSelectedRange(caret)
+        quietQuotes()
+    }
+
     /// Colours the lines that start with `>`, all of them or those of the paragraphs around `range`.
     func quietQuotes(around range: NSRange? = nil) {
         guard let storage = textStorage else { return }

@@ -16,6 +16,13 @@ extension View {
     }
 }
 
+// MARK: - Failure
+extension InternetConnectFailure {
+
+    /// Whether another password may help, so the person goes on in its field.
+    var isAboutThePassword: Bool { self == .wrongCredentials || self == .appPasswordRequired }
+}
+
 /// Signs an iCloud or another password account in again: its password (an app-specific one for iCloud) and, when it
 /// changed, its user name. The server checks the login before it keeps it, so the sheet stays with the reason when it
 /// is refused and closes when it is accepted.
@@ -62,6 +69,11 @@ private struct PasswordSignInSheet: View {
         }
         .onSubmit(submit)
         .disabled(signIn.submitting)
+        .onChange(of: signIn.submitting) { _, isSubmitting in
+            guard !isSubmitting, signIn.failure?.isAboutThePassword == true else { return }
+            // The fields take the keyboard again only once they are enabled.
+            Task { isPasswordFocused = true }
+        }
         .interactiveDismissDisabled(signIn.submitting)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSettingsIdentifiers.passwordSheet)

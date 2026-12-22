@@ -151,7 +151,8 @@ private extension MailPageContent {
                     MailDraftList(store: drafts)
                 } else {
                     MailThreadList(
-                        workspace: workspace, folderPurpose: folderPurpose, drafts: folderDrafts, perform: perform
+                        workspace: workspace, folderPurpose: folderPurpose, drafts: folderDrafts,
+                        addAccount: addAccount, perform: perform
                     )
                 }
             }
@@ -278,6 +279,12 @@ private extension MailPageContent {
         guard let command = MailKeys.command(press, face: face), command.isEnabled(face) else { return false }
         perform(command)
         return true
+    }
+
+    /// What a person without any account can do about the empty list.
+    var addAccount: (@MainActor () -> Void)? {
+        guard folders.state.phase == .content, folders.state.accounts.isEmpty else { return nil }
+        return { navigator.open(.settings(.internetAccounts)) }
     }
 
     var folderPurpose: String? {

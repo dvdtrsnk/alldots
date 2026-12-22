@@ -63,6 +63,20 @@ final class MailCompositionTests: XCTestCase {
         XCTAssertEqual(model.actions, [.addAddress("a@x.cz", field: .primary), .send(subject: "", body: "Ahoj")])
     }
 
+    func testAReplyIsWrittenBeforeItsQuoteComesAndAForwardIsNot() async {
+        let reply = MailComposeStart.reply(sourceEmailId: "e1", mailboxId: "m1", mode: .replyAll)
+        let composition = await composition(MailComposeState(), start: reply)
+        XCTAssertTrue(composition.isWritable)
+        XCTAssertFalse(composition.losesWriting)
+        composition.text = "Ahoj"
+        XCTAssertTrue(composition.losesWriting)
+        await publish(editing, to: composition)
+        XCTAssertEqual([composition.subject, composition.text], ["Re: Nabídka", "Ahoj> citace"])
+        XCTAssertTrue(composition.losesWriting)
+        let forward = MailComposeStart.reply(sourceEmailId: "e1", mailboxId: "m1", mode: .forward)
+        XCTAssertFalse(MailComposition(start: forward, models: ScriptedScreenModelFactory()).isWritable)
+    }
+
     func testWhatIsTypedWhileASaveIsUnderWayIsStillUnsaved() async {
         let composition = await composition(editing, start: .draft(draftId: "d1"))
         composition.text = "A"

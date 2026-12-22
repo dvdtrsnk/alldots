@@ -333,7 +333,7 @@ public enum MailThreadAction: Equatable, Sendable {
 
 public enum MailThreadEffect: Equatable, Sendable {
 
-    /// The thread was moved away; the screen goes back.
+    /// The thread was moved away or is gone; the screen goes back.
     case close
     case compose(MailComposeStart)
     case openTask(taskId: String)

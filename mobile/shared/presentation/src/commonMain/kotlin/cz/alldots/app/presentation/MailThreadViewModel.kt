@@ -86,9 +86,19 @@ class MailThreadViewModel internal constructor(
                     ensureActive()
                     show(result.value, sempDraft, marksRead)
                 }
-                is RepositoryResult.Failure -> update { it.failedLoad(result.kind) }
-                null -> update { it.failedLoad(null) }
+                is RepositoryResult.Failure -> loadFailed(result.kind, isQuiet = !marksRead)
+                null -> loadFailed(null, isQuiet = !marksRead)
             }
+        }
+    }
+
+    /** Nobody asked for a quiet load, so its failure is not told; a thread that is gone leaves the screen. */
+    private fun loadFailed(kind: FailureKind?, isQuiet: Boolean) {
+        val shown = state.value.phase == MailThreadPhase.CONTENT
+        when {
+            !isQuiet || !shown -> update { it.failedLoad(kind) }
+            kind == FailureKind.NOT_FOUND -> emit(MailThreadEffect.Close)
+            else -> update { it.copy(refreshing = false) }
         }
     }
 

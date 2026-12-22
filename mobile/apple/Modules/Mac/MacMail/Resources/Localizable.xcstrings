@@ -1665,6 +1665,38 @@
         }
       }
     },
+    "mail.noAccount" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatím není připojený žádný účet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No account is connected yet"
+          }
+        }
+      }
+    },
+    "mail.noAccount.add" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat účet…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Account…"
+          }
+        }
+      }
+    },
     "mail.notice.dismiss" : {
       "localizations" : {
         "cs" : {

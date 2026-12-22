@@ -49,7 +49,8 @@ struct MailComposeView: View {
                 case .close: finish()
                 }
             }
-            .task(id: composition.isSeeded) { if composition.isSeeded { await begin() } }
+            .task(id: composition.isWritable) { if composition.isWritable { await begin() } }
+            .onChange(of: composition.isSeeded, initial: true) { _, isSeeded in if isSeeded { showUsedCopies() } }
             .onChange(of: state.sendPhase) { _, phase in if phase == .sent { closeAfterSending() } }
             .onChange(of: session.closeRequests) { _, _ in leave() }
             .onChange(of: title, initial: true) { _, new in onTitle(new) }
@@ -106,7 +107,7 @@ private extension MailComposeView {
             }
         case .loading, .editing:
             // One view for both, or the fields would lose the keyboard when the accounts are there.
-            if composition.isSeeded { editor } else { MacStatusView(.loading) }
+            if composition.isWritable { editor } else { MacStatusView(.loading) }
         }
     }
 
@@ -299,11 +300,17 @@ private extension MailComposeView {
         return trimmed.isEmpty ? mailText("mail.compose.title") : trimmed
     }
 
+    func showUsedCopies() {
+        let state = composition.store.currentState
+        showsCopies = showsCopies || !state.ccRecipients.isEmpty || !state.bccRecipients.isEmpty
+    }
+
     /// Puts the keyboard where the person goes on.
     func begin() async {
         let state = composition.store.currentState
-        showsCopies = !state.ccRecipients.isEmpty || !state.bccRecipients.isEmpty
-        if state.toRecipients.isEmpty {
+        if composition.start.isReply {
+            textFocus += 1
+        } else if state.toRecipients.isEmpty {
             await focusFirst(.recipients(.primary))
         } else if composition.subject.isEmpty {
             await focusFirst(.subject)
