@@ -6,7 +6,8 @@ final class SempApprovalCopyTests: XCTestCase {
 
     func testARequestThatEndsALinkNamesTheItemAndWhatItGets() throws {
         let item = SempApprovalItem(
-            id: "a", descriptionKey: "approval.breaksLink", descriptionParams: ["itemName": "Glasses", "newValueName": "Xmas"]
+            id: "a", descriptionKey: "approval.breaksLink",
+            descriptionParams: ["itemName": "Glasses", "newValueName": "Xmas"]
         )
         XCTAssertNotEqual(item.title, SempApprovalItem(id: "b").title)
         let target = try XCTUnwrap(item.target)
@@ -29,7 +30,8 @@ final class SempApprovalCopyTests: XCTestCase {
     }
 
     func testARequestWithoutWordingReadsAsItsCall() {
-        XCTAssertEqual(SempApprovalItem(id: "a", descriptionKey: "approval.new", callLabel: "thing.do").title, "thing.do")
+        let item = SempApprovalItem(id: "a", descriptionKey: "approval.new", callLabel: "thing.do")
+        XCTAssertEqual(item.title, "thing.do")
         XCTAssertNil(SempApprovalItem(id: "a", descriptionKey: "approval.new").target)
     }
 }

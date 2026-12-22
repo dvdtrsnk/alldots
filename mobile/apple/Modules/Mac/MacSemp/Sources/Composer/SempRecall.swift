@@ -1,5 +1,5 @@
-/// The messages the person sent before, which ↑ brings back into the field one by one and ↓ leaves again. What was being
-/// written waits at the end of them.
+/// The messages the person sent before, which ↑ brings back into the field one by one and ↓ leaves again. What was
+/// being written waits at the end of them.
 struct SempRecall: Equatable {
 
     // MARK: - Properties

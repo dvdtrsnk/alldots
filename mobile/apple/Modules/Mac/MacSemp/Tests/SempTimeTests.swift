@@ -56,7 +56,8 @@ final class SempTimeTests: XCTestCase {
 
     // MARK: - Groups
     func testChatsAreGroupedByHowLongAgoTheyMoved() throws {
-        let times = ["2026-12-22T09:00:00Z", "2026-12-21T09:00:00Z", "2026-12-15T09:00:00Z", "2026-12-14T09:00:00Z", "?"]
+        let days = ["22", "21", "15", "14"]
+        let times = days.map { "2026-12-\($0)T09:00:00Z" } + ["?"]
         let rows = times.map { SempChatRow(id: $0, type: .chat, title: nil, lastActivityAt: $0) }
         let groups = SempChatGroups.group(rows, now: try instant("2026-12-22T10:00:00Z"), calendar: calendar)
         XCTAssertEqual(groups.map(\.title), [

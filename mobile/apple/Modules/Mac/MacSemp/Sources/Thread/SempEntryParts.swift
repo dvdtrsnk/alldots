@@ -211,7 +211,8 @@ struct SempChangesCard: View {
         .help(name)
         .contextMenu {
             if change.active {
-                SempOpenMenu(destination: .item(id: change.itemId, databaseKey: change.databaseKey), navigator: navigator)
+                let item = MacDestination.item(id: change.itemId, databaseKey: change.databaseKey)
+                SempOpenMenu(destination: item, navigator: navigator)
             }
         }
         .accessibilityIdentifier(MacSempIdentifiers.changePrefix + change.itemId)

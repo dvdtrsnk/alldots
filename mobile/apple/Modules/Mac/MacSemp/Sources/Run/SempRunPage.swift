@@ -155,7 +155,9 @@ private extension SempRunPage {
                     Text("semp.run.fact.approvals", bundle: .module).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     Text(verbatim: run.approvalsText)
-                    Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
                 }
                 .font(MacTypography.body)
                 .padding(.horizontal, 14)

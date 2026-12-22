@@ -62,6 +62,8 @@ struct SempChatList: View {
         }
         .onChange(of: selected, initial: true) { _, id in cursor.select(id) }
         .macListKeys($cursor, ids: state.rows.map(\.id), onOpen: { store.send(.openThread(threadId: $0)) })
+        // A list that changed marks the open chat again, or nothing while it is filtered out.
+        .onChange(of: state.rows.map(\.id)) { _, ids in cursor.select(ids.first { $0 == selected }) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSempIdentifiers.chats)
     }
@@ -143,7 +145,7 @@ private extension SempChatList {
         case .failure(let failure):
             SempFailureView(failure: failure) { store.send(.retry) }
         case .ready:
-            if state.rows.isEmpty, state.approvals.isEmpty { empty } else { list }
+            if state.rows.isEmpty, state.approvals.isEmpty || !state.query.isEmpty { empty } else { list }
         }
     }
 
@@ -159,7 +161,7 @@ private extension SempChatList {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    if !state.approvals.isEmpty { approvals }
+                    if !state.approvals.isEmpty, state.query.isEmpty { approvals }
                     ForEach(SempChatGroups.group(state.rows)) { group in
                         header(Text(verbatim: group.title.text))
                         ForEach(group.rows) { row in rowButton(row).id(row.id) }
@@ -219,9 +221,11 @@ private extension SempChatList {
             .accessibilityIdentifier(MacSempIdentifiers.chatsApprovals)
         }
         ForEach(state.approvals) { item in
-            SempApprovalRow(item: item, openAll: { store.send(.openApprovals) }) { approve in
-                store.send(.decide(approvalId: item.id, approve: approve))
-            }
+            SempApprovalRow(
+                item: item,
+                openAll: { store.send(.openApprovals) },
+                decide: { store.send(.decide(approvalId: item.id, approve: $0)) }
+            )
         }
     }
 }
@@ -305,7 +309,8 @@ extension SempChatRow {
         case .item: return String(localized: "semp.chats.untitled.item", bundle: .module)
         case .tick: return String(localized: "semp.chats.untitled.tick", bundle: .module)
         case .chat:
-            return previewText.map { String($0.prefix(40)) } ?? String(localized: "semp.chats.untitled", bundle: .module)
+            return previewText.map { String($0.prefix(40)) }
+                ?? String(localized: "semp.chats.untitled", bundle: .module)
         }
     }
 

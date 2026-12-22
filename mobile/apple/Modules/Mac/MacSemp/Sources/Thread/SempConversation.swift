@@ -22,6 +22,7 @@ struct SempConversation: View {
     @StateObject private var store: ScreenStore<SempThreadState, SempThreadAction, SempThreadEffect>
     @Binding private var draft: String
     private let focus: Int
+    private let toast: SempBubbleToast?
     private let attach: (SempTarget) -> Void
     private let describe: (SempThreadFace) -> Void
     private let route: @MainActor @Sendable (SempThreadEffect) -> Void
@@ -38,6 +39,7 @@ struct SempConversation: View {
         makeModel: @escaping @MainActor () -> any SempThreadScreenModel,
         draft: Binding<String>,
         focus: Int,
+        toast: SempBubbleToast?,
         attach: @escaping (SempTarget) -> Void,
         describe: @escaping (SempThreadFace) -> Void,
         route: @escaping @MainActor @Sendable (SempThreadEffect) -> Void
@@ -45,6 +47,7 @@ struct SempConversation: View {
         _store = StateObject(wrappedValue: ScreenStore(makeModel()))
         _draft = draft
         self.focus = focus
+        self.toast = toast
         self.attach = attach
         self.describe = describe
         self.route = route
@@ -79,10 +82,14 @@ private extension SempConversation {
         )
     }
 
-    var title: String {
-        switch state.type {
+    /// Nil until the conversation is read, when the page goes by the name it was opened with.
+    var title: String? {
+        guard state.phase != .loading else { return nil }
+        return switch state.type {
         case .chat:
-            state.title ?? String(localized: state.entries.isEmpty ? "semp.newChat.open" : "semp.thread.title", bundle: .module)
+            state.title ?? (state.entries.isEmpty
+                ? String(localized: "semp.newChat.open", bundle: .module)
+                : String(localized: "semp.thread.title", bundle: .module))
         case .item: String(localized: "semp.thread.item", bundle: .module)
         case .tick: state.tick?.name ?? state.title ?? String(localized: "semp.thread.tick", bundle: .module)
         }
@@ -115,6 +122,7 @@ private extension SempConversation {
                 VStack(spacing: 8) {
                     if let failure = state.actionFailure { actionFailure(failure) }
                     SempComposer(state: state, draft: $draft, focus: focus, send: store.send, attach: attach)
+                        .overlay(alignment: .top) { SempToast(toast: toast).offset(y: -42) }
                 }
                 .frame(maxWidth: SempStyle.conversationWidth)
                 .padding(.horizontal, 16)
@@ -226,7 +234,7 @@ private extension SempConversation {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 30, height: 30)
-                .background(Color(light: 0xFFFFFF, dark: 0x2A2B2F), in: Circle())
+                .background(MacColors.floating, in: Circle())
                 .overlay { Circle().strokeBorder(Color.primary.opacity(0.12)) }
                 .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
                 .contentShape(Circle())
@@ -238,12 +246,12 @@ private extension SempConversation {
     }
 
     func actionFailure(_ failure: Failed) -> some View {
-        SempBar(color: Theme.Colors.destructive, close: { store.send(.dismiss(.failure)) }) {
+        SempBar(color: Theme.Colors.destructive, close: { store.send(.dismiss(.failure)) }, content: {
             Text("semp.action.failed", bundle: .module).font(MacTypography.bodyStrong)
             Text(verbatim: FailureKind.sempMessage(for: failure.kind))
                 .font(MacTypography.body)
                 .foregroundStyle(.secondary)
-        }
+        })
         .accessibilityIdentifier(MacSempIdentifiers.actionFailure)
     }
 }
@@ -274,13 +282,18 @@ private struct SempNoticeBar: View {
 
     // MARK: - Body
     var body: some View {
-        SempBar(color: Theme.Colors.sempWaiting, open: { send(.open(.status)) }, close: { send(.dismiss(.notice)) }) {
-            Text(verbatim: notice.title).font(MacTypography.bodyStrong)
-            // Some problems have no more to say than their title.
-            if notice.text.trimmingCharacters(in: .punctuationCharacters) != notice.title {
-                Text(verbatim: notice.text).font(MacTypography.body).foregroundStyle(.secondary).lineLimit(2)
+        SempBar(
+            color: Theme.Colors.sempWaiting,
+            open: { send(.open(.status)) },
+            close: { send(.dismiss(.notice)) },
+            content: {
+                Text(verbatim: notice.title).font(MacTypography.bodyStrong)
+                // Some problems have no more to say than their title.
+                if notice.text.trimmingCharacters(in: .punctuationCharacters) != notice.title {
+                    Text(verbatim: notice.text).font(MacTypography.body).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
-        }
+        )
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 4)

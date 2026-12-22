@@ -39,7 +39,7 @@ struct SempComposer: View {
         .padding(.horizontal, 10)
         .padding(.top, 10)
         .padding(.bottom, 7)
-        .background(Color(light: 0xFFFFFF, dark: 0x1F2023), in: .rect(cornerRadius: 14))
+        .background(MacColors.floating, in: .rect(cornerRadius: 14))
         .overlay {
             RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(isFocused ? 0.2 : 0.11))
         }

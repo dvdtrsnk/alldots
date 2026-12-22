@@ -108,7 +108,8 @@ private struct SempMarkdownParser {
         guard delimiter.contains("|"), delimiter.contains("-") else { return false }
         let marks = Self.cells(delimiter)
         let header = Self.cells(trimmed)
-        guard marks.count == header.count, marks.allSatisfy({ $0.wholeMatch(of: /:?-+:?/) != nil }) else { return false }
+        let isTable = marks.count == header.count && marks.allSatisfy { $0.wholeMatch(of: /:?-+:?/) != nil }
+        guard isTable else { return false }
         index += 2
         var rows: [[String]] = []
         while index < lines.count {

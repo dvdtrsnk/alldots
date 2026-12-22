@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -57,7 +56,6 @@ struct SempThreadPage: View {
             conversation
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .overlay(alignment: .top) { SempToast(toast: bubble.state.toast) }
         .dropDestination(for: MacSempDrag.self) { drags, _ in
             drags.forEach { attach($0.target) }
             return !drags.isEmpty
@@ -95,6 +93,7 @@ private extension SempThreadPage {
                 },
                 draft: Binding(get: { drafts[shown] ?? "" }, set: { drafts[shown] = $0 }),
                 focus: focus,
+                toast: bubble.state.toast,
                 attach: attach,
                 describe: { face = $0 },
                 route: { route($0) }
@@ -211,8 +210,8 @@ private extension SempThreadPage {
         Task { @MainActor in searchFocus += 1 }
     }
 
-    /// Gives `target` to the next message. Only a chat takes objects, so an item's or a task's thread makes room for the
-    /// latest chat; an Inbox item answers with an effect that opens a thread of its own.
+    /// Gives `target` to the next message. Only a chat takes objects, so an item's or a task's thread makes room for
+    /// the latest chat; an Inbox item answers with an effect that opens a thread of its own.
     func attach(_ target: SempTarget) {
         if face.type != .chat, target.kind != .inbox { show(.latest) }
         bubble.send(.drop(target))
@@ -230,50 +229,6 @@ private extension SempThreadPage {
         case .openStatus: navigator.follow(.semp(.status))
         case .openHistory: toggleChats()
         case .openNewChat: showNewChat()
-        }
-    }
-}
-
-/// Says for a moment what happened to an object given to Semp.
-private struct SempToast: View {
-
-    // MARK: - Dependencies
-    let toast: SempBubbleToast?
-    @Environment(\.accessibilityReduceMotion)
-    private var reduceMotion
-
-    // MARK: - Body
-    var body: some View {
-        ZStack {
-            if let toast {
-                HStack(spacing: 6) {
-                    Image(systemName: toast == .cannotAdd ? "exclamationmark.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(toast == .cannotAdd ? Theme.Colors.sempWaiting : Theme.Colors.sempSuccess)
-                    text(toast)
-                }
-                .font(MacTypography.bodyStrong)
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(Color(light: 0xFFFFFF, dark: 0x2A2B2F), in: .capsule)
-                .overlay { Capsule().strokeBorder(Color.primary.opacity(0.1)) }
-                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
-                .padding(.top, 8)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier(MacSempIdentifiers.toast)
-            }
-        }
-        .animation(MacMetrics.animation, value: toast)
-        .allowsHitTesting(false)
-    }
-
-    private func text(_ toast: SempBubbleToast) -> Text {
-        switch toast {
-        case .added: Text("semp.bubble.toast.added", bundle: .module)
-        case .alreadyAdded: Text("semp.bubble.toast.already", bundle: .module)
-        case .cannotAdd: Text("semp.bubble.toast.cannot", bundle: .module)
-        case .newThread: Text("semp.bubble.toast.newThread", bundle: .module)
-        case .continueThread: Text("semp.bubble.toast.continueThread", bundle: .module)
         }
     }
 }

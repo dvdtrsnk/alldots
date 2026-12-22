@@ -23,10 +23,8 @@ struct SempEmptyChat: View {
             // Two columns where the names of the suggestions fit, one in the panel.
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 8)], spacing: 8) {
                 ForEach(Array(suggestions.enumerated()), id: \.offset) { index, suggestion in
-                    SempSuggestionButton(title: suggestion.title, subtitle: suggestion.subtitle, symbol: suggestion.symbol) {
-                        send(.send(suggestion.title))
-                    }
-                    .accessibilityIdentifier(MacSempIdentifiers.suggestionPrefix + String(index))
+                    SempSuggestionButton(suggestion: suggestion) { send(.send(suggestion.title)) }
+                        .accessibilityIdentifier(MacSempIdentifiers.suggestionPrefix + String(index))
                 }
             }
             .frame(maxWidth: 520)
@@ -36,28 +34,21 @@ struct SempEmptyChat: View {
     }
 
     // MARK: - Suggestions
-    private struct Suggestion {
-
-        let title: String
-        let subtitle: String
-        let symbol: String
-    }
-
-    private var suggestions: [Suggestion] {
+    private var suggestions: [SempSuggestion] {
         [
-            Suggestion(
+            SempSuggestion(
                 title: String(localized: "semp.suggestion.today", bundle: .module),
                 subtitle: String(localized: "semp.suggestion.today.sub", bundle: .module), symbol: "sun.max"
             ),
-            Suggestion(
+            SempSuggestion(
                 title: String(localized: "semp.suggestion.inbox", bundle: .module),
                 subtitle: String(localized: "semp.suggestion.inbox.sub", bundle: .module), symbol: "tray"
             ),
-            Suggestion(
+            SempSuggestion(
                 title: String(localized: "semp.suggestion.week", bundle: .module),
                 subtitle: String(localized: "semp.suggestion.week.sub", bundle: .module), symbol: "calendar"
             ),
-            Suggestion(
+            SempSuggestion(
                 title: String(localized: "semp.suggestion.project", bundle: .module),
                 subtitle: String(localized: "semp.suggestion.project.sub", bundle: .module), symbol: "folder"
             )
@@ -65,22 +56,30 @@ struct SempEmptyChat: View {
     }
 }
 
-private struct SempSuggestionButton: View {
+/// A starting point of a chat: the message it sends, what it is about, and its symbol.
+private struct SempSuggestion {
 
-    // MARK: - Dependencies
     let title: String
     let subtitle: String
     let symbol: String
+}
+
+private struct SempSuggestionButton: View {
+
+    // MARK: - Dependencies
+    let suggestion: SempSuggestion
     let action: () -> Void
 
     // MARK: - Body
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 18)
+                Image(systemName: suggestion.symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title).font(MacTypography.bodyStrong)
-                    Text(verbatim: subtitle).font(MacTypography.caption).foregroundStyle(.secondary)
+                    Text(verbatim: suggestion.title).font(MacTypography.bodyStrong)
+                    Text(verbatim: suggestion.subtitle).font(MacTypography.caption).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
@@ -91,7 +90,7 @@ private struct SempSuggestionButton: View {
             .sempCard()
         }
         .buttonStyle(.plain)
-        .help(title)
+        .help(suggestion.title)
     }
 }
 

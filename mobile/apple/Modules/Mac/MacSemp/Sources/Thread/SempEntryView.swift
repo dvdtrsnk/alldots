@@ -120,7 +120,7 @@ private extension SempEntryView {
         .padding(.bottom, 32)
         .overlay(alignment: .bottomLeading) {
             if entry.replyPhase == .done, let text = entry.text, !text.isEmpty {
-                replyTools(text).padding(.bottom, 3).opacity(isLast || isHovering ? 1 : 0)
+                replyTools(text).padding(.bottom, 3).opacity(showsTools ? 1 : 0)
             }
         }
     }
@@ -179,6 +179,8 @@ private extension SempEntryView {
 
 // MARK: - Tools
 private extension SempEntryView {
+
+    var showsTools: Bool { isLast || isHovering }
 
     func messageTools(_ text: String) -> some View {
         HStack(spacing: 4) {

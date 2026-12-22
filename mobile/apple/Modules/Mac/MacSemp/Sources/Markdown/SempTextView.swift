@@ -115,7 +115,8 @@ final class SempReadingTextView: NSTextView, NSTextViewDelegate {
         return menu
     }
 
-    @objc private func runAction(_ item: NSMenuItem) {
+    @objc
+    private func runAction(_ item: NSMenuItem) {
         (item.representedObject as? SempMenuAction)?.action.run()
     }
 
@@ -243,7 +244,8 @@ private final class SempCopyCodeButton: NSButton {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
     // MARK: - Private
-    @objc private func copyCode() {
+    @objc
+    private func copyCode() {
         SempPasteboard.copy(code)
         showsCopied = true
         Task { [weak self] in

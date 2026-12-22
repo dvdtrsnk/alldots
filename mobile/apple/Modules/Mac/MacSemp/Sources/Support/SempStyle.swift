@@ -56,7 +56,8 @@ struct SempOutlineButtonStyle: ButtonStyle {
 
         private var fill: Double {
             if configuration.isPressed { return MacMetrics.Fill.pressed }
-            return isHovering && isEnabled ? MacMetrics.Fill.hover : 0
+            guard isEnabled else { return 0 }
+            return isHovering ? MacMetrics.Fill.hover : 0
         }
     }
 }

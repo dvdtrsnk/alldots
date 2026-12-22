@@ -9,7 +9,8 @@ extension SempApprovalItem {
         switch descriptionKey {
         case "approval.itemPatch": String(localized: "semp.approval.itemPatch.title", bundle: .module)
         case "approval.relationPut": String(localized: "semp.approval.relationPut.title", bundle: .module)
-        case "approval.relationSet", "approval.breaksLink": String(localized: "semp.approval.relationSet.title", bundle: .module)
+        case "approval.relationSet", "approval.breaksLink":
+            String(localized: "semp.approval.relationSet.title", bundle: .module)
         case "approval.itemDelete": String(localized: "semp.approval.itemDelete.title", bundle: .module)
         case "approval.propertyDelete": String(localized: "semp.approval.propertyDelete.title", bundle: .module)
         case "approval.databaseArchive": String(localized: "semp.approval.databaseArchive.title", bundle: .module)

@@ -23,7 +23,7 @@ struct SempTaskRowView: View {
                     }
                     Text(verbatim: lastText)
                         .font(MacTypography.caption)
-                        .foregroundStyle(task.lastFailed ? AnyShapeStyle(Theme.Colors.destructive) : AnyShapeStyle(.tertiary))
+                        .foregroundStyle(task.lastFailed ? Theme.Colors.destructive : Theme.Colors.secondaryText)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10)

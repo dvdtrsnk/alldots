@@ -83,13 +83,12 @@ private extension SempMarkdownText {
         style.tabStops = [NSTextTab(textAlignment: .left, location: start + step)]
         let line = NSMutableAttributedString(string: mark(marker, level: level) + "\t", attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: marker.isToDo ? size * 1.25 : size, weight: .regular),
-            .foregroundColor: marker == .bullet ? NSColor.labelColor : NSColor.secondaryLabelColor
+            .foregroundColor: marker == .bullet ? NSColor.labelColor : .secondaryLabelColor
         ])
         let content = inline(text.replacingOccurrences(of: "\n", with: "\u{2028}"))
         if marker == .toDo(isDone: true) {
-            content.addAttribute(
-                .foregroundColor, value: NSColor.secondaryLabelColor, range: NSRange(location: 0, length: content.length)
-            )
+            let all = NSRange(location: 0, length: content.length)
+            content.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: all)
         }
         line.append(content)
         paragraph(line, style)
@@ -143,7 +142,8 @@ private extension SempMarkdownText {
                 let style = style(in: textBlocks + [block], after: 0)
                 style.alignment = alignments[column].text
                 let text = cell.replacingOccurrences(of: "<br>", with: "\u{2028}")
-                paragraph(inline(text, font: .systemFont(ofSize: size * 0.94, weight: row == 0 ? .semibold : .regular)), style)
+                let font = NSFont.systemFont(ofSize: size * 0.94, weight: row == 0 ? .semibold : .regular)
+                paragraph(inline(text, font: font), style)
             }
         }
     }

@@ -118,7 +118,9 @@ private extension SempStatusPage {
                 Circle()
                     .fill(service.failingSince == nil ? Theme.Colors.sempSuccess : Theme.Colors.destructive)
                     .frame(width: 7, height: 7)
-                Text(service.failingSince == nil ? "semp.status.service.ok" : "semp.status.service.error", bundle: .module)
+                (service.failingSince == nil
+                    ? Text("semp.status.service.ok", bundle: .module)
+                    : Text("semp.status.service.error", bundle: .module))
                     .foregroundStyle(.secondary)
             }
             .frame(width: 58, alignment: .leading)

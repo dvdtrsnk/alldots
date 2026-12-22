@@ -199,9 +199,8 @@ private extension SempApprovalsPage {
     }
 
     func decide(_ approve: Bool) {
-        guard let current = store.state.items.first(where: { $0.id == cursor.current }), current.decision == .pending else {
-            return
-        }
+        let current = store.state.items.first { $0.id == cursor.current }
+        guard let current, current.decision == .pending else { return }
         store.send(.decide(approvalId: current.id, approve: approve))
     }
 }

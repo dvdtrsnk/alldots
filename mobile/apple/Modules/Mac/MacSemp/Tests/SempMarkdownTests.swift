@@ -12,7 +12,9 @@ final class SempMarkdownTests: XCTestCase {
                 .item(.bullet, level: 0, "a"), .item(.bullet, level: 0, "b"),
                 .item(.number(1), level: 0, "c"), .item(.number(12), level: 0, "d")
             ]),
-            ("- [ ] a\n- [x] b", [.item(.toDo(isDone: false), level: 0, "a"), .item(.toDo(isDone: true), level: 0, "b")]),
+            ("- [ ] a\n- [x] b", [
+                .item(.toDo(isDone: false), level: 0, "a"), .item(.toDo(isDone: true), level: 0, "b")
+            ]),
             ("> a\n> - b", [.quote([.paragraph("a"), .item(.bullet, level: 0, "b")])]),
             ("a\n\n---\nb", [.paragraph("a"), .rule, .paragraph("b")]),
             ("```swift\nlet a = 1\n\n- b\n```\nend", [.code("let a = 1\n\n- b"), .paragraph("end")]),
@@ -60,6 +62,7 @@ final class SempMarkdownTests: XCTestCase {
     }
 
     func testAPreviewIsOnePlainLine() {
-        XCTAssertEqual(SempPlainText.line(of: "## Plan\n\n- **a** [b](https://c.cz)\n\n| x | y |\n|---|---|\n| 1 | 2 |"), "Plan a b x · y")
+        let markdown = "## Plan\n\n- **a** [b](https://c.cz)\n\n| x | y |\n|---|---|\n| 1 | 2 |"
+        XCTAssertEqual(SempPlainText.line(of: markdown), "Plan a b x · y")
     }
 }
