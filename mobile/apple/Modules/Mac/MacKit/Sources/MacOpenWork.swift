@@ -1,20 +1,20 @@
 import Foundation
 
 /// An area that keeps something the person began in windows of its own, which the shell does not know: the editors of
-/// messages.
+/// messages, a recording.
 @MainActor
 public protocol MacWorkKeeping: AnyObject {
 
     /// Whether something would be lost if the app ended now.
     var hasWork: Bool { get }
-    /// Saves it before the app ends; false when the person decided to stay.
+    /// Saves it before the app ends or the person signs out; false when the person decided to stay.
     func finish() async -> Bool
     /// The person signed out: what is theirs leaves the screen.
     func sessionEnded()
 }
 
-/// The work of every area that is open outside the pages. The app asks it before it quits and tells it when the session
-/// ends.
+/// The work of every area that is open outside the pages. It is asked before the app quits and before the person
+/// signs out, and told when the session ends, also when nobody was asked.
 @MainActor
 public final class MacOpenWork {
 

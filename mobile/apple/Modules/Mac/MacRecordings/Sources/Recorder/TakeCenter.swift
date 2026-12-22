@@ -30,7 +30,8 @@ struct Take: Equatable {
 /// The one recording in hand. The Mac has one microphone and any number of windows, tabs and panels, and closing any
 /// of them must not end a recording, so the recorder belongs to the app and not to a page: a page starts it here and
 /// shows it, and while no page does, `TakeWindow` floats over the screen with its controls. It ends when it reached
-/// the server or was thrown away, and with the session of the person.
+/// the server or was thrown away, and with the session of the person. Before the app quits or the person signs out it
+/// asks what becomes of the recording (`MacWorkKeeping`).
 @MainActor
 final class TakeCenter: ObservableObject {
 
@@ -46,10 +47,28 @@ final class TakeCenter: ObservableObject {
     private(set) var navigator = MacNavigator()
     /// The pages in front that show the recording.
     private var places: Set<UUID> = []
-    private var session: ScreenStore<SessionState, SessionAction, Never>?
     private var tasks: [Task<Void, Never>] = []
     private var observations: Set<AnyCancellable> = []
     private lazy var window = TakeWindow(center: self)
+    private let openWork: MacOpenWork
+    /// Asks the person about the recording, and tells that one was lost with the session.
+    let ask: @MainActor (TakeQuestion) async -> TakeQuestion.Answer
+    let tellLoss: @MainActor () -> Void
+    /// How long leaving waits for the recording to be sent before it asks again.
+    let patience: Duration
+
+    // MARK: - Init
+    init(
+        openWork: MacOpenWork = .shared,
+        patience: Duration = .seconds(20),
+        ask: @escaping @MainActor (TakeQuestion) async -> TakeQuestion.Answer = { $0.ask() },
+        tellLoss: @escaping @MainActor () -> Void = TakeCenter.showLoss
+    ) {
+        self.openWork = openWork
+        self.patience = patience
+        self.ask = ask
+        self.tellLoss = tellLoss
+    }
 
     // MARK: - Methods
     /// Records with the microphone; with a recording in hand it does nothing.
@@ -70,6 +89,9 @@ final class TakeCenter: ObservableObject {
     func cancelStart() {
         if take?.store.currentState.phase == .idle { end() }
     }
+
+    /// Throws the recording away, whatever it is at.
+    func discard() { end() }
 
     /// Whether the page `id` is in front and shows the recording.
     func show(_ isShown: Bool, in id: UUID) {
@@ -94,12 +116,12 @@ private extension TakeCenter {
         self.navigator = navigator
         let take = Take(purpose: purpose, store: ScreenStore(models.makeRecorder(eventId: purpose.eventId)))
         self.take = take
-        follow(take, session: ScreenStore(models.makeSession()))
+        openWork.register(self)
+        follow(take)
         return take
     }
 
-    func follow(_ take: Take, session: ScreenStore<SessionState, SessionAction, Never>) {
-        self.session = session
+    func follow(_ take: Take) {
         tasks = [
             Task { [weak self] in
                 // A short file can be on the server before its upload was seen in the state.
@@ -108,8 +130,7 @@ private extension TakeCenter {
                     case .uploaded: self?.finish(take, isUploaded: true)
                     }
                 }
-            },
-            Task { await session.observe() }
+            }
         ]
         // The recorder is idle before the microphone is allowed and again when the recording is done with: after an
         // upload it reached the server, and otherwise it was thrown away.
@@ -122,11 +143,6 @@ private extension TakeCenter {
             Task { @MainActor in
                 if isOver { self?.finish(take, isUploaded: isUploaded) } else { self?.placeWindow() }
             }
-        }
-        .store(in: &observations)
-        session.$state.sink { [weak self] state in
-            guard state == .signedOut else { return }
-            Task { @MainActor in self?.finish(take, isUploaded: false) }
         }
         .store(in: &observations)
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
@@ -148,7 +164,6 @@ private extension TakeCenter {
         tasks.forEach { $0.cancel() }
         tasks = []
         observations = []
-        session = nil
         take = nil
         placeWindow()
     }
@@ -157,6 +172,20 @@ private extension TakeCenter {
         window.show(Self.needsWindow(
             take?.store.state, isShownOnPage: !places.isEmpty, isAppActive: NSApp?.isActive ?? true
         ))
+    }
+}
+
+// MARK: - Loss
+extension TakeCenter {
+
+    /// Says that the recording went with the session, once the sign-out it happens in is over.
+    static func showLoss() {
+        Task { @MainActor in
+            let alert = NSAlert()
+            alert.messageText = String(localized: "recorder.lost", bundle: .module)
+            alert.informativeText = String(localized: "recorder.lost.message", bundle: .module)
+            alert.runModal()
+        }
     }
 }
 
