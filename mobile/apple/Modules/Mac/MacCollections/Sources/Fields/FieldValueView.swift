@@ -23,9 +23,9 @@ struct FieldValueView: View {
         case .flag(let isOn):
             CheckMark(isOn: isOn)
         case .choices(let options):
-            pills { ForEach(options, id: \.key) { ValuePill(option: $0) } }
+            pills(options) { ValuePill(option: $0) }
         case .targets(let targets):
-            pills { ForEach(targets, id: \.id) { TargetPill(target: $0, propertyKey: propertyKey) } }
+            pills(targets) { TargetPill(target: $0, propertyKey: propertyKey) }
         case .number(let number) where propertyKey == RatingStars.propertyKey:
             if let rating = RatingStars.rating(of: number) { RatingStars(rating: rating) }
         case .number(let number) where propertyKey == "year":
@@ -64,11 +64,46 @@ private extension FieldValueView {
     }
 
     @ViewBuilder
-    func pills(@ViewBuilder _ content: () -> some View) -> some View {
+    func pills<Value>(_ values: [Value], @ViewBuilder pill: @escaping (Value) -> some View) -> some View {
         if isWrapping {
-            FlowLayout(spacing: 5) { content() }
+            FlowLayout(spacing: 5) { ForEach(values.indices, id: \.self) { pill(values[$0]) } }
         } else {
-            HStack(spacing: 4) { content() }.fixedSize()
+            PillRow(values: values, pill: pill)
+        }
+    }
+}
+
+/// Pills on one line: as many as fit whole and "+2" for the rest. The first always shows, shortened when it has to be.
+private struct PillRow<Value, Pill: View>: View {
+
+    // MARK: - Dependencies
+    let values: [Value]
+    @ViewBuilder let pill: (Value) -> Pill
+
+    // MARK: - Properties
+    /// More pills than this are not tried in a cell, which would hardly hold them.
+    private static var most: Int { 8 }
+
+    // MARK: - Body
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array((1...max(min(values.count, Self.most), 1)).reversed()), id: \.self) { count in
+                row(count).fixedSize()
+            }
+            row(1)
+        }
+    }
+
+    private func row(_ count: Int) -> some View {
+        HStack(spacing: 4) {
+            ForEach(values.indices.prefix(count), id: \.self) { pill(values[$0]) }
+            if values.count > count {
+                Text(verbatim: "+\(values.count - count)")
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
         }
     }
 }
