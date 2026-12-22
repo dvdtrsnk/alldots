@@ -195,7 +195,13 @@ extension NoteEditor {
             if !isChosen { blockSelection = NoteBlockSelection(block.id) }
             return blockMenu(touchedBlockIds)
         }
-        if let link = format(at: textView.selectedRange().location).run.link {
+        var selection = textView.selectedRange()
+        if selection.length == 1, rows.starts.contains(selection.upperBound) {
+            // The system takes the end of a block for a word when the click is beside its text.
+            selection = NSRange(location: min(selection.location, rows.textRange(index).upperBound), length: 0)
+            select(selection)
+        }
+        if let link = selection.length > 0 ? selectedFormat.link : format(at: selection.location).run.link {
             menu.addItem(NoteMenuItem("notes.link.open", symbol: "arrow.up.right") { [weak self] in
                 self?.openLink(link)
             })
@@ -206,7 +212,9 @@ extension NoteEditor {
             })
             menu.addItem(.separator())
         }
-        for item in system?.items ?? [] where Self.isUseful(item) {
+        // The system's items for a link come first; a note has its own.
+        let links = system?.items.lastIndex { $0.action.map(NSStringFromSelector)?.contains("Link") == true }
+        for item in (system?.items ?? []).dropFirst(links.map { $0 + 1 } ?? 0) where Self.isUseful(item) {
             system?.removeItem(item)
             if item.isSeparatorItem, menu.items.last?.isSeparatorItem != false { continue }
             menu.addItem(item)
@@ -216,8 +224,9 @@ extension NoteEditor {
         return menu
     }
 
-    /// Fonts, text layout and the substitutions belong to documents of their own.
+    /// Fonts, text layout and the substitutions belong to documents of their own, and a note has no attachments.
     private static func isUseful(_ item: NSMenuItem) -> Bool {
+        if item.action.map(NSStringFromSelector)?.contains("QuickLook") == true { return false }
         guard let submenu = item.submenu else { return true }
         let foreign: [Selector] = [
             #selector(NSFontManager.orderFrontFontPanel(_:)), #selector(NSText.underline(_:)),

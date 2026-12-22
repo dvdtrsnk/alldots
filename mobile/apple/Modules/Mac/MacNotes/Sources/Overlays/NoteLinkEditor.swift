@@ -33,11 +33,14 @@ final class NoteLinkEditor: NSObject {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: NoteLinkForm(
+        let form = NSHostingController(rootView: NoteLinkForm(
             address: address ?? "",
             isExisting: address != nil,
             onSave: { [weak self] in self?.save($0) }
         ))
+        // The popover is placed by its size before the form is laid out.
+        popover.contentSize = form.sizeThatFits(in: NSSize(width: 600, height: 100))
+        popover.contentViewController = form
         self.popover = popover
         editor.formatBar.hide()
         let start = view.caretRect(at: range.location)
@@ -101,6 +104,7 @@ private struct NoteLinkForm: View {
         }
         .font(MacTypography.body)
         .padding(10)
+        .fixedSize()
         .onAppear { isFocused = true }
     }
 

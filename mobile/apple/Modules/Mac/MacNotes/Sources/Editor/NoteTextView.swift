@@ -24,7 +24,7 @@ final class NoteTextView: NSTextView {
     /// A text view over text storage, layout manager and container of its own.
     static func make() -> NoteTextView {
         let storage = NSTextStorage()
-        let layout = NSLayoutManager()
+        let layout = NoteLayoutManager()
         let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         container.widthTracksTextView = false
@@ -53,6 +53,7 @@ final class NoteTextView: NSTextView {
         isAutomaticTextReplacementEnabled = NSSpellChecker.isAutomaticTextReplacementEnabled
         isAutomaticQuoteSubstitutionEnabled = NSSpellChecker.isAutomaticQuoteSubstitutionEnabled
         isAutomaticDashSubstitutionEnabled = NSSpellChecker.isAutomaticDashSubstitutionEnabled
+        writingToolsBehavior = .none
         linkTextAttributes = [.cursor: NSCursor.pointingHand]
         setAccessibilityIdentifier(MacNotesIdentifiers.editor)
         registerForDraggedTypes([.noteBlocks, .html, .string])
@@ -253,6 +254,8 @@ extension NoteTextView {
         }
     }
 
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool { validateUserInterfaceItem(item) }
+
     /// Dropped text goes through the same reading as pasted text.
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         editor?.drop(sender) ?? false
@@ -289,6 +292,13 @@ extension NoteTextView {
         guard let editor, let layoutManager else { return 0 }
         let glyph = layoutManager.glyphIndexForCharacter(at: editor.rows.starts[index])
         let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let row = editor.rows.rows[index]
+        if row.length == 0 {
+            // A line feed alone is placed at the bottom of its line, not on the baseline of its font.
+            let font = editor.style.font(row.block.type)
+            return line.minY + editor.style.paragraph(row).paragraphSpacingBefore
+                + layoutManager.defaultBaselineOffset(for: font)
+        }
         return line.minY + layoutManager.location(forGlyphAt: glyph).y
     }
 

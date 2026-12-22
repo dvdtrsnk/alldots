@@ -35,7 +35,7 @@ extension NoteEditor {
         let bottom = textView.rowRect(indices.upperBound)
         let left = textView.gutter - 4
         let rect = NSRect(x: left, y: top.minY, width: textView.bounds.width - left, height: bottom.maxY - top.minY)
-        accent.withAlphaComponent(0.16).setFill()
+        NSColor.selectedTextBackgroundColor.withAlphaComponent(0.55).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
     }
 
