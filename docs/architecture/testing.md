@@ -118,9 +118,11 @@ drift apart, rewrite the list from a JSON report with
 
 A file is never divided between shards, so one file that runs past a shard's test step limit fails the shard. An
 integration file measured over 600 s on CI is split into files that each run under it, and the new files get the
-durations CI reports for them. The route isolation suite is split this way (see "Spaces in the isolation suites"): it
-grows by raising `SPACE_ROUTE_PARTS` in `tenantIsolationHarnessSpaceCases.ts` and adding the matching
-`tenantIsolationSpaceRoutes<k>.test.ts`.
+durations CI reports for them. Two suites are split this way. The route isolation suite (see "Spaces in the isolation
+suites") grows by raising `SPACE_ROUTE_PARTS` in `tenantIsolationHarnessSpaceCases.ts` and adding the matching
+`tenantIsolationSpaceRoutes<k>.test.ts`. The app module leak matrix (`appModulesLeakMatrixHarness.ts` in
+`packages/data/src/__tests__/`) has one file per app module that owns a database, `appModulesLeakMatrix<Key>.test.ts`,
+each with the data of all of them; `appModulesLeakMatrixFiles.unit.test.ts` fails when an app module has no file.
 
 ### Tenant scope mode per file
 

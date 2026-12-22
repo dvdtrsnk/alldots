@@ -13,7 +13,11 @@ import {
 import { allowItemsForTurn, clearForRun } from "../agentGrants/agentRunReadAllowancesStore.js";
 import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
 import { createAgentRun, getAgentRun } from "../agentRuns/agentRunsStore.js";
-import { APP_MODULES_WITH_DATABASES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import {
+  APP_MODULES_WITH_DATABASES,
+  type AppModuleKey,
+  type AppModuleWithDatabases,
+} from "../appModules/appModuleCatalog.js";
 import { isBlobHeldOnlyByHiddenItems } from "../blobs/closedBlobs.js";
 import {
   computeDestructiveResourceProjection,
@@ -203,7 +207,9 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 // databases the item owns, and the items and pages of those. The last surface reads each of them with the person, an
 // agent's project and an external client and asserts that every one is told it does not exist.
 //
-// Adding an app module that owns a database to the catalog is covered by the rows, but not for free. The fixture seeds
+// Adding an app module that owns a database to the catalog is covered by the rows, but not for free. Its rows run in a
+// file of its own, `appModulesLeakMatrix<Key>.test.ts` next to this one, which calls `registerLeakMatrix("<key>")` like
+// the others; `appModulesLeakMatrixFiles.unit.test.ts` fails until it is there. The fixture seeds
 // exactly one database per app module and needs a select property and an item that holds a choice in it (a select only
 // the system writes is written by its process), and it throws otherwise, so an app module with several databases needs
 // the fixture extended first. An app module that owns no database (`APP_MODULES_WITH_DATABASES` leaves it out: Finance)
@@ -262,48 +268,6 @@ const inTransaction = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
   inTenant(() => withTransaction(dataPool, fn));
 const setModules = (modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> =>
   setAppModulesForTest(dataPool, world.tenantId, modules);
-
-beforeAll(async () => {
-  adminPool = getTestPool();
-  dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
-  await resetDatabase(adminPool);
-  world = await seedAppModuleLeakWorld(adminPool, dataPool);
-  for (const { key } of APP_MODULES_WITH_DATABASES) {
-    const data = await seedAppModuleLeakData(world, key);
-    fixtures.set(key, data);
-    channels.set(key, await seedAppModuleLeakChannels(world, data));
-    raised.set(key, await seedAppModuleLeakRaised(world, data));
-  }
-  const projectItemId = await inTenant(() => createTestProjectItem(dataPool));
-  await nameTestProject(world, projectItemId, "Control project");
-  const heartbeat = await inTenant(() =>
-    withTransaction(dataPool, (client) =>
-      createHeartbeat(client, {
-        projectItemId,
-        name: "Control check",
-        rule: { kind: "dailyTime", at: "09:00" },
-        actionId: "core.agentRun",
-        origin: "user",
-      }),
-    ),
-  );
-  const { findingId } = await seedGuidanceWithDriftFinding(world, projectItemId, "control");
-  control = {
-    projectItemId,
-    heartbeatId: heartbeat.id,
-    findingId,
-    raised: await raiseAtProject(world, { id: projectItemId, heartbeatId: heartbeat.id }),
-    chatReply: await failReply(world),
-  };
-}, SEEDING_TEST_TIMEOUT_MS);
-
-afterEach(async () => {
-  await setModules(ALL_ON);
-});
-
-afterAll(async () => {
-  await dataPool?.end();
-});
 
 interface Failure {
   error: { name: string; status: unknown; code: unknown; message: string; details: unknown };
@@ -4066,16 +4030,64 @@ function failedProbe(name: string): never {
   throw new Error(`${name} was not probed`);
 }
 
-describe.each(APP_MODULES_WITH_DATABASES)("the app module $key", ({ key }) => {
-  for (const surface of SURFACES) {
-    it.skipIf(surface.appliesTo?.(key) === false)(
-      surface.name,
-      async () => {
-        const f = fixtures.get(key);
-        if (!f) throw new Error(`${key} was not seeded`);
-        await surface.run(f);
-      },
-      CASE_TEST_TIMEOUT_MS,
+/**
+ * Registers the setup and the rows of one app module. The setup seeds every app module, not only this one: rows compare
+ * with what the others left, and a row must not pass because the tenant is emptier.
+ */
+export function registerLeakMatrix(key: AppModuleWithDatabases["key"]): void {
+  beforeAll(async () => {
+    adminPool = getTestPool();
+    dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
+    await resetDatabase(adminPool);
+    world = await seedAppModuleLeakWorld(adminPool, dataPool);
+    for (const { key: seededKey } of APP_MODULES_WITH_DATABASES) {
+      const data = await seedAppModuleLeakData(world, seededKey);
+      fixtures.set(seededKey, data);
+      channels.set(seededKey, await seedAppModuleLeakChannels(world, data));
+      raised.set(seededKey, await seedAppModuleLeakRaised(world, data));
+    }
+    const projectItemId = await inTenant(() => createTestProjectItem(dataPool));
+    await nameTestProject(world, projectItemId, "Control project");
+    const heartbeat = await inTenant(() =>
+      withTransaction(dataPool, (client) =>
+        createHeartbeat(client, {
+          projectItemId,
+          name: "Control check",
+          rule: { kind: "dailyTime", at: "09:00" },
+          actionId: "core.agentRun",
+          origin: "user",
+        }),
+      ),
     );
-  }
-});
+    const { findingId } = await seedGuidanceWithDriftFinding(world, projectItemId, "control");
+    control = {
+      projectItemId,
+      heartbeatId: heartbeat.id,
+      findingId,
+      raised: await raiseAtProject(world, { id: projectItemId, heartbeatId: heartbeat.id }),
+      chatReply: await failReply(world),
+    };
+  }, SEEDING_TEST_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await setModules(ALL_ON);
+  });
+
+  afterAll(async () => {
+    await dataPool?.end();
+  });
+
+  describe(`the app module '${key}'`, () => {
+    for (const surface of SURFACES) {
+      it.skipIf(surface.appliesTo?.(key) === false)(
+        surface.name,
+        async () => {
+          const f = fixtures.get(key);
+          if (!f) throw new Error(`${key} was not seeded`);
+          await surface.run(f);
+        },
+        CASE_TEST_TIMEOUT_MS,
+      );
+    }
+  });
+}
