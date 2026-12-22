@@ -81,6 +81,10 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         trail = if (kind == ItemKind.TASK) properties.trail() else null,
         series = properties.seriesPlace(),
         seriesEnd = seriesEnd.takeIf { kind == ItemKind.EVENT && rule != null },
+        calendar = relations[WorkKeys.CALENDAR].visible().firstOrNull()?.toEntity(),
+        alertMinutes = properties.number(WorkKeys.ALERT_MINUTES)?.toInt(),
+        travelMinutes = properties.number(WorkKeys.TRAVEL_MINUTES)?.toInt(),
+        url = properties.text(WorkKeys.URL).orEmpty(),
     )
 }
 

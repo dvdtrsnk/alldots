@@ -17,7 +17,6 @@ import cz.alldots.app.domain.Choices
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.HabitsRepository
-import cz.alldots.app.domain.EventSpanRules
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -173,11 +172,12 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
             is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
-            is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.EventSpan,
-            is ItemDetailsAction.SetRepeat,
+            is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
+            is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
+            is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
             -> edit(action)
         }
     }
@@ -458,11 +458,13 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Flagged -> copy(flagged = change.flagged)
     is ItemChange.Reminder -> copy(reminder = change.reminder)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
+    is ItemChange.OfEvent -> withEventChange(change)
     is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     ItemChange.SkipOccurrence,
     is ItemChange.Arrange,
     is ItemChange.Project,
+    is ItemChange.Calendar,
     is ItemChange.Parent,
     is ItemChange.AddPerson,
     is ItemChange.RemovePerson,
@@ -496,6 +498,8 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,
     ItemChange.SkipOccurrence,
+    is ItemChange.OfEvent,
+    is ItemChange.Calendar,
     is ItemChange.Project,
     is ItemChange.Parent,
     is ItemChange.AddPerson,
@@ -557,11 +561,7 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         timeFrom = schedule.timeFrom,
         timeTo = schedule.timeTo,
         allDay = kind == ItemKind.EVENT && schedule.timeFrom == null,
-        lengthMinutes = if (kind == ItemKind.EVENT) {
-            EventSpanRules.lengthMinutes(schedule)
-        } else {
-            ScheduleRules.lengthMinutes(schedule)
-        },
+        lengthMinutes = ScheduleRules.lengthMinutes(schedule),
         repeat = repeat,
         repeatRule = repeatRule,
         seriesEnd = seriesEnd,
@@ -573,5 +573,9 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         company = company,
         projectLink = projectLink,
         peopleLink = peopleLink,
+        calendar = calendar,
+        alertMinutes = alertMinutes,
+        travelMinutes = travelMinutes,
+        url = url,
     )
 }

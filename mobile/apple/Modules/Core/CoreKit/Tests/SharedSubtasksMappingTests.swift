@@ -3,7 +3,7 @@ import XCTest
 
 @testable import CoreKit
 
-/// Checks the mappings of the subtasks of a task's details, of an event's span and the search of a project by its path.
+/// Checks the mappings of the subtasks of a task's details and the search of a project by its path.
 final class SharedSubtasksMappingTests: XCTestCase {
 
     @MainActor
@@ -30,18 +30,6 @@ final class SharedSubtasksMappingTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(toggle as? SharedSDK.ItemDetailsActionToggleSubtask).taskId, "s1")
     }
 
-    @MainActor
-    func testTheEditsOfAnEventsSpanReachTheSharedOnes() {
-        let day = SharedItemDetailsScreenModel.action(.setEventDay("2026-10-17"))
-        XCTAssertEqual((day as? SharedSDK.ItemDetailsActionSetEventDay)?.date, "2026-10-17")
-        let lastDay = SharedItemDetailsScreenModel.action(.setEventLastDay("2026-10-18"))
-        XCTAssertEqual((lastDay as? SharedSDK.ItemDetailsActionSetEventLastDay)?.date, "2026-10-18")
-        let start = SharedItemDetailsScreenModel.action(.setEventStart("22:00"))
-        XCTAssertEqual((start as? SharedSDK.ItemDetailsActionSetEventStart)?.time, "22:00")
-        let end = SharedItemDetailsScreenModel.action(.setEventEnd("01:00"))
-        XCTAssertEqual((end as? SharedSDK.ItemDetailsActionSetEventEnd)?.time, "01:00")
-    }
-
     func testAProjectIsFoundByItsNameAndByANameAboveIt() {
         let path = ["Rekonstrukce bytu", "Kuchyň"]
         XCTAssertTrue(ProjectPath.matches(path, search: "KUCHYŇ"))
@@ -60,7 +48,8 @@ final class SharedSubtasksMappingTests: XCTestCase {
             company: nil, projectLink: nil, peopleLink: nil, choices: .idle, projectChoices: [], projectSearch: "",
             personChoices: [], notice: nil, attendance: nil, repeating: false, askingScope: false, sentAnswer: nil,
             canTrackHabit: false, habit: false, habitSaving: false,
-            parent: parent, canHaveSubtasks: true, subtasks: subtasks
+            parent: parent, canHaveSubtasks: true, subtasks: subtasks,
+            calendar: nil, alertMinutes: nil, travelMinutes: nil, url: ""
         )
     }
 }

@@ -90,7 +90,10 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Gesture.SleepDrag -> sleepDrag(action)
             is CalendarAction.Gesture.EndSleepDrag -> endSleepDrag(action.commit)
             is CalendarAction.Gesture.DragMove -> dragMove(action)
-            is CalendarAction.Gesture.DragResize -> dragResize(action)
+            is CalendarAction.Gesture.DragToDay,
+            is CalendarAction.Gesture.DragEdge,
+            is CalendarAction.Gesture.DragResize,
+            -> edgeOrPointerDrag(action)
             is CalendarAction.Gesture.EndDrag,
             is CalendarAction.Gesture.ApplyScope,
             CalendarAction.Gesture.CancelScope,
@@ -109,7 +112,9 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Edit.Cut -> hold(action.itemId, CalendarClipboardMode.CUT)
             is CalendarAction.Edit.Copy -> hold(action.itemId, CalendarClipboardMode.COPIED)
             is CalendarAction.Edit.Duplicate -> duplicate(action.itemId)
-            is CalendarAction.Edit.Paste -> paste(action)
+            is CalendarAction.Edit.Paste -> paste(action.day) { entry, day -> pasteSchedule(entry, day, action) }
+            is CalendarAction.Edit.PasteAt -> paste(action.day) { entry, day -> entry.carriedTo(day, action.rawStart) }
+            is CalendarAction.Edit.CopyTo -> copyTo(action)
             is CalendarAction.Edit.Delete -> delete(action.itemId)
             is CalendarAction.Edit.DeleteFollowing -> deleteFollowing(action.itemId)
             CalendarAction.Edit.DismissProblem -> update { it.copy(problem = false, problemFailure = null) }
@@ -155,12 +160,12 @@ class CalendarViewModel internal constructor(
         if (entry != null) write { edit.duplicate(entry, entry.schedule).then { undo?.duplicated(entry, it) } }
     }
 
-    private fun paste(action: CalendarAction.Edit.Paste) {
+    private fun paste(onDay: String, scheduleOn: (CalendarEntry, CalendarDay) -> CalendarSchedule) {
         val entry = copied
         val mode = state.value.clipboard?.mode
-        val day = CalendarDay.parse(action.day)
+        val day = CalendarDay.parse(onDay)
         if (entry == null || mode == null || day == null) return
-        val schedule = pasteSchedule(entry, day, action)
+        val schedule = scheduleOn(entry, day)
         when (mode) {
             CalendarClipboardMode.COPIED -> write {
                 edit.duplicate(entry, schedule).then { undo?.duplicated(entry, it) }

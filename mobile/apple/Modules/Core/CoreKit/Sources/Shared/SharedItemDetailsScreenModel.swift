@@ -90,7 +90,11 @@ extension SharedItemDetailsScreenModel {
             askingScope: state.askingScope,
             parent: state.parent.map(EntityRef.init),
             canHaveSubtasks: state.canHaveSubtasks,
-            subtasks: state.subtasks.map(subtask)
+            subtasks: state.subtasks.map(subtask),
+            calendar: state.calendar.map(EntityRef.init),
+            alertMinutes: state.alertMinutes.map { Int(truncating: $0) },
+            travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
+            url: state.url
         )
     }
 
@@ -156,10 +160,6 @@ extension ItemDetailsAction {
         case .setTimeFrom(let time): SharedSDK.ItemDetailsActionSetTimeFrom(time: time)
         case .setTimeTo(let time): SharedSDK.ItemDetailsActionSetTimeTo(time: time)
         case .setAllDay(let allDay): SharedSDK.ItemDetailsActionSetAllDay(allDay: allDay)
-        case .setEventDay(let date): SharedSDK.ItemDetailsActionSetEventDay(date: date)
-        case .setEventLastDay(let date): SharedSDK.ItemDetailsActionSetEventLastDay(date: date)
-        case .setEventStart(let time): SharedSDK.ItemDetailsActionSetEventStart(time: time)
-        case .setEventEnd(let time): SharedSDK.ItemDetailsActionSetEventEnd(time: time)
         case .setRepeat(let repeats): SharedSDK.ItemDetailsActionSetRepeat(repeat: repeats.shared)
         case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
         case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
@@ -172,6 +172,14 @@ extension ItemDetailsAction {
         case .removeFile(let id): SharedSDK.ItemDetailsActionRemoveFile(fileId: id)
         case .unlink(let value): SharedSDK.ItemDetailsActionUnlink(value: value.shared)
         case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
+        case .setStart(let date, let time): SharedSDK.ItemDetailsActionSetStart(date: date, time: time)
+        case .setEnd(let date, let time): SharedSDK.ItemDetailsActionSetEnd(date: date, time: time)
+        case .setAlert(let minutes):
+            SharedSDK.ItemDetailsActionSetAlert(minutes: minutes.map { KotlinInt(int: Int32($0)) })
+        case .setTravel(let minutes):
+            SharedSDK.ItemDetailsActionSetTravel(minutes: minutes.map { KotlinInt(int: Int32($0)) })
+        case .setUrl(let url): SharedSDK.ItemDetailsActionSetUrl(url: url)
+        case .selectCalendar(let id): SharedSDK.ItemDetailsActionSelectCalendar(calendarId: id)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
         case .deleteFollowing: SharedSDK.ItemDetailsActionDeleteFollowing.shared
         case .answerAttendance(let reply, let onlyOccurrence):

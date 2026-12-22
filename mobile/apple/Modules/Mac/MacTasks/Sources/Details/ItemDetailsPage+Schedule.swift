@@ -35,7 +35,7 @@ extension ItemDetailsPage {
                 allowsNoDate: !isEvent && state.repeats == .never,
                 hasTime: false,
                 change: { new in
-                    if isEvent, let day = new.date { send(.setEventDay(day)) } else { send(.setDate(new.date)) }
+                    if isEvent, let day = new.date { send(.setStart(date: day, time: nil)) } else { send(.setDate(new.date)) }
                 },
                 close: { openEditor = nil }
             )
@@ -67,7 +67,7 @@ extension ItemDetailsPage {
 
     /// How long the item is, once it has an end.
     @ViewBuilder var lasts: some View {
-        if let minutes = state.lengthMinutes, state.timeTo != nil {
+        if let minutes = isEvent ? EventSpan.minutes(state) : state.lengthMinutes, state.timeTo != nil {
             Text(verbatim: WorkFormatting.length(minutes: minutes))
                 .font(MacTypography.caption)
                 .foregroundStyle(.secondary)
@@ -171,10 +171,12 @@ extension ItemDetailsPage {
         if !state.allDay {
             PropertyRow(title: "details.time", symbol: "clock", tint: .blue) {
                 TimeField(time: state.timeFrom, identifier: MacTasksIdentifiers.detailsTimeFrom) {
-                    send(.setEventStart($0))
+                    if let day = state.date { send(.setStart(date: day, time: $0)) }
                 }
                 Text(verbatim: "–").foregroundStyle(.tertiary)
-                TimeField(time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) { send(.setEventEnd($0)) }
+                TimeField(time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) {
+                    if let end = EventSpan.end(at: $0, of: state) { send(end) }
+                }
                 lasts
             }
         }
@@ -183,6 +185,7 @@ extension ItemDetailsPage {
 
     /// The day the event ends, when it runs past midnight or over several days.
     private var lastDayValue: some View {
+        let lastDay = EventSpan.lastDay(state)
         let sameDay = String(localized: "details.lastDay.same", bundle: .module)
         return PropertyButton(isEmpty: lastDay == nil, identifier: MacTasksIdentifiers.detailsLastDay, action: {
             openEditor = .lastDay
@@ -191,15 +194,10 @@ extension ItemDetailsPage {
         })
         .macPopover(isPresented: isOpen(.lastDay), width: 250) {
             LastDayEditor(day: lastDay, none: sameDay, symbol: "calendar", earliest: state.date) { day in
-                send(.setEventLastDay(day))
+                if let end = EventSpan.end(on: day, of: state) { send(end) }
                 openEditor = nil
             }
         }
-    }
-
-    /// nil for an event that ends on the day it starts.
-    private var lastDay: String? {
-        state.endDate.flatMap { end in state.date.flatMap { end > $0 ? end : nil } }
     }
 
     @ViewBuilder private var placeValue: some View {

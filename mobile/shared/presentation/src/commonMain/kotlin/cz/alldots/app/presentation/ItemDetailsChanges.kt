@@ -13,7 +13,8 @@ import cz.alldots.app.domain.singleLineTitle
 /** What an edit of the Podrobnosti sheet asks the server to change; `null` for an edit that changes nothing. */
 internal object ItemDetailsChanges {
     fun of(action: ItemDetailsAction, item: WorkItem): ItemChange? =
-        field(action, item) ?: reminder(action, item) ?: relation(action, item) ?: schedule(action, item)
+        field(action, item) ?: reminder(action, item) ?: event(action, item) ?: relation(action, item)
+            ?: schedule(action, item)
 
     private fun field(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SetTitle ->
@@ -33,12 +34,14 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SearchProjects,
         is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetDate, is ItemDetailsAction.SetTimed,
         is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom, is ItemDetailsAction.SetTimeTo,
-        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.EventSpan, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
+        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
         is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
         is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, ItemDetailsAction.Delete,
         ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
         is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
         ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
+        is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
+        is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
         -> null
     }
 
@@ -47,6 +50,20 @@ internal object ItemDetailsChanges {
         (action as? ItemDetailsAction.SetReminder)?.let { ItemChange.Reminder(it.reminder) }?.takeIf {
             item.kind == ItemKind.TASK && item.schedule.date != null && it.reminder != item.reminder
         }
+
+    /** What only an event has; an alert, a travel time, a link or a calendar it has already changes nothing. */
+    private fun event(action: ItemDetailsAction, item: WorkItem): ItemChange? = when {
+        item.kind != ItemKind.EVENT -> null
+        action is ItemDetailsAction.SetAlert ->
+            ItemChange.Alert(action.minutes).takeIf { action.minutes != item.alertMinutes }
+        action is ItemDetailsAction.SetTravel ->
+            ItemChange.Travel(action.minutes).takeIf { action.minutes != item.travelMinutes }
+        action is ItemDetailsAction.SetUrl ->
+            action.url.trim().takeIf { it != item.url }?.let { ItemChange.Url(it) }
+        action is ItemDetailsAction.SelectCalendar ->
+            ItemChange.Calendar(action.calendarId).takeIf { action.calendarId != item.calendar?.id }
+        else -> null
+    }
 
     private fun relation(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SelectProject -> ItemChange.Project(action.projectId)
@@ -65,12 +82,14 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetDescription, is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged,
         is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetDate, is ItemDetailsAction.SetTimed,
         is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom, is ItemDetailsAction.SetTimeTo,
-        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.EventSpan, is ItemDetailsAction.SetRepeat, is ItemDetailsAction.SetRepeatRule,
+        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat, is ItemDetailsAction.SetRepeatRule,
         is ItemDetailsAction.SetSeriesEnd, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
         ItemDetailsAction.SkipOccurrence, ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing,
         is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
         is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
         ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
+        is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
+        is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
         -> null
     }
 
@@ -86,7 +105,10 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetTimeTo -> ScheduleRules.withTimeTo(current, action.time)
             is ItemDetailsAction.SetAllDay ->
                 ScheduleRules.withAllDay(current, action.allDay).takeIf { item.kind == ItemKind.EVENT }
-            is ItemDetailsAction.EventSpan -> span(action, current).takeIf { item.kind == ItemKind.EVENT }
+            is ItemDetailsAction.SetStart ->
+                EventSpanRules.withStart(current, action.date, action.time).takeIf { item.kind == ItemKind.EVENT }
+            is ItemDetailsAction.SetEnd ->
+                EventSpanRules.withEnd(current, action.date, action.time).takeIf { item.kind == ItemKind.EVENT }
             ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
             is ItemDetailsAction.SearchProjects,
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -99,16 +121,11 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
             is ItemDetailsAction.SetHabit, ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask,
             is ItemDetailsAction.ToggleSubtask,
+            is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel,
+            is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }
-    }
-
-    private fun span(action: ItemDetailsAction.EventSpan, current: Schedule): Schedule = when (action) {
-        is ItemDetailsAction.SetEventDay -> EventSpanRules.withDay(current, action.date)
-        is ItemDetailsAction.SetEventLastDay -> EventSpanRules.withLastDay(current, action.date)
-        is ItemDetailsAction.SetEventStart -> EventSpanRules.withStart(current, action.time)
-        is ItemDetailsAction.SetEventEnd -> EventSpanRules.withEnd(current, action.time)
     }
 
     /** A series ends no earlier than the occurrence shown, which would otherwise be gone. */
@@ -124,4 +141,11 @@ internal object ItemDetailsChanges {
         item.kind == ItemKind.TASK -> ScheduleRules.withDate(item.schedule, null)
         else -> null
     }
+}
+
+/** This event as it looks while the write of [change] is on its way. */
+internal fun WorkItem.withEventChange(change: ItemChange.OfEvent): WorkItem = when (change) {
+    is ItemChange.Alert -> copy(alertMinutes = change.minutes)
+    is ItemChange.Travel -> copy(travelMinutes = change.minutes)
+    is ItemChange.Url -> copy(url = change.text)
 }

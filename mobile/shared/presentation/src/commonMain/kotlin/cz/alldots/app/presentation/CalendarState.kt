@@ -130,7 +130,7 @@ data class CalendarMonthState(val year: Int, val month: Int, val leading: Int, v
 
 /**
  * The item being dragged and where it would land: the snapped [startMinutes] and [endMinutes] (both `null` all
- * day) on [date], or into the event [intoEventId] when a task is over an event. [committing] is `true` from a drop
+ * day) on [date], to [endDate] for an item that ends on a later day, or into the event [intoEventId] when a task is over an event. [committing] is `true` from a drop
  * into an event until the answer of the server is shown; a drop that moves an item of the window ends the drag and
  * shows the item at its new place instead.
  */
@@ -142,6 +142,7 @@ data class CalendarDrag(
     val endMinutes: Int?,
     val intoEventId: String?,
     val committing: Boolean,
+    val endDate: String? = null,
 )
 
 /** What the clipboard holds: the [title] of the cut or copied item. */

@@ -114,7 +114,7 @@ final class SharedCalendarMappingTests: XCTestCase {
     func testStateMapsTheDragTheClipboardAndTheDelete() {
         let drag = SharedSDK.CalendarDrag(
             itemId: "e1", date: "2026-10-17", allDay: false, startMinutes: KotlinInt(int: 900),
-            endMinutes: KotlinInt(int: 960), intoEventId: "e2", committing: true
+            endMinutes: KotlinInt(int: 960), intoEventId: "e2", committing: true, endDate: "2026-10-18"
         )
         let state = SharedCalendarScreenModel.state(CalendarKotlin.state(
             .content,
@@ -125,7 +125,7 @@ final class SharedCalendarMappingTests: XCTestCase {
             state.drag,
             CoreKit.CalendarDrag(
                 itemId: "e1", date: "2026-10-17", allDay: false, startMinutes: 900, endMinutes: 960,
-                intoEventId: "e2", committing: true
+                intoEventId: "e2", committing: true, endDate: "2026-10-18"
             )
         )
         XCTAssertEqual(state.clipboard, CoreKit.CalendarClipboard(mode: .copied, title: "Meeting"))
@@ -206,6 +206,7 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual([move.itemId, move.day, move.overEventId], ["d", "2026-10-17", "e"])
         XCTAssertEqual(move.rawStart, 905)
         XCTAssertTrue(move.overAllDayRow)
+        try checkPointerDrags()
         let resize = try XCTUnwrap(
             Model.action(
                 .gesture(.dragResize(itemId: "f", edge: .end, rawMinutes: 700))
@@ -287,5 +288,42 @@ extension SharedCalendarMappingTests {
             outcomes.map { CoreKit.CalendarTraceOutcome($0) },
             [.carried, .done, .wontDoOn, .movedToEvent, .missed]
         )
+    }
+}
+
+// MARK: - Pointer drags
+private extension SharedCalendarMappingTests {
+
+    func checkPointerDrags() throws {
+        let copy = SharedCalendarScreenModel.action(
+            .edit(.copyTo(itemId: "g", day: "2026-10-18", rawStart: 30, allDay: true))
+        ) as? SharedSDK.CalendarActionEditCopyTo
+        XCTAssertEqual([copy?.itemId, copy?.day], ["g", "2026-10-18"])
+        XCTAssertEqual(copy?.rawStart, 30)
+        XCTAssertEqual(copy?.allDay, true)
+        let paste = SharedCalendarScreenModel.action(.edit(.pasteAt(day: "2026-10-18", rawStart: 45)))
+        XCTAssertEqual((paste as? SharedSDK.CalendarActionEditPasteAt)?.rawStart, 45)
+        let timed = try XCTUnwrap(
+            SharedCalendarScreenModel.action(.gesture(.dragToDay(itemId: "g", day: "2026-10-18", rawStart: 610)))
+                as? SharedSDK.CalendarActionGestureDragToDay
+        )
+        XCTAssertEqual([timed.itemId, timed.day], ["g", "2026-10-18"])
+        XCTAssertEqual(timed.rawStart, 610)
+        let whole = SharedCalendarScreenModel.action(
+            .gesture(.dragToDay(itemId: "g", day: "2026-10-18", rawStart: nil))
+        )
+        XCTAssertNil(try XCTUnwrap(whole as? SharedSDK.CalendarActionGestureDragToDay).rawStart)
+        let edge = try XCTUnwrap(
+            SharedCalendarScreenModel.action(
+                .gesture(.dragEdge(itemId: "g", edge: .start, day: "2026-10-18", rawMinutes: 45))
+            ) as? SharedSDK.CalendarActionGestureDragEdge
+        )
+        XCTAssertEqual([edge.itemId, edge.day], ["g", "2026-10-18"])
+        XCTAssertEqual(edge.edge, .start)
+        XCTAssertEqual(edge.rawMinutes, 45)
+        let days = SharedCalendarScreenModel.action(
+            .gesture(.dragEdge(itemId: "g", edge: .end, day: "2026-10-18", rawMinutes: nil))
+        )
+        XCTAssertNil(try XCTUnwrap(days as? SharedSDK.CalendarActionGestureDragEdge).rawMinutes)
     }
 }

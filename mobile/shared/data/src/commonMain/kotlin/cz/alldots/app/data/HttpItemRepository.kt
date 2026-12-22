@@ -191,11 +191,13 @@ internal class HttpItemRepository(
         is ItemChange.Reschedule,
         is ItemChange.Arrange,
         -> writes.patch(item.id, change.properties(item.kind), item.version).map { }
+        is ItemChange.OfEvent -> writes.patch(item.id, change.properties(), item.version).map { }
         is ItemChange.Repeat -> setRepeat(item, change)
         is ItemChange.SeriesEnd -> RepositoryResult.Failure(FailureKind.REJECTED)
         ItemChange.SkipOccurrence ->
             items.send(HttpMethod.Post, "/api/tasks/${item.id}/recurrence/skip").ignoreBody()
         is ItemChange.Project -> writes.setRelation(item.id, WorkKeys.PROJECT, change.projectId)
+        is ItemChange.Calendar -> writes.setRelation(item.id, WorkKeys.CALENDAR, change.calendarId)
         is ItemChange.Parent -> writes.setRelation(item.id, WorkKeys.PARENT, change.parentId)
         is ItemChange.AddPerson -> writes.addRelation(item.id, WorkKeys.PEOPLE, change.personId)
         is ItemChange.RemovePerson -> writes.removeRelation(item.id, WorkKeys.PEOPLE, change.personId)
@@ -236,10 +238,12 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
         is ItemChange.Reschedule -> schedule.properties(kind)
         is ItemChange.Arrange ->
             mapOf(WorkKeys.MANUAL_ORDER to JsonPrimitive(order)) + schedule?.properties(kind).orEmpty()
+        is ItemChange.OfEvent,
         is ItemChange.Repeat,
         is ItemChange.SeriesEnd,
         ItemChange.SkipOccurrence,
         is ItemChange.Project,
+        is ItemChange.Calendar,
         is ItemChange.Parent,
         is ItemChange.AddPerson,
         is ItemChange.RemovePerson,
@@ -249,6 +253,12 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
         -> emptyMap()
     },
 )
+
+private fun ItemChange.OfEvent.properties(): JsonObject = when (this) {
+    is ItemChange.Alert -> JsonObject(mapOf(WorkKeys.ALERT_MINUTES to JsonPrimitive(minutes)))
+    is ItemChange.Travel -> JsonObject(mapOf(WorkKeys.TRAVEL_MINUTES to JsonPrimitive(minutes)))
+    is ItemChange.Url -> JsonObject(mapOf(WorkKeys.URL to text.ifEmpty { null }.toJson()))
+}
 
 /**
  * The properties [this] writes to a series whose row holds [series]: a new schedule keeps the series' first day (the
