@@ -11,8 +11,7 @@ struct CalendarsPage: View {
 
     // MARK: - Dependencies
     @StateObject private var store: CalendarListStore
-    /// Why the server refused a change after the device had shown it as made.
-    @Binding private var refused: Failed?
+    private let sync: SyncStatusStore
     @Environment(\.macNavigator)
     private var navigator
     @StateObject private var writes = CalendarWrites()
@@ -23,8 +22,8 @@ struct CalendarsPage: View {
     @State private var beforeAdding: Set<String>?
 
     // MARK: - Init
-    init(models: any ScreenModelFactory, refused: Binding<Failed?> = .constant(nil)) {
-        _refused = refused
+    init(models: any ScreenModelFactory, sync: SyncStatusStore) {
+        self.sync = sync
         _store = StateObject(wrappedValue: ScreenStore(models.makeCalendarList()))
     }
 
@@ -46,7 +45,7 @@ struct CalendarsPage: View {
             .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { closeDetail() } })) {
                 if let detail {
                     CalendarDetailSheet(
-                        calendar: detail, store: store, refused: $refused, send: send, close: closeDetail
+                        calendar: detail, store: store, sync: sync, send: send, close: closeDetail
                     )
                 }
             }
@@ -55,7 +54,6 @@ struct CalendarsPage: View {
             ) {
                 store.send(.dismissProblem)
             }
-            .settingsFailure("notifications.failed", detail == nil ? refused : nil) { refused = nil }
             .onDisappear { writes.finish(in: store) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSettingsIdentifiers.calendars)
@@ -240,5 +238,5 @@ private struct CalendarSettingsRow: View {
             accounts: [CalendarAccountSection(id: "m1", name: "Gmail", provider: "gmail", status: .ok)]
         ))
     }
-    return CalendarsPage(models: models).frame(width: 600, height: 520)
+    return CalendarsPage(models: models, sync: ScreenStore(models.makeSyncStatus())).frame(width: 600, height: 520)
 }

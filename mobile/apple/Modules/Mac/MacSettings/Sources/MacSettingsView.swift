@@ -20,13 +20,10 @@ public struct MacSettingsView: View {
     /// here for as long as the model lives.
     @StateObject private var accounts: InternetAccountsStore
     /// The changes the server refused after the device had shown them as made.
-    @StateObject private var sync: ScreenStore<SyncStatusState, SyncStatusAction, Never>
+    @StateObject private var sync: SyncStatusStore
     @State private var moduleFailure: Failed?
-    @State private var refused: Failed?
     /// How many times a refusal came, which makes the page that shows the refused value read the stored one.
     @State private var refusals = 0
-    @Environment(\.controlActiveState)
-    private var activeState
     @State private var trashHasSelection = false
 
     // MARK: - Init
@@ -66,13 +63,9 @@ public struct MacSettingsView: View {
         }
         .observing(sync)
         .onChange(of: sync.state.refused) { old, new in
-            guard let change = Self.newRefusal(in: new, after: old) else { return }
-            refusals += 1
-            // A change made in a main window is told there; under a sheet the window is active and not the key one.
-            if activeState != .inactive { refused = Failed(kind: change.reason) }
+            if RefusalAlert.newRefusal(in: new, after: old) != nil { refusals += 1 }
         }
-        // The calendars tell it themselves, because it cannot show here under the sheet of one.
-        .settingsFailure("notifications.failed", selection == .calendars ? nil : refused) { refused = nil }
+        .modifier(RefusalAlert(sync: sync))
         .settingsFailure("profile.failed.title", moduleFailure) { moduleFailure = nil }
         .settingsFailure("profile.failed.title", profile.state.writeFailure) { profile.send(.dismissFailure) }
         .accessibilityElement(children: .contain)
@@ -121,7 +114,7 @@ private extension MacSettingsView {
         case .profile: ProfilePage(store: profile) { selection = $0 }
         case .internetAccounts: InternetAccountsPage(store: accounts) { selection = $0 }
         case .internetAccount(let id): InternetAccountPage(accountId: id, models: models) { selection = $0 }
-        case .calendars: CalendarsPage(models: models, refused: $refused)
+        case .calendars: CalendarsPage(models: models, sync: sync)
         case .notifications: NotificationsPage(models: models).id(refusals)
         case .appearance: AppearancePage()
         case .modules: ModulesPage(store: modules) { selection = $0 }
@@ -132,14 +125,5 @@ private extension MacSettingsView {
         case .trash: TrashList(models: models, hasSelection: $trashHasSelection)
         case .about: AboutPage(models: models, profile: profile.state)
         }
-    }
-}
-
-// MARK: - Refusals
-extension MacSettingsView {
-
-    /// The change that was refused since the list was `old`; nil when the person only retried or discarded some.
-    static func newRefusal(in new: [RefusedChange], after old: [RefusedChange]) -> RefusedChange? {
-        new.last { change in !old.contains { $0.id == change.id } }
     }
 }

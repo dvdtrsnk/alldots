@@ -142,7 +142,7 @@ class InternetAccountsViewModelTest : MainDispatcherTest() {
         assertEquals(3, boxes.list.count)
     }
 
-    @Test fun `the list the server answered behind a kept one is shown once the window is told`() = runTest(dispatcher) {
+    @Test fun `the server list behind a kept one is shown once the window is told`() = runTest(dispatcher) {
         val renamed = internetAccount("a").let { it.copy(mailbox = it.mailbox.copy(name = "Private")) }
         val boxes = ScriptedInternetAccountRepository(
             list = MailCall(mailContent(listOf(internetAccount("a"))), mailContent(listOf(renamed))),
