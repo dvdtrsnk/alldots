@@ -197,7 +197,9 @@ private extension MacProjectRow {
             .accessibilityIdentifier(MacShellIdentifiers.projectTogglePrefix + prefix + row.id)
         } else {
             MacPageIconView(
-                MacPageIcon(symbol: "folder.fill", hex: row.node.color ?? "#8E8E93"), size: 20, style: .symbol
+                MacPageIcon(symbol: "folder.fill", hex: MacPageIcon.project(color: row.node.color).hex),
+                size: 20,
+                style: .symbol
             )
             .opacity(row.node.isQuiet ? Theme.Opacity.dimmed : 1)
             .allowsHitTesting(false)

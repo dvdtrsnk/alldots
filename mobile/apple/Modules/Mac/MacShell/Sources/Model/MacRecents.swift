@@ -16,7 +16,9 @@ public final class MacRecents: ObservableObject {
 
         var id: MacDestination { destination }
         var displayTitle: String { title ?? destination.kindTitle }
-        var displayIcon: MacPageIcon { icon ?? destination.kindIcon }
+        @MainActor var displayIcon: MacPageIcon {
+            MacProjectColors.shared.icon(for: destination) ?? icon ?? destination.kindIcon
+        }
     }
 
     // MARK: - Published Properties

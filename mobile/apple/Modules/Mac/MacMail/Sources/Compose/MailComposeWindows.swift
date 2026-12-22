@@ -10,7 +10,10 @@ final class MailComposeWindows: NSObject {
 
     // MARK: - Properties
     static let shared = MailComposeWindows()
+    private let openWork: MacOpenWork
     private var editors: [NSWindow: Editor] = [:]
+    /// Every message being written, also in a page or the quick create panel.
+    private let compositions = NSHashTable<MailComposition>.weakObjects()
 
     /// Messages whose place went away, on their way to the drafts.
     private var kept: [MailComposition] = []
@@ -21,19 +24,30 @@ final class MailComposeWindows: NSObject {
         let session: MailComposeSession
     }
 
+    // MARK: - Init
+    init(openWork: MacOpenWork = .shared) {
+        self.openWork = openWork
+    }
+
     // MARK: - Methods
     /// Opens a window on `start`, or brings the one that writes the same draft to the front.
     func open(_ start: MailComposeStart, address: String?, models: any ScreenModelFactory) {
         if case .draft = start, let window = editors.first(where: { $0.value.composition.start == start })?.key {
             return window.makeKeyAndOrderFront(nil)
         }
-        show(MailComposition(start: start, address: address, models: models))
+        show(following(MailComposition(start: start, address: address, models: models)))
+    }
+
+    /// Counts `composition` as open work for as long as it lives, and hands it back.
+    func following(_ composition: MailComposition) -> MailComposition {
+        openWork.register(self)
+        compositions.add(composition)
+        return composition
     }
 
     /// Takes over a message whose place went away without asking. One that cannot be saved comes back in a window.
     func keep(_ composition: MailComposition) {
         guard !composition.isFinished, !kept.contains(where: { $0 === composition }) else { return }
-        MacOpenWork.shared.register(self)
         kept.append(composition)
         Task {
             let isKept = await composition.keep()
@@ -44,7 +58,6 @@ final class MailComposeWindows: NSObject {
     }
 
     private func show(_ composition: MailComposition) {
-        MacOpenWork.shared.register(self)
         let session = MailComposeSession()
         let window = MailComposeWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 580),
@@ -94,33 +107,33 @@ final class MailComposeWindows: NSObject {
 // MARK: - Open work
 extension MailComposeWindows: MacWorkKeeping {
 
-    var hasWork: Bool { !kept.isEmpty || editors.values.contains { $0.composition.losesWriting } }
+    var hasWork: Bool { !kept.isEmpty || compositions.allObjects.contains(where: \.losesWriting) }
 
-    /// Saves every message to the drafts. For one that cannot be saved the person decides whether to quit anyway.
+    /// Saves every message to the drafts. For one that cannot be saved the person decides whether to leave it.
     func finish() async -> Bool {
         while !kept.isEmpty { try? await Task.sleep(for: .milliseconds(40)) }
         var isEverythingKept = true
-        for editor in editors.values where editor.composition.losesWriting {
-            editor.composition.save()
-            isEverythingKept = await editor.composition.saved() && isEverythingKept
+        for composition in compositions.allObjects where composition.losesWriting {
+            isEverythingKept = await composition.saveToDrafts() && isEverythingKept
         }
-        return isEverythingKept || quitsAnyway()
+        return isEverythingKept || leavesAnyway()
     }
 
     func sessionEnded() {
         kept = []
-        for (window, editor) in editors {
-            editor.composition.finish()
-            window.close()
-        }
+        // One that is finished is not kept when its page goes, so it cannot come back in a window of its own.
+        compositions.allObjects.forEach { $0.finish() }
+        editors.keys.forEach { $0.close() }
     }
 
-    private func quitsAnyway() -> Bool {
+    private func leavesAnyway() -> Bool {
+        let signsOut = openWork.isSigningOut
         let alert = NSAlert()
         alert.messageText = mailText("mail.compose.quit.title")
-        alert.informativeText = mailText("mail.compose.quit.message")
+        alert.informativeText = mailText(signsOut ? "mail.compose.signOut.message" : "mail.compose.quit.message")
         alert.addButton(withTitle: mailText("mail.compose.quit.stay"))
-        alert.addButton(withTitle: mailText("mail.compose.quit.leave")).hasDestructiveAction = true
+        let leave = mailText(signsOut ? "mail.compose.signOut.leave" : "mail.compose.quit.leave")
+        alert.addButton(withTitle: leave).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
     }
 }

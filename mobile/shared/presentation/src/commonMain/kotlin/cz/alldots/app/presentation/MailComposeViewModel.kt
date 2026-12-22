@@ -62,7 +62,7 @@ class MailComposeViewModel internal constructor(
         is MailComposeAction.SearchContacts -> searchContacts(action.text.trim())
         is MailComposeAction.AddRecipient -> addRecipient(MailRecipient(action.name, action.address), action.field)
         is MailComposeAction.AddAddress -> addAddress(action.text.trim(), action.field)
-        is MailComposeAction.RemoveRecipient -> update { it.without(action.address) }
+        is MailComposeAction.RemoveRecipient -> update { it.without(action.address, action.field) }
     }
 
     private fun load() {
@@ -95,7 +95,7 @@ class MailComposeViewModel internal constructor(
             update { it.copy(suggestions = emptyList()) }
             return
         }
-        val taken = state.value.recipients().map { it.address }
+        val taken = state.value.let { it.to + it.cc }.map { it.address }
         suggestJob = viewModelScope.launch {
             delay(SUGGESTION_DELAY_MILLIS)
             val result = mailAttempt { drafts.contacts(text, taken) }
@@ -116,8 +116,8 @@ class MailComposeViewModel internal constructor(
     private fun addRecipient(recipient: MailRecipient, field: MailRecipientField) {
         suggestJob?.cancel()
         update {
-            val known = it.recipients().any { r -> r.address.equals(recipient.address, ignoreCase = true) }
-            (if (known) it else it.adding(recipient, field)).copy(suggestions = emptyList(), invalidAddress = false)
+            (if (it.has(recipient.address, field)) it else it.adding(recipient, field))
+                .copy(suggestions = emptyList(), invalidAddress = false)
         }
     }
 
@@ -172,13 +172,26 @@ class MailComposeViewModel internal constructor(
     }
 }
 
-private fun MailComposeState.recipients() = to + cc + bcc
+/**
+ * Whether [address] is written to already. A blind copy does not count for the other fields: the screen of the phone
+ * does not show it, so an address refused for its sake would vanish without a reason.
+ */
+private fun MailComposeState.has(address: String, field: MailRecipientField): Boolean {
+    val taken = if (field == MailRecipientField.BCC) to + cc + bcc else to + cc
+    return taken.any { it.address.equals(address, ignoreCase = true) }
+}
 
-private fun MailComposeState.without(address: String) = copy(
-    to = to.filterNot { it.address == address },
-    cc = cc.filterNot { it.address == address },
-    bcc = bcc.filterNot { it.address == address },
-)
+private fun MailComposeState.without(address: String, field: MailRecipientField?): MailComposeState {
+    fun List<MailRecipient>.left(of: MailRecipientField): List<MailRecipient> {
+        val leaves = if (field == null) of != MailRecipientField.BCC else field == of
+        return if (leaves) filterNot { it.address == address } else this
+    }
+    return copy(
+        to = to.left(MailRecipientField.TO),
+        cc = cc.left(MailRecipientField.CC),
+        bcc = bcc.left(MailRecipientField.BCC),
+    )
+}
 
 private fun MailComposeState.adding(recipient: MailRecipient, field: MailRecipientField) = when (field) {
     MailRecipientField.TO -> copy(to = to + recipient)

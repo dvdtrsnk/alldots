@@ -481,6 +481,22 @@
         }
       }
     },
+    "journal.inbox.earlier" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazit dřívější (%lld)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show earlier (%lld)"
+          }
+        }
+      }
+    },
     "journal.inbox.edit" : {
       "localizations" : {
         "cs" : {

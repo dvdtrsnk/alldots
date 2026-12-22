@@ -45,6 +45,15 @@ final class JournalPagerViewTests: XCTestCase {
         XCTAssertEqual(pager.slots.live, 1)
     }
 
+    func testWithReduceMotionATurnIsOverAtOnce() {
+        let pager = makePager()
+        pager.strip.reducesMotion = true
+        pager.update(diary(tuesday, before: monday, after: wednesday))
+        XCTAssertNil(pager.slots.turning)
+        XCTAssertEqual(pager.strip.shift, .zero)
+        XCTAssertEqual(pager.slots.places[pager.slots.live], 0)
+    }
+
     // MARK: - Clicks
     func testThePageInViewTakesTheClicksWhileThePagesMove() throws {
         let pager = makePager()

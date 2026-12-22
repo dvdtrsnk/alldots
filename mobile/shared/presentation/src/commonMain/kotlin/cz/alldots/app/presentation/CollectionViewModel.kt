@@ -146,8 +146,9 @@ class CollectionViewModel internal constructor(
                     val chip = database.quickFilters.firstOrNull { it.isDefault } ?: database.quickFilters.firstOrNull()
                     inputs = Inputs(quickKey = chip?.key, isTable = inputs.isTable)
                     val page = reader.read(inputs, database, null)
+                    val opened = schema.follow(opening.value, page.items())
                     ensureActive()
-                    publish(opening.value, page, previous = emptyList())
+                    publish(opened, page, previous = emptyList())
                 }
             }
         }
@@ -161,7 +162,7 @@ class CollectionViewModel internal constructor(
         update { it.copy(refreshing = true) }
         loadJob = viewModelScope.launch {
             val page = reader.read(inputs, current.opened.database, null)
-            val opened = schema.follow(current.opened, (page as? Answer.Done)?.value?.page?.items.orEmpty())
+            val opened = schema.follow(current.opened, page.items())
             ensureActive()
             publish(opened, page, previous = emptyList())
             if (state.value.filterSheet != null) loadFacets()
@@ -266,3 +267,5 @@ class CollectionViewModel internal constructor(
         }
     }
 }
+
+private fun Answer<CollectionRead>.items(): List<CollectionItem> = (this as? Answer.Done)?.value?.page?.items.orEmpty()

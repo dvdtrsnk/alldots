@@ -44,6 +44,7 @@ struct MacItemPage: View {
             .refreshesInBackground { if isActive { store.send(.refresh) } }
             .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
             .onChange(of: store.state) { _, state in edits.follow(state, in: store) }
+            .onChange(of: store.state.project, initial: true) { _, project in rememberColors(project) }
             .onChange(of: store.state.header?.title) { _, title in
                 if let title { CollectionTitleHints.rememberItem(id: itemId, title: title) }
             }
@@ -134,7 +135,7 @@ private extension MacItemPage {
     var icon: MacPageIcon? {
         guard let header = store.state.header else { return nil }
         return isProject
-            ? MacDestination.project(id: itemId).kindIcon
+            ? .project(color: store.state.project?.color)
             : MacPageIcon(symbol: MacSymbols.database(header.databaseKey), hex: header.color)
     }
 
@@ -182,6 +183,16 @@ private extension MacItemPage {
 private extension MacItemPage {
 
     func commit(_ edit: ItemAction.Edit) { edits.save(edit, in: store) }
+
+    func rememberColors(_ project: ProjectView?) {
+        guard let project else { return }
+        var colors: [String: String?] = [:]
+        for line in project.subprojects.map(\.project) + [project.parent].compactMap({ $0 }) {
+            colors.updateValue(line.color, forKey: line.id)
+        }
+        colors.updateValue(project.color, forKey: itemId)
+        MacProjectColors.shared.remember(colors)
+    }
 
     func openRelated(_ collection: RelatedView) {
         requested = MacDisposition.requested

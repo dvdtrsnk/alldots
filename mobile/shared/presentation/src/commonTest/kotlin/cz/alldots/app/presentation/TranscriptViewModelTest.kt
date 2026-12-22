@@ -17,16 +17,16 @@ import cz.alldots.app.domain.TranscriptNotes
 import cz.alldots.app.domain.TranscriptRepository
 import cz.alldots.app.domain.TranscriptSegment
 import cz.alldots.app.domain.TranscriptSpeaker
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private val SEGMENTS = listOf(
     TranscriptSegment(0, "S1", "David", "Thanks for coming, budget first.", 10.0, 20.0),

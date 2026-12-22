@@ -106,8 +106,16 @@ private struct MacBreadcrumb: View {
     let crumbs: [MacCrumb]
     let title: String
     let icon: MacPageIcon?
+    @ObservedObject private var projects = MacProjectColors.shared
     @Environment(\.macNavigator)
     private var navigator
+
+    // MARK: - Init
+    init(crumbs: [MacCrumb], title: String, icon: MacPageIcon?) {
+        self.crumbs = crumbs
+        self.title = title
+        self.icon = icon
+    }
 
     // MARK: - Body
     var body: some View {
@@ -158,10 +166,17 @@ private struct MacBreadcrumb: View {
             .accessibilityHidden(true)
     }
 
+    /// A project has its own color in the path, whatever the page knows of it.
+    private func icon(of crumb: MacCrumb) -> MacPageIcon? {
+        projects.icon(for: crumb.destination) ?? crumb.icon ?? crumb.destination?.projectId.map { _ in
+            .project(color: nil)
+        }
+    }
+
     private func step(_ crumb: MacCrumb) -> some View {
         Button { crumb.destination.map { navigator.follow($0, plain: .current) } } label: {
             HStack(spacing: 6) {
-                if let icon = crumb.icon { MacPageIconView(icon, size: 16) }
+                if let icon = icon(of: crumb) { MacPageIconView(icon, size: 16) }
                 Text(verbatim: crumb.title).lineLimit(1).frame(maxWidth: 180)
             }
             .fixedSize()

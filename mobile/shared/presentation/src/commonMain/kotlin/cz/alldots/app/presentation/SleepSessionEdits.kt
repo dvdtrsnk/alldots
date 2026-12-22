@@ -97,3 +97,8 @@ internal fun SleepSession.back() {
     }
     if (previous != null) goTo(previous)
 }
+
+/** Runs [action] when the write that runs now is over, in turn with the writes that wait. */
+internal fun SleepSession.afterWrite(action: () -> Unit) {
+    waiting.addLast(action)
+}

@@ -54,6 +54,7 @@ private fun projectView(
         includeSubprojects = includeSubprojects,
         closeOffer = previous?.closeOffer?.takeIf { active > 0 }?.copy(count = active),
         closing = previous?.closing ?: false,
+        color = tree.node(projectId)?.color,
     )
 }
 

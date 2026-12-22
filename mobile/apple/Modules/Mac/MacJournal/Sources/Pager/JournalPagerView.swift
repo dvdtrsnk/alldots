@@ -146,7 +146,7 @@ final class JournalPagerView: NSView {
         startMoving()
         endEditing()
         slots.begin(way, from: old, to: target)
-        paper?.turn(to: slots.live)
+        paper?.turn(to: slots.live, animated: !strip.reducesMotion)
         if !way.isSideways { strip.move(to: .zero) }
         placeSlots()
         let start = way.start(in: bounds.size)
@@ -251,6 +251,9 @@ class JournalPagerSheet: NSView {
 @MainActor
 final class JournalPagerStrip: JournalPagerSheet {
 
+    /// Moves at once, without the spring.
+    var reducesMotion = false
+
     /// Where the strip is drawn now, a move under way included.
     var drawnOffset: CGPoint {
         guard let layer, layer.animation(forKey: Self.move) != nil, let drawn = layer.presentation() else {
@@ -269,7 +272,7 @@ final class JournalPagerStrip: JournalPagerSheet {
     func play(to offset: CGPoint, speed: CGFloat, completion: @escaping @MainActor () -> Void) {
         let start = drawnOffset
         move(to: offset)
-        guard start != offset, let layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard start != offset, let layer, !reducesMotion else {
             return completion()
         }
         let spring = CASpringAnimation(perceptualDuration: JournalPagerView.duration, bounce: 0)

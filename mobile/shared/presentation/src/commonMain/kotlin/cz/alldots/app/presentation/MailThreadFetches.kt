@@ -36,6 +36,8 @@ internal sealed interface MailAttachmentSave {
 
 /** What the screen fetched and saved itself, by message and by attachment id, laid over the thread the server sent. */
 internal data class MailThreadFetches(
+    /** Whether the screen shows the HTML of the messages; finding out about it costs a scan of every body. */
+    val showsHtml: Boolean,
     val bodies: Map<String, MailBodyFetch> = emptyMap(),
     val saves: Map<String, MailAttachmentSave> = emptyMap(),
     val images: Map<String, MailImagesFetch> = emptyMap(),
@@ -92,10 +94,11 @@ private fun MailMessage.toItem(expanded: Boolean, fetches: MailThreadFetches): M
     }
     val images = fetches.images[emailId]
     val html = when {
+        !fetches.showsHtml -> null
         images is MailImagesFetch.Loaded -> images.bodyHtml
         fetched is MailBodyFetch.Loaded -> fetched.bodyHtml
         else -> bodyHtml
-    }.takeIf(HTML_TAG::containsMatchIn)
+    }?.takeIf(HTML_TAG::containsMatchIn)
     return MailMessageItem(
         emailId = emailId,
         fromName = from?.label().orEmpty(),

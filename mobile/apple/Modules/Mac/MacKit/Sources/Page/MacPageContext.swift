@@ -72,7 +72,10 @@ public final class MacPageContext: ObservableObject {
 
     public var displayTitle: String { title ?? destination.kindTitle }
 
-    public var displayIcon: MacPageIcon { icon ?? destination.kindIcon }
+    /// A project has its own color also before its page has told it.
+    public var displayIcon: MacPageIcon {
+        MacProjectColors.shared.icon(for: destination) ?? icon ?? destination.kindIcon
+    }
 
     public func describe(title: String?, icon: MacPageIcon?) {
         // The name of its kind is no title of its own, and a stored one would outlive a change of the language.

@@ -44,6 +44,7 @@ extension MacDestination {
         case .calendar, .invitations, .item(.event, _), .meeting: MacPageIcon(symbol: "calendar", hex: "#FF3B30")
         case .tasks, .item(.task, _): MacPageIcon(symbol: "checkmark.circle", hex: "#007AFF")
         case .collection(let target): Self.collectionIcon(target)
+        case .collectionItem(_, "projects"): .project(color: nil)
         case .collectionItem(_, let databaseKey): Self.databaseIcon(databaseKey)
         case .note: MacPageIcon(symbol: "doc.text")
         case .mail, .mailThread, .mailCompose, .projectMailSignals: MacPageIcon(symbol: "envelope", hex: "#1C6ED6")
@@ -105,6 +106,6 @@ private extension MacDestination {
     }
 
     static func databaseIcon(_ key: String?) -> MacPageIcon {
-        MacPageIcon(symbol: MacSymbols.database(key), hex: key == "projects" ? "#AF52DE" : nil)
+        MacPageIcon(symbol: MacSymbols.database(key))
     }
 }

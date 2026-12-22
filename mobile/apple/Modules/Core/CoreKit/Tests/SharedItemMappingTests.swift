@@ -107,10 +107,13 @@ final class SharedItemMappingTests: XCTestCase {
             ],
             includeSubprojects: false,
             closeOffer: SharedSDK.CloseOffer(status: "archived", count: 3),
-            closing: true
+            closing: true,
+            color: "#007AFF"
         )
 
         let mapped = SharedItemScreenModel.project(view)
+
+        XCTAssertEqual(mapped.color, "#007AFF")
 
         XCTAssertEqual(mapped.parent, ProjectLine(id: "a", title: "Parent project", color: "#34C759", closed: false))
         XCTAssertEqual(
@@ -150,7 +153,8 @@ final class SharedItemMappingTests: XCTestCase {
                 subprojects: [],
                 includeSubprojects: true,
                 closeOffer: nil,
-                closing: false
+                closing: false,
+                color: nil
             ),
             saving: false,
             writeFailure: nil,

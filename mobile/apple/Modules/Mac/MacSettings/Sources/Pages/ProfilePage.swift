@@ -41,7 +41,7 @@ private extension ProfilePage {
 
     /// What is open outside the pages is saved first, or the person decides to stay.
     func signOut() {
-        Task { if await MacOpenWork.shared.finish() { store.send(.signOut) } }
+        MacOpenWork.shared.signOut { store.send(.signOut) }
     }
 
     var identity: some View {

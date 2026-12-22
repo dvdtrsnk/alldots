@@ -21,6 +21,22 @@ final class MacOpenWorkTests: XCTestCase {
         XCTAssertEqual(idle.calls, ["sessionEnded"])
     }
 
+    func testTheEndComesOnlyAfterTheWorkIsSaved() async {
+        for (finishes, ends) in [(true, 1), (false, 0)] {
+            let work = MacOpenWork()
+            let keeper = Keeper(hasWork: true, finishes: finishes)
+            work.register(keeper)
+            var ended = 0
+            await work.signOut {
+                XCTAssertTrue(work.isSigningOut)
+                XCTAssertEqual(keeper.calls, ["finish"])
+                ended += 1
+            }.value
+            XCTAssertEqual(ended, ends)
+            XCTAssertFalse(work.isSigningOut)
+        }
+    }
+
     private final class Keeper: MacWorkKeeping {
 
         let hasWork: Bool

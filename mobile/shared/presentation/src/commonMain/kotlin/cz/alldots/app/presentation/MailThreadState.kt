@@ -55,7 +55,10 @@ data class MailMessageItem(
     val attachments: List<MailAttachmentItem>,
     val expanded: Boolean,
     val ccNames: List<String> = emptyList(),
-    /** The body as sanitized HTML while [bodyPhase] is [MailBodyPhase.READY]; `null` for a message of plain text. */
+    /**
+     * The body as sanitized HTML while [bodyPhase] is [MailBodyPhase.READY]; `null` for a
+     * message of plain text and on a screen that does not show HTML.
+     */
     val bodyHtml: String? = null,
     val remoteImages: MailRemoteImages = MailRemoteImages.NONE,
 )

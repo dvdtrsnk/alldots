@@ -89,6 +89,7 @@ data class ProjectView(
     val includeSubprojects: Boolean,
     val closeOffer: CloseOffer?,
     val closing: Boolean,
+    val color: String?,
 )
 
 /** The delete confirmation: it first reads the impact, then waits for the person. */

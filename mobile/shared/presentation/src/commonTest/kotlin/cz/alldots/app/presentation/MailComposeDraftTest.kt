@@ -9,10 +9,12 @@ import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private val FILE = MailComposeFile("plan.pdf", "application/pdf", "b2JzYWg=")
@@ -235,7 +237,7 @@ class MailComposeDraftTest : MainDispatcherTest() {
         vm.onAction(MailComposeAction.AddAddress("c@x.cz", MailRecipientField.BCC))
         vm.onAction(MailComposeAction.AddAddress("d@x.cz", MailRecipientField.BCC))
         vm.onAction(MailComposeAction.AddAddress("B@x.cz", MailRecipientField.TO))
-        vm.onAction(MailComposeAction.RemoveRecipient("d@x.cz"))
+        vm.onAction(MailComposeAction.RemoveRecipient("d@x.cz", MailRecipientField.BCC))
         vm.onAction(MailComposeAction.Send("S", "T"))
         runCurrent()
         val sent = drafts.create.asked.single().first
@@ -244,4 +246,24 @@ class MailComposeDraftTest : MainDispatcherTest() {
         assertEquals(listOf(MailAddress("", "c@x.cz")), sent.bcc)
         vm.close()
     }
+
+    @Test fun `an address of a blind copy can be a recipient too and removing it there keeps the copy`() =
+        runTest(dispatcher) {
+            val hidden = MailAddress("Eva", "eva@x.cz")
+            val draft = mailDraft().copy(bcc = listOf(hidden))
+            val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(draft)))
+            val vm = viewModel(drafts, MailComposeStart.Draft("d1"))
+            runCurrent()
+            vm.onAction(MailComposeAction.AddAddress("EVA@x.cz"))
+            assertTrue(MailRecipient("", "EVA@x.cz") in vm.state.value.to)
+            vm.onAction(MailComposeAction.SearchContacts("e"))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertFalse("eva@x.cz" in drafts.contacts.asked.single().second)
+            vm.onAction(MailComposeAction.RemoveRecipient("EVA@x.cz"))
+            vm.onAction(MailComposeAction.RemoveRecipient("eva@x.cz"))
+            assertFalse(vm.state.value.to.any { it.address.equals("eva@x.cz", ignoreCase = true) })
+            assertEquals(listOf(MailRecipient("Eva", "eva@x.cz")), vm.state.value.bcc)
+            vm.close()
+        }
 }
