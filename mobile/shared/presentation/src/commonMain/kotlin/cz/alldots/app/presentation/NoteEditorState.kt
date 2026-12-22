@@ -101,10 +101,15 @@ sealed interface NoteEditorAction {
 
     /**
      * Typing: the block's text as the person left it; a Markdown prefix at the start of a text block applies, unless
-     * [appliesPrefix] says that it was not just typed.
+     * [appliesPrefix] says that it was not just typed. [from] is the text it was typed in, for an editor that holds
+     * typing back for a moment: what reached the block from elsewhere meanwhile is kept beside it.
      */
-    data class SetRuns(val blockId: String, val runs: List<NoteEditorRun>, val appliesPrefix: Boolean = true) :
-        NoteEditorAction
+    data class SetRuns(
+        val blockId: String,
+        val runs: List<NoteEditorRun>,
+        val appliesPrefix: Boolean = true,
+        val from: List<NoteEditorRun>? = null,
+    ) : NoteEditorAction
 
     /** Enter; [folded] says whether the block is a closed toggle, which the editor alone knows. */
     data class Enter(val blockId: String, val offset: Int, val folded: Boolean = false) : NoteEditorAction

@@ -223,9 +223,11 @@ public indirect enum NoteEditorAction: Equatable, Sendable {
 public enum NoteEditorTyping: Equatable, Sendable {
 
     /// The block's text as the person left it; a Markdown prefix at the start of a text block applies.
-    case setRuns(blockId: String, runs: [NoteEditorRun])
+    /// `from` is the text it was typed in, when what reached the block from elsewhere since then, and is not shown yet,
+    /// is to be kept beside it.
+    case setRuns(blockId: String, runs: [NoteEditorRun], from: [NoteEditorRun]? = nil)
     /// The same for text whose start was not just typed: a Markdown prefix there stays text.
-    case setRunsVerbatim(blockId: String, runs: [NoteEditorRun])
+    case setRunsVerbatim(blockId: String, runs: [NoteEditorRun], from: [NoteEditorRun]? = nil)
     /// `folded` says whether the block is a closed toggle, which only the editor knows.
     case enter(blockId: String, offset: Int, folded: Bool = false)
     /// An empty first child for an open toggle that has none.

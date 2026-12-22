@@ -76,6 +76,9 @@ internal class NotePageStore(
     /** Counts what changed the blocks or their version, so a read answering after any of it is not applied. */
     private var generation = 0
 
+    /** Whether a change from elsewhere was not read as a change waited to be written; it is read after the write. */
+    private var missed = false
+
     /** Whether an edit, and not only its undo or redo, came since the last write. */
     private var edited = false
     private val writes = Mutex()
@@ -135,17 +138,21 @@ internal class NotePageStore(
             val owners = text?.takeIf { it != saved && !unsent }
             if (owners != null) apply(NoteSnapshot(null, null, owners, "", null), inPlace = true)
         }
-        if (host.state.saving || source is NoteEditorSource.Text) return
+        missed = host.state.saving
+        if (missed || source is NoteEditorSource.Text) return
         loadJob?.cancel()
         val seen = generation
         loadJob = host.scope.launch {
             val answered = reads.fetch()
             ensureActive()
             val current = generation == seen && !host.state.saving
-            if (current && isGone(source, answered) && gone()) return@launch
-            val news = (answered as? Answer.Done)?.value
-                ?.takeIf { current && it.isNews(host.state, etag, base) }
-            if (news != null) apply(news, inPlace = true)
+            when {
+                current && isGone(source, answered) && gone() -> Unit
+                answered !is Answer.Done -> Unit
+                // What came meanwhile may be older than the change this answer was dropped for telling of.
+                !current -> reread()
+                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true)
+            }
         }
     }
 
@@ -185,11 +192,21 @@ internal class NotePageStore(
 
     /**
      * Reads the page again after the server changed it; `false` when that failed. [inPlace] keeps the ids of the blocks
-     * that did not change, and the caret with them.
+     * that did not change, and the caret with them. [typedSince] is the Markdown whose write was not taken: what was
+     * typed after it is still in no write, so it is merged into the page read and written next.
      */
-    suspend fun refresh(inPlace: Boolean = false): Boolean = when (val answered = reads.fetch()) {
+    suspend fun refresh(
+        inPlace: Boolean = false,
+        typedSince: String? = null,
+    ): Boolean = when (val answered = reads.fetch()) {
         is Answer.Done -> {
+            val before = blocks
+            val typed = NoteDocument.markdown(blocks, origin)
             apply(answered.value, inPlace)
+            if (typedSince != null && typed != typedSince) {
+                val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
+                change(NoteMerge.adopt(before, merged).blocks)
+            }
             true
         }
         is Answer.Rejected -> {
@@ -240,7 +257,7 @@ internal class NotePageStore(
                 write(markdown).also { writing = null }
             }
         }
-    }
+    }.also { if (missed) reread() }
 
     private suspend fun write(markdown: String): Boolean {
         val id = itemId ?: created()
@@ -258,7 +275,7 @@ internal class NotePageStore(
             }
             is Answer.Done -> when (val written = answered.value) {
                 PageWrite.Conflict -> {
-                    if (refresh()) host.update { it.reloaded() }
+                    if (refresh(inPlace = true, typedSince = markdown)) host.update { it.reloaded() }
                     null
                 }
                 is PageWrite.Saved -> {

@@ -68,6 +68,23 @@ final class SharedNoteEditorMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTypingReachesTheNoteWithTheTextItWasTypedIn() throws {
+        let typed = SharedNoteEditorScreenModel.action(
+            .typing(.setRuns(blockId: "a", runs: [NoteEditorRun("two K")], from: [NoteEditorRun("two")]))
+        )
+        let action = try XCTUnwrap(typed as? SharedSDK.NoteEditorActionSetRuns)
+        XCTAssertEqual(action.runs.map(\.text), ["two K"])
+        XCTAssertEqual(action.from?.map(\.text), ["two"])
+        XCTAssertTrue(action.appliesPrefix)
+        let verbatim = SharedNoteEditorScreenModel.action(
+            .typing(.setRunsVerbatim(blockId: "a", runs: [], from: [NoteEditorRun("two")]))
+        )
+        XCTAssertEqual((verbatim as? SharedSDK.NoteEditorActionSetRuns)?.from?.map(\.text), ["two"])
+        let plain = SharedNoteEditorScreenModel.action(.typing(.setRuns(blockId: "a", runs: [])))
+        XCTAssertNil(try XCTUnwrap(plain as? SharedSDK.NoteEditorActionSetRuns).from)
+    }
+
+    @MainActor
     func testAReplacedStretchReachesTheNoteWithItsBlocks() throws {
         let block = NoteEditorBlock(
             id: "x", type: .todo, indent: 1, done: true, runs: [NoteEditorRun("Buy", bold: true)]
