@@ -17,6 +17,8 @@ struct TaskCard: View {
     @Binding var draft: TaskDraft
     /// A new task has a dashed ring and a button that adds it.
     let isNew: Bool
+    /// Whether the card draws its own surface; in a panel the panel is the card.
+    var hasSurface = true
     /// A repeating task keeps a day.
     var allowsNoDate = true
     let projects: [TaskFilterOption]
@@ -42,11 +44,7 @@ struct TaskCard: View {
         }
         .padding(.leading, 8)
         .padding([.vertical, .trailing], 10)
-        .background(Theme.Colors.card, in: .rect(cornerRadius: MacMetrics.Radius.medium))
-        .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.medium).strokeBorder(Color.primary.opacity(0.1))
-        }
-        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+        .background { if hasSurface { surface } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacTasksIdentifiers.card)
     }
@@ -54,6 +52,13 @@ struct TaskCard: View {
 
 // MARK: - Subviews
 private extension TaskCard {
+
+    var surface: some View {
+        RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+            .fill(Theme.Colors.card)
+            .strokeBorder(Color.primary.opacity(0.1))
+            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+    }
 
     var ring: some View {
         Circle()

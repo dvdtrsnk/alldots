@@ -29,6 +29,7 @@ struct TaskQuickCreate: View {
             TaskCard(
                 draft: $draft,
                 isNew: true,
+                hasSurface: false,
                 projects: store.state.projectOptions,
                 focus: $focus,
                 submit: { create(openDetails: false) },
@@ -41,8 +42,8 @@ struct TaskQuickCreate: View {
                     .accessibilityIdentifier(MacTasksIdentifiers.notice)
             }
         }
-        .frame(width: 480)
-        .padding(12)
+        .frame(minWidth: 480, maxWidth: .infinity)
+        .padding(6)
         .observing(store) { effect in
             switch effect {
             case .openDetails(let id):

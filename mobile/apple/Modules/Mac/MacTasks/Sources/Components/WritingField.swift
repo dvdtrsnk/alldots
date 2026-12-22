@@ -157,6 +157,8 @@ final class WritingTextView: NSTextView {
     var onCommandReturn: (() -> Bool)?
     var selectsAllOnFocus = false
     private(set) var isFocused = false
+    /// Whether the field was clicked since it took the keyboard.
+    private var hadClick = false
     private var wantsFocus = false
     private var placeholder = ""
     private var style = WritingField.Style()
@@ -256,9 +258,18 @@ final class WritingTextView: NSTextView {
         guard super.resignFirstResponder() else { return false }
         isFocused = false
         wantsFocus = false
+        hadClick = false
         onFocus?(false)
         needsDisplay = true
         return true
+    }
+
+    /// The first click into a field that selects its text on focus only does that; its caret would undo the selection.
+    override func mouseDown(with event: NSEvent) {
+        // The window gives the field the keyboard before the click.
+        guard selectsAllOnFocus, !hadClick else { return super.mouseDown(with: event) }
+        hadClick = true
+        selectAll(nil)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -292,7 +303,7 @@ private extension WritingTextView {
         return attributes
     }
 
-    /// Only a click, the keyboard moving on and the owner give the field the keyboard. A window that becomes key again,
+    /// Only a click, the keyboard moving on and the owner give the field the keyboard. A window that is key again,
     /// as after a popover closed, would otherwise hand it to a field the person has left.
     var mayTakeFocus: Bool {
         if wantsFocus { return true }

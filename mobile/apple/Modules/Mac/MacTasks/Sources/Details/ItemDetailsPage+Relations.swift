@@ -87,6 +87,7 @@ extension ItemDetailsPage {
                 LinkPill(subject: .people, link: link, send: send)
             }
         }
+        .padding(.vertical, 3)
     }
 
     private func personButton(_ person: EntityRef) -> some View {
