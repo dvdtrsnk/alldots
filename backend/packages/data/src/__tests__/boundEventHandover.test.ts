@@ -9,6 +9,7 @@ import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccountCleanupJob.js";
+import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -16,21 +17,37 @@ import { removeMailbox } from "../mail/mailboxRemoval.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
-import { activateMembership, setCalendarWriteThrough, type MembershipRole } from "../tenancy/membershipsStore.js";
+import {
+  activateMembership,
+  endMembership,
+  lockSpaceForMembershipChange,
+  lockSpaceMemberships,
+  setCalendarWriteThrough,
+  setMembershipRole,
+  type MembershipRole,
+} from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { detachUsersFromSpaces } from "../tenancy/spaceMemberErasure.js";
-import { changeSpaceMemberRole, leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
+import {
+  changeSpaceMemberRole,
+  leaveSpace,
+  removeSpaceMember,
+  transferSpaceOwnership,
+} from "../tenancy/spaceMembers.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
+import { holdTransaction } from "../testSupport/heldTransaction.js";
+import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // A space Event whose source-of-truth binding ends without a cancellation goes to another member's binding when one
-// qualifies: every way the binding ends, who qualifies, the order of the candidates, and that the binding's sync, the
-// write guard and the push follow the new source of truth.
+// qualifies, then or later: every way the binding ends, who qualifies, the order of the candidates, what makes a binding
+// qualify later, an ending that overlaps a pairing, and that the binding's sync, the write guard and the push follow the
+// new source of truth.
 
 const UID = "shared-lunch@provider.example";
 
@@ -340,7 +357,7 @@ describe("handing the source of truth over", () => {
 
     world.b.fake.updateCalendar("work", { readOnly: false });
     await pass(world.b);
-    expect((await bindings(world, eventId))[1]).toMatchObject({ role: "observer", writable: true });
+    expect((await bindings(world, eventId))[1]).toMatchObject({ role: "sourceOfTruth", writable: true });
   });
 });
 
@@ -422,5 +439,249 @@ describe("after a handover", () => {
     await pass(world.b);
 
     expect((await spaceItem(world, eventId)).properties).toMatchObject({ place: "Canteen" });
+  });
+});
+
+const rolesOf = async (world: World, eventId: string) =>
+  (await bindings(world, eventId)).map(({ who, role, state }) => ({ who, role, state }));
+
+const A_ENDED = { who: "a", role: "sourceOfTruth", state: "ended" };
+const B_SOURCE = { who: "b", role: "sourceOfTruth", state: "active" };
+const B_OBSERVER = { who: "b", role: "observer", state: "active" };
+
+const leave = (world: World, person: Person) => asSystem(() => leaveSpace(pool, world.space, person.userId));
+
+/** `b`'s provider gets its copy of the lunch, which its pass pairs. */
+async function pairB(world: World): Promise<void> {
+  world.b.fake.putEvent("work", lunch("lunch-b"));
+  await pass(world.b);
+}
+
+const joinPairing = (world: World, person: Person) =>
+  runInTenant(world.space, () => handleCalendarSpaceEventPairingTask(pool, { userId: person.userId }));
+
+const setSpaceProperty = (eventId: string, patch: Record<string, unknown>) =>
+  admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [eventId, JSON.stringify(patch)]);
+
+/** What makes `b`'s observer binding qualify after it was paired. */
+const QUALIFYING: ReadonlyArray<{
+  what: string;
+  role: "editor" | "viewer";
+  readOnly: boolean;
+  qualify: (world: World) => Promise<void>;
+}> = [
+  {
+    what: "b's read-only calendar becomes writable",
+    role: "editor",
+    readOnly: true,
+    qualify: async (world) => {
+      world.b.fake.updateCalendar("work", { readOnly: false });
+      await pass(world.b);
+    },
+  },
+  {
+    what: "b, a viewer, becomes an editor",
+    role: "viewer",
+    readOnly: false,
+    qualify: (world) =>
+      asSystem(() =>
+        changeSpaceMemberRole(pool, {
+          spaceId: world.space,
+          actorUserId: world.owner.userId,
+          memberUserId: world.b.userId,
+          role: "editor",
+        }),
+      ),
+  },
+  {
+    what: "b, a viewer, is handed the ownership",
+    role: "viewer",
+    readOnly: false,
+    qualify: (world) =>
+      asSystem(() =>
+        transferSpaceOwnership(pool, {
+          spaceId: world.space,
+          actorUserId: world.owner.userId,
+          newOwnerUserId: world.b.userId,
+        }),
+      ),
+  },
+];
+
+describe("taking the source of truth over later", () => {
+  it("gives the source to a copy paired after it ended, with its private details, and pushes through it", async () => {
+    const world = await newWorld();
+    const eventId = await attachedLunch(world, []);
+    await leave(world, world.a);
+
+    await pairB(world);
+
+    expect(await bindings(world, eventId)).toEqual([
+      expect.objectContaining(A_ENDED),
+      expect.objectContaining({ ...B_SOURCE, privateDetails: true }),
+    ]);
+    await asSystem(() =>
+      withTransaction(pool, (client) => setCalendarWriteThrough(client, world.space, world.b.userId, true)),
+    );
+    await runInSpace(world.space, { userId: world.owner.userId, role: "owner" }, () =>
+      chokePoint.updateItem(
+        { databaseId: world.spaceEventsDatabaseId, itemId: eventId, propertiesPatch: { place: "Roof" } },
+        world.owner.userId,
+        world.owner.userId,
+        { writerKind: "user" },
+      ),
+    );
+    await runInTenant(world.space, () =>
+      handleCalendarBoundEventPushTask(pool, { eventItemId: eventId }, { adapters: world.b.fake.registry() }),
+    );
+    expect(world.b.fake.event("work", "lunch-b").fields).toMatchObject({ place: "Roof" });
+  });
+
+  it.each(QUALIFYING)("gives an event without a source to b when $what", async ({ role, readOnly, qualify }) => {
+    const world = await newWorld({ b: role });
+    const eventId = await attachedLunch(world, []);
+    world.b.fake.updateCalendar("work", { readOnly });
+    await pairB(world);
+    await leave(world, world.a);
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_OBSERVER]);
+
+    await qualify(world);
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_SOURCE]);
+  });
+
+  it.each(QUALIFYING)("leaves an active source in place when $what", async ({ role, readOnly, qualify }) => {
+    const world = await newWorld({ b: role });
+    const eventId = await attachedLunch(world, []);
+    world.b.fake.updateCalendar("work", { readOnly });
+    await pairB(world);
+
+    await qualify(world);
+
+    expect(await rolesOf(world, eventId)).toEqual([{ ...A_ENDED, state: "active" }, B_OBSERVER]);
+  });
+
+  it("makes on the member's next pass a takeover no trigger made", async () => {
+    const world = await newWorld({ b: "viewer" });
+    const eventId = await attachedLunch(world, []);
+    await pairB(world);
+    await leave(world, world.a);
+    // The role changed without the takeover that follows it, as when that one failed.
+    await asSystem(() =>
+      withTransaction(pool, (client) => setMembershipRole(client, world.space, world.b.userId, "editor")),
+    );
+
+    await pass(world.b);
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_SOURCE]);
+  });
+
+  it.each([
+    { what: "cancelled", change: (eventId: string) => setSpaceProperty(eventId, { cancelled: true }) },
+    {
+      what: "trashed",
+      change: (eventId: string) => admin.query("UPDATE items SET deleted_at = now() WHERE id = $1", [eventId]),
+    },
+  ])("gives a $what event no source when an observer qualifies", async ({ change }) => {
+    const world = await newWorld({ b: "viewer" });
+    const eventId = await attachedLunch(world, []);
+    await pairB(world);
+    await leave(world, world.a);
+    await change(eventId);
+
+    await asSystem(() =>
+      changeSpaceMemberRole(pool, {
+        spaceId: world.space,
+        actorUserId: world.owner.userId,
+        memberUserId: world.b.userId,
+        role: "editor",
+      }),
+    );
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_OBSERVER]);
+  });
+
+  it("gives a cancelled event no source from a pairing", async () => {
+    const world = await newWorld();
+    const eventId = await attachedLunch(world, []);
+    await leave(world, world.a);
+    await setSpaceProperty(eventId, { cancelled: true });
+
+    await pairB(world);
+    await joinPairing(world, world.b);
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED]);
+  });
+
+  it("gives a space event that was never attached no source from a pairing", async () => {
+    const world = await newWorld();
+    const event = await runInSpace(world.space, { userId: world.owner.userId, role: "owner" }, () =>
+      chokePoint.createItem({
+        databaseId: world.spaceEventsDatabaseId,
+        properties: { name: "Lunch", date: "2026-12-10", timeFrom: "12:00" },
+      }),
+    );
+    // Only a sync or an attach writes a UID.
+    await setSpaceProperty(event.id, { icalUid: UID });
+
+    await pairB(world);
+    await joinPairing(world, world.b);
+
+    expect(await rolesOf(world, event.id)).toEqual([B_OBSERVER]);
+  });
+});
+
+describe("an ending and a pairing that overlap", () => {
+  it("leaves b the source when its pairing commits while the ending of a's source is open", async () => {
+    const world = await newWorld();
+    const eventId = await attachedLunch(world, []);
+    const ending = await holdTransaction(
+      (fn) => runAsSystem("test", fn),
+      pool,
+      async (client) => {
+        await lockSpaceForMembershipChange(client, world.space);
+        await lockSpaceMemberships(client, world.space, [world.a.userId]);
+        await endMembership(client, world.space, world.a.userId, "left");
+      },
+    );
+
+    const pairing = pairB(world);
+    let pairedWhileEnding: unknown;
+    try {
+      // The pairing committed; what follows it waits for the ending.
+      await waitForBackendBlockedBy(admin, ending.pid);
+      pairedWhileEnding = (await rolesOf(world, eventId))[1];
+    } finally {
+      ending.release();
+    }
+    await ending.done;
+    await pairing;
+
+    expect(pairedWhileEnding).toEqual(B_OBSERVER);
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_SOURCE]);
+  });
+
+  it("leaves b the source when a's source ends while b's pairing is open", async () => {
+    const world = await newWorld();
+    const eventId = await attachedLunch(world, []);
+    // Stops the pairing after its binding was inserted, before its transaction commits.
+    const states = await holdTransaction(
+      (fn) => runAsSystem("test", fn),
+      admin,
+      (client) => client.query("LOCK TABLE bound_event_remote_state IN EXCLUSIVE MODE"),
+    );
+
+    const pairing = pairB(world);
+    try {
+      await waitForBackendBlockedBy(admin, states.pid);
+      await leave(world, world.a);
+      expect(await rolesOf(world, eventId)).toEqual([A_ENDED]);
+    } finally {
+      states.release();
+    }
+    await states.done;
+    await pairing;
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_SOURCE]);
   });
 });

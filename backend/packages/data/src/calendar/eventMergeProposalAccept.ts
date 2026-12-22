@@ -1,13 +1,13 @@
 // Accepting a merge proposal pairs the personal Event into the space Event the way the pairing job pairs a copy that has
 // the Event's UID (`sync/spaceEventPairingJob.ts`): the binding, the moved remote states, the member's answer to an
-// invitation and the removal of the personal Event, a series as a whole. The proposal is marked `accepted` and its
-// notification resolved in the transaction that pairs, so a refused pairing leaves it open; the Event's removal then
-// deletes the proposal row with it.
+// invitation and the removal of the personal Event, a series as a whole. The proposal is deleted and its notification
+// resolved in the transaction that pairs, so a refused pairing leaves it open.
 import type { Pool } from "pg";
 import { runDetachedAsSystem } from "@alldots/shared";
 import { ConflictError, NotFoundError } from "../errors.js";
 import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
+import { takeOverSpaceEventSource } from "./calendarSourceTakeover.js";
 import { decideProposal, getOpenProposal } from "./eventMergeProposals.js";
 import { getEventRemoteState } from "./sync/calendarSyncStore.js";
 import {
@@ -53,16 +53,19 @@ export async function acceptMergeProposal(
   const source: CopySource = async (client, ids) => {
     const state = await getEventRemoteState(client, proposal.eventItemId);
     const copy = state === null ? "notPairable" : await readCopy(client, ids, target, state);
+    // Read again after the copy: a proposal decided meanwhile is not open, whatever became of its Event.
+    if ((await getOpenProposal(client, proposal.id)) === null) throw new NotFoundError("Not found");
     if (typeof copy === "string") throw notMergeable(copy);
     return [copy];
   };
   const paired = await pairMember(pool, proposal.spaceId, target, member, {
     source,
-    beforePairing: (client) => decideProposal(client, proposal.id, "accepted"),
+    beforePairing: (client) => decideProposal(client, proposal.id, "accept"),
   });
   if (!paired) {
     if ((await activeMembership(pool, proposal.spaceId, userId)) === null) throw new NotFoundError("Not found");
     throw notMergeable("spaceEventGone");
   }
+  await takeOverSpaceEventSource(pool, proposal.spaceId, target.eventId);
   return { spaceId: proposal.spaceId, eventId: target.eventId };
 }

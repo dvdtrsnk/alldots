@@ -332,15 +332,27 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     the loss of the account or calendar, the erasure of a purged account), the Event's oldest (`created_at`) active
     `observer` binding that is `writable` and whose member holds an `active` `owner` or `editor` membership becomes
     its `sourceOfTruth` and takes the ended binding's `private_details`; an `attendee` binding never does. With no
-    such binding the Event keeps none: it stays a space Event and nothing is written to a provider for it. The ending
-    and the handover run in the transaction of the change that causes the ending: the possible successors' membership
-    rows are read `FOR SHARE` in user id order first, then the ending bindings are updated, then the successor's
-    binding row. The successor is chosen only among the memberships so held, so a role change or a leave of a
-    candidate waits for the transaction or is seen by it. A member's sync pass sets `writable` on the member's active
-    bindings of each calendar it lists to match that calendar's `readOnly`, for the rows that differ, so a calendar
-    that became read-only at the provider is not chosen. After a handover the binding's sync, the write guard (with
+    such binding the Event has none until one qualifies (below): it stays a space Event and nothing is written to a
+    provider for it. The ending and the handover run in the transaction of the change that causes the ending. A
+    member's sync pass sets `writable` on the member's active bindings of each calendar it lists to match that
+    calendar's `readOnly`, for the rows that differ, so a calendar that became read-only at the provider is not
+    chosen. After a handover the binding's sync, the write guard (with
     the new member's `calendar_write_through`), the push and a deletion seen through the binding all use the new
-    `sourceOfTruth` binding; the new member is not notified.
+    `sourceOfTruth` binding; the new member is not notified. Trashing the bound Event is no handover: the push of the
+    trash ends only the `sourceOfTruth` binding.
+  - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
+    takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
+    oldest `observer` binding that qualifies as above becomes `sourceOfTruth` with the `private_details` of the latest
+    ended one. An Event that was never attached gets none. It runs in a transaction of the space after the pairing job
+    or an accepted merge proposal paired a copy, after a member became an `editor` or the owner, and at each pass of a
+    member's sync for the Events their writable `observer` bindings wait on, which covers the pairing at the sync, a
+    calendar that became writable and a takeover an earlier run failed to make.
+  - **One Event at a time.** An ending with its handover and a takeover each hold the Event's `sourceOfTruth` rows,
+    ended ones included, `FOR UPDATE` until they commit; an ending holds them for every Event it ends a binding of,
+    whatever its role, before it changes a row. So the second of two sees what the first committed, and the successor's
+    membership is read without a lock: a change of that membership that ends bindings waits for the same rows. The
+    sync's lookup of waiting Events holds those rows `FOR SHARE` first, so an ending that is still open is not read as
+    an active source. A takeover holds the Event's item `FOR SHARE` before the rows.
   - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
     id) answers every binding of the Event (the series master for an occurrence), active and ended, as
     `{ bindings: [{ id, role, state, userId }], privateDetails, writeThrough }` to any member. `privateDetails` and
@@ -366,7 +378,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `{ userId }` in the transaction that makes the membership `active`; the job keys name the space and the Event or user
   (`calendar-space-event-pairing:<space id>:event:<id>` and `...:user:<id>`). `{ eventId }` pairs the Event, which must
   be live, not cancelled, a series master or single Event and have an active `sourceOfTruth` binding, for every `active`
-  member but that binding's member, a viewer included; `{ userId }` pairs every such Event of the space for that member.
+  member but that binding's member, a viewer included; `{ userId }` pairs for that member every such Event of the space
+  whose active `sourceOfTruth` binding is another member's, and every one whose `sourceOfTruth` binding ended with
+  none taking its place.
   - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
     space, entered as the member, records the invitation's answer; the personal tenant pairs. The plan lists the
     member's `event_remote_state` rows of live account calendars whose `base_snapshot.icalUid` is the Event's `icalUid`
@@ -390,25 +404,27 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - **Merge proposals** (`calendar/eventMergeProposals.ts`, `calendar/eventMergeProposalAccept.ts`). A personal Event of an
   account calendar with the same `name` (trimmed, ignoring case), `date` and `timeFrom` (empty for an all-day Event) as a
   live, not cancelled series master or single Event of one of the member's spaces, but another UID, is proposed for a
-  merge and never merged on its own. The member's tenant holds the proposal in `event_merge_proposals` (`state` `open`,
-  `accepted` or `dismissed`; one row per personal Event, space and space Event) and a `calendar_merge_proposed`
-  notification (category `calendarChanges`, not pushed, payload `{ eventId }`) that the proposal's row id is the source
-  of. A pair with a row in any state is not proposed again, so a dismissed pair stays dismissed; the row goes with its
-  personal Event.
-  - Two triggers look for a match, each with no transaction open: after each committed batch of a sync pass, the
-    series masters and single Events the batch created (an exception, and an Event that is trashed, is no candidate);
-    and the pairing job, after it paired the copies of a space Event by UID, for the member's other personal Events of
-    that Event's day. The space is read as the member, one space at a time; the proposal and its notification are
-    written in one transaction of the member's tenant that reads the membership `FOR SHARE` and writes nothing for a
-    space the member left. A proposal lost to a failure between a batch's commit and the lookup is not found again by a
-    later pass, which sees the Event unchanged.
+  merge and never merged on its own. The member's tenant holds the proposal in `event_merge_proposals` (`state` `open`
+  or `dismissed`; one row per personal Event, space and space Event) and a `calendar_merge_proposed` notification
+  (category `calendarChanges`, not pushed, payload `{ eventId }`) that the proposal's row id is the source of. A pair
+  with a row in either state is not proposed again, so a dismissed pair stays dismissed; the row goes with its personal
+  Event.
+  - Two triggers look for a match, each with no transaction open. The transaction of a sync batch that creates Events
+    queues the tenant task `calendarMergeProposals` (affinity `api`) with their ids, which the queue retries on failure,
+    so the pass neither makes proposals nor fails with them; the task looks for the series masters and single Events
+    among them (an exception, and an Event that is trashed, is no candidate). The pairing job, after it paired the
+    copies of a space Event by UID, looks for the member's other personal Events of that Event's day. The space is read
+    as the member, one space at a time; the proposal and its notification are written in one transaction of the
+    member's tenant that reads the membership `FOR SHARE` and writes nothing for a space the member left.
   - `GET /api/events/:id/merge-proposals` lists the open proposals of a personal Event with the space's and the space
     Event's current names, read in the space as the member; a proposal whose space the member left, or whose space Event
     is gone or cancelled, is left out. `POST /api/calendar/merge-proposals/:id/accept` pairs the personal Event (a series
     as a whole) into the space Event as the pairing job pairs a copy (`pairMember` with the one Event as its source),
-    and marks the proposal `accepted` and resolves its notification in the transaction that pairs, so a refused pairing
-    leaves it `open`; the Event's removal then deletes the row. It answers 404 when the proposal is not open or the member
-    is no longer active in the space, and 409 `event_not_mergeable` with `details.reason` `spaceEventGone`,
+    and deletes the proposal and resolves its notification in the transaction that pairs, so a refused pairing leaves it
+    `open`. That delete also decides the race with a concurrent accept or dismiss. The transactions that plan and that
+    pair read the proposal again after the personal copy, so it answers 404 when the proposal is not open, whatever
+    became of the Event, or the member is no longer active in the space; a personal tenant without calendar databases is
+    an unexpected error. It answers 409 `event_not_mergeable` with `details.reason` `spaceEventGone`,
     `linkedContent` (the Event or an exception has a transcript, task or file edge) or `notPairable` (an exception
     without a state of the same calendar or an occurrence item of the space series with its `recurrenceId`, an Event
     that is no longer an account calendar's), changing nothing. `POST /api/calendar/merge-proposals/:id/dismiss` marks

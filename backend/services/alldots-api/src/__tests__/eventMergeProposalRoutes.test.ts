@@ -11,6 +11,7 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runQueuedMergeProposalJobs,
   syncAccountCalendars,
 } from "@alldots/data/testSupport/accountCalendarFixture";
 import {
@@ -134,6 +135,7 @@ describe("event merge proposal routes", () => {
       );
     }
     await runAccountSyncPass(runtimePool, member.tenantId, memberAccount, memberFake);
+    await runQueuedMergeProposalJobs(adminPool, runtimePool, member.tenantId);
     for (const name of names) {
       const { rows } = await adminPool.query(
         "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",

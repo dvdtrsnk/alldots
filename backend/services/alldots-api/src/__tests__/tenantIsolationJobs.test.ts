@@ -1519,6 +1519,26 @@ const cases: Record<string, TaskCase> = {
       );
     },
   },
+  [CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const eventItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          // An Event of no account calendar gets no proposal; its row must come out of the run as it went in.
+          const event = await createItemWithClient(client, {
+            databaseId: eventsId,
+            properties: { name: "Dinner", date: "2026-11-27" },
+          });
+          return event.id;
+        }),
+      );
+      return { eventItemIds: [eventItemId] };
+    },
+    async expectDone(tenant) {
+      await expectRows(tenant, "SELECT count(*)::int AS n FROM event_merge_proposals", [], [{ n: 0 }]);
+    },
+  },
   [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: {
     tenancy: "tenant",
     async seed(tenant) {
