@@ -5,6 +5,7 @@ import { z } from "zod";
 import { formatLocalStart } from "../../../syncedEventFields.js";
 import { shiftDays } from "../../../recurrenceExpansion.js";
 import type { RemoteEvent, RemoteEventFields, RemoteParticipant } from "../../adapter.js";
+import { changedEventFields, SCHEDULE_FIELD_KEYS } from "../../eventMerge.js";
 
 const MAX_PARTICIPANTS = 500;
 /** The sync's apply bound on an id; a longer `iCalUID` is not reported. */
@@ -259,10 +260,15 @@ function icalDay(date: string): string {
 
 /**
  * An Event's fields as the body of `events.insert` or `events.patch`. `zone` is the Event's zone, or its calendar's
- * when the Event has none. Every mapped field is sent, an empty one as `null` or an empty list, so a patch clears
- * what was removed; an override carries no `recurrence`, since an instance has none of its own.
+ * when the Event has none. An empty field is sent as `null` or an empty list, so a patch clears what was removed; an
+ * override carries no `recurrence`, since an instance has none of its own. With `base`, the event's fields as Google
+ * has them, a property whose fields are as there is left out; the start, end and recurrence go together.
  */
-export function googleEventBody(fields: RemoteEventFields, zone: string): Record<string, unknown> {
+export function googleEventBody(
+  fields: RemoteEventFields,
+  zone: string,
+  base?: RemoteEventFields,
+): Record<string, unknown> {
   const allDay = fields.timeFrom === null;
   let start: GoogleEventTime;
   let end: GoogleEventTime;
@@ -306,5 +312,15 @@ export function googleEventBody(fields: RemoteEventFields, zone: string): Record
     }
     body.recurrence = lines;
   }
-  return body;
+  if (base === undefined) return body;
+  const changed = new Set(changedEventFields(base, fields));
+  const { summary, location, description, reminders, source, ...schedule } = body;
+  return {
+    ...(changed.has("name") ? { summary } : {}),
+    ...(changed.has("place") ? { location } : {}),
+    ...(changed.has("description") ? { description } : {}),
+    ...(SCHEDULE_FIELD_KEYS.some((key) => changed.has(key)) ? schedule : {}),
+    ...(changed.has("alertMinutes") ? { reminders } : {}),
+    ...(changed.has("url") ? { source } : {}),
+  };
 }

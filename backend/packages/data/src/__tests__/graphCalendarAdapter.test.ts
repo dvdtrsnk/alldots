@@ -587,12 +587,71 @@ describe("Microsoft Graph calendar adapter", () => {
       });
       const adapter = adapterOn(graph);
       const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
-      expect(await adapter.putEvent(WORK, { ref, fields }, signal())).toMatchObject({ etag: 'W/"r2"' });
+      expect(await adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal())).toMatchObject({
+        etag: 'W/"r2"',
+      });
       expect(graph.graphRequests()[0]?.headers.get("if-match")).toBe('W/"r1"');
       status = 412;
-      await expect(adapter.putEvent(WORK, { ref, fields }, signal())).rejects.toBeInstanceOf(
-        CalendarSyncEventConflictError,
-      );
+      await expect(
+        adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal()),
+      ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+    });
+
+    const written = {
+      subject: "Planning",
+      body: { contentType: "text", content: "Bring numbers" },
+      location: { displayName: "Room 1" },
+      start: { dateTime: "2026-11-23T10:00:00", timeZone: "Central Europe Standard Time" },
+      end: { dateTime: "2026-11-23T11:00:00", timeZone: "Central Europe Standard Time" },
+      isAllDay: false,
+      isReminderOn: true,
+      reminderMinutesBeforeStart: 10,
+    };
+    const { start, end, isAllDay } = written;
+
+    it.each([
+      { what: "the name", base: { ...fields, name: "Plan" }, sent: { subject: written.subject } },
+      { what: "the description", base: { ...fields, description: null }, sent: { body: written.body } },
+      { what: "the place", base: { ...fields, place: null }, sent: { location: written.location } },
+      { what: "the end time", base: { ...fields, timeTo: "12:00" }, sent: { start, end, isAllDay } },
+      {
+        what: "the reminder",
+        base: { ...fields, alertMinutes: null },
+        sent: { isReminderOn: true, reminderMinutesBeforeStart: 10 },
+      },
+      { what: "everything", base: remoteFields({ date: "2026-11-16" }), sent: written },
+    ])("an update that changes $what sends only that", async ({ base, sent }) => {
+      const graph = new FakeGraph({ "PATCH /me/events/AAMkEv-review": () => saved("AAMkEv-review", 'W/"r2"') });
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+
+      await adapterOn(graph).putEvent(WORK, { ref, fields, base }, signal());
+
+      expect(graph.graphRequests().map((request) => request.body)).toEqual([sent]);
+    });
+
+    it("sends a series' start, end and recurrence together when only its rule changes", async () => {
+      const graph = new FakeGraph({ "PATCH /me/events/AAMkEv-review": () => saved("AAMkEv-review", 'W/"r2"') });
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+      const weekly = { ...fields, recurrenceRule: "FREQ=WEEKLY;BYDAY=MO" };
+
+      await adapterOn(graph).putEvent(WORK, { ref, fields: weekly, base: fields }, signal());
+
+      expect(graph.graphRequests()[0]?.body).toEqual({ start, end, isAllDay, recurrence: expect.anything() });
+    });
+
+    it("sends nothing for a changed link, which Microsoft sets itself, and answers the Event as it was", async () => {
+      const graph = new FakeGraph();
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+
+      expect(
+        await adapterOn(graph).putEvent(
+          WORK,
+          { ref, fields: { ...fields, url: "https://example.test/a" }, base: fields },
+          signal(),
+        ),
+      ).toEqual(ref);
+
+      expect(graph.graphRequests()).toEqual([]);
     });
 
     it.each([404, 410])(
@@ -604,9 +663,9 @@ describe("Microsoft Graph calendar adapter", () => {
         });
         const adapter = adapterOn(graph);
         const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
-        await expect(adapter.putEvent(WORK, { ref, fields }, signal())).rejects.toBeInstanceOf(
-          CalendarSyncEventConflictError,
-        );
+        await expect(
+          adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal()),
+        ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
         expect(await adapter.getEvent(WORK, ref, { window: WINDOW, signal: signal() })).toBeNull();
       },
     );
@@ -700,20 +759,34 @@ describe("Microsoft Graph calendar adapter", () => {
         timeTo: "10:15",
         timeZone: "Europe/Prague",
         recurrenceId: "2026-11-30T09:00",
+        description: "Agenda",
+        alertMinutes: 5,
       });
+      const base = {
+        ...override,
+        name: "Standup",
+        date: "2026-11-02",
+        timeFrom: "09:00",
+        timeTo: "09:15",
+        recurrenceRule: STANDUP_RULE,
+        recurrenceId: null,
+      };
       const seriesRef = { remoteId: "AAMkSeries-standup", href: null, etag: 'W/"s1"' };
-      expect(await adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef }, signal())).toEqual({
-        remoteId: "AAMkSeries-standup-occ-1130",
-        href: null,
-        etag: 'W/"o2"',
-      });
+      expect(await adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef, base }, signal())).toEqual(
+        {
+          remoteId: "AAMkSeries-standup-occ-1130",
+          href: null,
+          etag: 'W/"o2"',
+        },
+      );
       const patch = graph.graphRequests().find((request) => request.method === "PATCH");
       expect(patch?.headers.get("if-match")).toBe('W/"ZlnW4RIAV06KYYwlrfNZvQAAAAAGtA=="');
-      expect(patch?.body).toMatchObject({
+      expect(patch?.body).toEqual({
         subject: "Standup, later",
         start: { dateTime: "2026-11-30T10:00:00", timeZone: "Central Europe Standard Time" },
+        end: { dateTime: "2026-11-30T10:15:00", timeZone: "Central Europe Standard Time" },
+        isAllDay: false,
       });
-      expect(patch?.body).not.toHaveProperty("recurrence");
     });
 
     it("refuses an override of an occurrence the series does not have", async () => {
@@ -726,7 +799,7 @@ describe("Microsoft Graph calendar adapter", () => {
         recurrenceId: "2026-11-18T09:00",
       });
       await expect(
-        adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef }, signal()),
+        adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef, base: override }, signal()),
       ).rejects.toBeInstanceOf(GraphCalendarWriteUnsupportedError);
       expect(graph.graphRequests().filter((request) => request.method === "PATCH")).toEqual([]);
     });

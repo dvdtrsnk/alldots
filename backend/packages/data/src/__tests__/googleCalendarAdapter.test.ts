@@ -828,16 +828,71 @@ describe("Google Calendar adapter", () => {
       });
       const run = adapterIn(await createGoogleAccount(GRANT));
 
+      const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
+
       const updated = await run((adapter) =>
-        adapter.putEvent(calendar, { ref: { remoteId: "standup", href: null, etag: '"e-1"' }, fields }, signal()),
+        adapter.putEvent(calendar, { ref, fields, base: { ...fields, place: null } }, signal()),
       );
       expect(updated).toEqual({ remoteId: "standup", href: null, etag: '"e-2"' });
       await expect(
-        run((adapter) =>
-          adapter.putEvent(calendar, { ref: { remoteId: "standup", href: null, etag: '"e-1"' }, fields }, signal()),
-        ),
+        run((adapter) => adapter.putEvent(calendar, { ref, fields, base: { ...fields, place: null } }, signal())),
       ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
       expect(google.requests.map((request) => request.query.get("sendUpdates"))).toEqual(["none", "none"]);
+    });
+
+    describe("an update that names what Google has", () => {
+      const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
+      const linked = { ...fields, description: "Bring numbers", url: "https://example.test/a" };
+      const written = {
+        summary: "Standup",
+        location: "Room 4",
+        description: "Bring numbers",
+        start: { dateTime: "2026-11-18T09:00:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-18T09:30:00", timeZone: "America/New_York" },
+        recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE", "EXDATE;TZID=America/New_York:20261202T090000"],
+        reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 15 }] },
+        source: { title: "Standup", url: "https://example.test/a" },
+      };
+      const { start, end, recurrence } = written;
+      const unlike: RemoteEventFields = {
+        ...linked,
+        name: null,
+        place: null,
+        description: null,
+        url: null,
+        alertMinutes: null,
+      };
+
+      it.each([
+        { what: "the name", base: { ...linked, name: "Daily" }, sent: { summary: written.summary } },
+        { what: "the place", base: { ...linked, place: null }, sent: { location: written.location } },
+        { what: "the description", base: { ...linked, description: null }, sent: { description: "Bring numbers" } },
+        { what: "the end time", base: { ...linked, timeTo: "10:00" }, sent: { start, end, recurrence } },
+        { what: "an exception date", base: { ...linked, exceptionDates: null }, sent: { start, end, recurrence } },
+        { what: "the reminder", base: { ...linked, alertMinutes: null }, sent: { reminders: written.reminders } },
+        { what: "the link", base: { ...linked, url: null }, sent: { source: written.source } },
+        { what: "everything", base: { ...unlike, date: "2026-11-11" }, sent: written },
+      ])("sends only what changed: $what", async ({ base, sent }) => {
+        google.on("PATCH", `/calendars/${PRIMARY}/events/standup`, () => ({
+          status: 200,
+          body: { id: "standup", etag: '"e-2"' },
+        }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        await run((adapter) => adapter.putEvent(calendar, { ref, fields: linked, base }, signal()));
+
+        expect(google.requests.map((request) => request.body)).toEqual([sent]);
+      });
+
+      it("asks Google nothing when nothing changed, and answers the event as it was", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        expect(await run((adapter) => adapter.putEvent(calendar, { ref, fields, base: fields }, signal()))).toEqual(
+          ref,
+        );
+
+        expect(google.requests).toEqual([]);
+      });
     });
 
     it.each([404, 410])(
@@ -849,9 +904,9 @@ describe("Google Calendar adapter", () => {
         const run = adapterIn(await createGoogleAccount(GRANT));
         const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
 
-        await expect(run((adapter) => adapter.putEvent(calendar, { ref, fields }, signal()))).rejects.toBeInstanceOf(
-          CalendarSyncEventConflictError,
-        );
+        await expect(
+          run((adapter) => adapter.putEvent(calendar, { ref, fields, base: { ...fields, place: null } }, signal())),
+        ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
         expect(
           await run((adapter) =>
             adapter.getEvent(calendar, ref, { window: { start: "2026-11-01", end: "2026-12-31" }, signal: signal() }),
@@ -861,6 +916,7 @@ describe("Google Calendar adapter", () => {
     );
 
     it("an override is patched without recurrence lines", async () => {
+      const moved = { ...fields, recurrenceRule: null, exceptionDates: null, recurrenceId: "2026-11-25T09:00" };
       google.on("PATCH", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
         status: 200,
         body: { id: "standup_20261125T140000Z", etag: '"o2"' },
@@ -871,12 +927,16 @@ describe("Google Calendar adapter", () => {
           calendar,
           {
             ref: { remoteId: "standup_20261125T140000Z", href: null, etag: '"o1"' },
-            fields: { ...fields, recurrenceRule: null, exceptionDates: null, recurrenceId: "2026-11-25T09:00" },
+            fields: moved,
+            base: { ...moved, timeFrom: "08:30" },
           },
           signal(),
         ),
       );
-      expect(google.requests[0]?.body).not.toHaveProperty("recurrence");
+      expect(google.requests[0]?.body).toEqual({
+        start: { dateTime: "2026-11-18T09:00:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-18T09:30:00", timeZone: "America/New_York" },
+      });
     });
 
     it("a new override patches the series' instance at its original start", async () => {
@@ -906,8 +966,16 @@ describe("Google Calendar adapter", () => {
           calendar,
           {
             ref: null,
-            fields: { ...fields, recurrenceRule: null, exceptionDates: null, recurrenceId: "2026-11-25T09:00" },
+            fields: {
+              ...fields,
+              name: "Standup, once",
+              date: "2026-11-25",
+              recurrenceRule: null,
+              exceptionDates: null,
+              recurrenceId: "2026-11-25T09:00",
+            },
             seriesRef: { remoteId: "standup", href: null, etag: '"e-1"' },
+            base: fields,
           },
           signal(),
         ),
@@ -917,6 +985,11 @@ describe("Google Calendar adapter", () => {
         "GET null",
         'PATCH "o1"',
       ]);
+      expect(google.requests[1]?.body).toEqual({
+        summary: "Standup, once",
+        start: { dateTime: "2026-11-25T09:00:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-25T09:30:00", timeZone: "America/New_York" },
+      });
     });
 
     it("moves an event with Google's move, and reads one event back", async () => {

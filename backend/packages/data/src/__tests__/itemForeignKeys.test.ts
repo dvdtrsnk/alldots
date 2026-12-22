@@ -77,7 +77,7 @@ const KEYS: ItemKey[] = [
     column: "event_item_id",
     behaviour: "cascade",
     insert: (c, id) =>
-      c.query("INSERT INTO bound_event_push_state (event_item_id, operation) VALUES ($1, 'update')", [id]),
+      c.query("INSERT INTO bound_event_push_state (event_item_id, operation) VALUES ($1, 'delete')", [id]),
   },
   {
     table: "calendar_event_push_state",
