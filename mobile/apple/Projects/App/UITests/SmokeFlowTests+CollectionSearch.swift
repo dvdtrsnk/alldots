@@ -61,6 +61,34 @@ extension SmokeFlowTests {
         try Self.closeSearchAndDelete(app, person: token)
     }
 
+    /// A back swipe let go halfway keeps the opened result without the keyboard, which returns once the person really
+    /// goes back.
+    @MainActor
+    func testCollectionSearchKeyboardWaitsForACancelledBackSwipe() throws {
+        let app = XCUIApplication()
+        let token = try Self.openPeopleWithNewPerson(app)
+        let field = try Self.openSearch(app)
+        field.typeText(token)
+        XCTAssertTrue(Self.waitForRowCount(app, equals: 1))
+        Self.rows(app).firstMatch.tap()
+        let item = app.descendants(matching: .any)[CollectionsIdentifiers.itemScreen]
+        XCTAssertTrue(item.waitForExistence(timeout: 15))
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10), "An opened result must lower the keyboard")
+
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        let third = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: third, withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertFalse(keyboard.waitForExistence(timeout: 3), "A cancelled back swipe must not raise the keyboard")
+        XCTAssertTrue(item.isHittable, "A cancelled back swipe must keep the result open")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 15), "Going back must return to the search")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "Going back must bring the keyboard back")
+
+        try Self.closeSearchAndDelete(app, person: token)
+    }
+
     /// Submitting keeps the results, lowers the keyboard and leaves the close button free of the Semp bubble.
     @MainActor
     func testCollectionSearchSubmitKeepsResultsAndLeavesCloseButtonUncovered() throws {

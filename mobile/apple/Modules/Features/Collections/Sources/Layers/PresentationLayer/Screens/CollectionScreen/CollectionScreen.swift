@@ -22,6 +22,8 @@ struct CollectionScreen: View {
     @State var isKeyboardVisible = false
     @State private var keyboardLift: CGFloat = 0
     @FocusState var searchFocused: Bool
+    /// Whether the search field held the keyboard when a result was opened, and takes it back on return.
+    @State var returnsToSearchField = false
     @Environment(\.accessibilityReduceMotion)
     var reduceMotion
     @State private var isNaming = false
@@ -310,6 +312,7 @@ private extension CollectionScreen {
 
     func open(_ row: CollectionRow) {
         CollectionTitleHints.rememberItem(id: row.id, title: row.title)
+        returnsToSearchField = searchFocused
         viewModel.send(.openItem(id: row.id))
     }
 
@@ -317,6 +320,7 @@ private extension CollectionScreen {
     func refreshWhenReturning() {
         viewModel.takeCurrentState()
         if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true }
+        returnToSearchField()
     }
 
     func upload(_ result: Result<URL, Error>) {
