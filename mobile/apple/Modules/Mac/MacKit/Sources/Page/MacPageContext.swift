@@ -23,7 +23,9 @@ public enum MacPagePlacement: Hashable, Sendable {
 public final class MacPageContext: ObservableObject {
 
     // MARK: - Properties
-    public let destination: MacDestination
+    /// What the page shows, which the tab restores after a relaunch and "open as page" opens. A page with a list beside
+    /// its content moves it with `move(to:)`.
+    @Published public private(set) var destination: MacDestination
     public let placement: MacPagePlacement
 
     // MARK: - Published Properties
@@ -53,6 +55,12 @@ public final class MacPageContext: ObservableObject {
     }
 
     // MARK: - Methods
+    /// The page shows another thing of its own kind from now on, such as the next conversation of a list. It is no step
+    /// of the history, and the view of the page stays.
+    public func move(to destination: MacDestination) {
+        if self.destination != destination { self.destination = destination }
+    }
+
     public var displayTitle: String { title ?? destination.kindTitle }
 
     public var displayIcon: MacPageIcon { icon ?? destination.kindIcon }
