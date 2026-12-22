@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-9ba7dfeb-b0ed-4b71-8eef-f5ce7ce21904"
 title: "[shared-spaces-8 11/15] Keep a member's notes and privacy choice when their event enters a space"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-0ab21926-948a-400e-a70d-c16a7554ead6"
 assignees: []
 milestone: null
 createdAt: "2026-12-22T11:42:23.559Z"
-updatedAt: "2026-12-22T11:49:34.007Z"
-closedAt: null
+updatedAt: "2026-12-22T13:08:56.876Z"
+closedAt: "2026-12-22T13:08:56.876Z"
 source: null
 approval: {"specSha256":"083b56b98c8e4a238bb7fdff0b26b747474db886e8fd230ca61cdfb5f3301ce1","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-22T11:49:34.007Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"52b6bcf6e1c4e1b8a8bac3b966d69ffdf0f934b9","at":"2026-12-22T13:08:56.876Z"}
 ---
 **Blocked by:** none
 

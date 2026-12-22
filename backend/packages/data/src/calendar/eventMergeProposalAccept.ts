@@ -35,8 +35,7 @@ function activeMembership(pool: Pool, spaceId: string, userId: string) {
 /**
  * Pairs the member's personal Event of an `open` proposal into its space Event. 404 when the proposal is not open or the
  * member is no longer active in the space; 409 `event_not_mergeable` with a `reason` (`spaceEventGone`, `linkedContent`
- * for a transcript, task or file of the Event or its exceptions, `notPairable` for any other Event that cannot be
- * paired as a whole), changing nothing.
+ * as `CopyRefusal` names it, `notPairable` for any other Event that cannot be paired as a whole), changing nothing.
  */
 export async function acceptMergeProposal(
   pool: Pool,
