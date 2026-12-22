@@ -80,6 +80,18 @@ public final class MacShellModel: ObservableObject {
         projects.send(.refresh)
     }
 
+    /// Sends when the places of the app may be others: an app module was switched, a first habit was made.
+    public var placeChanges: AnyPublisher<Void, Never> {
+        overview.$state
+            .map { state -> [String] in
+                guard case .content(let content) = state else { return [] }
+                return MacSidebarItem.areas(content).map(\.id)
+            }
+            .removeDuplicates()
+            .map { (_: [String]) in () }
+            .eraseToAnyPublisher()
+    }
+
     /// Forgets what the shell kept of the person who signed out.
     public func forgetPerson() { recents.clear() }
 

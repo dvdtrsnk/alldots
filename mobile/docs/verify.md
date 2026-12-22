@@ -283,3 +283,12 @@ system dialog, and two kinds of dialog hold the Apple tests until someone does.
   `~/Library/Caches/alldots/`) and runs its tests from a copy of the xctestrun that loads the
   frameworks from the app bundle for the same reason. Run the Mac app's tests with it, after
   `tuist generate`: `mobile/scripts/mac-tests [--derived-data <directory>] [<TestBundle>]...`.
+
+Driving the Mac app by hand or from a script has a trap of its own: a keyboard utility with an
+event tap (a vim mode for every app, a shortcut remapper) sees the keys before the app does.
+Where one runs, Escape never reaches the app and letters typed into a field become commands,
+which looks like a fault of the app. Post the keys to the app's process
+(`CGEvent.postToPid`) instead of the system's event stream, and give the text as Unicode, not as
+key codes: on a Czech keyboard the codes of Z and Y, of the digits and of the brackets mean
+other characters. The app reads the shortcuts that suffer from it by the place of the key
+(`MacMainMenu`).
