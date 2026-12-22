@@ -45,6 +45,18 @@ final class TakeCenterTests: XCTestCase {
         XCTAssertEqual(center.uploads, 1)
     }
 
+    func testAFileThatIsUploadedBeforeAnybodyLookedEndsTheRecording() async {
+        let center = TakeCenter()
+        center.importFile(
+            URL(fileURLWithPath: "/tmp/short.m4a"), for: .noEvent, models: models, navigator: MacNavigator()
+        )
+        XCTAssertEqual(recorder.actions, [.importFile(path: "/tmp/short.m4a")])
+        recorder.emit(.uploaded)
+        await until { center.take == nil }
+        XCTAssertNil(center.take)
+        XCTAssertEqual(center.uploads, 1)
+    }
+
     func testARefusedMicrophoneStaysUntilItIsClosedAndANewRecordingCanStart() async {
         let center = TakeCenter()
         center.record(.noEvent, models: models, navigator: MacNavigator())

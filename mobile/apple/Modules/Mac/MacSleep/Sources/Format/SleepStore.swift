@@ -41,6 +41,7 @@ enum SleepBindings {
 
     /// A binding that shows `value` and reports a change instead of storing it, so a control always shows the shared
     /// state.
+    @MainActor
     static func showing<Value: Sendable>(
         _ value: Value,
         onChange: @escaping @MainActor (Value) -> Void

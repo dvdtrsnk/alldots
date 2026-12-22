@@ -96,7 +96,14 @@ private extension TakeCenter {
     func follow(_ take: Take, session: ScreenStore<SessionState, SessionAction, Never>) {
         self.session = session
         tasks = [
-            Task { await take.store.observe() },
+            Task { [weak self] in
+                // A short file can be on the server before its upload was seen in the state.
+                await take.store.observe { [weak self] effect in
+                    switch effect {
+                    case .uploaded: self?.finish(take, isUploaded: true)
+                    }
+                }
+            },
             Task { await session.observe() }
         ]
         // The recorder is idle before the microphone is allowed and again when the recording is done with: after an
@@ -108,15 +115,13 @@ private extension TakeCenter {
             last = state.phase
             // The publisher sends before the store holds the new state.
             Task { @MainActor in
-                guard isOver else { self?.placeWindow(); return }
-                self?.end(take)
-                if isUploaded { self?.uploads += 1 }
+                if isOver { self?.finish(take, isUploaded: isUploaded) } else { self?.placeWindow() }
             }
         }
         .store(in: &observations)
         session.$state.sink { [weak self] state in
             guard state == .signedOut else { return }
-            Task { @MainActor in self?.end(take) }
+            Task { @MainActor in self?.finish(take, isUploaded: false) }
         }
         .store(in: &observations)
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
@@ -126,8 +131,11 @@ private extension TakeCenter {
         }
     }
 
-    func end(_ ended: Take) {
-        if take == ended { end() }
+    /// The state and the effect of an upload both tell its end; the first of them counts.
+    func finish(_ ended: Take, isUploaded: Bool) {
+        guard take == ended else { return }
+        end()
+        if isUploaded { uploads += 1 }
     }
 
     /// Lets go of the recorder; one that still records ends its take and drops it.
