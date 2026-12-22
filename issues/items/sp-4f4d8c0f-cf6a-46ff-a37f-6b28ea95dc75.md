@@ -10,10 +10,10 @@ parent: "sp-0ab21926-948a-400e-a70d-c16a7554ead6"
 assignees: []
 milestone: null
 createdAt: "2026-12-22T12:36:49.618Z"
-updatedAt: "2026-12-22T12:36:52.125Z"
+updatedAt: "2026-12-22T12:43:06.750Z"
 closedAt: null
 source: null
-approval: {"specSha256":"456df421e8586307a42bdafc8040b55d7712f7725ec023f03800942487dc5cae","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-22T12:36:52.125Z"}
+approval: {"specSha256":"4251f5d839715d9a4dc9f40e26b2cd4f6e3bbe6a0eed98542fd6243565f6d2da","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-22T12:43:06.750Z"}
 resolution: null
 ---
 **Blocked by:** none
@@ -118,7 +118,7 @@ personal event the same deletion empties the reminders and wakes the device.
 - backend/packages/data/src/calendar/remindersResyncHooks.ts (`FIRE_TIME_KEYS`)
 - backend/services/alldots-api/src/calendarFeedHandler.ts (one docstring)
 - backend/packages/data/src/__tests__/spaceCalendarFeed.test.ts
-- backend/packages/data/src/__tests__/cancelledSpaceEventReminders.test.ts (new; sp-35b9d46a-0b26-45fe-a2b7-b25cadad2a10 edits
+- backend/packages/data/src/__tests__/cancelledSpaceEventReminders.test.ts (new; sp-197efb98-a596-4332-9cb8-2b6b0615c957 edits
   `boundCalendarSync.test.ts`)
 - backend/services/alldots-api/src/__tests__/calendarFeedHttp.test.ts
 - docs/architecture/tenancy-and-security.md (*Secret links* only)
