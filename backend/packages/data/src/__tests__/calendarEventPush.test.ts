@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createUser } from "../auth/usersStore.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
@@ -11,6 +11,7 @@ import {
   CalendarSyncReauthorizationRequiredError,
   CalendarSyncProviderError,
   type CalendarSyncAdapter,
+  type PutRemoteEventInput,
   type RemoteEvent,
 } from "../calendar/sync/adapter.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
@@ -28,6 +29,13 @@ import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { ensureMailAccountSyncState } from "../mail/mailAccountSyncStateStore.js";
 import { writeMailboxAddresses } from "../mail/mailboxAddresses.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import {
+  CalendarHttpProviders,
+  GOOGLE_REMINDERS,
+  GRAPH_HTML_BODY,
+  syncHttpCalendarAccount,
+  useCalendarHttpProviders,
+} from "../testSupport/calendarHttpProviders.js";
 import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -747,6 +755,62 @@ describe("pushing local changes of synced Events", () => {
   });
 });
 
+describe.each([
+  {
+    provider: "graph" as const,
+    remoteId: "graph-review",
+    renamed: { subject: "Renamed" },
+    moved: { location: { displayName: "Room 9", address: { city: "Brno" } } },
+    kept: { body: { contentType: "html", content: GRAPH_HTML_BODY }, reminderMinutesBeforeStart: 15 },
+  },
+  {
+    provider: "google" as const,
+    remoteId: "google-dentist",
+    renamed: { summary: "Renamed" },
+    moved: { location: "Room 9" },
+    kept: { description: "<b>Bring</b> the card", reminders: GOOGLE_REMINDERS },
+  },
+])("a push of a rename to a $provider account", ({ provider: name, remoteId, renamed, moved, kept }) => {
+  let providers: CalendarHttpProviders;
+
+  beforeEach(async () => {
+    providers = new CalendarHttpProviders();
+    useCalendarHttpProviders(runtime, providers);
+    await syncHttpCalendarAccount(runtime, tenant, name);
+  });
+
+  afterEach(() => useCalendarHttpProviders(runtime, null));
+
+  const push = (eventItemId: string) =>
+    runInTenant(tenant, () => handleCalendarEventPushTask(runtime, { eventItemId }));
+  const stored = () => (name === "graph" ? providers.graphEvent : providers.googleEvent);
+
+  it("sends the name alone", async () => {
+    const eventItemId = await eventOf(remoteId);
+    await patchEvent(eventItemId, { name: "Renamed" });
+
+    expect(await push(eventItemId)).toEqual({ kind: "sent", operation: "update" });
+
+    expect(providers.patches).toEqual([{ provider: name, status: 200, body: renamed }]);
+    expect(stored()).toMatchObject({ ...renamed, ...kept });
+  });
+
+  it("sends the name alone again after a conflict", async () => {
+    const eventItemId = await eventOf(remoteId);
+    providers.changeAtProvider(name, moved);
+    await patchEvent(eventItemId, { name: "Renamed" });
+
+    expect(await push(eventItemId)).toEqual({ kind: "merged", overwritten: [] });
+
+    expect(providers.patches).toEqual([
+      { provider: name, status: 412, body: renamed },
+      { provider: name, status: 200, body: renamed },
+    ]);
+    expect(stored()).toMatchObject({ ...renamed, ...moved, ...kept });
+    expect(await properties(eventItemId)).toMatchObject({ name: "Renamed", place: "Room 9" });
+  });
+});
+
 describe("a provider rule replacing the `recurrence` of an Event made in the app", () => {
   const PROVIDER_RULE = "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA";
 
@@ -865,6 +929,23 @@ describe("the page of an occurrence of a synced series", () => {
     return { accountId, pageId: eventId };
   }
 
+  /** Runs the push and answers what it wrote, as the adapter got it. */
+  async function writtenBy(eventItemId: string, fake: FakeCalendarProvider): Promise<PutRemoteEventInput[]> {
+    const written: PutRemoteEventInput[] = [];
+    const adapter = fake.adapter();
+    const recording: CalendarSyncAdapter = {
+      ...adapter,
+      putEvent: (calendar, input, signal) => {
+        written.push(input);
+        return adapter.putEvent(calendar, input, signal);
+      },
+    };
+    await runInTenant(tenant, () =>
+      handleCalendarEventPushTask(runtime, { eventItemId }, { adapters: { imap: () => recording } }),
+    );
+    return written;
+  }
+
   it("is sent nowhere while it equals its series", async () => {
     const fake = provider();
     const { pageId } = await seriesAndPage(fake);
@@ -878,7 +959,7 @@ describe("the page of an occurrence of a synced series", () => {
     expect(await pushJobs(pageId)).toBe(0);
   });
 
-  it("is sent as an override once its time changes", async () => {
+  it("is sent as an override of its series' content once its time changes", async () => {
     const fake = provider();
     const { pageId } = await seriesAndPage(fake);
 
@@ -886,6 +967,14 @@ describe("the page of an occurrence of a synced series", () => {
 
     expect(await pushState(pageId)).toMatchObject({ operation: "create", status: "pending" });
     expect(await pushJobs(pageId)).toBe(1);
+    expect(await writtenBy(pageId, fake)).toEqual([
+      expect.objectContaining({
+        ref: null,
+        seriesRef: expect.objectContaining({ remoteId: "weekly" }),
+        base: WEEKLY.fields,
+        fields: expect.objectContaining({ timeFrom: "09:00", timeTo: "09:30", recurrenceId: "2026-12-04T08:00" }),
+      }),
+    ]);
   });
 
   it("cancelled before it was sent is sent as an exception date of its series", async () => {
@@ -899,7 +988,13 @@ describe("the page of an occurrence of a synced series", () => {
         queueAffinity: createActionQueueAffinity(),
       }),
     );
-    await runPush(pageId, fake);
+    expect(await writtenBy(pageId, fake)).toEqual([
+      {
+        ref: { remoteId: "weekly", href: null, etag: WEEKLY.etag },
+        base: WEEKLY.fields,
+        fields: { ...WEEKLY.fields, exceptionDates: ["2026-12-04T08:00"] },
+      },
+    ]);
 
     expect(fake.event("family", "weekly").fields.exceptionDates).toContain("2026-12-04T08:00");
   });

@@ -1,18 +1,24 @@
 // Records a change of a space Event bound to a member's account calendar Event, by any writer but the calendar sync
 // and the binding, as the state the member's provider should reach, in the transaction of the change, and queues the
-// push (`boundEventPushJob.ts`). The sync's and the binding's writes bring the provider's state here and record
-// nothing. A change of an occurrence item is recorded too: the job finds out whether the provider has an override for it.
+// push (`boundEventPushJob.ts`). The intent names the source of truth binding the change was made under, which is the only
+// one the job writes through. The sync's and the binding's writes bring the provider's state here and record nothing. A
+// change of an occurrence item is recorded too: the job finds out whether the provider has an override for it. The trash
+// of a series master or single Event is recorded also when it has no source of truth: the job ends the bindings left.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { currentActingUserId, currentTenantScope } from "@alldots/shared";
 import type { ItemDeleteHook, ItemRestoreHook, ItemUpdateHook } from "../../chokePoint/hooks.js";
-import type { SystemWriterProcess } from "../../chokePoint/writerKind.js";
+import type { SystemWriterProcess, WriterKind } from "../../chokePoint/writerKind.js";
+import { getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
 import type { ItemRow } from "../../types.js";
 import {
   boundMasterIdOf,
   GUARDED_BOUND_EVENT_KEYS,
   isEventsDatabase,
   readActiveBinding,
+  type ActiveSpaceEventBinding,
 } from "../boundEventWriteGuard.js";
+import { listEventBindings } from "../calendarBindingStore.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { recordBoundEventPushIntent, type BoundEventPushOperation } from "./boundEventPushStore.js";
 
@@ -23,10 +29,38 @@ function isProviderStateWriter(systemProcess: SystemWriterProcess | undefined): 
   return systemProcess === "calendarSync" || systemProcess === "calendarBinding";
 }
 
-async function recordBoundPush(client: PoolClient, event: ItemRow, operation: BoundEventPushOperation): Promise<void> {
-  if ((await readActiveBinding(client, boundMasterIdOf(event))) === null) return;
-  await recordBoundEventPushIntent(client, event.id, operation);
+async function recordPush(
+  client: PoolClient,
+  event: ItemRow,
+  operation: BoundEventPushOperation,
+  sourceBindingId: string | null,
+): Promise<void> {
+  await recordBoundEventPushIntent(client, event.id, operation, sourceBindingId);
   await enqueueCalendarBoundEventPush(client, event.id);
+}
+
+/**
+ * The Event's source of truth when the write is admitted under it: made by its member, let through by that member's
+ * switch, or derived by the system from a checked write. The write guard checked the source it found; one handed over
+ * since to a member who admits no such write gets nothing recorded for it.
+ */
+async function admittingBinding(
+  client: PoolClient,
+  event: ItemRow,
+  writerKind: WriterKind,
+): Promise<ActiveSpaceEventBinding | null> {
+  const scope = currentTenantScope();
+  const binding = await readActiveBinding(client, boundMasterIdOf(event));
+  if (binding === null || scope?.kind !== "tenant") return null;
+  if (writerKind === "system" || currentActingUserId() === binding.userId) return binding;
+  return (await getCalendarWriteThrough(client, scope.tenantId, binding.userId)) ? binding : null;
+}
+
+/** Whether a member's calendar copy follows the Event; bindings are of a series master or a single Event only. */
+async function hasActiveBinding(client: PoolClient, eventId: string): Promise<boolean> {
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant") return false;
+  return (await listEventBindings(client, scope.tenantId, eventId)).some((binding) => binding.state === "active");
 }
 
 export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
@@ -44,20 +78,34 @@ export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
       (previous === undefined || !isDeepStrictEqual(previous[key] ?? null, item.properties[key] ?? null)),
   );
   if (changed.length === 0) return;
-  const binding = await readActiveBinding(client, boundMasterIdOf(item));
+  const binding = await admittingBinding(client, item, writer.writerKind);
   if (binding === null) return;
   // A binding with private details sends neither, so a change of only those is stored and goes no further.
   if (binding.privateDetails && changed.every((key) => PRIVATE_DETAIL_KEYS.includes(key))) return;
-  await recordBoundEventPushIntent(client, item.id, "update");
-  await enqueueCalendarBoundEventPush(client, item.id);
+  await recordPush(client, item, "update", binding.id);
 };
 
-export const boundEventPushItemDeleteHook: ItemDeleteHook = async ({ client, database, item, systemProcess }) => {
+export const boundEventPushItemDeleteHook: ItemDeleteHook = async ({
+  client,
+  database,
+  item,
+  writerKind,
+  systemProcess,
+}) => {
   if (!isEventsDatabase(database) || isProviderStateWriter(systemProcess)) return;
-  await recordBoundPush(client, item, "delete");
+  const source = await admittingBinding(client, item, writerKind);
+  if (source === null && !(await hasActiveBinding(client, item.id))) return;
+  await recordPush(client, item, "delete", source?.id ?? null);
 };
 
-export const boundEventPushItemRestoreHook: ItemRestoreHook = async ({ client, database, item, systemProcess }) => {
+export const boundEventPushItemRestoreHook: ItemRestoreHook = async ({
+  client,
+  database,
+  item,
+  writerKind,
+  systemProcess,
+}) => {
   if (!isEventsDatabase(database) || isProviderStateWriter(systemProcess)) return;
-  await recordBoundPush(client, item, "update");
+  const source = await admittingBinding(client, item, writerKind);
+  if (source !== null) await recordPush(client, item, "update", source.id);
 };

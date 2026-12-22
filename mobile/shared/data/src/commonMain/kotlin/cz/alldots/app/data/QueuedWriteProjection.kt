@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.CalendarDay
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.SerializationException
@@ -39,6 +40,14 @@ private val ENTRY_FIELDS = mapOf(
     "notifications" to "notifications",
     "alarm" to "alarm",
 )
+
+/** [this] change of an item's properties, or of the member's own values of it, as the fields of its entries. */
+private fun JsonObject.entryFields(): Map<String, JsonElement> =
+    ENTRY_FIELDS.mapNotNull { (property, field) -> get(property)?.let { field to it } }.toMap()
+
+/** The reads whose answers list the entries of the member's day. */
+private val ENTRY_READS = setOf("/api/calendar/timeline", "/api/calendar/agenda")
+private const val TRACE_KIND = "trace"
 
 /** A queued write as a projection reads it: its route, its request with the server ids known so far, its new id. */
 internal class PendingWrite(val route: QueuedRoute, val request: ApiRequest, val newId: String?, val queuedAt: String)
@@ -85,7 +94,7 @@ internal object QueuedWriteProjection {
             else -> {
                 val projected = writes.fold<PendingWrite, JsonElement>(root) { element, write ->
                     applyOne(read, element, write, context)
-                }
+                }.let { if (read.path in ENTRY_READS) it.withoutHidden(writes) else it }
                 if (projected == root) success else success.copy(body = projected.toString())
             }
         }
@@ -146,26 +155,29 @@ internal object QueuedWriteProjection {
                         val properties = (node.objectAt("properties") ?: emptyMap()) + change + derived
                         JsonObject(node + ("properties" to JsonObject(properties)))
                     }
-                    node.isEntry(id) -> JsonObject(
-                        node + ENTRY_FIELDS.mapNotNull { (property, field) -> change[property]?.let { field to it } },
-                    )
+                    node.isEntry(id) -> JsonObject(node + change.entryFields())
                     else -> node
                 }
             },
         )
     }
 
-    /** The member's own values of an item, which an answer of the space carries among the item's properties. */
+    /**
+     * The member's own values of an item, which an answer of the space carries among the item's properties and an entry
+     * of its calendar in the entry's own fields.
+     */
     private fun personallyPatched(element: JsonElement, write: PendingWrite): JsonElement {
         val id = write.targetId()
         val values = parseJsonObject(write.request.body)?.objectAt("values") ?: return element
         return element.rewritten(
             change = { node ->
-                if (node.isItem(id)) {
-                    val properties = (node.objectAt("properties") ?: emptyMap()) + values
-                    JsonObject(node + ("properties" to JsonObject(properties)))
-                } else {
-                    node
+                when {
+                    node.isItem(id) -> {
+                        val properties = (node.objectAt("properties") ?: emptyMap()) + values
+                        JsonObject(node + ("properties" to JsonObject(properties)))
+                    }
+                    node.isEntry(id) -> JsonObject(node + values.entryFields())
+                    else -> node
                 }
             },
         )
@@ -269,6 +281,23 @@ internal fun JsonElement.rewritten(
 /** The id a write of an item names: the item of its path. */
 private fun PendingWrite.targetId(): String = segment(request.path, ITEM_SEGMENT).orEmpty()
 
+/**
+ * [this] list of entries without those of the items that the last of [writes] naming their visibility on the member's
+ * day hides; the trace of a task goes with its task.
+ */
+private fun JsonElement.withoutHidden(writes: List<PendingWrite>): JsonElement {
+    val hidden = writes.filter { it.route == QueuedRoute.SET_PERSONAL }.mapNotNull { write ->
+        val values = parseJsonObject(write.request.body)?.objectAt("values")
+        values?.takeIf { WorkKeys.TIMELINE_VISIBILITY in it }
+            ?.let { write.targetId() to timelineVisibilityOf(it.text(WorkKeys.TIMELINE_VISIBILITY)) }
+    }.toMap().filterValues { it == TimelineVisibility.HIDDEN }.keys
+    if (hidden.isEmpty()) return this
+    return rewritten(drop = { node ->
+        val item = if (node.text("kind") == TRACE_KIND) node.text("taskId") else node.text("id")
+        item != null && item in hidden && node.isEntry(node.text("id"))
+    })
+}
+
 /** The id of the item [read] reads on its own (`GET /api/items/:id`), or `null` for any other request. */
 internal fun itemIdOf(read: ApiRequest): String? =
     if (read.method == HttpMethod.Get && QueuedRoute.of(HttpMethod.Patch, read.path) == QueuedRoute.PATCH_ITEM) {
@@ -279,7 +308,7 @@ internal fun itemIdOf(read: ApiRequest): String? =
 
 private fun JsonObject.isItem(id: String) = text("id") == id && this["properties"] is JsonObject
 
-private fun JsonObject.isEntry(id: String) = text("id") == id && text("kind") != null && this["properties"] == null
+private fun JsonObject.isEntry(id: String?) = text("id") == id && text("kind") != null && this["properties"] == null
 
 internal fun JsonObject.objectAt(key: String): JsonObject? = this[key] as? JsonObject
 

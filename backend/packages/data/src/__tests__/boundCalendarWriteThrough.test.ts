@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
@@ -18,12 +18,20 @@ import { activateMembership, getCalendarWriteThrough, setCalendarWriteThrough } 
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { FakeCalendarProvider, remoteEvent, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
+import {
+  CalendarHttpProviders,
+  GOOGLE_REMINDERS,
+  GRAPH_HTML_BODY,
+  syncHttpCalendarAccount,
+  useCalendarHttpProviders,
+} from "../testSupport/calendarHttpProviders.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // A bound space Event's changes written through the member's account calendar: who may change the Event, the member's
-// switch, the push and its conflicts, private details, the deletion of the Event and a push repeated after a failure.
+// switch, the push and its conflicts, private details, the deletion of the Event, a push repeated after a failure, and
+// what a push leaves alone of the member's event at Microsoft and Google.
 
 const mocks = vi.hoisted(() => ({ failNextOutcome: false }));
 
@@ -535,6 +543,97 @@ describe("a bound space Event's changes written through the member's calendar", 
     expect(putsOf()).toBe(puts + 1);
     expect(await pushState(eventId)).toMatchObject({ status: "sent" });
     expect(world.fake.event("work", "retry").fields.name).toBe("Retry (moved)");
+  });
+});
+
+describe.each([
+  {
+    provider: "graph" as const,
+    remoteId: "graph-review",
+    renamed: { subject: "Renamed" },
+    described: { body: { contentType: "text", content: "Agenda" } },
+    moved: { location: { displayName: "Room 9", address: { city: "Brno" } } },
+    kept: { body: { contentType: "html", content: GRAPH_HTML_BODY }, reminderMinutesBeforeStart: 15 },
+  },
+  {
+    provider: "google" as const,
+    remoteId: "google-dentist",
+    renamed: { summary: "Renamed" },
+    described: { description: "Agenda" },
+    moved: { location: "Room 9" },
+    kept: { description: "<b>Bring</b> the card", reminders: GOOGLE_REMINDERS },
+  },
+])("a push to a $provider account", ({ provider: name, remoteId, renamed, described, moved, kept }) => {
+  let providers: CalendarHttpProviders;
+
+  beforeEach(() => {
+    providers = new CalendarHttpProviders();
+    useCalendarHttpProviders(pool, providers);
+  });
+
+  afterEach(() => useCalendarHttpProviders(pool, null));
+
+  const stored = () => (name === "graph" ? providers.graphEvent : providers.googleEvent);
+
+  /** The provider's event attached to the space by a new editor with the switch on. */
+  async function attached(privateDetails: boolean): Promise<{ member: Member; eventId: string }> {
+    const member = await newUser();
+    await runAsSystem("test", () =>
+      withTransaction(pool, async (client) => {
+        await activateMembership(client, world.space, member.userId, "editor");
+        await setCalendarWriteThrough(client, world.space, member.userId, true);
+      }),
+    );
+    await syncHttpCalendarAccount(pool, member.tenantId, name);
+    const { rows } = await admin.query(
+      "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+      [member.tenantId, remoteId],
+    );
+    const { eventId } = await attachEventToSpace(pool, {
+      userId: member.userId,
+      eventId: idRow.parse(rows[0]).id,
+      spaceId: world.space,
+      projectId: null,
+      privateDetails,
+    });
+    return { member, eventId };
+  }
+
+  const pushToProvider = (eventId: string) =>
+    runInTenant(world.space, () => handleCalendarBoundEventPushTask(pool, { eventItemId: eventId }));
+
+  it("sends only the name when another editor renames an event whose details are private", async () => {
+    const { eventId } = await attached(true);
+
+    await update(world.other, "editor", eventId, { name: "Renamed" });
+    expect(await pushToProvider(eventId)).toEqual({ kind: "sent", operation: "update" });
+
+    expect(providers.patches).toEqual([{ provider: name, status: 200, body: renamed }]);
+    expect(stored()).toMatchObject({ ...renamed, ...kept });
+  });
+
+  it("sends a changed description", async () => {
+    const { member, eventId } = await attached(false);
+
+    await update(member, "editor", eventId, { description: "Agenda" });
+    expect(await pushToProvider(eventId)).toEqual({ kind: "sent", operation: "update" });
+
+    expect(providers.patches).toEqual([{ provider: name, status: 200, body: described }]);
+  });
+
+  it("sends after a conflict only what differs from the version it read", async () => {
+    const { eventId } = await attached(true);
+    providers.changeAtProvider(name, moved);
+
+    await update(world.other, "editor", eventId, { name: "Renamed" });
+    expect(await pushToProvider(eventId)).toEqual({ kind: "merged", overwritten: [] });
+
+    expect(providers.patches).toEqual([
+      { provider: name, status: 412, body: renamed },
+      { provider: name, status: 200, body: renamed },
+    ]);
+    expect(stored()).toMatchObject({ ...renamed, ...moved, ...kept });
+    expect(await spaceItem(eventId)).toMatchObject({ properties: { name: "Renamed", place: "Room 9" } });
   });
 });
 

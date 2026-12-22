@@ -48,6 +48,7 @@ internal const val QUIET_MILLIS = 600L
 internal const val SYNC_SCHEMA = """{"databases":[{"databaseId":"db-events","key":"events"},""" +
     """{"databaseId":"db-mailboxes","key":"mailboxes"},{"databaseId":"db-notes","key":"notes"}]}"""
 internal const val APP_MODULES_FRAME = """{"type":"invalidate","scope":"appModules"}"""
+internal const val PAGE_ITEM = "n1"
 internal const val BOOKS_QUERY = "/api/databases/db-books/query"
 private const val BOOKS_PAGE = """{"items":[{"id":"b1"}],"nextCursor":null}"""
 
@@ -104,6 +105,9 @@ internal class FakeSyncServer(val port: Int) {
 
     /** The queries of the Books database of each space. */
     val spaceBooksReads = ConcurrentHashMap<String, AtomicInteger>()
+
+    /** The reads of the page of [PAGE_ITEM], by the space it was asked in, empty for the personal tenant. */
+    val pageReads = ConcurrentHashMap<String, AtomicInteger>()
     private var server: EmbeddedServer<*, *>? = null
 
     fun start() {
@@ -163,7 +167,15 @@ internal class FakeSyncServer(val port: Int) {
         }.start(wait = false)
     }
 
+    private fun Routing.pageRoute(form: String) = get("$form/api/items/$PAGE_ITEM/page.md") {
+        pageReads.getOrPut(call.parameters["space"].orEmpty()) { AtomicInteger() }.incrementAndGet()
+        call.response.headers.append(HttpHeaders.ETag, "\"v1\"")
+        call.respondText("Text")
+    }
+
     private fun Routing.spaceRoutes() {
+        pageRoute("")
+        pageRoute("/api/spaces/{space}")
         get("/api/spaces") {
             val listed = spaces.joinToString(",") {
                 """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""

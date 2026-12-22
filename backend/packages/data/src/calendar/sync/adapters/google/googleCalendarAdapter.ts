@@ -280,7 +280,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     // An all-day body names days only, so its zone is never read. A timed Event without a zone of its own is written
     // in its Google calendar's zone, as the adapter does not know the tenant's.
     const zone = fields.timeFrom === null ? "UTC" : (fields.timeZone ?? (await this.calendarZone(calendar, signal)));
-    const body = googleEventBody(fields, zone);
+    const body = googleEventBody(fields, zone, event.base);
     if (ref === null) {
       // Google refuses an insert naming both an id and an iCalUID; it derives the id from the iCalUID itself.
       if (event.icalUid) return this.createWithIcalUid(calendar, event.icalUid, event.createKey ?? null, body, signal);
@@ -288,6 +288,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
         ? this.createNamed(calendar, event.createKey, body, body, signal)
         : this.writeEvent(calendar, { method: "POST", body }, signal);
     }
+    if (Object.keys(body).length === 0) return ref;
     return this.writeEvent(calendar, { method: "PATCH", eventId: ref.remoteId, body, ifMatch: ref.etag }, signal);
   }
 

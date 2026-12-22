@@ -345,6 +345,20 @@ class QueuedWriteProjectionTest {
         assertEquals(listOf(JsonPrimitive(false), JsonPrimitive(true)), entries.map { it["readOnly"] })
     }
 
+    @Test fun `an entry takes the same fields from an item change and from the member's own values`() {
+        val timeline = okAnswer("""{"items":[{"kind":"task","id":"i1","title":"Old","alertMinutes":5,"alarm":true}]}""")
+        val values = """{"name":"New","alertMinutes":null,"travelMinutes":30,"notifications":false,"alarm":false}"""
+        val own =
+            pending(QueuedRoute.SET_PERSONAL, HttpMethod.Put, "/api/items/i1/personal", """{"values":$values}""")
+
+        val changed = project(timelineRead(), timeline, patchOf("i1", values)).json().items().single()
+
+        val expected = """{"kind":"task","id":"i1","title":"New","alertMinutes":null,"alarm":false,"travelMinutes":30,
+            "notifications":false}"""
+        assertEquals(parsed(expected), changed)
+        assertEquals(changed, project(timelineRead(), timeline, own).json().items().single())
+    }
+
     @Test fun `an answered invitation shows its new status`() {
         val answer = pending(
             QueuedRoute.INVITATION_ANSWER,

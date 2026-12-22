@@ -899,7 +899,10 @@ A change on the server makes stale only the kept answers it can affect
 (`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)
 is what a frame names (`SyncFrame.keptChange`): the database and item of an `item` frame, the item of a page, a mail
 thread, or nothing for a notification or a summary; a read of one item or one database turns stale when its request
-or its kept body names one of them, and every other read of the offline set with every such change. A `relation`
+or its kept body names one of them, and every other read of the offline set with every such change. A note page counts
+as a read of its item: it is fresh under the key of `GET /api/items/<id>/page.md` in its space, though its text is kept
+with the pages and not with the answers. A change of a space reaches that space's keys only, a personal one that names
+what it changed the personal keys only, and a key that cannot be read is taken as affected by any change. A `relation`
 frame, an app module switch and a frame the client does not read make everything stale. On each connect `SyncSocket`
 reads `GET /api/sync/changes` since the cursor of the last connect of the account and hands what changed to
 `OfflineLayer.connected`; the first connect, a `reset` and a failed read make everything stale. The connect still
@@ -915,12 +918,28 @@ calendar's `cancellation-impact` and the member's `/api/calendar/feed-link` besi
 `/habit`, the event series routes under `/api/events/series/` and `POST /api/calendar/items/:id/duplicate`. The key of a kept answer, a queued write and a kept page, the
 cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
 space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
-A queued write is projected onto the kept answers of its own scope only and replayed to its space's path. The space
-list (`SpaceMembership`) is read on each socket connect and whenever a request of a space answers `404`; for each space
-that the list does not have, and the device knew or kept something of, `OfflineLayer.forgetSpaces` deletes its answers,
-pages and cursor, drops its queued writes as refused and `SpaceMembership.lost` emits its id, which the screens of
-`SpaceContentSDK` end on, and `HomeSDK.space` answers a new `SpaceContentSDK` after a loss. A list that cannot be read, or a `404` for a space the list still has, deletes
-nothing.
+A personal answer about one space, its members (`GET /api/spaces/<id>/members`), is asked of the personal tenant but
+kept as the space's (`keptSpaceOf`). A queued write is projected onto the kept answers of its own scope only and replayed
+to its space's path. The member's own values (`PUT /api/items/:id/personal`) set the same fields of a timeline or agenda
+entry as a change of the item does, and an entry the member took off their day is left out while the item's own read and
+the lists keep the item.
+
+The space list (`SpaceMembership`) is read on each socket connect and whenever a request of a space answers `404`. The
+list read becomes the kept answer of `GET /api/spaces` first, so the calendars and the reminder plan stop asking a space
+it does not have. For each space that the list does not have, and the device knew or kept something of,
+`OfflineLayer.forgetSpaces` deletes its answers, its members list, its pages, its acknowledged writes and the refused
+texts of its pages, drops its other queued writes as refused and `SpaceMembership.lost` emits its id, once for each read
+that found the loss. The deletion is one hold of the store's lock. An answer whose request went out before it is
+not kept, nor is a page whose save it overtook, nor a list older than the kept one. The screens of `SpaceContentSDK` end
+on it, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after a loss. A
+list that cannot be read, or a `404` for a space the list still has, deletes nothing.
+
+A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
+which shows the server's text again, and is listed among the refused changes, one per page, to be sent again against the
+version it was written for or discarded. The newest refused text of a page is the listed one, and it keeps the server's
+text it was written against for the merge of an editor still open on it, until a later text of the page is saved. Every
+other refusal but a `404`, which forgets the page, keeps the text in the page
+(`docs/adr/2026-12-22-mobile-a-text-refused-for-a-viewer-leaves-the-page.md`).
 
 A space's recordings, recorder and transcripts are served from the space
 (`docs/adr/2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space.md`): `SpaceContentSDK` builds

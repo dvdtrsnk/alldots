@@ -109,27 +109,27 @@ class OfflinePagesTest {
 
     @Test fun `a page read once is read again from the device while nothing changed`() = runTest {
         val layer = layer()
-        assertEquals(PageDocument(PLAN, "\"v1\""), layer.pages.read("p1").content())
-        assertEquals(PageDocument(PLAN, "\"v1\""), layer.pages.read("p1").content())
+        assertEquals(PageDocument(PLAN, "\"v1\""), layer.pages.read("p1", null).content())
+        assertEquals(PageDocument(PLAN, "\"v1\""), layer.pages.read("p1", null).content())
         assertEquals(listOf("GET p1"), server.sent)
     }
 
     @Test fun `after a change signal the page is read again and becomes the base`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.put("p1", "# Plan\n\nChanged elsewhere")
         layer.frameArrived()
-        assertEquals("# Plan\n\nChanged elsewhere", layer.pages.read("p1").content().markdown)
+        assertEquals("# Plan\n\nChanged elsewhere", layer.pages.read("p1", null).content().markdown)
         assertEquals(listOf("GET p1", "GET p1"), server.sent)
     }
 
     @Test fun `without a connection a kept page is read from the device`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         layer.frameArrived()
         server.down = true
         layer.observed(NO_PAGE_ANSWER)
-        assertEquals(PLAN, layer.pages.read("p1").content().markdown)
+        assertEquals(PLAN, layer.pages.read("p1", null).content().markdown)
         assertEquals(listOf("GET p1"), server.sent)
     }
 
@@ -137,7 +137,7 @@ class OfflinePagesTest {
         runTest {
             val layer = layer()
             val gate = CompletableDeferred<Unit>().also { server.gate = it }
-            val read = async { layer.pages.read("p1") }
+            val read = async { layer.pages.read("p1", null) }
             runCurrent()
 
             layer.store.clearAnswers()
@@ -146,100 +146,100 @@ class OfflinePagesTest {
             assertEquals(PLAN, read.await().content().markdown)
             server.down = true
             layer.observed(NO_PAGE_ANSWER)
-            assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1").failure())
+            assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1", null).failure())
         }
 
     @Test fun `a page read after the answers were cleared is kept again`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         layer.store.clearAnswers()
         server.down = true
         layer.observed(NO_PAGE_ANSWER)
-        assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1").failure())
+        assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1", null).failure())
 
         server.down = false
         layer.frameArrived()
-        assertEquals(PLAN, layer.pages.read("p1").content().markdown)
+        assertEquals(PLAN, layer.pages.read("p1", null).content().markdown)
         server.down = true
         layer.observed(NO_PAGE_ANSWER)
-        assertEquals(PLAN, layer.pages.read("p1").content().markdown)
+        assertEquals(PLAN, layer.pages.read("p1", null).content().markdown)
     }
 
     @Test fun `a page with text that waits for the server stays when the answers are cleared`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.down = true
         layer.observed(NO_PAGE_ANSWER)
-        layer.pages.write("p1", "# Plan\n\nWritten offline", "\"v1\"", PLAN)
+        layer.pages.write("p1", "# Plan\n\nWritten offline", "\"v1\"", PLAN, null)
 
         layer.store.clearAnswers()
 
-        assertEquals("# Plan\n\nWritten offline", layer.pages.localText("p1"))
-        assertEquals("# Plan\n\nWritten offline", layer.pages.read("p1").content().markdown)
+        assertEquals("# Plan\n\nWritten offline", layer.pages.localText("p1", null))
+        assertEquals("# Plan\n\nWritten offline", layer.pages.read("p1", null).content().markdown)
     }
 
     @Test fun `a frame after a request without an answer reads the changed page from the server`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         layer.observed(NO_PAGE_ANSWER)
         server.put("p1", "# Plan\n\nChanged elsewhere")
         layer.frameArrived()
-        assertEquals("# Plan\n\nChanged elsewhere", layer.pages.read("p1").content().markdown)
+        assertEquals("# Plan\n\nChanged elsewhere", layer.pages.read("p1", null).content().markdown)
         assertEquals(listOf("GET p1", "GET p1"), server.sent)
     }
 
     @Test fun `a kept page the server cannot answer for is read from the device`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         layer.frameArrived()
         server.scripted[2] = ApiResponse.Failure(FailureKind.UNAVAILABLE, 503)
-        assertEquals(PageDocument(PLAN, "\"v1\""), layer.pages.read("p1").content())
+        assertEquals(PageDocument(PLAN, "\"v1\""), layer.pages.read("p1", null).content())
         assertEquals(listOf("GET p1", "GET p1"), server.sent)
     }
 
     @Test fun `without a connection a page never read fails as unavailable`() = runTest {
         val layer = layer()
         server.down = true
-        assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1").failure())
+        assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1", null).failure())
     }
 
     @Test fun `a page the server no longer has is not found and nothing is kept of it`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.gone += "p1"
         layer.frameArrived()
-        assertEquals(FailureKind.NOT_FOUND, layer.pages.read("p1").failure())
+        assertEquals(FailureKind.NOT_FOUND, layer.pages.read("p1", null).failure())
         server.down = true
         layer.observed(NO_PAGE_ANSWER)
-        assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1").failure())
+        assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1", null).failure())
     }
 
     @Test fun `a page answered without a version is invalid data`() = runTest {
         val layer = layer()
         server.scripted[1] = ApiResponse.Success(200, PLAN)
-        assertEquals(FailureKind.INVALID_DATA, layer.pages.read("p1").failure())
+        assertEquals(FailureKind.INVALID_DATA, layer.pages.read("p1", null).failure())
     }
 
     @Test fun `a read the server refuses fails as it refused`() = runTest {
         val layer = layer()
         server.scripted[1] = ApiResponse.Failure(FailureKind.REJECTED, 403)
-        assertEquals(FailureKind.REJECTED, layer.pages.read("p1").failure())
+        assertEquals(FailureKind.REJECTED, layer.pages.read("p1", null).failure())
     }
 
     @Test fun `without a session nothing is read or written`() = runTest {
         val layer = OfflineLayer(OfflineStore(directory, StandardTestDispatcher(testScheduler)), backgroundScope)
-        assertEquals(FailureKind.UNAUTHORIZED, layer.pages.read("p1").failure())
-        assertEquals(FailureKind.UNAUTHORIZED, layer.pages.write("p1", "x", "\"v1\"", PLAN).failure())
+        assertEquals(FailureKind.UNAUTHORIZED, layer.pages.read("p1", null).failure())
+        assertEquals(FailureKind.UNAUTHORIZED, layer.pages.write("p1", "x", "\"v1\"", PLAN, null).failure())
     }
 
     @Test fun `a write against the version read is saved and becomes the base`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
-        val written = layer.pages.write("p1", "# Plan\n\nBetter idea", "\"v1\"", PLAN).content()
+        layer.pages.read("p1", null)
+        val written = layer.pages.write("p1", "# Plan\n\nBetter idea", "\"v1\"", PLAN, null).content()
         assertEquals(PageWrite.Saved("\"v2\""), written)
         assertEquals("# Plan\n\nBetter idea", server.pages["p1"])
-        assertNull(layer.pages.localText("p1"))
-        assertEquals(PageDocument("# Plan\n\nBetter idea", "\"v2\""), layer.pages.read("p1").content())
+        assertNull(layer.pages.localText("p1", null))
+        assertEquals(PageDocument("# Plan\n\nBetter idea", "\"v2\""), layer.pages.read("p1", null).content())
     }
 
     @Test fun `a saved page stays fresh while every other kept answer turns stale`() = runTest {
@@ -253,9 +253,9 @@ class OfflinePagesTest {
         layer.read(PAGE_SESSION, period, transmit)
         layer.read(PAGE_SESSION, period, transmit)
         assertEquals(1, periodReads)
-        layer.pages.read("p1")
-        layer.pages.write("p1", "# Plan\n\nSaved", "\"v1\"", PLAN)
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
+        layer.pages.write("p1", "# Plan\n\nSaved", "\"v1\"", PLAN, null)
+        layer.pages.read("p1", null)
         layer.read(PAGE_SESSION, period, transmit)
         assertEquals(listOf("GET p1", "PUT p1"), server.sent)
         assertEquals(2, periodReads)
@@ -263,18 +263,18 @@ class OfflinePagesTest {
 
     @Test fun `a write saved without a version keeps the version it was written against`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.scripted[2] = ApiResponse.Success(200, "{}")
-        assertEquals(PageWrite.Saved("\"v1\""), layer.pages.write("p1", "# Plan", "\"v1\"", PLAN).content())
+        assertEquals(PageWrite.Saved("\"v1\""), layer.pages.write("p1", "# Plan", "\"v1\"", PLAN, null).content())
     }
 
     @Test fun `a write of a page changed elsewhere is merged three ways and written again`() = runTest {
         val layer = layer()
         val told = told(layer)
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.put("p1", "$PLAN\n\nFrom the Mac")
         val written = assertIs<PageWrite.Merged>(
-            layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN).content(),
+            layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN, null).content(),
         )
         assertEquals("# Plan for today\n\nFirst idea\n\nFrom the Mac", written.markdown)
         assertEquals(written.markdown, server.pages["p1"])
@@ -285,19 +285,19 @@ class OfflinePagesTest {
 
     @Test fun `a write merged and still stale three times answers a conflict`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.alwaysStale = true
-        assertEquals(PageWrite.Conflict, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN).content())
+        assertEquals(PageWrite.Conflict, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN, null).content())
         assertEquals(1 + 4 + 3, server.sent.size)
     }
 
     @Test fun `a write edited from a text the device no longer holds is merged with the device's text first`() =
         runTest {
             val layer = layer()
-            layer.pages.read("p1")
-            val first = layer.pages.write("p1", "$PLAN\n\nFrom window one", "\"v1\"", PLAN).content()
+            layer.pages.read("p1", null)
+            val first = layer.pages.write("p1", "$PLAN\n\nFrom window one", "\"v1\"", PLAN, null).content()
             assertEquals(PageWrite.Saved("\"v2\""), first)
-            val second = layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN).content()
+            val second = layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN, null).content()
             val merged = "# Plan for today\n\nFirst idea\n\nFrom window one"
             assertEquals(PageWrite.Merged("\"v3\"", merged), second)
             assertEquals(merged, server.pages["p1"])
@@ -306,72 +306,73 @@ class OfflinePagesTest {
 
     @Test fun `without a connection a write merged with another window's text answers the merge`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.down = true
-        assertEquals(PageWrite.Kept, layer.pages.write("p1", "$PLAN\n\nFrom window one", "\"v1\"", PLAN).content())
-        val second = layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN).content()
+        val first = layer.pages.write("p1", "$PLAN\n\nFrom window one", "\"v1\"", PLAN, null).content()
+        assertEquals(PageWrite.Kept, first)
+        val second = layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN, null).content()
         val merged = "# Plan for today\n\nFirst idea\n\nFrom window one"
         assertEquals(PageWrite.Merged("\"v1\"", merged), second)
-        assertEquals(merged, layer.pages.localText("p1"))
+        assertEquals(merged, layer.pages.localText("p1", null))
     }
 
     @Test fun `a write merged before the connection dropped keeps the merge and answers it`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.put("p1", "$PLAN\n\nFrom the Mac")
         server.scripted[4] = NO_PAGE_ANSWER
-        val written = layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN).content()
+        val written = layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN, null).content()
         val merged = "# Plan for today\n\nFirst idea\n\nFrom the Mac"
         assertEquals(PageWrite.Merged("\"v2\"", merged), written)
-        assertEquals(merged, layer.pages.localText("p1"))
+        assertEquals(merged, layer.pages.localText("p1", null))
         assertEquals("$PLAN\n\nFrom the Mac", server.pages["p1"])
     }
 
     @Test fun `a write whose merge read gets no answer is kept as written`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.put("p1", "$PLAN\n\nFrom the Mac")
         server.scripted[3] = NO_PAGE_ANSWER
-        assertEquals(PageWrite.Kept, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN).content())
-        assertEquals("# Mine", layer.pages.localText("p1"))
+        assertEquals(PageWrite.Kept, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN, null).content())
+        assertEquals("# Mine", layer.pages.localText("p1", null))
     }
 
     @Test fun `a write whose merge read finds the item gone forgets the page`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.put("p1", "$PLAN\n\nFrom the Mac")
         server.scripted[3] = ApiResponse.Failure(FailureKind.NOT_FOUND, 404)
-        assertEquals(FailureKind.NOT_FOUND, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN).failure())
-        assertNull(layer.pages.localText("p1"))
+        assertEquals(FailureKind.NOT_FOUND, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN, null).failure())
+        assertNull(layer.pages.localText("p1", null))
     }
 
     @Test fun `a write whose merge read is refused fails as it was refused and keeps the text`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.put("p1", "$PLAN\n\nFrom the Mac")
         server.scripted[3] = ApiResponse.Failure(FailureKind.REJECTED, 403)
-        assertEquals(FailureKind.REJECTED, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN).failure())
-        assertEquals("# Mine", layer.pages.localText("p1"))
+        assertEquals(FailureKind.REJECTED, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN, null).failure())
+        assertEquals("# Mine", layer.pages.localText("p1", null))
     }
 
     @Test fun `a write without a connection is kept on the device`() = runTest {
         val layer = layer()
         val told = told(layer)
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.down = true
-        assertEquals(PageWrite.Kept, layer.pages.write("p1", "# Offline", "\"v1\"", PLAN).content())
-        assertEquals("# Offline", layer.pages.localText("p1"))
+        assertEquals(PageWrite.Kept, layer.pages.write("p1", "# Offline", "\"v1\"", PLAN, null).content())
+        assertEquals("# Offline", layer.pages.localText("p1", null))
         layer.observed(NO_PAGE_ANSWER)
-        assertEquals(PageDocument("# Offline", "\"v1\""), layer.pages.read("p1").content())
+        assertEquals(PageDocument("# Offline", "\"v1\""), layer.pages.read("p1", null).content())
         assertTrue(told.isEmpty())
     }
 
     @Test fun `a write answered with a server error is kept on the device`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.refusing = ApiResponse.Failure(FailureKind.UNAVAILABLE, 503)
-        assertEquals(PageWrite.Kept, layer.pages.write("p1", "# Later", "\"v1\"", PLAN).content())
-        assertEquals("# Later", layer.pages.localText("p1"))
+        assertEquals(PageWrite.Kept, layer.pages.write("p1", "# Later", "\"v1\"", PLAN, null).content())
+        assertEquals("# Later", layer.pages.localText("p1", null))
     }
 
     /** Makes the directory of the pages a regular file, so that nothing can be written under it. */
@@ -385,8 +386,8 @@ class OfflinePagesTest {
         val layer = layer()
         blockPages(layer)
         server.down = true
-        assertEquals(FailureKind.UNAVAILABLE, layer.pages.write("p1", "# Offline", "", "").failure())
-        assertNull(layer.pages.localText("p1"))
+        assertEquals(FailureKind.UNAVAILABLE, layer.pages.write("p1", "# Offline", "", "", null).failure())
+        assertNull(layer.pages.localText("p1", null))
     }
 
     @Test fun `a write of an item the device made that cannot be kept is not answered as kept`() = runTest {
@@ -398,92 +399,92 @@ class OfflinePagesTest {
         }
         val itemId = assertIs<ApiResponse.Success>(made).body.substringAfter("\"itemId\":\"").substringBefore('"')
         blockPages(layer)
-        assertEquals(FailureKind.UNAVAILABLE, layer.pages.write(itemId, "Diary offline", "", "").failure())
+        assertEquals(FailureKind.UNAVAILABLE, layer.pages.write(itemId, "Diary offline", "", "", null).failure())
     }
 
     @Test fun `a write the device cannot keep is still saved when the server takes it`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         blockPages(layer)
-        assertTrue(layer.pages.write("p1", "# Saved", "\"v1\"", PLAN).content() is PageWrite.Saved)
+        assertTrue(layer.pages.write("p1", "# Saved", "\"v1\"", PLAN, null).content() is PageWrite.Saved)
         assertEquals("# Saved", server.pages["p1"])
     }
 
     @Test fun `a refused write fails as the server refused it and its text stays on the device`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.refusing = ApiResponse.Failure(FailureKind.REJECTED, 400)
-        assertEquals(FailureKind.REJECTED, layer.pages.write("p1", "# x", "\"v1\"", PLAN).failure())
-        assertEquals("# x", layer.pages.localText("p1"))
+        assertEquals(FailureKind.REJECTED, layer.pages.write("p1", "# x", "\"v1\"", PLAN, null).failure())
+        assertEquals("# x", layer.pages.localText("p1", null))
         layer.frameArrived()
-        assertEquals("# x", layer.pages.read("p1").content().markdown)
+        assertEquals("# x", layer.pages.read("p1", null).content().markdown)
     }
 
     @Test fun `a write of an item the server no longer has forgets the page with its text`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.gone += "p1"
-        assertEquals(FailureKind.NOT_FOUND, layer.pages.write("p1", "# Lost", "\"v1\"", PLAN).failure())
-        assertNull(layer.pages.localText("p1"))
+        assertEquals(FailureKind.NOT_FOUND, layer.pages.write("p1", "# Lost", "\"v1\"", PLAN, null).failure())
+        assertNull(layer.pages.localText("p1", null))
     }
 
     @Test fun `a read while a local text waits writes it first`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.down = true
-        layer.pages.write("p1", "# Plan\n\nWritten offline", "\"v1\"", PLAN)
+        layer.pages.write("p1", "# Plan\n\nWritten offline", "\"v1\"", PLAN, null)
         server.down = false
         layer.wrote()
-        assertEquals("# Plan\n\nWritten offline", layer.pages.read("p1").content().markdown)
+        assertEquals("# Plan\n\nWritten offline", layer.pages.read("p1", null).content().markdown)
         assertEquals("# Plan\n\nWritten offline", server.pages["p1"])
-        assertNull(layer.pages.localText("p1"))
+        assertNull(layer.pages.localText("p1", null))
     }
 
     @Test fun `a read whose waiting text finds the item gone is not found`() = runTest {
         val layer = layer()
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.down = true
-        layer.pages.write("p1", "# Plan\n\nWritten offline", "\"v1\"", PLAN)
+        layer.pages.write("p1", "# Plan\n\nWritten offline", "\"v1\"", PLAN, null)
         server.down = false
         server.gone += "p1"
         layer.wrote()
-        assertEquals(FailureKind.NOT_FOUND, layer.pages.read("p1").failure())
-        assertNull(layer.pages.localText("p1"))
+        assertEquals(FailureKind.NOT_FOUND, layer.pages.read("p1", null).failure())
+        assertNull(layer.pages.localText("p1", null))
     }
 
     @Test fun `a kept page survives a restart`() = runTest {
         val first = layer()
-        first.pages.read("p1")
+        first.pages.read("p1", null)
         server.down = true
-        first.pages.write("p1", "# Kept", "\"v1\"", PLAN)
-        assertEquals("# Kept", layer().pages.localText("p1"))
+        first.pages.write("p1", "# Kept", "\"v1\"", PLAN, null)
+        assertEquals("# Kept", layer().pages.localText("p1", null))
     }
 
     @Test fun `waiting pages are written when the connection is back and merges are told`() = runTest {
         val layer = layer()
         val told = told(layer)
-        layer.pages.read("p1")
+        layer.pages.read("p1", null)
         server.down = true
-        layer.pages.write("p1", "$PLAN\n\nWritten offline", "\"v1\"", PLAN)
+        layer.pages.write("p1", "$PLAN\n\nWritten offline", "\"v1\"", PLAN, null)
         server.down = false
         server.put("p1", "# Plan for today\n\nFirst idea")
         layer.pages.writeWaiting()
         assertEquals("# Plan for today\n\nFirst idea\n\nWritten offline", server.pages["p1"])
-        assertNull(layer.pages.localText("p1"))
+        assertNull(layer.pages.localText("p1", null))
         assertEquals(listOf("p1"), told)
     }
 
     @Test fun `a window still showing a page written in the background has its next change merged with it`() =
         runTest {
             val layer = layer()
-            layer.pages.read("p1")
+            layer.pages.read("p1", null)
             server.down = true
             val offline = "$PLAN\n\nWritten offline"
-            layer.pages.write("p1", offline, "\"v1\"", PLAN)
+            layer.pages.write("p1", offline, "\"v1\"", PLAN, null)
             server.down = false
             server.put("p1", "# Plan for today\n\nFirst idea")
             layer.pages.writeWaiting()
-            val written = layer.pages.write("p1", "$offline, then more", "\"v1\"", offline).content()
+            val written = layer.pages.write("p1", "$offline, then more", "\"v1\"", offline, null).content()
             val merged = "# Plan for today\n\nFirst idea\n\nWritten offline, then more"
             assertEquals(PageWrite.Merged(server.etag("p1"), merged), written)
             assertEquals(merged, server.pages["p1"])
@@ -492,14 +493,15 @@ class OfflinePagesTest {
     @Test fun `a page without a base reads the server first and merges with an empty base`() = runTest {
         val layer = layer()
         server.put("p2", "Written on the Mac")
-        val written = assertIs<PageWrite.Merged>(layer.pages.write("p2", "Written on the phone", "", "").content())
+        val written =
+            assertIs<PageWrite.Merged>(layer.pages.write("p2", "Written on the phone", "", "", null).content())
         assertEquals("Written on the phone\n\nWritten on the Mac", written.markdown)
         assertEquals(listOf("GET p2", "PUT p2"), server.sent)
     }
 
     @Test fun `a page without a base over an empty page is saved as written`() = runTest {
         val layer = layer()
-        assertEquals(PageWrite.Saved("\"v1\""), layer.pages.write("p3", "Fresh", "", "").content())
+        assertEquals(PageWrite.Saved("\"v1\""), layer.pages.write("p3", "Fresh", "", "", null).content())
         assertEquals("Fresh", server.pages["p3"])
     }
 
@@ -507,7 +509,7 @@ class OfflinePagesTest {
         runTest {
             val layer = layer()
             server.put("p1", "$PLAN\n\nFrom the Mac")
-            val written = layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN).content()
+            val written = layer.pages.write("p1", "# Plan for today\n\nFirst idea", "\"v1\"", PLAN, null).content()
             assertEquals(PageWrite.Merged("\"v3\"", "# Plan for today\n\nFirst idea\n\nFrom the Mac"), written)
             assertEquals(listOf("PUT p1", "GET p1", "PUT p1"), server.sent)
         }
@@ -522,12 +524,12 @@ class OfflinePagesTest {
         }
         val itemId = assertIs<ApiResponse.Success>(made).body.substringAfter("\"itemId\":\"").substringBefore('"')
         assertEquals(itemId, layer.pages.periodItemId(DAY_PATH))
-        assertEquals(PageDocument("", ""), layer.pages.read(itemId).content())
-        assertEquals(PageWrite.Kept, layer.pages.write(itemId, "Diary offline", "", "").content())
+        assertEquals(PageDocument("", ""), layer.pages.read(itemId, null).content())
+        assertEquals(PageWrite.Kept, layer.pages.write(itemId, "Diary offline", "", "", null).content())
         runCurrent()
         layer.pages.writeWaiting()
         layer.wrote()
-        assertEquals(PageDocument("Diary offline", ""), layer.pages.read(itemId).content())
+        assertEquals(PageDocument("Diary offline", ""), layer.pages.read(itemId, null).content())
         assertTrue(server.sent.none { it == "PUT $itemId" || it == "GET $itemId" })
 
         server.down = false
@@ -536,7 +538,7 @@ class OfflinePagesTest {
         runCurrent()
         assertEquals("Diary offline\n\nFrom the Mac", server.pages["server-day"])
         assertNull(layer.pages.periodItemId(DAY_PATH))
-        assertEquals("Diary offline\n\nFrom the Mac", layer.pages.read(itemId).content().markdown)
+        assertEquals("Diary offline\n\nFrom the Mac", layer.pages.read(itemId, null).content().markdown)
         assertEquals(listOf(itemId, "server-day"), told)
     }
 }

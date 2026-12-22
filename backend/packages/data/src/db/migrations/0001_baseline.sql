@@ -992,11 +992,15 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 -- The desired state of a space Event bound to a member's account calendar Event that a change in the space must bring
 -- to the member's provider: the operation last recorded (`update` also covers a new occurrence override), a revision
 -- every recorded change raises, the push job's outcome, and the lease of the one push job running for the Event. Written
--- in the transaction of the Event's write and by the `calendarBoundEventPush` job, in the space.
+-- in the transaction of the Event's write and by the `calendarBoundEventPush` job, in the space. `source_binding_id` is
+-- the `space_event_bindings` row, the Event's source of truth, that the change was admitted under; `NULL` for a trash no
+-- source admits, which reaches no provider and only ends the Event's bindings. It has no foreign key: binding rows are
+-- deleted only with their space.
 CREATE TABLE public.bound_event_push_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,
     operation text NOT NULL,
+    source_binding_id uuid,
     desired_revision bigint DEFAULT 1 NOT NULL,
     status text DEFAULT 'pending'::text NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,
@@ -1006,6 +1010,7 @@ CREATE TABLE public.bound_event_push_state (
     lease_until timestamp with time zone,
     CONSTRAINT bound_event_push_state_lease_check CHECK (((lease_id IS NULL) = (lease_until IS NULL))),
     CONSTRAINT bound_event_push_state_operation_check CHECK ((operation = ANY (ARRAY['update'::text, 'delete'::text]))),
+    CONSTRAINT bound_event_push_state_source_binding_check CHECK (((source_binding_id IS NOT NULL) OR (operation = 'delete'::text))),
     CONSTRAINT bound_event_push_state_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'conflict'::text, 'failed'::text]))),
     CONSTRAINT bound_event_push_state_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT bound_event_push_state_desired_revision_check CHECK ((desired_revision >= 1))

@@ -35,10 +35,14 @@ private const val RETRY_BASE_MILLIS = 1_000L
 private const val RETRY_MAX_MILLIS = 60_000L
 private const val RETRY_CAPPED_ATTEMPT = 6
 private const val UNAUTHORIZED_STATUS = 401
+private const val FORBIDDEN_STATUS = 403
 private const val NOT_FOUND_STATUS = 404
 private const val CONFLICT_STATUS = 409
 private const val NO_CONTENT_STATUS = 204
 private const val IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
+
+/** The route a refused text of a page is recorded under ([QueuedWriteFailure.route]). */
+private const val PAGE_TEXT_ROUTE = "PUT /api/items/:id/page.md"
 
 /** The segment of a queued write's path that names the item it is made to (`/api/items/:id`, `/api/tasks/:id/…`). */
 private const val PATH_ITEM_SEGMENT = 3
@@ -185,13 +189,26 @@ internal class OfflineWrites(
     }
 
     /**
-     * The person lost the space [space]: the writes of the account signed in that wait for it are refused, each as
-     * not found, and a caller that waits for one gets that answer.
+     * The person lost the space [space]: what the device keeps of it is removed ([OfflineStore.forgetSpace]), the writes
+     * that wait for it included, and a caller that waits for one of those is answered not found.
      */
-    suspend fun dropSpace(account: String, space: String) {
-        val (next, removed) = store.queue.dropSpace(account, space, FailureKind.NOT_FOUND, clock.now()) ?: return
+    suspend fun forgetSpace(account: String, space: String) {
+        val (next, removed) = store.forgetSpace(account, space, FailureKind.NOT_FOUND, clock.now()) ?: return
         mutableStatus.value = next.status()
         removed.forEach { waiters.complete(it, ApiResponse.Failure(FailureKind.NOT_FOUND, NOT_FOUND_STATUS)) }
+    }
+
+    /**
+     * The server refused [request], a save of [page] of a space, because the member is a viewer there:
+     * the text leaves the page and is listed among the refused changes, from where it can be sent again against the
+     * version it was written for ([KeptQueue.refusePageText]).
+     */
+    suspend fun refusePageText(account: String, page: KeptPage, request: ApiRequest) {
+        val now = clock.now()
+        val write = QueuedWrite.of(newId(), request, null, now)
+        val failure = store.failureOf(account, write, FailureKind.REJECTED, now)
+        store.queue.refusePageText(account, page.itemId, page.space, page.base, failure)
+            ?.let { mutableStatus.value = it.status() }
     }
 
     /** The store forgot every queue: nothing waits and nothing failed any more. */
@@ -417,28 +434,42 @@ internal class QueueReplayer(
     /** Drops the write with a failure of [kind]; its caller, if it still waits, gets [response]. Always goes on. */
     private suspend fun drop(replaying: Replaying, kind: FailureKind, response: ApiResponse?): Boolean {
         val write = replaying.write
-        val queued = QueuedRoute.of(HttpMethod.parse(write.method), write.path)
-        val title = queued?.let { route ->
-            val request = write.toRequest()
-            val named = segment(request.path, PATH_ITEM_SEGMENT)
-            val kept = named?.let { id ->
-                store.answers.newestObject(replaying.account, id, write.space)?.let { mapOf(id to it) }
-            }
-            QueuedAnswers.title(route, request, kept.orEmpty())
-        }
-        val failure = QueuedWriteFailure(
-            route = queued?.template ?: write.method,
-            kind = kind,
-            at = clock.now(),
-            write = write,
-            title = title,
-            change = queued?.change ?: ChangeKind.OTHER,
-        )
+        // A 403 of a page's text refuses the change, not the session its kind stands for.
+        val forbiddenText = write.isPageText() && (response as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
+        val reason = if (forbiddenText) FailureKind.REJECTED else kind
+        val failure = store.failureOf(replaying.account, write, reason, clock.now())
         store.queue.drop(replaying.account, write, failure)?.let(publish)
         waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
         state.settledOrChanged(write)
         return true
     }
+}
+
+/**
+ * The failure of the refused [write], with the title and the change its [QueuedRoute] tells; the text of a page is a
+ * change of its item, called what a kept answer calls it.
+ */
+private suspend fun OfflineStore.failureOf(
+    account: String,
+    write: QueuedWrite,
+    kind: FailureKind,
+    at: String,
+): QueuedWriteFailure {
+    val kept = segment(write.path, PATH_ITEM_SEGMENT)?.let { id ->
+        answers.newestObject(account, id, write.space)?.let { id to it }
+    }
+    if (write.isPageText()) {
+        return QueuedWriteFailure(PAGE_TEXT_ROUTE, kind, at, write, kept?.second?.titleOf(), ChangeKind.CHANGED)
+    }
+    val route = QueuedRoute.of(HttpMethod.parse(write.method), write.path)
+    return QueuedWriteFailure(
+        route = route?.template ?: write.method,
+        kind = kind,
+        at = at,
+        write = write,
+        title = route?.let { QueuedAnswers.title(it, write.toRequest(), listOfNotNull(kept).toMap()) },
+        change = route?.change ?: ChangeKind.OTHER,
+    )
 }
 
 /**

@@ -6,6 +6,17 @@ import { REMOTE_EVENT_FIELD_KEYS } from "./remoteEventPatch.js";
 
 export type RemoteEventFieldKey = (typeof REMOTE_EVENT_FIELD_KEYS)[number];
 
+/** The fields that say when an Event is; the adapters write them as one group. */
+export const SCHEDULE_FIELD_KEYS = [
+  "date",
+  "endDate",
+  "timeFrom",
+  "timeTo",
+  "timeZone",
+  "recurrenceRule",
+  "exceptionDates",
+] as const satisfies readonly RemoteEventFieldKey[];
+
 export interface EventMerge {
   fields: RemoteEventFields;
   /** Fields changed on both sides to different values: the provider's value won and the local one is lost. */

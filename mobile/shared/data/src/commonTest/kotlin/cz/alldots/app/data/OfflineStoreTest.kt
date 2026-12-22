@@ -179,8 +179,8 @@ class OfflineStoreTest {
 
             assertNull(readCacheFile(pageFile("a1", "p2")))
             assertNull(readCacheFile(pageFile("a2", "p2")))
-            assertNull(store().pages.page("a1", "p2"))
-            assertEquals(waiting, store().pages.page("a1", "p1"))
+            assertNull(store().pages.page("a1", "p2", null))
+            assertEquals(waiting, store().pages.page("a1", "p1", null))
         }
 
     @Test fun `a page read from the server that went out before the answers were cleared is not kept`() = runTest {
@@ -189,11 +189,11 @@ class OfflineStoreTest {
         store.clearAnswers()
 
         store.pages.keep("a1", KeptPage("p1", base = "served", etag = "\"v1\"", local = null), before)
-        assertNull(store().pages.page("a1", "p1"))
+        assertNull(store().pages.page("a1", "p1", null))
 
         val page = KeptPage("p1", base = "served", etag = "\"v1\"", local = null)
         store.pages.keep("a1", page, store.answersClearedNow())
-        assertEquals(page, store().pages.page("a1", "p1"))
+        assertEquals(page, store().pages.page("a1", "p1", null))
     }
 
     @Test fun `after the answers were cleared the account keeps answers again`() = runTest {
