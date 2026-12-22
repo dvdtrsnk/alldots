@@ -95,8 +95,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         extraHeaders: List<Pair<String, String>> = emptyList(),
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
-    ): ApiResponse = try {
-        check(!DebugNetwork.blocked) { "network blocked" }
+    ): ApiResponse = whileBlocked(ApiResponse.Failure(FailureKind.UNAVAILABLE, null)) ?: try {
         http.prepareRequest {
             this.method = method
             url("$serverUrl$path")
@@ -129,8 +128,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         token: String?,
         body: RawBody,
         extraHeaders: List<Pair<String, String>>,
-    ): ApiResponse = try {
-        check(!DebugNetwork.blocked) { "network blocked" }
+    ): ApiResponse = whileBlocked(ApiResponse.Failure(FailureKind.UNAVAILABLE, null)) ?: try {
         http.prepareRequest {
             method = HttpMethod.Post
             url("$serverUrl$path")
@@ -152,6 +150,9 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
     } catch (_: Exception) {
         ApiResponse.Failure(FailureKind.UNAVAILABLE, null)
     }
+
+    /** [answer], the one of a request that got none, while [DebugNetwork] blocks the network; else `null`. */
+    private fun <T> whileBlocked(answer: T): T? = answer.takeIf { DebugNetwork.blocked }
 
     /**
      * The body of an error answer, or `null` when it cannot be read: the status alone still decides the failure, so
@@ -176,8 +177,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         token: String?,
         maxBytes: Long? = null,
         requestTimeoutMillis: Long? = null,
-    ): ApiBytesResponse = try {
-        check(!DebugNetwork.blocked) { "network blocked" }
+    ): ApiBytesResponse = whileBlocked(ApiBytesResponse.Failure(FailureKind.UNAVAILABLE, null)) ?: try {
         http.prepareRequest {
             method = HttpMethod.Get
             url("$serverUrl$path")

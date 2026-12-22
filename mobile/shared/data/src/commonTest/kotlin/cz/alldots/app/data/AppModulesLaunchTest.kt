@@ -15,12 +15,14 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -329,6 +331,25 @@ class AppModulesLaunchTest {
 
             assertTrue(launch.isKept(BOOKS_READS.first()))
             assertEquals("Page of b1", launch.keptPage("b1"))
+        }
+
+    @Test fun `a note page read that adopts the kept list tells the windows`() =
+        runTest {
+            firstLaunch()
+            val launch = launch()
+            var told = 0
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                launch.layer.changes.collect { told += 1 }
+            }
+            server.reachable = false
+            launch.api.send(HttpMethod.Get, "/api/mail/threads")
+            runCurrent()
+            assertEquals(0, told)
+
+            assertEquals("Page of t1", launch.keptPage("t1"))
+            runCurrent()
+
+            assertEquals(1, told)
         }
 
     @Test fun `a read of an app module's database before the list is loaded goes to the server alone`() =
