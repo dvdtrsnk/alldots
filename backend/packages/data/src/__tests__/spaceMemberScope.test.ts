@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
+import { endEventSeries, splitEventSeries } from "../calendar/eventSeriesFuture.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { databaseArchiveWithClient, databaseRestoreWithClient } from "../chokePoint/databaseOps.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -12,7 +13,7 @@ import * as blobsStore from "../blobs/blobsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
 import { NotFoundError } from "../errors.js";
-import { TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { EVENTS_MODULE_ID, TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { updateTaskRecurrenceTemplate } from "../tasks/taskRecurrenceStore.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
@@ -390,6 +391,9 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
     databaseId: string;
     archivedDatabaseId: string;
     seriesId: string;
+    /** Repeats every Thursday from 22 October 2026. */
+    eventSeriesId: string;
+    actingUserId: string;
   }
 
   /** Every blob row write of `blobsStore`, with arguments that reach its first statement. */
@@ -428,10 +432,14 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
     clearActionItemState: (client, rows) => clearActionItemState(client, rows.transcriptId, 1),
     databaseArchiveWithClient: (client, rows) => databaseArchiveWithClient(client, rows.databaseId),
     databaseRestoreWithClient: (client, rows) => databaseRestoreWithClient(client, rows.archivedDatabaseId),
+    endEventSeries: (client, rows) =>
+      endEventSeries(client, { seriesId: rows.eventSeriesId, from: "2026-10-29", userId: rows.actingUserId }),
     enqueueTranscriptionCreate: (client, rows) => enqueueTranscriptionCreate(client, { fileItemId: rows.itemId }),
     enqueueTranscriptionJob: (client, rows) => enqueueTranscriptionJob(client, { fileItemId: rows.itemId }),
     setActionItemState: (client, rows) =>
       setActionItemState(client, { ...actionItem, transcriptId: rows.transcriptId, actionItemId: 0 }),
+    splitEventSeries: (client, rows) =>
+      splitEventSeries(client, { seriesId: rows.eventSeriesId, from: "2026-10-29", userId: rows.actingUserId }),
     updateTaskRecurrenceTemplate: (client, rows) =>
       updateTaskRecurrenceTemplate(client, rows.seriesId, {
         name: "Renamed",
@@ -461,6 +469,12 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
         mode: "fixed",
         rule: { kind: "weekdays", days: ["thu"] },
       });
+      const events = await withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
+      if (!events) throw new Error("The space has no Events database");
+      const eventSeries = await chokePoint.createItem({
+        databaseId: events.id,
+        properties: { name: "Yoga", date: "2026-10-22", recurrence: { kind: "weekdays", days: ["thu"] } },
+      });
       const transcripts = await withTransaction(pool, (client) => getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID));
       if (!transcripts) throw new Error("The space has no Transcripts database");
       const transcript = await createTranscriptRecord(pool, transcripts.id, { name: "Meeting" });
@@ -477,6 +491,8 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
         databaseId: database.id,
         archivedDatabaseId: archived.id,
         seriesId,
+        eventSeriesId: eventSeries.id,
+        actingUserId: space.editor.userId,
       };
     });
   }
@@ -489,11 +505,14 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
          'archived', (SELECT jsonb_agg(id ORDER BY id) FROM databases WHERE tenant_id = $1 AND archived_at IS NOT NULL),
          'states', (SELECT jsonb_agg(action_item_id ORDER BY action_item_id)
                       FROM transcript_action_item_states WHERE tenant_id = $1),
+         'events', (SELECT jsonb_agg(jsonb_build_array(i.id, i.deleted_at, i.properties) ORDER BY i.id)
+                      FROM items i JOIN databases d ON d.id = i.database_id
+                     WHERE i.tenant_id = $1 AND d.owner_module_id = $3),
          'templates', (SELECT jsonb_agg(template ORDER BY series_id) FROM task_recurrence WHERE tenant_id = $1),
          'jobs', (SELECT jsonb_agg(key ORDER BY key) FROM graphile_worker.jobs
                    WHERE key IN ('transcription-job:' || $2, 'transcription-create:' || $2))
        ) AS stored`,
-      [space.id, rows.itemId],
+      [space.id, rows.itemId, EVENTS_MODULE_ID],
     );
     return stored[0]?.stored;
   }
