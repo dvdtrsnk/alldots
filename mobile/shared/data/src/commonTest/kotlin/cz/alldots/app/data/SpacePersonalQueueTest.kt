@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -25,6 +26,23 @@ private val PERSONAL = ApiRequest(HttpMethod.Put, "/api/items/i1/personal", body
 private fun task(id: String) =
     """{"id":"$id","databaseId":"d1","properties":{"name":"Task $id","notifications":false,"manualOrder":9},""" +
         """"version":"v1"}"""
+
+private val TIMELINE =
+    ApiRequest(HttpMethod.Get, "/api/calendar/timeline", listOf("from" to "2026-11-01", "to" to "2026-11-30"))
+private val AGENDA = ApiRequest(HttpMethod.Get, "/api/calendar/agenda", listOf("from" to "2026-11-23"))
+
+/** The entry of the task i1 with a reminder, one of its trace of an earlier day, and one of another task. */
+private const val ENTRIES = """{"items":[
+    {"kind":"task","id":"i1","title":"Pills","date":"2026-11-23","alertMinutes":5,"travelMinutes":10,
+     "notifications":true,"alarm":true},
+    {"kind":"trace","id":"trace-1","taskId":"i1","day":"2026-11-22"},
+    {"kind":"task","id":"i2","title":"Walk","date":"2026-11-23","alertMinutes":5,"travelMinutes":10,
+     "notifications":true,"alarm":true}],"nextCursor":null}"""
+
+/** The fields of an entry that a member's own values set. */
+private val REMINDER_FIELDS = listOf("alertMinutes", "travelMinutes", "notifications", "alarm")
+
+private fun own(values: String) = PERSONAL.copy(body = """{"values":$values}""")
 
 private fun properties(response: ApiResponse, id: String): JsonObject {
     val body = Json.parseToJsonElement(assertIs<ApiResponse.Success>(response).body).jsonObject
@@ -84,6 +102,83 @@ class SpacePersonalQueueTest : QueueReplayFixture() {
             assertEquals("9", inList.getValue("manualOrder").toString(), "other item listed in $space")
         }
     }
+
+    /** The entries of the kept timeline and agenda of [space], by id, which are the same in both. */
+    private suspend fun entriesOf(layer: OfflineLayer, space: String?): Map<String, JsonObject> {
+        val (timeline, agenda) = listOf(TIMELINE, AGENDA).map { read ->
+            val answer = layer.read(QUEUE_SESSION, read.copy(space = space)) { UNANSWERED }
+            val body = Json.parseToJsonElement(assertIs<ApiResponse.Success>(answer).body).jsonObject
+            body.getValue("items").jsonArray.map { it.jsonObject }
+        }
+        assertEquals(timeline, agenda)
+        return timeline.associateBy { it.getValue("id").jsonPrimitive.content }
+    }
+
+    private suspend fun offlineWithEntries(layer: OfflineLayer) {
+        SCOPES.forEach { space ->
+            listOf(TIMELINE, AGENDA).forEach { read ->
+                layer.read(QUEUE_SESSION, read.copy(space = space)) { success(ENTRIES) }
+            }
+            layer.read(QUEUE_SESSION, ITEM.copy(space = space)) { success(task("i1")) }
+            layer.read(QUEUE_SESSION, LIST.copy(space = space)) { success("""{"items":[${task("i1")}]}""") }
+        }
+        offline(layer)
+    }
+
+    private fun JsonObject.reminder() = REMINDER_FIELDS.map { getValue(it).toString() }
+
+    @Test fun `the member's own reminder shows on the entry of the item in its space and in no other tenant`() =
+        runTest {
+            val before = listOf("5", "10", "true", "true")
+            val cases = listOf(
+                """{"alertMinutes":15,"travelMinutes":30,"notifications":false,"alarm":false}""" to
+                    listOf("15", "30", "false", "false"),
+                """{"alertMinutes":null,"travelMinutes":null,"notifications":null,"alarm":null}""" to
+                    listOf("null", "null", "null", "null"),
+                """{"alertMinutes":60}""" to listOf("60", "null", "null", "null"),
+            )
+            val layer = layer()
+            offlineWithEntries(layer)
+            cases.forEach { (values, shown) ->
+                layer.write(own(values).copy(space = SPACE_A))
+
+                SCOPES.forEach { space ->
+                    val entries = entriesOf(layer, space)
+                    val expected = if (space == SPACE_A) shown else before
+                    assertEquals(expected, entries.getValue("i1").reminder(), "$values in $space")
+                    assertEquals(before, entries.getValue("i2").reminder(), "another task after $values in $space")
+                }
+            }
+        }
+
+    @Test fun `an item taken off the member's day leaves the kept calendar and stays in its own read and the lists`() =
+        runTest {
+            val layer = layer()
+            offlineWithEntries(layer)
+
+            layer.write(own("""{"timelineVisibility":"hidden"}""").copy(space = SPACE_A))
+            layer.write(own("""{"alertMinutes":15}""").copy(space = SPACE_A))
+
+            assertEquals(setOf("i2"), entriesOf(layer, SPACE_A).keys)
+            listOf(null, SPACE_B).forEach { assertEquals(setOf("i1", "trace-1", "i2"), entriesOf(layer, it).keys) }
+            listOf(ITEM, LIST).forEach { read ->
+                val item = properties(layer.read(QUEUE_SESSION, read.copy(space = SPACE_A)) { UNANSWERED }, "i1")
+                assertEquals("\"hidden\"", item.getValue("timelineVisibility").toString(), read.path)
+            }
+        }
+
+    @Test fun `an item taken off the member's day and put back before the queue is sent stays in the calendar`() =
+        runTest {
+            val layer = layer()
+            offlineWithEntries(layer)
+
+            layer.write(own("""{"timelineVisibility":"hidden"}""").copy(space = SPACE_A))
+            layer.write(own("""{"timelineVisibility":"shown","alertMinutes":15}""").copy(space = SPACE_A))
+
+            val entries = entriesOf(layer, SPACE_A)
+            assertEquals(setOf("i1", "trace-1", "i2"), entries.keys)
+            assertEquals("15", entries.getValue("i1").getValue("alertMinutes").toString())
+        }
 
     @Test fun `a queued personal write is replayed to its space and to no other tenant`() = runTest {
         val layer = layer()

@@ -110,6 +110,32 @@ class SpaceKeptChangeTest {
         }
     }
 
+    @Test fun `a named change affects only the page it names in its own tenant`() = runTest {
+        val tenants = listOf(null, SPACE_A, SPACE_B)
+        val named = KeptChange.Naming(setOf("t1"))
+        tenants.forEach { changed ->
+            tenants.forEach { read ->
+                val page = ApiRequest(HttpMethod.Get, "/api/items/t1/page.md", space = read)
+                assertEquals(changed == read, named.inSpace(changed).affects(page.key(), noBody), "$changed of $read")
+                val other = page.copy(path = "/api/items/t2/page.md")
+                assertFalse(named.inSpace(changed).affects(other.key(), noBody), "another page of $read")
+            }
+        }
+    }
+
+    @Test fun `a key that is not JSON or names no path is affected by every change`() = runTest {
+        val changes = listOf(
+            KeptChange.Everything,
+            KeptChange.Naming(setOf("t1")),
+            KeptChange.Naming(emptySet()),
+            KeptChange.InSpace(SPACE_A, KeptChange.Naming(setOf("t1"))),
+            KeptChange.InSpace(SPACE_A, KeptChange.Everything),
+        )
+        listOf("page.md\n$SPACE_B\nt2", "", "{}", "[]", """["GET",{}]""").forEach { key ->
+            changes.forEach { change -> assertTrue(change.affects(key, noBody), "$change of <$key>") }
+        }
+    }
+
     @Test fun `a change of a space that names a database reaches its queries of that space`() = runTest {
         val change = KeptChange.InSpace(SPACE_A, KeptChange.Naming(setOf("db")))
         assertTrue(change.affects(query.copy(space = SPACE_A).key(), noBody))

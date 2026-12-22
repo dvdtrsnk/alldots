@@ -86,15 +86,32 @@ internal data class ApiRequest(
     ).toString()
 }
 
-private const val SPACES_PATH = "/api/spaces"
+internal const val SPACES_PATH = "/api/spaces"
+private val SPACES_KEY = ApiRequest(HttpMethod.Get, SPACES_PATH).key()
+private const val PATH_KEY_ELEMENT = 1
 private const val SPACE_KEY_ELEMENT = 4
 
-/** The space a request key ([ApiRequest.key]) is of, or `null` for a key of the personal tenant. */
-internal fun requestSpaceOf(key: String): String? = try {
-    ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(SPACE_KEY_ELEMENT) as? JsonPrimitive)?.contentOrNull
+/** The personal reads about one space, such as its members, by the space they are about. */
+private val ABOUT_ONE_SPACE = Regex("$SPACES_PATH/([^/]+)/.+")
+
+private fun keyElement(key: String, index: Int): String? = try {
+    ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(index) as? JsonPrimitive)?.contentOrNull
 } catch (_: SerializationException) {
     null
 }
+
+/** The space a request key ([ApiRequest.key]) is of, or `null` for a key of the personal tenant. */
+internal fun requestSpaceOf(key: String): String? = keyElement(key, SPACE_KEY_ELEMENT)
+
+/** The path a request key ([ApiRequest.key]) names, or `null` for a key that cannot be read. */
+internal fun requestPathOf(key: String): String? = keyElement(key, PATH_KEY_ELEMENT)
+
+/**
+ * The space that what is kept for a request key belongs to, and is deleted with: the one the request is of, or the one
+ * a personal request is about (`/api/spaces/<id>/members`); `null` for what belongs to the personal tenant.
+ */
+internal fun keptSpaceOf(key: String): String? =
+    requestSpaceOf(key) ?: requestPathOf(key)?.let(ABOUT_ONE_SPACE::matchEntire)?.groupValues?.get(1)
 
 /**
  * Answers the reads of the offline set ([OfflineRoutes]) from what the device keeps in [store], keeps what the server
@@ -142,7 +159,7 @@ class OfflineLayer internal constructor(
     private val reads = KeptReads(store, state, scope)
 
     /** The note pages read and written through the device. */
-    val pages = OfflinePages(store, state) { writes.sender }
+    val pages = OfflinePages(store, state, writes::refusePageText) { writes.sender }
 
     /** The Inbox captures that wait for the server, sent through the window's sender; never removed by [clear]. */
     internal val captures = CaptureOutbox(store, scope, state, clock, newId) { writes.sender }
@@ -268,18 +285,28 @@ class OfflineLayer internal constructor(
     internal suspend fun keptSpaces(account: String): Set<String> = store.spaces.of(account)
 
     /**
+     * What is known before `GET /api/spaces` goes out to the server for [account], to be handed to [keepSpaces] with
+     * its answer. It counts as a change on the server that names what it changed, so a list asked for earlier that
+     * arrives later is not fresh.
+     */
+    internal suspend fun readingSpaces(account: String): Sent = reads.sendingAfterAChange(account, SPACES_KEY)
+
+    /**
+     * Keeps [answer], the list of the spaces that was read from the server as [sent] tells, as the answer of
+     * `GET /api/spaces`. It neither ends an offline state nor tells the windows: the caller does what follows from it.
+     */
+    internal suspend fun keepSpaces(account: String, answer: ApiResponse.Success, sent: Sent) =
+        reads.keep(account, SPACES_KEY, answer, sent)
+
+    /**
      * Deletes what the device kept of each space of [spaces], which the person is not a member of any more: its kept
-     * answers and pages, and its place in the list of spaces kept; its queued writes are dropped, each counted as
-     * refused ([OfflineWrites.dropSpace]). It signals [keptMayHaveChanged], so what is planned from the kept answers
+     * answers, the list of its members and its pages, its acknowledged writes and the refused texts of its pages, and
+     * its place in the list of spaces kept; its queued writes are dropped, each but the text of a page counted as
+     * refused ([OfflineWrites.forgetSpace]). It signals [keptMayHaveChanged], so what is planned from the kept answers
      * of a space is planned again without it.
      */
     internal suspend fun forgetSpaces(account: String, spaces: Set<String>) {
-        spaces.forEach { space ->
-            store.answers.forgetSpace(account, space)
-            store.pages.forgetSpace(account, space)
-            writes.dropSpace(account, space)
-            store.spaces.forget(account, space)
-        }
+        spaces.forEach { writes.forgetSpace(account, it) }
         if (spaces.isNotEmpty()) state.signal()
     }
 
@@ -350,6 +377,7 @@ class OfflineLayer internal constructor(
  * ([UnloadedAppModules]). A process without a connection takes
  * the list the device kept as the loaded one ([adopted]), so it answers from the databases that list has on.
  */
+@Suppress("TooManyFunctions") // The one place that decides what a read is answered from and what is kept of it.
 private class KeptReads(
     private val store: OfflineStore,
     private val state: LayerState,
@@ -385,7 +413,7 @@ private class KeptReads(
             if (served.readAgain) readAgain(account, key, request, transmit, kept)
             return ReadAnswer(kept.toResponse(), kept.acknowledged)
         }
-        val sent = sending(account)
+        val sent = sending(account, key)
         val response = transmit(request)
         val answered = if (adopted(account, response)) store.answers.answer(account, key) else kept
         return settle(account, key, response, answered, sent) { itemCopy(account, request) }
@@ -414,12 +442,31 @@ private class KeptReads(
     private suspend fun gateOf(account: String, request: ApiRequest): ClosedDatabases? =
         if (request.space == null) unloaded.gate(account) else null
 
-    /** What is known now, to be stored with a request that goes out. */
-    private suspend fun sending(account: String) = Sent(
-        state.locked { state.freshness.signal },
-        store.answersClearedNow(),
-        store.queue.state(account)?.acknowledged ?: 0,
+    /** What is known now, to be stored with the answer of the request of [key] that goes out. */
+    private suspend fun sending(account: String, key: String) =
+        sent(account, key, state.locked { state.freshness.signal })
+
+    /** As [sending], after a change that makes every answer whose request is under way arrive stale. */
+    suspend fun sendingAfterAChange(account: String, key: String) = sent(
+        account,
+        key,
+        state.locked {
+            state.freshness.namedChange()
+            state.freshness.signal
+        },
     )
+
+    private suspend fun sent(account: String, key: String, signal: FreshnessStamp) =
+        Sent(signal, store.clearedNow(keptSpaceOf(key)), store.queue.state(account)?.acknowledged ?: 0)
+
+    /** Keeps [response] for [key], fresh unless a change followed [sent] or it could not be kept. */
+    suspend fun keep(account: String, key: String, response: ApiResponse.Success, sent: Sent) {
+        val answer = KeptAnswer(response.status, response.body, response.etag, sent.acknowledged)
+        val keeps = store.answers.keep(account, key, answer, sent.clears)
+        state.locked {
+            if (keeps) state.freshness.kept(account, key, sent.signal) else state.freshness.unkept(account, key)
+        }
+    }
 
     /**
      * Keeps or forgets what [response] answered for [key]; a request that got no answer, a `5xx` or a `429` returns
@@ -436,11 +483,7 @@ private class KeptReads(
         copy: suspend () -> ApiResponse? = { null },
     ): ReadAnswer = when (response) {
         is ApiResponse.Success -> {
-            val answer = KeptAnswer(response.status, response.body, response.etag, sent.acknowledged)
-            val keeps = store.answers.keep(account, key, answer, sent.clears)
-            state.locked {
-                if (keeps) state.freshness.kept(account, key, sent.signal) else state.freshness.unkept(account, key)
-            }
+            keep(account, key, response, sent)
             state.reached()
             ReadAnswer(response, sent.acknowledged)
         }
@@ -492,7 +535,7 @@ private class KeptReads(
     ) {
         scope.launch {
             try {
-                val sent = sending(account)
+                val sent = sending(account, key)
                 val response = transmit(request)
                 settle(account, key, response, kept, sent)
                 adopted(account, response)
@@ -531,7 +574,7 @@ private class KeptReads(
     ) {
         scope.launch {
             try {
-                val sent = sending(account)
+                val sent = sending(account, key)
                 settle(account, key, transmit(request), null, sent)
             } finally {
                 withContext(NonCancellable) { state.locked { state.connectivity.probeEnded() } }
@@ -559,10 +602,10 @@ private class KeptReads(
 }
 
 /**
- * What was known when a request went out: the change signals it followed, how often the answers were cleared and how
- * many queued writes the server had acknowledged.
+ * What was known when a request went out: the change signals it followed, how often what it asks for was cleared
+ * ([OfflineStore.clearedOf]) and how many queued writes the server had acknowledged.
  */
-private class Sent(val signal: FreshnessStamp, val clears: Long, val acknowledged: Long)
+internal class Sent(val signal: FreshnessStamp, val clears: Long, val acknowledged: Long)
 
 /**
  * An answer of a read of the offline set, and how many queued writes the server had acknowledged when its request went

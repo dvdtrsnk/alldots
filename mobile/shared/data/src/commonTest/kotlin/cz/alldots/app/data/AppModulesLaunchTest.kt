@@ -228,7 +228,7 @@ private class Launch(
     suspend fun keptPage(itemId: String): String? {
         val before = server.reachable
         server.reachable = false
-        val read = layer.pages.read(itemId)
+        val read = layer.pages.read(itemId, null)
         server.reachable = before
         return (read as? RepositoryResult.Content)?.value?.markdown
     }
@@ -266,7 +266,7 @@ class AppModulesLaunchTest {
     private suspend fun TestScope.firstLaunch(load: Boolean = true) {
         val first = launch()
         (BOOKS_READS + OTHER_READS).forEach { first.api.send(it.method, it.path, it.query, it.body) }
-        listOf("b1", "t1").forEach { first.layer.pages.read(it) }
+        listOf("b1", "t1").forEach { first.layer.pages.read(it, null) }
         if (load) first.api.loadedAppModules.refresh()
     }
 
@@ -493,10 +493,10 @@ class AppModulesLaunchTest {
         runTest {
             firstLaunch()
             val first = launch()
-            first.layer.pages.read("zz")
+            first.layer.pages.read("zz", null)
             // The person wrote on the page of a book while the server could not be reached.
             server.reachable = false
-            first.layer.pages.write("b1", "my text", "\"v1\"", "Page of b1")
+            first.layer.pages.write("b1", "my text", "\"v1\"", "Page of b1", null)
             server.reachable = true
             val launch = launch()
 
