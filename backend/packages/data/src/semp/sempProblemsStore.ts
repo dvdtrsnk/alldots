@@ -178,3 +178,9 @@ export async function resolveProblem(
   if (changed) publishSempStatusInvalidation(client);
   return changed;
 }
+
+/** Deletes every problem of `userId` in the tenant in scope, with its occurrences; returns how many problems. */
+export async function deleteUserProblems(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query("DELETE FROM semp_problems WHERE user_id = $1", [userId]);
+  return result.rowCount ?? 0;
+}

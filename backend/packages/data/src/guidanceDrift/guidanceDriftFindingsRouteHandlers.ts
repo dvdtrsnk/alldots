@@ -2,12 +2,13 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { GuidanceDriftFinding } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { agentGuidanceDriftFindingsStore } from "./agentGuidanceDriftFindingsStore.js";
 import { resolveGuidanceDriftFinding } from "./resolveGuidanceDriftFinding.js";
 import {
   loadGuidanceSections,
+  requireGuidanceEditor,
   requireProjectOpenToPerson,
 } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
 import type { RouteParams } from "../customRoute.js";
@@ -117,8 +118,7 @@ export function createResolveGuidanceDriftFindingRouteHandler(pool: Pool) {
           );
           if (!row.rows[0]) throw new NotFoundError("Guidance drift finding not found");
           const value = await loadGuidanceSections(tx, row.rows[0].project_item_id);
-          if (value.ownerUserId !== ctx.identity.user.id)
-            throw new ForbiddenError("Guidance owner required", undefined, "owner_violation");
+          await requireGuidanceEditor(tx, value.ownerUserId, ctx.identity.user.id);
           return value;
         });
         return { status: 409, body: { error: { code: "version_conflict", details: { current } } } };

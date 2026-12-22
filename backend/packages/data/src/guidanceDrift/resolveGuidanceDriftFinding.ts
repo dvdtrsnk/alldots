@@ -1,9 +1,9 @@
 import type { PoolClient } from "pg";
 import { parseProjectAgentGuidanceMarkdown, validateGuidanceDriftContradiction } from "@alldots/shared";
 import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
-import { saveGuidanceSections } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
+import { requireGuidanceEditor, saveGuidanceSections } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
 import { writeNotification } from "../notifications/notify.js";
 import { resolveGuidanceDriftProblem } from "../semp/guidanceProblemWriter.js";
 import { agentGuidanceDriftFindingsStore } from "./agentGuidanceDriftFindingsStore.js";
@@ -33,8 +33,7 @@ export async function resolveGuidanceDriftFinding(
   if (!guidance) throw new NotFoundError("Guidance drift finding not found");
   const sections = parseProjectAgentGuidanceMarkdown(guidance.markdown);
   const current = { sections, updatedAt: guidance.updatedAt, ownerUserId: guidance.ownerUserId };
-  if (guidance.ownerUserId !== input.actorUserId)
-    throw new ForbiddenError("Guidance owner required", undefined, "owner_violation");
+  await requireGuidanceEditor(tx, guidance.ownerUserId, input.actorUserId);
   if (guidance.updatedAt !== input.expectedGuidanceUpdatedAt) throw new ConflictError("Guidance changed", { current });
   const locked = await tx.query<{ payload: unknown; fingerprint: string }>(
     "SELECT payload, fingerprint FROM agent_guidance_drift_findings WHERE id = $1 AND project_item_id = $2 AND status = 'active' FOR UPDATE",

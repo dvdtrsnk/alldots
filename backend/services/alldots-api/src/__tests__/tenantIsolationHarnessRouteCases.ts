@@ -773,6 +773,13 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       await sendOk(b.member, PATCH("/api/app-modules", { modules: { movies: false } }));
     }
   },
+  "create project heartbeat": () =>
+    leavesAUnchanged(async () => {
+      const body = { name: "Isolation", rule: { kind: "interval", minutes: 60 }, task: "Isolation task" };
+      const own = await sendOk(b.member, POST(`/api/projects/${b.projectItemId}/heartbeats`, body));
+      expect(own).toContain("Isolation task");
+      await expectForeign404(b.member, [a.projectItemId], ([id]) => POST(`/api/projects/${id}/heartbeats`, body));
+    }),
   // The lookup is tenant-scoped and a refused trigger writes nothing.
   "trigger heartbeat": () =>
     leavesAUnchanged(async () => {

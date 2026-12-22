@@ -154,8 +154,9 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   - **Tenant language**: text stored in the tenant (seed names, search documents, generated titles of tenant
     content, labels of an approval description) uses `getTenantLocale`, the user's `locale` in a personal tenant
     and `space_profiles.locale` in a space.
-  - **Responsible person**: a problem, a heartbeat or observability failure, an approval waiting for a decision,
-    a badge of pending approvals and the actor of a run that names no user use `getTenantOwnerUserId`, the user
+  - **Responsible person**: a problem (of a failed run or reply included), a heartbeat or observability failure, an
+    approval waiting for a decision, a badge of pending approvals, the actor of a run that names no user, and in a
+    space the actor of every run and the owner a new instruction row names, use `getTenantOwnerUserId`, the user
     of a personal tenant and the active `owner` of a space. In a space it reads `tenant_memberships`, which
     `alldots_side` cannot read, so it runs on an `alldots_data` connection.
   - **Per-member delivery**: reminders, the push badge and dismissal and calendar change notifications are
@@ -373,8 +374,11 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   items, queries, search, the trash lists and restore, and the task and event series: a task's recurrence (set,
   clear, skip), a task series' edit and occurrence materialization, a task's host events, completion in an event and
   day time, an event series' occurrence materialization, end and split, and the duplicate of a calendar item, and the
-  calendar's timeline, agenda and cancellation impact (`read`), and the member's own calendar feed link (`GET`, `POST`
-  and `DELETE /api/calendar/feed-link`, `read`, answering 404 in the personal form; `GET` is `read` and `PUT
+  calendar's timeline, agenda and cancellation impact (`read`), a project's heartbeats (`GET
+  /api/projects/:id/heartbeats` is `read`; `POST` on it and `PATCH /api/heartbeats/:id` and `POST
+  /api/heartbeats/:id/trigger` are `write`) and agent instructions (`GET /api/projects/:id/agent-guidance` and its
+  `drift` are `read`; `PUT` and `POST /api/agent-guidance-drift/:id/resolve` are `write`), and the member's own
+  calendar feed link (`GET`, `POST` and `DELETE /api/calendar/feed-link`, `read`, answering 404 in the personal form; `GET` is `read` and `PUT
   /api/calendar/write-through` is `write` and sets the member's own `calendar_write_through`, 404 in the personal
   form), the recordings and transcripts
   (`POST /api/transcriptions` and its rerun, `DELETE /api/transcripts/:id`, a speaker's assignment and an action item's
@@ -410,7 +414,8 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   updates and creation, blob row writes and every database, property, option and view write throw 403
   `space_read_only` when the scope's member is a `viewer` or the enclosing transaction found the role to be `viewer`,
   whatever route or path reached them. A role that became `viewer` while a request holds an editor scope thus fails
-  that request's next write and leaves its reads working.
+  that request's next write and leaves its reads working. The routes that write heartbeats and instructions make the
+  same check inside their transaction.
 
 ### Notifications in a space
 
@@ -1035,12 +1040,12 @@ decides what is pushed is always their own, read in their personal tenant.
   - Before a personal tenant's own steps, in system scope, the purge detaches its users from the spaces they hold
     a membership in and that are not `deleting`, one transaction per space in that space's scope, with the
     space row `FOR NO KEY UPDATE` (`tenancy/spaceMemberErasure.ts`). It deletes what exists for the user alone:
-    their notifications with the push deliveries of those, notification preferences and app preferences
-    (`mail_oauth_states` cascades with the membership). A row that names the user as the actor or owner of
-    content (`agent_runs.actor_user_id`, `project_agent_guidance.owner_user_id`,
+    their notifications with the push deliveries of those, notification preferences, app preferences, personal
+    property values and problems (`mail_oauth_states` cascades with the membership). A row that names the user as
+    the actor or owner of content (`agent_runs.actor_user_id`, `project_agent_guidance.owner_user_id`,
     `space_invitations.invited_by`) names the space's `active` owner instead, and a decision or resolution by
     the user (`approval_requests.decided_by`, `agent_guidance_drift_findings.resolved_by`) is cleared. Content
-    items carry no user key and stay. `semp_problems` and `tenant_exports` are written only in a personal tenant.
+    items carry no user key and stay. `tenant_exports` is written only in a personal tenant.
     `spaceDeletion.test.ts` lists every key to `tenant_memberships` and fails when a new one needs a decision.
   - Finalisation, in one transaction:
     1. assert that no tenant row remains;

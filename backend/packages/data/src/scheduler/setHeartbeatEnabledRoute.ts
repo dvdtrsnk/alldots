@@ -1,34 +1,85 @@
 import type { Pool } from "pg";
 import { z } from "zod";
-import { withTransaction } from "../db/pool.js";
-import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { assertMemberMayWrite, withTransaction } from "../db/pool.js";
+import { ForbiddenError, NotFoundError } from "../errors.js";
+import { publishProjectAgentInvalidation } from "../projectAgent/projectAgentInvalidation.js";
 import type { HeartbeatRuleKindRegistry } from "./rule.js";
-import { lockHeartbeatForManualFire, setHeartbeatEnabled } from "./schedulerStore.js";
+import {
+  lockHeartbeatForManualFire,
+  setHeartbeatEnabled,
+  updateHeartbeatName,
+  updateHeartbeatRule,
+  updateHeartbeatTask,
+  type HeartbeatRow,
+} from "./schedulerStore.js";
 import type { RouteParams, RouteBody } from "../customRoute.js";
 import { requireUuidParam } from "../customRoute.js";
+import { loadHeartbeatRuleKinds, parseHeartbeatBody, type HeartbeatRouteDependencies } from "./heartbeatRouteInput.js";
+import { announceTickThread } from "../semp/sempTickThreadStore.js";
+import {
+  heartbeatNameSchema,
+  heartbeatRuleArgSchema,
+  heartbeatTaskSchema,
+  requireValidRule,
+} from "./heartbeatFields.js";
+import { heartbeatTaskOf } from "./projectHeartbeatsRoute.js";
 
-interface Dependencies {
-  heartbeatRuleKinds?: () => Promise<HeartbeatRuleKindRegistry>;
+const bodySchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    name: heartbeatNameSchema.optional(),
+    rule: heartbeatRuleArgSchema.optional(),
+    task: heartbeatTaskSchema.optional(),
+  })
+  .strict()
+  .refine((body) => Object.values(body).some((value) => value !== undefined));
+
+function requireStored(heartbeat: HeartbeatRow | null): HeartbeatRow {
+  if (!heartbeat) throw new NotFoundError("Heartbeat not found");
+  return heartbeat;
 }
-const bodySchema = z.object({ enabled: z.boolean() }).strict();
 
-export function createSetHeartbeatEnabledRouteHandler(pool: Pool, dependencies: Dependencies = {}) {
+/**
+ * `PATCH /api/heartbeats/:id`: changes any of `enabled`, `name`, `rule` and `task` of a user automation in one
+ * transaction under its row lock. A system heartbeat is refused `owner_violation`.
+ */
+export function createSetHeartbeatEnabledRouteHandler(pool: Pool, dependencies: HeartbeatRouteDependencies = {}) {
   return async (ctx: RouteParams & RouteBody) => {
     const id = requireUuidParam(ctx.params, "id");
-    const body = bodySchema.safeParse(ctx.body);
-    if (!body.success) throw new ValidationError("Invalid heartbeat update", { field: "enabled" });
+    const { enabled, name, rule, task } = parseHeartbeatBody(bodySchema, ctx.body);
+    // Only switching on and a new rule need the rule kinds; the other changes work while the rule's module is inactive.
     let ruleKinds: HeartbeatRuleKindRegistry = new Map();
-    if (body.data.enabled) {
-      if (!dependencies.heartbeatRuleKinds) throw new Error("Heartbeat rule registry is not configured");
-      ruleKinds = await dependencies.heartbeatRuleKinds();
-    }
+    if (enabled === true || rule !== undefined) ruleKinds = await loadHeartbeatRuleKinds(dependencies);
+    if (rule !== undefined) requireValidRule(rule, ruleKinds);
     const heartbeat = await withTransaction(pool, async (client) => {
-      const current = await lockHeartbeatForManualFire(client, id, null, ruleKinds);
-      if (!current) throw new NotFoundError("Heartbeat not found");
+      assertMemberMayWrite();
+      let current = requireStored(await lockHeartbeatForManualFire(client, id, null, ruleKinds));
       if (current.origin === "system")
         throw new ForbiddenError("System heartbeat cannot be changed", undefined, "owner_violation");
-      return setHeartbeatEnabled(client, id, body.data.enabled, ruleKinds);
+      if (name !== undefined) current = requireStored(await updateHeartbeatName(client, id, name, ruleKinds));
+      if (task !== undefined) current = requireStored(await updateHeartbeatTask(client, id, task, ruleKinds));
+      // The rule before the switch: switching on computes the next fire time from the stored rule.
+      if (rule !== undefined) {
+        current = await updateHeartbeatRule(client, id, rule, ruleKinds, { hideClosedAppModules: true });
+      }
+      if (enabled !== undefined) current = await setHeartbeatEnabled(client, id, enabled, ruleKinds);
+      // The rule and the switch writers announce the project themselves; the name and the task writers do not.
+      if (rule === undefined && enabled === undefined) {
+        publishProjectAgentInvalidation(client, current.projectItemId);
+      }
+      await announceTickThread(client, id);
+      return current;
     });
-    return { status: 200, body: { id: heartbeat.id, enabled: heartbeat.enabled, nextFireAt: heartbeat.nextFireAt } };
+    return {
+      status: 200,
+      body: {
+        id: heartbeat.id,
+        enabled: heartbeat.enabled,
+        nextFireAt: heartbeat.nextFireAt,
+        name: heartbeat.name,
+        rule: heartbeat.rule,
+        task: heartbeatTaskOf(heartbeat),
+      },
+    };
   };
 }

@@ -2,10 +2,13 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { beforeAll, describe, expect, it } from "vitest";
-import { runInTenant } from "@alldots/shared";
+import { composeProjectAgentGuidanceMarkdown, fingerprintGuidanceDriftSubject, runInTenant } from "@alldots/shared";
 import { createTestTenant } from "@alldots/data/testSupport";
 import {
+  agentGuidanceDriftFindingsStore,
+  CORE_AGENT_RUN_ACTION_ID,
   createChokePoint,
+  createHeartbeat,
   createDocStore,
   createItemWithClient,
   createRelationWithClient,
@@ -17,6 +20,7 @@ import {
   TRANSCRIPTION_OWNER_PROCESS,
   ingestUploadedFile,
   insertValueLink,
+  projectAgentGuidanceStore,
   provisionTenant,
   withTransaction,
   writeNotification,
@@ -113,9 +117,18 @@ interface SpaceRowIds extends StableSpaceRows {
   transcriptId: string;
   /** A person of the tenant, for the speaker routes. */
   personId: string;
+  /** A user automation of `projectItemId` that was not fired. */
+  heartbeatId: string;
+  /** An active drift finding of `projectItemId`. */
+  findingId: string;
+  /** Not named by a request as an id: the version of the instructions of `projectItemId`. */
+  guidanceUpdatedAt: string;
 }
 
-type SpaceIdSlot = Exclude<keyof SpaceRowIds, "itemVersion" | "pageBlockId" | "pageEtag" | "notificationIds">;
+type SpaceIdSlot = Exclude<
+  keyof SpaceRowIds,
+  "guidanceUpdatedAt" | "itemVersion" | "pageBlockId" | "pageEtag" | "notificationIds"
+>;
 
 interface SpaceWorld {
   spaceAId: string;
@@ -283,6 +296,46 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     const ownersNotification =
       notifications.ownerId === undefined ? undefined : notifications.ids[notifications.ownerId];
     if (ownersNotification === undefined) throw new Error("The tenant has no owner to notify");
+    const heartbeat = await withTransaction(pool, (client) =>
+      createHeartbeat(client, {
+        projectItemId: project.id,
+        name: "Space automation",
+        rule: { kind: "interval", minutes: 60 },
+        actionId: CORE_AGENT_RUN_ACTION_ID,
+        actionConfig: { task: "Probe" },
+        origin: "user",
+      }),
+    );
+    const ownerUserId = notifications.ownerId;
+    if (ownerUserId === undefined) throw new Error("The tenant has no owner to name in the instructions");
+    const guidance = await withTransaction(pool, (client) =>
+      projectAgentGuidanceStore.upsert(client, {
+        projectItemId: project.id,
+        ownerUserId,
+        markdown: composeProjectAgentGuidanceMarkdown({
+          purpose: "Probe",
+          allowed: "",
+          notAllowed: "",
+          generalInstructions: "",
+        }),
+      }),
+    );
+    const subject = { operation: "items.delete", databaseId: null };
+    const { finding } = await withTransaction(pool, (client) =>
+      agentGuidanceDriftFindingsStore.upsertActive(client, {
+        projectItemId: project.id,
+        fingerprint: fingerprintGuidanceDriftSubject(project.id, "permission", subject),
+        payload: {
+          kind: "permission",
+          subject,
+          claim: "Guidance allows deleting tasks",
+          guidanceExcerpt: "Delete tasks freely",
+          manifestFacts: ["items.delete is not granted"],
+          severity: "blocking",
+        },
+        seenAt: new Date(),
+      }),
+    );
     const databases = await chokePoint.listDatabases();
     const moduleDatabaseId = (moduleId: string): string => {
       const found = databases.find((candidate) => candidate.ownerModuleId === moduleId);
@@ -426,6 +479,9 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       pageBlockId: created.blockId,
       pageEtag: page.etag,
       itemVersion: current.version,
+      heartbeatId: heartbeat.id,
+      findingId: finding.id,
+      guidanceUpdatedAt: guidance.updatedAt,
     };
   });
 }
@@ -457,6 +513,9 @@ async function spaceFootprint(tenantId: string): Promise<Record<string, TableFoo
     "recording_requests",
     "transcript_action_item_states",
     "task_recurrence",
+    "project_heartbeats",
+    "project_agent_guidance",
+    "agent_guidance_drift_findings",
   ];
   // `table` is a fixed literal from the `tables` array above, never caller input.
   const statement = tables
@@ -488,6 +547,59 @@ interface SpaceCase {
  * One case per entry that declares `space`. An entry without it needs none: its space form is refused for everyone.
  */
 export const SPACE_CASES: Record<string, SpaceCase> = {
+  "project heartbeats": {
+    success: 200,
+    slots: ["projectItemId"],
+    build: (ids) => GET(`/api/projects/${ids.projectItemId}/heartbeats`),
+  },
+  "create project heartbeat": {
+    success: 201,
+    slots: ["projectItemId"],
+    build: (ids) =>
+      POST(`/api/projects/${ids.projectItemId}/heartbeats`, {
+        name: "Space weekly",
+        rule: { kind: "weekly", days: ["mon"], at: "08:30" },
+        task: "Plan the week",
+      }),
+  },
+  "set heartbeat enabled": {
+    success: 200,
+    slots: ["heartbeatId"],
+    build: (ids) => PATCH(`/api/heartbeats/${ids.heartbeatId}`, { name: "Renamed", enabled: false }),
+  },
+  "trigger heartbeat": {
+    success: 202,
+    slots: ["heartbeatId"],
+    build: (ids) => POST(`/api/heartbeats/${ids.heartbeatId}/trigger`, {}),
+  },
+  "project guidance read": {
+    success: 200,
+    slots: ["projectItemId"],
+    build: (ids) => GET(`/api/projects/${ids.projectItemId}/agent-guidance`),
+  },
+  "project guidance save": {
+    success: 200,
+    slots: ["projectItemId"],
+    build: (ids) =>
+      PUT(`/api/projects/${ids.projectItemId}/agent-guidance`, {
+        sections: { purpose: "Written in a space", allowed: "", notAllowed: "", generalInstructions: "" },
+        expectedUpdatedAt: ids.guidanceUpdatedAt,
+      }),
+  },
+  "project guidance drift read": {
+    success: 200,
+    slots: ["projectItemId"],
+    build: (ids) => GET(`/api/projects/${ids.projectItemId}/agent-guidance/drift`),
+  },
+  "guidance drift resolve": {
+    success: 200,
+    slots: ["findingId"],
+    build: (ids) =>
+      POST(`/api/agent-guidance-drift/${ids.findingId}/resolve`, {
+        choice: "dismiss",
+        expectedGuidanceUpdatedAt: ids.guidanceUpdatedAt,
+      }),
+  },
   "list databases": { success: 200, slots: [], build: () => GET("/api/databases?limit=200") },
   "sync changes since a cursor": { success: 200, slots: [], build: () => GET("/api/sync/changes") },
   "calendar reminders": {

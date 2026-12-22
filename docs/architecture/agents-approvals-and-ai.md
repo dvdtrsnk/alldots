@@ -598,6 +598,28 @@ The project set on a mail thread never takes part in a send decision.
   search jobs queued inside a failed step; any new transaction-level queue must be restored by it.
 - `raiseProblem` validates a project reference against the tenant's Projects database inside its conditional insert.
 
+## Agents of a space project
+
+A project of a space is its own agent like a project of a personal tenant. Its runs, heartbeats, instructions and drift
+findings are rows of the space, and the heartbeat sweep, the item-event trigger and the agent runtime run it in the
+space's scope.
+
+- **Actor.** `createAgentRun` records the space's active owner as the actor of a run, whatever user or parent run starts
+  it, and a chained retry takes the retried run's actor. An editor who fires a heartbeat does not become the actor.
+- **Setup.** An owner or editor creates a user heartbeat (`POST /api/projects/:id/heartbeats`), changes its `enabled`,
+  `name`, `rule` and `task` (`PATCH /api/heartbeats/:id`), fires it, saves the project's instructions and decides a drift
+  finding. A viewer reads the heartbeats, the instructions and the findings. A heartbeat is switched off, not deleted:
+  its runs keep a key to it. The create and change routes serve a personal tenant too, with the bounds and rule checks of
+  the `heartbeat.create` tool.
+- **Instructions.** In a personal tenant only the user the guidance row names saves it and decides its findings. In a
+  space every owner or editor does, also the first time; a new row names the space's active owner, and the
+  `agent_guidance_drift_resolved` notification goes to the user the row names.
+- **Tick threads.** A heartbeat run has its tick thread as in a personal tenant, and a space does not serve it: the Semp
+  routes are personal only and the heartbeat list answers a `null` `threadId`.
+- **Problems.** A failed run, a reply that left a failed tool call and a failed or interrupted continuation after an
+  approval outcome raise their problem for the tenant's owner, whose `semp_problem` notification is the push. The repair
+  of interrupted replies at startup does the same in every tenant.
+
 ## Voice and speech
 
 - One authenticated WebSocket to `alldots-api` (`backend/services/alldots-api/src/voiceChannel.ts`), one voice-owning

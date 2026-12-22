@@ -4,6 +4,7 @@ import type { AgentRunDisplayStatus } from "../agentRuns/agentRunDisplayStatus.j
 import { getAgentRunDetail, getAgentRunReplyOutcome } from "../agentRuns/agentRunDetail.js";
 import { agentRunErrorFields } from "../agentRuns/agentRunErrorSummary.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
+import { getTenantKind } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
@@ -37,6 +38,7 @@ export interface ProjectHeartbeatBody {
   nextFireAt: string | null;
   lastOccurrence: LastOccurrence | null;
   threadId: string | null;
+  task: string;
 }
 
 let catalogsPromise: Promise<ModuleCatalogs> | undefined;
@@ -50,6 +52,36 @@ function getSeedCatalogs(): Promise<ModuleCatalogs> {
     throw err;
   });
   return catalogsPromise;
+}
+
+/** The localized texts of the rule labels in `locale`. */
+export async function loadRuleLabels(locale: string): Promise<(key: string) => string> {
+  const catalogs = await getSeedCatalogs();
+  return (key) => resolveCatalogLabel(null, catalogs[toManifestLocale(locale)], catalogs.en, key);
+}
+
+/** As `core.agentRun` reads it: a heartbeat without a task string runs with an empty one. */
+export function heartbeatTaskOf(heartbeat: HeartbeatRow): string {
+  return typeof heartbeat.actionConfig.task === "string" ? heartbeat.actionConfig.task : "";
+}
+
+export function toProjectHeartbeatBody(
+  heartbeat: HeartbeatRow,
+  label: (key: string) => string,
+  lastOccurrence: LastOccurrence | null,
+  threadId: string | null,
+): ProjectHeartbeatBody {
+  return {
+    id: heartbeat.id,
+    name: heartbeat.name,
+    rule: heartbeat.rule,
+    ruleLabel: formatHeartbeatRuleLabel(heartbeat.rule, label),
+    enabled: heartbeat.enabled,
+    nextFireAt: heartbeat.nextFireAt,
+    lastOccurrence,
+    threadId,
+    task: heartbeatTaskOf(heartbeat),
+  };
 }
 
 /**
@@ -94,7 +126,8 @@ async function readLastOccurrence(
 
 /**
  * `GET /api/projects/:id/heartbeats`: the project's user-made automations (`origin = 'user'`), oldest
- * first, with rule, localized `ruleLabel`, enabled state, next due time, last outcome and tick thread.
+ * first, with rule, localized `ruleLabel`, enabled state, next due time, last outcome, task and tick thread. A tick
+ * thread is not served in a space, where `threadId` is `null`.
  * A single-consumer read for the project's agent screen; system heartbeats are not listed.
  *
  * `enabled` and `lastOccurrence.status` are independent: failing runs never switch an automation off.
@@ -105,8 +138,7 @@ export function createProjectHeartbeatsRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteLocale): Promise<CustomRouteResult> => {
     const projectId = requireUuidParam(ctx.params, "id");
     const locale = ctx.identity.user.locale;
-    const catalogs = await getSeedCatalogs();
-    const label = (key: string) => resolveCatalogLabel(null, catalogs[toManifestLocale(locale)], catalogs.en, key);
+    const label = await loadRuleLabels(locale);
     const rows = await withTransaction(pool, async (client) => {
       if (!(await findProjectVisibleToPerson(client, projectId))) throw new NotFoundError("Project not found");
       const heartbeats = await listHeartbeatsByProject(client, projectId, new Map(), "user");
@@ -115,19 +147,13 @@ export function createProjectHeartbeatsRouteHandler(pool: Pool) {
         heartbeats.map((heartbeat) => heartbeat.id),
       );
       const lastRunOf = new Map(lastRuns.map((last) => [last.heartbeatId, last]));
+      const inSpace = (await getTenantKind(client)) === "space";
       const bodies: ProjectHeartbeatBody[] = [];
       for (const heartbeat of heartbeats) {
         const last = lastRunOf.get(heartbeat.id);
-        bodies.push({
-          id: heartbeat.id,
-          name: heartbeat.name,
-          rule: heartbeat.rule,
-          ruleLabel: formatHeartbeatRuleLabel(heartbeat.rule, label),
-          enabled: heartbeat.enabled,
-          nextFireAt: heartbeat.nextFireAt,
-          lastOccurrence: last ? await readLastOccurrence(client, last, locale) : null,
-          threadId: (await findTickThread(client, heartbeat.id))?.id ?? null,
-        });
+        const lastOccurrence = last ? await readLastOccurrence(client, last, locale) : null;
+        const threadId = inSpace ? null : ((await findTickThread(client, heartbeat.id))?.id ?? null);
+        bodies.push(toProjectHeartbeatBody(heartbeat, label, lastOccurrence, threadId));
       }
       return bodies;
     });

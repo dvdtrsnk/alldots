@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { agentReplyProblemKey } from "./agentProblemKeys.js";
 import { raiseProblem, resolveProblem, type RaiseProblemResult } from "./sempProblemsStore.js";
 
@@ -16,8 +16,8 @@ async function getRepliedToMessageId(client: PoolClient, assistantMessageId: str
 /**
  * Raises the `agents` problem of a failed or incomplete reply attempt in the caller's transaction. All attempts
  * of one reply share `agents:reply:<reply_to_message_id>`, each attempt is one occurrence, and the source follows
- * the latest failed attempt because only that one can be retried. Returns `null` when the message answers nothing
- * or the tenant has no bound user.
+ * the latest failed attempt because only that one can be retried. The problem is the tenant owner's. Returns `null`
+ * when the message answers nothing or the tenant has no owner.
  */
 export async function raiseAgentReplyProblem(
   client: PoolClient,
@@ -25,7 +25,7 @@ export async function raiseAgentReplyProblem(
 ): Promise<RaiseProblemResult | null> {
   const repliedTo = await getRepliedToMessageId(client, assistantMessageId);
   if (repliedTo === null) return null;
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (userId === null) return null;
   return raiseProblem(client, {
     userId,
