@@ -45,6 +45,7 @@ final class MacPagesView: NSView {
     var swipeAction: (MacSwipe.Direction) -> (() -> Void)? = { _ in nil }
     private var swipe: MacSwipe?
     private var arrow: MacSwipeArrow?
+    private var monitor: Any?
 
     // MARK: - Methods
     func show(_ entry: MacPageEntry?, keep: Set<UUID>, make: (MacPageEntry) -> NSView) {
@@ -73,25 +74,46 @@ final class MacPagesView: NSView {
     override func wantsScrollEventsForSwipeTracking(on axis: NSEvent.GestureAxis) -> Bool { axis == .horizontal }
 
     override func scrollWheel(with event: NSEvent) {
-        guard NSEvent.isSwipeTrackingFromScrollEventsEnabled, event.momentumPhase.isEmpty, !event.phase.isEmpty else {
+        guard event.phase == .began, NSEvent.isSwipeTrackingFromScrollEventsEnabled else {
             return super.scrollWheel(with: event)
         }
-        switch event.phase {
-        case .began, .mayBegin: swipe = MacSwipe()
-        case .ended: endSwipe(goes: true)
-        case .cancelled: endSwipe(goes: false)
-        default: break
+        // A scroll view passes on only the first event, so the rest of the gesture is read before it is sent anywhere.
+        swipe = MacSwipe()
+        follow(event)
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            MainActor.assumeIsolated { self?.follow(event) ?? false } ? nil : event
         }
-        guard swipe != nil else { return }
+    }
+
+    override func viewWillMove(toWindow window: NSWindow?) {
+        super.viewWillMove(toWindow: window)
+        if window == nil { endSwipe(goes: false) }
+    }
+
+    // MARK: - Swipe
+    /// Takes one event of the gesture; true when it belongs to a swipe, so that nothing else scrolls by it.
+    @discardableResult
+    private func follow(_ event: NSEvent) -> Bool {
+        let isSwipe = swipe?.direction != nil
+        guard event.momentumPhase.isEmpty, !event.phase.contains(.cancelled) else {
+            endSwipe(goes: false)
+            return isSwipe
+        }
+        if event.phase == .ended {
+            endSwipe(goes: true)
+            return isSwipe
+        }
         // The way of the fingers, also where the content moves against them.
         let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
         swipe?.move(CGSize(width: event.scrollingDeltaX * sign, height: event.scrollingDeltaY * sign)) {
             swipeAction($0) != nil
         }
+        if swipe?.isScroll == true { endSwipe(goes: false) }
         showArrow()
+        return swipe?.direction != nil
     }
 
-    // MARK: - Swipe
     private func showArrow() {
         guard let swipe, let direction = swipe.direction else { return }
         let arrow = arrow ?? MacSwipeArrow(direction)
@@ -105,6 +127,8 @@ final class MacPagesView: NSView {
     private func endSwipe(goes: Bool) {
         let ended = swipe
         swipe = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
         if let arrow {
             self.arrow = nil
             NSAnimationContext.runAnimationGroup {

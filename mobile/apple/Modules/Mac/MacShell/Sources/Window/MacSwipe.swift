@@ -21,6 +21,8 @@ struct MacSwipe {
     private(set) var direction: Direction?
     private var isDecided = false
     private var moved = CGSize.zero
+    /// Whether the gesture turned out to scroll the page.
+    var isScroll: Bool { isDecided && direction == nil }
     /// 0 at the start, 1 once lifting the fingers goes to the other page.
     var progress: CGFloat {
         switch direction {
@@ -61,6 +63,9 @@ final class MacSwipeArrow: NSView {
         addSubview(image)
         wantsLayer = true
         layer?.cornerRadius = Self.size / 2
+        layer?.shadowOpacity = 0.22
+        layer?.shadowRadius = 5
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
     }
 
     @available(*, unavailable)
@@ -75,7 +80,7 @@ final class MacSwipeArrow: NSView {
         ))
         image.contentTintColor = isReady ? .white : .secondaryLabelColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = (isReady ? NSColor.controlAccentColor : .quaternarySystemFill).cgColor
+            layer?.backgroundColor = (isReady ? NSColor.controlAccentColor : .controlBackgroundColor).cgColor
         }
     }
 
