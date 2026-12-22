@@ -12,8 +12,8 @@
 // retry after a failure between the transactions finds the same plan, writes the same answer and pairs once.
 //
 // A copy is left as it is, with its remote state, when it cannot be paired as a whole: the Event or one of its exceptions
-// has a transcript, action items, hosted or completed tasks or files, or an exception has no state of the same calendar
-// or no occurrence of the space series with its `recurrenceId`.
+// has a transcript, action items, hosted or completed tasks, files or page content, its invitation has page content, or
+// an exception has no state of the same calendar or no occurrence of the space series with its `recurrenceId`.
 //
 // After the copies of a UID are paired, the member's other personal Events that look like the space Event get a merge
 // proposal (`eventMergeProposals.ts`); the member's acceptance pairs one of them the same way (`pairMember` with the
@@ -27,6 +27,7 @@ import { getItemById, lockItemById, lockItemForShare } from "../../chokePoint/it
 import { setPersonalValuesWithClient } from "../../chokePoint/personalValueOps.js";
 import { CALENDAR_BINDING_WRITER } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
+import { hasPageContent } from "../../docs/pageContent.js";
 import { ConflictError, NotFoundError } from "../../errors.js";
 import { resolveNotificationsBySource } from "../../notifications/notificationsStore.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
@@ -85,7 +86,10 @@ interface PairingWork {
   members: Member[];
 }
 
-/** Why a personal Event stays personal: `linkedContent` is a transcript, task or file of it or its exceptions. */
+/**
+ * Why a personal Event stays personal: `linkedContent` is a transcript, task, file or page content of it or its
+ * exceptions, or page content of its invitation.
+ */
 export type CopyRefusal = "linkedContent" | "notPairable";
 
 /** Where a member's copies of the Event come from: the personal Events with its UID, or one personal Event. */
@@ -213,6 +217,7 @@ export async function readCopy(
     events.push({ eventItemId: exceptionId, spaceEventId: occurrenceId });
   }
   const invitation = await lockInvitationOfEvent(client, state.eventItemId);
+  if (invitation !== null && (await hasPageContent(client, [invitation.id]))) return "linkedContent";
   return {
     calendarItemId: state.calendarItemId,
     role: await roleOf(client, ids, state.calendarItemId, {
@@ -282,10 +287,15 @@ async function requireCalendarSyncIds(client: PoolClient): Promise<CalendarSyncI
   return ids;
 }
 
+function changedWhilePairing(): ConflictError {
+  return new ConflictError("A calendar copy changed while it was being paired");
+}
+
 /**
  * The member's personal transaction: the calendars are locked, then the membership `FOR SHARE`, then the Events the plan
- * pairs; a plan that no longer holds is a conflict the queue retries. `false` when the membership ended, which pairs
- * nothing. `beforePairing` runs once the plan holds, in the transaction, and a failure of it pairs nothing.
+ * pairs; a plan that no longer holds, or page content found as an item is removed, is a conflict that pairs nothing and
+ * that the queue retries. `false` when the membership ended, which pairs nothing. `beforePairing` runs once the plan
+ * holds, in the transaction, and a failure of it pairs nothing.
  */
 async function pairCopies(
   client: PoolClient,
@@ -307,9 +317,7 @@ async function pairCopies(
   const eventIds = planned.flatMap((copy) => copy.events.map((event) => event.eventItemId)).sort();
   for (const eventId of eventIds) await lockItemById(client, ids.eventsDatabaseId, eventId);
   const current = await source(client, ids);
-  if (!isDeepStrictEqual(current, planned)) {
-    throw new ConflictError("A calendar copy changed while it was being paired");
-  }
+  if (!isDeepStrictEqual(current, planned)) throw changedWhilePairing();
   await input.beforePairing?.(client);
   const privateDetails = await eventKeepsDetailsPrivate(client, spaceId, target.eventId);
   for (const copy of current) {
@@ -323,13 +331,18 @@ async function pairCopies(
       privateDetails,
     });
     const moved = await bindEventRemoteStates(client, spaceId, copy.events);
-    if (moved !== copy.events.length) throw new ConflictError("A calendar copy changed while it was being paired");
+    if (moved !== copy.events.length) throw changedWhilePairing();
     if (copy.invitation !== null) {
-      await removePersonalItems(client, copy.invitation.databaseId, [copy.invitation.itemId]);
+      await removePersonalItems(client, copy.invitation.databaseId, [copy.invitation.itemId], changedWhilePairing);
       await resolveNotificationsBySource(client, { sourceTable: "items", sourceId: copy.invitation.itemId });
     }
     // Exceptions before their series.
-    await removePersonalItems(client, ids.eventsDatabaseId, copy.events.map((event) => event.eventItemId).reverse());
+    await removePersonalItems(
+      client,
+      ids.eventsDatabaseId,
+      copy.events.map((event) => event.eventItemId).reverse(),
+      changedWhilePairing,
+    );
   }
   return true;
 }

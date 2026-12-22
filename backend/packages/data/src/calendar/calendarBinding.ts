@@ -9,7 +9,13 @@ import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemReportingReplay, updateItemWithClient } from "../chokePoint/itemWrites.js";
-import { getItemById, lockItemById, lockItemForShare } from "../chokePoint/itemsStore.js";
+import {
+  findIdempotentReplay,
+  getItemById,
+  lockItemById,
+  lockItemForShare,
+  lockTrashedItemBefore,
+} from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient, purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -17,6 +23,7 @@ import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItems } from "../chokePoint/relationsStore.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
+import { hasPageContent, hasPageContentLocked } from "../docs/pageContent.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
@@ -24,7 +31,12 @@ import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js
 import { getActiveSpaceMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import type { ItemRow } from "../types.js";
-import { insertActiveSpaceEventBinding } from "./calendarBindingStore.js";
+import {
+  eventKeepsDetailsPrivate,
+  getSourceOfTruthBinding,
+  insertActiveSpaceEventBinding,
+  setEventPrivateDetails,
+} from "./calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { enqueueCalendarSpaceEventPairing } from "./sync/calendarAccountSyncEnqueue.js";
@@ -153,7 +165,7 @@ async function hasEdges(
 
 const LINKED_CONTENT_KEYS = ["transcript", "actionItems", "hostedTasks", "completedTasks", "files"] as const;
 
-/** Whether any Event of `eventIds` has a transcript, action items, hosted or completed tasks or files. */
+/** Whether any Event of `eventIds` has a transcript, action items, hosted or completed tasks, files or page content. */
 export async function hasLinkedContent(
   client: PoolClient,
   eventsDatabaseId: string,
@@ -162,7 +174,7 @@ export async function hasLinkedContent(
   for (const key of LINKED_CONTENT_KEYS) {
     if (await hasEdges(client, eventsDatabaseId, key, eventIds)) return true;
   }
-  return false;
+  return hasPageContent(client, eventIds);
 }
 
 /**
@@ -251,6 +263,8 @@ interface SpaceWrite {
   spaceEventId: string;
 }
 
+const spaceEventKey = (personalEventId: string): string => `calendarBinding:${personalEventId}`;
+
 /**
  * Creates the space Event under the idempotency key of its personal Event. An Event that already exists (a retry) gets
  * the content the personal Event holds now, so the copy is as fresh as the attach that finishes.
@@ -271,7 +285,7 @@ async function ensureSpaceEvent(
     {
       databaseId: eventsDatabaseId,
       properties: content.properties,
-      idempotencyKey: `calendarBinding:${planned.item.id}`,
+      idempotencyKey: spaceEventKey(planned.item.id),
     },
     options,
   );
@@ -299,7 +313,36 @@ async function ensureSpaceEvent(
   return item.id;
 }
 
-/** The space transaction: the Events, their project edge and the binding. Writes nothing when the project is refused. */
+/**
+ * Clears what a private attach keeps out of the space from the live occurrence items of the series that the attach does
+ * not write: an exception the provider has removed since a public attempt, or one that another member's sync created.
+ */
+async function clearPrivateDetailsOfOtherExceptions(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  userId: string,
+  seriesId: string,
+  writes: readonly SpaceWrite[],
+): Promise<void> {
+  const written = new Set(writes.map((write) => write.spaceEventId));
+  for (const itemId of await listLiveExceptionIds(client, eventsDatabaseId, seriesId)) {
+    if (written.has(itemId)) continue;
+    const item = await getItemById(client, eventsDatabaseId, itemId);
+    const held = PRIVATE_DETAIL_KEYS.filter((key) => (item?.properties[key] ?? null) !== null);
+    if (held.length === 0) continue;
+    await updateItemWithClient(
+      client,
+      { databaseId: eventsDatabaseId, itemId, propertiesPatch: Object.fromEntries(held.map((key) => [key, null])) },
+      { writer: CALENDAR_BINDING_WRITER, allowedSystemKeys: BINDING_SYSTEM_KEYS, actingUserId: userId },
+    );
+  }
+}
+
+/**
+ * The space transaction: the Events, their project edge and the binding. Writes nothing when the project is refused. A
+ * repeat with another choice of private details first gives it to the bindings of the Event, before it writes an item: a
+ * sync holds its binding before the item, so it writes either before the content is refreshed or with the new choice.
+ */
 async function writeSpaceEvents(
   client: PoolClient,
   input: AttachEventToSpaceInput,
@@ -317,6 +360,17 @@ async function writeSpaceEvents(
     const property = await getPropertyByKey(client, events.id, "project");
     if (!property) throw new Error("Events 'project' relation not found");
     projectPropertyId = property.id;
+  }
+  const existing = await findIdempotentReplay(client, events.id, spaceEventKey(plan.master.item.id), {
+    requireLive: true,
+  });
+  let choiceChanged = false;
+  if (existing !== null) {
+    const source = await getSourceOfTruthBinding(client, input.spaceId, existing.id);
+    choiceChanged = source?.privateDetails !== input.privateDetails;
+    if (choiceChanged) {
+      await setEventPrivateDetails(client, input.spaceId, existing.id, input.privateDetails);
+    }
   }
   const write = async (planned: PlannedEvent, spaceMasterId: string | null): Promise<SpaceWrite> => {
     const spaceEventId = await ensureSpaceEvent(client, {
@@ -339,7 +393,11 @@ async function writeSpaceEvents(
   const master = await write(plan.master, null);
   const exceptions: SpaceWrite[] = [];
   for (const exception of plan.exceptions) exceptions.push(await write(exception, master.spaceEventId));
-  await insertActiveSpaceEventBinding(client, {
+  const writes = [master, ...exceptions];
+  if (choiceChanged && input.privateDetails) {
+    await clearPrivateDetailsOfOtherExceptions(client, events.id, input.userId, master.spaceEventId, writes);
+  }
+  const binding = await insertActiveSpaceEventBinding(client, {
     spaceId: input.spaceId,
     eventId: master.spaceEventId,
     userId: input.userId,
@@ -348,8 +406,14 @@ async function writeSpaceEvents(
     writable: true,
     privateDetails: input.privateDetails,
   });
+  // A concurrent attach of the Event committed after the bindings were read above, with the other choice.
+  if (binding.privateDetails !== input.privateDetails) throw changedWhileAttaching();
   await enqueueCalendarSpaceEventPairing(client, input.spaceId, { eventId: master.spaceEventId });
-  return { master, writes: [master, ...exceptions] };
+  return { master, writes };
+}
+
+function changedWhileAttaching(): ConflictError {
+  return new ConflictError("The event changed while it was being attached");
 }
 
 /** `true` while the Event is as the plan read it: same version, same provider snapshot. */
@@ -364,49 +428,60 @@ function unchanged(planned: PlannedEvent, current: ItemRow | null, snapshot: Rec
 }
 
 /**
- * The personal transaction: the Events must still be as the plan read them, their remote states move to the space
- * Events they bind, and the personal Events are removed for good (soft delete, then purge, so the trash holds nothing
- * to restore). The account calendar is locked before the Events, the order an Event write takes them in.
+ * The personal transaction: the Events must still be as the plan read them and have no linked content, their remote
+ * states move to the space Events they bind, and the personal Events are removed for good (`removePersonalItems`). The
+ * account calendar is locked before the Events, the order an Event write takes them in.
  */
 async function moveToSpace(
   client: PoolClient,
   ids: CalendarSyncIds,
   input: AttachEventToSpaceInput,
   plan: AttachPlan,
-  writes: SpaceWrite[],
+  { master, writes }: Awaited<ReturnType<typeof writeSpaceEvents>>,
 ): Promise<void> {
-  const changed = () => new ConflictError("The event changed while it was being attached");
   await lockItemForShare(client, ids.calendarsDatabaseId, plan.calendarItemId);
   const planned = writes.map((write) => write.planned).sort((a, b) => (a.item.id < b.item.id ? -1 : 1));
   for (const event of planned) {
     const current = await lockItemById(client, ids.eventsDatabaseId, event.item.id);
     const state = await getEventRemoteState(client, event.item.id);
-    if (!unchanged(event, current, state?.baseSnapshot ?? null)) throw changed();
+    if (!unchanged(event, current, state?.baseSnapshot ?? null)) throw changedWhileAttaching();
   }
   const liveExceptions = await listLiveExceptionIds(client, ids.eventsDatabaseId, plan.master.item.id);
-  if (!isDeepStrictEqual(liveExceptions, plan.exceptions.map((exception) => exception.item.id).sort())) throw changed();
+  if (!isDeepStrictEqual(liveExceptions, plan.exceptions.map((exception) => exception.item.id).sort())) {
+    throw changedWhileAttaching();
+  }
+  // A concurrent attach may have given the Event the other choice since the space transaction of this one.
+  const keepsPrivate = await eventKeepsDetailsPrivate(client, input.spaceId, master.spaceEventId);
+  if (keepsPrivate !== input.privateDetails) throw changedWhileAttaching();
+  if (await hasLinkedContent(client, ids.eventsDatabaseId, [plan.master.item.id, ...liveExceptions])) {
+    throw changedWhileAttaching();
+  }
   const moved = await bindEventRemoteStates(
     client,
     input.spaceId,
     writes.map(({ planned: event, spaceEventId }) => ({ eventItemId: event.item.id, spaceEventId })),
   );
-  if (moved !== writes.length) throw changed();
+  if (moved !== writes.length) throw changedWhileAttaching();
   // Exceptions before their series.
   await removePersonalItems(
     client,
     ids.eventsDatabaseId,
     [...writes].reverse().map(({ planned: event }) => event.item.id),
+    changedWhileAttaching,
   );
 }
 
 /**
  * Removes the items for good, in the order given (soft delete, then purge, so the trash holds nothing to restore) as
- * the `calendarBinding` writer, which records no push to a provider.
+ * the `calendarBinding` writer, which records no push to a provider. A page goes with its item, so an item whose page
+ * has content fails the transaction with `contentFound`. That is checked with the item held `FOR UPDATE`: a first page write
+ * takes its lock on the item as it commits, and the lock an Event write takes would let it commit after the check.
  */
 export async function removePersonalItems(
   client: PoolClient,
   databaseId: string,
   itemIds: readonly string[],
+  contentFound: () => ConflictError,
 ): Promise<void> {
   const queueAffinity = createActionQueueAffinity();
   const { rows } = await client.query<{ cutoff: Date }>("SELECT now() + interval '1 second' AS cutoff");
@@ -414,6 +489,8 @@ export async function removePersonalItems(
   if (cutoff === undefined) throw new Error("The database returned no time");
   for (const itemId of itemIds) {
     await itemDeleteWithClient(client, databaseId, itemId, { queueAffinity, writer: CALENDAR_BINDING_WRITER });
+    await lockTrashedItemBefore(client, databaseId, itemId, cutoff);
+    if (await hasPageContentLocked(client, itemId)) throw contentFound();
     await purgeTrashedSubtreeWithClient(client, itemId, cutoff);
   }
 }
@@ -444,11 +521,11 @@ export async function attachEventToSpace(
     if (calendarIds === null) throw new NotFoundError("Not found");
     return { ids: calendarIds, plan: await readAttachPlan(client, calendarIds, input.eventId) };
   });
-  const { master, writes } = await runDetachedAsSystem("calendar-binding-attach", () =>
+  const written = await runDetachedAsSystem("calendar-binding-attach", () =>
     runInSpace(spaceId, { userId, role }, () =>
       withTransaction(pool, (client) => writeSpaceEvents(client, input, plan)),
     ),
   );
-  await inPersonalTenantOf(pool, userId, (client) => moveToSpace(client, ids, input, plan, writes));
-  return { spaceId, eventId: master.spaceEventId };
+  await inPersonalTenantOf(pool, userId, (client) => moveToSpace(client, ids, input, plan, written));
+  return { spaceId, eventId: written.master.spaceEventId };
 }
