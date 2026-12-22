@@ -58,9 +58,10 @@ final class JournalAxisNSViewTests: XCTestCase {
             let april = JournalSelection(kind: .month, start: "2026-04-01")
             axis.update(rows: rows(2024...2028, selected: april), selection: april, today: "2026-12-21")
             let faces = axis.rowViews[1].shown.values
-            let pill = try XCTUnwrap(faces.first { $0.cell?.start == april.start }?.pill)
-            XCTAssertEqual(pill.opacity, 1)
-            XCTAssertEqual(pill.animationKeys() == nil, reducesMotion)
+            let face = try XCTUnwrap(faces.first { $0.cell?.start == april.start })
+            XCTAssertEqual(face.pill.opacity, 1)
+            XCTAssertEqual(face.pill.animationKeys() == nil, reducesMotion)
+            XCTAssertEqual(face.text.actions?["contents"] is NSNull, reducesMotion, "Nor does its text fade")
         }
     }
 

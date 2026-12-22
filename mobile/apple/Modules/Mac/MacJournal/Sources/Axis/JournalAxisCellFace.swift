@@ -38,6 +38,8 @@ final class JournalAxisCellFace {
         let isSame = self.cell?.start == cell.start && self.cell?.kind == cell.kind
         let wasSelected = self.cell?.current ?? false
         self.cell = cell
+        // The layer draws its new text after this update and would fade to it on its own.
+        text.actions = animated ? nil : ["contents": NSNull()]
         refreshStyle()
         setSelected(cell.current, animated: animated && isSame && wasSelected != cell.current)
     }
