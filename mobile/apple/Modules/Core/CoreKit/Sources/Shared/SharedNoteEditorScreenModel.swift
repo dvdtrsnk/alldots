@@ -106,10 +106,14 @@ private extension SharedNoteEditorScreenModel {
 
     static func typing(_ action: NoteEditorTyping) -> any SharedSDK.NoteEditorAction {
         switch action {
-        case .setRuns(let blockId, let runs):
-            SharedSDK.NoteEditorActionSetRuns(blockId: blockId, runs: runs.map(\.shared), appliesPrefix: true)
+        case .setRuns(let blockId, let runs, let from):
+            SharedSDK.NoteEditorActionSetRuns(
+                blockId: blockId, runs: runs.map(\.shared), appliesPrefix: true, from: from?.map(\.shared)
+            )
         case .setRunsVerbatim(let blockId, let runs):
-            SharedSDK.NoteEditorActionSetRuns(blockId: blockId, runs: runs.map(\.shared), appliesPrefix: false)
+            SharedSDK.NoteEditorActionSetRuns(
+                blockId: blockId, runs: runs.map(\.shared), appliesPrefix: false, from: nil
+            )
         case .enter(let blockId, let offset, let folded):
             SharedSDK.NoteEditorActionEnter(blockId: blockId, offset: Int32(offset), folded: folded)
         case .addChild(let blockId): SharedSDK.NoteEditorActionAddChild(blockId: blockId)
