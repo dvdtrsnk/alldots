@@ -765,10 +765,14 @@ class MeetingViewModelTest : MainDispatcherTest() {
     @Test fun `a change reported during a write that fails is read once and the failure stays shown`() =
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()
-            val s = Announcing(gate, failing = true).s
+            val page = Announcing(gate, failing = true)
+            val s = page.s
             runCurrent()
             s.vm.onAction(MeetingAction.ToggleTask("t1"))
             runCurrent()
+            page.changes.emit(Unit)
+            runCurrent()
+            assertEquals(1, s.events.calls)
 
             gate.complete(Unit)
             runCurrent()

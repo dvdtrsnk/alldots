@@ -73,8 +73,9 @@ internal class ItemDetailsDependencies(
 }
 
 /**
- * The writes of a Podrobnosti sheet, which run in [scope] one at a time in the order they were asked for. One that
- * moves the event out of the personal calendar runs [afterEdits].
+ * The edits of a Podrobnosti sheet, which run in [scope] one at a time in the order they were asked for, and the
+ * requests that move the event out of the personal calendar, which run [afterEdits]. The other requests of the sheet (a
+ * delete, invitations, the habit, a dismissed merge) take no turn here.
  */
 internal class ItemDetailsWrites(val scope: CoroutineScope) {
     private val turn = Mutex()

@@ -394,8 +394,10 @@ class AuthenticatedApiOfflineTest {
         eachMove { move, _, api ->
             reachable = false
             rename(api)
+            val started = currentTime
 
             assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), move.make(api))
+            assertEquals(started, currentTime)
             reachable = true
             advanceTimeBy(QUEUED_WRITE_WAIT)
             runCurrent()
@@ -436,6 +438,21 @@ class AuthenticatedApiOfflineTest {
                 assertEquals(listOf("PUT /api/items/n1/page.md", move.request), requests.distinct(), "$status")
                 assertEquals(1, count(move.request), "$status")
             }
+        }
+    }
+
+    @Test fun `a note text of a space does not hold the share back`() = runTest {
+        eachMove { move, layer, api ->
+            reachable = false
+            layer.pages.write("n1", "# Offline", "\"v1\"", "", "s1")
+            reachable = true
+            answers["PUT /api/spaces/s1/api/items/n1/page.md"] = HttpStatusCode.ServiceUnavailable to "{}"
+            val started = currentTime
+
+            assertEquals(RepositoryResult.Content(move.done), move.make(api))
+
+            assertEquals(started, currentTime)
+            assertEquals(1, count(move.request))
         }
     }
 

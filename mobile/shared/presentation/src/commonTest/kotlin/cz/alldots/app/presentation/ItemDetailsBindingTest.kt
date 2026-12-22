@@ -346,7 +346,9 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
                     assertTrue(vm.state.value.bindingRefused, refused)
                     assertNull(vm.state.value.notice)
                     vm.onAction(ItemDetailsAction.DismissNotice)
-                    assertFalse(vm.state.value.bindingRefused)
+                    access.bindingRefused("another")
+                    runCurrent()
+                    assertFalse(vm.state.value.bindingRefused, "another event after $refused")
                 }
                 assertFalse(access.readOnly.value)
                 vm.close()
