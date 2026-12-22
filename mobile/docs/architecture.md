@@ -152,10 +152,16 @@ iPhone and iPad app; the Mac app differs in this:
   drafts; a page behind another one keeps observing and has
   `macPageIsActive == false`. The screen models a window hands its pages come from
   `ScreenModelFactory.forWindow()`: the same data, but the objects given to Semp stay in
-  that window. `MacWindows` stores the windows
+  that window, and its overview, which the sidebar shows all the time, follows the unread
+  mail on the server (`HomeSDK.lastingOverviewViewModel`). The peek belongs to the page it
+  was opened from: it goes behind with that page and comes back with it. The three places
+  of a window (page, peek, Semp panel) are always in the view and only hide, so no draft
+  goes when the window gets narrow. `MacWindows` stores the windows
   (`MacWindowSnapshot`) and opens them again after a relaunch.
 - A command of the page in front wins over an item of the menu bar with the same
-  keys. Focus a field that shows in a panel with `.macInitialFocus`.
+  keys. The commands of a page go with its view (`MacPageContext.removeCommands`), and they
+  rest while a panel of the shell, a sheet or another window is in front; ⌘⌫ and ⌘ with an
+  arrow are the text's while the person writes in one (`MacTextKeys`). Focus a field that shows in a panel with `.macInitialFocus`.
 - `.macPage(title:icon:breadcrumb:actions:menu:)` tells the tab its title and draws
   the page header, `.macCommands(_:)` puts the page's commands into the menu bar,
   `.onMacKeyDown` and `.macListKeys` take single keys, and `.macSempSubject(_:)`
