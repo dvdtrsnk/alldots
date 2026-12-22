@@ -78,6 +78,23 @@ final class NoteEditorBlockTests: XCTestCase {
         XCTAssertEqual(note.lines, ["text: hre twoone", "text: te", "text: four"])
     }
 
+    func testTextDroppedInItsOwnNoteMovesAndWithOptionIsCopied() {
+        // What the text view offers as the source of a drag, whole and with Option held.
+        for (mask, lines) in [
+            (NSDragOperation([.copy, .generic]), ["text:  two", "text: threeone"]),
+            (.copy, ["text: one two", "text: threeone"])
+        ] {
+            let note = NoteEditorFixture("one two\n\nthree")
+            note.select((0, 0), (0, 3))
+            let end = note.view.caretRect(at: note.editor.rows.textRange(1).upperBound)
+            let drag = ScriptedDrag(note.view, mask, at: note.view.convert(NSPoint(x: end.minX, y: end.midY), to: nil))
+            note.view.writeSelection(to: drag.draggingPasteboard, types: note.view.writablePasteboardTypes)
+            XCTAssertTrue(note.view.performDragOperation(drag))
+            XCTAssertEqual(note.lines, lines)
+            drag.draggingPasteboard.releaseGlobally()
+        }
+    }
+
     func testSelectedBlocksThatAreGoneAreNotSelectedAnyMore() {
         let note = NoteEditorFixture("one\n\ntwo\n\nthree")
         note.place(1, 0)
