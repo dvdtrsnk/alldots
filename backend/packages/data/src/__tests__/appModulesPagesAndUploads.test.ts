@@ -48,7 +48,7 @@ import {
 // Reads that answer the person and name what a disabled app module hides, although none is a plain read of its
 // database: the choices the proposal picker offers for a page, and the lookup that decides whether bytes already held
 // by a Files item are a new file, for an upload and for an Inbox attachment that is moved into Files. What hangs under
-// the item is read and written through the leak matrix (`appModulesLeakMatrix.test.ts`).
+// the item is read and written through the leak matrix (`appModulesLeakMatrixHarness.ts`).
 
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const CASE_TEST_TIMEOUT_MS = 60_000;

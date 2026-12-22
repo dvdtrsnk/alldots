@@ -31,7 +31,7 @@ import { decodeDocId, parseBinaryFrame } from "../protocolV1.js";
 import { createSyncServer, type SyncServer } from "../syncServer.js";
 import { wireRealtimeHooks } from "../wireHooks.js";
 
-// The realtime row of the leak matrix (`appModulesLeakMatrix.test.ts` in the data package, which cannot reach the sync
+// The realtime row of the leak matrix (`appModulesLeakMatrixHarness.ts` in the data package, which cannot reach the sync
 // server): a client that is connected while an app module is off is told nothing of a change to its data, and is told
 // the same things again about the same changes once the app module is on. The document channel is a row of its own: the
 // pages of the item, of its subpage and of a satellite are neither opened, edited into a frame nor sent an invalidation
