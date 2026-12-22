@@ -21,9 +21,9 @@ struct SleepPlanPage: View {
     var body: some View {
         content
             .macPage(title: String(localized: "sleep.title", bundle: .module))
-            .macCommands([SleepCommands.refresh(store)])
             .macNotice(store.state.failureText) { store.send(.dismissSaveFailure) }
             .observing(store)
+            .onAppear { store.send(.followChanges) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSleepIdentifiers.page)
     }
@@ -130,17 +130,5 @@ private extension SleepPlanPage {
         }
         .pickerStyle(.menu)
         .fixedSize()
-    }
-}
-
-// MARK: - Commands
-@MainActor
-enum SleepCommands {
-
-    static func refresh(_ store: SleepStore) -> MacCommand {
-        MacCommand(
-            "sleep.refresh", title: String(localized: "sleep.refresh", bundle: .module), menu: .view,
-            shortcut: MacShortcut("r")
-        ) { store.send(.retry) }
     }
 }

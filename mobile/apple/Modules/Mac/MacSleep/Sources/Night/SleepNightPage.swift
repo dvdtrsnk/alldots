@@ -33,9 +33,9 @@ struct SleepNightPage: View {
                 breadcrumb: [MacCrumb(MacDestination.sleep().kindTitle, destination: .sleep())],
                 actions: { steps }
             )
-            .macCommands([SleepCommands.refresh(store)])
             .macNotice(store.state.failureText) { store.send(.dismissSaveFailure) }
             .observing(store)
+            .onAppear { store.send(.followChanges) }
             .task(id: edits) {
                 guard edits > 0, (try? await Task.sleep(for: .milliseconds(600))) != nil else { return }
                 commit()

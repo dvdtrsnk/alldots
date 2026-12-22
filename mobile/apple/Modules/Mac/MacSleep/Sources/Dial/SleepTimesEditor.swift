@@ -65,9 +65,7 @@ private extension SleepTimesEditor {
             time(
                 "bed.double.fill", Theme.Colors.sleep, Text("sleep.editor.bed", bundle: .module), draft.bedMinutes, .bed
             )
-            .accessibilityIdentifier(MacSleepIdentifiers.bedField)
             time("alarm", .secondary, wakeTitle, draft.wakeMinutes, .wake)
-                .accessibilityIdentifier(MacSleepIdentifiers.wakeField)
         }
     }
 
@@ -87,6 +85,7 @@ private extension SleepTimesEditor {
                 send(.draft(.moveDial(handle, minutes: minutes)))
                 onEnd()
             }
+            .accessibilityIdentifier(handle == .bed ? MacSleepIdentifiers.bedField : MacSleepIdentifiers.wakeField)
         }
     }
 

@@ -449,22 +449,6 @@
         }
       }
     },
-    "sleep.mode.on.add" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turn on Sleep mode at bedtime"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zapnout režim spánku při večerce"
-          }
-        }
-      }
-    },
     "sleep.mode.on.title" : {
       "localizations" : {
         "en" : {
@@ -1021,22 +1005,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Remind me to prepare"
-          }
-        }
-      }
-    },
-    "sleep.refresh" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Načíst znovu"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reload"
           }
         }
       }

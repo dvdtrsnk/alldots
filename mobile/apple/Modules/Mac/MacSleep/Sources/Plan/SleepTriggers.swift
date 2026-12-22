@@ -65,7 +65,7 @@ private extension SleepTriggers {
                     Button {
                         editing = SleepTriggerEditing(trigger: .sleepModeOn(), isNew: true)
                     } label: {
-                        Text("sleep.mode.on.add", bundle: .module)
+                        Text("sleep.editor.add", bundle: .module)
                     }
                     .buttonStyle(.macQuiet)
                     .macPopover(item: edited { $0.isNew && $0.trigger.kind == .sleepModeOn }, width: 300) { editor($0) }
