@@ -68,7 +68,7 @@ struct WritingField: NSViewRepresentable {
         view.setAccessibilityIdentifier(identifier)
         view.setAccessibilityLabel(placeholder)
         view.isEditable = context.environment.isEnabled
-        // Text being composed by an input method is not the owner's yet.
+        // Replacing the text would end what an input method is composing.
         if view.string != text, !view.hasMarkedText() { view.replaceText(text) }
         if isFocused != view.isFocused { view.setFocus(isFocused) }
     }

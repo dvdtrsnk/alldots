@@ -44,7 +44,8 @@ struct ProjectPicker: View {
     // MARK: - Dependencies
     @Binding var search: String
     let choices: [ProjectChoice]
-    let picked: String?
+    /// Whether the choice with the id is the one that is set; none is for tasks of different projects.
+    let isPicked: (String?) -> Bool
     let pick: (String?) -> Void
 
     // MARK: - Body
@@ -56,7 +57,7 @@ struct ProjectPicker: View {
             emptyText: Text("details.project.noMatch", bundle: .module),
             fieldIdentifier: MacTasksIdentifiers.projectSearch,
             rowIdentifier: { MacTasksIdentifiers.projectRowPrefix + ($0.id ?? "none") },
-            isPicked: { $0.id == picked },
+            isPicked: { isPicked($0.id) },
             pick: { pick($0.id) },
             label: label
         )
@@ -93,13 +94,13 @@ struct LocalProjectPicker: View {
     /// The choice that is no project, always offered while nothing is searched.
     let none: ProjectChoice
     let projects: [ProjectChoice]
-    let picked: String?
+    let isPicked: (String?) -> Bool
     let pick: (String?) -> Void
     @State private var search = ""
 
     // MARK: - Body
     var body: some View {
-        ProjectPicker(search: $search, choices: shown, picked: picked, pick: pick)
+        ProjectPicker(search: $search, choices: shown, isPicked: isPicked, pick: pick)
     }
 
     private var shown: [ProjectChoice] {

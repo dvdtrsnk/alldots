@@ -22,7 +22,7 @@ struct TaskCard: View {
     let projects: [TaskFilterOption]
     @Binding var focus: Field?
     let submit: () -> Void
-    /// Escape ends the card and keeps what was written.
+    /// Escape ends the card: in the list what was written is kept, the panel of a new task closes without it.
     let finish: () -> Void
     let openDetails: () -> Void
 
@@ -93,8 +93,8 @@ private extension TaskCard {
             keys: .init(
                 onCommandReturn: openDetails,
                 onEscape: finish,
-                onTab: { back in
-                    focus = back ? .title : nil
+                onTab: { _ in
+                    focus = .title
                     return true
                 }
             ),
@@ -168,12 +168,13 @@ private extension TaskCard {
             LocalProjectPicker(
                 none: ProjectChoice(nil, title: String(localized: "tasks.editor.project.none", bundle: .module)),
                 projects: projects.map { ProjectChoice($0) },
-                picked: draft.projectId
-            ) { id in
-                draft.projectId = id
-                picksProject = false
-                focus = .title
-            }
+                isPicked: { $0 == draft.projectId },
+                pick: { id in
+                    draft.projectId = id
+                    picksProject = false
+                    focus = .title
+                }
+            )
         }
     }
 }

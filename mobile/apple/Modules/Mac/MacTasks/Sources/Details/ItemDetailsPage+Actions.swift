@@ -90,7 +90,13 @@ extension ItemDetailsPage {
         add("details.project", "tasks.menu.project", MacShortcut("p", [.command, .option])) { openEditor = .project }
         add(
             "details.delete", isEvent ? "details.delete.event" : "details.delete.task", MacShortcut(MacShortcut.delete)
-        ) { isConfirmingDelete = true }
+        ) {
+            if let text = WritingFocus.current {
+                text.deleteToBeginningOfLine(nil)
+            } else {
+                isConfirmingDelete = true
+            }
+        }
         return commands
     }
 }

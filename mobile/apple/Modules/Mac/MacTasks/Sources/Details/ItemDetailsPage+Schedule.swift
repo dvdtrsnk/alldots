@@ -12,6 +12,7 @@ extension ItemDetailsPage {
         PropertyRow(title: "details.date", symbol: "calendar", tint: .red) { dateValue }
         if state.date != nil {
             PropertyRow(title: "details.time", symbol: "clock", tint: .blue) { taskTime }
+            if state.timeFrom != nil, state.timeTo == nil { hint(Text("details.noEnd", bundle: .module)) }
             PropertyRow(title: "details.repeat", symbol: "repeat", tint: .gray) { repeatValue }
             if let lock = state.repeatLock { hint(Text(LocalizedStringKey(lock.hintKey), bundle: .module)) }
             if state.canTrackHabit { habitRow }
@@ -50,7 +51,6 @@ extension ItemDetailsPage {
                 PropertyButton(isEmpty: true, identifier: MacTasksIdentifiers.detailsAddEnd, action: {
                     send(.setEnded(true))
                 }, label: { Text("details.timeEnd.add", bundle: .module) })
-                .help(Text("details.noEnd", bundle: .module))
             } else {
                 Text(verbatim: "–").foregroundStyle(.tertiary)
                 TimeField(time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) { send(.setTimeTo($0)) }
@@ -182,7 +182,7 @@ extension ItemDetailsPage {
         WritingField(
             text: typed(.place),
             placeholder: String(localized: "details.place", bundle: .module),
-            isFocused: focus($placeHasFocus, of: .place),
+            isFocused: $placeHasFocus,
             keys: .init(
                 onReturn: { placeHasFocus = false },
                 onEscape: {

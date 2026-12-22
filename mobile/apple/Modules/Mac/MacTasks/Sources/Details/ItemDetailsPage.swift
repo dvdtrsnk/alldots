@@ -33,6 +33,8 @@ struct ItemDetailsPage: View {
     /// The change of the invitees that waits for the choice between this event and all events.
     @State var pendingInvitees: InviteeChange?
     @State var isInviting = false
+    /// The invitees the picker confirmed, asked for once it closed.
+    @State var confirmedInvite: InviteeChange?
     @State var showsAllInvited = false
     @State var showsHistory = false
     @State var openEditor: Editor?
@@ -75,12 +77,17 @@ struct ItemDetailsPage: View {
             .inviteeChangeScope($pendingInvitees, send: send)
             .observing(session.store) { effect in
                 switch effect {
-                case .deleted: navigator.leave()
+                case .deleted:
+                    session.discard()
+                    navigator.leave()
                 case .showPerson(let id): navigator.open(.collectionItem(id: id, databaseKey: "people"))
                 }
             }
+            // A field is left by Return, by a click beside it and by the keyboard moving on; each ends its focus.
+            .onChange(of: titleHasFocus) { _, focused in if !focused { session.leave(.title) } }
+            .onChange(of: placeHasFocus) { _, focused in if !focused { session.leave(.place) } }
             .onAppear { session.resume() }
-            .onDisappear { session.finish() }
+            .onLeaving { session.finish() }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacTasksIdentifiers.details)
     }
@@ -214,7 +221,7 @@ private extension ItemDetailsPage {
                     color: isClosed ? .secondaryLabelColor : .labelColor,
                     isStruckThrough: isClosed
                 ),
-                isFocused: focus($titleHasFocus, of: .title),
+                isFocused: $titleHasFocus,
                 keys: .init(
                     onReturn: { titleHasFocus = false },
                     onEscape: {
@@ -288,18 +295,6 @@ extension ItemDetailsPage {
     /// A field's text: what the person typed until it is written, then what the shared model holds.
     func typed(_ field: ItemDetailsSession.Field) -> Binding<String> {
         Binding(get: { session.text(field) }, set: { session.type($0, into: field) })
-    }
-
-    /// The focus of a field, which writes what was typed when it is left.
-    func focus(_ focused: Binding<Bool>, of field: ItemDetailsSession.Field) -> Binding<Bool> {
-        Binding(
-            get: { focused.wrappedValue },
-            set: { new in
-                let left = focused.wrappedValue && !new
-                focused.wrappedValue = new
-                if left { session.leave(field) }
-            }
-        )
     }
 
     /// Whether the popover of `editor` is open.

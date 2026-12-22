@@ -53,10 +53,16 @@ extension ItemDetailsPage {
                 message: InviteeFormatting.message(for: state),
                 cancel: { isInviting = false },
                 confirm: { invitees, mailboxId in
+                    confirmedInvite = .invite(invitees, mailboxId: mailboxId)
                     isInviting = false
-                    change(.invite(invitees, mailboxId: mailboxId), in: attendance)
                 }
             )
+            .onDisappear {
+                // Asked for once the popover is gone, so that nothing covers the question it may lead to.
+                guard let confirmed = confirmedInvite else { return }
+                confirmedInvite = nil
+                change(confirmed, in: attendance)
+            }
         }
     }
 

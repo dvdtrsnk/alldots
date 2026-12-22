@@ -238,11 +238,14 @@ private extension InviteePicker {
         return true
     }
 
-    /// Return picks the row the arrows are on, or the only or first one found, and adds what is picked once nothing is
-    /// typed any more.
+    /// Return picks the row the arrows are on, or the first one found that is not picked, and adds what is picked once
+    /// nothing is typed any more. While the answer to what is typed is on its way, it does nothing: the rows are still
+    /// those of an earlier text.
     func pickCurrent() {
         if query.isEmpty, state.canConfirm { return store.send(.confirm) }
-        guard let address = (pickable.first { $0.key == cursor } ?? pickable.first)?.address else { return }
+        guard state.phase == .ready, state.query == query else { return }
+        let row = pickable.first { $0.key == cursor } ?? pickable.first { !$0.picked }
+        guard let address = row?.address else { return }
         store.send(.toggle(address: address))
         query = ""
     }

@@ -2,8 +2,9 @@ import CoreKit
 import MacKit
 import SwiftUI
 
-/// A time of day to type: `9`, `930`, `9.30` and `9:30` all work. The arrows move it by a quarter of an hour, and the
-/// menu beside it offers the usual times of the day. What is no time goes back to what the field showed.
+/// A time of day to type: `9`, `930`, `9.30` and `9:30` all work. The arrows move it by a quarter of an hour, and a
+/// secondary click offers the usual times of the day. What is no time goes back to what the field showed. What is typed
+/// counts when the field is left, and also when it goes away; an owner that gives `typed` counts it by itself then.
 struct TimeField: View {
 
     // MARK: - Dependencies
@@ -11,16 +12,17 @@ struct TimeField: View {
     let time: String?
     var placeholder = "–:––"
     let identifier: String
+    var typed: Binding<String?>?
     let set: (String) -> Void
 
     // MARK: - State
-    @State private var typed: String?
+    @State private var ownTyped: String?
     @State private var isFocused = false
 
     // MARK: - Body
     var body: some View {
         WritingField(
-            text: Binding(get: { typed ?? shown }, set: { typed = $0 }),
+            text: Binding(get: { text.wrappedValue ?? shown }, set: { text.wrappedValue = $0 }),
             placeholder: placeholder,
             style: .init(hasDigitsOfOneWidth: true, hugsText: true),
             isFocused: $isFocused,
@@ -44,11 +46,15 @@ struct TimeField: View {
             ForEach(TaskTimeChoice.allCases, id: \.time) { choice in Button(choice.title) { set(choice.time) } }
         }
         .onChange(of: isFocused) { _, focused in if !focused { apply() } }
+        .onLeaving { typed == nil && apply() }
     }
 }
 
 // MARK: - Actions
 private extension TimeField {
+
+    /// What is typed and not applied yet.
+    var text: Binding<String?> { typed ?? $ownTyped }
 
     var shown: String { time.map(WorkFormatting.clock) ?? "" }
 
@@ -58,19 +64,22 @@ private extension TimeField {
     }
 
     func cancel() {
-        typed = nil
+        text.wrappedValue = nil
         isFocused = false
     }
 
-    func apply() {
-        guard let text = typed else { return }
-        typed = nil
-        if let new = TypedTime.parse(text), new != time { set(new) }
+    @discardableResult
+    func apply() -> Bool {
+        guard let pending = text.wrappedValue else { return false }
+        text.wrappedValue = nil
+        guard let new = TypedTime.parse(pending), new != time else { return false }
+        set(new)
+        return true
     }
 
     func step(_ direction: Int) -> Bool {
-        let base = typed.flatMap(TypedTime.parse) ?? time ?? "09:00"
-        typed = nil
+        let base = text.wrappedValue.flatMap(TypedTime.parse) ?? time ?? "09:00"
+        text.wrappedValue = nil
         set(TypedTime.stepped(base, by: -direction * 15))
         return true
     }

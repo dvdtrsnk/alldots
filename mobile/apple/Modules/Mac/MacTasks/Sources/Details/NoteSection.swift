@@ -15,7 +15,7 @@ extension ItemDetailsPage {
             minHeight: 90,
             showsHandles: margin >= MacNoteView.margin,
             text: state.description,
-            onTextChanged: { send(.setDescription($0)) }
+            onTextChanged: { [session] in session.store.send(.setDescription($0)) }
         )
         .padding(.top, 20)
         .accessibilityElement(children: .contain)

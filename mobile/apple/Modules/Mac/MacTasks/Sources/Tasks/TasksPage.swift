@@ -38,6 +38,8 @@ struct TasksPage: View {
     @State var scroll = ScrollPosition()
     @State var viewport = TaskViewport()
     @State var edgeScroll: Task<Void, Never>?
+    /// The details that will follow the selection once it rests.
+    @State var following: Task<Void, Never>?
 
     // MARK: - Init
     init(start: TasksStart, models: any ScreenModelFactory) {
@@ -72,9 +74,11 @@ struct TasksPage: View {
                 case .openDetails(let id): navigator.open(.item(kind: .task, id: id), .peek)
                 }
             }
-            .onDisappear {
+            .onLeaving {
+                following?.cancel()
                 commit()
                 store.finishSaving { $0.saving }
+                return store.currentState.saving
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacTasksIdentifiers.page)

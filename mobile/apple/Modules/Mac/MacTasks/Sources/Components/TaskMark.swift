@@ -31,7 +31,7 @@ struct TaskMark: View {
     let label: Text
     let identifier: String
     let toggle: () -> Void
-    /// Nil where a task cannot be skipped.
+    /// Nil where a task cannot be skipped; a quick second click then does nothing.
     let skip: (() -> Void)?
 
     // MARK: - State
@@ -43,7 +43,7 @@ struct TaskMark: View {
 
     // MARK: - Body
     var body: some View {
-        TaskMarkButton(onToggle: pressed, onSkip: { skip?() ?? toggle() }, mark: {
+        TaskMarkButton(onToggle: pressed, onSkip: { skip?() }, mark: {
             mark
                 .frame(width: size, height: size)
                 .background { TaskMarkBurst(tint: tint, trigger: closings) }

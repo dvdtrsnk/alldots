@@ -4780,6 +4780,22 @@
         }
       }
     },
+    "tasks.time.usual" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obvyklé časy"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usual times"
+          }
+        }
+      }
+    },
     "tasks.title" : {
       "localizations" : {
         "cs" : {

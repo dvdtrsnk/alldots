@@ -44,6 +44,7 @@ final class ItemDetailsSession: ObservableObject {
     private var waiting: Field?
     private var isAsking = false
     private var isLeaving = false
+    private var isDeleted = false
     private var observations: Set<AnyCancellable> = []
 
     // MARK: - Init
@@ -74,9 +75,13 @@ final class ItemDetailsSession: ObservableObject {
     func cancel(_ field: Field) { drafts[field] = nil }
 
     // MARK: - Leaving
-    /// The details go away: what is still typed is sent, and the store lives on until that is written.
-    func finish() {
+    /// The details go away: what is still typed is sent, and the store lives on until that is written. Answers whether
+    /// something was sent.
+    @discardableResult
+    func finish() -> Bool {
+        guard !isDeleted else { return false }
         isLeaving = true
+        let sends = !drafts.isEmpty
         if !submitAll() { askScope() }
         Task { [self] in
             let following = Task { await store.observe() }
@@ -85,10 +90,17 @@ final class ItemDetailsSession: ObservableObject {
             while isAsking || ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(200)) }
             following.cancel()
         }
+        return sends
     }
 
     /// The details are on screen again.
     func resume() { isLeaving = false }
+
+    /// The item was deleted: nothing typed is written to it any more.
+    func discard() {
+        isDeleted = true
+        drafts = [:]
+    }
 }
 
 // MARK: - Private
@@ -101,6 +113,7 @@ private extension ItemDetailsSession {
     /// back to ask whom it is for.
     func submit(_ field: Field) -> Bool {
         if waiting == field { return true }
+        guard !isDeleted else { return false }
         guard let typed = drafts[field] else { return false }
         guard typed != store.currentState[keyPath: field.value] else {
             drafts[field] = nil

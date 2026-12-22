@@ -43,13 +43,17 @@ extension ItemDetailsPage {
         ChoicesGate(phase: state.choices, retry: { send(.loadChoices) }, content: {
             VStack(alignment: .leading, spacing: 0) {
                 ProjectPicker(
-                    search: Binding(get: { state.projectSearch }, set: { send(.searchProjects($0)) }),
+                    search: Binding(
+                        get: { session.store.currentState.projectSearch },
+                        set: { send(.searchProjects($0)) }
+                    ),
                     choices: projectChoices,
-                    picked: state.project?.id
-                ) { id in
-                    send(.selectProject(id))
-                    openEditor = nil
-                }
+                    isPicked: { $0 == state.project?.id },
+                    pick: { id in
+                        send(.selectProject(id))
+                        openEditor = nil
+                    }
+                )
                 if let projectHint {
                     Divider()
                     HintText(text: Text(projectHint, bundle: .module)).padding(12)

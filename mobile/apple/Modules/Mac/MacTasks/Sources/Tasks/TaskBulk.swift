@@ -1,6 +1,7 @@
 import CoreKit
 
-/// What changes several tasks at once: the actions of one gesture, which one undo takes back.
+/// What changes several tasks at once: the actions of one gesture. One undo takes them back, unless one of them cannot
+/// be taken back, as finishing a repeating task or "won't do".
 enum TaskBulk {
 
     /// Finishes every open one of `rows`, or opens them all again when none is open.
@@ -15,8 +16,10 @@ enum TaskBulk {
         return rows.filter { $0.flagged != flagged }.map { .flag(taskId: $0.id, flagged: flagged) }
     }
 
+    /// Says of every open one of `rows` that it will not be done, or of the finished ones when none is open.
     static func skip(_ rows: [TaskRow]) -> [TasksAction] {
-        rows.filter { !$0.skipped }.map { .skip(taskId: $0.id) }
+        let open = rows.filter { !$0.done && !$0.skipped }
+        return (open.isEmpty ? rows.filter { !$0.skipped } : open).map { .skip(taskId: $0.id) }
     }
 
     /// Moves `rows` to `day`, each with the times it has; a task without a day has none.
@@ -42,15 +45,28 @@ enum TaskBulk {
     }
 
     /// Writes to `rows` what changed between `old`, what they have in common, and `new`: a new day leaves each task its
-    /// times, and a new time leaves each its day.
+    /// times, a new time its day, and a time that did not change is the task's own.
     static func reschedule(_ rows: [TaskRow], from old: TaskSchedule, to new: TaskSchedule) -> [TasksAction] {
-        if new.date == nil || new.date != old.date { return move(rows, to: new.date) }
-        return rows.map {
-            .reschedule(taskId: $0.id, date: $0.date, timeFrom: new.timeFrom, timeTo: new.timeTo)
+        guard new.date != nil else { return move(rows, to: nil) }
+        let removesTime = new.timeFrom == nil && old.timeFrom != nil
+        return rows.map { row in
+            let end = new.timeTo == old.timeTo ? row.timeTo : new.timeTo
+            return .reschedule(
+                taskId: row.id,
+                date: new.date == old.date ? row.date : new.date,
+                timeFrom: new.timeFrom == old.timeFrom ? row.timeFrom : new.timeFrom,
+                timeTo: removesTime ? nil : end
+            )
         }
     }
 
     // MARK: - Tree
+    /// Those of `ids` that are not shown below another of them, in the order of the list: a change of the level of a
+    /// task takes the tasks below it along.
+    static func topmost(_ ids: [String], in groups: [TaskGroup]) -> [String] {
+        ids.filter { id in !withSubtasks(Set(ids).subtracting([id]), in: groups).contains(id) }
+    }
+
     /// `ids` with the tasks shown below them in `groups`, which move along.
     static func withSubtasks(_ ids: Set<String>, in groups: [TaskGroup]) -> Set<String> {
         var found = ids

@@ -238,8 +238,9 @@ struct TasksFilterView: View {
                     count: store.state.projectAllCount
                 ),
                 projects: store.state.projectOptions.map { ProjectChoice($0, showsCount: true) },
-                picked: store.state.projectId
-            ) { store.send(.setProject($0)) }
+                isPicked: { $0 == store.state.projectId },
+                pick: { store.send(.setProject($0)) }
+            )
             Divider()
             VStack(alignment: .leading, spacing: 1) {
                 if store.state.projectId != nil {

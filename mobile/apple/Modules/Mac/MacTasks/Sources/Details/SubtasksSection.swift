@@ -88,7 +88,7 @@ private extension SubtasksSection {
                 placeholder: String(localized: "details.subtasks.add", bundle: .module),
                 isFocused: $isAdding,
                 keys: .init(
-                    onReturn: add,
+                    onReturn: { add() },
                     onEscape: {
                         title = ""
                         isAdding = false
@@ -101,14 +101,16 @@ private extension SubtasksSection {
         .contentShape(.rect)
         .onTapGesture { isAdding = true }
         .onChange(of: isAdding) { _, adding in if !adding { add() } }
-        .onDisappear { add() }
+        .onLeaving { add() }
     }
 
     /// Adds what is typed and leaves the field ready for the next one.
-    func add() {
+    @discardableResult
+    func add() -> Bool {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return false }
         title = ""
         send(.addSubtask(text))
+        return true
     }
 }

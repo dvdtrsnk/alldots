@@ -8,6 +8,8 @@ extension TasksPage {
     /// Opens the card of a new task on the day the list presets, or on `day`, `.some(nil)` for none.
     func beginNew(on day: String?? = nil) {
         commit()
+        // The card is not part of what a search found.
+        if isSearching { closeSearch() }
         session = TaskEditSession(
             target: .new,
             draft: TaskDraft(date: day ?? state.newTaskDate, projectId: state.projectId)
@@ -94,12 +96,16 @@ extension TasksPage {
         store.send(.openDetails(taskId: id))
     }
 
-    /// While the details of a task are open at the side, they follow the selection.
+    /// While the details of a task are open at the side, they follow the selection, once it rests on a task.
     func showInPeek(_ cursor: MacListCursor<String>) {
+        following?.cancel()
         guard cursor.selected.count == 1, let id = cursor.current, rowIds.contains(id) else { return }
         let destination = MacDestination.item(kind: .task, id: id)
         guard case .item(.task, _)? = navigator.peeked, navigator.peeked != destination else { return }
-        navigator.open(destination, .peek)
+        following = Task {
+            guard (try? await Task.sleep(for: .milliseconds(120))) != nil else { return }
+            navigator.open(destination, .peek)
+        }
     }
 
     func act(_ action: TaskRowView.Action, on row: TaskRow) {
@@ -128,8 +134,8 @@ extension TasksPage {
         case .pickDate: popover = TaskPopover(kind: .date, anchor: anchor, ids: ids)
         case .pickProject: popover = TaskPopover(kind: .project, anchor: anchor, ids: ids)
         // One after the other: where each may go depends on where the one before went.
-        case .indent: rows.forEach { store.send(.indent(taskId: $0.id)) }
-        case .outdent: rows.reversed().forEach { store.send(.outdent(taskId: $0.id)) }
+        case .indent: TaskBulk.topmost(ids, in: groups).forEach { store.send(.indent(taskId: $0)) }
+        case .outdent: TaskBulk.topmost(ids, in: groups).reversed().forEach { store.send(.outdent(taskId: $0)) }
         case .askSemp:
             navigator.showSemp(about: rows.map { SempTarget(kind: .task, title: $0.title, itemId: $0.id) })
         case .delete: delete(rows)
@@ -145,9 +151,11 @@ extension TasksPage {
         store.send(ids.count == 1 ? .delete(taskId: ids[0]) : .deleteAll(taskIds: ids))
     }
 
-    /// `command` on the selected tasks.
+    /// `command` on the selected tasks. A menu takes its keys before the text the person writes in, in the peek or in a
+    /// search, gets them; there they are not about the list, and ⌘⌫ deletes to the start of the line.
     func performOnSelection(_ command: TaskCommand) {
-        perform(command, on: selection)
+        guard let text = WritingFocus.current else { return perform(command, on: selection) }
+        if command == .delete { text.deleteToBeginningOfLine(nil) }
     }
 }
 
@@ -247,6 +255,12 @@ struct TasksKeys: ViewModifier {
                 case .escape where page.selection.isEmpty && page.isSearching: page.closeSearch()
                 default: return false
                 }
+                return true
+            }
+            // The keyboard can leave an open card for a button of it; the card still ends with Escape.
+            .onMacKeyDown(isEnabled: !isIdle) { press in
+                guard press.key == .escape else { return false }
+                page.commit()
                 return true
             }
     }

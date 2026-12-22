@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -13,6 +14,8 @@ struct TaskQuickCreate: View {
     // MARK: - State
     @State private var draft: TaskDraft
     @State private var focus: TaskCard.Field? = .title
+    @State private var isSending = false
+    @State private var opensDetails = false
 
     // MARK: - Init
     init(projectId: String?, models: any ScreenModelFactory) {
@@ -22,15 +25,22 @@ struct TaskQuickCreate: View {
 
     // MARK: - Body
     var body: some View {
-        TaskCard(
-            draft: $draft,
-            isNew: true,
-            projects: store.state.projectOptions,
-            focus: $focus,
-            submit: { create(openDetails: false) },
-            finish: { navigator.endCreate() },
-            openDetails: { create(openDetails: true) }
-        )
+        VStack(alignment: .leading, spacing: 10) {
+            TaskCard(
+                draft: $draft,
+                isNew: true,
+                projects: store.state.projectOptions,
+                focus: $focus,
+                submit: { create(openDetails: false) },
+                finish: { navigator.endCreate() },
+                openDetails: { create(openDetails: true) }
+            )
+            .disabled(isSending)
+            if let notice = store.state.notice {
+                HintText(text: Text(verbatim: Optional(notice).macMessage).foregroundStyle(Theme.Colors.destructive))
+                    .accessibilityIdentifier(MacTasksIdentifiers.notice)
+            }
+        }
         .frame(width: 480)
         .padding(12)
         .observing(store) { effect in
@@ -40,16 +50,26 @@ struct TaskQuickCreate: View {
                 navigator.endCreate()
             }
         }
+        .onChange(of: store.state.saving) { _, saving in
+            guard isSending, !saving else { return }
+            isSending = false
+            // A refused task stays in the panel with the reason; one whose details open closes it with them.
+            if store.state.notice == nil, !opensDetails { navigator.endCreate() }
+        }
+        .onLeaving {
+            store.finishSaving { $0.saving }
+            return store.currentState.saving
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacTasksIdentifiers.quickCreate)
     }
 
-    /// The panel closes at once, or with the details of the task once it is stored.
+    /// Sends the task once; the panel closes when it is stored.
     private func create(openDetails: Bool) {
-        guard let add = draft.addAction(openDetails: openDetails) else { return }
+        guard !isSending, let add = draft.addAction(openDetails: openDetails) else { return }
+        store.send(.dismissNotice)
+        opensDetails = openDetails
+        isSending = true
         store.send(add)
-        guard !openDetails else { return }
-        store.finishSaving { $0.saving }
-        navigator.endCreate()
     }
 }

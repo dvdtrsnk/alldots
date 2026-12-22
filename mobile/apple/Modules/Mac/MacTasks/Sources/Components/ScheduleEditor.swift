@@ -18,6 +18,15 @@ struct TaskSchedule: Equatable {
     func from(_ time: String?) -> TaskSchedule {
         TaskSchedule(date: date, timeFrom: time, timeTo: time == nil ? nil : timeTo)
     }
+
+    /// With the times typed into the fields, where they are times.
+    func typing(from: String?, to end: String?) -> TaskSchedule {
+        TaskSchedule(
+            date: date,
+            timeFrom: from.flatMap(TypedTime.parse) ?? timeFrom,
+            timeTo: end.flatMap(TypedTime.parse) ?? timeTo
+        )
+    }
 }
 
 /// The popover of a task's date: the near days, a month to pick any other from and, where the task has a day, its time.
@@ -26,6 +35,8 @@ struct ScheduleEditor: View {
 
     // MARK: - Dependencies
     let schedule: TaskSchedule
+    /// Whether the popover is about tasks of different days, none of which is the picked one.
+    var hasMixedDays = false
     /// Whether the day can be taken away; a repeating task keeps one.
     var allowsNoDate = true
     /// Whether the popover sets the time too.
@@ -34,6 +45,11 @@ struct ScheduleEditor: View {
     var hasEnd = true
     let change: (TaskSchedule) -> Void
     let close: () -> Void
+
+    // MARK: - State
+    /// The times being typed. They are applied when their field is left, with a picked day, and as the popover closes.
+    @State private var typedFrom: String?
+    @State private var typedTo: String?
 
     // MARK: - Body
     var body: some View {
@@ -52,7 +68,7 @@ struct ScheduleEditor: View {
             }
             if allowsNoDate {
                 PopoverRow(
-                    isPicked: schedule.date == nil,
+                    isPicked: schedule.date == nil && !hasMixedDays,
                     identifier: MacTasksIdentifiers.dateChoicePrefix + "none",
                     action: { pick(nil) },
                     label: {
@@ -69,6 +85,13 @@ struct ScheduleEditor: View {
             }
         }
         .padding(8)
+        .onLeaving {
+            let new = typed
+            forgetTyped()
+            guard new != schedule else { return false }
+            change(new)
+            return true
+        }
     }
 }
 
@@ -79,14 +102,15 @@ private extension ScheduleEditor {
         HStack(spacing: 6) {
             PopoverSymbol(name: "clock")
             Text("tasks.editor.time", bundle: .module)
+            usualTimes
             Spacer(minLength: 4)
-            TimeField(time: schedule.timeFrom, identifier: MacTasksIdentifiers.timeFrom) {
+            TimeField(time: schedule.timeFrom, identifier: MacTasksIdentifiers.timeFrom, typed: $typedFrom) {
                 change(schedule.from($0))
             }
             if schedule.timeFrom != nil {
                 if hasEnd {
                     Text(verbatim: "–").foregroundStyle(.tertiary)
-                    TimeField(time: schedule.timeTo, identifier: MacTasksIdentifiers.timeTo) {
+                    TimeField(time: schedule.timeTo, identifier: MacTasksIdentifiers.timeTo, typed: $typedTo) {
                         change(TaskSchedule(date: schedule.date, timeFrom: schedule.timeFrom, timeTo: $0))
                     }
                 }
@@ -101,8 +125,38 @@ private extension ScheduleEditor {
         .frame(minHeight: 28)
     }
 
+    /// Morning, noon and the other usual starts.
+    var usualTimes: some View {
+        Menu {
+            ForEach(TaskTimeChoice.allCases, id: \.time) { choice in
+                Button(choice.title) {
+                    forgetTyped()
+                    change(schedule.from(choice.time))
+                }
+            }
+        } label: {
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .macHelp(Text("tasks.time.usual", bundle: .module))
+        .accessibilityIdentifier(MacTasksIdentifiers.timeUsual)
+    }
+
+    var typed: TaskSchedule { schedule.typing(from: typedFrom, to: typedTo) }
+
+    func forgetTyped() {
+        typedFrom = nil
+        typedTo = nil
+    }
+
     func pick(_ day: String?) {
-        change(schedule.on(day))
+        let new = typed.on(day)
+        forgetTyped()
+        change(new)
         close()
     }
 }

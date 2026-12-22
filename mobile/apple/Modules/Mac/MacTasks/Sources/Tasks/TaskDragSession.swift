@@ -64,7 +64,11 @@ struct TaskDropDelegate: DropDelegate {
     let move: @MainActor ([String], TaskDropPlace) -> Void
 
     // MARK: - DropDelegate
-    func validateDrop(info: DropInfo) -> Bool { isEnabled && session.isOwn() }
+    func validateDrop(info: DropInfo) -> Bool {
+        // Asked first, so that the drag is known as the list's own also where it may not be dropped.
+        let isOwn = session.isOwn()
+        return isEnabled && isOwn
+    }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         let found = place(info.location.y)

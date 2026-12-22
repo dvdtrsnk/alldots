@@ -40,7 +40,8 @@ extension TasksPage {
             .background { Color.clear.contentShape(.rect).onTapGesture { clickBeside() } }
             .onChange(of: cursor) { old, new in
                 if let id = new.current, id != old.current { proxy.scrollTo(id) }
-                showInPeek(new)
+                // A row that left the list hands the cursor on by itself; the peek stays on what the person is editing.
+                if old.current.map(rowIds.contains) ?? true { showInPeek(new) }
             }
             .onChange(of: state.tab) { _, _ in pendingTab = nil }
             .onChange(of: state.groups) { _, groups in showArrivals(in: groups) }
@@ -198,6 +199,7 @@ private extension TasksPage {
             ScheduleEditor(
                 schedule: TaskBulk.commonSchedule(of: rows),
                 allowsNoDate: rows.allSatisfy { $0.repeats == .never },
+                hasMixedDays: Set(rows.map(\.date)).count > 1,
                 change: { new in send(TaskBulk.reschedule(rows, from: TaskBulk.commonSchedule(of: rows), to: new)) },
                 close: { popover = nil }
             )
@@ -205,11 +207,12 @@ private extension TasksPage {
             LocalProjectPicker(
                 none: ProjectChoice(nil, title: String(localized: "tasks.editor.project.none", bundle: .module)),
                 projects: state.projectOptions.map { ProjectChoice($0) },
-                picked: rows.first?.projectId
-            ) { id in
-                send(rows.map { .moveToProject(taskId: $0.id, projectId: id) })
-                popover = nil
-            }
+                isPicked: { id in rows.allSatisfy { $0.projectId == id } },
+                pick: { id in
+                    send(rows.map { .moveToProject(taskId: $0.id, projectId: id) })
+                    popover = nil
+                }
+            )
         }
     }
 }

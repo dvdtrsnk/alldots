@@ -54,6 +54,7 @@ enum MacTasksIdentifiers {
     static let projectSearch = "tasks.projectSearch"
     static let timeFrom = "tasks.timeFrom"
     static let timeRemove = "tasks.timeRemove"
+    static let timeUsual = "tasks.timeUsual"
     static let timeTo = "tasks.timeTo"
 
     // MARK: - Details
