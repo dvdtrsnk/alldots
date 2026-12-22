@@ -7,7 +7,7 @@ import { runDetachedAsSystem } from "@alldots/shared";
 import { ConflictError, NotFoundError } from "../errors.js";
 import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
-import { takeOverSpaceEventSource } from "./calendarSourceTakeover.js";
+import { takeOverAfterCommittedChange } from "./calendarSourceTakeover.js";
 import { decideProposal, getOpenProposal } from "./eventMergeProposals.js";
 import { getEventRemoteState } from "./sync/calendarSyncStore.js";
 import {
@@ -66,6 +66,6 @@ export async function acceptMergeProposal(
     if ((await activeMembership(pool, proposal.spaceId, userId)) === null) throw new NotFoundError("Not found");
     throw notMergeable("spaceEventGone");
   }
-  await takeOverSpaceEventSource(pool, proposal.spaceId, target.eventId);
+  await takeOverAfterCommittedChange(pool, userId, proposal.spaceId);
   return { spaceId: proposal.spaceId, eventId: target.eventId };
 }

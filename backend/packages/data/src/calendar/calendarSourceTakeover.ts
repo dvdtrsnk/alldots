@@ -7,6 +7,7 @@ import { getItemById, lockItemForShare } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listEventsAwaitingSource, takeOverEndedSource, type AwaitingSourceFilter } from "./calendarBindingStore.js";
+import { logger } from "./logger.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "./syncedEventKeys.js";
 
 /**
@@ -44,4 +45,19 @@ export async function takeOverAwaitingSources(
     withTransaction(pool, (client) => listEventsAwaitingSource(client, userId, filter)),
   );
   for (const { spaceId, eventId } of awaiting) await takeOverSpaceEventSource(pool, spaceId, eventId);
+}
+
+/**
+ * `takeOverAwaitingSources` of one space after a request's own change committed. A failure is logged and not reported
+ * as the failure of that change; the member's next sync pass makes the takeover.
+ */
+export async function takeOverAfterCommittedChange(pool: Pool, userId: string, spaceId: string): Promise<void> {
+  try {
+    await takeOverAwaitingSources(pool, userId, { spaceId });
+  } catch (error) {
+    logger.error(
+      { spaceId, userId, errorName: error instanceof Error ? error.name : typeof error },
+      "Failed to take over the source of truth of space events",
+    );
+  }
 }

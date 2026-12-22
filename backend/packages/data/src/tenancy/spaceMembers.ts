@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { endMemberSourceOfTruthBindings } from "../calendar/calendarBindingStore.js";
-import { takeOverAwaitingSources } from "../calendar/calendarSourceTakeover.js";
+import { takeOverAfterCommittedChange } from "../calendar/calendarSourceTakeover.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import {
@@ -67,7 +67,7 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
     change: { kind: "space_role_changed", role },
   });
   // A member who may write now may take over an Event without a source of truth.
-  if (role === "editor") await takeOverAwaitingSources(pool, action.memberUserId, { spaceId: action.spaceId });
+  if (role === "editor") await takeOverAfterCommittedChange(pool, action.memberUserId, action.spaceId);
 }
 
 export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): Promise<void> {
@@ -104,7 +104,7 @@ export async function transferSpaceOwnership(
     userIds: [action.newOwnerUserId],
     change: { kind: "space_role_changed", role: "owner" },
   });
-  await takeOverAwaitingSources(pool, action.newOwnerUserId, { spaceId: action.spaceId });
+  await takeOverAfterCommittedChange(pool, action.newOwnerUserId, action.spaceId);
 }
 
 export async function leaveSpace(pool: Pool, spaceId: string, userId: string): Promise<void> {

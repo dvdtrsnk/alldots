@@ -346,12 +346,13 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     ended one. An Event that was never attached gets none. It runs in a transaction of the space after the pairing job
     or an accepted merge proposal paired a copy, after a member became an `editor` or the owner, and at each pass of a
     member's sync for the Events their writable `observer` bindings wait on, which covers the pairing at the sync, a
-    calendar that became writable and a takeover an earlier run failed to make.
+    calendar that became writable and a takeover an earlier run failed to make. After a request (an accept, a role
+    change, an ownership transfer) a failed takeover is logged and left to that pass.
   - **One Event at a time.** An ending with its handover and a takeover each hold the Event's `sourceOfTruth` rows,
     ended ones included, `FOR UPDATE` until they commit; an ending holds them for every Event it ends a binding of,
     whatever its role, before it changes a row. So the second of two sees what the first committed, and the successor's
     membership is read without a lock: a change of that membership that ends bindings waits for the same rows. The
-    sync's lookup of waiting Events holds those rows `FOR SHARE` first, so an ending that is still open is not read as
+    lookup of waiting Events holds those rows `FOR SHARE` first, so an ending that is still open is not read as
     an active source. A takeover holds the Event's item `FOR SHARE` before the rows.
   - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
     id) answers every binding of the Event (the series master for an occurrence), active and ended, as

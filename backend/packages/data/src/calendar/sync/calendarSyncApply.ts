@@ -295,8 +295,10 @@ interface BatchOutcome {
  * and then stored in the member's tenant, in two transactions, before the Event batches. A state whose binding ended
  * is deleted and its remote event is applied as one the pass does not know.
  *
- * After each committed batch, with no transaction open, the personal Events it created are looked up among the live
- * Events of the member's spaces, and each lookalike with another UID gets a merge proposal (`eventMergeProposals.ts`).
+ * A batch that creates personal Events queues `calendarMergeProposals` for them in its transaction; that job proposes
+ * their merges with lookalike space Events (`eventMergeProposals.ts`). Before the batches, a space Event without a
+ * source of truth that a writable observer binding of the member waits on gets its successor
+ * (`calendarSourceTakeover.ts`).
  *
  * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, and
  * re-reads the remote state of its Events. An Event whose snapshot equals the fetched one writes nothing; one whose

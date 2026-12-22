@@ -23,7 +23,6 @@ import {
   lockSpaceForMembershipChange,
   lockSpaceMemberships,
   setCalendarWriteThrough,
-  setMembershipRole,
   type MembershipRole,
 } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
@@ -561,15 +560,33 @@ describe("taking the source of truth over later", () => {
     expect(await rolesOf(world, eventId)).toEqual([{ ...A_ENDED, state: "active" }, B_OBSERVER]);
   });
 
-  it("makes on the member's next pass a takeover no trigger made", async () => {
+  it("keeps a role change whose takeover failed, and the member's next pass makes it", async () => {
     const world = await newWorld({ b: "viewer" });
     const eventId = await attachedLunch(world, []);
     await pairB(world);
     await leave(world, world.a);
-    // The role changed without the takeover that follows it, as when that one failed.
-    await asSystem(() =>
-      withTransaction(pool, (client) => setMembershipRole(client, world.space, world.b.userId, "editor")),
+    await admin.query(
+      `CREATE FUNCTION fail_takeover() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN RAISE EXCEPTION 'takeover failed'; END $$`,
     );
+    await admin.query(
+      `CREATE TRIGGER fail_takeover BEFORE UPDATE ON space_event_bindings FOR EACH ROW
+         WHEN (NEW.role = 'sourceOfTruth' AND OLD.role = 'observer') EXECUTE FUNCTION fail_takeover()`,
+    );
+    try {
+      await asSystem(() =>
+        changeSpaceMemberRole(pool, {
+          spaceId: world.space,
+          actorUserId: world.owner.userId,
+          memberUserId: world.b.userId,
+          role: "editor",
+        }),
+      );
+    } finally {
+      await admin.query("DROP TRIGGER fail_takeover ON space_event_bindings");
+      await admin.query("DROP FUNCTION fail_takeover()");
+    }
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_OBSERVER]);
 
     await pass(world.b);
 
