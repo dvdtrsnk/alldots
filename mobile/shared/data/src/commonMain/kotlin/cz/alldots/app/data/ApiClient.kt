@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.DebugNetwork
 import cz.alldots.app.core.FailureKind
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
@@ -94,7 +95,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         extraHeaders: List<Pair<String, String>> = emptyList(),
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
-    ): ApiResponse = try {
+    ): ApiResponse = whileBlocked(ApiResponse.Failure(FailureKind.UNAVAILABLE, null)) ?: try {
         http.prepareRequest {
             this.method = method
             url("$serverUrl$path")
@@ -127,7 +128,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         token: String?,
         body: RawBody,
         extraHeaders: List<Pair<String, String>>,
-    ): ApiResponse = try {
+    ): ApiResponse = whileBlocked(ApiResponse.Failure(FailureKind.UNAVAILABLE, null)) ?: try {
         http.prepareRequest {
             method = HttpMethod.Post
             url("$serverUrl$path")
@@ -149,6 +150,9 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
     } catch (_: Exception) {
         ApiResponse.Failure(FailureKind.UNAVAILABLE, null)
     }
+
+    /** [answer], the one of a request that got none, while [DebugNetwork] blocks the network; else `null`. */
+    private fun <T> whileBlocked(answer: T): T? = answer.takeIf { DebugNetwork.blocked }
 
     /**
      * The body of an error answer, or `null` when it cannot be read: the status alone still decides the failure, so
@@ -173,7 +177,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         token: String?,
         maxBytes: Long? = null,
         requestTimeoutMillis: Long? = null,
-    ): ApiBytesResponse = try {
+    ): ApiBytesResponse = whileBlocked(ApiBytesResponse.Failure(FailureKind.UNAVAILABLE, null)) ?: try {
         http.prepareRequest {
             method = HttpMethod.Get
             url("$serverUrl$path")
@@ -214,6 +218,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
         token: String,
         session: suspend (DefaultClientWebSocketSession) -> Unit,
     ): SocketEnd {
+        if (DebugNetwork.blocked) return SocketEnd.Failed
         val stopping = CompletableDeferred<Unit>()
         // Outside the caller's job: cancelling the caller would otherwise tear the connection down before the close
         // frame is out. A supervisor, so that nothing the socket does can fail the client itself; completed at once,

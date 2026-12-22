@@ -53,6 +53,11 @@ machine does not grant; give no other target its own destinations.
   allows only the system modules listed in `apple.systemModules` of
   `mobile/scripts/architecture-policy.json` (`Combine`, `Foundation`,
   `SwiftUI`, `Synchronization`, `XCTest`), so either import fails it.
+- A screen pushed on a tab's stack lists the trailing items of its navigation bar with
+  `.trailingBarItems([BarItem])` from DesignSystem on its root `body`, never with `.toolbar`: the items are in the
+  bar from the first frame of the push on iOS and a toolbar on macOS (the ADR
+  `2026-12-21-mobile-pushed-screens-list-their-trailing-bar-items-through-the-design-system`). Sheets keep
+  `.toolbar`. One screen has one list, so a child hands its state up to the screen that owns the bar.
 - Prefer SwiftUI API that both platforms have over a branch per platform:
   `AboutScreen` places its Done button with the semantic
   `ToolbarItem(placement: .confirmationAction)`, which builds for both.
@@ -227,7 +232,7 @@ Kotlin Apple targets and the check in `mobile/scripts/kmp-framework`, which
 `APPLE-IDENTITY` does not compare. Never write an `ARCHS` or deployment-target
 value outside `Tuist/ProjectDescriptionHelpers/`. External packages
 are pinned exactly in `Tuist/Package.swift` (Factory 2.5.1 as `FactoryKit`,
-NavigatorUI 1.4.6), and `Tuist/Package.resolved`, which `mobile/.gitignore`
+NavigatorUI 2.1.5), and `Tuist/Package.resolved`, which `mobile/.gitignore`
 keeps in the repository, records the resolved revisions.
 
 ## 7. Verify both destinations
@@ -263,6 +268,8 @@ Without that flag the UI tests, which run on iOS only, compile but do not run.
       platforms really differ, a view-level one sits in a small DesignSystem
       view modifier.
 - [ ] Every list row that is a `Button` uses `.listRowButton()`.
+- [ ] A pushed screen's trailing bar items are one `.trailingBarItems(...)` list on its root `body`, not a
+      `.toolbar`.
 - [ ] No new import or Tuist dependency outside the table in §2; `SharedSDK`
       only in CoreKit's Sources and Tests.
 - [ ] No closure handed to NavigatorUI captures the scene view, and the

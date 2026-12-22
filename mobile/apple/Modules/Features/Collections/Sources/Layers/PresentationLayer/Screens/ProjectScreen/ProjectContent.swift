@@ -15,19 +15,22 @@ struct ProjectContent: View {
     let send: (ItemAction) -> Void
     let show: (ProjectDestination) -> Void
     let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// The screen's, which shows the check that ends the editing in its bar.
+    let noteFocus: NoteEditorFocus
+    /// The screen's, whose bar has the settings button.
+    @Binding var isShowingSettings: Bool
 
     // MARK: - State
-    @State private var isShowingSettings = false
     /// The sections the person opened or closed from what the page shows by default.
     @State private var flipped: Set<PageSection> = []
-    /// Set while the notes are edited or their blocks are selected: the page then offers the check that ends it.
-    @StateObject private var noteFocus = NoteEditorFocus()
+    /// Counts the sections the person opened or closed, for their haptic.
+    @State private var folds = 0
     @Environment(\.spaceControls)
     private var controls
 
     /// The sections that open and close.
     enum PageSection: Hashable {
-        case subprojects, related, content
+        case subprojects, related
 
         var isOpenByDefault: Bool { self != .related }
     }
@@ -52,17 +55,7 @@ struct ProjectContent: View {
             .padding(.vertical, Theme.Spacing.medium)
         }
         .scrollDismissesKeyboard(.interactively)
-        .toolbar {
-            if noteFocus.isActive {
-                ToolbarItem(placement: .primaryAction) { NoteFocusDoneButton(focus: noteFocus) }
-            } else {
-                PlainToolbarItem(placement: .primaryAction) {
-                    Button { isShowingSettings = true } label: { Image(systemName: "slider.horizontal.3") }
-                        .accessibilityLabel(Text("project.settings", bundle: .module))
-                        .accessibilityIdentifier(CollectionsIdentifiers.projectSettings)
-                }
-            }
-        }
+        .foldFeedback(folds)
         .noteFormatBar(noteFocus)
         .closeOfferAlert(state.project, isEnabled: !isShowingSettings, send: send)
         .sheet(isPresented: $isShowingSettings) {
@@ -134,14 +127,13 @@ private extension ProjectContent {
         ) { send(.navigate(.openRelated(databaseId: collection.databaseId))) }
     }
 
-    /// The notes of the project, edited in place.
+    /// The notes of the project, edited in place under a heading that does not fold.
     var contentSection: some View {
-        ProjectSection(
-            title: "project.content",
-            indentsContent: false,
-            isOpen: binding(.content),
-            identifier: CollectionsIdentifiers.projectContent
-        ) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+            Divider()
+            ProjectHeading(title: "project.content")
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(CollectionsIdentifiers.projectContent)
             NoteEditorFactory.editor(
                 variant: .light,
                 focus: noteFocus,
@@ -150,6 +142,7 @@ private extension ProjectContent {
             )
             .id(header.itemId)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Whether `section` is open: as the page shows it by default, unless the person flipped it.
@@ -157,6 +150,7 @@ private extension ProjectContent {
         Binding(
             get: { flipped.contains(section) != section.isOpenByDefault },
             set: { isOpen in
+                folds += 1
                 if isOpen == section.isOpenByDefault { flipped.remove(section) } else { flipped.insert(section) }
             }
         )

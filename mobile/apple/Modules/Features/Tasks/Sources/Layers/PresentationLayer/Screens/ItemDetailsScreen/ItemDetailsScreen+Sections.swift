@@ -301,7 +301,7 @@ extension ItemDetailsScreen {
             Text(title, bundle: .module)
             if let detail { Text(detail) }
         } icon: {
-            IconTile(symbol: symbol, tint: tint)
+            AppIconTile(symbol: symbol, tint: tint, size: 28)
         }
     }
 }

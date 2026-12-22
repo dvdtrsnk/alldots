@@ -117,7 +117,7 @@ final class JournalFormattingTests: XCTestCase {
         XCTAssertEqual(message("journal.events.none"), "Žádné události")
         XCTAssertEqual(message("journal.week"), "Týden %lld")
         XCTAssertEqual(message("journal.quarter"), "%lld. kvartál")
-        XCTAssertEqual(message("journal.subtitle.month"), "Celý měsíc")
+        XCTAssertEqual(message("journal.notes"), "Obsah")
     }
 
     // MARK: - Helpers

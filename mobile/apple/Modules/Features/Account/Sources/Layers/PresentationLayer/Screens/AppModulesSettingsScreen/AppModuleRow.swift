@@ -38,12 +38,7 @@ struct AppModuleRow: View {
     private var label: some View {
         HStack(spacing: Theme.Spacing.medium) {
             HStack(spacing: Theme.Spacing.medium) {
-                Image(systemName: module.key.symbol)
-                    .font(.callout)
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(module.key.tileColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .accessibilityHidden(true)
+                AppIconTile(symbol: module.key.symbol, tint: module.key.tileColor)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: module.key.name)
                     Text(verbatim: module.key.summary)

@@ -243,12 +243,7 @@ private extension ProfileScreen {
 
     func tile(_ tile: ProfileTile, title: LocalizedStringKey, subtitle: String?) -> some View {
         HStack(spacing: Theme.Spacing.medium) {
-            Image(systemName: tile.symbol)
-                .font(.callout)
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(tile.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .accessibilityHidden(true)
+            AppIconTile(symbol: tile.symbol, tint: tile.color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title, bundle: .module)
                 if let subtitle {

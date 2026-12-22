@@ -31,16 +31,7 @@ struct RecordingsScreen: View {
             .background(Theme.Colors.groupedBackground)
             .navigationTitle(Text("recordings.title", bundle: .module))
             .navigationBarBackButtonHidden(recorder.state.busy)
-            .toolbar {
-                if viewModel.state.showsRecorder(recorder.state) {
-                    PlainToolbarItem(placement: .primaryAction) {
-                        Button { importing = true } label: { Image(systemName: "square.and.arrow.up") }
-                            .disabled(recorder.state.phase != .idle)
-                            .accessibilityLabel(Text("recordings.import", bundle: .module))
-                            .accessibilityIdentifier(RecordingsIdentifiers.importButton)
-                    }
-                }
-            }
+            .trailingBarItems(barItems)
             .safeAreaInset(edge: .bottom) {
                 if viewModel.state.showsRecorder(recorder.state) {
                     RecorderPanel(recorder: recorder, context: .noEvent, showsRecordButton: !viewModel.state.readOnly)
@@ -59,6 +50,16 @@ struct RecordingsScreen: View {
 
 // MARK: - Subviews
 private extension RecordingsScreen {
+
+    var barItems: [BarItem] {
+        guard viewModel.state.showsRecorder(recorder.state) else { return [] }
+        return [.button(
+            id: RecordingsIdentifiers.importButton,
+            label: String(localized: "recordings.import", bundle: .module),
+            systemImage: "square.and.arrow.up",
+            isEnabled: recorder.state.phase == .idle
+        ) { importing = true }]
+    }
 
     @ViewBuilder var content: some View {
         switch viewModel.state.phase {

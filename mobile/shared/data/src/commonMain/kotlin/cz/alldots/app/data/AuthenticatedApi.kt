@@ -272,7 +272,10 @@ class AuthenticatedApi(
             spaces.refreshAfter(response.status, spaceId)
         }
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
-        if (response is ApiResponse.Success && announces(HttpMethod.Post, path)) changes.announce()
+        if (response is ApiResponse.Success) {
+            if (OfflineRoutes.changesKept(HttpMethod.Post, path)) offline?.wrote()
+            if (announces(HttpMethod.Post, path)) changes.announce()
+        }
         return response
     }
 

@@ -15,11 +15,14 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -97,15 +100,6 @@ private val OTHER_READS = listOf(
     OVERVIEW_READ,
     RELATED_READ,
     SCHEMA_READ,
-)
-
-/** What the device answers the reads that name Books with while the list is not loaded: what the server omits. */
-private val WITHOUT_BOOKS = mapOf(
-    CATALOG_READ to CATALOG_WITHOUT_BOOKS,
-    OVERVIEW_READ to OVERVIEW_WITHOUT_BOOKS,
-    TASK_READ to TASK_WITHOUT_BOOK,
-    RELATED_READ to RELATED_WITHOUT_BOOKS,
-    SCHEMA_READ to LAUNCH_SCHEMA_WITHOUT_BOOKS,
 )
 
 /** What the device answers the same reads with once the list is loaded and Books is on. */
@@ -282,18 +276,12 @@ class AppModulesLaunchTest {
             server.books = false
 
             val launch = launch()
-            // Before the list is loaded the device answers nothing of the databases of an app module, whatever the
-            // server did, and the rest as before.
+            // Without a connection nothing says that Books was switched off, so the device answers by the list it kept,
+            // which has Books on: the databases of the app module, the note pages and the answers that name them.
             server.reachable = false
-            BOOKS_READS.forEach { assertFalse(launch.isKept(it), "${it.path} before the list") }
-            OTHER_READS.forEach { assertTrue(launch.isKept(it), "${it.path} before the list") }
-            // The note pages are the same: the page of a book is not answered, the page of a task is.
-            assertNull(launch.keptPage("b1"))
+            (BOOKS_READS + OTHER_READS).forEach { assertTrue(launch.isKept(it), "${it.path} without a connection") }
+            assertEquals("Page of b1", launch.keptPage("b1"))
             assertEquals("Page of t1", launch.keptPage("t1"))
-            // The answers that list databases and hold relations are the server's answers for Books being off.
-            WITHOUT_BOOKS.forEach { (request, shown) ->
-                assertEquals(Json.parseToJsonElement(shown), launch.keptBody(request), "${request.path} before")
-            }
             server.reachable = true
             launch.api.loadedAppModules.refresh()
 
@@ -303,6 +291,65 @@ class AppModulesLaunchTest {
             (BOOKS_READS + OTHER_READS).forEach { assertFalse(launch.isKept(it), "${it.path} after the list") }
             listOf("b1", "t1").forEach { assertNull(launch.keptPage(it), "the page of $it after the list") }
             assertEquals(BOOKS_ON_LIST + (AppModuleKey.BOOKS to false), launch.keptList())
+        }
+
+    @Test fun `a process without a connection goes by the kept list that leaves an app module off`() =
+        runTest {
+            server.books = false
+            firstLaunch()
+            val launch = launch()
+            server.reachable = false
+
+            assertTrue(launch.isKept(OTHER_READS.first()))
+            assertFalse(launch.isKept(BOOKS_READS.first()))
+            assertTrue(launch.api.loadedAppModules.isLoaded())
+            assertEquals(false, AppModuleKey.BOOKS in launch.api.loadedAppModules.enabled.first())
+            assertEquals(true, AppModuleKey.MOVIES in launch.api.loadedAppModules.enabled.first())
+            assertEquals(0, launch.api.appModuleSwitches())
+        }
+
+    @Test fun `the read that adopts the kept list does not wait for the windows to be told`() =
+        runTest {
+            firstLaunch()
+            val launch = launch()
+            server.reachable = false
+            launch.api.send(HttpMethod.Get, "/api/mail/threads")
+            val before = testScheduler.currentTime
+
+            assertTrue(launch.isKept(OTHER_READS.first()))
+
+            assertEquals(before, testScheduler.currentTime)
+        }
+
+    @Test fun `a process that learned it is offline from a request outside the offline set goes by the kept list`() =
+        runTest {
+            firstLaunch()
+            val launch = launch()
+            server.reachable = false
+
+            launch.api.send(HttpMethod.Get, "/api/mail/threads")
+
+            assertTrue(launch.isKept(BOOKS_READS.first()))
+            assertEquals("Page of b1", launch.keptPage("b1"))
+        }
+
+    @Test fun `a note page read that adopts the kept list tells the windows`() =
+        runTest {
+            firstLaunch()
+            val launch = launch()
+            var told = 0
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                launch.layer.changes.collect { told += 1 }
+            }
+            server.reachable = false
+            launch.api.send(HttpMethod.Get, "/api/mail/threads")
+            runCurrent()
+            assertEquals(0, told)
+
+            assertEquals("Page of t1", launch.keptPage("t1"))
+            runCurrent()
+
+            assertEquals(1, told)
         }
 
     @Test fun `a read of an app module's database before the list is loaded goes to the server alone`() =
@@ -323,8 +370,7 @@ class AppModulesLaunchTest {
             firstLaunch()
             val launch = launch()
             server.reachable = false
-            BOOKS_READS.forEach { assertFalse(launch.isKept(it), "${it.path} before the list") }
-            assertNull(launch.keptPage("b1"))
+            BOOKS_READS.forEach { assertTrue(launch.isKept(it), "${it.path} without a connection") }
             server.reachable = true
 
             launch.api.loadedAppModules.refresh()
@@ -378,13 +424,13 @@ class AppModulesLaunchTest {
         assertEquals(0, launch.api.appModuleSwitches())
     }
 
-    @Test fun `an item that a list holds is not answered from that copy while its database is held back`() = runTest {
+    @Test fun `an item that a list holds is answered from that copy without a connection`() = runTest {
         firstLaunch()
         val launch = launch()
         val unseen = read(HttpMethod.Get, "/api/items/b2")
         server.reachable = false
 
-        assertFalse(launch.isKept(unseen))
+        assertTrue(launch.isKept(unseen))
 
         server.reachable = true
         launch.api.loadedAppModules.refresh()
@@ -425,7 +471,7 @@ class AppModulesLaunchTest {
             BOOKS_READS.forEach { assertFalse(launch.isKept(it), "${it.path} offline") }
         }
 
-    @Test fun `the related list and the page of an item that no kept answer places are held back before the list`() =
+    @Test fun `the related list and page of an item that no answer places are answered offline`() =
         runTest {
             val first = launch()
             first.api.send(CATALOG_READ.method, CATALOG_READ.path, CATALOG_READ.query)
@@ -435,7 +481,7 @@ class AppModulesLaunchTest {
             val launch = launch()
             server.reachable = false
 
-            unplaced.forEach { assertFalse(launch.isKept(it), "${it.path} before the list") }
+            unplaced.forEach { assertTrue(launch.isKept(it), "${it.path} without a connection") }
 
             server.reachable = true
             launch.api.loadedAppModules.refresh()
@@ -519,7 +565,9 @@ class AppModulesLaunchTest {
             assertEquals(BOOKS_ON_LIST, launch.keptList(), reason)
             (BOOKS_READS + OTHER_READS).forEach { assertTrue(launch.keepsAnswerOf(it), "$reason: ${it.path}") }
             server.reachable = false
-            assertFalse(launch.isKept(BOOKS_READS.first()), reason)
+            // A read that finds no connection cannot tell that the app module was switched off, so the list the device
+            // kept, which has it on, is what the screens go by.
+            assertTrue(launch.isKept(BOOKS_READS.first()), reason)
             assertTrue(launch.isKept(OTHER_READS.first()), reason)
         }
 

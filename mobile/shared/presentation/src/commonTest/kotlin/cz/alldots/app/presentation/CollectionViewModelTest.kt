@@ -52,6 +52,12 @@ class CollectionViewModelTest : MainDispatcherTest() {
     private val beta = projectItem("p2", "Beta", "done", "2026-10-01")
     private val gamma = projectItem("p3", "Gamma", "inProgress")
 
+    @Test fun `the first query is the one the offline warm-up reads ahead`() = runTest(dispatcher) {
+        fake.queryAnswer = { _, _ -> page(alpha) }
+        open()
+        assertEquals(listOf(projectsDb.openingQuery()), fake.queries)
+    }
+
     @Test fun `starts loading then shows the rows of the default quick filter`() = runTest(dispatcher) {
         fake.queryAnswer = { _, _ -> page(alpha, beta) }
         val vm = factory.collectionViewModel(CollectionTarget.Whole("projects", null))

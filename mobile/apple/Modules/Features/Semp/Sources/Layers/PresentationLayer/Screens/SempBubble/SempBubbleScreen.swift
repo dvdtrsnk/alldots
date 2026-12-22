@@ -23,6 +23,7 @@ struct SempBubbleScreen: View {
     private var sideName = SempBubbleSide.right.rawValue
     @AppStorage(AppPreferenceKeys.sempBubbleY)
     private var restingY: Double = -1
+    @Namespace private var liquid
     @State private var drag = SempBubbleDrag()
     /// Set while a bubble let go is on its way back into its dock, where it is shown until it arrives.
     @State private var returning = false
@@ -61,11 +62,17 @@ struct SempBubbleScreen: View {
             let center = center(placement, origin: origin)
             ZStack(alignment: .topLeading) {
                 if let hover = drag.hover { highlight(hover.frame, origin: origin) }
-                bubble(placement, center: center)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { reportFrame($0) }
-                    .position(center)
-                    .animation(.spring(duration: 0.5, bounce: 0.25), value: dock)
-                    .gesture(dragGesture(placement, origin: origin))
+                if let dock, showsDockedGhost { dockedBacking(dock, origin: origin) }
+                GlassEffectContainer(spacing: SempBubblePlacement.diameter * 0.9) {
+                    ZStack(alignment: .topLeading) {
+                        if let dock, showsDockedGhost { dockedGhost(dock, origin: origin) }
+                        bubble(placement, center: center)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { reportFrame($0) }
+                            .position(center)
+                            .animation(.spring(duration: 0.5, bounce: 0.25), value: dock)
+                            .gesture(dragGesture(placement, origin: origin))
+                    }
+                }
                 if let toast = viewModel.state.toast { toastView(toast).frame(maxWidth: .infinity, alignment: .top) }
             }
         }
@@ -93,6 +100,36 @@ private extension SempBubbleScreen {
         dock == nil || drag.moved || returning
     }
 
+    /// Whether a second glass drop stays in the dock while the bubble is pulled out of it or on its way back, so
+    /// the two blend into one liquid and split apart (or flow together again) as the distance between them changes.
+    var showsDockedGhost: Bool {
+        drag.moved || returning
+    }
+
+    /// Covers the button the system draws in the dock, whose icon and rim would otherwise show through the drop.
+    func dockedBacking(_ dock: CGRect, origin: CGPoint) -> some View {
+        Circle()
+            .fill(.regularMaterial)
+            .frame(width: dock.width, height: dock.height)
+            .position(x: dock.midX - origin.x, y: dock.midY - origin.y)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// The drop left in the dock, exactly over the button the system draws there.
+    func dockedGhost(_ dock: CGRect, origin: CGPoint) -> some View {
+        let home = CGPoint(x: dock.midX - origin.x, y: dock.midY - origin.y)
+        return Image(systemName: "sparkles")
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(.primary)
+            .frame(width: dock.width, height: dock.height)
+            .glassEffect(.regular, in: Circle())
+            .glassEffectID("dock", in: liquid)
+            .position(home)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     var diameter: CGFloat {
         dock?.width ?? SempBubblePlacement.diameter
     }
@@ -117,6 +154,7 @@ private extension SempBubbleScreen {
         .frame(width: diameter, height: diameter)
         .contentShape(Circle())
         .glassEffect(showsFace ? .regular.interactive() : .identity, in: Circle())
+        .glassEffectID("bubble", in: liquid)
         .zoomSource(SempScreenFactory.bubbleTransitionID, in: zoom)
         .overlay(Circle().stroke(Theme.Colors.accent, lineWidth: drag.armed ? 3 : 0))
         .scaleEffect(drag.armed ? 1.1 : (drag.moved ? 1.06 : 1))
