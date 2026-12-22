@@ -165,7 +165,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - "This and all future events" of a local series with `recurrence` (not an occurrence item, not a raw-rule series, not
   in an account calendar: `409 conflict`; an unknown or foreign id `404`) is two routes, each one transaction through
   the choke point that locks the series row before any of its occurrence items. The series' first day is its first
-  rule day on or after its `date`.
+  rule day on or after its `date`. A space series with an active `sourceOfTruth` binding (*Calendar bindings*) follows a
+  member's calendar as a series there does, so both routes refuse it with the same `409 conflict`, to that member and to
+  everyone else, whatever the member's switch says; once the binding ended they serve it. They read the binding without
+  a lock, since they hold the series row and the bound sync locks the binding first.
   - `POST /api/events/series/:seriesId/end` `{ from }` (`200 { ended: true }`): a `from` on or before the first day
     trashes the series row as a delete of it does; otherwise the series' `recurrenceEnd` becomes the day before `from`
     (an earlier end stays) and its live occurrence items with `occurrenceDate >= from` are trashed. A repeated call,

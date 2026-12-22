@@ -39,6 +39,7 @@ export async function databaseArchiveWithClient(
   id: string,
   actingUserId?: string,
 ): Promise<DatabaseRow> {
+  assertMemberMayWrite();
   await requireRollupCoordinationTransaction(client);
   const database = await databasesStore.archiveDatabase(client, id);
   await enqueueDependentRollupRecomputes(client, database.id);
@@ -56,6 +57,7 @@ export async function databaseRestoreWithClient(
   id: string,
   actingUserId?: string,
 ): Promise<DatabaseRow> {
+  assertMemberMayWrite();
   await requireRollupCoordinationTransaction(client);
   const database = await databasesStore.restoreDatabase(client, id);
   await enqueueDependentRollupRecomputes(client, database.id);
