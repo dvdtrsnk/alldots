@@ -4,7 +4,7 @@ import CoreKit
 /// The week and the day hour by hour. A run of days (`span`) is in view; two fingers across move it smoothly and it
 /// comes to rest on the next run, two fingers up and down scroll the hours, and a pinch makes the hours taller. Each
 /// day is drawn once and then only moved, so a scroll costs no drawing.
-final class CalendarTimelineView: NSView {
+final class CalendarTimelineView: CalendarGridView {
 
     // MARK: - Input
     struct Input: Equatable {
@@ -23,8 +23,7 @@ final class CalendarTimelineView: NSView {
         var hourHeight = TimelineMetrics.standardHourHeight
     }
 
-    // MARK: - Dependencies
-    weak var actions: (any CalendarGridActions)?
+    // MARK: - Properties
     /// How many days are in view: 7, or 1.
     let span: Int
 
@@ -105,6 +104,7 @@ final class CalendarTimelineView: NSView {
         let old = input
         guard new != old else { return }
         input = new
+        if old.isAnchored, !new.isAnchored { takeKeyboard() }
         if new.hourHeight != metrics.hourHeight, gesture.pinch == nil {
             setHourHeight(new.hourHeight, keeping: scroll.contentView.bounds.height / 3)
         }
@@ -114,6 +114,10 @@ final class CalendarTimelineView: NSView {
         // An edit beside the item moved it out of the visible hours: they follow it, and what stands beside it stays.
         if new.isAnchored, new.version != old.version, let key = new.selectedKey, let day = new.selectedDay {
             reveal(key, on: day)
+        }
+        // The form of an event made with a command stands beside its block, which can be at any hour.
+        if new.isAnchored, !old.isAnchored, let draft = new.draft, !draft.allDay {
+            reveal(minutes: draft.start...max(draft.start, draft.endDay > draft.day ? draft.start + 60 : draft.end))
         }
         tellAnchor()
     }

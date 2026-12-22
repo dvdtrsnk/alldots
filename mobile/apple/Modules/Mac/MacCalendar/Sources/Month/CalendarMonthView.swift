@@ -3,7 +3,7 @@ import CoreKit
 
 /// The month as weeks under each other in one endless scroll, which comes to rest at the beginning of a week. The month
 /// that fills most of the view is the one the calendar is on.
-final class CalendarMonthView: NSView {
+final class CalendarMonthView: CalendarGridView {
 
     // MARK: - Input
     struct Input: Equatable {
@@ -20,9 +20,6 @@ final class CalendarMonthView: NSView {
         var drag: CalendarDrag?
         var draft: CalendarDraft?
     }
-
-    // MARK: - Dependencies
-    weak var actions: (any CalendarGridActions)?
 
     // MARK: - Views
     let names = CalendarWeekdayNames()
@@ -77,6 +74,7 @@ final class CalendarMonthView: NSView {
     // MARK: - Input
     func show(_ new: Input) {
         guard new != input else { return }
+        if input.isAnchored, !new.isAnchored { takeKeyboard() }
         input = new
         refresh()
         tellAnchor()

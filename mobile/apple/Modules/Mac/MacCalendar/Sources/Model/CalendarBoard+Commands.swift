@@ -48,6 +48,20 @@ extension CalendarBoard {
         send(.edit(.pasteAt(day: day.key, rawStart: minutes)))
     }
 
+    func edit(_ command: CalendarEditCommand) {
+        switch command {
+        case .paste: paste()
+        case .cut: selectedItem.map { copy($0, cutting: true) }
+        case .copy: selectedItem.map { copy($0, cutting: false) }
+        case .delete: selectedItem.map(delete)
+        }
+    }
+
+    func canEdit(_ command: CalendarEditCommand) -> Bool {
+        guard command != .paste else { return state.clipboard != nil }
+        return selectedItem.map { $0.editable && $0.hasDetails } ?? false
+    }
+
     func duplicate(_ item: CalendarItem) {
         guard item.editable, item.kind != .trace else { return }
         send(.edit(.duplicate(itemId: item.id)))

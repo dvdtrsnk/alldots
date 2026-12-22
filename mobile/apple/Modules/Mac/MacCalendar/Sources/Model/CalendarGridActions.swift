@@ -49,6 +49,12 @@ enum CalendarMenuTarget: Equatable {
     case empty(day: CalDay, minutes: Int?)
 }
 
+/// What the Edit menu does with the selected item.
+enum CalendarEditCommand {
+
+    case cut, copy, paste, delete
+}
+
 /// What the grids of the calendar ask of the page: they draw and follow the pointer, and the page decides and talks to
 /// the shared layer.
 @MainActor
@@ -71,6 +77,10 @@ protocol CalendarGridActions: AnyObject {
     func openTask(id: String, on day: CalDay)
     func openSleep(night: String)
     func menu(for target: CalendarMenuTarget) -> NSMenu?
+
+    /// A command of the Edit menu while the grid has the keyboard, and whether there is something it can act on.
+    func edit(_ command: CalendarEditCommand)
+    func canEdit(_ command: CalendarEditCommand) -> Bool
 
     // MARK: - Dragging
     func drag(_ gesture: CalendarGesture)

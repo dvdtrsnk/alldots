@@ -163,9 +163,17 @@ extension CalendarTimelineView {
     /// Brings the item into the visible hours, as Tab and the arrows of a search need it.
     func reveal(_ key: String, on day: CalDay) {
         guard let frame = days[day]?.frame(ofItem: key) else { return }
+        reveal(from: frame.minY, to: frame.maxY)
+    }
+
+    func reveal(minutes: ClosedRange<Int>) {
+        reveal(from: metrics.y(minutes.lowerBound), to: metrics.y(minutes.upperBound))
+    }
+
+    private func reveal(from top: CGFloat, to bottom: CGFloat) {
         let visible = scroll.contentView.bounds
-        guard frame.minY < visible.minY || frame.maxY > visible.maxY else { return }
-        scrollHours(to: frame.minY - visible.height / 3)
+        guard top < visible.minY || bottom > visible.maxY else { return }
+        scrollHours(to: top - visible.height / 3)
     }
 }
 
