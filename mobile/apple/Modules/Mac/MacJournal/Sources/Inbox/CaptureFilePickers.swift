@@ -71,8 +71,19 @@ private struct CaptureFilePickersModifier: ViewModifier {
     }
 
     private func read(_ item: PhotosPickerItem) async throws(CaptureFileProblem) -> CaptureFile {
-        guard let data = try? await item.loadTransferable(type: Data.self) else { throw .unreadable }
-        return try CaptureFile.picture(data, named: CaptureFile.pictureName, source: .photoLibrary)
+        guard let picture = try? await item.loadTransferable(type: PickedPicture.self) else { throw .unreadable }
+        return try CaptureFile.picture(picture.data, named: CaptureFile.pictureName, source: .photoLibrary)
+    }
+}
+
+/// The bytes of a picture of the photo library. The Mac hands them over for the type of a picture; asked for plain
+/// `Data` it refuses.
+struct PickedPicture: Transferable {
+
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { PickedPicture(data: $0) }
     }
 }
 

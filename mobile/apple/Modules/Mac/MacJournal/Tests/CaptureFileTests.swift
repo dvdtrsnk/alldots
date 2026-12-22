@@ -2,6 +2,7 @@ import AppKit
 import CoreKit
 import ImageIO
 @testable import MacJournal
+import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 
@@ -53,6 +54,19 @@ final class CaptureFileTests: XCTestCase {
         let png = try XCTUnwrap(makeBitmap().representation(using: .png, properties: [:]))
         let file = try CaptureFile.picture(png, named: "Fotka", source: .files)
         XCTAssertEqual(file.base64, png.base64EncodedString())
+    }
+
+    func testAPictureOfThePhotoLibraryIsReadByTheTypeOfAPicture() async throws {
+        let bytes = try XCTUnwrap(makeBitmap().representation(using: .png, properties: [:]))
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(for: .png, visibility: .all) { completion in
+            completion(bytes, nil)
+            return nil
+        }
+        let picture = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadTransferable(type: PickedPicture.self) { continuation.resume(with: $0) }
+        }
+        XCTAssertEqual(picture.data, bytes)
     }
 
     func testAPictureThatIsNoneCannotBeRead() {
