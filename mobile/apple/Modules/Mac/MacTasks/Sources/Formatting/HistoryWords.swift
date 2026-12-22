@@ -86,17 +86,5 @@ enum HistoryWords {
     }
 
     /// `yyyy-MM-dd` as the person reads a day: `30. 11.`.
-    static func dayText(_ iso: String) -> String {
-        let parts = iso.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return iso }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
-        guard let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else {
-            return iso
-        }
-        let formatter = DateFormatter()
-        formatter.timeZone = calendar.timeZone
-        formatter.setLocalizedDateFormatFromTemplate("EEEdM")
-        return formatter.string(from: date)
-    }
+    static func dayText(_ iso: String) -> String { WorkFormatting.compactDay(iso, today: IsoDay.today()) }
 }

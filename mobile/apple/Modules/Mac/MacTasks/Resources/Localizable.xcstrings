@@ -4655,6 +4655,23 @@
         }
       }
     },
+    "tasks.search.everywhere" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hledat ve všech úkolech"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search all tasks"
+          }
+        }
+      }
+    },
     "tasks.section.late" : {
       "localizations" : {
         "cs" : {
