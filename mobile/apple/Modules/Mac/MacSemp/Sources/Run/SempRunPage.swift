@@ -34,6 +34,7 @@ struct SempRunPage: View {
                 breadcrumb: SempCrumbs.semp(placement),
                 actions: { threadButton }
             )
+            .macSempSubject(state.run.map { SempTarget(kind: .run, title: $0.title, runId: $0.id) })
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSempIdentifiers.run)
     }
