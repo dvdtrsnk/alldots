@@ -54,7 +54,7 @@ internal class PlayerSeats(private val device: AudioPlayer) {
             listener = null
             source = null
             playing = false
-            if (holder === this) {
+            if (holder == null || holder === this) {
                 holder = null
                 device.dispose()
             }

@@ -200,7 +200,7 @@ class SleepAlarmSyncTest : MainDispatcherTest() {
         assertEquals(before, ledger.load())
     }
 
-    @Test fun `a device without alarms takes the wake settings over and rings nothing`() = runTest(dispatcher) {
+    @Test fun `a device without alarms rings nothing and still takes the wake settings over and forgets them`() = runTest(dispatcher) {
         device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
         val settings = sleepSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("123"))
         val repository = FakeSleepRepository(
@@ -209,6 +209,8 @@ class SleepAlarmSyncTest : MainDispatcherTest() {
         )
 
         assertEquals(SleepAlarmSyncResult.UNSUPPORTED, sync(repository).sync())
+        assertEquals(0, repository.overviewCalls)
+        assertTrue(sync(repository).readWakeSettings())
         assertEquals(WakeSettings(true, listOf("123")), wake.settings.value)
         assertEquals(SleepAlarmSyncResult.UNSUPPORTED, sync(repository).signedOut())
         assertEquals(WakeSettings(), wake.settings.value)

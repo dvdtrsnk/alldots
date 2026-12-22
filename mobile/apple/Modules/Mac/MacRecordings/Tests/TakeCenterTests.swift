@@ -96,7 +96,7 @@ final class TakeCenterTests: XCTestCase {
         let recording = RecorderState(phase: .recording, busy: true)
         let refused = RecorderState(phase: .failed, problem: .permissionDenied)
         // Where the page is and whether the app is in front, for a recording and for a message of a refused one.
-        let places = [(shown: true, active: true), (false, true), (true, false), (false, false)]
+        let places: [(shown: Bool, active: Bool)] = [(true, true), (false, true), (true, false), (false, false)]
         let floats = { (state: RecorderState?) in
             places.map { TakeCenter.needsWindow(state, isShownOnPage: $0.shown, isAppActive: $0.active) }
         }

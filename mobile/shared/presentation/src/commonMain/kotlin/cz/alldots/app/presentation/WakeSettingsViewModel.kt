@@ -113,10 +113,11 @@ class WakeSettingsViewModel internal constructor(
         if (writing?.isActive == true) return
         loading?.cancel()
         loading = viewModelScope.launch {
-            val failure = sleepAlarms.sync().failure()
+            val read = sleepAlarms.readWakeSettings()
             ensureActive()
-            val read = failure != WakeSettingsFailure.READ_FAILED
-            update { it.copy(failure = failure, loaded = it.loaded || read) }
+            update {
+                it.copy(failure = if (read) null else WakeSettingsFailure.READ_FAILED, loaded = it.loaded || read)
+            }
         }
     }
 
