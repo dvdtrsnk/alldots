@@ -42,6 +42,25 @@ final class LaunchCoverTests: XCTestCase {
         XCTAssertFalse(dock.stepsAside, "The cover must go after the logo")
     }
 
+    #if os(iOS)
+    /// The cover is light or dark as the device is, which the launch screen before it was, whatever the app is set to.
+    @MainActor
+    func testTheCoverHasTheAppearanceOfTheDeviceAndNotOfTheApp() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let isDeviceDark = scene.screen.traitCollection.userInterfaceStyle == .dark
+        for appScheme in [ColorScheme.light, .dark] {
+            let window = try SceneWindow()
+            defer { window.close() }
+            let content = SchemeProbe()
+            try await window.show(content.modifier(LaunchCover(dock: SempDock())).preferredColorScheme(appScheme))
+            XCTAssertEqual(content.seen.scheme, appScheme, "The app must be in the appearance it is set to")
+
+            let isCoverDark = try window.brightness() < 0.5
+            XCTAssertEqual(isCoverDark, isDeviceDark, "The cover over an app set to \(appScheme)")
+        }
+    }
+    #endif
+
     // MARK: - Helpers
     @MainActor
     private func gate(_ session: ScriptedSessionScreenModel) -> some View {
@@ -52,3 +71,23 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 }
+
+#if os(iOS)
+/// Content that tells which appearance it is shown in.
+private struct SchemeProbe: View {
+
+    @MainActor
+    final class Seen {
+
+        var scheme: ColorScheme?
+    }
+
+    let seen = Seen()
+    @Environment(\.colorScheme)
+    private var colorScheme
+
+    var body: some View {
+        Color.clear.onChange(of: colorScheme, initial: true) { _, scheme in seen.scheme = scheme }
+    }
+}
+#endif

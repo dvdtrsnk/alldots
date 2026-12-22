@@ -1,4 +1,3 @@
-import DesignSystem
 import SwiftUI
 
 /// Takes the launch screen of the system over in a new window: it covers the window with the same picture
