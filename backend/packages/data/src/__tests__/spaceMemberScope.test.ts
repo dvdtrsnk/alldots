@@ -5,19 +5,30 @@ import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@all
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import { databaseArchiveWithClient, databaseRestoreWithClient } from "../chokePoint/databaseOps.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import type { PoolClient } from "pg";
 import * as blobsStore from "../blobs/blobsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
 import { NotFoundError } from "../errors.js";
-import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { updateTaskRecurrenceTemplate } from "../tasks/taskRecurrenceStore.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  createTranscriptRecord,
+  getTestPool,
+  resetDatabase,
+  startTaskSeries,
+} from "../testSupport/testDb.js";
+import { clearActionItemState, setActionItemState } from "../transcription/transcriptActionItemStates.js";
+import { enqueueTranscriptionCreate, enqueueTranscriptionJob } from "../transcription/transcriptionJob.js";
 
 // A scope that carries a member runs only while that member's membership is `active` in an `active` space, and a
 // viewer's scope writes through no choke point entry. Everything runs on the runtime role pool.
@@ -374,6 +385,11 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
   interface Rows {
     blobId: string;
     itemId: string;
+    /** Its action item 0 is open, its action item 1 noted. */
+    transcriptId: string;
+    databaseId: string;
+    archivedDatabaseId: string;
+    seriesId: string;
   }
 
   /** Every blob row write of `blobsStore`, with arguments that reach its first statement. */
@@ -405,7 +421,29 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
     "tenantBlobStorageKey",
   ] as const;
 
-  const NAMES = Object.keys(BLOB_WRITES).sort() as Array<keyof typeof BLOB_WRITES>;
+  const actionItem = { taskItemId: null, ownerPersonId: null, state: "noted" } as const;
+
+  /** Writes of other stores, with arguments that change a row. */
+  const STORE_WRITES = {
+    clearActionItemState: (client, rows) => clearActionItemState(client, rows.transcriptId, 1),
+    databaseArchiveWithClient: (client, rows) => databaseArchiveWithClient(client, rows.databaseId),
+    databaseRestoreWithClient: (client, rows) => databaseRestoreWithClient(client, rows.archivedDatabaseId),
+    enqueueTranscriptionCreate: (client, rows) => enqueueTranscriptionCreate(client, { fileItemId: rows.itemId }),
+    enqueueTranscriptionJob: (client, rows) => enqueueTranscriptionJob(client, { fileItemId: rows.itemId }),
+    setActionItemState: (client, rows) =>
+      setActionItemState(client, { ...actionItem, transcriptId: rows.transcriptId, actionItemId: 0 }),
+    updateTaskRecurrenceTemplate: (client, rows) =>
+      updateTaskRecurrenceTemplate(client, rows.seriesId, {
+        name: "Renamed",
+        timeFrom: null,
+        timeTo: null,
+        flagged: false,
+        description: null,
+      }),
+  } satisfies Record<string, (client: PoolClient, rows: Rows) => Promise<unknown>>;
+
+  const BLOB_NAMES = Object.keys(BLOB_WRITES).sort() as Array<keyof typeof BLOB_WRITES>;
+  const STORE_NAMES = Object.keys(STORE_WRITES).sort() as Array<keyof typeof STORE_WRITES>;
 
   async function rowsOf(space: Space): Promise<Rows> {
     return runInTenant(space.id, async () => {
@@ -413,34 +451,88 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
       const blob = await withTransaction(pool, (client) =>
         blobsStore.createBlob(client, { mimeType: "image/png", byteSize: 1, storageKey: `${space.id}/blobs/probe` }),
       );
-      return { blobId: blob.id, itemId: first.id };
+      const task = await chokePoint.createItem({
+        databaseId: space.tasksDatabaseId,
+        properties: { name: "Repeating", date: "2026-10-22" },
+      });
+      const seriesId = await startTaskSeries(pool, {
+        databaseId: space.tasksDatabaseId,
+        itemId: task.id,
+        mode: "fixed",
+        rule: { kind: "weekdays", days: ["thu"] },
+      });
+      const transcripts = await withTransaction(pool, (client) => getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID));
+      if (!transcripts) throw new Error("The space has no Transcripts database");
+      const transcript = await createTranscriptRecord(pool, transcripts.id, { name: "Meeting" });
+      await withTransaction(pool, (client) =>
+        setActionItemState(client, { ...actionItem, transcriptId: transcript.id, actionItemId: 1 }),
+      );
+      const database = await chokePoint.createDatabase({ name: "Live" });
+      const archived = await chokePoint.createDatabase({ name: "Archived" });
+      await chokePoint.archiveDatabase(archived.id);
+      return {
+        blobId: blob.id,
+        itemId: first.id,
+        transcriptId: transcript.id,
+        databaseId: database.id,
+        archivedDatabaseId: archived.id,
+        seriesId,
+      };
     });
   }
 
+  /** Every row the writes of both tables could change, and the queued transcription jobs of `rows.itemId`. */
+  async function storedOf(space: Space, rows: Rows): Promise<unknown> {
+    const { rows: stored } = await adminPool.query<{ stored: unknown }>(
+      `SELECT jsonb_build_object(
+         'blobs', (SELECT jsonb_agg(to_jsonb(b) ORDER BY b.id) FROM blobs b WHERE b.tenant_id = $1),
+         'archived', (SELECT jsonb_agg(id ORDER BY id) FROM databases WHERE tenant_id = $1 AND archived_at IS NOT NULL),
+         'states', (SELECT jsonb_agg(action_item_id ORDER BY action_item_id)
+                      FROM transcript_action_item_states WHERE tenant_id = $1),
+         'templates', (SELECT jsonb_agg(template ORDER BY series_id) FROM task_recurrence WHERE tenant_id = $1),
+         'jobs', (SELECT jsonb_agg(key ORDER BY key) FROM graphile_worker.jobs
+                   WHERE key IN ('transcription-job:' || $2, 'transcription-create:' || $2))
+       ) AS stored`,
+      [space.id, rows.itemId],
+    );
+    return stored[0]?.stored;
+  }
+
   it("lists every export of the blob store as a write or a read, so a new entry has to be classified", async () => {
-    expect([...NAMES, ...BLOB_READS].sort()).toEqual(Object.keys(blobsStore).sort());
+    expect([...BLOB_NAMES, ...BLOB_READS].sort()).toEqual(Object.keys(blobsStore).sort());
   });
 
-  it.each(NAMES)("%s is refused a viewer with 403 space_read_only and writes nothing", async (name) => {
+  type Write = (client: PoolClient, rows: Rows) => Promise<unknown>;
+  const EVERY_WRITE: ReadonlyArray<{ name: string; write: Write }> = [
+    ...BLOB_NAMES.map((name) => ({ name, write: BLOB_WRITES[name] })),
+    ...STORE_NAMES.map((name) => ({ name, write: STORE_WRITES[name] })),
+  ];
+
+  // As above: a viewer's own scope, and an editor's whose row has since become a viewer's.
+  it.each(EVERY_WRITE.flatMap((entry) => (["viewer", "editor"] as const).map((role) => ({ ...entry, role }))))(
+    "$name is refused a viewer whom the edge read as $role with 403 space_read_only and writes nothing",
+    async ({ write, role }) => {
+      const space = await newSpace();
+      const rows = await rowsOf(space);
+      const before = await storedOf(space, rows);
+
+      await expect(
+        inScope(space, { userId: space.viewer.userId, role }, () =>
+          withTransaction(pool, (client) => write(client, rows)),
+        ),
+      ).rejects.toMatchObject({ status: 403, code: "space_read_only" });
+      expect(await storedOf(space, rows)).toEqual(before);
+    },
+  );
+
+  it.each(EVERY_WRITE)("$name changes the rows for an editor", async ({ write }) => {
     const space = await newSpace();
     const rows = await rowsOf(space);
-    const write: (client: PoolClient, rows: Rows) => Promise<unknown> = BLOB_WRITES[name];
-    const blobCount = async (): Promise<string> =>
-      (
-        await adminPool.query<{ count: string }>("SELECT count(*)::text AS count FROM blobs WHERE tenant_id = $1", [
-          space.id,
-        ])
-      ).rows[0]!.count;
-    const before = await blobCount();
+    const before = await storedOf(space, rows);
 
-    await expect(
-      inScope(space, space.viewer, () => withTransaction(pool, (client) => write(client, rows))),
-    ).rejects.toMatchObject({ status: 403, code: "space_read_only" });
-    expect(await blobCount()).toBe(before);
+    await inScope(space, space.editor, () => withTransaction(pool, (client) => write(client, rows)));
 
-    await expect(
-      inScope(space, space.editor, () => withTransaction(pool, (client) => write(client, rows))),
-    ).resolves.not.toThrow();
+    expect(await storedOf(space, rows)).not.toEqual(before);
   });
 
   it("refuses a viewer the creation of a page document and serves it the existing one", async () => {

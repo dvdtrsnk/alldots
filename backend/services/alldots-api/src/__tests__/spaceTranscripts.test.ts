@@ -29,6 +29,7 @@ import {
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { describeWritesHeldThroughDemotion, type HeldWrite, type HeldWriteCase } from "./heldRequest.js";
 
 // A space serves recordings, transcripts and an event's page through the same edge check as every space route: an
 // owner and an editor read and write, a viewer only reads.
@@ -39,6 +40,7 @@ const moduleRegistry = await loadFullModuleRegistry();
 const READ_ONLY = { error: { code: "space_read_only" } };
 
 const recordingBody = z.object({ fileItemId: z.string() });
+const actionItemTaskBody = z.object({ taskId: z.string() });
 const eventPageBody = z.object({ eventId: z.string() });
 const candidatesBody = z.object({
   self: z.unknown(),
@@ -183,7 +185,12 @@ describe("recordings, transcripts and event pages in a space", () => {
   }
 
   /** A done transcript with one speaker and one action item, linked to a stored event of the space. */
-  async function newTranscriptWithEvent(): Promise<{ transcriptId: string; eventId: string; personId: string }> {
+  async function newTranscriptWithEvent(): Promise<{
+    transcriptId: string;
+    fileItemId: string;
+    eventId: string;
+    personId: string;
+  }> {
     return runInTenant(space.id, async () => {
       const chokePoint = createChokePoint(runtimePool);
       const databases = await chokePoint.listDatabases();
@@ -243,7 +250,7 @@ describe("recordings, transcripts and event pages in a space", () => {
         callerItemId: transcriptId,
         targetItemId: event.id,
       });
-      return { transcriptId, eventId: event.id, personId: person.id };
+      return { transcriptId, fileItemId: sourceFile.id, eventId: event.id, personId: person.id };
     });
   }
 
@@ -386,6 +393,79 @@ describe("recordings, transcripts and event pages in a space", () => {
       expect(assigned.status).toBe(200);
     });
   });
+
+  const actionItemStates = async (transcriptId: string): Promise<string[]> =>
+    (
+      await adminPool.query<{ state: string }>(
+        "SELECT state FROM transcript_action_item_states WHERE tenant_id = $1 AND transcript_item_id = $2",
+        [space.id, transcriptId],
+      )
+    ).rows.map((row) => row.state);
+
+  const queuedTranscriptions = async (fileItemId: string): Promise<string[]> =>
+    (
+      await adminPool.query<{ key: string }>("SELECT key FROM graphile_worker.jobs WHERE key = $1", [
+        `transcription-job:${fileItemId}`,
+      ])
+    ).rows.map((row) => row.key);
+
+  async function stateWrite(json: { state: "noted" | null }): Promise<HeldWrite> {
+    const { transcriptId } = await newTranscriptWithEvent();
+    const path = `/transcripts/${transcriptId}/action-items/0/state`;
+    if (json.state === null) {
+      expect((await inSpace(space.editor, "PUT", path, { json: { state: "noted" } })).status).toBe(200);
+    }
+    return { method: "PUT", path, json, stored: () => actionItemStates(transcriptId) };
+  }
+
+  const WRITES: readonly HeldWriteCase[] = [
+    { title: "notes an action item", status: 200, arrange: () => stateWrite({ state: "noted" }) },
+    { title: "reopens an action item", status: 200, arrange: () => stateWrite({ state: null }) },
+    {
+      title: "undoes an action item whose task is in the Trash",
+      status: 200,
+      arrange: async () => {
+        const { transcriptId } = await newTranscriptWithEvent();
+        const path = `/transcripts/${transcriptId}/action-items/0/task`;
+        const added = await inSpace(space.editor, "POST", path, { json: {} });
+        expect(added.status).toBe(201);
+        const { taskId } = actionItemTaskBody.parse(await added.json());
+        expect((await inSpace(space.editor, "DELETE", `/items/${taskId}`)).status).toBe(200);
+        return { method: "DELETE", path, json: {}, stored: () => actionItemStates(transcriptId) };
+      },
+    },
+    {
+      title: "requests a transcription",
+      status: 202,
+      arrange: async () => {
+        const { fileItemId } = await newTranscriptWithEvent();
+        return {
+          method: "POST",
+          path: "/transcriptions",
+          json: { fileItemId },
+          stored: () => queuedTranscriptions(fileItemId),
+        };
+      },
+    },
+    {
+      title: "requests a transcription again",
+      status: 202,
+      arrange: async () => {
+        const { transcriptId, fileItemId } = await newTranscriptWithEvent();
+        return {
+          method: "POST",
+          path: `/transcriptions/${transcriptId}/rerun`,
+          json: {},
+          stored: () => queuedTranscriptions(fileItemId),
+        };
+      },
+    },
+  ];
+
+  describeWritesHeldThroughDemotion(
+    () => ({ server, spaceId: space.id, owner: space.owner, editor: space.editor }),
+    WRITES,
+  );
 
   it("serves nothing of a space's transcripts in the personal form of its members", async () => {
     const { transcriptId } = await newTranscriptWithEvent();
