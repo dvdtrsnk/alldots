@@ -303,7 +303,11 @@ private extension MacPalette {
                 choice: .page(place.destination)
             )
         }
-        return creations + page + areas
+        let today = MacPaletteRow(
+            id: "go.today", icon: MacDestination.journal().kindIcon,
+            title: String(localized: "search.today", bundle: .module), hint: "⌃⌘T", choice: .page(.journal())
+        )
+        return creations + page + [today] + areas
     }
 }
 

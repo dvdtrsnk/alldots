@@ -14,6 +14,7 @@ public enum MacShellIdentifiers {
     static let projectPrefix = "sidebar.project."
     static let projectTogglePrefix = "sidebar.projectToggle."
     static let renameField = "sidebar.rename"
+    static let syncWaiting = "sync.waiting"
     static let syncOffline = "sync.offline"
     static let syncFailed = "sync.failed"
     static let syncDismiss = "sync.dismiss"
@@ -32,5 +33,6 @@ public enum MacShellIdentifiers {
     static let moveField = "moveProject.field"
     static let start = "start"
     static let startSearch = "start.search"
+    static let startAreaPrefix = "start.area."
     static let startCreatePrefix = "start.create."
 }

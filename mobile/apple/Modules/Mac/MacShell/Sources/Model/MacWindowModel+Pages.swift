@@ -9,7 +9,8 @@ extension MacWindowModel {
     private enum Place {
 
         case tab(MacTab)
-        case peek(MacTab)
+        /// In the peek of `host`, a page of the tab.
+        case peek(MacTab, host: MacPageEntry)
         case panel
     }
 
@@ -17,7 +18,9 @@ extension MacWindowModel {
     private func place(of page: MacPageEntry) -> Place? {
         for tab in tabs {
             if tab.pages.contains(page) { return .tab(tab) }
-            if tab.peek?.contains(page) == true { return .peek(tab) }
+            if let host = tab.pages.entries.first(where: { $0.peek?.contains(page) == true }) {
+                return .peek(tab, host: host)
+            }
         }
         return panel?.contains(page) == true ? .panel : nil
     }
@@ -27,7 +30,7 @@ extension MacWindowModel {
         let place = place(of: page)
         let shown = switch place {
         case .tab(let tab): tab.pages.current
-        case .peek(let tab): tab.peek?.current
+        case .peek(_, let host): host.peek?.current
         case .panel: panel?.current
         case nil: MacPageEntry?.none
         }
@@ -49,7 +52,8 @@ extension MacWindowModel {
         // A link between Semp's own places stays in the panel.
         case (.panel, .current, .semp(let sempPlace)): showSemp(sempPlace)
         case (.panel, .current, _): open(destination, destination.naturalDisposition)
-        case (.peek(let tab), .current, _), (.peek(let tab), .peek, _): openInPeek(destination, of: tab.id)
+        case (.peek(let tab, let host), .current, _), (.peek(let tab, let host), .peek, _):
+            openInPeek(destination, of: host, in: tab.id)
         case (.tab(let tab), _, _): open(destination, disposition, in: tab.id)
         default: open(destination, disposition)
         }
@@ -61,7 +65,7 @@ extension MacWindowModel {
         guard let place = placeShowing(page) else { return }
         closePeek(of: page)
         switch place {
-        case .tab(let tab), .peek(let tab): open(destination, disposition ?? .current, in: tab.id)
+        case .tab(let tab), .peek(let tab, _): open(destination, disposition ?? .current, in: tab.id)
         case .panel: open(destination, disposition ?? .newTab)
         }
     }
@@ -70,7 +74,7 @@ extension MacWindowModel {
     func goBack(from page: MacPageEntry) {
         switch placeShowing(page) {
         case .tab(let tab): change(tab.id) { $0.pages.goBack() }
-        case .peek(let tab): change(tab.id) { $0.peek?.goBack() }
+        case .peek(let tab, let host): change(tab.id) { _ in host.peek?.goBack() }
         case .panel: changePanel { $0?.goBack() }
         case nil: break
         }
@@ -79,7 +83,7 @@ extension MacWindowModel {
     func goForward(from page: MacPageEntry) {
         switch placeShowing(page) {
         case .tab(let tab): change(tab.id) { $0.pages.goForward() }
-        case .peek(let tab): change(tab.id) { $0.peek?.goForward() }
+        case .peek(let tab, let host): change(tab.id) { _ in host.peek?.goForward() }
         case .panel: changePanel { $0?.goForward() }
         case nil: break
         }
@@ -89,7 +93,7 @@ extension MacWindowModel {
     func swipeAction(_ direction: MacSwipe.Direction, on page: MacPageEntry) -> (() -> Void)? {
         let stack = switch placeShowing(page) {
         case .tab(let tab): tab.pages
-        case .peek(let tab): tab.peek
+        case .peek(_, let host): host.peek
         case .panel: panel
         case nil: MacPageStack?.none
         }
@@ -101,15 +105,16 @@ extension MacWindowModel {
 
     /// Shows in the peek of `page` the thing `steps` after its own in the list beside it, in the place of `page`.
     func step(_ steps: Int, from page: MacPageEntry) {
-        guard case .peek(let tab) = placeShowing(page), let next = neighbour(of: page, in: tab, steps: steps)
+        guard case .peek(let tab, let host) = placeShowing(page),
+              let next = neighbour(of: page, beside: host, steps: steps)
         else { return }
         let entry = entry(next, .peek)
-        change(tab.id) { $0.peek?.replace(with: entry) }
+        change(tab.id) { _ in host.peek?.replace(with: entry) }
     }
 
-    /// The thing `steps` after that of `page`, which the peek of `tab` shows, in the list of the page beside it.
-    func neighbour(of page: MacPageEntry, in tab: MacTab, steps: Int) -> MacDestination? {
-        let order = tab.pages.current.context.order
+    /// The thing `steps` after that of `page`, which the peek of `host` shows, in the list of `host`.
+    func neighbour(of page: MacPageEntry, beside host: MacPageEntry, steps: Int) -> MacDestination? {
+        let order = host.context.order
         guard let index = order.firstIndex(of: page.destination), order.indices.contains(index + steps)
         else { return nil }
         return order[index + steps]
@@ -122,7 +127,8 @@ extension MacWindowModel {
         case .tab(let tab):
             let start = entry(.start, .tab)
             change(tab.id) { if !$0.pages.remove(page) { $0.pages = MacPageStack(start) } }
-        case .peek(let tab): change(tab.id) { if $0.peek?.remove(page) == false { $0.peek = nil } }
+        case .peek(let tab, let host):
+            change(tab.id) { _ in if host.peek?.remove(page) == false { host.peek = nil } }
         case .panel:
             let chat = entry(.semp(.new), .panel)
             changePanel { if $0?.remove(page) == false { $0 = MacPageStack(chat) } }
@@ -131,10 +137,11 @@ extension MacWindowModel {
     }
 
     // MARK: - Panels
-    /// The page in the peek of the tab `page` is in, of the one in front for a page of the Semp panel.
+    /// The page in the peek `page` opened or is in, in that of the tab in front for a page of the Semp panel.
     func peeked(beside page: MacPageEntry) -> MacDestination? {
         switch place(of: page) {
-        case .tab(let tab), .peek(let tab): tab.peek?.current.destination
+        case .tab: page.peek?.current.destination
+        case .peek(_, let host): host.peek?.current.destination
         case .panel: activeTab.peek?.current.destination
         case nil: nil
         }
@@ -142,7 +149,8 @@ extension MacWindowModel {
 
     func closePeek(of page: MacPageEntry) {
         switch placeShowing(page) {
-        case .tab(let tab), .peek(let tab): change(tab.id) { $0.peek = nil }
+        case .tab(let tab): change(tab.id) { $0.peek = nil }
+        case .peek(let tab, let host): change(tab.id) { _ in host.peek = nil }
         case .panel: closePanel()
         case nil: break
         }
@@ -152,13 +160,12 @@ extension MacWindowModel {
 // MARK: - Peek
 extension MacWindowModel {
 
-    /// Opens `destination` from a page in the peek of the tab `tabId`, over that page.
-    func openInPeek(_ destination: MacDestination, of tabId: UUID) {
+    /// Opens `destination` from a page in the peek of `host`, a page of the tab `tabId`, over that page.
+    private func openInPeek(_ destination: MacDestination, of host: MacPageEntry, in tabId: UUID) {
         if case .settings(let page) = destination { return openSettings(page) }
-        guard let peek = tabs.first(where: { $0.id == tabId })?.peek, peek.current.destination != destination
-        else { return }
+        guard let peek = host.peek, peek.current.destination != destination else { return }
         let entry = entry(destination, .peek)
-        change(tabId) { $0.peek?.push(entry) }
+        change(tabId) { _ in host.peek?.push(entry) }
     }
 
     public func canStepPeek(_ steps: Int) -> Bool { activeTab.peek?.current.context.steps.contains(steps) == true }

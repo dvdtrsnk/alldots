@@ -69,7 +69,7 @@ final class MacSettingsNavigation: MacNavigating {
 
     func closePeek() {}
 
-    func create(_ what: MacQuickCreate) { windows?.active?.create(what) }
+    func create(_ what: MacQuickCreate) { windows?.inFront { $0.create(what) } }
 
     func endCreate() {}
 }

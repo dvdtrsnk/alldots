@@ -11,6 +11,8 @@ public final class MacPageEntry: Identifiable {
     public let id = UUID()
     public let context: MacPageContext
     public var destination: MacDestination { context.destination }
+    /// The pages in the peek that was opened from this page. It goes behind with its page and comes back with it.
+    var peek: MacPageStack?
     /// The shell of the page, kept here because the page itself holds it weakly.
     var navigation: MacPlaceNavigation?
 
@@ -97,7 +99,11 @@ struct MacTab: Identifiable {
 
     let id: UUID
     var pages: MacPageStack
-    var peek: MacPageStack?
+    /// The peek beside the page the tab shows.
+    var peek: MacPageStack? {
+        get { pages.current.peek }
+        set { pages.current.peek = newValue }
+    }
     var isPinned: Bool
     /// The tab this one was opened from, which comes to the front when this one is closed right away.
     var opener: UUID?
@@ -105,9 +111,10 @@ struct MacTab: Identifiable {
     init(id: UUID = UUID(), pages: MacPageStack, peek: MacPageStack? = nil, isPinned: Bool = false) {
         self.id = id
         self.pages = pages
-        self.peek = peek
         self.isPinned = isPinned
+        if let peek { pages.current.peek = peek }
     }
 
-    var entries: [MacPageEntry] { pages.entries + (peek?.entries ?? []) }
+    /// The pages of the history, each with those of its peek.
+    var entries: [MacPageEntry] { pages.entries.flatMap { [$0] + ($0.peek?.entries ?? []) } }
 }

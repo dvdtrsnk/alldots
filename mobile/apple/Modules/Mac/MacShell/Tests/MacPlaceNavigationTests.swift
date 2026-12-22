@@ -51,6 +51,20 @@ final class MacPlaceNavigationTests: XCTestCase {
         XCTAssertNotNil(window.activeTab.peek)
     }
 
+    func testThePeekBelongsToThePageItWasOpenedFrom() throws {
+        window.open(task, .peek)
+        let peek = window.navigation(of: try XCTUnwrap(window.activeTab.peek?.current))
+        let id = window.activeTab.peek?.current.id
+        window.open(.habits)
+        XCTAssertNil(window.activeTab.peek, "Another page of the tab has none")
+        window.goBack()
+        XCTAssertEqual(window.activeTab.peek?.current.id, id, "Going back brings it back")
+        window.goForward()
+        peek.leave()
+        window.goBack()
+        XCTAssertNil(window.activeTab.peek, "What it showed went meanwhile")
+    }
+
     // MARK: - Links
     func testAPageOpensItsLinkInItsOwnTabAndOnlyWhileItIsTheOneShown() {
         let page = window.navigation(of: window.current)
@@ -142,6 +156,39 @@ final class MacPlaceNavigationTests: XCTestCase {
         closed.endCreate()
         closed.open(.project(id: "p"), .current)
         XCTAssertEqual(window.creating?.what, .task())
+        XCTAssertEqual(shown, [.inbox])
+    }
+
+    func testAPanelWithADraftAsksBeforeItGoesAndTheOneWithoutDoesNot() throws {
+        window.create(.task())
+        let draft = try XCTUnwrap(window.creating)
+        draft.hasDraft = { true }
+        window.closeFront()
+        XCTAssertTrue(window.isDiscarding)
+        XCTAssertTrue(window.creating === draft)
+        window.keepDraft()
+        window.create(.event())
+        XCTAssertTrue(window.creating === draft, "The next panel waits for the answer")
+        window.discardDraft()
+        XCTAssertEqual(window.creating?.what, .event())
+        window.closeFront()
+        XCTAssertNil(window.creating)
+        XCTAssertEqual(shown, [.inbox])
+    }
+
+    func testAMessageKeepsItselfAndIsNotAskedAbout() throws {
+        window.create(.mail())
+        try XCTUnwrap(window.creating).hasDraft = { true }
+        window.toggleSearch()
+        XCTAssertTrue(window.isSearching)
+        XCTAssertNil(window.creating)
+    }
+
+    func testThePagesInFrontKnowWhenAPanelFloatsOverThem() {
+        window.toggleSearch()
+        XCTAssertTrue(window.current.context.isCovered)
+        window.closeFront()
+        XCTAssertFalse(window.current.context.isCovered)
         XCTAssertEqual(shown, [.inbox])
     }
 

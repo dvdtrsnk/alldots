@@ -17,6 +17,22 @@ public struct MacWindowSnapshot: Codable, Equatable {
         let index: Int
         let peek: MacDestination?
         let isPinned: Bool
+
+        init(pages: MacLossyPages, index: Int, peek: MacDestination?, isPinned: Bool) {
+            self.pages = pages
+            self.index = index
+            self.peek = peek
+            self.isPinned = isPinned
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            pages = try container.decode(MacLossyPages.self, forKey: .pages)
+            index = try container.decode(Int.self, forKey: .index)
+            // A peek this build cannot read stays closed.
+            peek = try? container.decodeIfPresent(MacDestination.self, forKey: .peek)
+            isPinned = try container.decode(Bool.self, forKey: .isPinned)
+        }
     }
 
     /// The window's frame as `NSWindow.frameDescriptor` writes it.
@@ -24,6 +40,15 @@ public struct MacWindowSnapshot: Codable, Equatable {
     let tabs: [Tab]
     let active: Int
     let isSempOpen: Bool
+
+    /// The stored windows; one this build cannot read is left out.
+    public static func windows(from data: Data) -> [MacWindowSnapshot] {
+        (try? JSONDecoder().decode(MacLossyList<MacWindowSnapshot>.self, from: data))?.values ?? []
+    }
+
+    public static func data(of windows: [MacWindowSnapshot]) -> Data? {
+        try? JSONEncoder().encode(MacLossyList(values: windows))
+    }
 }
 
 /// The pages of a stored history. A page this build cannot read is left out.

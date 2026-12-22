@@ -27,7 +27,7 @@ struct MacSessionGate: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MacColors.page)
             .modifier(PreviewFallbackNotice(support: composition.preview))
-            .sheet(item: $composition.passwordReset) { link in
+            .sheet(item: $content.passwordReset) { link in
                 MacPasswordResetView(models: composition.models, serverUrl: link.serverUrl, token: link.token)
                     .id(link.id)
             }

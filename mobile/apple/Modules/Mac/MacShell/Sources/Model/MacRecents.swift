@@ -56,6 +56,9 @@ public final class MacRecents: ObservableObject {
         defaults.removeObject(forKey: Self.key)
     }
 
+    /// Forgets what was kept of a person nobody is signed in as any more.
+    public static func forget(in defaults: UserDefaults) { defaults.removeObject(forKey: key) }
+
     // MARK: - Private
     private func name(_ destination: MacDestination, title: String?, icon: MacPageIcon?) {
         guard let index = pages.firstIndex(where: { $0.destination == destination }) else { return }

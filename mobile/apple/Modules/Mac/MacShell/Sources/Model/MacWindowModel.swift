@@ -13,10 +13,12 @@ public final class MacWindowModel: ObservableObject {
     @Published private(set) var activeTabId: UUID
     @Published private(set) var panel: MacPageStack?
     @Published private(set) var isPanelOpen = false
-    @Published private(set) var creating: MacCreateNavigation?
-    @Published private(set) var isSearching = false
+    @Published var creating: MacCreateNavigation? { didSet { tellCovered() } }
+    @Published var isSearching = false { didSet { tellCovered() } }
     /// Whether the choice of the project another one goes under is open.
-    @Published var isMovingProject = false
+    @Published var isMovingProject = false { didSet { tellCovered() } }
+    /// Whether the person is asked if what they typed into the quick create panel may go.
+    @Published var isDiscarding = false
 
     // MARK: - Properties
     let sempObjects = MacSempObjects()
@@ -38,8 +40,10 @@ public final class MacWindowModel: ObservableObject {
     private var shownLately: [UUID] = []
     /// Follows the list beside the peek, for the steps the peek can take.
     private var order: AnyCancellable?
+    /// What closed the quick create panel, to go on with once the person let its draft go.
+    var afterDiscarding: () -> Void = {}
     /// The quick create panel that closed itself last; what it made may still be opened.
-    private var finished: MacCreateNavigation?
+    var finished: MacCreateNavigation?
     private let shell: MacShellModel?
     /// The pages of the app with what this window keeps for itself.
     private(set) lazy var pages = shell?.pages.forWindow()
@@ -173,6 +177,11 @@ extension MacWindowModel {
 
     public func closeActiveTab() { close(activeTabId) }
 
+    /// What ⌘W closes: the panel over the page, and the tab when there is none.
+    public func closeFront() {
+        if isCovered { _ = escape() } else { closeActiveTab() }
+    }
+
     func close(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         remember(tabs[index], at: index)
@@ -298,33 +307,11 @@ extension MacWindowModel {
         settle()
     }
 
-    public func create(_ what: MacQuickCreate) {
-        isSearching = false
-        finished = nil
-        creating = MacCreateNavigation(what, window: self)
-    }
-
-    /// Closes the quick create panel as the person does.
-    public func endCreate() { creating = nil }
-
-    /// Closes the quick create panel of `creation`, if it is still the one that is open.
-    func endCreate(_ creation: MacCreateNavigation) {
-        guard creating === creation else { return }
-        finished = creation
-        creating = nil
-    }
-
-    /// Whether the panel of `creation` is open or was closed last, and by itself.
-    func isInUse(_ creation: MacCreateNavigation) -> Bool { creating === creation || finished === creation }
-
     public func toggleSearch() {
         if isSearching { endSearch() } else { showSearch() }
     }
 
-    func showSearch() {
-        creating = nil
-        isSearching = true
-    }
+    func showSearch() { leaveCreate { [weak self] in self?.isSearching = true } }
 
     func endSearch() { isSearching = false }
 
@@ -332,6 +319,7 @@ extension MacWindowModel {
     public func escape() -> Bool {
         if isSearching { endSearch(); return true }
         if creating != nil { endCreate(); return true }
+        if isMovingProject { isMovingProject = false; return true }
         if activeTab.peek != nil { closePeek(); return true }
         return false
     }
@@ -348,7 +336,7 @@ private extension MacWindowModel {
             let isActive = front.contains(entry.id)
             if entry.context.isActive != isActive { entry.context.isActive = isActive }
         }
-        for stack in tabs.compactMap(\.peek) + [panel].compactMap({ $0 }) {
+        for stack in tabs.flatMap(\.pages.entries).compactMap(\.peek) + [panel].compactMap({ $0 }) {
             let context = stack.current.context
             if context.canGoBack != stack.canGoBack { context.canGoBack = stack.canGoBack }
         }
@@ -359,6 +347,11 @@ private extension MacWindowModel {
         shownLately = (before + shown).suffix(Self.mountedLimit)
         sempObjects.follow(current.context)
         followOrder(peek)
+        tellCovered()
+    }
+
+    func tellCovered() {
+        for context in frontContexts where context.isCovered != isCovered { context.isCovered = isCovered }
     }
 
     func followOrder(_ peek: MacPageEntry?) {
@@ -371,7 +364,7 @@ private extension MacWindowModel {
     }
 
     func findSteps(_ peek: MacPageEntry) {
-        let steps = Set([-1, 1].filter { neighbour(of: peek, in: activeTab, steps: $0) != nil })
+        let steps = Set([-1, 1].filter { neighbour(of: peek, beside: current, steps: $0) != nil })
         if peek.context.steps != steps { peek.context.steps = steps }
     }
 

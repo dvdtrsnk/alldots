@@ -38,6 +38,8 @@ final class MacWindows: NSObject {
     private var front: Set<AnyCancellable> = []
     /// Whether the app is quitting: the windows that close then are the ones to come back.
     private var isTerminating = false
+    /// Whether the windows of the last run are back; a link that started the app waits for them.
+    private var hasOpened = false
     private static let key = "macWindows"
 
     // MARK: - Init
@@ -50,6 +52,18 @@ final class MacWindows: NSObject {
         composition.$shell.dropFirst()
             .sink { [weak self] shell in self?.shellChanged(to: shell) }
             .store(in: &observations)
+        composition.$passwordReset.compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.showPasswordReset() } }
+            .store(in: &observations)
+        // The windows an area has on its own, as the editor of a message, have another delegate; with one of them in
+        // front the commands of a page behind it must not be in the menu bar.
+        for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
+            NotificationCenter.default.publisher(for: name)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.frontChanged() } }
+                .store(in: &observations)
+        }
     }
 
     // MARK: - Reading
@@ -58,6 +72,12 @@ final class MacWindows: NSObject {
 
     /// The model of the window that has the keyboard; nil when that is no main window.
     var keyModel: MacWindowModel? { mains.first { $0.window === NSApp.keyWindow }?.content.model }
+
+    /// The main window the person sees first: another window of the app may be in front of it.
+    fileprivate var frontMain: Main? {
+        let behind = NSApp.orderedWindows.lazy.compactMap { shown in self.mains.first { $0.window === shown } }.first
+        return activeMain ?? behind ?? mains.first
+    }
 
     fileprivate var activeMain: Main? {
         let window = NSApp.mainWindow ?? NSApp.orderedWindows.first { shown in
@@ -72,6 +92,8 @@ extension MacWindows {
 
     /// The windows of the last run, or one new window.
     func openStored() {
+        hasOpened = true
+        defer { showPasswordReset() }
         let stored = stored
         guard !stored.isEmpty else { return open() }
         // The first stored window was in front.
@@ -109,18 +131,30 @@ extension MacWindows {
 
     /// Opens `destination` in the window in front, or in a new one, for a link of the Settings or a notification.
     func show(_ destination: MacDestination, _ disposition: MacDisposition) {
+        inFront { $0.open(destination, disposition) }
+    }
+
+    /// Runs `action` on the main window in front, which comes to the front of the app, or on a new one when none is
+    /// open.
+    func inFront(_ action: @escaping @MainActor (MacWindowModel) -> Void) {
         NSApp.activate()
         if mains.isEmpty { open() }
-        // The Settings may be in front: the main window right behind it is the one the person sees.
-        let behind = NSApp.orderedWindows.lazy.compactMap { shown in self.mains.first { $0.window === shown } }.first
-        guard let main = activeMain ?? behind ?? mains.first else { return }
+        guard let main = frontMain else { return }
         if main.window.isMiniaturized { main.window.deminiaturize(nil) }
         main.window.makeKeyAndOrderFront(nil)
-        if let model = main.content.model {
-            model.open(destination, disposition)
-        } else {
-            main.content.waiting = { $0.open(destination, disposition) }
-        }
+        if let model = main.content.model { action(model) } else { main.content.waiting = action }
+    }
+
+    /// Shows the form of the password-reset link that was opened, in the window in front only.
+    private func showPasswordReset() {
+        guard hasOpened, let link = composition.passwordReset else { return }
+        composition.passwordReset = nil
+        NSApp.activate()
+        if mains.isEmpty { open() }
+        guard let main = frontMain else { return }
+        if main.window.isMiniaturized { main.window.deminiaturize(nil) }
+        main.window.makeKeyAndOrderFront(nil)
+        main.content.passwordReset = link
     }
 
     /// The app is about to quit.
@@ -255,7 +289,7 @@ private extension MacWindows {
 private extension MacWindows {
 
     var stored: [MacWindowSnapshot] {
-        defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([MacWindowSnapshot].self, from: $0) } ?? []
+        defaults.data(forKey: Self.key).map(MacWindowSnapshot.windows) ?? []
     }
 
     func saveSoon() {
@@ -278,7 +312,7 @@ private extension MacWindows {
                 return snapshot
             }
         guard !snapshots.isEmpty else { return }
-        defaults.set(try? JSONEncoder().encode(snapshots), forKey: Self.key)
+        defaults.set(MacWindowSnapshot.data(of: snapshots), forKey: Self.key)
     }
 }
 
@@ -306,8 +340,6 @@ private extension MacWindows {
 extension MacWindows: NSWindowDelegate {
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { composition.undo.manager }
-
-    func windowDidBecomeMain(_ notification: Notification) { frontChanged() }
 
     func windowDidMove(_ notification: Notification) { saveSoon() }
 

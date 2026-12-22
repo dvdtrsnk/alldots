@@ -1,0 +1,118 @@
+import AppKit
+import CoreKit
+import MacKit
+@testable import MacShell
+import SwiftUI
+import XCTest
+
+/// The places of a window keep the views of their pages, whatever the window looks like meanwhile.
+@MainActor
+final class MacShellViewTests: XCTestCase {
+
+    private static let suite = "MacShellViewTests"
+    private let defaults = UserDefaults(suiteName: suite) ?? .standard
+    private let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1500, height: 800), styleMask: [.titled, .resizable],
+        backing: .buffered, defer: false
+    )
+
+    override func setUp() async throws { defaults.removePersistentDomain(forName: Self.suite) }
+
+    override func tearDown() async throws {
+        window.contentView = nil
+        window.close()
+    }
+
+    func testTheSempPanelKeepsItsDraftWhenTheWindowGetsNarrowAndWhenItIsClosed() async throws {
+        let model = try await show()
+        model.showSemp()
+        let draft = try await field()
+        draft.stringValue = "draft"
+        window.setContentSize(NSSize(width: 920, height: 800))
+        try await wait { model.showsOnePanel }
+        model.toggleSemp()
+        try await settle()
+        model.toggleSemp()
+        window.setContentSize(NSSize(width: 1500, height: 800))
+        try await wait { !model.showsOnePanel }
+        XCTAssertTrue(try XCTUnwrap(fields.first) === draft)
+        XCTAssertEqual(fields.map(\.stringValue), ["draft"])
+    }
+
+    func testThePeekKeepsItsDraftBehindATabWithoutOneAndBehindTheSempPanel() async throws {
+        let model = try await show()
+        model.open(.item(kind: .task, id: "t"), .peek)
+        let draft = try await field()
+        draft.stringValue = "draft"
+        model.newTab(.inbox)
+        try await wait { draft.isHiddenOrHasHiddenAncestor }
+        model.selectTab(number: 1)
+        try await wait { !draft.isHiddenOrHasHiddenAncestor }
+        XCTAssertTrue(draft.window === window)
+        window.setContentSize(NSSize(width: 920, height: 800))
+        try await wait { model.showsOnePanel }
+        model.showSemp()
+        try await wait { draft.isHiddenOrHasHiddenAncestor }
+        model.toggleSemp()
+        try await wait { !draft.isHiddenOrHasHiddenAncestor }
+        XCTAssertEqual(draft.stringValue, "draft")
+        XCTAssertTrue(draft.window === window)
+    }
+
+    // MARK: - Showing
+    /// Pages with a field to write in, for Semp and for a task.
+    private enum FieldPages: MacAreaPages {
+
+        static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
+            switch destination {
+            case .semp, .item: AnyView(FieldPage())
+            default: nil
+            }
+        }
+    }
+
+    private struct FieldPage: NSViewRepresentable {
+
+        func makeNSView(context: Context) -> NSTextField { NSTextField() }
+
+        func updateNSView(_ view: NSTextField, context: Context) {}
+    }
+
+    private func show() async throws -> MacWindowModel {
+        let shell = MacShellModel(
+            pages: MacPageFactory(models: ScriptedScreenModelFactory(), areas: [FieldPages.self]),
+            preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
+        )
+        let model = MacWindowModel(shell: shell, destination: .inbox)
+        window.isReleasedWhenClosed = false
+        let controller = NSHostingController(rootView: MacShellView(window: model, shell: shell))
+        controller.sizingOptions = []
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: 1500, height: 800))
+        window.orderFrontRegardless()
+        try await settle()
+        return model
+    }
+
+    private var fields: [NSTextField] {
+        var views = window.contentView.map { [$0] } ?? []
+        var found: [NSTextField] = []
+        while let view = views.popLast() {
+            if let field = view as? NSTextField, field.isEditable { found.append(field) }
+            views += view.subviews
+        }
+        return found
+    }
+
+    private func field() async throws -> NSTextField {
+        try await wait { !fields.isEmpty }
+        return try XCTUnwrap(fields.first)
+    }
+
+    private func settle() async throws { try await Task.sleep(for: .milliseconds(150)) }
+
+    private func wait(_ holds: () -> Bool) async throws {
+        for _ in 0..<300 where !holds() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(holds())
+    }
+}

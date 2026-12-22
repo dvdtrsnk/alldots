@@ -57,6 +57,15 @@ final class MacCreateNavigation: MacNavigating {
     // MARK: - Properties
     let what: MacQuickCreate
     private weak var window: MacWindowModel?
+    /// Whether the panel holds something the person typed, which the panel tells.
+    var hasDraft: () -> Bool = { false }
+    /// Whether closing the panel would lose that. A message keeps itself as a draft, and a recording is no text.
+    var losesDraft: Bool {
+        switch what {
+        case .mail, .recording: false
+        case .task, .event, .project, .capture: hasDraft()
+        }
+    }
     /// The tab the panel was opened over.
     private let tabId: UUID
 

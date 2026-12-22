@@ -216,11 +216,11 @@ final class MacWindowModelTests: XCTestCase {
         let window = window(.inbox)
         window.open(.project(id: "p"))
         window.current.context.describe(title: "Alldots", icon: MacPageIcon(symbol: "star"))
-        window.open(.item(kind: .task, id: "t"), .peek)
         window.newTab(.trash)
         window.togglePin(window.activeTabId)
         window.selectTab(number: 2)
         window.goBack()
+        window.open(.item(kind: .task, id: "t"), .peek)
         let stored = try JSONEncoder().encode(window.snapshot)
         let back = MacWindowModel(shell: nil, snapshot: try JSONDecoder().decode(MacWindowSnapshot.self, from: stored))
         XCTAssertEqual(pages(back), [.trash, .inbox])
@@ -229,6 +229,18 @@ final class MacWindowModelTests: XCTestCase {
         XCTAssertEqual(back.activeTab.peek?.current.destination, .item(kind: .task, id: "t"))
         back.goForward()
         XCTAssertEqual(back.current.context.displayTitle, "Alldots")
+    }
+
+    func testAWindowAndAPeekThisBuildCannotReadCostNothingElse() throws {
+        let json = #"""
+        [{"tabs":"?"},{"tabs":[{"pages":[{"destination":{"inbox":{}}}],"index":0,"peek":{"madeUp":{}},
+        "isPinned":false}],"active":0,"isSempOpen":false}]
+        """#
+        let windows = MacWindowSnapshot.windows(from: Data(json.utf8)).map { MacWindowModel(shell: nil, snapshot: $0) }
+        XCTAssertEqual(windows.map(pages), [[.inbox]])
+        XCTAssertNil(windows.first?.activeTab.peek)
+        let stored = try XCTUnwrap(MacWindowSnapshot.data(of: windows.map(\.snapshot)))
+        XCTAssertEqual(MacWindowSnapshot.windows(from: stored).count, 1)
     }
 
     func testAPageThisBuildCannotReadIsLeftOutOfARestoredTab() throws {

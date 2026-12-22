@@ -148,6 +148,27 @@ private struct MacProjectRow: View {
         .task(id: isTargeted) { await openUnderDrag() }
         .macPopover(isPresented: $isRenaming, edge: .trailing, width: 260) { renameField }
         .accessibilityIdentifier(MacShellIdentifiers.projectPrefix + prefix + row.id)
+        .modifier(MacProjectDisclosure(isExpanded: row.node.children.isEmpty ? nil : row.isExpanded, toggle: toggle))
+    }
+}
+
+/// Opens and closes a project for VoiceOver, to which the triangle that shows under the pointer is no help.
+private struct MacProjectDisclosure: ViewModifier {
+
+    /// Nil for a project without subprojects.
+    let isExpanded: Bool?
+    let toggle: () -> Void
+
+    func body(content: Content) -> some View {
+        if let isExpanded {
+            content
+                .accessibilityValue(Text(isExpanded ? "sidebar.expanded" : "sidebar.collapsed", bundle: .module))
+                .accessibilityAction(named: Text(isExpanded ? "sidebar.collapse" : "sidebar.expand", bundle: .module)) {
+                    toggle()
+                }
+        } else {
+            content
+        }
     }
 }
 
@@ -230,10 +251,12 @@ private extension MacProjectRow {
         Divider()
         Button {
             shell.projects.send(.tree(.openMovePicker(projectId: row.id)))
-            window.isMovingProject = true
+            // Without the list of the projects there is nothing to choose from.
+            window.isMovingProject = shell.projects.currentState.tree?.picker != nil
         } label: {
             Text("project.moveUnder", bundle: .module)
         }
+        .disabled(shell.projects.state.tree == nil)
         if row.node.hasParent {
             Button { shell.projects.send(.tree(.clearParent(projectId: row.id))) } label: {
                 Text("project.topLevel", bundle: .module)

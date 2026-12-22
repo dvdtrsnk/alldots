@@ -17,6 +17,7 @@ final class MacMainMenu: NSObject {
     /// The keys the commands of the page took.
     private var taken: Set<MacShortcut> = []
     private var keys: Any?
+    private var shortcuts: MacShortcutsWindow?
 
     // MARK: - Init
     init(windows: MacWindows, composition: MacAppComposition) {
@@ -38,14 +39,14 @@ final class MacMainMenu: NSObject {
 
     var dockMenu: NSMenu {
         let menu = NSMenu()
-        guard windows.active != nil else { return menu }
-        for creation in [MacCreation.task, .event, .capture] {
-            menu.addItem(MacActionMenuItem(title: creation.title) { [weak self] in
-                NSApp.activate()
-                self?.windows.active?.create(creation.what)
-            })
+        if isSignedIn {
+            for creation in [MacCreation.task, .event, .capture] {
+                menu.addItem(MacActionMenuItem(title: creation.title) { [weak self] in
+                    self?.windows.inFront { $0.create(creation.what) }
+                })
+            }
+            menu.addItem(.separator())
         }
-        menu.addItem(.separator())
         menu.addItem(item("menu.file.newWindow") { $0.open() })
         return menu
     }
@@ -55,7 +56,13 @@ final class MacMainMenu: NSObject {
 private extension MacMainMenu {
 
     var window: MacWindowModel? { windows.active }
-    var commands: [MacCommand] { window?.frontContexts.flatMap(\.commands) ?? [] }
+    /// Whether someone is signed in, so that there is a window to act on or one can be opened.
+    var isSignedIn: Bool { composition.shell != nil }
+    /// The commands of the pages in front, none while a panel floats over them.
+    var commands: [MacCommand] {
+        guard let window, !window.isCovered else { return [] }
+        return window.frontContexts.flatMap(\.commands)
+    }
 
     func build() {
         // A menu that is open would lose its items under the pointer.
@@ -69,7 +76,9 @@ private extension MacMainMenu {
         }
         menus.append(goMenu)
         let windowMenu = windowMenu
-        let help = NSMenu(title: String(localized: "menu.help"))
+        let help = submenu(String(localized: "menu.help"), [
+            item("menu.help.shortcuts", MacShortcut("/", [.command, .shift])) { [weak self] _ in self?.showShortcuts() }
+        ])
         menus += [windowMenu, help]
         menu.items = menus.map { submenu in
             let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
@@ -96,7 +105,7 @@ private extension MacMainMenu {
     func items(of commands: [MacCommand]) -> [NSMenuItem] {
         var used: Set<MacShortcut> = []
         return commands.map { command in
-            let item = MacActionMenuItem(title: command.title, action: command.action)
+            let item = MacActionMenuItem(title: command.title) { [weak self] in self?.run(command) }
             item.isAvailable = command.isEnabled
             item.state = command.isOn ? .on : .off
             item.image = command.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
@@ -118,7 +127,7 @@ private extension MacMainMenu {
         return submenu("Alldots", [
             item("menu.app.about") { $0.openSettings(.about) },
             .separator(),
-            item("menu.app.settings", MacShortcut(","), isOn: window != nil) { $0.openSettings(.profile) },
+            item("menu.app.settings", MacShortcut(","), isOn: isSignedIn) { $0.openSettings(.profile) },
             .separator(),
             services,
             .separator(),
@@ -139,7 +148,7 @@ private extension MacMainMenu {
             (.project, MacShortcut("p", [.command, .shift])), (.capture, MacShortcut("i", [.command, .shift])),
             (.mail, MacShortcut("m", [.command, .shift]))
         ].map { creation, shortcut in
-            own(creation.title, shortcut) { $0.create(creation.what) }
+            anywhere(creation.title, shortcut) { $0.create(creation.what) }
         }
         return submenu(String(localized: "menu.file"), creations + added(commands, to: .file) + [
             .separator(),
@@ -160,7 +169,7 @@ private extension MacMainMenu {
     var closeTab: NSMenuItem {
         item("menu.file.closeTab", MacShortcut("w")) { windows in
             if let model = windows.keyModel {
-                model.closeActiveTab()
+                model.closeFront()
             } else {
                 NSApp.keyWindow?.performClose(nil)
             }
@@ -215,7 +224,7 @@ private extension MacMainMenu {
     var goMenu: NSMenu {
         let places = MacShellPlaces.areas(composition.shell).enumerated().map { index, place in
             let shortcut = index < 9 ? MacShortcut("\(index + 1)", [.command, .control]) : nil
-            return own(place.title, shortcut) { $0.open(place.destination) }
+            return anywhere(place.title, shortcut) { $0.open(place.destination) }
         }
         return submenu(String(localized: "menu.go"), [
             tab("menu.go.back", MacShortcut("["), isOn: window?.canGoBack ?? false) { $0.goBack() },
@@ -228,7 +237,9 @@ private extension MacMainMenu {
             },
             .separator(),
             tab("menu.go.search", MacShortcut("k")) { $0.toggleSearch() },
-            tab("menu.go.today", MacShortcut("t", [.command, .control])) { $0.open(.journal()) },
+            anywhere(String(localized: "menu.go.today"), MacShortcut("t", [.command, .control])) {
+                $0.open(.journal())
+            },
             .separator()
         ] + places)
     }
@@ -281,6 +292,18 @@ private extension MacMainMenu {
         own(String(localized: title), shortcut, isOn: isAvailable, action: action)
     }
 
+    /// An item that needs someone signed in; without a main window in front it brings one there.
+    func anywhere(
+        _ title: String,
+        _ shortcut: MacShortcut?,
+        action: @escaping @MainActor (MacWindowModel) -> Void
+    ) -> NSMenuItem {
+        let item = MacActionMenuItem(title: title) { [windows] in windows.inFront(action) }
+        item.isAvailable = isSignedIn
+        if let shortcut, !taken.contains(shortcut) { item.set(shortcut) }
+        return item
+    }
+
     func own(
         _ title: String,
         _ shortcut: MacShortcut?,
@@ -291,6 +314,27 @@ private extension MacMainMenu {
         item.isAvailable = isAvailable && window != nil
         if let shortcut, !taken.contains(shortcut) { item.set(shortcut) }
         return item
+    }
+}
+
+// MARK: - Running
+private extension MacMainMenu {
+
+    /// Runs a command of a page, unless the page is not in front any more or a panel or a sheet took its place. A key
+    /// that writes goes to the text the person writes in.
+    func run(_ command: MacCommand) {
+        guard let command = commands.first(where: { $0.id == command.id }), let main = NSApp.mainWindow, main.attachedSheet == nil else { return }
+        if let event = NSApp.currentEvent, let text = MacTextKeys.text(taking: command.shortcut, in: NSApp.keyWindow),
+           event.type == .keyDown {
+            return text.interpretKeyEvents([event])
+        }
+        command.action()
+    }
+
+    func showShortcuts() {
+        let window = shortcuts ?? MacShortcutsWindow()
+        shortcuts = window
+        window.show(menu)
     }
 }
 

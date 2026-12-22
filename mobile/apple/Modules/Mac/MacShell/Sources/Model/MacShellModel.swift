@@ -37,10 +37,12 @@ public final class MacShellModel: ObservableObject {
         self.preferences = preferences
         self.signOut = signOut
         recents = MacRecents(defaults: defaults)
-        overview = ScreenStore(pages.models.makeOverview())
+        // The sidebar shows the counts for as long as the app runs.
+        let models = pages.models.forWindow()
+        overview = ScreenStore(models.makeOverview())
         projects = ScreenStore(pages.models.makeCollection(target: .whole(databaseKey: "projects", databaseId: nil)))
         sync = ScreenStore(pages.models.makeSyncStatus())
-        bubble = ScreenStore(pages.models.forWindow().makeSempBubble())
+        bubble = ScreenStore(models.makeSempBubble())
         projectEdits = MacProjectEdits(models: pages.models)
         observations = [
             Task { [overview] in await overview.observe() },

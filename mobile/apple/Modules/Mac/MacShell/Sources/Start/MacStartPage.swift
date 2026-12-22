@@ -26,6 +26,7 @@ struct MacStartPage: View {
                 greeting
                 search
                 creations
+                areas
                 if !recents.pages.isEmpty { visited }
             }
             .padding(.top, 48)
@@ -92,13 +93,44 @@ private extension MacStartPage {
         }
     }
 
+    /// The areas of the app, as in the sidebar.
+    var areas: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            heading("start.areas")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], alignment: .leading, spacing: 1) {
+                ForEach(MacShellPlaces.areas(shell)) { place in
+                    Button {
+                        window.open(place.destination, MacDisposition.requested ?? .current)
+                    } label: {
+                        HStack(spacing: 10) {
+                            MacPageIconView(place.icon, size: 20)
+                            Text(verbatim: place.title).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .font(MacTypography.body)
+                        .padding(.horizontal, 8)
+                        .frame(height: MacMetrics.tallRowHeight)
+                        .macRow()
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu { MacOpenActions(destination: place.destination, window: window) }
+                    .accessibilityIdentifier(MacShellIdentifiers.startAreaPrefix + place.id)
+                }
+            }
+        }
+    }
+
+    func heading(_ title: LocalizedStringKey) -> some View {
+        Text(title, bundle: .module)
+            .font(MacTypography.groupHeader)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
+    }
+
     var visited: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text("search.pages", bundle: .module)
-                .font(MacTypography.groupHeader)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 4)
+            heading("search.pages")
             ForEach(recents.pages.prefix(10)) { page in
                 Button {
                     window.open(page.destination, MacDisposition.requested ?? .current)

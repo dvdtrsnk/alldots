@@ -5,6 +5,8 @@ import SwiftUI
 struct MacResizeHandle: View {
 
     // MARK: - Dependencies
+    /// What VoiceOver calls it.
+    let title: LocalizedStringKey
     @Binding var width: Double
     let range: ClosedRange<Double>
     let standard: Double
@@ -29,8 +31,19 @@ struct MacResizeHandle: View {
                     .gesture(drag)
                     .onTapGesture(count: 2) { width = standard }
                     .accessibilityElement()
+                    .accessibilityLabel(Text(title, bundle: .module))
+                    .accessibilityValue(Text(verbatim: Int(width).formatted()))
+                    .accessibilityAdjustableAction(adjust)
                     .accessibilityIdentifier(identifier)
             }
+    }
+
+    private func adjust(_ direction: AccessibilityAdjustmentDirection) {
+        switch direction {
+        case .increment: width = (width + 20).clamped(to: range)
+        case .decrement: width = (width - 20).clamped(to: range)
+        @unknown default: break
+        }
     }
 
     private var drag: some Gesture {
