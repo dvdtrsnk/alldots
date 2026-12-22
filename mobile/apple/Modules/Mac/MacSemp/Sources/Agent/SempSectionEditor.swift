@@ -28,6 +28,7 @@ struct SempSectionEditor: View {
     init(
         section: SempSection,
         text: String,
+        written: String?,
         write: @escaping (String) -> Void,
         save: @escaping () -> Void
     ) {
@@ -35,7 +36,7 @@ struct SempSectionEditor: View {
         self.text = text
         self.write = write
         self.save = save
-        _draft = State(initialValue: text)
+        _draft = State(initialValue: written ?? text)
     }
 
     // MARK: - Body
@@ -66,10 +67,7 @@ struct SempSectionEditor: View {
         .onChange(of: text) { _, newText in
             if !isFocused { draft = newText }
         }
-        .onChange(of: draft) { _, written in
-            // The text the server sent is no change of the person's.
-            if isFocused || written != text { write(written) }
-        }
+        .onChange(of: draft) { _, written in write(written) }
         .task(id: draft) {
             guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
             save()
