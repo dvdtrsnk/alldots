@@ -16,6 +16,7 @@ extension View {
     }
 }
 
+// MARK: - Failure
 extension InternetConnectFailure {
 
     /// Whether another password may help, so the person goes on in its field.
