@@ -6,6 +6,19 @@ import { isEntryScript } from "../is-entry-script.mjs";
 import { digest, identifier, object, readBounded, string } from "./records.mjs";
 import { verifyCompletion } from "./completion.mjs";
 
+const git = promisify(execFile);
+
+/**
+ * The first parent of the checked-out merge commit is the base its tree was made from. `base.sha` of the event can
+ * name an older commit when the base branch moved while the pull request was open.
+ */
+async function mergeCommitBase(root, head) {
+  const { stdout } = await git("git", ["rev-list", "--parents", "--max-count=1", "HEAD"], { cwd: root, timeout: 30000, maxBuffer: 10000, encoding: "utf8" });
+  const [, ...parents] = stdout.trim().split(" ");
+  if (parents.length !== 2 || parents[1] !== head) throw new Error(`The checkout is not the merge commit of this pull request: HEAD must have two parents, the second being the PR head ${head}`);
+  return parents[0];
+}
+
 /** Every PR revision must retain its local completion, including later fix/rebase rounds. */
 export async function checkPullRequestCompletion(root, value) {
   const event = object(value, "event");
@@ -14,9 +27,10 @@ export async function checkPullRequestCompletion(root, value) {
   const headers = [...body.matchAll(/^Repository-Issue: ([^\r\n]+)$/gm)];
   if (!headers.length && !/^Repository-Issue:/m.test(body)) return { skipped: true };
   if ([...body.matchAll(/^Repository-Issue:/gm)].length !== 1 || headers.length !== 1 || body.split(/\r?\n/)[0].trim() !== headers[0][0].trim()) throw new Error("PR requires one canonical first-line issue reference");
-  const id = identifier(headers[0][1].trim()); const sha = object(pr.base, "PR base").sha;
-  if (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)) throw new Error("Verified PR base SHA is required");
-  const content = (await promisify(execFile)("git", ["show", `${sha}:issues/items/${id}.md`], { cwd: root, timeout: 30000, maxBuffer: 1_100_000, encoding: "utf8" })).stdout;
+  const id = identifier(headers[0][1].trim()); const head = object(pr.head, "PR head").sha;
+  if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head)) throw new Error("PR head SHA is required");
+  const sha = await mergeCommitBase(root, head);
+  const content = (await git("git", ["show", `${sha}:issues/items/${id}.md`], { cwd: root, timeout: 30000, maxBuffer: 1_100_000, encoding: "utf8" })).stdout;
   await verifyCompletion(root, id, sha, digest(content));
   return { id, completed: true };
 }
