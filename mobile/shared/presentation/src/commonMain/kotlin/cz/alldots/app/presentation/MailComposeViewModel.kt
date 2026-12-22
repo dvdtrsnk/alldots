@@ -116,7 +116,8 @@ class MailComposeViewModel internal constructor(
     private fun addRecipient(recipient: MailRecipient, field: MailRecipientField) {
         suggestJob?.cancel()
         update {
-            (if (it.has(recipient.address, field)) it else it.adding(recipient, field)).copy(suggestions = emptyList(), invalidAddress = false)
+            (if (it.has(recipient.address, field)) it else it.adding(recipient, field))
+                .copy(suggestions = emptyList(), invalidAddress = false)
         }
     }
 
@@ -181,8 +182,10 @@ private fun MailComposeState.has(address: String, field: MailRecipientField): Bo
 }
 
 private fun MailComposeState.without(address: String, field: MailRecipientField?): MailComposeState {
-    fun List<MailRecipient>.left(of: MailRecipientField) =
-        if (field == of || (field == null && of != MailRecipientField.BCC)) filterNot { it.address == address } else this
+    fun List<MailRecipient>.left(of: MailRecipientField): List<MailRecipient> {
+        val leaves = if (field == null) of != MailRecipientField.BCC else field == of
+        return if (leaves) filterNot { it.address == address } else this
+    }
     return copy(
         to = to.left(MailRecipientField.TO),
         cc = cc.left(MailRecipientField.CC),

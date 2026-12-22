@@ -53,9 +53,11 @@ class MailMessageHtmlTest : MainDispatcherTest() {
     }
 
     @Test fun `a screen that does not show HTML gets none of it`() = runTest(dispatcher) {
-        val messages = listOf(mailMessage("e1").copy(bodyHtml = HELD), mailMessage("e1", state = MailContentState.REMOTE))
+        val messages =
+            listOf(mailMessage("e1").copy(bodyHtml = HELD), mailMessage("e1", state = MailContentState.REMOTE))
         for (message in messages) {
-            val vm = viewModel(repository(message, mailFetched(MailMessageContent("e1", "Ahoj", HELD))), showsHtml = false)
+            val vm =
+                viewModel(repository(message, mailFetched(MailMessageContent("e1", "Ahoj", HELD))), showsHtml = false)
             runCurrent()
             assertEquals(MailBodyPhase.READY, vm.message.bodyPhase)
             assertEquals(null to MailRemoteImages.NONE, vm.message.bodyHtml to vm.message.remoteImages)
