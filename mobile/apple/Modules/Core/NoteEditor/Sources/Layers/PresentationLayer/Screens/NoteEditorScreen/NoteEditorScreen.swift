@@ -56,9 +56,7 @@ struct NoteEditorScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(NoteEditorIdentifiers.editor)
             .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
-            .onChange(of: text) { _, text in
-                if let text { viewModel.send(.showText(text)) }
-            }
+            .onChange(of: text) { _, text in if let text { viewModel.send(.showText(text)) } }
             .onAppear {
                 // A page shown again takes its shared ViewModel's state and reads what its subpages changed in it.
                 viewModel.takeCurrentState()
@@ -80,9 +78,7 @@ struct NoteEditorScreen: View {
                 // Selecting blocks ends typing: the note is either written in or worked on as blocks.
                 if selecting { viewModel.endEditing() }
             }
-            .onChange(of: viewModel.canEdit) { _, canEdit in
-                if !canEdit { stopWorking() }
-            }
+            .onChange(of: viewModel.canEdit) { _, canEdit in if !canEdit { stopWorking() } }
             .onChange(of: selectionKey, initial: true) { focus.selection = selectionActions }
             .onDisappear { focus.selection = nil; focus.formatting = nil }
             .onChange(of: formattable) { _, selection in
@@ -280,9 +276,7 @@ private extension NoteEditorScreen {
     }
 
     /// What the selection panel shows changes with these.
-    var selectionKey: [Int] {
-        [interaction.selecting ? 1 : 0, interaction.selected.count, state.blocks.count]
-    }
+    var selectionKey: [Int] { [interaction.selecting ? 1 : 0, interaction.selected.count, state.blocks.count] }
 
     var selectionActions: NoteSelectionActions? {
         guard interaction.selecting else { return nil }
@@ -295,9 +289,7 @@ private extension NoteEditorScreen {
         )
     }
 
-    var styledBinding: Binding<Bool> {
-        Binding(get: { styledIds != nil }, set: { if !$0 { styledIds = nil } })
-    }
+    var styledBinding: Binding<Bool> { Binding(get: { styledIds != nil }, set: { if !$0 { styledIds = nil } }) }
 
     var styleList: some View {
         let blocks = state.blocks.filter { styledIds?.contains($0.id) == true }
@@ -323,12 +315,11 @@ private extension NoteEditorScreen {
     }
 
     func edit(_ edit: NoteEditorBlockEdit) {
-        guard viewModel.canEdit else { return }
         if case .makeSubpage = edit, !viewModel.variant.offersSubpages { return }
+        guard viewModel.canEdit, let edit = NoteFolding.applying(edit, in: state.blocks) else { return }
         if case .toggleDone(let blockId) = edit, state.blocks.first(where: { $0.id == blockId })?.done == false {
             confirmations += 1
         }
-        guard let edit = NoteFolding.applying(edit, in: state.blocks) else { return }
         viewModel.edit(edit)
         switch edit {
         case .duplicate, .delete, .makeSubpage, .move: confirmations += 1
@@ -336,9 +327,7 @@ private extension NoteEditorScreen {
         }
     }
 
-    func perform(_ edits: [NoteEditorBlockEdit]) {
-        edits.forEach(edit)
-    }
+    func perform(_ edits: [NoteEditorBlockEdit]) { edits.forEach(edit) }
 
     func bulkEdit(_ bulk: NoteBulkEdit) {
         let ids = interaction.selectedIds(in: state.blocks)
@@ -405,9 +394,7 @@ private extension NoteEditorScreen {
 
     /// Editing ends when the edited block loses focus, unless the style list or the link dialog took it.
     func blurred(_ blockId: String) {
-        guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil, !keyboardHold.isHolding else {
-            return
-        }
-        viewModel.endEditing()
+        guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil else { return }
+        if !keyboardHold.isHolding { viewModel.endEditing() }
     }
 }

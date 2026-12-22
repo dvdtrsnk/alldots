@@ -159,14 +159,11 @@ class SpaceSettingsViewModel internal constructor(
             ensureActive()
             val address = when (written) {
                 is SpaceWrite.Done -> shows(written.value)
-                is SpaceWrite.Failed -> {
-                    val gone = written.failure.refusal == SpaceRefusal.NOT_FOUND
-                    when {
-                        !gone -> update { it.copy(working = false, writeFailure = written.failure) }
-                        !namesRow -> endScreen()
-                    }
-                    if (!gone || !namesRow) return@launch
-                    null
+                is SpaceWrite.Failed -> when {
+                    written.failure.refusal != SpaceRefusal.NOT_FOUND ->
+                        return@launch update { it.copy(working = false, writeFailure = written.failure) }
+                    namesRow -> null
+                    else -> return@launch endScreen()
                 }
             }
             if (endsScreen) return@launch endScreen()

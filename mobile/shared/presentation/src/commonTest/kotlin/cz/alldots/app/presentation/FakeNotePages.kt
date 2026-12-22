@@ -106,7 +106,8 @@ class FakeNotePages : NotePageRepository {
     override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> {
         val summary = answer("info $itemId") {
             val listed = if (markdown[itemId].isNullOrBlank()) emptyList() else blocks(itemId)
-            NotePageInfo("Title of $itemId", listed.mapIndexed { at, block -> block.listed(at) }, "2026-11-01T10:00:00Z")
+            val summary = listed.mapIndexed { at, block -> block.listed(at) }
+            NotePageInfo("Title of $itemId", summary, "2026-11-01T10:00:00Z")
         }
         infoGate?.await()
         return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else summary

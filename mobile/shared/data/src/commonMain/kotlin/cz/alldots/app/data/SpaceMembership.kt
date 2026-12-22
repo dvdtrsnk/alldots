@@ -74,7 +74,8 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         if (space == null || response.status != FORBIDDEN_STATUS) return
         when (response.errorCode()) {
             SPACE_READ_ONLY_CODE -> accesses.load()[space]?.writeRefused()
-            BINDING_READ_ONLY_CODE -> response.detailsText("eventId")?.let { accesses.load()[space]?.bindingRefused(it) }
+            BINDING_READ_ONLY_CODE ->
+                response.detailsText("eventId")?.let { accesses.load()[space]?.bindingRefused(it) }
         }
     }
 

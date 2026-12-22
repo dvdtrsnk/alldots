@@ -49,10 +49,17 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
             .spaceOutcome { ignoreBody() }
 
     override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
-        api.send(HttpMethod.Get, membersPath(spaceId)).members()
+        membersIn(api.send(HttpMethod.Get, membersPath(spaceId)))
 
     override suspend fun currentMembers(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
-        api.readFromServer(membersPath(spaceId)).also { api.offline?.observed(it) }.members()
+        membersIn(api.readFromServer(membersPath(spaceId)).also { api.offline?.observed(it) })
+
+    private fun membersPath(spaceId: String) = "/api/spaces/$spaceId/members"
+
+    private suspend fun membersIn(answer: ApiResponse): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
+        answer.spaceOutcome {
+            decode<SpaceMembersDto>().then { dto -> dto.members.mapAll { it.toMember() } }
+        }
 
     override suspend fun invitations(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceInvitation>>> =
         api.send(HttpMethod.Get, "/api/spaces/$spaceId/invitations").spaceOutcome {
@@ -133,12 +140,6 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
 
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/decline").spaceOutcome { ignoreBody() }
-}
-
-private fun membersPath(spaceId: String) = "/api/spaces/$spaceId/members"
-
-private suspend fun ApiResponse.members(): RepositoryResult<SpaceOutcome<List<SpaceMember>>> = spaceOutcome {
-    decode<SpaceMembersDto>().then { dto -> dto.members.mapAll { it.toMember() } }
 }
 
 /** A route of the member's calendar in a space, which a space serves in its own form like any route of its calendar. */

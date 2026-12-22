@@ -122,7 +122,7 @@ internal class OfflineWrites(
         }
 
     /** The sender of the window attached last, which sends what the device keeps; `null` before any attached. */
-    val sender: QueueSender? get() = replayer.current()
+    val sender: QueueSender? get() = replayer.current
 
     /** The window's [sender] sends what is queued from now on; whatever waits is replayed. */
     fun attach(sender: QueueSender) {
@@ -180,7 +180,7 @@ internal class OfflineWrites(
      * What it started goes on when its caller goes away.
      */
     suspend fun allSent(account: String, writeTexts: suspend () -> Boolean): RepositoryResult<Map<String, String>> {
-        val refusedBefore = store.queue.state(account)?.refusedChanges().orEmpty()
+        val refusedBefore = store.queue.state(account)?.let(::refusedChanges).orEmpty()
         return withTimeoutOrNull(QUEUED_WRITE_WAIT) {
             scope.async { replayer.replayFromNow() }.await()
             var answer: RepositoryResult<Map<String, String>>? = null
@@ -191,7 +191,7 @@ internal class OfflineWrites(
                 val queue = store.queue.state(account)
                 answer = when {
                     queue == null -> RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
-                    !refusedBefore.containsAll(queue.refusedChanges()) ->
+                    !refusedBefore.containsAll(refusedChanges(queue)) ->
                         RepositoryResult.Failure(FailureKind.REJECTED)
                     queue.writes.isEmpty() && !textWaits -> RepositoryResult.Content(queue.ids)
                     state.locked { state.connectivity.offline } -> RepositoryResult.Failure(FailureKind.UNAVAILABLE)
@@ -204,6 +204,10 @@ internal class OfflineWrites(
         } ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
+    /** The refused writes of [queue] other than the texts of pages, by the ids of their failures. */
+    private fun refusedChanges(queue: QueueState): Set<String> =
+        queue.failures.filterNot { it.write?.isPageText() == true }.map { it.id }.toSet()
+
     /** Replays the queue now, or once more after the replay under way; [afterReplay] runs when it finished. */
     fun replaySoon() {
         scope.launch { replayer.run() }
@@ -211,7 +215,7 @@ internal class OfflineWrites(
 
     /** Forgets the failure [id] recorded for the account signed in, or with  every one of them. */
     suspend fun forgetFailures(id: String? = null) {
-        val account = replayer.account() ?: return
+        val account = replayer.account ?: return
         store.queue.forgetFailures(account, id)?.let { mutableStatus.value = it.status() }
     }
 
@@ -220,7 +224,7 @@ internal class OfflineWrites(
      * is shown again at once when its route is shown from the queue.
      */
     suspend fun retry(id: String) {
-        val account = replayer.account() ?: return
+        val account = replayer.account ?: return
         val next = store.queue.retry(account, id, clock.now()) ?: return
         mutableStatus.value = next.status()
         state.settled()
@@ -362,9 +366,9 @@ internal class QueueReplayer(
         sender.compareAndSet(null, next)
     }
 
-    fun account(): String? = sender.load()?.account()
+    val account: String? get() = current?.account()
 
-    fun current(): QueueSender? = sender.load()
+    val current: QueueSender? get() = sender.load()
 
     private val mutableEnded = MutableStateFlow(0)
 
@@ -625,10 +629,6 @@ internal class QueueWaiters {
 }
 
 private fun QueueState.status() = QueueStatus(writes.size, failures)
-
-/** The refused writes other than the texts of pages, by the ids of their failures. */
-private fun QueueState.refusedChanges(): Set<String> =
-    failures.filterNot { it.write?.isPageText() == true }.map { it.id }.toSet()
 
 /** Whether [this] answer refuses a write made against a version the item no longer has. */
 private fun ApiResponse.isStaleVersion(): Boolean = this is ApiResponse.Failure && status == CONFLICT_STATUS

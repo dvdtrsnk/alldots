@@ -113,7 +113,7 @@ class SpaceAccessTest {
         assertEquals(false, api.spaceAccess(SPACE_B).readOnly.value)
     }
 
-    @Test fun `a write refused for the calendar binding is counted for its event and leaves the space writable`() = runTest {
+    @Test fun `a write refused for the calendar binding counts for its event and keeps the space writable`() = runTest {
         val api = api()
         val access = api.spaceAccess(SPACE_A)
         assertEquals(emptyMap(), access.bindingRefusals.value)
@@ -165,7 +165,7 @@ class SpaceAccessTest {
             assertEquals(true, access.readOnly.first { it })
         }
 
-    @Test fun `a queued write refused for the calendar binding when it is replayed is counted for its event`() = runTest {
+    @Test fun `a queued write refused for the calendar binding in the replay counts for its event`() = runTest {
         refusal = "calendar_binding_read_only"
         val api = api(offline = true)
         val access = api.spaceAccess(SPACE_A)

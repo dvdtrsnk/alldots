@@ -105,13 +105,13 @@ class DetailRepositories(val attendance: EventAttendanceRepository, val habits: 
 /**
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
  * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
- * the server holds, unless another write is under way, which brings the item itself. Moving a personal event into a space and accepting its merge
- * wait for the edits before them and are not sent after one that failed ([ItemDetailsWrites]). Text typed into a field arrives
- * only when it is committed. A change of the title, the place or the time of an occurrence of a repeating event first
- * asks whether it is for this occurrence alone or for the later ones too, and is written once it is answered; for the
- * later ones, the series is split at the occurrence. A change of the
- * title, the place or the time is told to the calendar ([CalendarChanges.edits]) as it is made and again when its write
- * ended or failed, so the calendar shows it as the sheet does.
+ * the server holds, unless another write is under way, which brings the item itself. Moving a personal event into a
+ * space and accepting its merge wait for the edits before them and are not sent after one that failed
+ * ([ItemDetailsWrites]). Text typed into a field arrives only when it is committed. A change of the title, the place or
+ * the time of an occurrence of a repeating event first asks whether it is for this occurrence alone or for the later
+ * ones too, and is written once it is answered; for the later ones, the series is split at the occurrence. A change of
+ * the title, the place or the time is told to the calendar ([CalendarChanges.edits]) as it is made and again when its
+ * write ended or failed, so the calendar shows it as the sheet does.
  *
  * The item is read again whenever the server reports a change of the calendar or the invitations, or the window
  * learns of a change made outside it ([ItemChanges.elsewhere]; the window's own writes, this sheet's included, are not

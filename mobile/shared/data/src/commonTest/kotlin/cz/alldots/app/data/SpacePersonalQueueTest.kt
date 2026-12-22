@@ -1,6 +1,6 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.core.EventResponse
+import cz.alldots.app.core.EventResponse.DECLINED
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskReminder
@@ -59,6 +59,8 @@ private const val ENTRIES = """{"items":[
 /** The fields of an entry that a member's own values set. */
 private val REMINDER_FIELDS = listOf("alertMinutes", "travelMinutes", "notifications", "alarm")
 
+private const val VIEWER_SPACES =
+    """{"spaces":[{"id":"$SPACE_A","role":"viewer","timezone":"UTC","name":"S","locale":"en"}]}"""
 private const val VIEWER_DATABASES =
     """{"databases":[{"id":"db-event","key":"events","name":"Events"},{"id":"db-task","key":"tasks","name":"Tasks"}]}"""
 
@@ -286,8 +288,7 @@ class SpacePersonalQueueTest : QueueReplayFixture() {
             val id = inSpace.removePrefix("/api/items/").substringBefore('/')
             if (method != HttpMethod.Get && !path.endsWith("/query")) changes += "${method.value} $inSpace"
             return when {
-                path == "/api/spaces" -> HttpStatusCode.OK to
-                    """{"spaces":[{"id":"$SPACE_A","role":"viewer","timezone":"UTC","name":"S","locale":"en"}]}"""
+                path == "/api/spaces" -> HttpStatusCode.OK to VIEWER_SPACES
                 inSpace == "/api/schema" -> HttpStatusCode.OK to VIEWER_SCHEMA
                 inSpace == "/api/databases" -> HttpStatusCode.OK to VIEWER_DATABASES
                 inSpace.endsWith("/query") -> HttpStatusCode.OK to """{"items":[${item("row-1")}],"nextCursor":null}"""
@@ -317,7 +318,7 @@ class SpacePersonalQueueTest : QueueReplayFixture() {
 
     @Test fun `a viewer's own values of an occurrence that is not stored reach its series and stay shown`() = runTest {
         val cases = listOf<Triple<ItemKind, ItemChange, (WorkItem) -> Boolean>>(
-            Triple(ItemKind.EVENT, ItemChange.Response(EventResponse.DECLINED)) { it.response == EventResponse.DECLINED },
+            Triple(ItemKind.EVENT, ItemChange.Response(DECLINED)) { it.response == DECLINED },
             Triple(ItemKind.EVENT, ItemChange.Alert(5)) { it.alertMinutes == 5 },
             Triple(ItemKind.EVENT, ItemChange.Travel(30)) { it.travelMinutes == 30 },
             Triple(ItemKind.EVENT, ItemChange.PrivateNote("Mine")) { it.privateNote == "Mine" },
@@ -329,7 +330,8 @@ class SpacePersonalQueueTest : QueueReplayFixture() {
             val server = ViewerServer()
             val layer = layer()
             val items = WorkData(viewerApi(server, layer).inSpace(SPACE_A)).details
-            val (occurrence, target) = if (kind == ItemKind.EVENT) "s1@2026-11-24" to "s1" else "s2@2026-11-24" to "row-1"
+            val (series, target) = if (kind == ItemKind.EVENT) "s1" to "s1" else "s2" to "row-1"
+            val occurrence = "$series@2026-11-24"
             val before = assertIs<RepositoryResult.Content<WorkItem>>(items.load(kind, occurrence)).value
             assertEquals(false, holds(before), "$change")
 
