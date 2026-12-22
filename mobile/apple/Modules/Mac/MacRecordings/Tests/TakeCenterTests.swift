@@ -57,6 +57,19 @@ final class TakeCenterTests: XCTestCase {
         XCTAssertEqual(center.uploads, 1)
     }
 
+    func testAQuestionForTheMicrophoneThatNobodyAnswersCanBeGivenUp() async {
+        let center = TakeCenter()
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.cancelStart()
+        XCTAssertNil(center.take)
+
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        await until { self.recorder.observations > 0 }
+        await publish(RecorderState(phase: .recording, busy: true), to: center)
+        center.cancelStart()
+        XCTAssertNotNil(center.take, "a recording that runs is not given up")
+    }
+
     func testARefusedMicrophoneStaysUntilItIsClosedAndANewRecordingCanStart() async {
         let center = TakeCenter()
         center.record(.noEvent, models: models, navigator: MacNavigator())

@@ -513,6 +513,22 @@
         }
       }
     },
+    "recorder.cancel" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
     "recorder.close" : {
       "localizations" : {
         "cs" : {

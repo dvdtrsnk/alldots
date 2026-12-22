@@ -66,6 +66,11 @@ final class TakeCenter: ObservableObject {
         take.store.send(.importFile(path: url.path))
     }
 
+    /// Gives up a recording that did not begin: the person has not answered whether the app may use the microphone.
+    func cancelStart() {
+        if take?.store.currentState.phase == .idle { end() }
+    }
+
     /// Whether the page `id` is in front and shows the recording.
     func show(_ isShown: Bool, in id: UUID) {
         let changes = isShown ? places.insert(id).inserted : places.remove(id) != nil

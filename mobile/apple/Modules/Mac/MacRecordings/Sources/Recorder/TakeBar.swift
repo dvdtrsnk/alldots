@@ -67,6 +67,9 @@ private extension TakeBar {
             ProgressView().controlSize(.small)
             Text("recorder.asking", bundle: .module).foregroundStyle(.secondary)
             Spacer(minLength: 0)
+            Button { TakeCenter.shared.cancelStart() } label: { Text("recorder.cancel", bundle: .module) }
+                .buttonStyle(.macQuiet)
+                .accessibilityIdentifier(MacRecordingsIdentifiers.cancel)
         case .recording, .paused: running
         case .saving, .uploading:
             ProgressView().controlSize(.small)
@@ -85,7 +88,10 @@ private extension TakeBar {
             .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 1) {
             title.font(MacTypography.bodyStrong).lineLimit(1)
-            subtitle.font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+            // The small window has no room for what becomes of a recording without an event.
+            if style == .page || purpose.eventId != nil {
+                subtitle.font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         TakeWaveform(levels: state.levels, isPaused: isPaused, count: style == .page ? 40 : 12)
