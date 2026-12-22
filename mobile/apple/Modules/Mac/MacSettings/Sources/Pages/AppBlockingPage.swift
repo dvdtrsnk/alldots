@@ -98,7 +98,7 @@ private extension AppBlockingPage {
             .accessibilityIdentifier(MacSettingsIdentifiers.appBlockingReturn)
         } footer: {
             if state.saveFailed {
-                SettingsFooter("appBlocking.saveFailed").foregroundStyle(Theme.Colors.destructive)
+                SettingsFooter("appBlocking.saveFailed", color: Theme.Colors.destructive)
             }
         }
     }

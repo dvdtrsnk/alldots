@@ -45,14 +45,17 @@ private extension ProfilePage {
                 ProfileAvatar(name: state.name, email: state.email, size: 56)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: state.name ?? state.email ?? "").font(MacTypography.sectionTitle)
-                    if let email = state.email, state.name != nil {
-                        Text(verbatim: email).foregroundStyle(.secondary)
-                    }
+                    if let detail = identityDetail { Text(verbatim: detail).foregroundStyle(.secondary) }
                 }
                 .textSelection(.enabled)
             }
             .padding(.vertical, 6)
         }
+    }
+
+    /// Under the name the address; without a name the address is the title, and the server is under it.
+    var identityDetail: String? {
+        state.name == nil ? AccountFormat.host(of: state.serverUrl) : state.email
     }
 
     var failure: some View {

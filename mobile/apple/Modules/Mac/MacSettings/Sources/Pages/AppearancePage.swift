@@ -2,8 +2,8 @@ import DesignSystem
 import MacKit
 import SwiftUI
 
-/// The look of the app on this Mac: the system's, light or dark, shown as three small windows. The choice is kept on
-/// the Mac and applies at once to every window.
+/// The look of the app: the system's, light or dark, shown as three small windows. The choice applies at once to every
+/// window and follows the person to their other devices.
 struct AppearancePage: View {
 
     // MARK: - State

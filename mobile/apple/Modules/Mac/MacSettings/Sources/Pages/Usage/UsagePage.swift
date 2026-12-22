@@ -40,10 +40,10 @@ private extension UsagePage {
                         chip(period).id(period)
                     }
                 }
-                .padding(.horizontal, 20)
             }
+            .contentMargins(.horizontal, 20, for: .scrollContent)
             .scrollIndicators(.hidden)
-            .onChange(of: state.periods, initial: true) { scroll.scrollTo(state.period) }
+            .onChange(of: state.periods, initial: true) { scroll.scrollTo(state.period, anchor: .center) }
         }
         .frame(maxWidth: SettingsForm<EmptyView>.width)
         .padding(.top, 8)

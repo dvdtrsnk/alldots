@@ -150,6 +150,7 @@ private extension InternetAccountsPage {
                 }
             }
             .lineLimit(1)
+            .help([account.name, account.address].compactMap { $0 }.joined(separator: "\n"))
             HStack(spacing: 14) {
                 InternetServiceStatusLabel(service: .mail, status: account.mail)
                 InternetServiceStatusLabel(service: .calendars, status: account.calendars)

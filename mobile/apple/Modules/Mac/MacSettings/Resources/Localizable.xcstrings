@@ -342,13 +342,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Volba platí na tomto Macu a projeví se hned ve všech oknech."
+            "value" : "Volba se projeví hned ve všech oknech a platí i na tvých ostatních zařízeních."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The choice is kept on this Mac and applies to all windows at once."
+            "value" : "The choice applies to all windows at once and follows you to your other devices."
           }
         }
       }

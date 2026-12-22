@@ -55,11 +55,13 @@ struct SettingsLabel: View {
 struct SettingsFooter: View {
 
     // MARK: - Dependencies
-    let lines: [LocalizedStringKey]
+    private let lines: [LocalizedStringKey]
+    private let color: Color
 
     // MARK: - Init
-    init(_ lines: LocalizedStringKey...) {
+    init(_ lines: LocalizedStringKey..., color: Color = .secondary) {
         self.lines = lines
+        self.color = color
     }
 
     // MARK: - Body
@@ -68,7 +70,7 @@ struct SettingsFooter: View {
             ForEach(lines.indices, id: \.self) { Text(lines[$0], bundle: .module) }
         }
         .font(MacTypography.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(color)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)

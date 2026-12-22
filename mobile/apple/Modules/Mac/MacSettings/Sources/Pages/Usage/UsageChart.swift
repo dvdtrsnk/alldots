@@ -20,7 +20,9 @@ struct UsageChart: View {
     var body: some View {
         Chart {
             ForEach(Array(points.enumerated()), id: \.element.key) { index, point in
-                BarMark(x: .value("day", point.key), y: .value("usd", point.costUsd), width: Self.width(of: points.count))
+                BarMark(
+                    x: .value("day", point.key), y: .value("usd", point.costUsd), width: Self.width(of: points.count)
+                )
                     .cornerRadius(3)
                     .foregroundStyle(Theme.Colors.appAccent.opacity(shown == nil || shown == index ? 1 : 0.35))
                     .accessibilityLabel(Text(verbatim: UsageFormat.label(of: point.key)))
@@ -40,14 +42,21 @@ struct UsageChart: View {
                         Text(verbatim: SettingsWords.text("usage.dailyLimit", AccountFormat.usd(cap)))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                            // The bars go on behind the words.
+                            .background(MacColors.page.opacity(0.85), in: .rect(cornerRadius: 3))
                     }
             }
         }
         .chartYScale(domain: 0...Self.top(points: points, cap: Self.shownCap(dailyCap, points: points)))
         .chartXAxis {
-            AxisMarks(values: Self.labelled(points.map(\.key), at: 8)) { value in
-                AxisValueLabel(centered: true, collisionResolution: .greedy) {
-                    if let key = value.as(String.self) { Text(verbatim: UsageFormat.label(of: key)) }
+            // A category axis marks every bar, whatever values it is given.
+            let labelled = Set(Self.labelled(points.map(\.key), at: 8))
+            AxisMarks { value in
+                if let key = value.as(String.self), labelled.contains(key) {
+                    AxisValueLabel(centered: false, collisionResolution: .disabled) {
+                        Text(verbatim: UsageFormat.label(of: key)).fixedSize()
+                    }
                 }
             }
         }
