@@ -558,7 +558,7 @@ struct NewRowField: View {
             .font(MacTypography.body)
             .focused($isFocused)
             .onSubmit(submit)
-            .onExitCommand {
+            .onEscape(isEnabled: isFocused) {
                 name = ""
                 isFocused = false
             }

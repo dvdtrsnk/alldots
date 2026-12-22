@@ -284,6 +284,7 @@ struct RenameField: View {
             .padding(10)
             .frame(width: 240)
             .accessibilityIdentifier(MacCollectionsIdentifiers.renameField)
+            .popoverContent()
     }
 }
 

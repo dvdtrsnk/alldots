@@ -132,7 +132,7 @@ private extension CollectionHeaderView {
                     .textFieldStyle(.plain)
                     .font(MacTypography.body)
                     .focused($isSearchFocused)
-                    .onExitCommand(perform: endSearch)
+                    .onEscape(isEnabled: isSearchFocused, endSearch)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.searchField)
                 Button(action: endSearch) {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 11.5)).foregroundStyle(.tertiary)
@@ -281,6 +281,7 @@ private struct ColumnsPanel: View {
         }
         .font(MacTypography.body)
         .frame(width: 250)
+        .popoverContent()
     }
 
     private func isShown(_ column: CollectionColumn) -> Binding<Bool> {

@@ -40,6 +40,7 @@ struct NewItemPanel: View {
         .padding(14)
         .frame(width: 300)
         .onAppear { isFocused = true }
+        .popoverContent()
     }
 }
 

@@ -31,6 +31,7 @@ struct FieldEditor: View {
         .font(MacTypography.body)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorPrefix + field.propertyKey)
+        .popoverContent()
     }
 
     // MARK: - Presentation

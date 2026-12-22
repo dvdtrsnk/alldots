@@ -115,7 +115,7 @@ struct ItemTitleField: View {
             .font(.system(size: size, weight: .bold))
             .focused($isFocused)
             .singleLineTitle($draft) { isFocused = false }
-            .onExitCommand {
+            .onEscape(isEnabled: isFocused) {
                 draft = title
                 isFocused = false
             }

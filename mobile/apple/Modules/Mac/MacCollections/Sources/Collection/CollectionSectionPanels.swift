@@ -101,6 +101,7 @@ struct AreaEditor: View {
         .onAppear { isNameFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.areaPanel)
+        .popoverContent()
     }
 }
 
@@ -255,6 +256,7 @@ struct MoveUnderPicker: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.movePicker)
+        .popoverContent()
     }
 }
 

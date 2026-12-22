@@ -103,7 +103,7 @@ private extension TableRowView {
         HStack(spacing: 0) {
             disclosure
             if editing == TableCursor.title {
-                InlineTextEditor(text: row.row.title, isTrailing: false) { text in
+                InlineTextEditor(text: row.row.title) { text in
                     actions.commit(row, .rename(text))
                 } end: { actions.endEditing($0) }
             } else {
@@ -182,10 +182,7 @@ private extension TableRowView {
         let cell = cells[column.id] ?? CollectionCell(content: .empty, isEditable: false)
         return HStack(spacing: 4) {
             if editing == column.id, column.column.kind.isTextual {
-                InlineTextEditor(
-                    text: FieldDraft.text(of: cell.content, format: FieldFormat()),
-                    isTrailing: false
-                ) { text in commit(text, to: column, holding: cell) } end: { actions.endEditing($0) }
+                InlineTextEditor(text: FieldDraft.text(of: cell.content, format: FieldFormat())) { text in commit(text, to: column, holding: cell) } end: { actions.endEditing($0) }
             } else {
                 content(of: column, cell)
                 Spacer(minLength: 0)
@@ -279,52 +276,6 @@ extension FieldKind {
         case .text, .number, .time, .url: true
         case .longText, .select, .multiSelect, .date, .checkbox, .relation, .file: false
         }
-    }
-}
-
-/// The text of a cell while it is edited in place: Return and leaving the field save it, Escape does not, Tab saves it
-/// and goes on to the next cell.
-struct InlineTextEditor: View {
-
-    // MARK: - Dependencies
-    let text: String
-    let isTrailing: Bool
-    let save: (String) -> Void
-    /// Ends the editing; true for Tab.
-    let end: (Bool) -> Void
-
-    // MARK: - State
-    @State private var draft = ""
-    @State private var isDone = false
-    @FocusState private var isFocused: Bool
-
-    // MARK: - Body
-    var body: some View {
-        TextField(text: $draft) { EmptyView() }
-            .textFieldStyle(.plain)
-            .font(MacTypography.body)
-            .multilineTextAlignment(isTrailing ? .trailing : .leading)
-            .focused($isFocused)
-            .padding(.horizontal, TableMetrics.cellPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
-            .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.Colors.appAccent, lineWidth: 2) }
-            .onAppear {
-                draft = text
-                isFocused = true
-            }
-            .onSubmit { finish(saving: true) }
-            .onKeyPress(.tab) { finish(saving: true, goingOn: true); return .handled }
-            .onExitCommand { finish(saving: false) }
-            .onChange(of: isFocused) { _, isFocused in if !isFocused { finish(saving: true) } }
-            .accessibilityIdentifier(MacCollectionsIdentifiers.cellEditor)
-    }
-
-    private func finish(saving: Bool, goingOn: Bool = false) {
-        guard !isDone else { return }
-        isDone = true
-        if saving, draft != text { save(draft) }
-        end(goingOn)
     }
 }
 

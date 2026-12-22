@@ -66,6 +66,7 @@ private struct FilterPanel: View {
         .frame(width: 290)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.filterPanel)
+        .popoverContent()
     }
 }
 

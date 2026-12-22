@@ -157,7 +157,6 @@ private extension PropertyRow {
             if isTyping {
                 InlineTextEditor(
                     text: FieldDraft.text(of: field.content, format: FieldFormat()),
-                    isTrailing: false,
                     save: save
                 ) { _ in isTyping = false }
                     .frame(height: 30)
