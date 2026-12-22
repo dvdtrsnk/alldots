@@ -105,7 +105,7 @@ private extension SempMarkdownText {
     func write(code: String, in textBlocks: [NSTextBlock], over: CGFloat, under: CGFloat) {
         let block = SempCodeBlock(code: code)
         block.setContentWidth(100, type: .percentageValueType)
-        block.setWidth(12, type: .absoluteValueType, for: .padding)
+        block.setWidth(SempCodeBlock.padding, type: .absoluteValueType, for: .padding)
         block.setWidth(over, type: .absoluteValueType, for: .margin, edge: .minY)
         block.setWidth(under, type: .absoluteValueType, for: .margin, edge: .maxY)
         let style = NSMutableParagraphStyle()
@@ -273,6 +273,7 @@ private extension SempMarkdown.Alignment {
 final class SempCodeBlock: NSTextBlock {
 
     // MARK: - Properties
+    static let padding: CGFloat = 12
     let code: String
 
     // MARK: - Init

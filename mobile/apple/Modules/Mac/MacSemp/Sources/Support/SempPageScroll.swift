@@ -21,6 +21,10 @@ struct SempPageScroll<Content: View>: View {
                     .padding(.top, placement == .tab ? 20 : 12)
                     .padding(.bottom, 48)
                     .frame(maxWidth: .infinity)
+                    // A click beside a field ends the writing in it.
+                    .background {
+                        Color.clear.contentShape(.rect).onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
+                    }
             }
             .onChange(of: cursor) { _, id in
                 if let id { withAnimation(MacMetrics.animation) { proxy.scrollTo(id) } }

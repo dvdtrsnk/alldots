@@ -105,6 +105,7 @@ final class SempReadingTextView: NSTextView, NSTextViewDelegate {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let menu = super.menu(for: event) else { return nil }
+        menu.items.filter(\.editsText).forEach(menu.removeItem)
         for (index, action) in actions.enumerated() {
             let item = NSMenuItem(title: action.title, action: #selector(runAction), keyEquivalent: "")
             item.target = self
@@ -156,19 +157,39 @@ final class SempReadingTextView: NSTextView, NSTextViewDelegate {
     }
 
     private func code(at point: NSPoint) -> (SempCodeBlock, NSRect)? {
-        guard let textStorage, let layoutManager, textStorage.length > 0 else { return nil }
+        guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return nil }
         var found: (SempCodeBlock, NSRect)?
         textStorage.enumerateAttribute(
             .paragraphStyle, in: NSRange(location: 0, length: textStorage.length)
         ) { value, range, stop in
             guard let block = (value as? NSParagraphStyle)?.textBlocks.last as? SempCodeBlock else { return }
             let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            let frame = layoutManager.boundsRect(for: block, glyphRange: glyphs)
+            let text = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            let padding = SempCodeBlock.padding
+            let frame = NSRect(
+                x: 0, y: text.minY - padding, width: bounds.width, height: text.height + padding * 2
+            )
             guard frame.contains(point) else { return }
             found = (block, frame)
             stop.pointee = true
         }
         return found
+    }
+}
+
+// MARK: - Editing
+private extension NSMenuItem {
+
+    /// Whether the item changes text, alone or in its submenu (Font, Spelling, Substitutions), which a message is not
+    /// for.
+    var editsText: Bool {
+        let editing = [
+            "cut:", "paste:", "orderFrontFontPanel:", "checkSpelling:", "orderFrontSubstitutionsPanel:",
+            "uppercaseWord:"
+        ]
+        return ([self] + (submenu?.items ?? [])).contains { item in
+            item.action.map { editing.contains(NSStringFromSelector($0)) } ?? false
+        }
     }
 }
 

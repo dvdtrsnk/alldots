@@ -68,8 +68,6 @@ private extension SempAgentPage {
                     if !state.runs.isEmpty { runs }
                 }
             }
-            // A click beside the fields ends the writing, which saves it.
-            .background { Color.clear.contentShape(.rect).onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) } }
         }
     }
 

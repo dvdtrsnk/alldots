@@ -51,7 +51,8 @@ struct SempField: NSViewRepresentable {
         if field.string != text, !field.hasMarkedText() { field.replaceText(with: text) }
         if coordinator.focus != focus {
             coordinator.focus = focus
-            field.takeFocus()
+            // Not within the update: the focus changes the state of the views that gain and lose it.
+            Task { field.takeFocus() }
         }
     }
 
