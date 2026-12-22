@@ -213,10 +213,10 @@ internal object QueuedWriteProjection {
             val stored = node.text("kind") != null && node.text("seriesId") == series &&
                 node.text("occurrenceDate") == day
             val storedFields = mapOf("id" to JsonPrimitive(write.newId), "readOnly" to JsonPrimitive(false))
+            val habitDays = (node["days"] as? JsonArray)?.takeIf { node.text("seriesId") == series }
             when {
                 stored && write.newId != null -> JsonObject(node + storedFields)
-                state != null && node.text("seriesId") == series && node["days"] is JsonArray ->
-                    habitMarked(node, day, state, today)
+                state != null && habitDays != null -> habitMarked(node, habitDays, day, state, today)
                 else -> node
             }
         })
@@ -246,9 +246,15 @@ internal object QueuedWriteProjection {
     }
 }
 
-/** The habit [habit] with its [day] shown as [state], and its state of today when [day] is [today]. */
-private fun habitMarked(habit: JsonObject, day: String?, state: String, today: String?): JsonObject {
-    val marked = (habit["days"] as JsonArray).map { entry ->
+/** [habit] with its [day] among [days] shown as [state], and its state of today when [day] is [today]. */
+private fun habitMarked(
+    habit: JsonObject,
+    days: JsonArray,
+    day: String?,
+    state: String,
+    today: String?
+): JsonObject {
+    val marked = days.map { entry ->
         if (entry is JsonObject && entry.text("date") == day) {
             JsonObject(entry + ("state" to JsonPrimitive(state)))
         } else {
