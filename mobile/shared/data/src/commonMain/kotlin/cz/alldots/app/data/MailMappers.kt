@@ -5,6 +5,7 @@ import cz.alldots.app.domain.InternetAccount
 import cz.alldots.app.domain.MailAccount
 import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftAttachment
 import cz.alldots.app.domain.MailDraftMode
 import cz.alldots.app.domain.MailFolder
 import cz.alldots.app.domain.MailLink
@@ -88,6 +89,8 @@ internal fun MailDraftDto.toDomain() = MailDraft(
     sourceEmailId = sourceEmailId,
     createdByAgent = createdBy == MailActorDto.AGENT,
     version = version,
+    attachments = attachments.map { MailDraftAttachment(it.fileItemId, it.filename, it.byteSize) },
+    updatedAt = updatedAt,
 )
 
 internal fun MailMailboxDto.toDomain() = MailAccount(

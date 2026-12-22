@@ -406,13 +406,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost půjde 30 dní obnovit z Nedávno smazaných. Úkoly z akčních bodů, nahrávka a přílohy zůstanou a projekt, firmu a lidi, které měly z události, si ponechají jako vlastní."
+            "value" : "Událost půjde 30 dní obnovit z Koše. Úkoly z akčních bodů, nahrávka a přílohy zůstanou a projekt, firmu a lidi, které měly z události, si ponechají jako vlastní."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The event can be restored for 30 days from Recently deleted. Tasks made from its action items, its recording and its attachments stay, and keep the project, company and people they took from the event as their own."
+            "value" : "The event can be restored for 30 days from the Trash. Tasks made from its action items, its recording and its attachments stay, and keep the project, company and people they took from the event as their own."
           }
         }
       }
@@ -470,13 +470,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Úkol půjde 30 dní obnovit z Nedávno smazaných."
+            "value" : "Úkol půjde 30 dní obnovit z Koše."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The task can be restored for 30 days from Recently deleted."
+            "value" : "The task can be restored for 30 days from the Trash."
           }
         }
       }
@@ -749,6 +749,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Change the invitees of this event only, or of all events?"
+          }
+        }
+      }
+    },
+    "details.lastDay" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslední den"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last day"
+          }
+        }
+      }
+    },
+    "details.lastDay.same" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Týž den"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Same day"
           }
         }
       }
@@ -1239,7 +1273,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ukončit opakování"
+            "value" : "Opakovat do"
           }
         },
         "en" : {
@@ -1780,6 +1814,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Send Invitations From"
+          }
+        }
+      }
+    },
+    "invitees.mailbox.missing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vyberte schránku, ze které pozvánky odejdou."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the mailbox to send the invitations from."
           }
         }
       }
@@ -4600,6 +4651,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No results for “%@”"
+          }
+        }
+      }
+    },
+    "tasks.search.everywhere" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hledat ve všech úkolech"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search all tasks"
           }
         }
       }

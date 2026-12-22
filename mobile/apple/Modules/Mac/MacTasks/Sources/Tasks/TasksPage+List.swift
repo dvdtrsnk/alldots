@@ -138,7 +138,11 @@ extension TasksPage {
     @ViewBuilder private var nothingMatches: some View {
         if searching {
             MacStatusView(.empty(
-                title: Text(verbatim: TasksWords.nothingFound(state.search)), symbol: "magnifyingglass"
+                title: Text(verbatim: TasksWords.nothingFound(state.search)),
+                symbol: "magnifyingglass",
+                // The tab narrows the search, which is easy to overlook.
+                action: shownTab == .all
+                    ? nil : .init(Text("tasks.search.everywhere", bundle: .module)) { select(.all) }
             ))
             .frame(height: 220)
         } else {

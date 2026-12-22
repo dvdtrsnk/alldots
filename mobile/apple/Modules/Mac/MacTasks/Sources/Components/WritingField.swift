@@ -17,8 +17,9 @@ struct WritingField: NSViewRepresentable {
         var hasDigitsOfOneWidth = false
         /// The width of the placeholder for a field that is as wide as its text; nil fills the width it is offered.
         var hugsText = false
-        /// Whether the text is prose, whose spelling is checked and corrected; a search or a time is not.
-        var isProse = true
+        /// Whether the text is prose, whose spelling the system checks and corrects. In a title, a name, a search or a
+        /// time a correction would put another word into what the person wrote.
+        var isProse = false
 
         var font: NSFont {
             hasDigitsOfOneWidth
@@ -201,6 +202,7 @@ final class WritingTextView: NSTextView {
         isContinuousSpellCheckingEnabled = style.isProse
         isAutomaticSpellingCorrectionEnabled = style.isProse && NSSpellChecker.isAutomaticSpellingCorrectionEnabled
         isAutomaticTextCompletionEnabled = style.isProse
+        isAutomaticTextReplacementEnabled = style.isProse && NSSpellChecker.isAutomaticTextReplacementEnabled
         textColor = style.color
         alignment = style.alignment
         typingAttributes = attributes

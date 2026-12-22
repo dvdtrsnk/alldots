@@ -110,21 +110,35 @@ sealed interface MailThreadsAction {
     data object Retry : MailThreadsAction
     data object Refresh : MailThreadsAction
     data object LoadMore : MailThreadsAction
-    data class Search(val text: String) : MailThreadsAction
-    data class SelectFilter(val filter: MailListFilter) : MailThreadsAction
-    data class SelectMailbox(val mailboxId: String) : MailThreadsAction
+    /** What the list shows; a change of it reads the list again. */
+    sealed interface View : MailThreadsAction
+    data class Search(val text: String) : View
+    data class SelectFilter(val filter: MailListFilter) : View
+    data class SelectMailbox(val mailboxId: String) : View
 
     /** `null` is every project. */
-    data class SetProject(val projectId: String?) : MailThreadsAction
+    data class SetProject(val projectId: String?) : View
 
     /**
      * Whether the list of a project, and the counts beside it, hold the threads of its subprojects (`true`) or only
      * its own (`false`, "Only this project").
      */
     data class SetIncludeSubprojects(val include: Boolean) : MailThreadsAction
-    data object ClearContext : MailThreadsAction
+    data object ClearContext : View
     data class ToggleRead(val threadId: String) : MailThreadsAction
     data object DismissFailure : MailThreadsAction
+
+    /** A change of several threads at once, which is one step to undo. One the list does not hold is changed too. */
+    sealed interface Batch : MailThreadsAction
+
+    /** Marks the threads [threadIds] read or unread. */
+    data class SetRead(val threadIds: List<String>, val read: Boolean) : Batch
+
+    /** Flags or unflags the threads [threadIds]. */
+    data class SetFlagged(val threadIds: List<String>, val flagged: Boolean) : Batch
+
+    /** Moves the threads [threadIds] to the archive or the trash, or back to the inbox. */
+    data class Move(val threadIds: List<String>, val to: MailThreadMove) : Batch
 
     /** Asks the app to show [target]: a thread, the mailboxes, a new message or an account. */
     data class Open(val target: MailThreadsEffect) : MailThreadsAction

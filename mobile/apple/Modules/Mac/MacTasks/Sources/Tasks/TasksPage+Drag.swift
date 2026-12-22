@@ -35,7 +35,7 @@ extension TasksPage {
             place: { dropPlace(at: $0) },
             hover: { scrollAtEdge(pointer: $0) },
             move: { ids, place in
-                store.send(.moveTasks(
+                write(.moveTasks(
                     taskIds: ids,
                     section: place.section,
                     afterTaskId: place.after,

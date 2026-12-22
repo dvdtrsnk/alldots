@@ -616,4 +616,39 @@ class MeetingViewModelTest : MainDispatcherTest() {
         assertEquals("Moved meeting", vm.state.value.title)
         vm.close()
     }
+
+    @Test fun `a write told of while a change still runs neither cuts it short nor is forgotten`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val gate = CompletableDeferred<Unit>()
+            var finished = false
+            val events = CallScript<WorkItem>(listOf<ScriptedStep<WorkItem>>({ RepositoryResult.Content(EVENT) }))
+            val lists = listOf<ScriptedStep<List<RecordingEntry>>>({ RepositoryResult.Content(emptyList()) })
+            val vm = MeetingViewModel(
+                "ev-1",
+                ScriptedEvents(events),
+                ScriptedMeeting(
+                    write = {
+                        gate.await()
+                        finished = true
+                        RepositoryResult.Content(Unit)
+                    },
+                ),
+                ScriptedEventRecordings(CallScript(lists)),
+                SuggestionTasks(),
+                changes,
+            )
+            runCurrent()
+            vm.onAction(MeetingAction.AddTask("Book room"))
+            runCurrent()
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(1, events.calls)
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(finished)
+            assertEquals(3, events.calls, "the read after the change and the one that waited")
+            assertFalse(vm.state.value.working)
+            vm.close()
+        }
 }

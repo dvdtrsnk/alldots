@@ -59,6 +59,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         XCTAssertTrue(mapped.descending)
         XCTAssertEqual(mapped.layouts, [.list, .board])
         XCTAssertEqual(mapped.layout, .board)
+        XCTAssertEqual(mapped.table, CollectionTable(titleKey: "name", titleName: "Name", columns: [], cells: [:]))
     }
 
     @MainActor
@@ -202,7 +203,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             canUpload: false,
             creating: false,
             writeFailure: nil,
-            tree: nil
+            tree: nil,
+            table: nil
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -240,15 +242,13 @@ private extension SharedCollectionMappingTests {
             search: "web",
             quickFilters: [SharedSDK.QuickFilterChip(key: "active", label: "Active")],
             selectedQuickFilter: "active",
-            sorts: [SharedSDK.SortChoice(axis: .date, name: "Date")],
-            selectedSort: .date,
-            descending: true,
+            sorts: [SharedSDK.SortChoice(axis: .date, name: "Date")], selectedSort: .date, descending: true,
             layouts: [.list, .board],
             layout: .board,
             sections: [
                 SharedSDK.CollectionSection(
-                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row], icon: nil,
-                    tree: []
+                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row],
+                    icon: nil, tree: []
                 )
             ],
             filterSheet: sheet(),
@@ -261,7 +261,8 @@ private extension SharedCollectionMappingTests {
             canUpload: true,
             creating: true,
             writeFailure: SharedSDK.Failed(kind: nil),
-            tree: nil
+            tree: nil,
+            table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil)
         )
     }
 
@@ -333,7 +334,8 @@ private extension SharedCollectionMappingTests {
             canUpload: false,
             creating: false,
             writeFailure: nil,
-            tree: tree
+            tree: tree,
+            table: nil
         )
     }
 

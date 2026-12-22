@@ -12,6 +12,8 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     private var windows: MacWindows?
     private var mainMenu: MacMainMenu?
     private var appearance: MacAppearance?
+    /// What is open in windows the areas have on their own.
+    var openWork = MacOpenWork.shared
 
     // MARK: - Launch
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -33,6 +35,12 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         windows?.openStored()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard openWork.hasWork else { return .terminateNow }
+        Task { sender.reply(toApplicationShouldTerminate: await openWork.finish()) }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

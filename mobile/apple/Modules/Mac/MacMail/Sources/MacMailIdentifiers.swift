@@ -1,5 +1,91 @@
-/// Accessibility identifiers of the area's elements, `mail.<element>`.
+/// Accessibility identifiers of the area's elements, `mail.<element>`; the ones the iPhone app has too are the same.
 enum MacMailIdentifiers {
 
     static let page = "mail.page"
+
+    // MARK: - Folders
+    static let folders = "mail.folders.screen"
+    static let foldersToggle = "mail.folders.toggle"
+    static let foldersAccounts = "mail.folders.accounts"
+    static let smartPrefix = "mail.folders.smart."
+    static let folderPrefix = "mail.folders.folder."
+    static let accountTogglePrefix = "mail.folders.account."
+
+    // MARK: - List
+    static let list = "mail.threads.screen"
+    static let search = "mail.threads.search"
+    static let filterPrefix = "mail.threads.quickFilter."
+    static let filter = "mail.threads.filter"
+    static let filterClear = "mail.filter.clear"
+    static let filterOnlyThis = "mail.filter.onlyThis"
+    /// Followed by the id of the project, or `everything`.
+    static let filterProjectPrefix = "mail.filter.project."
+    static let filterMailboxPrefix = "mail.filter.mailbox."
+    static let rowPrefix = "mail.threads.row."
+    static let reauth = "mail.threads.reauth"
+    static let remoteSearch = "mail.threads.remoteSearch"
+    static let notice = "mail.notice"
+    static let back = "mail.threads.back"
+
+    static let draftRowPrefix = "mail.drafts.row."
+
+    // MARK: - Conversation
+    static let thread = "mail.thread.screen"
+    static let compose = "mail.threads.compose"
+    static let reply = "mail.thread.reply"
+    static let replyAll = "mail.thread.replyAll"
+    static let forward = "mail.thread.forward"
+    static let archive = "mail.thread.archive"
+    static let restore = "mail.thread.restore"
+    static let trash = "mail.thread.trash"
+    static let flag = "mail.thread.flag"
+    static let read = "mail.thread.read"
+    static let showAll = "mail.thread.showAll"
+    static let messagePrefix = "mail.thread.message."
+    static let messageHeaderPrefix = "mail.thread.header."
+    static let messageLoadingPrefix = "mail.thread.body.loading."
+    static let messageRetryPrefix = "mail.thread.body.retry."
+    static let messageImagesPrefix = "mail.thread.body.images."
+    static let attachmentSavePrefix = "mail.thread.attachment.save."
+    static let attachmentSavingPrefix = "mail.thread.attachment.saving."
+    static let attachmentOpenPrefix = "mail.thread.attachment.open."
+    static let attachmentFailurePrefix = "mail.thread.attachment.failure."
+    static let taskPrefix = "mail.thread.task."
+    static let addTask = "mail.thread.addTask"
+    static let draftEditor = "mail.thread.draft.editor"
+    static let draftEdit = "mail.thread.draft.edit"
+    static let draftSend = "mail.thread.draft.send"
+    static let ownDraftPrefix = "mail.thread.ownDraft."
+    static let selection = "mail.selection"
+
+    // MARK: - Compose
+    static let composeScreen = "mail.compose.screen"
+    static let composeSend = "mail.compose.send"
+    static let composeClose = "mail.compose.cancel"
+    static let composeSave = "mail.compose.save"
+    static let composeAttach = "mail.compose.attach"
+    static let composeTo = "mail.compose.to"
+    static let composeCc = "mail.compose.cc"
+    static let composeBcc = "mail.compose.bcc"
+    static let composeCopies = "mail.compose.copies"
+    static let composeSubject = "mail.compose.subject"
+    static let composeBody = "mail.compose.body"
+    static let composeSender = "mail.compose.sender"
+    static let composeSuggestionPrefix = "mail.compose.suggestion."
+    static let composeRecipientPrefix = "mail.compose.recipient."
+    static let composeFilePrefix = "mail.compose.file."
+    static let composeStatus = "mail.compose.status"
+
+    // MARK: - Signals
+    static let signalsScreen = "mail.signals.screen"
+    static let signalsSave = "mail.signals.save"
+    static let signalsPersonPrefix = "mail.signals.person."
+    static let signalsInputPrefix = "mail.signals.input."
+    static let signalsRemovePrefix = "mail.signals.remove."
+    static let signalsInvalidPrefix = "mail.signals.invalid."
+    static let signalsPreviewCount = "mail.signals.preview.count"
+    static let signalsPreviewRetry = "mail.signals.preview.retry"
+    static let signalsThreadPrefix = "mail.signals.thread."
+    static let signalsAssign = "mail.signals.assign"
+    static let signalsAssignment = "mail.signals.assignment"
 }

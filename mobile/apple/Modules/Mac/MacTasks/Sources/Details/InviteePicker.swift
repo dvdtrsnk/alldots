@@ -78,7 +78,6 @@ private extension InviteePicker {
             WritingField(
                 text: $query,
                 placeholder: String(localized: "invitees.search", bundle: .module),
-                style: .init(isProse: false),
                 isFocused: $isFocused,
                 keys: .init(onReturn: pickCurrent, onCommandReturn: { store.send(.confirm) }, onArrow: move),
                 identifier: MacTasksIdentifiers.inviteesSearch
@@ -187,6 +186,10 @@ private extension InviteePicker {
         VStack(alignment: .leading, spacing: 8) {
             if let notice = state.notice {
                 HintText(text: Text(verbatim: Optional(notice).macMessage).foregroundStyle(Theme.Colors.destructive))
+            }
+            // What the button still waits for.
+            if !state.picked.isEmpty, !state.mailboxes.isEmpty, state.mailboxId == nil {
+                HintText(text: Text("invitees.mailbox.missing", bundle: .module))
             }
             HStack(spacing: 8) {
                 if !state.mailboxes.isEmpty { mailboxes }

@@ -3,6 +3,8 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.EditSleepSettings
 import cz.alldots.app.domain.EditWakeSettings
 import cz.alldots.app.domain.SleepRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -16,10 +18,11 @@ class WakeViewModelFactory(
     private val wake: WakeMissions,
     private val sleepAlarms: SleepAlarmSync,
     private val repository: SleepRepository,
+    private val changes: Flow<Unit> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun wakeSettingsViewModel(): WakeSettingsViewModel =
-        WakeSettingsViewModel(wake, sleepAlarms, EditWakeSettings(repository, EditSleepSettings(repository)))
+        WakeSettingsViewModel(wake, sleepAlarms, EditWakeSettings(repository, EditSleepSettings(repository)), changes)
 
     /** One new guard per call, for one window. */
     fun wakeGuardViewModel(): WakeGuardViewModel = WakeGuardViewModel(wake)

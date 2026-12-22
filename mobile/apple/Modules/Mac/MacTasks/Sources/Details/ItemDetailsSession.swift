@@ -74,6 +74,13 @@ final class ItemDetailsSession: ObservableObject {
     /// Drops what was typed into `field`.
     func cancel(_ field: Field) { drafts[field] = nil }
 
+    /// Sends `action`. A change also closes the notice of an earlier one that failed, which would otherwise read as the
+    /// answer to this one.
+    func send(_ action: ItemDetailsAction) {
+        if store.currentState.notice != nil, action.isChange { store.send(.dismissNotice) }
+        store.send(action)
+    }
+
     // MARK: - Leaving
     /// The details go away: what is still typed is sent, and the store lives on until that is written. Answers whether
     /// something was sent.
@@ -119,7 +126,7 @@ private extension ItemDetailsSession {
             drafts[field] = nil
             return false
         }
-        store.send(field.edit(typed))
+        send(field.edit(typed))
         guard store.currentState.askingScope else {
             drafts[field] = nil
             return false
@@ -166,6 +173,17 @@ enum ScopeAlert {
         case .alertFirstButtonReturn: return .thisEvent
         case .alertSecondButtonReturn: return .futureEvents
         default: return nil
+        }
+    }
+}
+
+private extension ItemDetailsAction {
+
+    /// Whether the action writes something, unlike one that only reads or shows.
+    var isChange: Bool {
+        switch self {
+        case .retry, .dismissNotice, .loadChoices, .searchProjects, .loadSubtasks, .openPerson, .cancelScope: false
+        default: true
         }
     }
 }

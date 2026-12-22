@@ -11,6 +11,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -77,6 +79,18 @@ class MailThreadsViewModelTest : MainDispatcherTest() {
             mail.threads.asked,
         )
         assertEquals(listOf("from:petr" to null, "from:petr" to "m1"), mail.searches.asked)
+        vm.close()
+    }
+
+    @Test fun `no state shows the rows of the view before a filter as its own`() = runTest(dispatcher) {
+        val vm = viewModel(ScriptedMailRepository(threads = MailCall(mailContent(mailPage()), mailContent(mailPage()))))
+        runCurrent()
+        val states = mutableListOf<MailThreadsState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect(states::add) }
+        vm.onAction(MailThreadsAction.SelectFilter(MailListFilter.UNREAD))
+        val filtered = states.filter { it.filter == MailListFilter.UNREAD }
+        assertTrue(filtered.isNotEmpty())
+        assertTrue(filtered.all { it.phase == MailThreadsPhase.LOADING && it.threads.isEmpty() })
         vm.close()
     }
 

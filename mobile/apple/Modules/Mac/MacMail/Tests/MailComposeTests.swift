@@ -1,0 +1,95 @@
+import AppKit
+import CoreKit
+@testable import MacMail
+import XCTest
+
+@MainActor
+final class MailComposeTests: XCTestCase {
+
+    // MARK: - Recipients
+    func testTypedAndPastedRecipientsAreRead() {
+        XCTAssertEqual(
+            MailAddressText.recipients(in: "a@x.cz, Petr Novák <petr@novak.cz>;\n\"Eva\" <eva@x.cz>, "),
+            [
+                MailRecipient(name: "", address: "a@x.cz"), MailRecipient(name: "Petr Novák", address: "petr@novak.cz"),
+                MailRecipient(name: "Eva", address: "eva@x.cz")
+            ]
+        )
+        XCTAssertEqual(MailAddressText.recipients(in: " , "), [])
+    }
+
+    func testAnAddressIsCheckedByTheSharedLayerUnlessItCameWithAName() {
+        XCTAssertEqual(
+            MailRecipient(name: "Eva", address: "eva@x.cz").adding(to: .copy),
+            .addRecipient(name: "Eva", address: "eva@x.cz", field: .copy)
+        )
+        XCTAssertEqual(
+            MailRecipient(name: "", address: "eva").adding(to: .primary), .addAddress("eva", field: .primary)
+        )
+        XCTAssertEqual(
+            MailRecipient(name: "Eva", address: "eva").adding(to: .blindCopy), .addAddress("eva", field: .blindCopy)
+        )
+    }
+
+    func testWhatLooksLikeAnAddress() {
+        for address in ["a@x.cz", "a.b+c@x"] {
+            XCTAssertTrue(MailRecipient(name: "", address: address).looksLikeAnAddress, address)
+        }
+        for address in ["", "a", "a@", "@x.cz", "a b@x.cz", "a@b@c"] {
+            XCTAssertFalse(MailRecipient(name: "", address: address).looksLikeAnAddress, address)
+        }
+    }
+
+    // MARK: - Unsaved text
+    func testAMessageIsBlankUntilSomethingIsWritten() {
+        XCTAssertTrue(MailWriting(state: MailComposeState(senderId: "m1"), subject: "", body: "\n ").isBlank)
+        XCTAssertFalse(MailWriting(state: MailComposeState(), subject: "S", body: "").isBlank)
+        XCTAssertFalse(MailWriting(state: MailComposeState(), subject: "", body: "B").isBlank)
+        let copied = MailComposeState(bccRecipients: [MailRecipient(name: "", address: "a@x.cz")])
+        XCTAssertFalse(MailWriting(state: copied, subject: "", body: "").isBlank)
+        XCTAssertNotEqual(
+            MailWriting(state: copied, subject: "", body: ""),
+            MailWriting(state: MailComposeState(), subject: "", body: "")
+        )
+    }
+
+    // MARK: - Files
+    func testFilesAreReadAndFoldersAreLeftOut() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "plán.txt")
+        try Data("obsah".utf8).write(to: file)
+        let web = URL(string: "https://x.cz")
+        XCTAssertEqual(
+            MailFileReader.files(at: [folder, file, folder.appending(path: "gone"), web].compactMap(\.self)),
+            [MailComposeFile(filename: "plán.txt", mimeType: "text/plain", content: Data("obsah".utf8))]
+        )
+    }
+
+    func testAPictureOnThePasteboardIsAFileAndTextIsNot() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setString("text", forType: .string)
+        XCTAssertFalse(MailFileReader.hasFiles(pasteboard))
+        XCTAssertEqual(MailFileReader.files(in: pasteboard), [])
+        pasteboard.clearContents()
+        pasteboard.setData(Data([1, 2]), forType: .png)
+        let picture = try XCTUnwrap(MailFileReader.files(in: pasteboard).first)
+        XCTAssertEqual(picture.mimeType, "image/png")
+        XCTAssertTrue(picture.filename.hasSuffix(".png"))
+        XCTAssertEqual(picture.content, Data([1, 2]))
+    }
+
+    // MARK: - Text
+    func testTheQuotedLinesOfAReplyAreQuiet() {
+        let view = MailComposeTextView(usingTextLayoutManager: true)
+        view.string = "Ahoj\n> citace"
+        view.quietQuotes()
+        let color = { (index: Int) in
+            view.textStorage?.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
+        }
+        XCTAssertEqual(color(0), .labelColor)
+        XCTAssertEqual(color(6), .secondaryLabelColor)
+    }
+}

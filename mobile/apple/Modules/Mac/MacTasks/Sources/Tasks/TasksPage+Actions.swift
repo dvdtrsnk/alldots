@@ -66,7 +66,7 @@ extension TasksPage {
 
     private func create(_ add: TasksAction, from draft: TaskDraft) {
         arrivals.expect(title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines), in: state.groups)
-        store.send(add)
+        write(add)
     }
 
     /// Lights the rows of the tasks just created for a moment, so the eye finds them in their group.
@@ -84,10 +84,17 @@ extension TasksPage {
 // MARK: - Actions
 extension TasksPage {
 
+    /// Sends a change. It also closes the notice of an earlier one that failed, which would otherwise read as the
+    /// answer to this one.
+    func write(_ action: TasksAction) {
+        if state.notice != nil { store.send(.dismissNotice) }
+        store.send(action)
+    }
+
     /// The writes of one gesture.
     func send(_ actions: [TasksAction]) {
         guard !actions.isEmpty else { return }
-        store.send(actions.count == 1 ? actions[0] : .batch(actions))
+        write(actions.count == 1 ? actions[0] : .batch(actions))
     }
 
     /// Opens the details once the writes asked for before are answered, which the shared model waits for.
@@ -111,9 +118,9 @@ extension TasksPage {
     func act(_ action: TaskRowView.Action, on row: TaskRow) {
         commit()
         switch action {
-        case .toggle: store.send(.toggleDone(taskId: row.id))
-        case .skip: store.send(.skip(taskId: row.id))
-        case .toggleFlag: store.send(.flag(taskId: row.id, flagged: !row.flagged))
+        case .toggle: write(.toggleDone(taskId: row.id))
+        case .skip: write(.skip(taskId: row.id))
+        case .toggleFlag: write(.flag(taskId: row.id, flagged: !row.flagged))
         case .pickDate: popover = TaskPopover(kind: .date, anchor: row.id, ids: targets(of: row))
         case .pickProject: popover = TaskPopover(kind: .project, anchor: row.id, ids: targets(of: row))
         }
@@ -134,8 +141,8 @@ extension TasksPage {
         case .pickDate: popover = TaskPopover(kind: .date, anchor: anchor, ids: ids)
         case .pickProject: popover = TaskPopover(kind: .project, anchor: anchor, ids: ids)
         // One after the other: where each may go depends on where the one before went.
-        case .indent: TaskBulk.topmost(ids, in: groups).forEach { store.send(.indent(taskId: $0)) }
-        case .outdent: TaskBulk.topmost(ids, in: groups).reversed().forEach { store.send(.outdent(taskId: $0)) }
+        case .indent: TaskBulk.topmost(ids, in: groups).forEach { write(.indent(taskId: $0)) }
+        case .outdent: TaskBulk.topmost(ids, in: groups).reversed().forEach { write(.outdent(taskId: $0)) }
         case .askSemp:
             navigator.showSemp(about: rows.map(sempTarget))
         case .delete: delete(rows)
@@ -149,7 +156,7 @@ extension TasksPage {
     func deleteNow(_ ids: [String]) {
         deleting = []
         if case .item(.task, let id)? = navigator.peeked, ids.contains(id) { navigator.closePeek() }
-        store.send(ids.count == 1 ? .delete(taskId: ids[0]) : .deleteAll(taskIds: ids))
+        write(ids.count == 1 ? .delete(taskId: ids[0]) : .deleteAll(taskIds: ids))
     }
 
     /// `command` on the selected tasks. A menu takes its keys before the text the person writes in, in the peek or in a

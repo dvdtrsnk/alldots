@@ -1,0 +1,131 @@
+import AppKit
+import CoreKit
+import SwiftUI
+
+/// The text of a message: plain, spell checked, with the quoted lines of a reply in a quiet colour. Files dropped or
+/// pasted into it are attached.
+struct MailTextEditor: NSViewRepresentable {
+
+    // MARK: - Dependencies
+    @Binding var text: String
+    /// A new number asks for the focus.
+    let focusRequests: Int
+    let onEscape: (() -> Void)?
+    let onFiles: ([MailComposeFile]) -> Void
+
+    // MARK: - NSViewRepresentable
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let view = MailComposeTextView(usingTextLayoutManager: true)
+        view.delegate = context.coordinator
+        view.isRichText = false
+        view.allowsUndo = true
+        view.isContinuousSpellCheckingEnabled = true
+        view.font = .systemFont(ofSize: 14)
+        view.textColor = .labelColor
+        view.drawsBackground = false
+        view.textContainerInset = NSSize(width: 13, height: 12)
+        view.isVerticallyResizable = true
+        view.autoresizingMask = .width
+        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        view.textContainer?.widthTracksTextView = true
+        view.string = text
+        view.quietQuotes()
+        let scroll = NSScrollView()
+        scroll.documentView = view
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let view = scroll.documentView as? MailComposeTextView else { return }
+        view.onFiles = onFiles
+        view.onEscape = onEscape
+        view.isEditable = context.environment.isEnabled
+        // The text of the view is the newer one while an input method composes a character in it.
+        if view.string != text && !view.hasMarkedText() {
+            view.string = text
+            view.setSelectedRange(NSRange(location: 0, length: 0))
+            view.quietQuotes()
+        }
+        if context.coordinator.answeredRequests != focusRequests {
+            context.coordinator.answeredRequests = focusRequests
+            // The view may be on its way into the window.
+            DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        }
+    }
+
+    // MARK: - Coordinator
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+
+        var parent: MailTextEditor
+        var answeredRequests = 0
+
+        init(_ parent: MailTextEditor) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? MailComposeTextView else { return }
+            parent.text = view.string
+            if !view.hasMarkedText() { view.quietQuotes(around: view.selectedRange()) }
+        }
+    }
+}
+
+/// A plain text view that hands files to the message instead of writing their paths.
+final class MailComposeTextView: NSTextView {
+
+    // MARK: - Properties
+    var onFiles: ([MailComposeFile]) -> Void = { _ in }
+    var onEscape: (() -> Void)?
+
+    // MARK: - NSTextView
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape { onEscape() } else { super.cancelOperation(sender) }
+    }
+
+    override func paste(_ sender: Any?) {
+        let files = MailFileReader.files(in: .general)
+        if files.isEmpty { pasteAsPlainText(sender) } else { onFiles(files) }
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)) && isEditable && MailFileReader.hasFiles(.general) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        MailFileReader.hasFiles(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        MailFileReader.hasFiles(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = MailFileReader.files(in: sender.draggingPasteboard)
+        guard !files.isEmpty else { return super.performDragOperation(sender) }
+        onFiles(files)
+        return true
+    }
+
+    // MARK: - Quotes
+    /// Colours the lines that start with `>`, all of them or those of the paragraphs around `range`.
+    func quietQuotes(around range: NSRange? = nil) {
+        guard let storage = textStorage else { return }
+        let text = storage.string as NSString
+        let paragraphs = range.map { text.paragraphRange(for: $0) } ?? NSRange(location: 0, length: text.length)
+        storage.beginEditing()
+        text.enumerateSubstrings(in: paragraphs, options: .byParagraphs) { line, lineRange, _, _ in
+            let color: NSColor = line?.hasPrefix(">") == true ? .secondaryLabelColor : .labelColor
+            storage.addAttribute(.foregroundColor, value: color, range: lineRange)
+        }
+        storage.endEditing()
+        typingAttributes[.foregroundColor] = NSColor.labelColor
+    }
+}

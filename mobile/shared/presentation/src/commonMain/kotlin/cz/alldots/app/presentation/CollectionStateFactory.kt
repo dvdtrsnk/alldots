@@ -49,13 +49,15 @@ internal fun collectionState(
     val layouts = database.layouts()
     val layout = inputs.layout?.takeIf { it in layouts } ?: database.defaultLayout(layouts)
     val first = inputs.sortOf(database).firstOrNull()
-    val axis = inputs.axis ?: first?.let(database::axisOf)
+    val axis = inputs.shownAxis(database)
     val sectioned = database.sectionProperty()?.takeIf { layout != CollectionLayout.BOARD }
-    val sections = sectioned?.let { sectionsByValue(loaded.items, rows, it, database.groupProperty()) }
+    // Within a section the rows follow their status, unless the person ordered them by a column.
+    val statusOrder = database.groupProperty().takeIf { inputs.column == null }
+    val sections = sectioned?.let { sectionsByValue(loaded.items, rows, it, statusOrder) }
         ?: sectionsOf(rows, database, layout, axis, opened.today)
     val movable = sectioned != null && !sectioned.system
     val nested = tree != null && movable && layout == CollectionLayout.LIST
-    val shown = if (nested) tree.nest(loaded, sections) else sections
+    val shown = if (nested) tree.nest(loaded, sections, statusOrder) else sections
     return CollectionState(
         phase = if (rows.isEmpty()) CollectionPhase.EMPTY else CollectionPhase.CONTENT,
         header = database.header(),
@@ -77,6 +79,7 @@ internal fun collectionState(
         creating = previous.creating,
         writeFailure = previous.writeFailure,
         tree = tree?.view(loaded),
+        table = tableOf(loaded, inputs),
     )
 }
 
