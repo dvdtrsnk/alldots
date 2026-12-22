@@ -2666,7 +2666,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Přihlásili jste se jiným účtem, než ke kterému patří tahle schránka. Přihlaste se znovu správným účtem."
+            "value" : "Tohle je jiný účet než ten, ke kterému patří tahle schránka. Přihlas se znovu správným účtem."
           }
         },
         "en" : {
@@ -3914,7 +3914,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Když někdo jiný přidá, změní nebo zruší událost ve vašich kalendářích"
+            "value" : "Když někdo jiný přidá, změní nebo zruší událost ve tvých kalendářích"
           }
         },
         "en" : {
