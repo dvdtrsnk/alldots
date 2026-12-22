@@ -10,7 +10,7 @@ import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { createItemWithClient, updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { createRelationWithClient } from "../../chokePoint/relationOps.js";
 import { CALENDAR_SYNC_WRITER } from "../../chokePoint/writerKind.js";
-import { withSavepoint, withTransaction } from "../../db/pool.js";
+import { retryingTransientConflicts, withSavepoint, withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
 import { areCalendarsEnabled } from "../../mail/mailboxServiceHooks.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
@@ -246,7 +246,9 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
   const batchEvents = input.batchEvents ?? CALENDAR_SYNC_BATCH_EVENTS;
   for (let start = 0, batch = 1; start < prepared.operations.length; start += batchEvents, batch += 1) {
     const operations = prepared.operations.slice(start, start + batchEvents);
-    const outcome = await withTransaction(pool, (client) => applyBatch(client, input, passId, prepared, operations));
+    const outcome = await retryingTransientConflicts(() =>
+      withTransaction(pool, (client) => applyBatch(client, input, passId, prepared, operations)),
+    );
     if ("kind" in outcome) return outcome;
     collected.added.push(...outcome.added);
     collected.changed.push(...outcome.changed);
@@ -503,7 +505,8 @@ async function applyBatch(
     const states = await listEventRemoteStatesByRemoteIds(client, calendarItemId, named);
     statesByCalendar.set(calendarItemId, states);
     // An attach or a pairing holds these rows while it moves a series with its exceptions, so it is over by the check
-    // below, or it waits for the batch and finds the exceptions the batch creates.
+    // below, or it waits for the batch and finds the exceptions the batch creates. It takes an exception that sorts
+    // first before its series, so the two can deadlock, and a batch that loses is run again.
     for (const seriesItemId of await seriesItemIdsOf(client, calendarItemId, states)) {
       await lockItemById(client, ids.eventsDatabaseId, seriesItemId);
     }

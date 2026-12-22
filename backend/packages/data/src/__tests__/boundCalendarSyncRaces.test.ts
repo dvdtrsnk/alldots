@@ -20,12 +20,14 @@ import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { lockItemById } from "../chokePoint/itemsStore.js";
 import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, setMembershipRole } from "../tenancy/membershipsStore.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
+import { updateSpace } from "../tenancy/updateSpace.js";
 import { FakeCalendarProvider, remoteEvent, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
@@ -640,6 +642,36 @@ describe("an event that becomes bound while a pass runs", () => {
     expect(await accountState(a)).toEqual({ status: "ok", last_error_code: null });
   });
 
+  it("applies a batch again that deadlocks with a transaction holding its exception and then its series", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    await worlds.attachRemote(world, a, timed("lunch", "Lunch"));
+    a.fake.putEvent("work", weekly("weekly"));
+    a.fake.putEvent("work", exceptionOf("weekly", "2026-12-09"));
+    await worlds.pass(a);
+    await leave(world, a);
+    // The batch also takes back an event whose binding ended.
+    a.fake.putEvent("work", timed("lunch", "Lunch (moved)"));
+    a.fake.putEvent("work", exceptionOf("weekly", "2026-12-09", { name: "Weekly (moved)" }));
+    const eventsDatabaseId = await personalEventsDatabaseId(a);
+    const seriesId = await personalEventId(a, "weekly");
+    const exceptionId = await personalEventId(a, "weekly-2026-12-09");
+    let passing: Promise<unknown> = Promise.resolve();
+
+    await worlds.inTenant(a.tenantId, async (client) => {
+      await lockItemById(client, eventsDatabaseId, exceptionId);
+      passing = outcomeOf(meanwhile(() => worlds.pass(a)));
+      await waitForBackendBlockedBy(admin, await backendPid(client));
+      // Closes the cycle; the batch has waited longer, so it is the one that Postgres ends.
+      await lockItemById(client, eventsDatabaseId, seriesId);
+    });
+
+    expect(await passing).toBe("committed");
+    expect(await accountState(a)).toEqual({ status: "ok", last_error_code: null });
+    expect(await personalNames(a)).toEqual(["Lunch (moved)", "Weekly", "Weekly (moved)"]);
+    expect(await worlds.boundStates(a)).toEqual([]);
+  });
+
   it("stays bound when the pairing job of another member's attach binds it", async () => {
     const world = await worlds.newWorld();
     const { a, b } = world;
@@ -1034,6 +1066,31 @@ describe("a member's change that waits for its push", () => {
     },
   );
 
+  it("keeps the time of the provider's new exception when the calendar names no zone", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    // The series is in the zone of its member's tenant, which is not the space's.
+    await updateSpace(pool, {
+      actorUserId: world.owner.userId,
+      spaceId: world.space,
+      update: { timezone: "America/New_York" },
+    });
+    const floating = { timeZone: null };
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", floating));
+    await worlds.openOccurrence(world, a, seriesId, "2026-12-09");
+    const [occurrence] = await worlds.occurrencesOf(seriesId);
+    if (occurrence === undefined) throw new Error("The occurrence has no item");
+    await worlds.edit(world, a, occurrence.id, { place: "Room B" });
+    a.fake.putEvent("work", exceptionOf("weekly", "2026-12-09", floating));
+
+    await worlds.pass(a);
+    expect(await runQueuedPush(world, a, occurrence.id)).toEqual({ kind: "merged", overwritten: [] });
+
+    const both = { place: "Room B", timeFrom: "10:00", timeTo: "10:30", timeZone: "Europe/Prague" };
+    expect(await propertiesOf(occurrence.id)).toMatchObject(both);
+    expect(a.fake.event("work", "weekly-2026-12-09").fields).toMatchObject(both);
+  });
+
   it("does not take the provider's new exception back when its occurrence only followed the series", async () => {
     const { world, id } = await occurrenceWithNewException((world, seriesId) =>
       worlds.edit(world, world.a, seriesId, { place: "Room C" }),
@@ -1073,15 +1130,44 @@ describe("a member's change that waits for its push", () => {
     const eventId = await worlds.attachRemote(world, a, timed("lunch", "Lunch"));
     await worlds.edit(world, a, eventId, ONE);
     a.fake.putEvent("work", timed("lunch", "Theirs"));
-    HOOKS.at("beforeSpaceStep", () => meanwhile(() => runQueuedPush(world, a, eventId)));
+    HOOKS.at("beforeSpaceStep", async () => {
+      a.fake.putEvent("work", timed("lunch", "Theirs 2"));
+      await meanwhile(() => runQueuedPush(world, a, eventId));
+    });
 
     await worlds.pass(a);
 
+    expect(await propertiesOf(eventId)).toMatchObject({ name: "Theirs 2", ...ONE });
     expect(await storedEtag(a, "lunch")).toBe(a.fake.event("work", "lunch").etag);
     await worlds.edit(world, a, eventId, TWO);
     expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "sent", operation: "update" });
-    expect(a.fake.event("work", "lunch").fields).toMatchObject({ name: "Theirs", ...TWO });
+    expect(a.fake.event("work", "lunch").fields).toMatchObject({ name: "Theirs 2", ...TWO });
     expect(await overwrittenNotices(eventId)).toBe(0);
+  });
+
+  it("keeps the count of its push's failed attempts when a pass meets it again", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const eventId = await worlds.attachRemote(world, a, timed("lunch", "Lunch"));
+    await worlds.edit(world, a, eventId, { place: "Roof" });
+    a.fake.failNextWrite = new CalendarSyncProviderError("providerUnavailable");
+    await expect(runQueuedPush(world, a, eventId)).rejects.toThrow("providerUnavailable");
+    const attempts = async () => {
+      const { rows } = await admin.query(
+        "SELECT attempts, desired_revision FROM bound_event_push_state WHERE event_item_id = $1",
+        [eventId],
+      );
+      return z.object({ attempts: z.number(), desired_revision: z.string() }).parse(rows[0]);
+    };
+    const failed = await attempts();
+    expect(failed.attempts).toBe(1);
+    a.fake.putEvent("work", timed("lunch", "Theirs"));
+
+    await worlds.pass(a);
+
+    expect(await attempts()).toEqual(failed);
+    expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "merged", overwritten: [] });
+    expect(await propertiesOf(eventId)).toMatchObject({ name: "Theirs", place: "Roof" });
   });
 
   it("does not keep the changes of a new source out once its own source left", async () => {

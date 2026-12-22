@@ -201,6 +201,8 @@ export function boundCancellations(
  * `ended`: the binding is not active any more, or its member is no member of the space, so nothing was written.
  * `pendingPush`: a member's change of the Event waits for its push to the calendar the provider's change came from, so
  * nothing was written; the stored state must stay, for the push to meet the provider's version and merge.
+ * `storedAnew`: a push stored a version of its own since the change was read, which may be the newer one, so nothing was
+ * written.
  * `applied`: the provider's answer may be stored; `spaceEventId` is the space Event of a created exception, `null`
  * when nothing was created because the series is gone from the space. With `resumePush` the exception met an occurrence
  * that has a push waiting: `resumeExceptionPush` follows once the exception's state is stored. `mergeBase` is what the
@@ -210,6 +212,7 @@ export function boundCancellations(
 export type BoundSpaceOutcome =
   | { kind: "ended" }
   | { kind: "pendingPush" }
+  | { kind: "storedAnew" }
   | { kind: "applied"; spaceEventId: string | null; resumePush?: true; mergeBase?: RemoteEventFields };
 
 const BOUND_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
@@ -385,13 +388,14 @@ function hasOnlySeriesContent(
 
 /**
  * What an occurrence of the series is on `day` before any change of its own, in the shape of the provider's exception
- * with `fields`. What the space does not hold of it is the exception's, which makes it no change.
+ * with `fields`. What the space does not hold of it is the exception's, which makes it no change; neither is the
+ * series' zone when the exception is `floating`, timed without a zone at the provider.
  */
 function seriesFieldsOn(
   day: string,
   series: Record<string, unknown>,
   fields: RemoteEventFields,
-  privateDetails: boolean,
+  { privateDetails, floating }: { privateDetails: boolean; floating: boolean },
 ): RemoteEventFields {
   const given: RemoteEventFields = {
     ...fields,
@@ -400,7 +404,7 @@ function seriesFieldsOn(
     endDate: copiedEndDate(series, day, undefined) ?? null,
     timeFrom: text(series.timeFrom),
     timeTo: text(series.timeTo),
-    timeZone: readEventTimeZone(series) ?? fields.timeZone,
+    timeZone: floating ? null : (readEventTimeZone(series) ?? fields.timeZone),
     place: text(series.place),
     ...(privateDetails ? {} : { description: text(series.description), url: text(series.url) }),
   };
@@ -427,11 +431,12 @@ async function takeException(
   client: PoolClient,
   events: DatabaseRow,
   binding: BoundBinding,
-  fields: RemoteEventFields,
+  provided: RemoteEventFields,
   { itemId, recurrenceId }: { itemId: string; recurrenceId: string },
   series: Record<string, unknown>,
   { mayWrite, isSource, source }: ExceptionWriter,
 ): Promise<BoundSpaceOutcome> {
+  const fields = inSeriesZone(provided, series);
   const applied = { kind: "applied", spaceEventId: itemId } as const;
   const item = mayWrite ? await lockLiveItem(client, events, itemId) : null;
   if (item === null) return applied;
@@ -451,7 +456,10 @@ async function takeException(
   };
   dropHeld(marks, item.properties);
   await writeBoundItem(client, events.id, item.id, marks, binding.userId);
-  const mergeBase = seriesFieldsOn(recurrenceId.slice(0, 10), series, fields, binding.privateDetails);
+  const mergeBase = seriesFieldsOn(recurrenceId.slice(0, 10), series, fields, {
+    privateDetails: binding.privateDetails,
+    floating: provided.timeFrom !== null && provided.timeZone === null,
+  });
   return { ...applied, resumePush: true, mergeBase };
 }
 
@@ -478,7 +486,7 @@ async function createException(
   if (recurrenceId !== null) {
     const itemId = await findOccurrenceItemId(client, eventsDatabaseId, master.id, recurrenceId);
     if (itemId !== null) {
-      return takeException(client, events, binding, fields, { itemId, recurrenceId }, master.properties, writer);
+      return takeException(client, events, binding, event.fields, { itemId, recurrenceId }, master.properties, writer);
     }
   }
   if (!writer.mayWrite) return { kind: "applied", spaceEventId: null };
@@ -679,6 +687,8 @@ async function writeInSpace(
     await enqueueCalendarBoundEventPush(client, item.id);
     return isSource ? { kind: "pendingPush" } : applied;
   }
+  // A push stores its version before it settles, so with none pending here every version a settled one stored is seen.
+  if (isSource && options.isStoredAnew !== undefined && (await options.isStoredAnew())) return { kind: "storedAnew" };
   const patch = spacePatch({ ...change, live }, item.properties);
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   return applied;
@@ -719,6 +729,11 @@ interface BoundChangeOptions {
    * unless a newer one is.
    */
   mergeOfRevision?: number;
+  /**
+   * Whether a push stored another version of the event since the change was read. Asked while the space transaction holds
+   * the Event's row with no change of it pending; it must read in a transaction of its own that waits for no lock.
+   */
+  isStoredAnew?: () => Promise<boolean>;
 }
 
 /**

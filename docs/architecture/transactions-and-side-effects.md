@@ -154,8 +154,10 @@ Reference implementation: project agent guidance drift
   bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`). A sync pass of a bound member
   does not write over a pending intent of the Event's active source binding (checked under the Event's row lock): the
   source's pass records the intent as a new revision and queues the push, which merges the provider's change in, an
-  observer's pass stores its state and queues it. The push writes its own merge only while its revision is current.
-  Every applied pass queues again the intents that waited for the member's account
+  observer's pass stores its state and queues it. With no intent pending, the source's pass reads the stored state of
+  the event again while it holds that row, in a short transaction of the member's tenant that waits for no lock, and
+  writes nothing when a push stored another version since the pass was prepared. The push writes its own merge only while
+  its revision is current. Every applied pass queues again the intents that waited for the member's account
   (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
 
 ## Exactly-once approved operations

@@ -6,9 +6,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { currentTenantScope, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { lockItemForShare } from "../../chokePoint/itemsStore.js";
-import { withTransaction } from "../../db/pool.js";
+import { runAfterCommit, withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
 import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
+import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import { eventKeepsDetailsPrivate, insertActiveSpaceEventBinding } from "../calendarBindingStore.js";
 import { logger } from "../logger.js";
 import type { RemoteEvent } from "./adapter.js";
@@ -267,7 +268,10 @@ async function applyUnlessRefused(
   change: BoundChange,
 ): Promise<BoundSpaceOutcome | null> {
   try {
-    return await applyBoundChangeInSpace(pool, change);
+    return await applyBoundChangeInSpace(pool, change, {
+      isStoredAnew: () =>
+        inPersonalTenantOf(pool, change.live.binding.userId, (client) => isStoredAnew(client, change.live)),
+    });
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
     const { calendarItemId, spaceTenantId, spaceEventId } = change.live.row;
@@ -306,17 +310,14 @@ export async function applyBoundOperation(
   if (pass.releasedSeries.has(seriesKey(target.calendarItemId, seriesOf(change)))) return null;
   const sameSnapshot = change.kind === "update" && isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
   if (sameSnapshot && row.href === change.event.href && row.etag === change.event.etag) return null;
-  if (change.kind === "update" && (await withTransaction(pool, (client) => isStoredAnew(client, change.live)))) {
-    pass.heldCalendars.add(target.calendarItemId);
-    return null;
-  }
   const outcome: BoundSpaceOutcome | null = sameSnapshot
     ? { kind: "applied", spaceEventId: row.spaceEventId }
     : await applyUnlessRefused(pool, pass, change);
   if (outcome === null) return null;
   const mergeBase = outcome.kind === "applied" ? outcome.mergeBase : undefined;
-  if (outcome.kind === "pendingPush" || mergeBase !== undefined) pass.heldCalendars.add(target.calendarItemId);
-  if (outcome.kind === "pendingPush") return null;
+  const isLeft = outcome.kind === "pendingPush" || outcome.kind === "storedAnew";
+  if (isLeft || mergeBase !== undefined) pass.heldCalendars.add(target.calendarItemId);
+  if (isLeft) return null;
   const passEnd = await withTransaction(pool, async (client): Promise<PassEnd | null> => {
     const entered = await enterClaimedStep(client, input, passId);
     if ("kind" in entered) return entered;
@@ -373,9 +374,10 @@ export async function deleteSettledBoundStates(
   calendarItemId: string,
   remoteIds: readonly string[],
 ): Promise<void> {
-  for (const row of await listBoundEventRemoteStates(client, [calendarItemId], remoteIds)) {
-    pass.knownBoundStates.delete(boundStateKey(row));
-  }
+  const settled = await listBoundEventRemoteStates(client, [calendarItemId], remoteIds);
+  runAfterCommit(client, () => {
+    for (const row of settled) pass.knownBoundStates.delete(boundStateKey(row));
+  });
   await deleteBoundEventRemoteStates(client, calendarItemId, remoteIds);
 }
 
