@@ -262,7 +262,8 @@ class TasksViewModel internal constructor(
      */
     private fun trash(ids: List<String>) {
         val below = ids.flatMapTo(mutableSetOf()) { id -> loaded.withDescendantsOf(id).drop(1).map { it.id } }
-        val tasks = ids.distinct().filterNot { it in below }.mapNotNull { loaded.named(it) }
+        val named = ids.distinct().mapNotNull { loaded.named(it) }
+        val tasks = named.filterNot { it.id in below }
         val first = tasks.firstOrNull() ?: return
         val removed = tasks.associateWith { loaded.withDescendantsOf(it.id) }
         val removedIds = removed.values.flatten().mapTo(mutableSetOf()) { it.id }
@@ -285,7 +286,7 @@ class TasksViewModel internal constructor(
             },
             done = {
                 deletedRevision = recordDelete(gone)
-                val deleted = DeletedTask(first.id, first.title, tasks.size)
+                val deleted = DeletedTask(first.id, first.title, named.size)
                 update { it.copy(deleted = deleted) }
                 deletedOffer.start(deleted)
             },

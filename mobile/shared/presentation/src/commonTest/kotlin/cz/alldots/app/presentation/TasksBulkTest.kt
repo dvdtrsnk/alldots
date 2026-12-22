@@ -41,7 +41,7 @@ class TasksBulkTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals(listOf("a", "b"), fake.deleted)
-        assertEquals(DeletedTask("a", "Task a", count = 2), vm.state.value.deleted)
+        assertEquals(DeletedTask("a", "Task a", count = 3), vm.state.value.deleted)
         fake.undo.undo()
         runCurrent()
         assertEquals(listOf("a", "b"), fake.restored)
