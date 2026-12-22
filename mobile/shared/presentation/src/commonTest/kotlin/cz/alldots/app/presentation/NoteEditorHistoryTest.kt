@@ -113,13 +113,35 @@ class NoteEditorHistoryTest : NoteEditorTest() {
             vm.onAction(NoteEditorAction.Delete(listOf(vm.block(1).id)))
             settle()
             assertEquals("One", pages.markdown["p1"])
+            val first = vm.block(0).id
 
             vm.onAction(NoteEditorAction.Undo)
             runCurrent()
 
+            assertEquals(first, vm.block(0).id)
+
             assertEquals(listOf("restore t1"), pages.calls.filter { it.startsWith("restore") })
             assertEquals("t1", vm.block(1).pageId)
             assertEquals(false, vm.state.value.working)
+            vm.close()
+        }
+
+    @Test fun `a subpage pasted after its cut was written comes out of the trash where it is pasted`() =
+        runTest(dispatcher) {
+            pages.put("p1", "One\n\n[Trip](alldots://page/t1)\n\nTwo")
+            val vm = editor()
+            val cut = vm.block(1)
+            vm.onAction(NoteEditorAction.Delete(listOf(cut.id)))
+            settle()
+            assertEquals("One\n\nTwo", pages.markdown["p1"])
+
+            val start = NoteEditorCaret(vm.block(0).id, 0)
+            vm.onAction(NoteEditorAction.ReplaceRange(start, start, listOf(cut)))
+            settle()
+
+            assertEquals(listOf("restore t1"), pages.calls.filter { it.startsWith("restore") })
+            assertEquals("t1", vm.block(0).pageId)
+            assertEquals("[Restored](alldots://page/t1)\n\nOne\n\nTwo", pages.markdown["p1"])
             vm.close()
         }
 

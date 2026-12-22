@@ -171,10 +171,13 @@ internal class NotePageStore(
         return if (writer.async { persist(ensurePage = true) }.await()) itemId else null
     }
 
-    /** Reads the page again after the server changed it; `false` when that failed. */
-    suspend fun refresh(): Boolean = when (val answered = reads.fetch()) {
+    /**
+     * Reads the page again after the server changed it; `false` when that failed. [inPlace] keeps the ids of the blocks
+     * that did not change, and the caret with them.
+     */
+    suspend fun refresh(inPlace: Boolean = false): Boolean = when (val answered = reads.fetch()) {
         is Answer.Done -> {
-            apply(answered.value)
+            apply(answered.value, inPlace)
             true
         }
         is Answer.Rejected -> {
@@ -235,13 +238,11 @@ internal class NotePageStore(
         val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, saved) }) {
             is Answer.Rejected -> {
                 host.update { it.failed(answered.kind) }
-                // The change stays in the editor, so the write that succeeds later is the one to store for undo.
-                edited = edited || hadEdits
                 null
             }
             is Answer.Done -> when (val written = answered.value) {
                 PageWrite.Conflict -> {
-                    if (refresh()) host.update { it.reloaded() } else edited = edited || hadEdits
+                    if (refresh()) host.update { it.reloaded() }
                     null
                 }
                 is PageWrite.Saved -> markdown.also {
@@ -260,7 +261,10 @@ internal class NotePageStore(
                 }
             }
         }
-        if (holds != null) {
+        if (holds == null) {
+            // A change not written stays in the editor, so the write that succeeds later is the one undo takes back.
+            edited = edited or (hadEdits and (NoteDocument.markdown(blocks, origin) != saved))
+        } else {
             generation++
             saved = holds
             serverBlank = holds.isBlank()
