@@ -60,12 +60,6 @@ enum RecordingFormatting {
         return format(date, template: "dM", locale: locale, timeZone: .current)
     }
 
-    /// The first letters of a name, such as `JK` for `Jana Kovarova`.
-    static func initials(_ name: String) -> String {
-        let letters = name.split(separator: " ").prefix(2).compactMap(\.first)
-        return String(letters).uppercased()
-    }
-
     // MARK: - Private
     private static func localDate(_ day: String) -> Date? {
         let parts = day.split(separator: "-").compactMap { Int($0) }

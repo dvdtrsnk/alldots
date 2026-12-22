@@ -48,8 +48,8 @@ final class HabitCalendarTests: XCTestCase {
 
     func testThePointerFindsTheDayUnderItAndNothingBesideOrAhead() {
         let columns = HabitCalendar.columns(today: today, weeks: 2, marks: [:])
-        func day(_ x: CGFloat, _ y: CGFloat) -> String? {
-            HabitYear.cell(at: CGPoint(x: x, y: y), step: 10, in: columns)?.date
+        func day(_ across: CGFloat, _ down: CGFloat) -> String? {
+            HabitYear.cell(at: CGPoint(x: across, y: down), step: 10, in: columns)?.date
         }
         XCTAssertEqual(day(1, 1), "2026-12-14")
         XCTAssertEqual(day(15, 12), today)

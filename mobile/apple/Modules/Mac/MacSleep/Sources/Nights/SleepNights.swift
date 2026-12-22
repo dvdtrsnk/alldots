@@ -79,7 +79,8 @@ private extension SleepNights {
             MacStatusView(.failure(failure) { calendar.send(.navigation(.retry)) }).frame(height: Self.height + 34)
         case .content:
             let nights = SleepNightBar.nights(of: calendar.state.days)
-            let range = SleepChartRange(days.compactMap { nights[$0] })
+            let shown = days.compactMap { nights[$0] }
+            let range = SleepChartRange(shown)
             ZStack(alignment: .topLeading) {
                 lines(range)
                 HStack(spacing: 0) {
@@ -93,6 +94,17 @@ private extension SleepNights {
                     }
                 }
                 .padding(.leading, Self.hours)
+            }
+            .overlay {
+                // The calendar gives no nights while sleep is hidden in it.
+                if shown.isEmpty {
+                    Text("sleep.nights.hidden", bundle: .module)
+                        .font(MacTypography.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.leading, Self.hours)
+                        .allowsHitTesting(false)
+                }
             }
         }
     }
@@ -220,6 +232,7 @@ private struct SleepNightColumn: View {
         guard let night else { return SleepFormat.range(of: day) ?? day }
         let times = "\(SleepFormat.time(night.bedMinutes))\u{2013}\(SleepFormat.time(night.wakeMinutes))"
         let parts = [times, SleepFormat.duration(night.durationMinutes)]
+            + (night.meetsGoal == false ? [String(localized: "sleep.nights.belowGoal", bundle: .module)] : [])
             + (night.isChanged ? [String(localized: "sleep.nights.changed", bundle: .module)] : [])
         return parts.joined(separator: " \u{00B7} ")
     }

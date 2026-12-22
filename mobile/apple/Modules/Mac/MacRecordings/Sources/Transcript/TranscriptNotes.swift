@@ -124,7 +124,7 @@ private extension TranscriptNotes {
         VStack(alignment: .leading, spacing: 4) {
             heading("transcript.actions").padding(.bottom, 4)
             ForEach(state.actionItems) { item in
-                TranscriptActionLine(item: item) { store.send($0) }
+                TranscriptActionLine(item: item, send: store.write)
                 if item.id != state.actionItems.last?.id { Divider() }
             }
             Text("transcript.actions.note", bundle: .module)

@@ -118,7 +118,7 @@ private extension SleepNightPage {
                 Text(verbatim: hint).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if state.night?.changed == true {
-                    Button { store.write(.resetNight) } label: { Text("sleep.night.reset", bundle: .module) }
+                    Button { reset() } label: { Text("sleep.night.reset", bundle: .module) }
                         .fixedSize()
                         .accessibilityIdentifier(MacSleepIdentifiers.resetNight)
                 }
@@ -175,6 +175,12 @@ private extension SleepNightPage {
     func commit() {
         edits = 0
         store.write(.draft(.commitNight))
+    }
+
+    /// An edit that still waits to be written must not come after the way back to the plan.
+    func reset() {
+        edits = 0
+        store.write(.resetNight)
     }
 
     /// Whether the night follows its plan, differs from it or has none, and when the reminder comes.

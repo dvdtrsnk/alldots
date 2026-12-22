@@ -243,6 +243,15 @@ private extension MeetingPage {
     func importFile(_ url: URL) { center.importFile(url, for: purpose, models: models, navigator: navigator) }
 }
 
+// MARK: - Store
+extension ScreenStore where State == MeetingState, Action == MeetingAction {
+
+    /// Sends a change that a page closed meanwhile must not cancel.
+    func write(_ action: MeetingAction) {
+        send(action) { $0.working }
+    }
+}
+
 /// The heading of a part of the page.
 struct MeetingHeading: View {
 

@@ -246,8 +246,10 @@ private struct TranscriptSpeaker: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier(MacRecordingsIdentifiers.speakerPrefix + String(segment.index))
         .macPopover(isPresented: isShown, edge: .trailing, width: 240) {
-            TranscriptSpeakerChoice(store: store, speaker: segment.speaker, isMapped: segment.mapped)
+            TranscriptSpeakerChoice(store: store, isMapped: segment.mapped)
         }
+        // Choosing somebody closes the menu in the state; the next menu of the voice may be another line's.
+        .onChange(of: isMenuOpen) { _, isOpen in if !isOpen { isAsking = false } }
     }
 
     private var isShown: Binding<Bool> {
@@ -256,7 +258,8 @@ private struct TranscriptSpeaker: View {
             set: { isOpen in
                 guard !isOpen else { return }
                 isAsking = false
-                if store.state.speakerMenu != nil { store.send(.closeSpeakerMenu) }
+                // The menu of another voice can be open by the time this popover has closed.
+                if store.currentState.speakerMenu == segment.speaker { store.send(.closeSpeakerMenu) }
             }
         )
     }
@@ -273,12 +276,7 @@ private struct TranscriptSpeakerChoice: View {
 
     // MARK: - Dependencies
     @ObservedObject var store: TranscriptStore
-    let speaker: String
     let isMapped: Bool
-
-    // MARK: - State
-    /// The state does not tell that the participants are being asked for, so "nobody" waits a moment.
-    @State private var saysNobody = false
 
     // MARK: - Body
     var body: some View {
@@ -288,28 +286,25 @@ private struct TranscriptSpeakerChoice: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-            if store.state.candidates.isEmpty {
+            if store.state.candidatesLoading {
+                ProgressView().controlSize(.small).padding(.horizontal, 8).padding(.bottom, 6)
+            } else if store.state.candidates.isEmpty {
                 Text("transcript.speakerMenu.none", bundle: .module)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
-                    .opacity(saysNobody ? 1 : 0)
-                    .task {
-                        guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
-                        saysNobody = true
-                    }
             }
             ForEach(store.state.candidates) { candidate in
                 row(Text(verbatim: candidate.name), isCurrent: candidate.current) {
-                    store.send(.assignSpeaker(personId: candidate.personId))
+                    store.write(.assignSpeaker(personId: candidate.personId))
                 }
                 .accessibilityIdentifier(MacRecordingsIdentifiers.candidatePrefix + candidate.personId)
             }
             if isMapped {
                 Divider().padding(.vertical, 4)
                 row(Text("transcript.speakerMenu.clear", bundle: .module).foregroundStyle(Theme.Colors.destructive)) {
-                    store.send(.assignSpeaker(personId: nil))
+                    store.write(.assignSpeaker(personId: nil))
                 }
                 .accessibilityIdentifier(MacRecordingsIdentifiers.clearSpeaker)
             }

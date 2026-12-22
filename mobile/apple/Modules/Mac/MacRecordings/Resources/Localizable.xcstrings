@@ -577,6 +577,22 @@
         }
       }
     },
+    "recorder.open" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevřít stránku nahrávky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open its page"
+          }
+        }
+      }
+    },
     "recorder.openSettings" : {
       "localizations" : {
         "cs" : {

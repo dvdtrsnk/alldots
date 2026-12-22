@@ -19,8 +19,8 @@ struct MeetingTasks: View {
         VStack(alignment: .leading, spacing: 0) {
             MeetingHeading("meeting.tasks").padding(.bottom, 6)
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(store.state.tasks) { MeetingTaskLine(task: $0, send: store.send) }
-                ForEach(store.state.suggestions) { MeetingSuggestionLine(suggestion: $0, send: store.send) }
+                ForEach(store.state.tasks) { MeetingTaskLine(task: $0, send: store.write) }
+                ForEach(store.state.suggestions) { MeetingSuggestionLine(suggestion: $0, send: store.write) }
                 newTask
             }
             .padding(.horizontal, -8)
@@ -60,7 +60,7 @@ private extension MeetingTasks {
     /// text stays until it is over.
     func add() {
         guard !store.state.working else { return }
-        store.send(.addTask(title: draft))
+        store.write(.addTask(title: draft))
         draft = ""
         isTyping = true
     }

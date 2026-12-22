@@ -30,7 +30,6 @@ struct SleepTriggers: View {
                 focusOn
                 focusOff
             }
-            .allowsHitTesting(!store.state.saving)
         }
     }
 }
@@ -130,7 +129,10 @@ private extension SleepTriggers {
 
     /// The open popover, for the control it belongs to.
     func edited(where belongs: @escaping (SleepTriggerEditing) -> Bool) -> Binding<SleepTriggerEditing?> {
-        Binding(get: { editing.flatMap { belongs($0) ? $0 : nil } }, set: { if $0 == nil { editing = nil } })
+        Binding(get: { editing.flatMap { belongs($0) ? $0 : nil } }, set: { value in
+            // Another trigger's popover can be open by the time this one has closed.
+            if value == nil, editing.map(belongs) == true { editing = nil }
+        })
     }
 
     var newTrigger: SleepShortcutTrigger? {

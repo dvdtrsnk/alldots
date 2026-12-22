@@ -753,6 +753,22 @@
         }
       }
     },
+    "sleep.nights.hidden" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spánek je v kalendáři skrytý, proto tu nejsou žádné noci."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleep is hidden in the calendar, so there are no nights to show."
+          }
+        }
+      }
+    },
     "sleep.nights.next" : {
       "localizations" : {
         "cs" : {
@@ -941,6 +957,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sleep plan"
+          }
+        }
+      }
+    },
+    "sleep.prep.at" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Připomenutí: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminder at %@"
           }
         }
       }
@@ -2161,6 +2193,22 @@
         }
       }
     },
+    "sleep.wake.failure.dismiss" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
     "sleep.wake.failure.emptyCode" : {
       "localizations" : {
         "cs" : {
@@ -2285,6 +2333,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The alarm keeps ringing until you scan one of the codes, also when you open the app. After a while you can tap instead."
+          }
+        }
+      }
+    },
+    "sleep.wake.reload" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkusit znovu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
           }
         }
       }

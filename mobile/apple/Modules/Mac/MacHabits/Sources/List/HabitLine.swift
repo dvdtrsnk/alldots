@@ -29,11 +29,14 @@ struct HabitLine: View {
                 .frame(width: layout.name, alignment: .leading)
             days
             Spacer(minLength: 0)
-            streak.frame(width: HabitGridLayout.number, alignment: .trailing)
+            streak.frame(width: HabitGridLayout.number, alignment: .trailing).accessibilityHidden(true)
             if layout.showsNumbers {
-                Text(habit.bestStreak, format: .number).frame(width: HabitGridLayout.number, alignment: .trailing)
+                Text(habit.bestStreak, format: .number)
+                    .frame(width: HabitGridLayout.number, alignment: .trailing)
+                    .accessibilityHidden(true)
                 Text(verbatim: HabitFormatting.percent(habit.rate30))
                     .frame(width: HabitGridLayout.number, alignment: .trailing)
+                    .accessibilityHidden(true)
             }
         }
         .font(MacTypography.body.monospacedDigit())
@@ -44,6 +47,7 @@ struct HabitLine: View {
         .onTapGesture(perform: open)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "\(habit.title), \(habit.streakText)"))
+        .accessibilityValue(Text(verbatim: habit.spokenSummary(today: today)))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, open)
         .accessibilityIdentifier(MacHabitsIdentifiers.rowPrefix + habit.id)

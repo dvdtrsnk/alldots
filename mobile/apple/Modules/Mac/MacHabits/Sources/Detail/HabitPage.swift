@@ -4,7 +4,7 @@ import MacKit
 import SwiftUI
 
 /// One habit in full: the streak it is on, its best, how often it was done, a year of its days and how it goes on each
-/// weekday. It leaves nothing behind when the habit is gone from the list.
+/// weekday. A habit that is gone from the list says so.
 struct HabitPage: View {
 
     // MARK: - Dependencies
@@ -151,12 +151,12 @@ private extension HabitPage {
             MacCommand(
                 "habits.complete", title: habit.completeText(today: store.state.today), symbol: "checkmark",
                 shortcut: MacShortcut(MacShortcut.return)
-            ) { store.send(.complete(seriesId: seriesId)) },
+            ) { store.write(.complete(seriesId: seriesId)) },
             refresh
         ]
     }
 
     func complete(_ habit: HabitRow) {
-        store.send(.complete(seriesId: habit.id))
+        store.write(.complete(seriesId: habit.id))
     }
 }

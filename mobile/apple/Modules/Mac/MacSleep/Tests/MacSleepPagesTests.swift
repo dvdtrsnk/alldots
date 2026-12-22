@@ -20,6 +20,19 @@ final class MacSleepPagesTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setSwitch(.muteSemp, isOn: false), .commitSettings])
     }
 
+    func testASettingChangedDuringAWriteWaitsForIt() async throws {
+        var saving = SleepState(phase: .ready)
+        saving.saving = true
+        let model = ScriptedSleepScreenModel(state: saving)
+        let store = SleepStore(model)
+        store.setting(.pickSound(.birds))
+        XCTAssertEqual(model.actions, [])
+        saving.saving = false
+        model.publish(saving)
+        for _ in 0..<50 where model.actions.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.actions, [.pickSound(.birds), .commitSettings])
+    }
+
     func testAWriteOutlivesThePageThatAskedForIt() async throws {
         var saving = SleepState(phase: .ready)
         saving.saving = true
@@ -43,7 +56,7 @@ final class MacSleepPagesTests: XCTestCase {
         }
     }
 
-    func testTheCodesAreTheOnesTheIPhoneBringsAShortcutFor() {
+    func testTheCodesAreShortAndNeverMistakenForADigit() {
         XCTAssertEqual(SleepShortcutCodes.all.count, 32)
         XCTAssertEqual(SleepShortcutCodes.all.first, "2A")
         XCTAssertEqual(SleepShortcutCodes.all.last, "3H")

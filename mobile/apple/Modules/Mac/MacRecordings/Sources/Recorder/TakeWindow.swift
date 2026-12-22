@@ -65,13 +65,19 @@ private struct FloatingTake: View {
     var body: some View {
         VStack {
             if let take = center.take {
-                TakeBar(take: take, style: .floating) {
-                    NSApp.activate()
-                    let id = take.purpose.eventId
-                    center.navigator.open(id.map { .meeting(eventId: $0) } ?? .recordings)
-                }
+                TakeBar(take: take, style: .floating) { open(take.purpose) }
             }
         }
-        .frame(width: 380, height: 64)
+        .frame(width: 400, height: 64)
+    }
+
+    private func open(_ purpose: TakePurpose) {
+        NSApp.activate()
+        if center.navigator.isConnected {
+            center.navigator.open(purpose.eventId.map { .meeting(eventId: $0) } ?? .recordings)
+        } else {
+            // The window it was started in is closed; opening the app again brings one back.
+            NSWorkspace.shared.open(Bundle.main.bundleURL)
+        }
     }
 }

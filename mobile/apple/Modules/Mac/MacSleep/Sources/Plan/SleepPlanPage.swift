@@ -14,7 +14,10 @@ struct SleepPlanPage: View {
     // MARK: - Init
     init(models: any ScreenModelFactory) {
         self.models = models
-        _store = StateObject(wrappedValue: ScreenStore(models.makeSleep(night: nil, startOnNight: false)))
+        // Tonight tells when the reminder comes.
+        _store = StateObject(wrappedValue: ScreenStore(
+            models.makeSleep(night: SleepFormat.day(Date()), startOnNight: false)
+        ))
     }
 
     // MARK: - Body
@@ -80,7 +83,8 @@ private extension SleepPlanPage {
             SleepRow(
                 symbol: "bell.fill",
                 tint: Theme.Colors.sleep,
-                title: Text("sleep.prep.remind", bundle: .module)
+                title: Text("sleep.prep.remind", bundle: .module),
+                subtitle: reminderTime
             ) {
                 HStack(spacing: 10) {
                     if state.prepReminder {
@@ -106,7 +110,13 @@ private extension SleepPlanPage {
                     .accessibilityIdentifier(MacSleepIdentifiers.muteSemp)
             }
         }
-        .allowsHitTesting(!state.saving)
+    }
+
+    /// When the reminder comes tonight.
+    var reminderTime: Text? {
+        guard state.prepReminder, let minutes = state.night?.reminderMinutes else { return nil }
+        let format = String(localized: "sleep.prep.at", bundle: .module)
+        return Text(verbatim: String(format: format, locale: .current, SleepFormat.time(minutes)))
     }
 
     func switched(_ target: SleepSwitch, _ isOn: Bool) -> Binding<Bool> {

@@ -41,7 +41,7 @@ struct HabitYear: View {
         .habitCard()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("habits.history", bundle: .module))
-        .accessibilityValue(Text(verbatim: summary(columns)))
+        .accessibilityValue(Text(verbatim: HabitFormatting.summary(columns)))
         .accessibilityIdentifier(MacHabitsIdentifiers.heatmap)
     }
 }
@@ -143,16 +143,6 @@ private extension HabitYear {
     /// Keeps its height, so that the page does not move under the pointer.
     var day: some View {
         Text(verbatim: hovered?.summary ?? " ").fixedSize()
-    }
-
-    func summary(_ columns: [[HabitCalendar.Cell]]) -> String {
-        String(
-            format: String(localized: "habits.heatmap.summary", bundle: .module),
-            locale: .current,
-            Self.weeks,
-            HabitCalendar.count(.done, in: columns),
-            HabitCalendar.count(.missed, in: columns)
-        )
     }
 }
 

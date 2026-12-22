@@ -11,6 +11,9 @@ struct SleepAlarmSettings: View {
     @ObservedObject var store: SleepStore
     @StateObject private var wake: ScreenStore<WakeSettingsState, WakeSettingsAction, Never>
 
+    @Environment(\.macPageIsActive)
+    private var isActive
+
     // MARK: - State
     @State private var typed = ""
 
@@ -29,11 +32,12 @@ struct SleepAlarmSettings: View {
                 title: Text("sleep.phone.title", bundle: .module),
                 subtitle: Text("sleep.phone.detail", bundle: .module)
             )
-            sound.allowsHitTesting(!store.state.saving)
-            snooze.allowsHitTesting(!store.state.saving)
+            sound
+            snooze
             codes
         }
         .observing(wake)
+        .onChange(of: isActive, initial: true) { _, isActive in if isActive { wake.send(.load) } }
     }
 }
 
@@ -82,18 +86,27 @@ private extension SleepAlarmSettings {
                 title: Text("sleep.wake.requiresCode", bundle: .module),
                 subtitle: Text(modeKey, bundle: .module)
             ) {
-                Toggle(isOn: SleepBindings.showing(wake.state.requiresCode) { wake.send(.setRequiresCode($0)) }) {
+                Toggle(isOn: SleepBindings.showing(wake.state.requiresCode) { write(.setRequiresCode($0)) }) {
                     Text("sleep.wake.requiresCode", bundle: .module)
                 }
+                .disabled(!wake.state.isLoaded)
                 .accessibilityIdentifier(MacSleepIdentifiers.wakeRequiresCode)
             }
-            if wake.state.requiresCode { codeList }
+            if wake.state.isLoaded, wake.state.requiresCode { codeList }
             if let failure = wake.state.failure {
-                Text(failure.key, bundle: .module)
-                    .font(MacTypography.caption)
-                    .foregroundStyle(Theme.Colors.destructive)
-                    .padding(.leading, 46)
-                    .padding(.bottom, 10)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(failure.key, bundle: .module)
+                        .font(MacTypography.caption)
+                        .foregroundStyle(Theme.Colors.destructive)
+                    let isUnread = failure == .readFailed
+                    Button { wake.send(isUnread ? .load : .dismissFailure) } label: {
+                        Text(isUnread ? "sleep.wake.reload" : "sleep.wake.failure.dismiss", bundle: .module)
+                    }
+                    .buttonStyle(.macQuiet)
+                }
+                .padding(.leading, 46)
+                .padding(.trailing, 12)
+                .padding(.bottom, 10)
             }
         }
     }
@@ -109,7 +122,7 @@ private extension SleepAlarmSettings {
     var codeList: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(wake.state.codes, id: \.self) { code in
-                SleepCodeRow(code: code) { wake.send(.removeCode(code)) }
+                SleepCodeRow(code: code) { write(.removeCode(code)) }
             }
             HStack(spacing: 6) {
                 TextField(text: $typed, prompt: Text("sleep.wake.code.placeholder", bundle: .module)) {
@@ -136,8 +149,14 @@ private extension SleepAlarmSettings {
     }
 
     func add() {
-        wake.send(.addCode(typed))
+        write(.addCode(typed))
         typed = ""
+    }
+
+    /// The state does not tell when a change is written, so the page is outlived for as long as a write may take.
+    func write(_ action: WakeSettingsAction) {
+        let end = ContinuousClock.now + .seconds(15)
+        wake.send(action) { _ in ContinuousClock.now < end }
     }
 }
 

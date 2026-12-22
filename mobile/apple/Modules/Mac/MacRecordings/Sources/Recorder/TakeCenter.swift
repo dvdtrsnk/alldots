@@ -160,12 +160,15 @@ private struct ShowsTake: ViewModifier {
 
     let isShown: Bool
     @State private var id = UUID()
+    /// Whether anything of the window is on screen: it can be minimized, covered or on another desktop.
+    @State private var isWindowVisible = true
     @Environment(\.macPageIsActive)
     private var isActive
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: isActive && isShown, initial: true) { _, isInFront in
+            .background { WindowVisibility(isVisible: $isWindowVisible).accessibilityHidden(true) }
+            .onChange(of: isActive && isShown && isWindowVisible, initial: true) { _, isInFront in
                 TakeCenter.shared.show(isInFront, in: id)
             }
             .onDisappear { TakeCenter.shared.show(false, in: id) }

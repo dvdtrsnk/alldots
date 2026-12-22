@@ -71,4 +71,28 @@ extension HabitRow {
             HabitFormatting.shortDay(openDay)
         )
     }
+
+    /// What the line of the habit says without its colors: the last weeks, the longest streak and the success rate.
+    func spokenSummary(today: String) -> String {
+        let weeks = 12
+        let columns = HabitCalendar.columns(today: today, weeks: weeks, marks: HabitCalendar.marks(of: days))
+        let best = "\(String(localized: "habits.streak.best", bundle: .module)) \(bestStreak)"
+        let rate = "\(String(localized: "habits.rate", bundle: .module)) \(HabitFormatting.percent(rate30))"
+        return [HabitFormatting.summary(columns), best, rate].joined(separator: ", ")
+    }
+}
+
+// MARK: - Weeks
+extension HabitFormatting {
+
+    /// `Last 12 weeks: 40 done, 3 missed`.
+    static func summary(_ columns: [[HabitCalendar.Cell]]) -> String {
+        String(
+            format: String(localized: "habits.heatmap.summary", bundle: .module),
+            locale: .current,
+            columns.count,
+            HabitCalendar.count(.done, in: columns),
+            HabitCalendar.count(.missed, in: columns)
+        )
+    }
 }

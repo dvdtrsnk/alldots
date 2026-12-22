@@ -7,20 +7,22 @@ typealias SleepStore = ScreenStore<SleepState, SleepAction, Never>
 // MARK: - Writing
 extension ScreenStore where State == SleepState, Action == SleepAction {
 
-    /// Sends `actions`, the last of which writes, and keeps the store until the write is over: closing the page would
-    /// otherwise release the shared ViewModel and end the write with it.
+    /// Sends `actions`, the last of which writes and outlives the page.
     func write(_ actions: SleepAction...) {
-        actions.forEach(send)
-        Task { @MainActor in
-            for _ in 0..<150 where currentState.saving {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
+        actions.dropLast().forEach(send)
+        if let last = actions.last { send(last) { $0.saving } }
     }
 
-    /// Changes the settings with `action` and writes them at once: a page has no button that ends its editing.
+    /// Changes the settings with `action` and writes them at once: a page has no button that ends its editing. The
+    /// shared ViewModel takes no change of the settings while it writes, so one made then waits for it.
     func setting(_ action: SleepAction) {
-        write(action, .commitSettings)
+        guard currentState.saving else { return write(action, .commitSettings) }
+        Task { @MainActor in
+            for _ in 0..<300 where currentState.saving {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            write(action, .commitSettings)
+        }
     }
 }
 
@@ -39,7 +41,10 @@ enum SleepBindings {
 
     /// A binding that shows `value` and reports a change instead of storing it, so a control always shows the shared
     /// state.
-    static func showing<Value>(_ value: Value, onChange: @escaping (Value) -> Void) -> Binding<Value> {
+    static func showing<Value: Sendable>(
+        _ value: Value,
+        onChange: @escaping @MainActor (Value) -> Void
+    ) -> Binding<Value> {
         Binding(get: { value }, set: { onChange($0) })
     }
 }

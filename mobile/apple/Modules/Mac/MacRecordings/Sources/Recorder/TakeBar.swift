@@ -38,6 +38,7 @@ struct TakeBar: View {
     var body: some View {
         HStack(spacing: 12) {
             if isDiscarding { discardQuestion } else { content }
+            if style == .floating, !isDiscarding { openButton }
         }
         .font(MacTypography.body)
         .padding(.horizontal, 14)
@@ -87,10 +88,8 @@ private extension TakeBar {
             subtitle.font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.rect)
-        .onTapGesture { if style == .floating { open() } }
-        TakeWaveform(levels: state.levels, isPaused: isPaused, count: style == .page ? 40 : 14)
-            .frame(width: style == .page ? 158 : 54, height: 26)
+        TakeWaveform(levels: state.levels, isPaused: isPaused, count: style == .page ? 40 : 12)
+            .frame(width: style == .page ? 158 : 46, height: 26)
         Text(verbatim: RecordingFormatting.clock(state.elapsedSeconds))
             .font(.system(size: 17, weight: .regular).monospacedDigit())
             .accessibilityIdentifier(MacRecordingsIdentifiers.clock)
@@ -107,6 +106,13 @@ private extension TakeBar {
                 .macHelp(Text("recorder.discard", bundle: .module))
                 .accessibilityIdentifier(MacRecordingsIdentifiers.discard)
         }
+    }
+
+    var openButton: some View {
+        Button(action: open) { Image(systemName: "arrow.up.forward.app") }
+            .buttonStyle(.macIcon)
+            .macHelp(Text("recorder.open", bundle: .module))
+            .accessibilityIdentifier(MacRecordingsIdentifiers.openPage)
     }
 
     var stopButton: some View {
@@ -229,7 +235,7 @@ struct TakeWaveform: View {
 // MARK: - Place
 extension View {
 
-    /// The recording in hand at the bottom of this page, when it is for `purpose` or for nothing a page shows better.
+    /// The recording in hand at the bottom of this page, when it is for the same event as `purpose` or for none as it.
     func takeBar(for purpose: TakePurpose) -> some View {
         modifier(TakeBarPlace(purpose: purpose))
     }

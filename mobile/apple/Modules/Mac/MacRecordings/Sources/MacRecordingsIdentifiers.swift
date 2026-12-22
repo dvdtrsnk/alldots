@@ -18,6 +18,7 @@ enum MacRecordingsIdentifiers {
     static let retry = "recorder.retry"
     static let clock = "recorder.clock"
     static let problem = "recorder.problem"
+    static let openPage = "recorder.openPage"
     static let openSettings = "recorder.openSettings"
 
     // MARK: - Transcript

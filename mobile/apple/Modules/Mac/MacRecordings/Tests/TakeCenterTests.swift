@@ -70,17 +70,15 @@ final class TakeCenterTests: XCTestCase {
     func testTheRecordingFloatsOnlyWhileNoPageInFrontShowsIt() {
         let recording = RecorderState(phase: .recording, busy: true)
         let refused = RecorderState(phase: .failed, problem: .permissionDenied)
-        let cases: [(RecorderState?, shown: Bool, active: Bool, floats: Bool)] = [
-            (nil, false, true, false), (RecorderState(), false, true, false), (recording, true, true, false),
-            (recording, false, true, true), (recording, true, false, true), (refused, true, false, false),
-            (refused, false, true, true)
-        ]
-        for (state, shown, active, floats) in cases {
-            XCTAssertEqual(
-                TakeCenter.needsWindow(state, isShownOnPage: shown, isAppActive: active), floats,
-                "\(String(describing: state?.phase)) shown \(shown) active \(active)"
-            )
+        // Where the page is and whether the app is in front, for a recording and for a message of a refused one.
+        let places = [(shown: true, active: true), (false, true), (true, false), (false, false)]
+        let floats = { (state: RecorderState?) in
+            places.map { TakeCenter.needsWindow(state, isShownOnPage: $0.shown, isAppActive: $0.active) }
         }
+        XCTAssertEqual(floats(recording), [false, true, true, true])
+        XCTAssertEqual(floats(refused), [false, true, false, true])
+        XCTAssertEqual(floats(RecorderState()), [false, false, false, false])
+        XCTAssertEqual(floats(nil), [false, false, false, false])
     }
 
     // MARK: - Helpers

@@ -142,11 +142,20 @@ private extension HabitsPage {
 
     /// The shared model completes the open day of the habit, and nothing when there is none.
     func complete(_ id: String) {
-        store.send(.complete(seriesId: id))
+        store.write(.complete(seriesId: id))
     }
 }
 
 // MARK: - Shared with the page of a habit
+extension ScreenStore where State == HabitsState, Action == HabitsAction {
+
+    /// Sends a change that a page closed meanwhile must not cancel.
+    func write(_ action: HabitsAction) {
+        send(action) { !$0.completing.isEmpty }
+    }
+}
+
+// MARK: - Failure
 extension HabitsState {
 
     /// What the bar at the bottom says after a change that was not saved.
@@ -181,7 +190,7 @@ extension View {
             isPresented: Binding(get: { habit.wrappedValue != nil }, set: { if !$0 { habit.wrappedValue = nil } }),
             presenting: habit.wrappedValue
         ) { row in
-            Button(role: .destructive) { store.send(.stopTracking(seriesId: row.id)) } label: {
+            Button(role: .destructive) { store.write(.stopTracking(seriesId: row.id)) } label: {
                 Text("habits.stop", bundle: .module)
             }
             Button(role: .cancel) {} label: { Text("habits.stop.cancel", bundle: .module) }
