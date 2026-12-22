@@ -1,0 +1,193 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// The habits: how today stands, then a line for each habit with a circle to complete it, its last weeks day by day
+/// under one calendar, its streaks and its success rate. A line opens the page of its habit.
+struct HabitsPage: View {
+
+    // MARK: - Dependencies
+    @StateObject private var store: ScreenStore<HabitsState, HabitsAction, HabitsEffect>
+    @Environment(\.macNavigator)
+    private var navigator
+
+    // MARK: - State
+    @State private var cursor = MacListCursor<String>()
+    @State private var width: CGFloat = 0
+    @State private var stopping: HabitRow?
+
+    // MARK: - Init
+    init(models: any ScreenModelFactory) {
+        _store = StateObject(wrappedValue: ScreenStore(models.makeHabits()))
+    }
+
+    // MARK: - Body
+    var body: some View {
+        content
+            .macPage(title: String(localized: "habits.title", bundle: .module))
+            .macCommands([HabitCommands.refresh(store)])
+            .macNotice(store.state.failureText) { store.send(.dismissFailure) }
+            .habitStop($stopping, store: store)
+            .observing(store) { effect in
+                switch effect {
+                case .showTask(let itemId): navigator.follow(.item(kind: .task, id: itemId))
+                case .close: navigator.leave()
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MacHabitsIdentifiers.page)
+    }
+}
+
+// MARK: - Subviews
+private extension HabitsPage {
+
+    var state: HabitsState { store.state }
+
+    @ViewBuilder var content: some View {
+        switch state.phase {
+        case .loading: MacStatusView(.loading)
+        case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
+        case .content:
+            if state.habits.isEmpty {
+                MacStatusView(.empty(title: Text("habits.empty", bundle: .module), symbol: "flame"))
+            } else {
+                list(HabitSections(state.habits))
+            }
+        }
+    }
+
+    func list(_ sections: HabitSections) -> some View {
+        ScrollViewReader { reader in
+            MacReadingPage(width: 1_080) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // The lines are as wide as their columns, so the width there is for them is measured beside them.
+                    Color.clear.frame(height: 0).onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                        width = $0
+                    }
+                    HabitsSummary(scheduled: sections.today.count, done: sections.doneToday)
+                        .padding(.bottom, 20)
+                    if width > 0 {
+                        let layout = HabitGridLayout(width: width)
+                        section("habits.section.today", sections.today, layout, isFirst: true)
+                        section("habits.section.running", sections.running, layout, isFirst: sections.today.isEmpty)
+                        section(
+                            "habits.section.ended", sections.ended, layout,
+                            isFirst: sections.today.isEmpty && sections.running.isEmpty
+                        )
+                    }
+                }
+            }
+            .macListKeys($cursor, ids: sections.ids, onOpen: { open($0) }, onToggle: { $0.forEach(complete) })
+            .onChange(of: cursor.current) { _, id in if let id { reader.scrollTo(id) } }
+        }
+    }
+
+    /// The header of the first section carries the days and the names of the columns.
+    @ViewBuilder
+    func section(
+        _ title: LocalizedStringKey,
+        _ habits: [HabitRow],
+        _ layout: HabitGridLayout,
+        isFirst: Bool
+    ) -> some View {
+        if !habits.isEmpty {
+            HabitSectionHeader(title: title, today: state.today, layout: layout, showsColumns: isFirst)
+                .padding(.top, isFirst ? 0 : 22)
+            ForEach(habits) { habit in
+                HabitLine(
+                    habit: habit,
+                    today: state.today,
+                    layout: layout,
+                    isCompleting: state.completing.contains(habit.id),
+                    isSelected: cursor.isSelected(habit.id),
+                    complete: { complete(habit.id) },
+                    open: {
+                        cursor.select(habit.id)
+                        navigator.follow(.habit(seriesId: habit.id))
+                    }
+                )
+                .id(habit.id)
+                .contextMenu { menu(habit) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    func menu(_ habit: HabitRow) -> some View {
+        if habit.openDay != nil {
+            Button { complete(habit.id) } label: {
+                Label { Text(verbatim: habit.completeText(today: state.today)) } icon: {
+                    Image(systemName: "checkmark")
+                }
+            }
+            Divider()
+        }
+        Button { open(habit.id) } label: { Text("habits.open", bundle: .module) }
+        Button { navigator.open(.habit(seriesId: habit.id), .backgroundTab) } label: {
+            Text("habits.openInNewTab", bundle: .module)
+        }
+        if habit.currentItemId != nil {
+            Button { store.send(.openTask(seriesId: habit.id)) } label: { Text("habits.openTask", bundle: .module) }
+        }
+        if !habit.ended {
+            Divider()
+            Button(role: .destructive) { stopping = habit } label: { Text("habits.stop", bundle: .module) }
+        }
+    }
+
+    func open(_ id: String) {
+        navigator.open(.habit(seriesId: id), .peek)
+    }
+
+    /// The shared model completes the open day of the habit, and nothing when there is none.
+    func complete(_ id: String) {
+        store.send(.complete(seriesId: id))
+    }
+}
+
+// MARK: - Shared with the page of a habit
+extension HabitsState {
+
+    /// What the bar at the bottom says after a change that was not saved.
+    var failureText: String? {
+        guard writeFailed else { return nil }
+        return "\(String(localized: "habits.writeFailed", bundle: .module)). \(writeFailure.macMessage)"
+    }
+}
+
+/// The commands both pages of the area have.
+@MainActor
+enum HabitCommands {
+
+    static func refresh(_ store: ScreenStore<HabitsState, HabitsAction, HabitsEffect>) -> MacCommand {
+        MacCommand(
+            "habits.refresh", title: String(localized: "habits.refresh", bundle: .module), menu: .view,
+            shortcut: MacShortcut("r")
+        ) { store.send(.refresh) }
+    }
+}
+
+// MARK: - Stop
+extension View {
+
+    /// Asks before the habit in `habit` stops being tracked.
+    func habitStop(
+        _ habit: Binding<HabitRow?>,
+        store: ScreenStore<HabitsState, HabitsAction, HabitsEffect>
+    ) -> some View {
+        confirmationDialog(
+            Text(verbatim: habit.wrappedValue?.title ?? ""),
+            isPresented: Binding(get: { habit.wrappedValue != nil }, set: { if !$0 { habit.wrappedValue = nil } }),
+            presenting: habit.wrappedValue
+        ) { row in
+            Button(role: .destructive) { store.send(.stopTracking(seriesId: row.id)) } label: {
+                Text("habits.stop", bundle: .module)
+            }
+            Button(role: .cancel) {} label: { Text("habits.stop.cancel", bundle: .module) }
+        } message: { _ in
+            Text("habits.stop.confirm", bundle: .module)
+        }
+    }
+}
