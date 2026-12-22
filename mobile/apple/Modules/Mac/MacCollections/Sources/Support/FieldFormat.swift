@@ -105,7 +105,9 @@ struct FieldFormat {
     /// A link without its scheme and the `www.` nobody reads.
     static func shortLink(_ url: String) -> String {
         var text = url[...]
-        for prefix in ["https://", "http://", "www."] where text.hasPrefix(prefix) { text = text.dropFirst(prefix.count) }
+        for prefix in ["https://", "http://", "www."] where text.hasPrefix(prefix) {
+            text = text.dropFirst(prefix.count)
+        }
         return text.hasSuffix("/") ? String(text.dropLast()) : String(text)
     }
 }

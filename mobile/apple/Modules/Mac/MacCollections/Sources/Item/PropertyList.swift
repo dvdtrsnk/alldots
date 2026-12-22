@@ -78,7 +78,8 @@ struct PropertyList: View {
             if !fields.more.isEmpty {
                 Button { withAnimation(MacMetrics.animation) { showsMore.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: showsMore ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .bold))
+                        Image(systemName: showsMore ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
                         if showsMore {
                             Text("item.properties.less", bundle: .module)
                         } else {
@@ -198,7 +199,9 @@ private extension PropertyRow {
         case .targets(let targets):
             FlowLayout(spacing: 5) {
                 ForEach(targets, id: \.id) { target in
-                    TargetButton(target: target) { navigator.follow(.item(id: target.id, databaseKey: target.databaseKey)) }
+                    TargetButton(target: target) {
+                        navigator.follow(.item(id: target.id, databaseKey: target.databaseKey))
+                    }
                 }
             }
         case .text(let text) where field.kind == .longText && ContactLine.isContact(field.propertyKey):

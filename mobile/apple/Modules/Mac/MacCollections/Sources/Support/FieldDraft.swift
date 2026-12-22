@@ -93,7 +93,9 @@ enum FieldDraft {
             if parts.count == 3 { components.year = parts[2] < 100 ? 2000 + parts[2] : parts[2] }
         default: return nil
         }
-        if parts.count == 2 { components.year = nearestYear(of: components, around: year, calendar: calendar, now: now) }
+        if parts.count == 2 {
+            components.year = nearestYear(of: components, around: year, calendar: calendar, now: now)
+        }
         guard let date = calendar.date(from: components), components.isValidDate(in: calendar) else { return nil }
         return FieldFormat(calendar: calendar, locale: locale, now: now).iso(from: date)
     }

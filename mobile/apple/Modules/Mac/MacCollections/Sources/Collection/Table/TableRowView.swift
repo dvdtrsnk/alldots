@@ -92,11 +92,13 @@ private extension TableRowView {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .opacity(isHovering || isSelecting ? 1 : 0)
+        .opacity(showsBox ? 1 : 0)
         .frame(width: TableMetrics.gutter, alignment: .leading)
         .accessibilityLabel(Text("table.select", bundle: .module))
         .accessibilityIdentifier(MacCollectionsIdentifiers.selectPrefix + row.ref.id)
     }
+
+    var showsBox: Bool { isHovering || isSelecting }
 
     // MARK: - Title
     var titleCell: some View {
@@ -180,16 +182,19 @@ private extension TableRowView {
     // MARK: - Values
     func valueCell(_ column: TableColumn) -> some View {
         let cell = cells[column.id] ?? CollectionCell(content: .empty, isEditable: false)
+        let isTyping = editing == column.id && column.column.kind.isTextual
         return HStack(spacing: 4) {
-            if editing == column.id, column.column.kind.isTextual {
-                InlineTextEditor(text: FieldDraft.text(of: cell.content, format: FieldFormat())) { text in commit(text, to: column, holding: cell) } end: { actions.endEditing($0) }
+            if isTyping {
+                InlineTextEditor(text: FieldDraft.text(of: cell.content, format: FieldFormat())) { text in
+                    commit(text, to: column, holding: cell)
+                } end: { actions.endEditing($0) }
             } else {
                 content(of: column, cell)
                 Spacer(minLength: 0)
                 if isHovering, let origin = cell.origin { OriginMark(origin: origin) }
             }
         }
-        .padding(.horizontal, editing == column.id && column.column.kind.isTextual ? 0 : TableMetrics.cellPadding)
+        .padding(.horizontal, isTyping ? 0 : TableMetrics.cellPadding)
         .frame(width: column.width, alignment: .leading)
         .frame(maxHeight: .infinity)
         .clipped()

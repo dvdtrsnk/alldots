@@ -1,0 +1,75 @@
+import CoreKit
+@testable import MacCollections
+import XCTest
+
+/// The lines of the table, and what drags of its rows ask for.
+@MainActor
+final class CollectionMovesTests: XCTestCase {
+
+    // MARK: - Lines
+    func testAFoldedSectionKeepsItsHeadingAndLettersHaveNone() {
+        let area = section(.option, "home", ["a", "b"])
+        let letter = section(.letter, "A", ["c"])
+        let ids = { [area, letter].lines(collapsed: $0).map(\.id) }
+        XCTAssertEqual(ids([]), [
+            "section:\(area.id)", "row:\(area.id):a", "row:\(area.id):b", "row:\(letter.id):c"
+        ])
+        XCTAssertEqual(ids([area.id]), ["section:\(area.id)", "row:\(letter.id):c"])
+    }
+
+    // MARK: - Drops
+    func testADropOnASectionMovesWhatCameFromAnotherOrLiesUnderAProject() {
+        let drag = CollectionItemDrag(
+            items: [
+                .init(id: "same", section: "home", hasParent: false),
+                .init(id: "other", section: "work", hasParent: false),
+                .init(id: "nested", section: "home", hasParent: true)
+            ],
+            target: .item(id: "same", title: "Same", databaseKey: "projects")
+        )
+        XCTAssertEqual(drag.moves(toSection: "home"), [
+            .moveToSection(itemId: "other", fromSection: "work", toSection: "home"),
+            .moveToSection(itemId: "nested", fromSection: "home", toSection: "home")
+        ])
+        XCTAssertEqual(drag.movesToTopLevel, [.tree(.clearParent(projectId: "nested"))])
+    }
+
+    func testAProjectCannotBeDroppedOnItselfOrBelowItself() {
+        let rows = [("a", 0), ("b", 1), ("c", 2), ("d", 0)].map { id, depth in
+            var row = TableRow(ref: RowRef(section: "s", id: id), row: Self.row(id), sectionKey: "s")
+            row.depth = depth
+            return row
+        }
+        XCTAssertEqual(CollectionDragState.subtree(of: "a", in: rows), ["a", "b", "c"])
+        XCTAssertEqual(CollectionDragState.subtree(of: "d", in: rows), ["d"])
+        XCTAssertEqual(CollectionDragState.subtree(of: "elsewhere", in: rows), ["elsewhere"])
+    }
+
+    // MARK: - Areas
+    func testAnAreaSavesOnlyWhatChanged() {
+        let area = CollectionSection(kind: .option, key: "home", label: "Home", color: "#EB4D3D", rows: [])
+        XCTAssertNil(AreaEditor.edit(of: area, name: " Home ", colorHex: "#eb4d3d", icon: nil))
+        XCTAssertEqual(
+            AreaEditor.edit(of: area, name: "House", colorHex: "#EB4D3D", icon: "house.fill"),
+            .editSection(key: "home", label: "House", color: nil, icon: "house.fill")
+        )
+    }
+
+    // MARK: - Edits
+    func testATableWritesValuesAndLeavesTheRestToTheItem() {
+        XCTAssertEqual(
+            CollectionAction.Table(.setFlag(propertyKey: "pinned", isOn: true), itemIds: ["a", "b"]),
+            .setFlag(itemIds: ["a", "b"], propertyKey: "pinned", isOn: true)
+        )
+        XCTAssertNil(CollectionAction.Table(.unlink(propertyKey: "company"), itemIds: ["a"]))
+    }
+
+    // MARK: - Helpers
+    private func section(_ kind: SectionKind, _ key: String, _ ids: [String]) -> CollectionSection {
+        CollectionSection(kind: kind, key: key, label: key, color: nil, rows: ids.map(Self.row))
+    }
+
+    private static func row(_ id: String) -> CollectionRow {
+        CollectionRow(id: id, title: id, group: nil, date: nil, subtitle: [], fileType: nil)
+    }
+}

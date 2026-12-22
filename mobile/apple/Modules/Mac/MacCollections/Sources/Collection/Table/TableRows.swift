@@ -39,6 +39,12 @@ enum TableLine: Equatable, Identifiable {
     }
 }
 
+// MARK: - Rows of lines
+extension TableLine {
+
+    var row: TableRow? { if case .row(let row) = self { row } else { nil } }
+}
+
 // MARK: - Lines
 extension [CollectionSection] {
 

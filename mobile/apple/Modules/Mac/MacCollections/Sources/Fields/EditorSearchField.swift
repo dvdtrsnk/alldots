@@ -47,7 +47,7 @@ struct EditorRow<Content: View>: View {
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 .padding(.horizontal, 8)
                 .background(
-                    Color.primary.opacity(isCurrent || isHovering ? 0.07 : 0),
+                    Color.primary.opacity(isLit ? 0.07 : 0),
                     in: .rect(cornerRadius: MacMetrics.Radius.small)
                 )
                 .contentShape(.rect)
@@ -56,4 +56,6 @@ struct EditorRow<Content: View>: View {
         .onHover { isHovering = $0 }
         .padding(.horizontal, 4)
     }
+
+    private var isLit: Bool { isCurrent || isHovering }
 }

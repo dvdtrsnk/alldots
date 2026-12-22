@@ -77,14 +77,14 @@ private extension ChoiceEditor {
                     }
                 }
                 if let newName {
-                    EditorRow(isCurrent: current == shown.count, action: { create(newName) }) {
+                    EditorRow(isCurrent: current == shown.count, action: { create(newName) }, content: {
                         Image(systemName: "plus").foregroundStyle(.secondary)
                         Text(String(
                             format: String(localized: "editor.choice.create", bundle: .module),
                             locale: .current,
                             newName
                         ))
-                    }
+                    })
                     .accessibilityIdentifier(MacCollectionsIdentifiers.editorCreate)
                 } else if shown.isEmpty {
                     Text("picker.empty", bundle: .module)
@@ -93,10 +93,10 @@ private extension ChoiceEditor {
                         .frame(height: 28)
                 }
                 if field.kind == .select, !selection.isEmpty, query.isEmpty {
-                    EditorRow(isCurrent: false, action: { choose([]) }) {
+                    EditorRow(isCurrent: false, action: { choose([]) }, content: {
                         Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.secondary)
                         Text("field.clear", bundle: .module).foregroundStyle(.secondary)
-                    }
+                    })
                     .accessibilityIdentifier(MacCollectionsIdentifiers.editorClear)
                 }
             }
@@ -261,7 +261,9 @@ private struct ChoiceRow: View {
 
     @ViewBuilder
     private func menu(_ swatches: [CalendarSwatch]) -> some View {
-        Button(action: rename) { Label { Text("collection.rename", bundle: .module) } icon: { Image(systemName: "pencil") } }
+        Button(action: rename) {
+            Label { Text("collection.rename", bundle: .module) } icon: { Image(systemName: "pencil") }
+        }
         Menu {
             ForEach(swatches) { swatch in
                 Button { recolor(swatch) } label: {

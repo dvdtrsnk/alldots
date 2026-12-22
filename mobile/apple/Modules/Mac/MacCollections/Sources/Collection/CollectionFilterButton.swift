@@ -20,7 +20,7 @@ struct CollectionFilterButton: View {
                     Text(verbatim: String(state.activeFilterCount)).font(.system(size: 11.5, weight: .semibold))
                 }
             }
-            .foregroundStyle(state.activeFilterCount > 0 ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.secondary))
+            .foregroundStyle(state.activeFilterCount > 0 ? Theme.Colors.appAccent : .secondary)
         }
         .macHelp(Text("filter.button", bundle: .module))
         .accessibilityValue(Text(verbatim: state.activeFilterCount > 0 ? String(state.activeFilterCount) : ""))
@@ -111,7 +111,7 @@ private extension FilterPanel {
     }
 
     func row(_ option: FilterOption, in group: FilterGroup) -> some View {
-        EditorRow(isCurrent: false, action: { toggle(option, in: group) }) {
+        EditorRow(isCurrent: false, action: { toggle(option, in: group) }, content: {
             CheckMark(isOn: option.selected)
             if let tint = Color(macHex: option.color) { Circle().fill(tint).frame(width: 8, height: 8) }
             Text(verbatim: label(of: option, in: group)).lineLimit(1)
@@ -119,7 +119,7 @@ private extension FilterPanel {
             if let count = option.count {
                 Text(verbatim: String(count)).foregroundStyle(.tertiary).monospacedDigit()
             }
-        }
+        })
         .accessibilityAddTraits(option.selected ? .isSelected : [])
         .accessibilityIdentifier(MacCollectionsIdentifiers.filterOptionPrefix + group.propertyKey + "." + option.value)
     }

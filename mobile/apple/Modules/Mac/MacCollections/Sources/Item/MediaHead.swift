@@ -41,7 +41,9 @@ private extension MediaHead {
     func statusPicker(_ status: FieldView) -> some View {
         Picker(selection: Binding(
             get: { status.firstChoice?.key },
-            set: { (key: String?) in commit(.setChoices(propertyKey: status.propertyKey, keys: key.map { [$0] } ?? [])) }
+            set: { (key: String?) in
+                commit(.setChoices(propertyKey: status.propertyKey, keys: key.map { [$0] } ?? []))
+            }
         )) {
             ForEach(status.options, id: \.key) { Text(verbatim: $0.label).tag(String?.some($0.key)) }
         } label: { Text(verbatim: status.name) }

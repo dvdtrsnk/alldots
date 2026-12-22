@@ -39,7 +39,13 @@ struct ItemPageContent: View {
             if let project = state.project {
                 SubprojectsSection(projectId: header.itemId, project: project) { store.send(.project($0)) }
             }
-            if !related.isEmpty { RelatedCollections(related: related, uncounted: state.project == nil ? nil : DatabaseKey.tasks, open: openRelated) }
+            if !related.isEmpty {
+                RelatedCollections(
+                    related: related,
+                    uncounted: state.project == nil ? nil : DatabaseKey.tasks,
+                    open: openRelated
+                )
+            }
             Divider()
             notes
         }
@@ -183,7 +189,8 @@ struct RelatedCollections: View {
             ItemSectionTitle(title: Text("item.related", bundle: .module))
             FlowLayout(spacing: 6) {
                 ForEach(related) { collection in
-                    RelatedButton(collection: collection, isCounted: collection.databaseKey != uncounted) { open(collection) }
+                    let isCounted = collection.databaseKey != uncounted
+                    RelatedButton(collection: collection, isCounted: isCounted) { open(collection) }
                 }
             }
         }
@@ -226,7 +233,7 @@ private struct RelatedButton: View {
         .accessibilityIdentifier(MacCollectionsIdentifiers.relatedPrefix + (collection.databaseKey ?? collection.id))
     }
 
-    private var isEmpty: Bool { isCounted && collection.count == 0 }
+    private var isEmpty: Bool { isCounted && collection.count < 1 }
 
     /// The threads of an item are its mail to the person; the database's own name is the server's word for it.
     private var name: String {

@@ -87,6 +87,7 @@ private extension CollectionSectionHeading {
     var title: String { section.title() }
 
     var titleColor: Color {
-        section.kind == .day && FieldFormat().isToday(section.key) ? Theme.Colors.today : .primary
+        let isToday = section.kind == .day && FieldFormat().isToday(section.key)
+        return isToday ? Theme.Colors.today : .primary
     }
 }

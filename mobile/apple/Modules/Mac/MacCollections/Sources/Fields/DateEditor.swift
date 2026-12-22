@@ -126,7 +126,7 @@ private struct DayCell: View {
     var body: some View {
         Button(action: action) {
             Text(verbatim: String(number))
-                .font(.system(size: 12.5, weight: isToday || isSelected ? .semibold : .regular))
+                .font(.system(size: 12.5, weight: isMarked ? .semibold : .regular))
                 .monospacedDigit()
                 .foregroundStyle(color)
                 .frame(maxWidth: .infinity)
@@ -142,6 +142,8 @@ private struct DayCell: View {
         .onHover { isHovering = $0 }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+
+    private var isMarked: Bool { isToday || isSelected }
 
     private var color: Color {
         if isSelected { return .white }

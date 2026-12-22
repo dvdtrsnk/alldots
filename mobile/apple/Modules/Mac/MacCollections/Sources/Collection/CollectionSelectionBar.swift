@@ -38,7 +38,8 @@ struct CollectionSelectionBar: View {
         .frame(height: 38)
         .background(.regularMaterial, in: .rect(cornerRadius: MacMetrics.Radius.large))
         .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.large).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+            RoundedRectangle(cornerRadius: MacMetrics.Radius.large)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
         .fixedSize()

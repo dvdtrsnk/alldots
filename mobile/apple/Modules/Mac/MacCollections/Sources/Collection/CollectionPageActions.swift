@@ -91,7 +91,9 @@ private extension CollectionRowMenu {
         ForEach(selects) { column in
             Menu {
                 ForEach(column.options, id: \.key) { option in
-                    Button { page.edit(.setChoices(propertyKey: column.propertyKey, keys: [option.key]), of: ids) } label: {
+                    Button {
+                        page.edit(.setChoices(propertyKey: column.propertyKey, keys: [option.key]), of: ids)
+                    } label: {
                         if held(in: column) == option.key {
                             Label { Text(verbatim: option.label) } icon: { Image(systemName: "checkmark") }
                         } else {

@@ -94,7 +94,7 @@ private extension RelationEditor {
     }
 
     func candidate(_ target: FieldTarget, isCurrent: Bool) -> some View {
-        EditorRow(isCurrent: isCurrent, action: { choose(target) }) {
+        EditorRow(isCurrent: isCurrent, action: { choose(target) }, content: {
             ItemBadge(
                 title: target.title,
                 tint: Color(macHex: target.color) ?? Theme.Colors.appAccent,
@@ -110,7 +110,7 @@ private extension RelationEditor {
                         .lineLimit(1)
                 }
             }
-        }
+        })
         .help(target.path.isEmpty ? target.title : ProjectPath.text(target.path))
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorCandidatePrefix + target.id)
     }

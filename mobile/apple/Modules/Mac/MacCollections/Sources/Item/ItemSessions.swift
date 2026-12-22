@@ -40,8 +40,8 @@ final class ItemSessions: ObservableObject {
 
         var isBusy: Bool {
             let state = store.state
-            return !waiting.isEmpty || edits.isBusy || state.saving || state.deletion != nil || state.preview != nil || state.project?.closeOffer != nil
-                || state.project?.closing == true
+            return !waiting.isEmpty || edits.isBusy || state.saving || state.deletion != nil || state.preview != nil
+                || state.project?.closeOffer != nil || state.project?.closing == true
         }
     }
 

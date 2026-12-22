@@ -133,9 +133,9 @@ private extension AreaEditor {
     var symbols: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 9), spacing: 2) {
             ForEach(AreaStyle.symbols, id: \.self) { symbol in
-                IconCell(isSelected: icon == symbol, action: { icon = symbol }) {
+                IconCell(isSelected: icon == symbol, action: { icon = symbol }, content: {
                     Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                }
+                })
                 .help(Text(LocalizedStringKey("area.icon.symbol." + symbol), bundle: .module))
                 .accessibilityLabel(Text(LocalizedStringKey("area.icon.symbol." + symbol), bundle: .module))
                 .accessibilityIdentifier(MacCollectionsIdentifiers.areaIconPrefix + symbol)
@@ -153,9 +153,9 @@ private extension AreaEditor {
                 }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 9), spacing: 2) {
                 ForEach(AreaStyle.emojis, id: \.self) { emoji in
-                    IconCell(isSelected: icon == emoji, action: { icon = emoji }) {
+                    IconCell(isSelected: icon == emoji, action: { icon = emoji }, content: {
                         Text(verbatim: emoji).font(.system(size: 16))
-                    }
+                    })
                     .accessibilityLabel(Text(verbatim: emoji))
                 }
             }
@@ -172,7 +172,8 @@ private extension AreaEditor {
 extension AreaEditor {
 
     /// The write of what the person changed: a name, a colour or an icon that differs; nil when nothing does.
-    static func edit(of section: CollectionSection, name: String, colorHex: String, icon: String?) -> CollectionAction? {
+    static func edit(of section: CollectionSection, name: String, colorHex: String, icon: String?)
+        -> CollectionAction? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = (!trimmed.isEmpty && trimmed != section.label) ? trimmed : nil
         let held = section.color ?? AreaStyle.defaultHex
@@ -226,10 +227,10 @@ struct MoveUnderPicker: View {
                         if picker.canClearParent, query.isEmpty {
                             EditorRow(isCurrent: false, action: {
                                 send(.tree(.clearParent(projectId: picker.projectId)))
-                            }) {
+                            }, content: {
                                 Image(systemName: "arrow.up.to.line").foregroundStyle(.secondary).frame(width: 19)
                                 Text("collection.tree.topLevel", bundle: .module)
-                            }
+                            })
                             .accessibilityIdentifier(MacCollectionsIdentifiers.moveTopLevel)
                         }
                         ForEach(Array(picker.candidates.enumerated()), id: \.element.id) { index, candidate in
@@ -272,7 +273,7 @@ private extension MoveUnderPicker {
     }
 
     func row(_ candidate: MoveCandidate, isCurrent: Bool) -> some View {
-        EditorRow(isCurrent: isCurrent, action: { move(candidate) }) {
+        EditorRow(isCurrent: isCurrent, action: { move(candidate) }, content: {
             ItemBadge(title: candidate.title, tint: Theme.Colors.appAccent, isRound: true, size: 19)
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: candidate.title).lineLimit(1)
@@ -283,7 +284,7 @@ private extension MoveUnderPicker {
                         .lineLimit(1)
                 }
             }
-        }
+        })
         .help(ProjectPath.text(candidate.path))
         .accessibilityIdentifier(MacCollectionsIdentifiers.moveCandidatePrefix + candidate.id)
     }

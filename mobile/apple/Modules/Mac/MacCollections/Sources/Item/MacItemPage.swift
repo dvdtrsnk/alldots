@@ -92,7 +92,9 @@ private extension MacItemPage {
     @ViewBuilder var menu: some View {
         if isProject {
             Button { navigator.create(.project(parentId: itemId)) } label: {
-                Label { Text("project.newSubproject", bundle: .module) } icon: { Image(systemName: "folder.badge.plus") }
+                Label { Text("project.newSubproject", bundle: .module) } icon: {
+                    Image(systemName: "folder.badge.plus")
+                }
             }
             Button { navigator.create(.task(projectId: itemId)) } label: {
                 Label { Text("project.newTask", bundle: .module) } icon: { Image(systemName: "checkmark.circle") }
@@ -141,7 +143,9 @@ private extension MacItemPage {
     }
 
     var subject: SempTarget? {
-        store.state.header.map { .item(id: itemId, title: $0.title, databaseKey: $0.databaseKey, meta: $0.databaseName) }
+        store.state.header.map { header in
+            .item(id: itemId, title: header.title, databaseKey: header.databaseKey, meta: header.databaseName)
+        }
     }
 
     var commands: [MacCommand] {
@@ -212,12 +216,13 @@ struct RelatedTarget: Equatable {
             return .mail(MailListStart(projectId: itemId, includeSubprojects: includesSubprojects))
         default: break
         }
+        let standsForSubprojects = isProject && includesSubprojects
         if let filterJson {
             return .collection(.matching(
                 databaseKey: databaseKey,
                 databaseId: databaseId,
                 filterJson: filterJson,
-                subtreeOf: isProject && includesSubprojects ? itemId : nil
+                subtreeOf: standsForSubprojects ? itemId : nil
             ))
         }
         guard isProject, let databaseKey, let relationKey else { return nil }
