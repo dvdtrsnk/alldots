@@ -38,7 +38,9 @@ internal class NoteUndo(private val pages: NotePageRepository, private val cente
     private suspend fun put(itemId: String, from: String, to: String, now: PageDocument): RepositoryResult<Unit> {
         val next = if (now.markdown == from) to else NoteMerge.merge(from, to, now.markdown)
         // A subpage the change trashed comes out of the trash first: the server takes no page that names a trashed one.
-        val trashed = NoteDocument.pageIds(next) - NoteDocument.pageIds(now.markdown)
+        // One the server's page still names is not trashed: the change that removed it waits on the device.
+        val held = NoteDocument.pageIds(now.markdown) + NoteDocument.pageIds(now.onServer)
+        val trashed = NoteDocument.pageIds(next) - held
         if (trashed.isNotEmpty()) {
             return when (val restored = pages.restoreSubpages(trashed.toList())) {
                 is RepositoryResult.Failure -> restored

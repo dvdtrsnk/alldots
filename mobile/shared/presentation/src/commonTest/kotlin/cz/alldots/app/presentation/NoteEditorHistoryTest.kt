@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -142,6 +143,46 @@ class NoteEditorHistoryTest : NoteEditorTest() {
             assertEquals(listOf("restore t1"), pages.calls.filter { it.startsWith("restore") })
             assertEquals("t1", vm.block(0).pageId)
             assertEquals("[Restored](alldots://page/t1)\n\nOne\n\nTwo", pages.markdown["p1"])
+            vm.close()
+        }
+
+    @Test fun `a subpage deleted offline goes back as it was, without the server`() = runTest(dispatcher) {
+        val page = "One\n\n[Trip](alldots://page/t1)\n\nTwo"
+        pages.put("p1", page)
+        val vm = editor()
+        pages.offline = true
+        vm.onAction(NoteEditorAction.Delete(listOf(vm.block(1).id)))
+        settle()
+        assertEquals("One\n\nTwo", pages.kept["p1"])
+
+        vm.onAction(NoteEditorAction.Undo)
+        settle()
+
+        assertEquals("t1", vm.block(1).pageId)
+        assertEquals(page, pages.kept["p1"])
+        assertEquals(emptyList(), pages.calls.filter { it.startsWith("restore") })
+        assertEquals(null, vm.state.value.problem)
+        vm.close()
+    }
+
+    @Test fun `undo while the deletion of a subpage is being written waits for it and restores the subpage`() =
+        runTest(dispatcher) {
+            pages.put("p1", "One\n\n[Trip](alldots://page/t1)\n\nTwo")
+            val vm = editor()
+            vm.onAction(NoteEditorAction.Delete(listOf(vm.block(1).id)))
+            pages.replaceGate = CompletableDeferred()
+            settle()
+
+            vm.onAction(NoteEditorAction.Undo)
+            runCurrent()
+            assertEquals("One\n\nTwo", pages.markdown["p1"])
+            pages.replaceGate?.complete(Unit)
+            pages.replaceGate = null
+            settle()
+
+            assertEquals(listOf("restore t1"), pages.calls.filter { it.startsWith("restore") })
+            assertEquals("t1", vm.block(1).pageId)
+            assertEquals("One\n\n[Restored](alldots://page/t1)\n\nTwo", pages.markdown["p1"])
             vm.close()
         }
 

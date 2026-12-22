@@ -51,8 +51,14 @@ internal class NotePageStore(
     private var etag: String? = null
 
     /** The Markdown the page was read or written with last. */
-    var saved = ""
-        private set
+    private var saved = ""
+
+    /** The Markdown of the write under way; `null` while there is none. */
+    private var writing: String? = null
+
+    /** The subpages the page holds, and still holds once the write under way is answered. */
+    val heldPageIds: Set<String>
+        get() = NoteDocument.pageIds(saved) intersect NoteDocument.pageIds(writing ?: saved)
     private var origin = NoteSource.NONE
 
     /** Whether the server holds no block of the page yet: it shows its blocks only once a write put them there. */
@@ -222,7 +228,10 @@ internal class NotePageStore(
             }
             // A page nobody wrote on shows one empty block the server does not hold; a subpage operation needs it there.
             markdown == saved && !(ensurePage && (itemId == null || serverBlank)) -> true
-            else -> write(markdown)
+            else -> {
+                writing = markdown
+                write(markdown).also { writing = null }
+            }
         }
     }
 

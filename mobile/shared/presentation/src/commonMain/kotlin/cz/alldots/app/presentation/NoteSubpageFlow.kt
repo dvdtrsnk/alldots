@@ -71,21 +71,29 @@ internal class NoteSubpageFlow(
     /**
      * Shows [next], an undone, repeated or pasted change. A subpage in it that the page does not hold any more, as its
      * block was deleted and written since, comes out of the trash: the server takes no page that names a trashed one.
+     * While that write waits on the device, the server holds the subpage still, and its block goes back as it was.
      */
     fun change(next: List<NoteBlock>, isReplay: Boolean = false) {
         val added = next.mapNotNull { it.pageId }.toSet() - store.blocks.mapNotNull { it.pageId }.toSet()
         // A note kept as text and a page not made yet have no subpages of their own.
         val isOwn = added.isNotEmpty() && store.itemId != null
-        val trashed = if (isOwn) added - NoteDocument.pageIds(store.saved) else emptySet()
+        val trashed = if (isOwn) added - store.heldPageIds else emptySet()
         // The very list goes on unless it has to change: the history tells typing that goes on by it.
         if (trashed.isEmpty()) return store.change(next, isReplay)
         store.change(next.filter { it.pageId == null || it.pageId !in trashed }, isReplay)
         working {
-            store.persisted() ?: return@working
-            when (val restored = answer { pages.restoreSubpages(trashed.toList()) }) {
-                is Answer.Rejected -> fail(restored)
-                is Answer.Done -> if (store.refresh(inPlace = true)) placeRestored(trashed, next)
+            val itemId = store.persisted() ?: return@working
+            val onServer = when (val read = answer { pages.read(itemId) }) {
+                is Answer.Rejected -> return@working fail(read)
+                is Answer.Done -> NoteDocument.pageIds(read.value.onServer)
             }
+            val restorable = trashed - onServer
+            if (restorable.isNotEmpty()) {
+                val restored = answer { pages.restoreSubpages(restorable.toList()) }
+                if (restored is Answer.Rejected) return@working fail(restored)
+                if (!store.refresh(inPlace = true)) return@working
+            }
+            place(trashed, next)
         }
     }
 
@@ -128,12 +136,13 @@ internal class NoteSubpageFlow(
         if (placed != store.blocks) store.change(placed)
     }
 
-    /** Moves the subpages [pageIds], which the server put back into the page, to where [next] has them. */
-    private fun placeRestored(pageIds: Set<String>, next: List<NoteBlock>) {
+    /** Puts the subpages [pageIds] where [next] has them, as the server put them back into the page if it did. */
+    private fun place(pageIds: Set<String>, next: List<NoteBlock>) {
         val (restored, rest) = store.blocks.partition { it.pageId in pageIds }
         val placed = rest.toMutableList()
         next.forEachIndexed { index, block ->
-            val own = restored.firstOrNull { it.pageId == block.pageId } ?: return@forEachIndexed
+            if (block.pageId !in pageIds) return@forEachIndexed
+            val own = restored.firstOrNull { it.pageId == block.pageId } ?: block
             placed.add(index.coerceAtMost(placed.size), own.copy(indent = block.indent))
         }
         if (placed != store.blocks) store.change(placed, isReplay = true)

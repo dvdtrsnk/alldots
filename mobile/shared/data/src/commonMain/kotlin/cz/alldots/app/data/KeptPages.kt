@@ -36,8 +36,8 @@ private val MARKDOWN = ContentType.parse("text/markdown; charset=utf-8")
  * read it) and what the person wrote since that the server does not hold yet ([local]).
  */
 internal data class KeptPage(val itemId: String, val base: String?, val etag: String?, val local: String?) {
-    /** What the editor shows: the local text when there is one, else the base, with the base's version. */
-    fun document(): PageDocument = PageDocument(local ?: base.orEmpty(), etag.orEmpty())
+    /** What the editor shows: the local text when there is one, else the base, with the base and its version. */
+    fun document(): PageDocument = PageDocument(local ?: base.orEmpty(), etag.orEmpty(), onServer = base.orEmpty())
 }
 
 /**

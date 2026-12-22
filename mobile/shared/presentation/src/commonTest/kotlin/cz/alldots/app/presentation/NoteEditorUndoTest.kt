@@ -93,6 +93,25 @@ class NoteEditorUndoTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `the undo of a subpage deleted offline keeps the page as it was, without the server`() =
+        runTest(dispatcher) {
+            val page = "One\n\n[Trip](alldots://page/t1)"
+            pages.put("p1", page)
+            val vm = noteViewModel().also { runCurrent() }
+            pages.offline = true
+            vm.onAction(NoteEditorAction.Delete(listOf(vm.block(1).id)))
+            vm.onAction(NoteEditorAction.Flush)
+            runCurrent()
+            assertEquals("One", pages.kept["p1"])
+
+            undo.undo()
+            runCurrent()
+
+            assertEquals(page, pages.kept["p1"])
+            assertEquals(emptyList(), pages.calls.filter { it.startsWith("restore") })
+            vm.close()
+        }
+
     @Test fun `a merged write is taken back as the page it left`() = runTest(dispatcher) {
         val kinds = mutableListOf<UndoKind>()
         backgroundScope.launch { undo.recorded.collect { kinds += it } }
