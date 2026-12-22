@@ -142,10 +142,7 @@ extension SmokeFlowTests {
     @MainActor
     private static func openPeopleWithNewPerson(_ app: XCUIApplication) throws -> String {
         app.launch()
-        let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
-        try XCTSkipUnless(people.waitForExistence(timeout: 15), "The app is signed out, so it has no people")
-        scrollUntilHittable(people, in: app)
-        people.tap()
+        try openPeople(app)
 
         let add = app.descendants(matching: .any)[CollectionsIdentifiers.addButton].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 15), "People must offer a new person")
