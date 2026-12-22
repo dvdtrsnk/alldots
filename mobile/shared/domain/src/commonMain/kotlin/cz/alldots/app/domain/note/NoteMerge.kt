@@ -138,8 +138,16 @@ object NoteMerge {
     private fun <T> changed(base: T, local: T, remote: T): T = if (local != base) local else remote
 
     private fun mergedRuns(base: List<InlineRun>, local: List<InlineRun>, remote: List<InlineRun>): List<InlineRun> {
-        val merged = threeWay(glyphs(base), glyphs(local), glyphs(remote), { it }, ::conflictingGlyphs) ?: return local
-        return runsOf(merged)
+        val (before, mine, theirs) = listOf(base, local, remote).map(::glyphs)
+        // A letter that a text written anew happens to share with the base is no place to put the other's text in at.
+        val isAnew = listOf(mine, theirs).any { likeness(before.text(), it.text()) == 0 }
+        val merged = when {
+            mine == before -> theirs
+            theirs == before || mine == theirs -> mine
+            isAnew -> conflictingGlyphs(before, mine, theirs)
+            else -> threeWay(before, mine, theirs, { it }, ::conflictingGlyphs)
+        }
+        return merged?.let(::runsOf) ?: local
     }
 
     /** A block as its own canonical Markdown, which compares everything the Markdown keeps of it. */
@@ -182,6 +190,8 @@ private fun splice(base: List<Glyph>, side: List<Glyph>): Splice {
     if ((start + end) * 2 < shorter) return Splice(0, base.size, side)
     return Splice(start, base.size - end, side.subList(start, side.size - end))
 }
+
+private fun List<Glyph>.text() = joinToString("") { it.text }
 
 /** Whether text put in here is written on to the word before it, not behind it. */
 private fun List<Glyph>.goesOnWithWord() = firstOrNull()?.text?.first()?.isLetterOrDigit() == true

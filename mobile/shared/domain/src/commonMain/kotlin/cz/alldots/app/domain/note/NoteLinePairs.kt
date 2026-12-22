@@ -53,13 +53,14 @@ private fun splitLikeness(before: String, after: String, next: String?): Int? {
     // Both parts can go on with the same letter, so each place up to the first other letter may be the split.
     val places = 1..minOf(before.commonPrefixWith(after).length, before.length - 1)
     val isSplit = next != null && places.any { next.startsWith(before.substring(it)) }
-    return if (isSplit) 1 + before.length else null
+    return if (isSplit) 2 * (1 + before.length) else null
 }
 
 private const val WHOLE_REST = 3
 
 /**
- * How much of two lines is the same at their start and end, 0 for two different lines; an empty line is any line. All
+ * How much of two lines is the same at their start and end, 0 for two different lines; an empty line is any line, but
+ * less so than one with a letter in common. All
  * of the shorter one counts when the rest of it, more than a letter or two that any word may hold, stands in one piece
  * in the longer one, written on at both its ends.
  */
@@ -71,8 +72,8 @@ internal fun likeness(before: String, after: String): Int {
     val isWhole = start + end > 0 && rest.length >= WHOLE_REST && rest in long.substring(start, long.length - end)
     return when {
         short.isEmpty() -> 1
-        isWhole -> 1 + short.length
+        isWhole -> 2 * (1 + short.length)
         (start + end) * 2 < short.length -> 0
-        else -> 1 + start + end
+        else -> 2 * (1 + start + end)
     }
 }
