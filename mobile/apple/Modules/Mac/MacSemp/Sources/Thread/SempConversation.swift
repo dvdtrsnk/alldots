@@ -201,7 +201,8 @@ private extension SempConversation {
             VStack(spacing: 0) {
                 if let day = days[entry.id] { dayLine(day) }
                 SempEntryView(
-                    entry: entry, isLast: entry.id == state.entries.last?.id, databaseKeys: keys, send: store.send
+                    entry: entry, isLast: entry.id == state.entries.last?.id, isAsking: state.isAsking,
+                    databaseKeys: keys, send: store.send
                 )
             }
             .id(entry.id)

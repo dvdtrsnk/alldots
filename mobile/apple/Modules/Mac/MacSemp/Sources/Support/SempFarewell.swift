@@ -1,7 +1,7 @@
 import Foundation
 
-/// Keeps a screen model for a while after its page is gone, so that what the person sent or saved a moment before still
-/// reaches the server: releasing the model cancels its work.
+/// Keeps a screen model for a while after its page is gone, so that what the person sent a moment before still reaches
+/// the server: releasing the model cancels its work.
 @MainActor
 enum SempFarewell {
 

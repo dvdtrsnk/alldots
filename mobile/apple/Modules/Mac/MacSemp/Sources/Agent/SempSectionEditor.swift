@@ -12,7 +12,10 @@ struct SempSectionEditor: View {
     let section: SempSection
     /// The text last read from the server; it only seeds and refreshes the draft, Kotlin decides whether a save is due.
     let text: String
-    let save: (String) -> Void
+    /// Told every change at once, so that nothing written is lost when the app quits.
+    let write: (String) -> Void
+    /// Sends what was written.
+    let save: () -> Void
     @Environment(\.macTextScale)
     private var scale
 
@@ -22,9 +25,15 @@ struct SempSectionEditor: View {
     @State private var focus = 0
 
     // MARK: - Init
-    init(section: SempSection, text: String, save: @escaping (String) -> Void) {
+    init(
+        section: SempSection,
+        text: String,
+        write: @escaping (String) -> Void,
+        save: @escaping () -> Void
+    ) {
         self.section = section
         self.text = text
+        self.write = write
         self.save = save
         _draft = State(initialValue: text)
     }
@@ -52,16 +61,19 @@ struct SempSectionEditor: View {
         .contentShape(.rect)
         .onTapGesture { focus += 1 }
         .onChange(of: isFocused) { _, focused in
-            if !focused { save(draft) }
+            if !focused { save() }
         }
         .onChange(of: text) { _, newText in
             if !isFocused { draft = newText }
         }
+        .onChange(of: draft) { _, written in
+            // The text the server sent is no change of the person's.
+            if isFocused || written != text { write(written) }
+        }
         .task(id: draft) {
             guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
-            save(draft)
+            save()
         }
-        .onDisappear { save(draft) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }

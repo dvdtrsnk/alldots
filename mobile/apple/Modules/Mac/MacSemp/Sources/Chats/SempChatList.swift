@@ -77,6 +77,12 @@ private extension SempChatList {
 
     var state: SempChatsState { store.state }
 
+    /// The titles and the rows in one list: a lazy stack goes on showing the old content of a row that moves from one
+    /// nested list to another.
+    var lines: [SempChatLine] {
+        SempChatGroups.group(state.rows).flatMap { group in [.title(group)] + group.rows.map(SempChatLine.chat) }
+    }
+
     /// A row opens where the click asks for, here without a modifier key.
     func follow(_ row: SempChatRow) {
         if let requested = MacDisposition.requested {
@@ -165,9 +171,11 @@ private extension SempChatList {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     if !state.approvals.isEmpty, state.query.isEmpty { approvals }
-                    ForEach(SempChatGroups.group(state.rows)) { group in
-                        header(Text(verbatim: group.title.text))
-                        ForEach(group.rows) { row in rowButton(row).id(row.id) }
+                    ForEach(lines) { line in
+                        switch line {
+                        case .title(let group): header(Text(verbatim: group.title.text))
+                        case .chat(let row): rowButton(row)
+                        }
                     }
                     if state.hasMore { more }
                 }
@@ -257,6 +265,20 @@ private extension SempChatList {
         }
         .accessibilityAddTraits(selected == row.id ? .isSelected : [])
         .accessibilityIdentifier(MacSempIdentifiers.chatRowPrefix + row.id)
+    }
+}
+
+/// One line of the list: the title of a group, or a chat.
+private enum SempChatLine: Identifiable {
+
+    case title(SempChatGroups.Group)
+    case chat(SempChatRow)
+
+    var id: String {
+        switch self {
+        case .title(let group): "title-" + group.id
+        case .chat(let row): row.id
+        }
     }
 }
 
