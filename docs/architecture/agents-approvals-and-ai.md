@@ -422,9 +422,9 @@ The project set on a mail thread never takes part in a send decision.
   copies a server of their personal tenant with its credential into the space, switched on, and queues its tool sync; a
   live server of the space with the same `connectionConfig` takes the name and credential instead. A `stdio` server and
   one with an OAuth credential are not copied, and a space stores and spawns no `stdio` server. In a space a create,
-  change, trash, restore or purge of an `mcpServers` item is the active owner's or a system writer's: everyone else is
-  refused 403 `space_owner_required`, an agent's and an approved agent call included, and an agent's trash is refused
-  before a request is stored (`mcp/mcpServerWriteHook.ts`). Members read a server's name and connection through the item
+  change, trash, restore or purge of an `mcpServers` item is the active owner's or a system writer's. Everyone else is
+  refused 403 `space_owner_required`. Every agent write is refused the same way, the execution of an approved call
+  included, and an agent's trash is refused before an approval request is stored (`mcp/mcpServerWriteHook.ts`). Members read a server's name and connection through the item
   routes and never its credential. `GET /api/mcp-servers` lists the servers of the personal tenant and, to the owner, of
   a space. The owner disconnects a server by trashing its item.
 
