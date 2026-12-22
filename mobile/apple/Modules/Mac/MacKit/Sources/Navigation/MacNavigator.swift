@@ -13,10 +13,12 @@ public protocol MacNavigating: AnyObject {
     /// The page no longer has anything to show (its item was deleted, its app module was switched off): the place goes
     /// back to the page before it, or closes.
     func leave()
-    /// Closes the peek of the window, if one is open.
+    /// Closes the panel at the side the page is in; from a tab, the peek, if one is open.
     func closePeek()
     /// Opens the Semp panel on `place` (nil keeps what it shows) with `objects` attached to the next message.
     func showSemp(_ place: MacSempPlace?, about objects: [SempTarget])
+    /// Shows the Semp panel, or closes it when it is open.
+    func toggleSemp()
     /// Opens the panel that creates `what`.
     func create(_ what: MacQuickCreate)
     /// Closes the quick create panel.
@@ -29,6 +31,8 @@ public protocol MacNavigating: AnyObject {
 extension MacNavigating {
 
     public var peeked: MacDestination? { nil }
+
+    public func toggleSemp() { showSemp(nil, about: []) }
 }
 
 /// How a page reaches the shell: `@Environment(\.macNavigator) private var navigator`. Without a shell (a preview, a
@@ -77,6 +81,8 @@ public struct MacNavigator {
     public func showSemp(_ place: MacSempPlace? = nil, about objects: [SempTarget] = []) {
         target?.showSemp(place, about: objects)
     }
+
+    public func toggleSemp() { target?.toggleSemp() }
 
     public func create(_ what: MacQuickCreate) { target?.create(what) }
 
