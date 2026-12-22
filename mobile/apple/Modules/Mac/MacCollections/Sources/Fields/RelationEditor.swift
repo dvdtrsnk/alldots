@@ -10,6 +10,7 @@ struct RelationEditor: View {
     // MARK: - Dependencies
     let field: FieldView
     @ObservedObject var store: ItemStore
+    let edits: ItemEditQueue
     let close: () -> Void
     @Environment(\.macNavigator)
     private var navigator
@@ -60,7 +61,7 @@ private extension RelationEditor {
             .help(Text("collection.open", bundle: .module))
             Spacer(minLength: 4)
             Button {
-                store.send(.edit(.removeTarget(propertyKey: field.propertyKey, targetId: target.id)))
+                edits.save(.removeTarget(propertyKey: field.propertyKey, targetId: target.id), in: store)
             } label: { Image(systemName: "xmark") }
                 .buttonStyle(.macIcon)
                 .macHelp(Text("relation.remove", bundle: .module))
@@ -73,7 +74,14 @@ private extension RelationEditor {
 
     @ViewBuilder var list: some View {
         if let failure = store.state.picker?.failure {
-            note(Text(verbatim: failure.kind.macMessage))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: failure.kind.macMessage).foregroundStyle(.secondary)
+                Button { store.send(.picker(.open(propertyKey: field.propertyKey))) } label: {
+                    Text("picker.retry", bundle: .module)
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
         } else if candidates.isEmpty {
             note(isSearching ? Text("picker.searching", bundle: .module) : Text("picker.empty", bundle: .module))
         } else {
@@ -142,7 +150,7 @@ private extension RelationEditor {
     }
 
     func choose(_ target: FieldTarget) {
-        store.send(.picker(.choose(targetId: target.id)))
+        edits.choose(target.id, for: field.propertyKey, in: store)
         close()
     }
 }

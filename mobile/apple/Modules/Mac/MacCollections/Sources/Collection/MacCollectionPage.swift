@@ -17,6 +17,8 @@ struct MacCollectionPage: View {
     private var navigator
     @Environment(\.screenModels)
     private var models
+    @Environment(\.macPageIsActive)
+    private var isActive
 
     // MARK: - State
     @State private var cursor = TableCursor()
@@ -28,7 +30,7 @@ struct MacCollectionPage: View {
     @State private var isSearching = false
     @State private var isDropping = false
     @State private var deletion: PendingDeletion?
-    /// What an item that is being created is to become once it is made: opened, or put into a section.
+    /// What becomes of the item that is being created.
     @State private var creation: PendingCreation?
 
     // MARK: - Init
@@ -48,9 +50,10 @@ struct MacCollectionPage: View {
             .macPage(title: title, icon: icon, breadcrumb: breadcrumb)
             .macCommands(commands)
             .observing(store) { route($0) }
+            .refreshesInBackground(every: nil) { store.send(.refresh) }
+            .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
             .onChange(of: store.state.header) { _, header in remember(header) }
             .onChange(of: store.state.creating) { _, isCreating in uploads.follow(isCreating, send: store.send) }
-            .onChange(of: store.state.table?.cells.count) { placeCreated() }
             .onChange(of: preferences) { _, preferences in ColumnStorage.save(preferences, for: columnsKey) }
             .onChange(of: store.state.search) { cursor.place(at: nil) }
             .onChange(of: columnsKey, initial: true) { _, key in
@@ -173,7 +176,7 @@ private extension MacCollectionPage {
     var icon: MacPageIcon? {
         guard let header = store.state.header else { return nil }
         if header.key == DatabaseKey.projects { return MacDestination.allProjects.kindIcon }
-        let symbol = MacSymbols.collection(icon: header.icon, ownerModuleId: header.key ?? "")
+        let symbol = DatabaseKey.symbol(icon: header.icon, key: header.key)
         return MacPageIcon(symbol: symbol, hex: header.color)
     }
 
@@ -235,8 +238,8 @@ private extension MacCollectionPage {
             preview: preview,
             edit: edit,
             delete: delete,
-            create: { title, section in
-                creation = PendingCreation(opens: false, section: section?.key)
+            create: { title, place in
+                creation = PendingCreation(place, of: store.state)
                 store.send(.write(.create(title: title)))
             }
         )
@@ -261,11 +264,21 @@ private extension MacCollectionPage {
     }
 
     /// The status of one project goes through the project's own screen model, which offers to close its subprojects
-    /// too; every other value is written from here and shows at once.
-    func edit(_ edit: ItemAction.Edit, _ ids: [String]) {
+    /// too; every other value is written from here and shows at once. A multi-select of several items gains and loses
+    /// what changed in `edited`, and each item keeps its other choices.
+    func edit(_ edit: ItemAction.Edit, _ ids: [String], _ edited: String?) {
         if databaseKey == DatabaseKey.projects, ids.count == 1, case .setChoices("status", _) = edit,
             let session = sessions.session(ids[0], databaseKey: databaseKey, models: models) {
             session.edits.save(edit, in: session.store)
+        } else if ids.count > 1, let edited, case .setChoices(let key, let keys) = edit, let table = store.state.table,
+            table.columns.contains(where: { $0.propertyKey == key && $0.kind == .multiSelect }) {
+            let held = Set(table.heldKeys(of: key, in: edited))
+            table.choices(
+                adding: Set(keys).subtracting(held),
+                removing: held.subtracting(keys),
+                of: key,
+                for: ids
+            ).forEach { store.send(.table($0)) }
         } else if let action = CollectionAction.Table(edit, itemIds: ids) {
             store.send(.table(action))
         }
@@ -284,33 +297,44 @@ private extension MacCollectionPage {
         switch effect {
         case .openItem(let id, let databaseKey):
             guard let creation else { return }
+            self.creation = nil
             if creation.opens {
-                self.creation = nil
-                navigator.open(.item(id: id, databaseKey: databaseKey))
-            } else {
-                self.creation?.id = id
-                placeCreated()
+                let destination = MacDestination.item(id: id, databaseKey: databaseKey)
+                navigator.open(destination, destination.naturalDisposition)
             }
+            place(id, in: creation)
         case .close: navigator.leave()
         }
     }
 
-    /// Gives an item made in a section the section's value, once the list holds the item.
-    func placeCreated() {
-        guard let creation, let id = creation.id, store.state.table?.cells[id] != nil else { return }
-        self.creation = nil
-        guard let key = creation.section, !key.isEmpty else { return }
-        store.send(.moveToSection(itemId: id, fromSection: "", toSection: key))
+    /// Gives an item made in a section the section's value, through the item itself, because the list need not show it.
+    func place(_ id: String, in creation: PendingCreation) {
+        guard let property = creation.property, let value = creation.value,
+            let session = sessions.session(id, databaseKey: databaseKey, models: models) else { return }
+        session.edits.save(.setChoices(propertyKey: property, keys: [value]), in: session.store)
     }
 }
 
 /// An item that is being created.
 private struct PendingCreation {
 
-    /// Whether the item opens once it is made.
+    /// Whether the item opens once it is made; one added in a row of the table does not.
     let opens: Bool
-    let section: String?
-    var id: String?
+    /// The property and the value of the section it is added to.
+    var property: String?
+    var value: String?
+
+    init(_ place: CollectionPageActions.CreationPlace, of state: CollectionState) {
+        switch place {
+        case .page: opens = true
+        case .row: opens = false
+        case .section(let section):
+            opens = false
+            guard section.kind == .option else { return }
+            property = state.sectionPropertyKey
+            value = section.key
+        }
+    }
 }
 
 // MARK: - Targets

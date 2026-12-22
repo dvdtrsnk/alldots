@@ -6,7 +6,11 @@ import SwiftUI
 @MainActor
 final class TableKeyboard {
 
-    fileprivate weak var view: NSView?
+    fileprivate weak var view: ResponderView?
+
+    /// Whether the keys are meant for the table: not after a click beside it, in the peek, the Semp panel or the
+    /// sidebar, whose buttons take no focus that would tell.
+    var isInUse: Bool { view?.isInUse ?? true }
 
     /// Takes the keyboard from whatever has it, a text field included, which saves what was typed.
     func take() {
@@ -19,29 +23,55 @@ struct TableKeyboardView: NSViewRepresentable {
 
     let keyboard: TableKeyboard
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context: Context) -> ResponderView {
         let view = ResponderView()
         keyboard.view = view
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) {}
+    func updateNSView(_ view: ResponderView, context: Context) {}
 }
 
 /// Has the keyboard and draws nothing. The keys themselves reach the table through `onMacKeyDown`.
-private final class ResponderView: NSView {
+final class ResponderView: NSView {
 
+    // MARK: - Properties
+    private(set) var isInUse = true
+    private var monitor: Any?
+
+    // MARK: - NSView
     override var acceptsFirstResponder: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let window else { return }
+        guard let window else { return stop() }
+        if monitor == nil {
+            let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+            monitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+                MainActor.assumeIsolated { self?.follow(event) }
+                return event
+            }
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.window === window, !self.isHiddenOrHasHiddenAncestor,
                 window.firstResponder === window else { return }
             window.makeFirstResponder(self)
         }
+    }
+
+    isolated deinit { stop() }
+
+    // MARK: - Private
+    private func follow(_ event: NSEvent) {
+        guard event.window === window else { return }
+        let place = convert(event.locationInWindow, from: nil)
+        isInUse = place.x >= bounds.minX && place.x < bounds.maxX
+    }
+
+    private func stop() {
+        monitor.map(NSEvent.removeMonitor)
+        monitor = nil
     }
 }

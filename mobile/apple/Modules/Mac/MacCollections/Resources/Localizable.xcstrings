@@ -1484,6 +1484,22 @@
         }
       }
     },
+    "collection.tree.level" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úroveň %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Level %lld"
+          }
+        }
+      }
+    },
     "collection.tree.moveUnder" : {
       "localizations" : {
         "cs" : {
@@ -2788,6 +2804,22 @@
         }
       }
     },
+    "item.readFailed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Položku se nepodařilo načíst"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The item could not be read"
+          }
+        }
+      }
+    },
     "item.related" : {
       "localizations" : {
         "cs" : {
@@ -3248,6 +3280,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nothing found."
+          }
+        }
+      }
+    },
+    "picker.retry" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkusit znovu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
           }
         }
       }

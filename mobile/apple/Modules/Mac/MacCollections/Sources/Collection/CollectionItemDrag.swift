@@ -65,10 +65,15 @@ final class CollectionDragState: ObservableObject {
     @Published private(set) var drag: CollectionItemDrag?
 
     // MARK: - Methods
-    /// Remembers what was lifted until `end()`, which the drag session calls however it ends.
+    /// Remembers what was lifted until the drag is over.
     func lift(_ drag: CollectionItemDrag) -> CollectionItemDrag {
         Task { @MainActor in self.drag = drag }
         return drag
+    }
+
+    /// Forgets the rows once the drag is over, dropped anywhere or cancelled.
+    func follow(_ session: DragSession) {
+        if case .ended = session.phase { end() }
     }
 
     func end() { if drag != nil { drag = nil } }

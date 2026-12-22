@@ -5,44 +5,45 @@ import SwiftUI
 // MARK: - Editing
 extension CollectionTableView {
 
-    func actions(rows: [TableRow], columns: [TableColumn]) -> TableRowActions {
+    var actions: TableRowActions {
         TableRowActions(
-            open: { row, disposition in open(row, disposition, rows: rows) },
-            click: { row, column in click(row, column, rows: rows) },
+            open: { row, disposition in open(row, disposition) },
+            click: { row, column in click(row, column) },
             toggleSelection: { row in
                 keyboard.take()
                 if NSEvent.modifierFlags.contains(.shift) {
-                    cursor.select(to: row.ref, in: rows.map(\.ref))
+                    cursor.select(to: row.ref, in: shown.refs)
                 } else {
                     cursor.toggle(row.ref)
                 }
             },
             toggleExpanded: { page.send(.tree(.toggleExpanded(projectId: $0.ref.id))) },
-            commit: { row, edit in commit(edit, row: row, rows: rows) },
-            endEditing: { goesOn in endEditing(goingOn: goesOn, rows: rows, columns: columns) },
-            drag: { row in dragState.lift(drag(of: row, rows: rows)) }
+            commit: { row, edit in commit(edit, row: row) },
+            endEditing: { goesOn in endEditing(goingOn: goesOn) },
+            drag: { row in dragState.lift(drag(of: row, rows: shown.rows)) },
+            dragUpdated: dragState.follow
         )
     }
 
-    func open(_ row: TableRow, _ disposition: MacDisposition?, rows: [TableRow]) {
+    func open(_ row: TableRow, _ disposition: MacDisposition?) {
         if NSEvent.modifierFlags.contains(.shift), !NSEvent.modifierFlags.contains(.command) {
-            return cursor.select(to: row.ref, in: rows.map(\.ref))
+            return cursor.select(to: row.ref, in: shown.refs)
         }
         keyboard.take()
         cursor.place(at: TableCursor.Cell(row: row.ref, column: TableCursor.title))
         page.open(row.row, disposition)
     }
 
-    func click(_ row: TableRow, _ column: String, rows: [TableRow]) {
+    func click(_ row: TableRow, _ column: String) {
         keyboard.take()
         let flags = NSEvent.modifierFlags
         if flags.contains(.command) { return cursor.toggle(row.ref) }
-        if flags.contains(.shift) { return cursor.select(to: row.ref, in: rows.map(\.ref)) }
-        edit(TableCursor.Cell(row: row.ref, column: column), row: row, rows: rows)
+        if flags.contains(.shift) { return cursor.select(to: row.ref, in: shown.refs) }
+        edit(TableCursor.Cell(row: row.ref, column: column), row: row)
     }
 
     /// Changes a checkbox, opens a file, starts typing into a text or opens the popover of anything else.
-    func edit(_ target: TableCursor.Cell, row: TableRow, rows: [TableRow]) {
+    func edit(_ target: TableCursor.Cell, row: TableRow) {
         cursor.place(at: target)
         guard
             let column = table.columns.first(where: { $0.propertyKey == target.column }),
@@ -54,7 +55,7 @@ extension CollectionTableView {
         case .checkbox where cell.isEditable:
             var isOn = false
             if case .flag(let held) = cell.content { isOn = held }
-            commit(.setFlag(propertyKey: column.propertyKey, isOn: !isOn), row: row, rows: rows)
+            commit(.setFlag(propertyKey: column.propertyKey, isOn: !isOn), row: row)
         case .number where column.propertyKey == RatingStars.propertyKey: break
         default:
             if cell.isEditable || (cell.origin != nil && !column.kind.isTextual) { startEditing(target) }
@@ -70,29 +71,29 @@ extension CollectionTableView {
         editing = cell
     }
 
-    func endEditing(goingOn: Bool, rows: [TableRow], columns: [TableColumn]) {
+    func endEditing(goingOn: Bool) {
         editing = nil
-        guard goingOn, let cell = cursor.cell, let row = rows.first(where: { $0.ref == cell.row }) else { return }
-        let keys = [TableCursor.title] + columns.map(\.id)
+        guard goingOn, let cell = cursor.cell, let row = shown.rows.first(where: { $0.ref == cell.row }) else { return }
+        let keys = [TableCursor.title] + shown.columns.map(\.id)
         guard let index = keys.firstIndex(of: cell.column) else { return }
         let next = keys[(index + 1)...].first { key in
             table.columns.contains { $0.propertyKey == key && $0.isEditable && $0.kind != .checkbox }
         }
         guard let next else { return }
-        edit(TableCursor.Cell(row: cell.row, column: next), row: row, rows: rows)
+        edit(TableCursor.Cell(row: cell.row, column: next), row: row)
     }
 
-    func commit(_ edit: ItemAction.Edit, row: TableRow, rows: [TableRow]) {
-        let ids = cursor.targets(of: row.ref, in: rows.map(\.ref))
+    func commit(_ edit: ItemAction.Edit, row: TableRow) {
+        let ids = cursor.targets(of: row.ref, in: shown.refs)
         if case .rename(let title) = edit {
             page.send(.table(.setText(itemIds: [row.ref.id], propertyKey: table.titleKey, text: title)))
         } else {
-            page.edit(edit, of: ids)
+            page.edit(edit, of: ids, on: row.ref.id)
         }
     }
 
     @ViewBuilder
-    func editor(of row: TableRow, _ column: TableColumn, rows: [TableRow]) -> some View {
+    func editor(of row: TableRow, _ column: TableColumn) -> some View {
         if
             let cell = table.cells[row.ref.id]?[column.id],
             let session = sessions.session(row.ref.id, databaseKey: databaseKey, models: models) {
@@ -102,7 +103,8 @@ extension CollectionTableView {
                     table.cells[row.ref.id]?[other.propertyKey].map { FieldView($0, of: other) }
                 },
                 store: session.store,
-                commit: { commit($0, row: row, rows: rows) },
+                edits: session.edits,
+                commit: { commit($0, row: row) },
                 close: { editing = nil }
             )
         }

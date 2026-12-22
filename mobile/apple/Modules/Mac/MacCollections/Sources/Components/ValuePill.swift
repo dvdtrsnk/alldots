@@ -38,7 +38,7 @@ struct TargetPill: View {
     var body: some View {
         let tint = Color(macHex: target.color)
         HStack(spacing: 5) {
-            Image(systemName: MacSymbols.database(target.databaseKey ?? propertyKey.map(DatabaseKey.named(byRelation:))))
+            Image(systemName: MacSymbols.database(databaseKey))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(tint ?? Color.secondary)
             Text(verbatim: target.title.isEmpty ? String(localized: "item.untitled", bundle: .module) : target.title)
@@ -53,4 +53,6 @@ struct TargetPill: View {
             in: .rect(cornerRadius: 5)
         )
     }
+
+    private var databaseKey: String? { target.databaseKey ?? propertyKey.map(DatabaseKey.named(byRelation:)) }
 }

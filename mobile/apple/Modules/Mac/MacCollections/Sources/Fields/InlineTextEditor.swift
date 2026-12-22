@@ -52,6 +52,11 @@ private struct InlineTextField: NSViewRepresentable {
 
     func updateNSView(_ field: FocusingTextField, context: Context) { context.coordinator.parent = self }
 
+    /// A row that scrolls out of the table takes its field along; what was typed is saved.
+    static func dismantleNSView(_ field: FocusingTextField, coordinator: Coordinator) {
+        coordinator.finish(field, saving: true)
+    }
+
     // MARK: - Coordinator
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
@@ -75,7 +80,7 @@ private struct InlineTextField: NSViewRepresentable {
             if let control = notification.object as? NSControl { finish(control, saving: true) }
         }
 
-        private func finish(_ control: NSControl, saving: Bool, goingOn: Bool = false) {
+        func finish(_ control: NSControl, saving: Bool, goingOn: Bool = false) {
             guard !isDone else { return }
             isDone = true
             if saving, control.stringValue != parent.text { parent.save(control.stringValue) }

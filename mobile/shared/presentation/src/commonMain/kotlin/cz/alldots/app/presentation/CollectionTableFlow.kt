@@ -16,8 +16,8 @@ import kotlinx.coroutines.launch
  * to the trash. A change is shown at once and written item by item, each with the version it was read at. An item whose
  * write is refused is shown as it was, unless a newer read replaced it meanwhile, and the others go on; the failure is
  * shown once. A change of an item this flow is still writing shows too and is written after it, with the version the
- * first write answers; an item another flow is writing is left out, because the new write would carry the older one's
- * version. What went through is one step of the undo center, whatever the number of items.
+ * first write answers. A change or a deletion of an item another flow is writing waits for that write to end, because
+ * it would carry the older version. What went through is one step of the undo center, whatever the number of items.
  */
 internal class CollectionTableFlow(
     private val host: FlowHost<CollectionState, CollectionEffect>,
@@ -49,26 +49,26 @@ internal class CollectionTableFlow(
         when (action) {
             is CollectionAction.Table.SetText ->
                 if (action.propertyKey == database.title?.key) {
-                    set(action, titleChange(database, action.text))
+                    set(action.itemIds, titleChange(database, action.text))
                 } else {
-                    set(action, mapOf(action.propertyKey to textValue(action.text)))
+                    set(action.itemIds, mapOf(action.propertyKey to textValue(action.text)))
                 }
             is CollectionAction.Table.SetNumber ->
-                set(action, mapOf(action.propertyKey to action.number?.let { FieldValue.Number(it) }))
+                set(action.itemIds, mapOf(action.propertyKey to action.number?.let { FieldValue.Number(it) }))
             is CollectionAction.Table.SetFlag ->
-                set(action, mapOf(action.propertyKey to FieldValue.Flag(action.on)))
+                set(action.itemIds, mapOf(action.propertyKey to FieldValue.Flag(action.on)))
             is CollectionAction.Table.SetChoices ->
-                set(action, mapOf(action.propertyKey to choiceValue(action.keys)))
+                set(action.itemIds, mapOf(action.propertyKey to choiceValue(action.keys)))
             is CollectionAction.Table.Delete -> delete(action.itemIds)
         }
     }
 
-    private fun set(action: CollectionAction.Table.Edit, changes: Map<String, FieldValue?>) {
+    private fun set(ids: List<String>, changes: Map<String, FieldValue?>) {
         val current = loaded()
         val key = changes.keys.singleOrNull()
         if (current == null || key == null) return
         val database = current.opened.database
-        val items = action.itemIds.mapNotNull(current::item)
+        val items = ids.mapNotNull(current::item)
         val writable = items.filter { it.origins[key]?.kind != ValueKind.DERIVED }
         val isOwn = database.property(key)?.system == false
         if (!isOwn || writable.size < items.size) {
@@ -81,7 +81,8 @@ internal class CollectionTableFlow(
             now.shown = item.changedBy(changes)
             now.waiting += changes
         }
-        val starting = free.filter { !writing.isWriting(it.id) }
+        val (busy, starting) = free.partition { writing.isWriting(it.id) }
+        afterWrites(busy) { set(it, changes) }
         starting.forEach { edited[it.id] = Edited(it.changedBy(changes)) }
         show(current.replacing((written + starting).associate { it.id to edited.getValue(it.id).shown }))
         if (starting.isNotEmpty()) write(database, starting, changes)
@@ -133,9 +134,19 @@ internal class CollectionTableFlow(
         return saved
     }
 
+    /** Runs [work] with the ids of [items] once nothing writes them any more. */
+    private fun afterWrites(items: List<CollectionItem>, work: (List<String>) -> Unit) {
+        if (items.isEmpty()) return
+        host.scope.launch {
+            items.forEach { writing.finished(it.id) }
+            work(items.map { it.id })
+        }
+    }
+
     private fun delete(ids: List<String>) {
         val current = loaded() ?: return
-        val items = ids.mapNotNull(current::item).filter { !writing.isWriting(it.id) }
+        val (busy, items) = ids.mapNotNull(current::item).partition { writing.isWriting(it.id) }
+        afterWrites(busy, ::delete)
         if (items.isEmpty()) return
         val gone = items.map { it.id }.toSet()
         show(current.withItems(current.items.filter { it.id !in gone }))

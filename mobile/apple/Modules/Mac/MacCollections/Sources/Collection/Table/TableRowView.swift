@@ -16,6 +16,7 @@ struct TableRowActions {
     let commit: (TableRow, ItemAction.Edit) -> Void
     let endEditing: (Bool) -> Void
     let drag: (TableRow) -> CollectionItemDrag
+    let dragUpdated: (DragSession) -> Void
 }
 
 /// One item of the table: the box that selects it, its title and a cell for each column. It draws anew only when what
@@ -166,8 +167,18 @@ private extension TableRowView {
         }
         .buttonStyle(.plain)
         .help(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: level ?? ""))
+        .accessibilityHint(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.titlePrefix + row.ref.id)
         .draggable(actions.drag(row)) { DragPreview(title: title) }
+        .onDragSessionUpdated { session in actions.dragUpdated(session) }
+    }
+
+    /// How deep the project lies in the tree; nil where there is none.
+    var level: String? {
+        guard row.hasDisclosures else { return nil }
+        let format = String(localized: "collection.tree.level", bundle: .module)
+        return String(format: format, locale: .current, row.depth + 1)
     }
 
     var openButton: some View {

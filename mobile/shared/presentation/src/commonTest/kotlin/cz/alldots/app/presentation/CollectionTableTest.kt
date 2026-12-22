@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
@@ -255,6 +256,34 @@ class CollectionTableTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a choice made after the collection was opened is named and one nobody knows is asked for once`() =
+        runTest(dispatcher) {
+            val vm = open()
+            val held = beta.copy(values = beta.values + ("tags" to FieldValue.Choices(listOf("new"))))
+            fake.queryAnswer = { _, _ -> page(alpha, held) }
+            vm.onAction(CollectionAction.Refresh)
+            runCurrent()
+            vm.onAction(CollectionAction.Refresh)
+            runCurrent()
+            assertEquals(1, fake.calls.count { it == "refreshSchema" })
+
+            val tags = projectsDb.properties.map { property ->
+                if (property.key != "tags") property
+                else property.copy(options = property.options + PropertyOption("later", "Later", null))
+            }
+            fake.schemaAnswer = {
+                RepositoryResult.Content(testSchema.withDatabase(projectsDb.copy(properties = tags)))
+            }
+            val later = beta.copy(values = beta.values + ("tags" to FieldValue.Choices(listOf("later"))))
+            fake.queryAnswer = { _, _ -> page(alpha, later) }
+            vm.onAction(CollectionAction.Refresh)
+            runCurrent()
+            val content = vm.cell("p2", "tags").content as FieldContent.Choices
+            assertEquals(listOf("Later"), content.options.map { it.label })
+            assertTrue(vm.state.value.table!!.columns.first { it.propertyKey == "tags" }.options.any { it.key == "later" })
+            vm.close()
+        }
+
     @Test fun `deleted items leave at once and come back with one undo`() = runTest(dispatcher) {
         val kinds = mutableListOf<UndoKind>()
         backgroundScope.launch { work.undo.recorded.collect { kinds += it } }
@@ -315,6 +344,29 @@ class CollectionTableOfProjectsTest : ProjectSectionsTestBase() {
         vm.onAction(CollectionAction.Table.Sort("name", descending = false))
         runCurrent()
         assertEquals(listOf("p5", "p4"), ids())
+        vm.close()
+    }
+
+    @Test fun `a change and a deletion wait for the write of another flow`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val saved = otherProject.copy(version = "v2")
+        val vm = open()
+        fake.updateAnswer = {
+            gate.await()
+            RepositoryResult.Content(saved)
+        }
+        vm.onAction(CollectionAction.MoveToSection("p4", "", "a"))
+        runCurrent()
+        vm.onAction(CollectionAction.Table.SetText(listOf("p4"), "name", "Renamed"))
+        vm.onAction(CollectionAction.Table.Delete(listOf("p4")))
+        runCurrent()
+        assertEquals(listOf("p4" to otherProject.version), fake.updates.map { it.first to it.second })
+        assertTrue(fake.calls.none { it.startsWith("delete:") })
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(otherProject.version, "v2"), fake.updates.map { it.second })
+        assertTrue("delete:p4" in fake.calls)
         vm.close()
     }
 }

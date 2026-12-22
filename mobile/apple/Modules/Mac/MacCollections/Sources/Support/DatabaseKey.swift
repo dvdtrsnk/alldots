@@ -1,3 +1,5 @@
+import MacKit
+
 /// The canonical keys of the databases this area treats specially.
 enum DatabaseKey {
 
@@ -24,6 +26,12 @@ enum DatabaseKey {
     /// Books and films, whose items have a cover, a status, stars and notes.
     static func isMedia(_ key: String?) -> Bool {
         key == books || key == movies
+    }
+
+    /// The symbol of a database: the one its stored icon names, or its own. The threads and the messages of the mail
+    /// share the envelope.
+    static func symbol(icon: String?, key: String?) -> String {
+        key == threads || key == "emails" ? "envelope" : MacSymbols.collection(icon: icon, ownerModuleId: key ?? "")
     }
 
     /// People and projects have round marks, everything else rounded squares, as on the iPhone.

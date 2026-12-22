@@ -237,7 +237,7 @@ private extension CollectionHeaderView {
             .popover(isPresented: $isNaming, arrowEdge: .bottom) {
                 NewItemPanel(databaseKey: state.header?.key, databaseName: title) { name in
                     isNaming = false
-                    page.create(name, nil)
+                    page.create(name, .page)
                 }
             }
         }

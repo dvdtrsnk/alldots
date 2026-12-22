@@ -51,11 +51,16 @@ struct CollectionSelectionBar: View {
 // MARK: - Subviews
 private extension CollectionSelectionBar {
 
+    /// The choices of a property. One of a multi-select is added to every item, or taken away when all of them hold it.
     func menu(_ column: CollectionColumn) -> some View {
         Menu {
             ForEach(column.options, id: \.key) { option in
-                Button { page.edit(.setChoices(propertyKey: column.propertyKey, keys: [option.key]), of: ids) } label: {
-                    Text(verbatim: option.label)
+                Button { choose(option, of: column) } label: {
+                    if isHeldByAll(option, of: column) {
+                        Label { Text(verbatim: option.label) } icon: { Image(systemName: "checkmark") }
+                    } else {
+                        Text(verbatim: option.label)
+                    }
                 }
             }
             Divider()
@@ -66,6 +71,23 @@ private extension CollectionSelectionBar {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .fixedSize()
+    }
+
+    func isHeldByAll(_ option: FieldOption, of column: CollectionColumn) -> Bool {
+        ids.allSatisfy { state.table?.heldKeys(of: column.propertyKey, in: $0).contains(option.key) == true }
+    }
+
+    func choose(_ option: FieldOption, of column: CollectionColumn) {
+        guard column.kind == .multiSelect, let table = state.table else {
+            return page.edit(.setChoices(propertyKey: column.propertyKey, keys: [option.key]), of: ids)
+        }
+        let isHeld = isHeldByAll(option, of: column)
+        table.choices(
+            adding: isHeld ? [] : [option.key],
+            removing: isHeld ? [option.key] : [],
+            of: column.propertyKey,
+            for: ids
+        ).forEach { page.send(.table($0)) }
     }
 
     func flagMenu(_ column: CollectionColumn) -> some View {

@@ -11,6 +11,7 @@ struct ItemPageContent: View {
     let state: ItemState
     let header: ItemHeader
     @ObservedObject var store: ItemStore
+    let edits: ItemEditQueue
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
     let openRelated: (RelatedView) -> Void
@@ -40,6 +41,7 @@ struct ItemPageContent: View {
                 fields: PropertyLayout(state.fields, databaseKey: header.databaseKey),
                 all: state.fields,
                 store: store,
+                edits: edits,
                 isNarrow: isNarrow,
                 commit: commit
             )
@@ -127,6 +129,8 @@ struct ItemTitleField: View {
 
     // MARK: - State
     @State private var draft = ""
+    /// The text when the field took the focus. One the person did not touch is not saved over a newer one.
+    @State private var original = ""
     @FocusState private var isFocused: Bool
 
     // MARK: - Body
@@ -141,13 +145,13 @@ struct ItemTitleField: View {
                 isFocused = false
             }
             .onChange(of: title, initial: true) { _, title in if !isFocused { draft = title } }
-            .onChange(of: isFocused) { _, isFocused in if !isFocused { save() } }
+            .onChange(of: isFocused) { _, isFocused in if isFocused { original = draft } else { save() } }
             .accessibilityIdentifier(MacCollectionsIdentifiers.itemTitle)
     }
 
     private func save() {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { draft = title } else if trimmed != title { commit(.rename(trimmed)) }
+        if trimmed.isEmpty || draft == original { draft = title } else if trimmed != title { commit(.rename(trimmed)) }
     }
 }
 
@@ -162,6 +166,8 @@ struct NotesField: View {
 
     // MARK: - State
     @State private var draft = ""
+    /// The text when the field took the focus. One the person did not touch is not saved over a newer one.
+    @State private var original = ""
     @FocusState private var isFocused: Bool
 
     // MARK: - Body
@@ -176,15 +182,19 @@ struct NotesField: View {
             .contentShape(.rect)
             .onTapGesture { isFocused = true }
             .onChange(of: saved, initial: true) { _, saved in if !isFocused { draft = saved } }
-            .onChange(of: isFocused) { _, isFocused in if !isFocused { save() } }
-            .onDisappear(perform: save)
+            .onChange(of: isFocused) { _, isFocused in if isFocused { original = draft } else { save() } }
+            .onDisappear { if isFocused { save() } }
             .accessibilityIdentifier(MacCollectionsIdentifiers.itemNotes)
     }
 
     private var saved: String { if case .text(let text) = field.content { text } else { "" } }
 
     private func save() {
-        if draft != saved { commit(.setText(propertyKey: field.propertyKey, text: draft)) }
+        if draft == original {
+            draft = saved
+        } else if draft != saved {
+            commit(.setText(propertyKey: field.propertyKey, text: draft))
+        }
     }
 }
 
@@ -260,9 +270,7 @@ private struct RelatedButton: View {
     private var tint: Color { Color(macHex: collection.color) ?? Theme.Colors.appAccent }
 
     private var symbol: String {
-        collection.databaseKey == DatabaseKey.threads || collection.databaseKey == "emails"
-            ? "envelope"
-            : MacSymbols.collection(icon: collection.icon, ownerModuleId: collection.databaseKey ?? "")
+        DatabaseKey.symbol(icon: collection.icon, key: collection.databaseKey)
     }
 }
 

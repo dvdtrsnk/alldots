@@ -14,6 +14,8 @@ struct MacItemPage: View {
     @StateObject private var edits = ItemEditQueue()
     @Environment(\.macNavigator)
     private var navigator
+    @Environment(\.macPageIsActive)
+    private var isActive
     @Environment(\.macPagePlacement)
     private var placement
 
@@ -37,6 +39,8 @@ struct MacItemPage: View {
             .itemAlerts(store)
             .filePreview(store, isInline: isFile)
             .observing(store) { route($0) }
+            .refreshesInBackground { if isActive { store.send(.refresh) } }
+            .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
             .onChange(of: store.state) { _, state in edits.follow(state, in: store) }
             .onChange(of: store.state.header?.title) { _, title in
                 if let title { CollectionTitleHints.rememberItem(id: itemId, title: title) }
@@ -61,6 +65,7 @@ private extension MacItemPage {
                         state: state,
                         header: header,
                         store: store,
+                        edits: edits,
                         isNarrow: isNarrow,
                         commit: commit,
                         openRelated: openRelated
@@ -157,7 +162,10 @@ private extension MacItemPage {
                 symbol: "trash",
                 menu: .file,
                 shortcut: MacShortcut(MacShortcut.delete)
-            ) { store.send(.deletion(.request)) }
+            ) {
+                // In a text the keys mean "delete to the start of the line".
+                if !MacTextFocus.deleteLine() { store.send(.deletion(.request)) }
+            }
         ]
     }
 

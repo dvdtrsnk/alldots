@@ -35,13 +35,7 @@ private extension CollectionBoardView {
         CollectionAppearance(databaseKey: state.header?.key, color: state.header?.color)
     }
 
-    /// The property the columns stand for: the select that has every column's value among its choices.
-    var groupKey: String? {
-        let keys = Set(state.sections.filter { $0.kind == .option }.map(\.key))
-        return state.table?.columns.first { column in
-            column.kind == .select && column.isEditable && keys.isSubset(of: column.options.map(\.key))
-        }?.propertyKey
-    }
+    var groupKey: String? { state.sectionPropertyKey }
 
     func column(_ section: CollectionSection) -> some View {
         let tint = Color(macHex: section.color) ?? .secondary
@@ -81,6 +75,7 @@ private extension CollectionBoardView {
                 items: [.init(id: row.ref.id, section: row.sectionKey, hasParent: false)],
                 target: appearance.sempTarget(of: row.row)
             ))) { DragPreview(title: row.row.title) }
+            .onDragSessionUpdated(dragState.follow)
     }
 
     func drop(_ drags: [CollectionItemDrag], on section: CollectionSection) -> Bool {

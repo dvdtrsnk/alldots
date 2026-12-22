@@ -11,6 +11,7 @@ struct ChoiceEditor: View {
     // MARK: - Dependencies
     let field: FieldView
     @ObservedObject var store: ItemStore
+    let edits: ItemEditQueue
     let commit: (ItemAction.Edit) -> Void
     let close: () -> Void
 
@@ -19,10 +20,9 @@ struct ChoiceEditor: View {
     @State private var current = 0
     /// The held keys as clicked, ahead of the write that is under way.
     @State private var selection: [String] = []
-    /// The keys there were when a new choice was sent, nil while none is on its way, and the choices clicked since,
-    /// which wait for it so that their write does not drop it.
+    /// The keys there were when a new choice was sent; nil while none is on its way. Until the choice is there, a click
+    /// changes what the item holds by then, so that it does not drop the new choice.
     @State private var keysBeforeNew: Set<String>?
-    @State private var waiting: [FieldOption] = []
     @State private var renamed: FieldOption?
     @State private var deleted: FieldOption?
 
@@ -43,11 +43,11 @@ struct ChoiceEditor: View {
         .onChange(of: heldKeys) { _, keys in if !store.state.saving, keysBeforeNew == nil { selection = keys } }
         .onChange(of: options) { finishNew() }
         .onChange(of: store.state.choiceFailure) { _, failure in if failure != nil { finishNew(failed: true) } }
-        .onChange(of: query) { current = 0 }
+        .onChange(of: query) { current = exactIndex ?? 0 }
         .alert(Text(verbatim: deletionTitle), isPresented: isDeleting, presenting: deleted) { option in
             Button(role: .cancel) {} label: { Text("delete.cancel", bundle: .module) }
             Button(role: .destructive) {
-                store.send(.edit(.removeChoice(propertyKey: field.propertyKey, key: option.key)))
+                edits.save(.removeChoice(propertyKey: field.propertyKey, key: option.key), in: store)
             } label: { Text("editor.choice.delete", bundle: .module) }
         } message: { _ in
             Text("editor.choice.delete.message", bundle: .module)
@@ -156,11 +156,15 @@ private extension ChoiceEditor {
         return options.contains { $0.label.compare(name, options: .caseInsensitive) == .orderedSame } ? nil : name
     }
 
+    /// The row of the choice whose name is typed in full, which goes before one that only holds the text.
+    var exactIndex: Int? {
+        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return shown.firstIndex { $0.label.compare(name, options: .caseInsensitive) == .orderedSame }
+    }
+
     var rowCount: Int { shown.count + (newName == nil ? 0 : 1) }
 
-    var heldKeys: [String] {
-        if case .choices(let options) = field.content { options.map(\.key) } else { [] }
-    }
+    var heldKeys: [String] { field.heldKeys }
 
     func submit() {
         if shown.indices.contains(current) {
@@ -173,10 +177,15 @@ private extension ChoiceEditor {
 
     func take(_ option: FieldOption) {
         guard field.kind == .multiSelect else { return choose([option.key]) }
-        guard keysBeforeNew == nil else { return waiting.append(option) }
         var keys = Set(selection)
         if keys.contains(option.key) { keys.remove(option.key) } else { keys.insert(option.key) }
-        choose(options.map(\.key).filter(keys.contains))
+        let ordered = options.map(\.key).filter(keys.contains)
+        if keysBeforeNew == nil {
+            choose(ordered)
+        } else {
+            selection = ordered
+            edits.toggle(option.key, of: field.propertyKey, in: store)
+        }
     }
 
     func choose(_ keys: [String]) {
@@ -185,22 +194,19 @@ private extension ChoiceEditor {
         if field.kind == .select { close() }
     }
 
-    /// The new choice is held once the server made it; the clicks that waited for it follow.
+    /// The new choice is held once the server made it.
     func finishNew(failed: Bool = false) {
         guard let before = keysBeforeNew else { return }
         let added = options.map(\.key).filter { !before.contains($0) }
         guard failed || !added.isEmpty else { return }
         keysBeforeNew = nil
         selection += added
-        let clicked = waiting
-        waiting = []
-        clicked.forEach(take)
     }
 
     func create(_ name: String) {
         guard keysBeforeNew == nil else { return }
         keysBeforeNew = Set(options.map(\.key))
-        store.send(.edit(.addChoice(propertyKey: field.propertyKey, label: name)))
+        edits.save(.addChoice(propertyKey: field.propertyKey, label: name), in: store)
         query = ""
     }
 
@@ -208,11 +214,11 @@ private extension ChoiceEditor {
         renamed = nil
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != option.label else { return }
-        store.send(.edit(.renameChoice(propertyKey: field.propertyKey, key: option.key, label: trimmed)))
+        edits.save(.renameChoice(propertyKey: field.propertyKey, key: option.key, label: trimmed), in: store)
     }
 
     func recolor(_ option: FieldOption, to swatch: CalendarSwatch) {
-        store.send(.edit(.recolorChoice(propertyKey: field.propertyKey, key: option.key, color: swatch.hex)))
+        edits.save(.recolorChoice(propertyKey: field.propertyKey, key: option.key, color: swatch.hex), in: store)
     }
 }
 

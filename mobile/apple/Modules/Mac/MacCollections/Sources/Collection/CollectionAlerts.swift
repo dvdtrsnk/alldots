@@ -54,7 +54,6 @@ struct CollectionAlerts: ViewModifier {
                 Button(role: .destructive) { send(.table(.delete(itemIds: deletion.ids))) } label: {
                     Text("delete.confirm", bundle: .module)
                 }
-                .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(MacCollectionsIdentifiers.deleteConfirm)
                 Button(role: .cancel) {} label: { Text("delete.cancel", bundle: .module) }
             } message: { _ in

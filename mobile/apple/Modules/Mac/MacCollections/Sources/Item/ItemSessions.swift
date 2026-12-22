@@ -30,6 +30,12 @@ final class ItemSessions: ObservableObject {
             if store.state.phase == .content { action(store) } else { waiting.append(action) }
         }
 
+        /// Why the item could not be read, while something waits for it.
+        var readFailure: Failed? {
+            guard store.state.phase == .error, !waiting.isEmpty || edits.isBusy else { return nil }
+            return Failed(kind: store.state.failure)
+        }
+
         func follow(_ state: ItemState) {
             edits.follow(state, in: store)
             guard state.phase == .content, !waiting.isEmpty else { return }
@@ -97,6 +103,17 @@ private struct SessionView: View {
             .onChange(of: store.state) { _, state in session.follow(state) }
             .itemAlerts(store)
             .filePreview(store)
+            .alert(
+                Text("item.readFailed", bundle: .module),
+                isPresented: Binding(get: { session.readFailure != nil }, set: { _ in }),
+                presenting: session.readFailure
+            ) { _ in
+                Button { store.send(.retry) } label: { Text("picker.retry", bundle: .module) }
+                // What waited for the item goes with its session.
+                Button(role: .cancel, action: close) { Text("delete.cancel", bundle: .module) }
+            } message: { failure in
+                Text(verbatim: failure.kind.macMessage)
+            }
     }
 }
 
@@ -136,9 +153,22 @@ private struct FilePreview: ViewModifier {
                     set: { if !$0 { store.send(.preview(.close)) } }
                 )
             ) {
-                Button { store.send(.preview(.close)) } label: { Text("collection.writeFailed.ok", bundle: .module) }
+                if let key = store.state.fields.first(where: \.isFile)?.propertyKey {
+                    Button { store.send(.preview(.load(propertyKey: key))) } label: {
+                        Text("picker.retry", bundle: .module)
+                    }
+                }
+                Button(role: .cancel) { store.send(.preview(.close)) } label: {
+                    Text("collection.writeFailed.ok", bundle: .module)
+                }
             } message: {
                 Text(verbatim: (store.state.preview?.failure).macMessage)
             }
     }
+}
+
+// MARK: - Files
+private extension FieldView {
+
+    var isFile: Bool { if case .blob = content { true } else { false } }
 }

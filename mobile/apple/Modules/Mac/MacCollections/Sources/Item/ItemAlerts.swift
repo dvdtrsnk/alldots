@@ -32,7 +32,6 @@ private struct DeletionAlert: ViewModifier {
                 Button(role: .destructive) { store.send(.deletion(.confirm)) } label: {
                     Text("delete.confirm", bundle: .module)
                 }
-                .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(MacCollectionsIdentifiers.deleteConfirm)
             }
             Button(role: .cancel) { store.send(.deletion(.cancel)) } label: { Text("delete.cancel", bundle: .module) }

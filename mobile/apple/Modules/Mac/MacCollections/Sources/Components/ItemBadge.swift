@@ -18,12 +18,18 @@ struct ItemBadge: View {
     var body: some View {
         ZStack {
             shape.fill(tint.opacity(0.18))
-            Text(label ?? initials)
-                .font(.system(size: size * (label == nil ? 0.42 : 0.34), weight: .semibold))
-                .foregroundStyle(tint.readable)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .padding(.horizontal, 1)
+            if let text = label ?? initials {
+                Text(text)
+                    .font(.system(size: size * (label == nil ? 0.42 : 0.34), weight: .semibold))
+                    .foregroundStyle(tint.readable)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 1)
+            } else {
+                Image(systemName: "text.alignleft")
+                    .font(.system(size: size * 0.42, weight: .medium))
+                    .foregroundStyle(tint.readable)
+            }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -37,9 +43,12 @@ private extension ItemBadge {
         isRound ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
     }
 
-    /// The first letters of the first two words of the title.
-    var initials: String {
-        title.split(separator: " ").prefix(2).compactMap(\.first).map { String($0).uppercased() }.joined()
+    /// The first letters of the first two words of the title, or its emoji; nil for a thing without a name.
+    var initials: String? {
+        let letters = title.split(separator: " ").compactMap(\.first)
+        if let emoji = letters.first.flatMap({ AreaStyle.firstEmoji(in: String($0)) }) { return emoji }
+        let shown = letters.filter { $0.isLetter || $0.isNumber }.prefix(2).map { String($0).uppercased() }.joined()
+        return shown.isEmpty ? nil : shown
     }
 }
 

@@ -12,6 +12,8 @@ struct FieldEditor: View {
     /// The other properties of the item, which name the source of a derived value.
     let fields: [FieldView]
     @ObservedObject var store: ItemStore
+    /// Where a change goes that only the item itself can make: of a choice, a relation or a link to a source.
+    let edits: ItemEditQueue
     let commit: (ItemAction.Edit) -> Void
     let close: () -> Void
 
@@ -22,7 +24,7 @@ struct FieldEditor: View {
             if let origin = field.origin {
                 if field.editable { Divider() }
                 OriginPanel(field: field, origin: origin, sourceName: field.sourceName(among: fields)) { edit in
-                    store.send(.edit(edit))
+                    edits.save(edit, in: store)
                     close()
                 }
             }
@@ -61,14 +63,14 @@ private extension FieldEditor {
     @ViewBuilder var editor: some View {
         switch field.kind {
         case .select, .multiSelect:
-            ChoiceEditor(field: field, store: store, commit: commit, close: close)
+            ChoiceEditor(field: field, store: store, edits: edits, commit: commit, close: close)
         case .date:
             DateEditor(selected: selectedDay) { iso in
                 commit(.setText(propertyKey: field.propertyKey, text: iso ?? ""))
                 close()
             }
         case .relation:
-            RelationEditor(field: field, store: store, close: close)
+            RelationEditor(field: field, store: store, edits: edits, close: close)
         case .longText:
             LongTextEditor(field: field, commit: commit, close: close)
         case .text, .number, .time, .url, .checkbox, .file:
@@ -91,6 +93,8 @@ private struct LongTextEditor: View {
 
     // MARK: - State
     @State private var draft = ""
+    /// The text when the editing began: one the person did not touch is not written over a newer value.
+    @State private var original = ""
     @FocusState private var isFocused: Bool
 
     // MARK: - Body
@@ -104,6 +108,7 @@ private struct LongTextEditor: View {
             .padding(8)
             .onAppear {
                 draft = FieldDraft.text(of: field.content, format: FieldFormat())
+                original = draft
             }
             .onKeyPress(.return, phases: .down) { press in
                 guard press.modifiers.contains(.command) else { return .ignored }
@@ -111,6 +116,7 @@ private struct LongTextEditor: View {
                 return .handled
             }
             .onDisappear {
+                guard draft != original else { return }
                 let edit = FieldDraft.edit(
                     saving: draft,
                     propertyKey: field.propertyKey,

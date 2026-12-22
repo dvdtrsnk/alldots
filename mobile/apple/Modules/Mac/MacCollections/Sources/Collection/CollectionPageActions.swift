@@ -14,15 +14,22 @@ struct CollectionPageActions {
     let look: (CollectionRow) -> Void
     /// Shows the file of a property in Quick Look.
     let preview: (_ itemId: String, _ propertyKey: String) -> Void
-    /// Saves one edit on every item given.
-    let edit: (ItemAction.Edit, [String]) -> Void
+    /// Saves one edit on every item given; the third names the item the edit was made on.
+    let edit: (ItemAction.Edit, [String], String?) -> Void
     /// Asks before the items go to the trash.
     let delete: (_ ids: [String], _ title: String) -> Void
-    /// Creates an item, in a section when one is given.
-    let create: (String, CollectionSection?) -> Void
+    let create: (String, CreationPlace) -> Void
+
+    // MARK: - Creation
+    /// Where the name of a new item was typed: in the panel of the page, in the last row, or for a section.
+    enum CreationPlace {
+
+        case page, row
+        case section(CollectionSection)
+    }
 
     // MARK: - Methods
-    func edit(_ edit: ItemAction.Edit, of ids: [String]) { self.edit(edit, ids) }
+    func edit(_ edit: ItemAction.Edit, of ids: [String], on edited: String? = nil) { self.edit(edit, ids, edited) }
 }
 
 /// The panels a heading of the page shows under itself.
@@ -55,7 +62,7 @@ struct CollectionRowMenu: View {
     var body: some View {
         if ids.count == 1 { opening }
         changing
-        if ids.count == 1, state.tree != nil { nesting }
+        if ids.count == 1, state.tree != nil, state.layout == .list { nesting }
         Divider()
         Button(role: .destructive) { page.delete(ids, row.row.title) } label: {
             Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }

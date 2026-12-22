@@ -86,6 +86,9 @@ private enum TableDefaults {
         "books": ["author", "year", "status", "rating"],
         "movies": ["type", "year", "status", "rating", "secondaryRating"],
         "recipes": ["category", "prepMinutes", "servings", "favorite", "sourceUrl"],
+        "tasks": ["status", "date", "timeFrom", "timeTo", "project", "people", "flagged", "description"],
+        "emails": ["sender", "date", "recipients", "read", "flagged"],
+        "journal": ["type", "period", "project"],
         "transcripts": ["date", "status", "project", "people", "company", "link"]
     ]
 

@@ -68,25 +68,6 @@ final class ItemPageTests: XCTestCase {
         XCTAssertNil(ContactLine.url(of: "home", isMail: false))
     }
 
-    // MARK: - Edits
-    func testEditsAreWrittenOneAtATimeAndALaterValueReplacesTheOneThatWaits() {
-        let model = ScriptedItemScreenModel(state: ItemState(phase: .content))
-        let store = ItemStore(model)
-        let queue = ItemEditQueue()
-        let flag = { ItemAction.Edit.setFlag(propertyKey: "pinned", isOn: $0) }
-        queue.save(.rename("A"), in: store)
-        queue.save(flag(true), in: store)
-        queue.save(flag(false), in: store)
-        XCTAssertEqual(model.actions, [.edit(.rename("A"))])
-        queue.follow(ItemState(phase: .content, saving: true), in: store)
-        XCTAssertEqual(model.actions.count, 1)
-        queue.follow(ItemState(phase: .content), in: store)
-        XCTAssertEqual(model.actions, [.edit(.rename("A")), .edit(flag(false))])
-        XCTAssertTrue(queue.isBusy)
-        queue.follow(ItemState(phase: .content), in: store)
-        XCTAssertFalse(queue.isBusy)
-    }
-
     // MARK: - Deletion
     func testADeletionNamesWhatItReaches() {
         let impact = ImpactView(

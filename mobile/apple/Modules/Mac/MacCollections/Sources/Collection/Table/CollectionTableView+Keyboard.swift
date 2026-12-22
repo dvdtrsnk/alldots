@@ -71,7 +71,7 @@ extension CollectionTableView {
         case .return where press.isCommand: page.open(row.row, press.isShift ? .newTab : .backgroundTab)
         case .return where press.isOption: page.open(row.row, .peek)
         case .return where cell.column == TableCursor.title: page.open(row.row, nil)
-        case .return: edit(cell, row: row, rows: rows)
+        case .return: edit(cell, row: row)
         case .space where press.isPlain: page.look(row.row)
         case .character("x") where press.isPlain: cursor.toggle(row.ref)
         case .character("r") where press.isPlain:
@@ -100,10 +100,10 @@ extension CollectionTableView {
         else { return }
         let key = column.propertyKey
         switch column.kind {
-        case .text, .longText, .url, .date, .time: commit(.setText(propertyKey: key, text: ""), row: row, rows: rows)
-        case .number: commit(.setNumber(propertyKey: key, number: nil), row: row, rows: rows)
-        case .select, .multiSelect: commit(.setChoices(propertyKey: key, keys: []), row: row, rows: rows)
-        case .checkbox: commit(.setFlag(propertyKey: key, isOn: false), row: row, rows: rows)
+        case .text, .longText, .url, .date, .time: commit(.setText(propertyKey: key, text: ""), row: row)
+        case .number: commit(.setNumber(propertyKey: key, number: nil), row: row)
+        case .select, .multiSelect: commit(.setChoices(propertyKey: key, keys: []), row: row)
+        case .checkbox: commit(.setFlag(propertyKey: key, isOn: false), row: row)
         case .relation, .file: break
         }
     }

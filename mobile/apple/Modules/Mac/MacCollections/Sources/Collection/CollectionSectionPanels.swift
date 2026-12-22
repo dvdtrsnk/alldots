@@ -17,7 +17,7 @@ extension View {
             .popover(isPresented: panels.isShown(\.adding, section.id), arrowEdge: .bottom) {
                 NewItemPanel(databaseKey: state.header?.key, databaseName: section.title()) { name in
                     panels.wrappedValue.adding = nil
-                    page.create(name, section)
+                    page.create(name, .section(section))
                 }
             }
             .popover(isPresented: panels.isShown(\.editing, section.id), arrowEdge: .bottom) {

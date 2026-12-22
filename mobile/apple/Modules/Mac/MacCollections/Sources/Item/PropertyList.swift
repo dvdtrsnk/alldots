@@ -65,6 +65,7 @@ struct PropertyList: View {
     let fields: PropertyLayout
     let all: [FieldView]
     @ObservedObject var store: ItemStore
+    let edits: ItemEditQueue
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
 
@@ -96,7 +97,15 @@ struct PropertyList: View {
     }
 
     private func row(_ field: FieldView) -> some View {
-        PropertyRow(field: field, all: all, store: store, isNarrow: isNarrow, note: note(for: field), commit: commit)
+        PropertyRow(
+            field: field,
+            all: all,
+            store: store,
+            edits: edits,
+            isNarrow: isNarrow,
+            note: note(for: field),
+            commit: commit
+        )
     }
 
     /// A long-term project has no deadline, and its page says so instead of offering one.
@@ -116,6 +125,7 @@ struct PropertyRow: View {
     let field: FieldView
     let all: [FieldView]
     @ObservedObject var store: ItemStore
+    let edits: ItemEditQueue
     let isNarrow: Bool
     let note: LocalizedStringKey?
     let commit: (ItemAction.Edit) -> Void
@@ -180,7 +190,7 @@ private extension PropertyRow {
         }
         .onHover { isHovering = $0 }
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            FieldEditor(field: field, fields: all, store: store, commit: commit) { isOpen = false }
+            FieldEditor(field: field, fields: all, store: store, edits: edits, commit: commit) { isOpen = false }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isButton)

@@ -32,26 +32,30 @@ struct CollectionTableView: View {
     @State var position = ScrollPosition()
     @State var viewport = TableViewport()
     @State var keyboard = TableKeyboard()
+    @State var shown = TableShown()
 
     // MARK: - Body
     var body: some View {
         let lines = state.sections.lines(collapsed: collapsed)
         let rows = lines.compactMap(\.row)
         let columns = preferences.visible(of: table.columns, databaseKey: databaseKey)
+        _ = shown.update(rows: rows, columns: columns)
         VStack(spacing: 0) {
             header(columns)
             scroll(lines, rows: rows, columns: columns)
                 .onChange(of: cursor.cell) { _, cell in reveal(cell, lines: lines, columns: columns) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onMacKeyDown(isEnabled: editing == nil) { press in key(press, rows: rows, columns: columns) }
+        .onMacKeyDown(isEnabled: editing == nil) { press in
+            keyboard.isInUse && key(press, rows: rows, columns: columns)
+        }
         .background { TableKeyboardView(keyboard: keyboard) }
         .onChange(of: rows.map(\.ref)) { old, new in
             cursor.follow(from: old, to: new)
             // An edit that moves the item to another section goes on there.
-            if let cell = editing, !new.contains(cell.row) {
-                editing = cursor.cell.flatMap { $0.row.id == cell.row.id ? .init(row: $0.row, column: cell.column) : nil }
-            }
+            guard let cell = editing, !new.contains(cell.row) else { return }
+            let isSame = cursor.cell?.row.id == cell.row.id
+            editing = cursor.cell.flatMap { isSame ? .init(row: $0.row, column: cell.column) : nil }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.table)
@@ -86,8 +90,8 @@ extension CollectionTableView {
                 .offset(x: -scrolledX)
             }
             .clipped()
-        .overlay(alignment: .bottom) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
-        .overlay(alignment: .top) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
+            .overlay(alignment: .top) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
     }
 
     func scroll(_ lines: [TableLine], rows: [TableRow], columns: [TableColumn]) -> some View {
@@ -122,11 +126,12 @@ extension CollectionTableView {
     }
 
     func heading(_ section: CollectionSection) -> some View {
-        CollectionSectionHeading(
+        let canAdd = state.canCreate && section.isValue && state.sectionPropertyKey != nil
+        return CollectionSectionHeading(
             section: section,
             isExpanded: !collapsed.contains(section.id),
             toggle: { withAnimation(MacMetrics.animation) { collapsed.formSymmetricDifference([section.id]) } },
-            add: state.canCreate && section.isValue ? { panels.adding = section.id } : nil,
+            add: canAdd ? { panels.adding = section.id } : nil,
             edit: state.sectionsMovable && section.kind == .option ? { panels.editing = section.id } : nil
         )
         .sectionPanels(section, state: state, panels: $panels, page: page)
@@ -164,8 +169,8 @@ extension CollectionTableView {
             cursor: cursor.cell?.row == row.ref ? cursor.cell?.column : nil,
             editing: editing?.row == row.ref ? editing?.column : nil,
             isTargeted: targeted == TableLine.row(row).id,
-            actions: actions(rows: rows, columns: columns),
-            editor: { column in editor(of: row, column, rows: rows) }
+            actions: actions,
+            editor: { column in editor(of: row, column) }
         )
         .equatable()
         .background {
@@ -194,7 +199,7 @@ extension CollectionTableView {
             .id(state.sections.reduce(0) { $0 + $1.rows.count })
             .onAppear { page.send(.loadMore) }
         } else if state.canCreate {
-            NewRowField(isCreating: state.creating) { page.create($0, nil) }
+            NewRowField(isCreating: state.creating) { page.create($0, .row) }
                 .padding(.leading, TableMetrics.gutter)
         }
         if state.tree != nil, dragState.drag?.items.contains(where: \.hasParent) == true { topLevelZone }
@@ -312,5 +317,21 @@ extension FieldView {
             editable: cell.isEditable,
             origin: cell.origin
         )
+    }
+}
+
+/// The rows and the columns as the table shows them now. A row that did not change is not drawn anew when others come,
+/// go or change places, so its closures read them from here instead of keeping the ones it was drawn with. An object,
+/// because nothing is drawn from it.
+@MainActor
+final class TableShown {
+
+    private(set) var rows: [TableRow] = []
+    private(set) var columns: [TableColumn] = []
+    var refs: [RowRef] { rows.map(\.ref) }
+
+    func update(rows: [TableRow], columns: [TableColumn]) {
+        self.rows = rows
+        self.columns = columns
     }
 }
