@@ -11,6 +11,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     private var composition: MacAppComposition?
     private var windows: MacWindows?
     private var mainMenu: MacMainMenu?
+    private var appearance: MacAppearance?
 
     // MARK: - Launch
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -21,16 +22,21 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         #endif
         let composition = MacAppComposition()
         let windows = MacWindows(composition: composition)
-        let menu = MacMainMenu(windows: windows)
+        let menu = MacMainMenu(windows: windows, composition: composition)
         NSApp.mainMenu = menu.menu
         self.composition = composition
         self.windows = windows
         mainMenu = menu
+        appearance = MacAppearance()
         composition.start()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        windows?.openFirst()
+        windows?.openStored()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        windows?.terminate()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -44,9 +50,12 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     /// A click on the Dock icon brings a window back when the last one was closed.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { windows?.open() }
-        return true
+        guard !hasVisibleWindows else { return true }
+        windows?.reopen()
+        return false
     }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { mainMenu?.dockMenu }
 
     // MARK: - Links
     func application(_ application: NSApplication, open urls: [URL]) {

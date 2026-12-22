@@ -13,6 +13,7 @@ import MacNotes
 import MacRecordings
 import MacSemp
 import MacSettings
+import MacShell
 import MacSleep
 import MacTasks
 
@@ -30,13 +31,19 @@ final class MacAppComposition: ObservableObject {
     /// The preview backend of a preview build: its check, the fallback to production and the sign-in of its test user.
     let preview = PreviewSupport()
     let undo: MacUndo
+    let preferences: MacShellPreferences
 
     // MARK: - Published Properties
+    /// What the windows of the person signed in share; nil while nobody is.
+    @Published private(set) var shell: MacShellModel?
     /// The password-reset link whose form shows over the key window.
     @Published var passwordReset: PasswordResetLink?
 
     // MARK: - Properties
     private var observations: Set<AnyCancellable> = []
+    /// The person `shell` belongs to.
+    private var person: SessionUser?
+    private let defaults: UserDefaults
 
     // MARK: - Areas
     static let areas: [any MacAreaPages.Type] = [
@@ -54,8 +61,10 @@ final class MacAppComposition: ObservableObject {
         )
     }
 
-    init(models: any ScreenModelFactory, notifications: MacNotifications) {
+    init(models: any ScreenModelFactory, notifications: MacNotifications, defaults: UserDefaults = .standard) {
         self.models = models
+        self.defaults = defaults
+        preferences = MacShellPreferences(defaults: defaults)
         self.notifications = notifications
         pages = MacPageFactory(models: models, areas: Self.areas)
         session = ScreenStore(models.makeSession())
@@ -85,6 +94,7 @@ final class MacAppComposition: ObservableObject {
     func becameActive() {
         guard case .signedIn = session.state else { return }
         notifications.reconcile()
+        shell?.becameActive()
     }
 
     /// Opens the form of a password-reset link; any other address opens nothing.
@@ -102,6 +112,7 @@ private extension MacAppComposition {
     func sessionChanged(to state: SessionState) async {
         switch state {
         case .signedIn(let user):
+            enter(user)
             models.startLiveUpdates()
             notifications.signedIn(as: user)
             notifications.reconcile()
@@ -109,9 +120,27 @@ private extension MacAppComposition {
         case .signedOut:
             models.stopLiveUpdates()
             undo.manager.removeAllActions()
+            shell?.forgetPerson()
+            shell = nil
+            person = nil
             await notifications.signedOut()
         case .restoring, .unreachable: break
         }
+    }
+
+    /// Makes the shell of `user`; a session that moved to another person drops the one before with what it kept.
+    func enter(_ user: SessionUser) {
+        guard person != user else { return }
+        if shell != nil {
+            shell?.forgetPerson()
+            shell = nil
+        }
+        person = user
+        let shell = MacShellModel(pages: pages, preferences: preferences, defaults: defaults) { [session] in
+            session.send(.signOut)
+        }
+        shell.start()
+        self.shell = shell
     }
 
     func reconnect() {

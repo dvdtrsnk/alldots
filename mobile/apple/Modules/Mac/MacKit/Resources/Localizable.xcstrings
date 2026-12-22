@@ -97,6 +97,22 @@
         }
       }
     },
+    "header.back" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zpět"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back"
+          }
+        }
+      }
+    },
     "header.closePeek" : {
       "localizations" : {
         "cs" : {
