@@ -94,7 +94,8 @@ extension SharedItemDetailsScreenModel {
             calendar: state.calendar.map(EntityRef.init),
             alertMinutes: state.alertMinutes.map { Int(truncating: $0) },
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
-            url: state.url
+            url: state.url,
+            saving: state.saving
         )
     }
 

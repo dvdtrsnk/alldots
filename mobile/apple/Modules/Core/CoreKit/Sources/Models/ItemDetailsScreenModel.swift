@@ -96,6 +96,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var travelMinutes: Int?
     /// The link of an event.
     public var url: String
+    /// A change is on its way; without a connection only until the device has queued it.
+    public var saving: Bool
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -144,7 +146,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         calendar: EntityRef? = nil,
         alertMinutes: Int? = nil,
         travelMinutes: Int? = nil,
-        url: String = ""
+        url: String = "",
+        saving: Bool = false
     ) {
         self.phase = phase
         self.kind = kind
@@ -190,6 +193,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.alertMinutes = alertMinutes
         self.travelMinutes = travelMinutes
         self.url = url
+        self.saving = saving
         self.parent = parent
         self.canHaveSubtasks = canHaveSubtasks
         self.subtasks = subtasks
