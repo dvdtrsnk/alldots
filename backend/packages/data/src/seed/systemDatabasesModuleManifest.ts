@@ -97,6 +97,10 @@ export {
   createEventMergeProposalsRouteHandler,
 } from "../calendar/eventMergeProposalRouteHandlers.js";
 export { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
+export {
+  createCopyMcpServerToSpaceRouteHandler,
+  createMcpServerListRouteHandler,
+} from "../mcp/mcpServerRouteHandlers.js";
 
 type QuickFilters = NonNullable<ModuleDatabaseDescriptor["quickFilters"]>;
 
@@ -828,6 +832,24 @@ export const manifest: ModuleManifest = {
       space: "read",
       // The phone's local scheduler: what fires in the next hours, from each Event's and Task's calendar `notify`.
       justification: "single-consumer-read",
+    },
+    {
+      name: "listMcpServers",
+      method: "GET",
+      path: "/api/mcp-servers",
+      handlerExport: "createMcpServerListRouteHandler",
+      space: "owner",
+      // Name, switch, address and sync state of each server, parsed out of the stored connection.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "copyMcpServerToSpace",
+      method: "POST",
+      path: "/api/mcp-servers/:id/copy-to-space",
+      handlerExport: "createCopyMcpServerToSpaceRouteHandler",
+      // Reads the personal tenant and writes the space, the server with its credential and queued sync in one
+      // transaction there.
+      justification: "transactional-semantics",
     },
   ],
   editorSchemas: SYSTEM_DATABASES_EDITOR_SCHEMAS,

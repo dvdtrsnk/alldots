@@ -164,10 +164,14 @@ describe("the tenant lookups in a space tenant", () => {
     expect(await runInTenant(space.tenantId, () => getTenantOwnerUserId(pool))).toBeNull();
   });
 
+  it("allows a stdio MCP server to nobody, its owner included", async () => {
+    expect(await runInTenant(space.tenantId, () => tenantAllowsStdio(pool))).toBe(false);
+    expect(await runInTenant(space.tenantId, () => tenantAllowsStdio(pool, space.ownerUserId))).toBe(false);
+  });
+
   it.each([
     ["getTenantUserId", (client: Pool) => getTenantUserId(client)],
     ["getTenantUserLocale", (client: Pool) => getTenantUserLocale(client)],
-    ["tenantAllowsStdio", (client: Pool) => tenantAllowsStdio(client)],
     ["getAiUsageReport", (client: Pool) => getAiUsageReport(client, { from: "2026-12-01", to: "2026-12-02" })],
   ])("fails %s with a plain SpaceTenantUserLookupError", async (_name, lookup) => {
     const error: unknown = await runInTenant(space.tenantId, () => lookup(pool)).catch((caught: unknown) => caught);

@@ -9,6 +9,7 @@ export const MCP_GRANTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
   {
     name: "project mcp grant toggle",
@@ -17,5 +18,6 @@ export const MCP_GRANTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
 ];

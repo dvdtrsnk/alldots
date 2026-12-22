@@ -617,8 +617,9 @@ decision and its rejected alternatives are in
 - Trash is a soft delete (`deleted_at`) of the item and its cascade (inline databases owned by it,
   plus module cascade expansions); restore brings back the rows of the same deletion epoch.
   `deletedAtExact` lets a trash join an earlier epoch.
-- The choke point's item update never updates a trashed row. Two owners write one key of a trashed row directly
-  (`setTrashedItemProperty`, no hook, in their own transaction): the select option removal and People's `lastContact`.
+- The choke point's item update never updates a trashed row. Three writers set one key of a trashed row directly
+  (`setTrashedItemProperty`, no hook): the select option removal and People's `lastContact`, each in its own
+  transaction, and an ownership transfer of a space, which switches off a trashed MCP server's `active` in its own.
 - The permanent purge (`purgeExpiredTrashSubtree`, nightly `handleItemTrashPurgeSweepTask`) removes
   rows trashed longer than `RETENTION_DAYS` (`data/trashRetention.ts`). It locks each row with
   `lockTrashedItemBefore` (still trashed and older than the cutoff, decided by the locking statement),

@@ -248,11 +248,14 @@ export function lockAllSpaceMemberships(client: PoolClient, spaceId: string): Pr
   return readSpaceMemberships(client, spaceId, null, " FOR UPDATE");
 }
 
+/** What only the owner of a space may do, asked by anyone else: 403 `space_owner_required`. */
+export function spaceOwnerRequiredError(): ForbiddenError {
+  return new ForbiddenError("Only the owner of the space may do this", undefined, "space_owner_required");
+}
+
 /** Refuses any role but `owner` with 403 `space_owner_required`. */
 export function assertOwnerRole(role: MembershipRole): void {
-  if (role !== "owner") {
-    throw new ForbiddenError("Only the owner of the space may do this", undefined, "space_owner_required");
-  }
+  if (role !== "owner") throw spaceOwnerRequiredError();
 }
 
 /** The caller of an owner action: not an active member is 404, an active member who is not the owner is 403. */
