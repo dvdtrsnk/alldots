@@ -71,13 +71,9 @@ class MailDraftsViewModel internal constructor(
     }
 }
 
-/** A failed first load is an error; a failed refresh leaves the drafts that are shown. */
+/** A failed first load is an error; a failed refresh, which nobody asked for, leaves the drafts that are shown. */
 private fun MailDraftsState.failed(kind: FailureKind?): MailDraftsState =
-    if (phase == MailDraftsPhase.CONTENT) {
-        copy(actionFailed = true)
-    } else {
-        copy(phase = MailDraftsPhase.ERROR, failure = kind)
-    }
+    if (phase == MailDraftsPhase.CONTENT) this else copy(phase = MailDraftsPhase.ERROR, failure = kind)
 
 private fun MailDraft.toDraftItem() = MailDraftItem(
     id = id,

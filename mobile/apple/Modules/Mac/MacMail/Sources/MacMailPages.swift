@@ -62,6 +62,7 @@ private struct MailComposePanel: View {
 
     var body: some View {
         MailComposeView(start: start, models: models, session: session) { navigator.endCreate() }
-            .frame(width: 640, height: 520)
+            .frame(maxWidth: .infinity)
+            .frame(height: 460)
     }
 }

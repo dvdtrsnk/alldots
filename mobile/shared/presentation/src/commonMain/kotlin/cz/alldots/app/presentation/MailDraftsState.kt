@@ -20,7 +20,7 @@ data class MailDraftItem(
     val bySemp: Boolean,
 )
 
-/** The unsent drafts, the one written last first. [actionFailed] says a refresh or a discard did not go through. */
+/** The unsent drafts, the one written last first. [actionFailed] says a discard did not go through. */
 data class MailDraftsState(
     val phase: MailDraftsPhase = MailDraftsPhase.LOADING,
     val failure: FailureKind? = null,

@@ -44,7 +44,7 @@ public enum MailDraftsPhase: Equatable, Sendable {
     case failure(FailureKind?)
 }
 
-/// The unsent drafts, the one written last first. `actionFailed` says a refresh or a discard did not go through.
+/// The unsent drafts, the one written last first. `actionFailed` says a discard did not go through.
 public struct MailDraftsState: Equatable, Sendable {
 
     public var phase: MailDraftsPhase

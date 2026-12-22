@@ -93,7 +93,8 @@ private extension MailThreadRow {
                 SubprojectChip(name: project, tint: Theme.Colors.appAccent)
                     .help(mailText("mail.row.fromSubproject", project))
             }
-            ForEach(thread.mailboxNames, id: \.self) { MailTag(text: $0) }
+            // The account gives way to the names that say what the thread is about.
+            if !thread.fromSubproject { ForEach(thread.mailboxNames, id: \.self) { MailTag(text: $0) } }
         }
         .padding(.top, 3)
     }

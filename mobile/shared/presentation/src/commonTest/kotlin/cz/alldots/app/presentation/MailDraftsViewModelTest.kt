@@ -50,12 +50,9 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         vm.onAction(MailDraftsAction.Retry)
         assertEquals(MailDraftsPhase.LOADING, vm.state.value.phase)
         runCurrent()
-        assertFalse(vm.state.value.actionFailed)
         vm.onAction(MailDraftsAction.Refresh)
         runCurrent()
         assertEquals(1, vm.state.value.drafts.size)
-        assertTrue(vm.state.value.actionFailed)
-        vm.onAction(MailDraftsAction.DismissFailure)
         assertFalse(vm.state.value.actionFailed)
         vm.close()
         vm.onAction(MailDraftsAction.Retry)
@@ -88,6 +85,8 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("d1"), drafts.discard.asked)
         assertEquals(1, vm.state.value.drafts.size)
         assertTrue(vm.state.value.actionFailed)
+        vm.onAction(MailDraftsAction.DismissFailure)
+        assertFalse(vm.state.value.actionFailed)
         vm.close()
     }
 
