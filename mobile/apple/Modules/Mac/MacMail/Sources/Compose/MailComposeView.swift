@@ -49,7 +49,7 @@ struct MailComposeView: View {
                 case .close: finish()
                 }
             }
-            .onChange(of: composition.isSeeded, initial: true) { _, isSeeded in if isSeeded { begin() } }
+            .task(id: composition.isSeeded) { if composition.isSeeded { await begin() } }
             .onChange(of: state.sendPhase) { _, phase in if phase == .sent { closeAfterSending() } }
             .onChange(of: session.closeRequests) { _, _ in leave() }
             .onChange(of: title, initial: true) { _, new in onTitle(new) }
@@ -300,15 +300,24 @@ private extension MailComposeView {
     }
 
     /// Puts the keyboard where the person goes on.
-    func begin() {
+    func begin() async {
         let state = composition.store.currentState
         showsCopies = !state.ccRecipients.isEmpty || !state.bccRecipients.isEmpty
         if state.toRecipients.isEmpty {
-            focus = .recipients(.primary)
+            await focusFirst(.recipients(.primary))
         } else if composition.subject.isEmpty {
-            focus = .subject
+            await focusFirst(.subject)
         } else {
             textFocus += 1
+        }
+    }
+
+    /// SwiftUI drops a focus asked for while the panel or window is still being shown, so this asks until a field
+    /// has it.
+    func focusFirst(_ field: MailComposeFocus) async {
+        for _ in 0..<40 where focus == nil {
+            focus = field
+            guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { return }
         }
     }
 

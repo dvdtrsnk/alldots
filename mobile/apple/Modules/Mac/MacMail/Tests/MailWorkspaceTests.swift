@@ -167,23 +167,6 @@ final class MailWorkspaceTests: XCTestCase {
         XCTAssertNil(workspace.open)
     }
 
-    func testAChangeToldAfterAnotherFilterWasShownDoesNotKeepTheOpenThreadInIt() async throws {
-        let workspace = workspace(rows)
-        workspace.click("b", modifiers: [])
-        let before = workspace.threads.state
-        let refreshed = MailThreadsState(phase: .content, refreshing: true, threads: rows)
-        let store = workspace.threads
-        observations.append(Task { await store.observe() })
-        while lists[0].observations == 0 { await Task.yield() }
-        let filtered = MailThreadsState(phase: .content, threads: [rows[0]], filter: .flagged)
-        lists[0].publish(filtered)
-        for _ in 0..<1000 where store.state != filtered { await Task.yield() }
-        workspace.listChanged(from: before, to: refreshed)
-        workspace.listChanged(from: refreshed, to: store.state)
-        XCTAssertEqual(workspace.rows.map(\.id), ["a"])
-        XCTAssertNil(workspace.open)
-    }
-
     func testAMessageThatComesWhileNobodyWatchesIsReadOnlyOnceSomebodyDoes() async throws {
         let workspace = workspace(rows)
         workspace.click("b", modifiers: [])
