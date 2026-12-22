@@ -23,7 +23,7 @@ struct MailSempDraftCard: View {
             HStack(spacing: 6) {
                 Image(systemName: "bubble.left").font(.system(size: 11, weight: .semibold))
                 Text("mail.draft.title", bundle: .module).font(MacTypography.bodyStrong)
-                MailTag(text: mailText("mail.draft.badge"))
+                if state.draft != nil { MailTag(text: mailText("mail.draft.badge")) }
                 Spacer(minLength: 0)
                 if let recipients = state.draft?.recipients, !recipients.isEmpty {
                     Text(verbatim: mailText("mail.message.to", recipients.joined(separator: ", ")))
