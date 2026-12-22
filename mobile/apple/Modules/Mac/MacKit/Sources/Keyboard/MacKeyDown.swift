@@ -130,9 +130,18 @@ final class MacKeyDownView: NSView {
     private func takes(_ event: NSEvent) -> Bool {
         guard
             let handle, let window, event.window === window, window.isKeyWindow, window.attachedSheet == nil,
-            !isHiddenOrHasHiddenAncestor, let press = MacKeyPress(event: event),
+            !window.hasOpenPopover, !isHiddenOrHasHiddenAncestor, let press = MacKeyPress(event: event),
             !Self.isTaken(press, by: window.firstResponder)
         else { return false }
         return handle(press)
+    }
+}
+
+// MARK: - Popover
+private extension NSWindow {
+
+    /// A popover without a focused control leaves the window under it key, whose keys are still not the page's.
+    var hasOpenPopover: Bool {
+        childWindows?.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } ?? false
     }
 }

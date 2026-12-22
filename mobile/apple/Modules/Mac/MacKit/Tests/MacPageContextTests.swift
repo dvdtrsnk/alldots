@@ -14,6 +14,14 @@ final class MacPageContextTests: XCTestCase {
         XCTAssertEqual(context.displayIcon, MacPageIcon(symbol: "star"))
     }
 
+    func testAPageThatMovesIsRestoredWhereItIsAndKeepsItsTitle() {
+        let context = MacPageContext(destination: .semp(), placement: .tab)
+        context.describe(title: "Plan", icon: nil)
+        context.move(to: .semp(.thread(id: "t")))
+        XCTAssertEqual(context.destination, .semp(.thread(id: "t")))
+        XCTAssertEqual(context.displayTitle, "Plan")
+    }
+
     func testTheMenuIsTouchedOnlyWhenACommandLooksDifferent() {
         let context = MacPageContext(destination: .habits, placement: .tab)
         var changes = 0

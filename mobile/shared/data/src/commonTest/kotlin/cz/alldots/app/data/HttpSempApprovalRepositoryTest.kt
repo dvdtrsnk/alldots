@@ -143,7 +143,14 @@ class HttpSempApprovalRepositoryTest {
         assertEquals(HttpMethod.Patch, requests.single().method)
         assertEquals("/api/approval-requests/a1", requests.single().url.encodedPath)
         assertEquals("""{"decision":"approved"}""", bodies.single())
-        assertEquals(SempApprovalExecution.QUEUED, row.execution)
+        assertEquals(SempApprovalExecution.QUEUED, row?.execution)
+    }
+
+    @Test
+    fun `a decision the device answers itself has no request yet`() = runTest {
+        val repository = repository { json("{}") }
+
+        assertEquals(RepositoryResult.Content(null), repository.decide("a1", approve = true))
     }
 
     @Test
