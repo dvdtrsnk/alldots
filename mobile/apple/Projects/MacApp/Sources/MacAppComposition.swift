@@ -146,7 +146,7 @@ private extension MacAppComposition {
         }
         person = user
         let shell = MacShellModel(pages: pages, preferences: preferences, defaults: defaults) { [session, openWork] in
-            openWork.finish { session.send(.signOut) }
+            openWork.signOut { session.send(.signOut) }
         }
         shell.start()
         self.shell = shell

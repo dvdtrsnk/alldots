@@ -19,12 +19,22 @@ final class NoteTextView: NSTextView {
     /// The row the pointer is over, whose handle shows.
     var hoveredRow: Int?
     private var hoverArea: NSTrackingArea?
+    /// Whether what is typed is corrected as the system is set to: not in code, and not in the name typed for the menu.
+    var corrects = false {
+        didSet {
+            guard corrects != oldValue else { return }
+            isAutomaticSpellingCorrectionEnabled = corrects && NSSpellChecker.isAutomaticSpellingCorrectionEnabled
+            isAutomaticTextReplacementEnabled = corrects && NSSpellChecker.isAutomaticTextReplacementEnabled
+            isAutomaticQuoteSubstitutionEnabled = corrects && NSSpellChecker.isAutomaticQuoteSubstitutionEnabled
+            isAutomaticDashSubstitutionEnabled = corrects && NSSpellChecker.isAutomaticDashSubstitutionEnabled
+        }
+    }
 
     // MARK: - Init
     /// A text view over text storage, layout manager and container of its own.
     static func make() -> NoteTextView {
         let storage = NSTextStorage()
-        let layout = NSLayoutManager()
+        let layout = NoteLayoutManager()
         let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         container.widthTracksTextView = false
@@ -49,10 +59,8 @@ final class NoteTextView: NSTextView {
         isAutomaticLinkDetectionEnabled = false
         isAutomaticDataDetectionEnabled = false
         isContinuousSpellCheckingEnabled = true
-        isAutomaticSpellingCorrectionEnabled = NSSpellChecker.isAutomaticSpellingCorrectionEnabled
-        isAutomaticTextReplacementEnabled = NSSpellChecker.isAutomaticTextReplacementEnabled
-        isAutomaticQuoteSubstitutionEnabled = NSSpellChecker.isAutomaticQuoteSubstitutionEnabled
-        isAutomaticDashSubstitutionEnabled = NSSpellChecker.isAutomaticDashSubstitutionEnabled
+        writingToolsBehavior = .none
+        corrects = true
         linkTextAttributes = [.cursor: NSCursor.pointingHand]
         setAccessibilityIdentifier(MacNotesIdentifiers.editor)
         registerForDraggedTypes([.noteBlocks, .html, .string])
@@ -97,6 +105,11 @@ final class NoteTextView: NSTextView {
         let accepted = super.resignFirstResponder()
         if accepted { editor?.focusChanged(false) }
         return accepted
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { editor?.closePanels() }
     }
 
     // MARK: - Hover
@@ -153,8 +166,7 @@ final class NoteTextView: NSTextView {
 
     // MARK: - Changes
     override func shouldChangeText(inRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
-        guard let editor else { return super.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings) }
-        return editor.shouldChange(ranges.map(\.rangeValue), to: replacementStrings)
+        editor?.shouldChange(ranges.map(\.rangeValue), to: replacementStrings) != false
             && super.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings)
     }
 
@@ -175,6 +187,11 @@ final class NoteTextView: NSTextView {
         editor?.textChanged()
     }
 
+    /// The titles of subpages and code are not spelled.
+    override func setSpellingState(_ value: Int, range charRange: NSRange) {
+        super.setSpellingState(editor?.isSpelled(charRange) == false ? 0 : value, range: charRange)
+    }
+
     override func setSelectedRanges(
         _ ranges: [NSValue],
         affinity: NSSelectionAffinity,
@@ -183,7 +200,10 @@ final class NoteTextView: NSTextView {
         // The line feed that ends the last block is not a place for the caret.
         let end = max((string as NSString).length - 1, 0)
         let clamped = ranges.map { value -> NSValue in
-            let range = value.rangeValue
+            var range = value.rangeValue
+            // A triple click takes the text of a block and not its end, so that typing over it joins no other block.
+            if selectionGranularity == .selectByParagraph, range.length > 0,
+               (string as NSString).character(at: min(range.upperBound, end + 1) - 1) == 10 { range.length -= 1 }
             let start = min(range.location, end)
             return NSValue(range: NSRange(location: start, length: min(range.upperBound, end) - start))
         }
@@ -254,6 +274,8 @@ extension NoteTextView {
         }
     }
 
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool { validateUserInterfaceItem(item) }
+
     /// Dropped text goes through the same reading as pasted text.
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         editor?.drop(sender) ?? false
@@ -273,9 +295,9 @@ extension NoteTextView {
     }
 
     /// The row whose height `y` is in, the nearest one above or below the text.
-    func rowIndex(atY y: CGFloat) -> Int? {
+    func rowIndex(atY height: CGFloat) -> Int? {
         guard let editor, let layoutManager, let textContainer, !editor.rows.isEmpty else { return nil }
-        let glyph = layoutManager.glyphIndex(for: NSPoint(x: 0, y: max(y, 0)), in: textContainer)
+        let glyph = layoutManager.glyphIndex(for: NSPoint(x: 0, y: max(height, 0)), in: textContainer)
         return editor.rows.index(at: layoutManager.characterIndexForGlyph(at: glyph))
     }
 
@@ -290,6 +312,13 @@ extension NoteTextView {
         guard let editor, let layoutManager else { return 0 }
         let glyph = layoutManager.glyphIndexForCharacter(at: editor.rows.starts[index])
         let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let row = editor.rows.rows[index]
+        if row.length == 0 {
+            // A line feed alone is placed at the bottom of its line, not on the baseline of its font.
+            let font = editor.style.font(row.block.type)
+            return line.minY + editor.style.paragraph(row).paragraphSpacingBefore
+                + layoutManager.defaultBaselineOffset(for: font)
+        }
         return line.minY + layoutManager.location(forGlyphAt: glyph).y
     }
 

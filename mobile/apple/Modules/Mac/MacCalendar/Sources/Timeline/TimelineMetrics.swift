@@ -17,7 +17,7 @@ struct TimelineMetrics: Equatable {
     /// How far a block that lies over another is set in from its leading edge.
     static let cascade: CGFloat = 9
     /// The height of one line of text, the least a block has.
-    static let line: CGFloat = 15
+    static let line: CGFloat = 16
     /// How long the shared layer draws an item without an end.
     static let shortBlock = 30
 

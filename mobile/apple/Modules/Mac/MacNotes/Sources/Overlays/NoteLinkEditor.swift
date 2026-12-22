@@ -25,6 +25,10 @@ final class NoteLinkEditor: NSObject {
     }
 
     // MARK: - Methods
+    func close() {
+        popover?.close()
+    }
+
     func open() {
         guard canEdit, popover == nil else { return }
         let view = editor.textView
@@ -33,11 +37,14 @@ final class NoteLinkEditor: NSObject {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: NoteLinkForm(
+        let form = NSHostingController(rootView: NoteLinkForm(
             address: address ?? "",
             isExisting: address != nil,
             onSave: { [weak self] in self?.save($0) }
         ))
+        // The popover is placed by its size before the form is laid out.
+        popover.contentSize = form.sizeThatFits(in: NSSize(width: 600, height: 100))
+        popover.contentViewController = form
         self.popover = popover
         editor.formatBar.hide()
         let start = view.caretRect(at: range.location)
@@ -50,7 +57,8 @@ final class NoteLinkEditor: NSObject {
     private func save(_ address: String?) {
         let stretches = editor.selectedStretches
         if stretches.isEmpty, let caret = editor.selectedCarets?.start {
-            editor.send(.typing(.setLink(blockId: caret.blockId, start: caret.offset, end: caret.offset, address: address)))
+            let (id, offset) = (caret.blockId, caret.offset)
+            editor.send(.typing(.setLink(blockId: id, start: offset, end: offset, address: address)))
         } else {
             editor.send(stretches.map { block, range in
                 .typing(.setLink(blockId: block.id, start: range.lowerBound, end: range.upperBound, address: address))
@@ -65,7 +73,10 @@ extension NoteLinkEditor: NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         popover = nil
-        editor.textView.window?.makeFirstResponder(editor.textView)
+        // A click that closed the popover may have put the caret elsewhere already.
+        if let window = editor.textView.window, window.firstResponder === window {
+            window.makeFirstResponder(editor.textView)
+        }
         editor.formatBar.update()
     }
 }
@@ -100,6 +111,7 @@ private struct NoteLinkForm: View {
         }
         .font(MacTypography.body)
         .padding(10)
+        .fixedSize()
         .onAppear { isFocused = true }
     }
 

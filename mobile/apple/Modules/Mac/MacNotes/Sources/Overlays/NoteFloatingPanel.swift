@@ -28,6 +28,7 @@ final class NoteFloatingPanel: NSPanel {
     /// has no room there, and always inside the screen.
     func show(beside anchor: NSRect, of view: NSView, prefersAbove: Bool) {
         guard let window = view.window, let screen = window.screen ?? NSScreen.main else { return }
+        appearance = window.effectiveAppearance
         let target = window.convertToScreen(view.convert(anchor, to: nil))
         let size = contentView?.fittingSize ?? frame.size
         let room = screen.visibleFrame
@@ -37,8 +38,8 @@ final class NoteFloatingPanel: NSPanel {
         let fitsAbove = above + size.height <= min(room.maxY, window.frame.maxY)
         let fitsBelow = below >= room.minY
         let isAbove = prefersAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
-        let x = min(max(target.minX, room.minX + 8), room.maxX - size.width - 8)
-        setFrame(NSRect(x: x, y: isAbove ? above : below, width: size.width, height: size.height), display: true)
+        let left = min(max(target.minX, room.minX + 8), room.maxX - size.width - 8)
+        setFrame(NSRect(x: left, y: isAbove ? above : below, width: size.width, height: size.height), display: true)
         if parent != window { window.addChildWindow(self, ordered: .above) }
         if !isVisible { orderFront(nil) }
     }
@@ -61,7 +62,16 @@ extension View {
 
     /// The body of a floating panel: a rounded card with a hairline.
     func noteFloatingCard() -> some View {
-        background(.regularMaterial, in: .rect(cornerRadius: 9))
+        background(Color(nsColor: .noteFloatingCard), in: .rect(cornerRadius: 9))
             .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
+    }
+}
+
+// MARK: - Colour
+private extension NSColor {
+
+    /// White, or a grey a step lighter than the window in dark appearance.
+    static let noteFloatingCard = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.19, alpha: 1) : .white
     }
 }

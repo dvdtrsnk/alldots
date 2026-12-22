@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.note.NoteBlock
+import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NoteStructure
 import kotlinx.coroutines.Job
@@ -67,6 +68,27 @@ internal class NoteSubpageFlow(
         }
     }
 
+    /**
+     * Shows [next], an undone, repeated or pasted change. A subpage in it that the page does not hold any more, as its
+     * block was deleted and written since, comes out of the trash: the server takes no page that names a trashed one.
+     */
+    fun change(next: List<NoteBlock>, isReplay: Boolean = false) {
+        val added = next.mapNotNull { it.pageId }.toSet() - store.blocks.mapNotNull { it.pageId }.toSet()
+        // A note kept as text and a page not made yet have no subpages of their own.
+        val isOwn = added.isNotEmpty() && store.itemId != null
+        val trashed = if (isOwn) added - NoteDocument.pageIds(store.saved) else emptySet()
+        // The very list goes on unless it has to change: the history tells typing that goes on by it.
+        if (trashed.isEmpty()) return store.change(next, isReplay)
+        store.change(next.filter { it.pageId == null || it.pageId !in trashed }, isReplay)
+        working {
+            store.persisted() ?: return@working
+            when (val restored = answer { pages.restoreSubpages(trashed.toList()) }) {
+                is Answer.Rejected -> fail(restored)
+                is Answer.Done -> if (store.refresh(inPlace = true)) placeRestored(trashed, next)
+            }
+        }
+    }
+
     fun open(blockId: String) {
         val block = store.blocks.firstOrNull { it.id == blockId && it.type == PageBlockType.PAGE } ?: return
         val pageId = block.pageId ?: return
@@ -74,15 +96,24 @@ internal class NoteSubpageFlow(
         host.emit(NoteEditorEffect.OpenPage(pageId, block.plainText, focusTitle = false))
     }
 
+    /**
+     * Names the page. It changes no block, so editing goes on meanwhile, and it outlives the editor as a write of the
+     * page does. A subpage's own title is the last of its path, as the server titles every page of notes alike.
+     */
     fun rename(title: String) {
         val itemId = store.itemId ?: return
         if (!host.state.titleEditable || title == host.state.title) return
-        working {
+        store.otherWrites.launch {
+            val before = host.state.path.lastOrNull()?.title ?: host.state.title
             when (val renamed = answer { pages.rename(itemId, title) }) {
-                is Answer.Rejected -> fail(renamed)
+                is Answer.Rejected ->
+                    host.update { it.copy(problem = NoteEditorProblem.FAILED, problemFailure = renamed.kind) }
                 is Answer.Done -> {
-                    undo?.renamed(itemId, host.state.title, title)
-                    host.update { it.copy(title = title) }
+                    undo?.renamed(itemId, before, title)
+                    host.update {
+                        val own = it.path.lastOrNull()?.copy(title = title)
+                        it.copy(title = title, path = it.path.dropLast(1) + listOfNotNull(own))
+                    }
                 }
             }
         }
@@ -95,6 +126,17 @@ internal class NoteSubpageFlow(
         val index = at.coerceAtMost(rest.size)
         val placed = rest.take(index) + copies + rest.drop(index)
         if (placed != store.blocks) store.change(placed)
+    }
+
+    /** Moves the subpages [pageIds], which the server put back into the page, to where [next] has them. */
+    private fun placeRestored(pageIds: Set<String>, next: List<NoteBlock>) {
+        val (restored, rest) = store.blocks.partition { it.pageId in pageIds }
+        val placed = rest.toMutableList()
+        next.forEachIndexed { index, block ->
+            val own = restored.firstOrNull { it.pageId == block.pageId } ?: return@forEachIndexed
+            placed.add(index.coerceAtMost(placed.size), own.copy(indent = block.indent))
+        }
+        if (placed != store.blocks) store.change(placed, isReplay = true)
     }
 
     /** Runs one operation at a time, and none while the page is not shown. */

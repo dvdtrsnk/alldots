@@ -60,8 +60,8 @@ extension NSAttributedString.Key {
     static let noteFormat = NSAttributedString.Key("cz.alldots.noteFormat")
 }
 
-/// Text as the text storage holds it. A soft line break inside a block is a line separator there, so that a paragraph is
-/// always one block, and a line feed in the note.
+/// Text as the text storage holds it. A soft line break inside a block is a line separator there, so that a paragraph
+/// is always one block, and a line feed in the note.
 enum NoteText {
 
     static let softBreak = "\u{2028}"
@@ -113,23 +113,49 @@ enum NoteText {
         }
     }
 
-    /// Where a position `offset` in `old` is in `new`: it stays with the text around it. Between the two the start and
-    /// the end they share are taken as unchanged.
+    /// Where a position `offset` in `old` is in `new`: behind the same character, or where that one was.
     static func map(_ offset: Int, from old: String, to new: String) -> Int {
+        guard old != new else { return offset }
+        let (head, tail) = shared(old, new)
+        let (before, after) = (Array(old.utf16), Array(new.utf16))
+        if offset <= head { return offset }
+        if before.count - offset < tail { return after.count - (before.count - offset) }
+        let change = after[head..<(after.count - tail)].difference(from: before[head..<(before.count - tail)])
+        var removed: Set<Int> = []
+        var inserted: Set<Int> = []
+        for step in change {
+            switch step {
+            case .remove(let index, _, _): removed.insert(head + index)
+            case .insert(let index, _, _): inserted.insert(head + index)
+            }
+        }
+        var (from, place) = (head, head)
+        while from < offset {
+            if removed.contains(from) {
+                from += 1
+            } else if inserted.contains(place) {
+                place += 1
+            } else {
+                from += 1
+                place += 1
+            }
+        }
+        return min(place, after.count)
+    }
+
+    /// How many UTF-16 units two texts share at the start, and how many of the rest at the end.
+    static func shared(_ old: String, _ new: String) -> (head: Int, tail: Int) {
         let before = old as NSString
         let after = new as NSString
-        guard old != new else { return offset }
         let shortest = min(before.length, after.length)
         var head = 0
         while head < shortest, before.character(at: head) == after.character(at: head) { head += 1 }
-        if offset <= head { return offset }
         var tail = 0
         while tail < shortest - head,
               before.character(at: before.length - 1 - tail) == after.character(at: after.length - 1 - tail) {
             tail += 1
         }
-        let fromEnd = before.length - offset
-        return fromEnd <= tail ? after.length - fromEnd : max(head, after.length - tail)
+        return (head, tail)
     }
 }
 

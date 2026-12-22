@@ -21,7 +21,7 @@ extension NoteEditor {
                 select(NSRange(location: rows.starts[head], length: 0))
             }
         }
-        textView.insertionPointColor = blockSelection == nil ? .labelColor : .clear
+        textView.insertionPointColor = blockSelection == nil ? .textInsertionPointColor : .clear
         textView.needsDisplay = true
         formatBar.update()
     }
@@ -107,9 +107,11 @@ extension NoteEditor {
         setFolded(toggles.isSubset(of: folded) ? [] : toggles)
     }
 
+    /// Indents or outdents the chosen blocks with what is under them; a block at the first level stays, and so does
+    /// what is under it.
     func indent(by delta: Int) {
-        let ids = chosenBlockIds
-        guard delta < 0 || NoteOutline.canIndent(ids, in: state.blocks) else { return }
+        let ids = delta > 0 ? chosenBlockIds : NoteOutline.outdentable(Set(touchedBlockIds), in: state.blocks)
+        guard !ids.isEmpty, delta < 0 || NoteOutline.canIndent(ids, in: state.blocks) else { return }
         send(.blocks(.shiftIndent(blockIds: ids, delta: delta)))
     }
 
@@ -123,10 +125,18 @@ extension NoteEditor {
     /// Gives `ids` the type; a page is made of the first one by the server.
     func setType(_ type: NoteEditorBlockType, toggle: Bool = false, of ids: [String]) {
         if type == .page {
-            if options.offersSubpages, let id = ids.first { send(.blocks(.makeSubpage(blockId: id))) }
+            if options.offersSubpages, let id = ids.first { makeSubpage(id) }
         } else {
             send(.blocks(.setType(blockIds: ids, type: type, toggle: toggle)))
         }
+    }
+
+    /// Has the server make a subpage of a line. One made of an empty line opens with its title to be typed, and what is
+    /// typed until then is its start.
+    func makeSubpage(_ blockId: String) {
+        let isEmpty = state.blocks.first { $0.id == blockId }?.length == 0
+        typedAhead = isEmpty ? "" : nil
+        send(.blocks(.makeSubpage(blockId: blockId)))
     }
 
     func duplicate(_ ids: [String]) {
@@ -148,7 +158,8 @@ extension NoteEditor {
         if let target, rows.rows[target].block.type != .page {
             select(NSRange(location: rows.textRange(target).upperBound, length: 0))
         } else if let next = rows.rows.first(where: { $0.block.type != .page }), target == nil {
-            select(NSRange(location: rows.location(of: NoteEditorCaret(blockId: next.block.id, offset: 0)) ?? 0, length: 0))
+            let start = rows.location(of: NoteEditorCaret(blockId: next.block.id, offset: 0)) ?? 0
+            select(NSRange(location: start, length: 0))
         } else if let target {
             blockSelection = NoteBlockSelection(rows.rows[target].block.id)
         }
@@ -170,12 +181,12 @@ extension NoteEditor {
     }
 
     /// Moves the chosen blocks over the row above or below them.
-    func moveChosen(up: Bool) {
+    func moveChosen(upward: Bool) {
         let ids = chosenBlockIds
         let chosen = Set(ids)
         guard let first = rows.rows.firstIndex(where: { chosen.contains($0.block.id) }),
               let last = rows.rows.lastIndex(where: { chosen.contains($0.block.id) }) else { return }
-        let target = up ? first - 1 : last + 2
+        let target = upward ? first - 1 : last + 2
         guard target >= 0, target <= rows.count else { return }
         let levels = NoteOutline.levels(before: target, in: rows.rows, moving: chosen, maxIndent: state.maxIndent)
         let level = rows.rows[first].block.indent
@@ -186,14 +197,34 @@ extension NoteEditor {
     /// An empty text block under the block `blockId` and what is under it, or above it, with the caret in it.
     func insertBlock(besides blockId: String, above: Bool) {
         blockSelection = nil
-        if above { return send(.typing(.enter(blockId: blockId, offset: 0))) }
         let blocks = state.blocks
         guard let index = blocks.firstIndex(where: { $0.id == blockId }) else { return }
-        let last = blocks[NoteOutline.subtreeEnd(of: index, in: blocks) - 1]
-        let line = NoteEditorBlock(id: "", type: .text, indent: blocks[index].indent - last.indent)
-        let caret = NoteEditorCaret(blockId: last.id, offset: last.length)
-        let joins = last.type == .page ? [] : [NoteEditorBlock(id: "", type: .text)]
-        send(.typing(.replaceRange(start: caret, end: caret, blocks: joins + [line])))
+        let line = [NoteEditorBlock(id: "", type: .text)]
+        if !above {
+            let last = blocks[NoteOutline.subtreeEnd(of: index, in: blocks) - 1]
+            insert(line, below: last, indent: blocks[index].indent)
+        } else if index > 0 {
+            insert(line, below: blocks[index - 1], indent: blocks[index].indent)
+        } else if blocks[index].type == .page {
+            let start = NoteEditorCaret(blockId: blockId, offset: 0)
+            send(.typing(.replaceRange(start: start, end: start, blocks: line)))
+        } else {
+            send(.typing(.enter(blockId: blockId, offset: 0)))
+            select(NSRange(location: 0, length: 0))
+        }
+    }
+
+    /// Puts `blocks`, `indent` levels deep, right under the one block `block`; the caret goes behind them.
+    func insert(_ blocks: [NoteEditorBlock], below block: NoteEditorBlock, indent: Int) {
+        let caret = NoteEditorCaret(blockId: block.id, offset: block.length)
+        let placed = blocks.map { inserted in
+            var inserted = inserted
+            inserted.indent += indent - block.indent
+            return inserted
+        }
+        // Behind a subpage the blocks stand on their own; behind a text the first one would join it.
+        let joins = block.type == .page ? [] : [NoteEditorBlock(id: "", type: .text)]
+        send(.typing(.replaceRange(start: caret, end: caret, blocks: joins + placed)))
     }
 
     func openPage(_ block: NoteEditorBlock) {

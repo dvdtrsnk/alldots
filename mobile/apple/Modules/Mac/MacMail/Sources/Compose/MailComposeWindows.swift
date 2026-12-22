@@ -127,11 +127,12 @@ extension MailComposeWindows: MacWorkKeeping {
     }
 
     private func leavesAnyway() -> Bool {
+        let signsOut = openWork.isSigningOut
         let alert = NSAlert()
         alert.messageText = mailText("mail.compose.quit.title")
-        alert.informativeText = mailText("mail.compose.quit.message")
+        alert.informativeText = mailText(signsOut ? "mail.compose.signOut.message" : "mail.compose.quit.message")
         alert.addButton(withTitle: mailText("mail.compose.quit.stay"))
-        alert.addButton(withTitle: mailText("mail.compose.quit.leave")).hasDestructiveAction = true
+        alert.addButton(withTitle: mailText(signsOut ? "mail.compose.signOut.leave" : "mail.compose.quit.leave")).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
     }
 }

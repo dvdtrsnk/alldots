@@ -27,11 +27,13 @@ final class MacOpenWorkTests: XCTestCase {
             let keeper = Keeper(hasWork: true, finishes: finishes)
             work.register(keeper)
             var ended = 0
-            await work.finish {
+            await work.signOut {
+                XCTAssertTrue(work.isSigningOut)
                 XCTAssertEqual(keeper.calls, ["finish"])
                 ended += 1
             }.value
             XCTAssertEqual(ended, ends)
+            XCTAssertFalse(work.isSigningOut)
         }
     }
 

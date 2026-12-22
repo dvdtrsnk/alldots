@@ -104,7 +104,7 @@ class NoteEditorViewModel internal constructor(
             val typedIn = (action as? NoteEditorAction.SetRuns)?.blockId
             reduction.typed?.let { history.record(before, it, typedIn) }
             history.record(reduction.typed ?: before, reduction.blocks, typedIn.takeIf { reduction.typed == null })
-            store.change(reduction.blocks)
+            subpages.change(reduction.blocks)
             showHistory()
         }
         if (reduction.movesCaret) {
@@ -118,7 +118,7 @@ class NoteEditorViewModel internal constructor(
     private fun replay(back: Boolean) {
         if (!isEditable()) return
         val change = history.replay(back, store.blocks, newId) ?: return
-        store.change(change.blocks, isReplay = true)
+        subpages.change(change.blocks, isReplay = true)
         val caret = change.caret?.let { NoteEditorCaret(it.blockId, it.offset) }
         update { it.copy(caret = caret, caretRequest = it.caretRequest + 1) }
         showHistory()

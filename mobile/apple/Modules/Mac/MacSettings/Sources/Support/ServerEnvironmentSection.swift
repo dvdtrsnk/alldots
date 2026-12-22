@@ -43,7 +43,7 @@ struct ServerEnvironmentSection: View {
             titleVisibility: .visible,
             presenting: asked
         ) { environment in
-            Button(role: .destructive) { MacOpenWork.shared.finish { store.send(.select(environment)) } } label: {
+            Button(role: .destructive) { MacOpenWork.shared.signOut { store.send(.select(environment)) } } label: {
                 Text("serverEnvironment.confirm.switch", bundle: .module)
             }
             .accessibilityIdentifier(MacSettingsIdentifiers.serverConfirm)

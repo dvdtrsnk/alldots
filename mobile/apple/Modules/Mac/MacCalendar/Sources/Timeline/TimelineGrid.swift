@@ -44,7 +44,7 @@ final class TimelineGridView: NSView {
             label(CalendarFormats.clock(carriedStart), at: metrics.y(carriedStart), color: .labelColor)
         }
         if let now {
-            label(CalendarFormats.clock(now), at: metrics.y(now), color: CalendarPalette.today, isStrong: true)
+            present(CalendarFormats.clock(now), at: metrics.y(now))
         }
     }
 
@@ -57,15 +57,26 @@ final class TimelineGridView: NSView {
 
     /// Whether the present time or the start of the carried block stands where the label of this hour would.
     private func isCovered(_ minutes: Int) -> Bool {
-        let reach = 13 / metrics.hourHeight * 60
+        let reach = 15 / metrics.hourHeight * 60
         let covers = { (other: Int) in abs(CGFloat(other - minutes)) < reach }
         if let now, covers(now) { return true }
         guard let carriedStart, carriedStart != minutes else { return false }
         return covers(carriedStart)
     }
 
-    private func label(_ words: String, at offset: CGFloat, color: NSColor, isStrong: Bool = false) {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: isStrong ? .semibold : .regular)
+    /// The present time, white on a red capsule.
+    private func present(_ words: String, at offset: CGFloat) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        let text = CalendarPainter.text(words, font: font, color: .white)
+        let width = ceil(text.size().width) + 12
+        let frame = CGRect(x: TimelineMetrics.gutter - 6 - width, y: offset - 8, width: width, height: 16)
+        CalendarPalette.today.setFill()
+        NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8).fill()
+        CalendarPainter.line(text, in: frame.insetBy(dx: 6, dy: 0))
+    }
+
+    private func label(_ words: String, at offset: CGFloat, color: NSColor) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         let text = CalendarPainter.text(words, font: font, color: color, alignment: .right)
         CalendarPainter.line(text, in: CGRect(x: 2, y: offset - 7, width: TimelineMetrics.gutter - 11, height: 14))
     }

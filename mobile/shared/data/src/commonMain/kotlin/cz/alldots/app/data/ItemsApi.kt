@@ -108,6 +108,11 @@ internal class ItemsApi(private val api: AuthenticatedApi) {
         body: JsonElement? = null,
     ): ApiResponse = api.send(method, path, query, body?.toString())
 
+    /** Waits until the writes of the device reached the server, no longer than any read that follows writes does. */
+    suspend fun written() {
+        api.offline?.writes?.drained()
+    }
+
     private companion object {
         const val DATABASE_PAGE_SIZE = "200"
         const val PAGE_SIZE = 200

@@ -49,6 +49,8 @@ final class MacPlaceNavigation: MacNavigating {
         }
     }
 
+    func leave(_ page: MacPageContext) { window?.leave(page) }
+
     func closePeek() {
         if place == .panel { window?.closePanel() } else { window?.closePeek() }
     }

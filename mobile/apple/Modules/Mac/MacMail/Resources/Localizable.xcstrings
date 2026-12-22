@@ -406,13 +406,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odejít bez uložení"
+            "value" : "Přesto ukončit"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leave Without Saving"
+            "value" : "Quit Anyway"
           }
         }
       }
@@ -422,13 +422,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V konceptech není. Když teď odejdeš, přijdeš o to, co máš napsané."
+            "value" : "V konceptech není. Když teď aplikaci ukončíš, přijdeš o to, co máš napsané."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It is not in the drafts. If you leave now, what you wrote is lost."
+            "value" : "It is not in the drafts. If you quit now, what you wrote is lost."
           }
         }
       }
@@ -525,6 +525,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sent from account %@"
+          }
+        }
+      }
+    },
+    "mail.compose.signOut.leave" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesto se odhlásit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign Out Anyway"
+          }
+        }
+      }
+    },
+    "mail.compose.signOut.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V konceptech není. Když se teď odhlásíš, přijdeš o to, co máš napsané."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is not in the drafts. If you sign out now, what you wrote is lost."
           }
         }
       }

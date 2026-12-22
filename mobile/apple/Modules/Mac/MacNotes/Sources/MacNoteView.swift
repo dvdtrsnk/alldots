@@ -28,11 +28,14 @@ public struct MacNoteView: View {
     // MARK: - Init
     /// - Parameters:
     ///   - title: What the page around the note is called, in the path of its subpages; nil takes the item's title.
+    ///   - trail: The names of the pages above it, outermost first.
     ///   - placeholder: What the empty note says instead of "Start writing…".
     ///   - minHeight: The least height; a click below the last block writes on.
     ///   - bodySize: The size of the text at the actual zoom.
     ///   - showsHandles: Whether a block shows its plus and grip in the margin while the pointer is over it.
     ///   - focus: Tells whether the note is edited, and moves the caret into it.
+    ///   - text: What the owner of a note kept as text holds now.
+    ///   - onTextChanged: Gets the Markdown of a note kept as text.
     public init(
         source: NoteEditorSource,
         models: any ScreenModelFactory,
@@ -139,8 +142,4 @@ public final class MacNoteFocus: ObservableObject {
     public func end() {
         guard isEditing, let view = editor?.textView else { return }
         view.window?.makeFirstResponder(nil)
-    }
-
-    /// Whether ⌘Z has an edit of the note to take back.
-    public var canUndo: Bool { editor?.canUndo ?? false }
-}
+    }}

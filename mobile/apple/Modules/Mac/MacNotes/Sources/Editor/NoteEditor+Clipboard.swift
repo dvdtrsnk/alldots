@@ -64,6 +64,10 @@ extension NoteEditor {
             paste(address, over: selection)
             return
         }
+        if let text, blockSelection == nil, rows.rows[rows.index(at: selection.location)].block.isCodePanel {
+            let lines = NoteFragment.split(text).joined(separator: "\n")
+            return replace([(selection, [NoteFragment.block(.text, [NoteEditorRun(lines, code: true)])])])
+        }
         let blocks = isPlain ? text.map(NoteFragment.lines) ?? [] : fragment(on: pasteboard)
         guard !blocks.isEmpty else { return }
         if let indices = blockSelection?.indices(in: rows) {
@@ -74,7 +78,8 @@ extension NoteEditor {
     }
 
     private func fragment(on pasteboard: NSPasteboard) -> [NoteEditorBlock] {
-        if let data = pasteboard.data(forType: .noteBlocks), let clip = try? JSONDecoder().decode(NoteClip.self, from: data) {
+        if let data = pasteboard.data(forType: .noteBlocks),
+           let clip = try? JSONDecoder().decode(NoteClip.self, from: data) {
             return clip.blocks(for: options.noteId)
         }
         if let html = pasteboard.string(forType: .html) {
@@ -99,13 +104,31 @@ extension NoteEditor {
         }
     }
 
-    /// Pastes `blocks` as blocks of their own under the row at `index`.
+    /// Pastes `blocks` as blocks of their own under the row at `index` and what is under it, hidden or not.
     private func pasteBlocks(_ blocks: [NoteEditorBlock], after index: Int) {
         let row = rows.rows[index].block
+        guard let place = state.blocks.firstIndex(where: { $0.id == row.id }) else { return }
+        let last = state.blocks[NoteOutline.subtreeEnd(of: place, in: state.blocks) - 1]
         blockSelection = nil
-        let caret = NoteEditorCaret(blockId: row.id, offset: row.length)
-        let joins = row.type == .page ? [] : [NoteFragment.block(.text, [])]
-        send(.typing(.replaceRange(start: caret, end: caret, blocks: joins + blocks)))
+        insert(blocks, below: last, indent: row.indent)
+    }
+
+    /// Moves the selected text to `place`, which is outside of it, as one edit: it is taken out first, so a subpage
+    /// in it is moved and not copied. A place in the block the text ends in is in the block it starts in afterwards.
+    func moveSelection(to place: NoteEditorCaret) {
+        guard let text = selectedCarets else { return }
+        let blocks = NoteFragment.cut(state.blocks, from: text.start, to: text.end)
+        var target = place
+        if place.blockId == text.end.blockId, place.offset >= text.end.offset {
+            let first = state.blocks.first { $0.id == text.start.blockId }
+            let joins = first?.type != .page && text.start.blockId != text.end.blockId
+            target.offset -= text.end.offset - (joins || text.start.blockId == text.end.blockId ? text.start.offset : 0)
+            if joins { target.blockId = text.start.blockId }
+        }
+        send([
+            .typing(.replaceRange(start: text.start, end: text.end)),
+            .typing(.replaceRange(start: target, end: target, blocks: blocks))
+        ])
     }
 
     /// Text dropped on the note is pasted where it is dropped; text dragged inside the note moves there.
@@ -115,11 +138,8 @@ extension NoteEditor {
         let isMove = (sender.draggingSource as? NSTextView) === textView
             && sender.draggingSourceOperationMask.contains(.move)
         if isMove {
-            guard location < source.location || location > source.upperBound, let carets = selectedCarets else {
-                return false
-            }
-            let blocks = NoteFragment.cut(state.blocks, from: carets.start, to: carets.end)
-            replace([(NSRange(location: location, length: 0), blocks), (source, [])])
+            guard location < source.location || location > source.upperBound else { return false }
+            moveSelection(to: rows.caret(at: location))
             return true
         }
         let blocks = fragment(on: sender.draggingPasteboard)

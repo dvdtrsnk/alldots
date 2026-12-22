@@ -7,8 +7,8 @@ public enum MacNotesPages: MacAreaPages {
 
     public static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
         switch destination {
-        case .note(let itemId, let trail, let focusTitle):
-            AnyView(MacNotePage(itemId: itemId, trail: trail, focusTitle: focusTitle, models: models))
+        case .note(let itemId, _, let focusTitle):
+            AnyView(MacNotePage(itemId: itemId, focusTitle: focusTitle, models: models))
         default: nil
         }
     }

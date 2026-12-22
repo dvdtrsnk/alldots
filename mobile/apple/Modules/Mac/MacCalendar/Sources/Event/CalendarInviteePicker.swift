@@ -48,6 +48,7 @@ private struct CalendarInviteeList: View {
             .textFieldStyle(.plain)
             .focused($isSearching)
             .macInitialFocus($isSearching)
+            .onSubmit { state.rows.first { $0.address != nil && !$0.picked }.map(choose) }
             .padding(10)
             .accessibilityIdentifier(MacCalendarIdentifiers.inviteeSearch)
             Divider()
@@ -170,6 +171,8 @@ private extension CalendarInviteeList {
                 Picker(selection: Binding(
                     get: { state.mailboxId }, set: { $0.map { store.send(.selectMailbox($0)) } }
                 )) {
+                    // Nothing is sent before one is chosen, so an empty choice says what to choose.
+                    if state.mailboxId == nil { Text("invitees.mailbox", bundle: .module).tag(String?.none) }
                     ForEach(state.mailboxes) { Text(verbatim: $0.address).tag(String?.some($0.id)) }
                 } label: {
                     Text("invitees.mailbox", bundle: .module)

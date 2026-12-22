@@ -33,7 +33,16 @@ sealed interface InboxAction {
     /** Discards the top card without writing anything. */
     data object Reject : InboxAction
 
-    /** Returns the last decided card to the stack. */
+    /**
+     * Decides the card [cardId] wherever it is in the stack, for a screen that lists the cards beside the one shown:
+     * as [Approve] when [approve] is `true`, as [Reject] otherwise.
+     */
+    data class Decide(val cardId: String, val approve: Boolean) : InboxAction
+
+    /** The person looks at the card [cardId], so the items its fields offer are asked for as those of the top cards. */
+    data class Show(val cardId: String) : InboxAction
+
+    /** Returns the last decided card to the stack; a decided request of Semp cannot be taken back. */
     data object Undo : InboxAction
 
     /** Returns the card to the last proposal of Semp. */
@@ -41,6 +50,12 @@ sealed interface InboxAction {
 
     /** Asks Semp to compute the card again. */
     data class Recompute(val cardId: String) : InboxAction
+
+    /**
+     * Asks what the approval of [cardId], the last decision, created, for a screen that can wait for it: the device
+     * takes an approval at once, before the server has made anything. The answer comes as [InboxState.result].
+     */
+    data class FindResult(val cardId: String) : InboxAction
 
     /** Opens the item the last decision created. */
     data object OpenResult : InboxAction

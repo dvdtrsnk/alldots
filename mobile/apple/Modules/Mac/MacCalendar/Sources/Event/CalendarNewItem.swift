@@ -30,6 +30,8 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     @Published var isFlagged = false
     /// When the item is, as the form was handed over.
     private(set) var draft: CalendarDraft?
+    private var following: AnyCancellable?
+    private var observing: Task<Void, Never>?
 
     // MARK: - Constants
     /// An event repeats at most monthly; the server has no yearly rule for it.
@@ -39,6 +41,8 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     init(model: any NewItemScreenModel) {
         store = Store(model)
     }
+
+    deinit { observing?.cancel() }
 
     // MARK: - Methods
     var hasTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -85,6 +89,15 @@ final class CalendarNewItem: ObservableObject, Identifiable {
             flagged: !isEvent && isFlagged,
             repeatEnd: repeats ? repeatEnd ?? "" : ""
         )))
+    }
+
+    /// Follows the creation without a page, and says so when it is refused.
+    func followAlone(asker: any CalendarAsking = CalendarAlerts()) {
+        guard observing == nil else { return }
+        observing = Task { [store] in await store.observe() }
+        following = store.$state.map(\.phase).removeDuplicates().sink { phase in
+            if case .failed(let failure) = phase { asker.tell(failure, near: nil) { } }
+        }
     }
 
     static func name(of rule: NewItemRepeat) -> String {

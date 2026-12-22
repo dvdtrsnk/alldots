@@ -25,7 +25,8 @@ final class NoteFormatBar: ObservableObject {
 
     // MARK: - State
     unowned let editor: NoteEditor
-    private lazy var panel = NoteFloatingPanel(NoteFormatBarView(bar: self))
+    /// Made when it shows and let go when it hides: its view holds this object.
+    private var panel: NoteFloatingPanel?
     private var scrolling: AnyCancellable?
     private var isShown = false
 
@@ -37,7 +38,9 @@ final class NoteFormatBar: ObservableObject {
     // MARK: - Methods
     /// Shows the bar while some text is selected and the pointer is done selecting it.
     func update(isTracking: Bool = false) {
-        let stretches = editor.isFocused && editor.blockSelection == nil && !isTracking ? editor.selectedStretches : []
+        guard editor.isFocused, editor.blockSelection == nil, !isTracking,
+              editor.textView.window?.isKeyWindow == true else { return hide() }
+        let stretches = editor.selectedStretches
         guard !stretches.isEmpty, !editor.linkEditor.isOpen, !editor.textView.hasMarkedText() else { return hide() }
         let format = editor.selectedFormat
         if format != self.format { self.format = format }
@@ -55,7 +58,17 @@ final class NoteFormatBar: ObservableObject {
         isShown = false
         scrolling = nil
         palette = nil
-        panel.hide()
+        dropPanel()
+    }
+
+    private func dropPanel() {
+        panel?.hide()
+        panel = nil
+    }
+
+    func showTypes() {
+        guard let frame = panel?.frame else { return }
+        editor.popUpTypes(at: NSPoint(x: frame.minX, y: frame.minY - 4))
     }
 
     private func place() {
@@ -64,9 +77,11 @@ final class NoteFormatBar: ObservableObject {
         let range = view.selectedRange()
         let start = view.caretRect(at: range.location)
         let end = view.caretRect(at: range.upperBound)
-        guard view.visibleRect.intersects(start.union(end).insetBy(dx: -1, dy: 0)) else { return panel.hide() }
+        guard view.visibleRect.intersects(start.union(end).insetBy(dx: -1, dy: 0)) else { return dropPanel() }
         let left = abs(start.midY - end.midY) < 2 ? start.minX : min(start.minX, end.minX)
         let top = max(start.minY, view.visibleRect.minY)
+        let panel = panel ?? NoteFloatingPanel(NoteFormatBarView(bar: self))
+        self.panel = panel
         panel.show(
             beside: NSRect(x: left - 8, y: top, width: 1, height: max(end.maxY - top, 1)), of: view, prefersAbove: true
         )
@@ -112,7 +127,7 @@ struct NoteFormatBarView: View {
 private extension NoteFormatBarView {
 
     @ViewBuilder var tools: some View {
-        Button { bar.editor.popUpTypes() } label: {
+        Button { bar.showTypes() } label: {
             HStack(spacing: 4) {
                 Text(verbatim: bar.kind?.title ?? String(localized: "notes.type.mixed", bundle: .module))
                     .font(MacTypography.body)

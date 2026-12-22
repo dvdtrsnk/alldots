@@ -1,3 +1,4 @@
+import AppKit
 import CoreKit
 import DesignSystem
 import MacKit
@@ -8,17 +9,15 @@ struct MacNotePage: View {
 
     // MARK: - Dependencies
     let itemId: String
-    /// The titles of the pages above a subpage, outermost first; empty for the page of an item.
-    let trail: [String]
     let focusTitle: Bool
     let models: any ScreenModelFactory
 
     // MARK: - Body
     var body: some View {
-        // A subpage's title is its block in the page above, which renaming changes.
-        let source = NoteEditorSource.page(itemId: itemId, titleEditable: !trail.isEmpty)
+        // Only a subpage is renamed here, which its path tells once it is read.
+        let source = NoteEditorSource.page(itemId: itemId, titleEditable: true)
         NoteHost(model: { models.makeNoteEditor(source: source) }, content: { editor in
-            NotePageContent(editor: editor, source: source, trail: trail, focusTitle: focusTitle)
+            NotePageContent(editor: editor, itemId: itemId, source: source, focusTitle: focusTitle)
         })
     }
 }
@@ -27,8 +26,8 @@ private struct NotePageContent: View {
 
     // MARK: - Dependencies
     @ObservedObject var editor: NoteEditor
+    let itemId: String
     let source: NoteEditorSource
-    let trail: [String]
     let focusTitle: Bool
     @StateObject private var focus = MacNoteFocus()
 
@@ -38,22 +37,23 @@ private struct NotePageContent: View {
             VStack(alignment: .leading, spacing: 0) {
                 if editor.face.phase == .content {
                     NotePageHeader(
+                        itemId: itemId,
                         face: editor.face,
                         focusTitle: focusTitle,
                         focus: focus,
-                        onRename: { editor.send(.setTitle($0)) }
+                        onEdit: { editor.titleDraft = $0 },
+                        onLeave: { editor.rename() }
                     )
                 }
                 NoteBody(
                     editor: editor,
                     source: source,
-                    configuration: NoteConfiguration(trail: trail, minHeight: 280),
+                    configuration: NoteConfiguration(minHeight: 280),
                     focus: focus
                 )
             }
         }
-        .macPage(title: title, icon: MacPageIcon(symbol: "doc.text"), breadcrumb: trail.map { MacCrumb($0) })
-        .macSempSubject(subject)
+        .macPage(title: title, icon: MacPageIcon(symbol: "doc.text"), breadcrumb: breadcrumb)
         .macCommands(NoteCommands.all(editor))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacNotesIdentifiers.page)
@@ -64,17 +64,26 @@ private struct NotePageContent: View {
         editor.face.phase == .content ? editor.face.title : nil
     }
 
-    private var subject: SempTarget? { nil }
+    private var breadcrumb: [MacCrumb] {
+        editor.face.path.dropLast().map { step in
+            let destination = NoteLink.destination(step)
+            let name = step.title.isEmpty ? String(localized: "notes.page.untitled", bundle: .module) : step.title
+            return MacCrumb(step.journalPage == nil ? name : destination.kindTitle, destination: destination)
+        }
+    }
 }
 
 /// The title of a page of notes, editable when it is a subpage's, and the line under it.
 private struct NotePageHeader: View {
 
     // MARK: - Dependencies
+    let itemId: String
     let face: NoteFace
     let focusTitle: Bool
     let focus: MacNoteFocus
-    let onRename: (String) -> Void
+    /// The title as it is typed, and that the person left it.
+    let onEdit: (String) -> Void
+    let onLeave: () -> Void
 
     // MARK: - State
     @State private var title = ""
@@ -83,7 +92,7 @@ private struct NotePageHeader: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if face.titleEditable {
+            if isSubpage {
                 TextField(text: $title, axis: .vertical) { Text("notes.title.placeholder", bundle: .module) }
                     .textFieldStyle(.plain)
                     .font(MacTypography.pageTitle)
@@ -91,7 +100,10 @@ private struct NotePageHeader: View {
                     .onKeyPress(.return) { leaveTitle() }
                     .onKeyPress(.downArrow) { leaveTitle() }
                     .onKeyPress(.tab) { leaveTitle() }
-                    .onChange(of: isTitleFocused) { _, isFocused in if !isFocused { rename() } }
+                    .onChange(of: isTitleFocused) { _, isFocused in if !isFocused { onLeave() } }
+                    .onChange(of: title) { _, title in
+                        onEdit(title.replacingOccurrences(of: "\n", with: " "))
+                    }
                     .accessibilityIdentifier(MacNotesIdentifiers.title)
             } else if !face.title.isEmpty {
                 Text(verbatim: face.title)
@@ -109,32 +121,36 @@ private struct NotePageHeader: View {
         .onAppear {
             title = face.title
             focus.onLeaveUp = { isTitleFocused = true }
-            if focusTitle, face.titleEditable, face.title.isEmpty { isTitleFocused = true }
+            guard focusTitle, isSubpage, face.title.isEmpty else { return }
+            title = NoteTitleStart.typed.removeValue(forKey: itemId) ?? ""
+            isTitleFocused = true
+            guard !title.isEmpty else { return }
+            // A field selects its text as it takes the focus; typing goes on behind what is there.
+            DispatchQueue.main.async {
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
+            }
         }
-        .onDisappear { rename() }
+        .onDisappear { onLeave() }
         .onChange(of: face.title) { _, next in if !isTitleFocused { title = next } }
     }
 
+    private var isSubpage: Bool { !face.path.isEmpty }
+
     private func leaveTitle() -> KeyPress.Result {
-        rename()
+        onLeave()
         focus.begin()
         return .handled
-    }
-
-    private func rename() {
-        guard face.titleEditable, title != face.title else { return }
-        onRename(title.replacingOccurrences(of: "\n", with: " "))
     }
 }
 
 /// "Edited 5 minutes ago · 120 words".
 enum NoteMeta {
 
-    static func line(wordCount: Int, lastEditedAt: String?, now: Date = .now) -> String {
+    static func line(wordCount: Int, lastEditedAt: String?) -> String {
         let words = String(format: String(localized: "notes.meta.words", bundle: .module), locale: .current, wordCount)
         guard let edited = lastEditedAt.flatMap(date) else { return words }
         let format = String(localized: "notes.meta.edited", bundle: .module)
-        return String(format: format, locale: .current, relative(edited, now: now), words)
+        return String(format: format, locale: .current, relative(edited), words)
     }
 
     private static func date(_ iso: String) -> Date? {
@@ -143,8 +159,8 @@ enum NoteMeta {
     }
 
     /// "just now" within a minute, otherwise as the system says how long ago something was.
-    private static func relative(_ date: Date, now: Date) -> String {
-        if abs(date.timeIntervalSince(now)) < 60 { return String(localized: "notes.meta.justNow", bundle: .module) }
+    private static func relative(_ date: Date) -> String {
+        if abs(date.timeIntervalSinceNow) < 60 { return String(localized: "notes.meta.justNow", bundle: .module) }
         let style = Date.RelativeFormatStyle(presentation: .named)
         return date.formatted(style)
     }
