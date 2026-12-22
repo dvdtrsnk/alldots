@@ -437,7 +437,13 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
         return heldWrites.removeFirstOrNull()?.await() ?: writeAnswer
     }
 
-    override suspend fun tasks(projectId: String) = tasksAnswer
+    /** Runs before the tasks are answered, to hold the rest of a load. */
+    var beforeTasks: suspend () -> Unit = {}
+
+    override suspend fun tasks(projectId: String): RepositoryResult<List<SempProjectTask>> {
+        beforeTasks()
+        return tasksAnswer
+    }
 
     override suspend fun setTaskEnabled(taskId: String, enabled: Boolean): RepositoryResult<Unit> {
         taskWrites += taskId to enabled

@@ -104,28 +104,34 @@ class SempProjectAgentViewModel internal constructor(
         update { SempProjectAgentState() }
         loadJob = viewModelScope.launch {
             access?.refresh()
+            val before = document
             val guidance = guarded { cases.load.guidance(projectId) }
             val name = guarded { cases.load.projectName(projectId) }
-            val drift = guarded { cases.load.drift(projectId) }
             val runs = guarded { cases.runs(projectId) }
             managedAsked = mayManage
-            val (listed, managed) = writes.settled {
-                guarded { cases.tasks.tasks(projectId) } to if (managedAsked) tools.read() else null
+            val (drift, listed, managed) = writes.settled {
+                Triple(
+                    guarded { cases.load.drift(projectId) },
+                    guarded { cases.tasks.tasks(projectId) },
+                    if (managedAsked) tools.read() else null,
+                )
             }
             if (guidance !is RepositoryResult.Content) {
                 val kind = (guidance as? RepositoryResult.Failure)?.kind
                 update { it.copy(phase = SempAgentPhase.ERROR, failure = kind) }
                 return@launch
             }
-            // Instructions that were not saved are saved against the version they were written over.
-            if (unsaved == null) document = guidance.value
+            // Instructions that were not saved are saved against the version they were written over, and a version that
+            // was saved while the page loaded is newer than the one read.
+            val shown = document?.takeIf { unsaved != null || it !== before } ?: guidance.value
+            document = shown
             finding = (drift as? RepositoryResult.Content)?.value?.findings?.firstOrNull()
             val optional = listOf(drift, listed, runs)
             update {
                 it.copy(
                     phase = SempAgentPhase.READY,
                     projectName = (name as? RepositoryResult.Content)?.value,
-                    sections = (unsaved ?: guidance.value.guidance).toSections(),
+                    sections = (unsaved ?: shown.guidance).toSections(),
                     saveState = when {
                         unsaved == null -> SempSaveState.IDLE
                         saveJob?.isActive == true -> SempSaveState.SAVING
@@ -218,8 +224,12 @@ class SempProjectAgentViewModel internal constructor(
         return content is SempGuidanceSave.Saved && unsaved != null
     }
 
+    /**
+     * Answers the finding. While instructions wait to be saved it is not answered, because an answer that adds its line
+     * gives them a new version, which the waiting text was not written over.
+     */
     private fun resolve(answer: SempDriftAnswer) {
-        val current = finding ?: return
+        val current = finding?.takeIf { unsaved == null } ?: return
         val choice = when (answer) {
             SempDriftAnswer.ALLOW -> SempDriftChoice.ALLOW
             SempDriftAnswer.FORBID -> SempDriftChoice.FORBID
@@ -230,20 +240,25 @@ class SempProjectAgentViewModel internal constructor(
             val result = guarded { cases.edit.resolveDrift(projectId, current, choice, document?.updatedAt) }
             currentCoroutineContext().ensureActive()
             val content = (result as? RepositoryResult.Content)?.value
-            if (content == null) {
-                update { it.copy(saveState = SempSaveState.FAILED) }
-                return@launch
-            }
-            val taken = content.document()
-            document = taken
             if (content is SempGuidanceSave.Saved) finding = null
-            update {
-                it.copy(
-                    saveState = if (content is SempGuidanceSave.Saved) SempSaveState.SAVED else SempSaveState.CONFLICT,
-                    sections = taken.guidance.toSections(),
-                    finding = finding?.toFinding(),
-                )
-            }
+            writes.add()
+            update { it.copy(finding = finding?.toFinding(), changeFailed = it.changeFailed || content == null) }
+            // A part typed meanwhile is being saved against the version it was written over.
+            if (unsaved == null) resolved(content)
+        }
+    }
+
+    private fun resolved(content: SempGuidanceSave?) {
+        document = content?.document() ?: document
+        update {
+            it.copy(
+                saveState = when (content) {
+                    is SempGuidanceSave.Saved -> SempSaveState.SAVED
+                    is SempGuidanceSave.Conflict -> SempSaveState.CONFLICT
+                    null -> SempSaveState.IDLE
+                },
+                sections = document?.guidance?.toSections() ?: it.sections,
+            )
         }
     }
 }

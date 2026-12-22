@@ -44,8 +44,9 @@ struct SempSectionEditor: View {
         .onChange(of: focused) { _, isFocused in
             if !isFocused { save(draft) }
         }
-        .onChange(of: text) { _, newText in
-            if !focused { draft = newText }
+        .onChange(of: text) { oldText, newText in
+            // A field that is focused but unchanged takes the newer text too, or leaving it would save the older one.
+            if !focused || draft == oldText { draft = newText }
         }
         .onDisappear { save(draft) }
     }

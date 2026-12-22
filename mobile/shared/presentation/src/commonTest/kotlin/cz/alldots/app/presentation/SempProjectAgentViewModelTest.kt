@@ -245,6 +245,64 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `instructions saved while the page loads again are not replaced by the older ones it read`() =
+        runTest(dispatcher) {
+            val fake = FakeSempProjectAgentRepository()
+            val vm = agent(fake)
+            runCurrent()
+            val rest = CompletableDeferred<Unit>()
+            fake.beforeTasks = { rest.await() }
+
+            vm.onAction(SempProjectAgentAction.Retry)
+            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            runCurrent()
+            rest.complete(Unit)
+            runCurrent()
+
+            assertEquals("Mine", vm.state.value.sections.purpose)
+            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Short"))
+            runCurrent()
+            assertEquals(SempGuidance("Mine", "- read", "", "Short") to "v2", fake.saves.last())
+            vm.close()
+        }
+
+    @Test fun `a finding is not answered while instructions wait to be saved`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        fake.driftAnswer = RepositoryResult.Content(SempDrift("v1", listOf(behaviorFinding)))
+        fake.saveAnswer = sempFailure()
+        val vm = agent(fake)
+        runCurrent()
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+        runCurrent()
+
+        vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+        runCurrent()
+
+        assertTrue(fake.resolutions.isEmpty())
+        assertEquals("Mine", vm.state.value.sections.purpose)
+        assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+        vm.close()
+    }
+
+    @Test fun `a part typed while a finding is answered keeps the version it was written over`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        fake.driftAnswer = RepositoryResult.Content(SempDrift("v1", listOf(behaviorFinding)))
+        fake.saveAnswer = sempFailure()
+        val vm = agent(fake)
+        runCurrent()
+
+        vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+        runCurrent()
+        assertNull(vm.state.value.finding)
+        assertEquals("Mine", vm.state.value.sections.purpose)
+        vm.onAction(SempProjectAgentAction.RetrySave)
+        runCurrent()
+
+        assertEquals(listOf<String?>("v1", "v1"), fake.saves.map { it.second })
+        vm.close()
+    }
+
     @Test fun `a task switched twice sends one choice after the other and shows what the server took`() =
         runTest(dispatcher) {
             val cases = listOf(
@@ -331,7 +389,8 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
             runCurrent()
             assertTrue(fake.resolutions.isEmpty())
-            assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+            assertEquals(SempSaveState.IDLE, vm.state.value.saveState)
+            assertTrue(vm.state.value.changeFailed)
 
             vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.DISMISS))
             runCurrent()
