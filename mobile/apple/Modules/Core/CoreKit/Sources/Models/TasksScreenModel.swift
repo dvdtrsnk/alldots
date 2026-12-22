@@ -139,15 +139,17 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     }
 }
 
-/// A task just moved to the trash, which the person can still bring back.
+/// A task just moved to the trash, which the person can still bring back; the first of `count` deleted together.
 public struct DeletedTask: Equatable, Sendable {
 
     public let id: String
     public let title: String
+    public let count: Int
 
-    public init(id: String, title: String) {
+    public init(id: String, title: String, count: Int = 1) {
         self.id = id
         self.title = title
+        self.count = count
     }
 }
 
@@ -295,6 +297,8 @@ public enum TasksAction: Equatable, Sendable {
     case flag(taskId: String, flagged: Bool)
     /// Moves the task, with every task below it, to the trash; it is offered back for a moment.
     case delete(taskId: String)
+    /// Moves the tasks, each with every task below it, to the trash as one gesture, which one undo takes back.
+    case deleteAll(taskIds: [String])
     /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back.
     indirect case batch([TasksAction])
     /// Makes the task a subtask of the task shown above it on its level.
@@ -310,6 +314,15 @@ public enum TasksAction: Equatable, Sendable {
     /// task above it.
     case moveTask(
         taskId: String,
+        section: TaskSectionKind,
+        afterTaskId: String?,
+        beforeTaskId: String?,
+        ontoTaskId: String?
+    )
+    /// The tasks dragged together, in the order they are shown, to one place as `moveTask` says; one undo takes the
+    /// whole move back.
+    case moveTasks(
+        taskIds: [String],
         section: TaskSectionKind,
         afterTaskId: String?,
         beforeTaskId: String?,

@@ -83,7 +83,7 @@ public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
 }
 
 /// A project's path of names, the way every place that shows projects words it: "Parent > Child". Searching by path
-/// is the shared layer's (`pathMatches`), never done here.
+/// is the shared layer's: `matches(_:search:)` asks it.
 public enum ProjectPath {
 
     /// What tells the names above a project from its own.

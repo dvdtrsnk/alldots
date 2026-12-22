@@ -82,6 +82,12 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// A change of an occurrence of a repeating event waits to be told whether it is for this occurrence alone or for
     /// the later ones too.
     public var askingScope: Bool
+    /// The task this task is a subtask of; `nil` for a task at the top and for an event.
+    public var parent: EntityRef?
+    /// A task that can have subtasks; a repeating one cannot.
+    public var canHaveSubtasks: Bool
+    /// The tasks below the task, each under its parent; empty until `loadSubtasks` asked for them.
+    public var subtasks: [SubtaskRow]
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -123,7 +129,10 @@ public struct ItemDetailsState: Equatable, Sendable {
         attendance: ItemAttendance? = nil,
         sentAnswer: AttendanceReply? = nil,
         repeating: Bool = false,
-        askingScope: Bool = false
+        askingScope: Bool = false,
+        parent: EntityRef? = nil,
+        canHaveSubtasks: Bool = false,
+        subtasks: [SubtaskRow] = []
     ) {
         self.phase = phase
         self.kind = kind
@@ -165,6 +174,36 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.sentAnswer = sentAnswer
         self.repeating = repeating
         self.askingScope = askingScope
+        self.parent = parent
+        self.canHaveSubtasks = canHaveSubtasks
+        self.subtasks = subtasks
+    }
+}
+
+/// A task below the one the details show, `depth` levels under its direct subtasks. `date` is `yyyy-MM-dd`.
+public struct SubtaskRow: Equatable, Sendable, Identifiable {
+
+    public let id: String
+    public let title: String
+    public let done: Bool
+    public let skipped: Bool
+    public let date: String?
+    public let depth: Int
+
+    public init(
+        id: String,
+        title: String,
+        done: Bool = false,
+        skipped: Bool = false,
+        date: String? = nil,
+        depth: Int = 0
+    ) {
+        self.id = id
+        self.title = title
+        self.done = done
+        self.skipped = skipped
+        self.date = date
+        self.depth = depth
     }
 }
 
@@ -268,6 +307,12 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case invite([Invitee], onlyOccurrence: Bool, mailboxId: String?)
     /// Removes the attendee with the address, with `onlyOccurrence` from this occurrence alone.
     case removeAttendee(address: String, onlyOccurrence: Bool)
+    /// Reads the tasks below the task and keeps following them; details that never ask show none.
+    case loadSubtasks
+    /// A new task below the task, on its day and in its project; a blank title adds nothing.
+    case addSubtask(String)
+    /// Finishes a task below the task, or opens a closed one again.
+    case toggleSubtask(taskId: String)
     /// Opens the People item of an attendee.
     case openPerson(String)
 }

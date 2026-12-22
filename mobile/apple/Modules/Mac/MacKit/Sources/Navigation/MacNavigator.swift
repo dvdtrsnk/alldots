@@ -23,10 +23,14 @@ public protocol MacNavigating: AnyObject {
     func create(_ what: MacQuickCreate)
     /// Closes the quick create panel.
     func endCreate()
+    /// The page in the peek of the window, nil while it is closed. A list shows the row it moves to there as well.
+    var peeked: MacDestination? { get }
 }
 
 // MARK: - Defaults
 extension MacNavigating {
+
+    public var peeked: MacDestination? { nil }
 
     public func toggleSemp() { showSemp(nil, about: []) }
 }
@@ -71,6 +75,9 @@ public struct MacNavigator {
     public func leave() { target?.leave() }
 
     public func closePeek() { target?.closePeek() }
+
+    /// See `MacNavigating.peeked`.
+    public var peeked: MacDestination? { target?.peeked }
 
     // MARK: - Panels
     /// Opens the Semp panel, on `place` when one is given, with `objects` attached to the next message.

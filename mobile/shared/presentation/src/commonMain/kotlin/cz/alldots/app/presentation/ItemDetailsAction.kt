@@ -103,6 +103,15 @@ sealed interface ItemDetailsAction {
     /** Removes the attendee with the address [address], with [onlyOccurrence] from this occurrence alone. */
     data class RemoveAttendee(val address: String, val onlyOccurrence: Boolean) : ItemDetailsAction
 
+    /** Reads the tasks below the task and keeps following them; a sheet that never asks shows none. */
+    data object LoadSubtasks : ItemDetailsAction
+
+    /** A new task below the task, on its day and in its project; a blank title adds nothing. */
+    data class AddSubtask(val title: String) : ItemDetailsAction
+
+    /** Finishes a task below the task, or opens a closed one again. */
+    data class ToggleSubtask(val taskId: String) : ItemDetailsAction
+
     /** Opens the People item [personId] of an attendee. */
     data class OpenPerson(val personId: String) : ItemDetailsAction
 }
