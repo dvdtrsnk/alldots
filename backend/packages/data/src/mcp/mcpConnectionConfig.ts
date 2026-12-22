@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ValidationError } from "../errors.js";
+import { currentOutboundAddressPolicy } from "../net/outboundAddressPolicy.js";
 import { isBaselineOutboundUrl } from "../net/storedOutboundUrl.js";
 
 const INHERITED_ENV_NAMES = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"];
@@ -71,8 +72,8 @@ export function assertValidMcpConnectionConfig(value: unknown): McpConnectionCon
 }
 
 /**
- * A valid shape and, for `sse`/`http`, a URL passing the stored outbound URL baseline. The factory uses the
- * shape-only `assertValidMcpConnectionConfig`.
+ * A valid shape and, for `sse`/`http`, a URL passing the stored outbound URL baseline (skipped under the test loopback
+ * policy). The factory uses the shape-only `assertValidMcpConnectionConfig`.
  */
 export function assertStorableMcpConnectionConfig(value: unknown): McpConnectionConfig {
   let config: McpConnectionConfig;
@@ -83,7 +84,11 @@ export function assertStorableMcpConnectionConfig(value: unknown): McpConnection
     // The public error body drops non-primitive `details` (the zod `issues`), which would hide `field`.
     throw new ValidationError(err.message, { field: "connectionConfig" });
   }
-  if (config.transport !== "stdio" && !isBaselineOutboundUrl(config.url)) {
+  if (
+    config.transport !== "stdio" &&
+    !currentOutboundAddressPolicy().isTestPolicy &&
+    !isBaselineOutboundUrl(config.url)
+  ) {
     throw new ValidationError(
       "MCP server connectionConfig 'url' must be an https URL to a public DNS host, without credentials or a port",
       {

@@ -16,8 +16,8 @@ import type { Pool } from "pg";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
 import { assertUuid, requireJsonObjectBody } from "./adapter/requestValidation.js";
 import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
-import { isRiskClass, RISK_CLASSES, runInTenant, type AiGatewayClientPort } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { isRiskClass, RISK_CLASSES, type AiGatewayClientPort } from "@alldots/shared";
+import { openRequestScope } from "./adapter/requestScope.js";
 import { logger } from "./logger.js";
 
 const MAX_BODY_BYTES = 1 * 1024 * 1024;
@@ -25,6 +25,20 @@ const MAX_BODY_BYTES = 1 * 1024 * 1024;
 const MCP_GRANTS_PATH = /^\/api\/projects\/([^/]+)\/mcp-grants(?:\/([^/]+))?$/;
 const MCP_TOOL_REGISTRATION_PATH = /^\/api\/mcp-tool-registrations\/([^/]+)$/;
 const MCP_SERVER_SYNC_PATH = /^\/api\/mcp-servers\/([^/]+)\/sync$/;
+
+export function isMcpGrantListPath(pathname: string): boolean {
+  const match = MCP_GRANTS_PATH.exec(pathname);
+  return match !== null && match[2] === undefined;
+}
+
+/** A grant's toggle and a tool's reclassification. */
+export function isMcpToolPatchPath(pathname: string): boolean {
+  return MCP_GRANTS_PATH.exec(pathname)?.[2] !== undefined || MCP_TOOL_REGISTRATION_PATH.test(pathname);
+}
+
+export function isMcpServerSyncPath(pathname: string): boolean {
+  return MCP_SERVER_SYNC_PATH.test(pathname);
+}
 
 /**
  * The "Tools" block of a project's AGENT page:
@@ -40,17 +54,19 @@ const MCP_SERVER_SYNC_PATH = /^\/api\/mcp-servers\/([^/]+)\/sync$/;
  * sync it asks the gateway for missing tool labels; that step never changes the answer and is
  * skipped without a gateway client.
  *
+ * The same routes serve a space to its owner, over the space's own servers.
+ *
  * Grant and reclassification writes go through `@alldots/data`'s `mcpAgentPageGrants.ts` wrappers;
  * the admin store is not exported from the package.
  */
 export function createMcpAgentPageRequestListener(pool: Pool, gateway?: AiGatewayClientPort) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
 
     try {
-      const identity = await authenticateRequest(pool, req);
+      const { identity, run } = await openRequestScope(pool, req, spaceId, "owner");
 
-      await runInTenant(identity.tenantId, async () => {
+      await run(async () => {
         const grantsMatch = url.pathname.match(MCP_GRANTS_PATH);
         if (grantsMatch) {
           // Group 1 is mandatory; group 2 is optional and the branches below distinguish on it.
@@ -184,8 +200,8 @@ export function createMcpAgentPageRequestListener(pool: Pool, gateway?: AiGatewa
    * unhandled rejection and exit the process. A synchronous boundary confines it to a 500 for the
    * one request.
    */
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(
         { errName: err instanceof Error ? err.name : typeof err },
         "Unhandled error in the request listener",

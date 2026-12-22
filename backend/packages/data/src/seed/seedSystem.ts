@@ -45,7 +45,7 @@ import { seedEmailModuleInTransaction } from "./seedEmailModule.js";
 import { seedInboxPipelineInTransaction } from "./seedInboxPipeline.js";
 import { INBOX_MODULE_ID } from "./inboxPipelineKeys.js";
 import { SEEDED_DEFAULT_INBOX_TYPES_KEY, SEEDED_DEFAULT_INBOX_TYPES_NAME } from "../inbox/defaultInboxTypes.js";
-import { seedMcpModuleInTransaction } from "./seedMcpModule.js";
+import { seedMcpModuleInTransaction, seedMcpServersDatabaseInTransaction } from "./seedMcpModule.js";
 import { seedCalendarsInTransaction } from "./seedCalendars.js";
 import { seedInvitationsDatabaseInTransaction } from "./seedInvitationsDatabase.js";
 import { seedRecipesModuleInTransaction } from "./seedRecipesModule.js";
@@ -359,7 +359,8 @@ async function seedSystemInTransaction(
 /**
  * What a space contains: the core databases without Health records and Journal, System settings with the given time
  * zone, the one calendar, the heartbeats of the task, transcription and drift-check modules on the Calendars project,
- * and the app module rows with only `transcripts` on. Everything else of a personal tenant is absent.
+ * the `mcpServers` database without an owning project, and the app module rows with only `transcripts` on. Everything
+ * else of a personal tenant is absent.
  */
 async function seedSpaceInTransaction(
   client: PoolClient,
@@ -455,5 +456,6 @@ async function seedSpaceInTransaction(
     actionConfig: { tasksDatabaseId: databases.tasks.id },
   });
 
+  await seedMcpServersDatabaseInTransaction(client);
   await seedAppModules(client, ["transcripts"]);
 }

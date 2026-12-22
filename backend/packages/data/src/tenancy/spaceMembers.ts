@@ -3,6 +3,7 @@ import { runInTenant } from "@alldots/shared";
 import { endMemberSourceOfTruthBindings } from "../calendar/calendarBindingStore.js";
 import { takeOverAfterCommittedChange } from "../calendar/calendarSourceTakeover.js";
 import { withTransaction } from "../db/pool.js";
+import { disconnectSpaceMcpServers } from "../mcp/mcpServerSpaceDisconnect.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import {
   endMembership,
@@ -89,7 +90,8 @@ export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): 
 
 /**
  * The owner becomes an `editor` and the chosen active member the owner, who also takes over the space's agents
- * (`handOverSpaceAgents`), in one transaction of the space.
+ * (`handOverSpaceAgents`), and the space's MCP servers lose their credentials (`disconnectSpaceMcpServers`), in one
+ * transaction of the space.
  */
 export async function transferSpaceOwnership(
   pool: Pool,
@@ -108,6 +110,7 @@ export async function transferSpaceOwnership(
       await setMembershipRole(client, action.spaceId, action.actorUserId, "editor");
       await setMembershipRole(client, action.spaceId, action.newOwnerUserId, "owner");
       await handOverSpaceAgents(client, { fromUserId: action.actorUserId, toUserId: action.newOwnerUserId });
+      await disconnectSpaceMcpServers(client);
     }),
   );
   await notifyMembershipChange(pool, {

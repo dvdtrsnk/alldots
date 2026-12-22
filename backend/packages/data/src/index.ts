@@ -720,6 +720,11 @@ export {
   type SyncMcpServerToolsResult,
 } from "./mcp/mcpSync.js";
 export { suggestMcpToolLabels } from "./mcp/mcpToolLabelSuggestion.js";
+export {
+  copyMcpServerToSpace,
+  type CopyMcpServerToSpaceInput,
+  type CopyMcpServerToSpaceResult,
+} from "./mcp/mcpServerSpaceCopy.js";
 export { getGrantedMcpAgentTools, type McpAgentToolProjection } from "./mcp/mcpAgentTools.js";
 export { resolveGrantedMcpTool, type McpToolInvocationTarget } from "./mcp/mcpToolInvocation.js";
 export {
