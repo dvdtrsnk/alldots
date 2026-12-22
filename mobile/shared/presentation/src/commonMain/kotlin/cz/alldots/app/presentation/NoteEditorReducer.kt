@@ -5,6 +5,7 @@ import cz.alldots.app.domain.note.NoteBlock
 import cz.alldots.app.domain.note.NoteCaret
 import cz.alldots.app.domain.note.NoteChange
 import cz.alldots.app.domain.note.NoteLinks
+import cz.alldots.app.domain.note.NoteMerge
 import cz.alldots.app.domain.note.NotePaste
 import cz.alldots.app.domain.note.NoteRanges
 import cz.alldots.app.domain.note.NoteRunStyles
@@ -108,7 +109,11 @@ internal object NoteEditorReducer {
 
     /** The typed text; a Markdown prefix at the start of a text block then turns it into its type. */
     private fun setRuns(blocks: List<NoteBlock>, action: NoteEditorAction.SetRuns): NoteReduction {
-        val typed = NoteStructure.setRuns(blocks, action.blockId, action.runs.map { it.toDomain() })
+        val runs = action.runs.map { it.toDomain() }
+        val from = action.from?.map { it.toDomain() }
+        val now = blocks.firstOrNull { it.id == action.blockId }?.runs.orEmpty()
+        val merged = if (from == null) runs else NoteMerge.runs(from, runs, now)
+        val typed = NoteStructure.setRuns(blocks, action.blockId, merged)
         val prefixed = if (action.appliesPrefix) NoteTyping.applyPrefix(typed, action.blockId) else null
         return prefixed?.moved()?.copy(typed = typed) ?: NoteReduction(typed)
     }

@@ -76,6 +76,9 @@ internal class NotePageStore(
     /** Counts what changed the blocks or their version, so a read answering after any of it is not applied. */
     private var generation = 0
 
+    /** Whether a change from elsewhere was not read as a change waited to be written; it is read after the write. */
+    private var missed = false
+
     /** Whether an edit, and not only its undo or redo, came since the last write. */
     private var edited = false
     private val writes = Mutex()
@@ -134,8 +137,10 @@ internal class NotePageStore(
             val unsent = NoteDocument.markdown(blocks, origin) != saved
             val owners = text?.takeIf { it != saved && !unsent }
             if (owners != null) apply(NoteSnapshot(null, null, owners, "", null), inPlace = true)
+            return
         }
-        if (host.state.saving || source is NoteEditorSource.Text) return
+        missed = host.state.saving
+        if (missed) return
         loadJob?.cancel()
         val seen = generation
         loadJob = host.scope.launch {
@@ -146,6 +151,8 @@ internal class NotePageStore(
             val news = (answered as? Answer.Done)?.value
                 ?.takeIf { current && it.isNews(host.state, etag, base) }
             if (news != null) apply(news, inPlace = true)
+            // What came meanwhile may be older than the change this answer was dropped for telling of.
+            if (!current && answered is Answer.Done) reread()
         }
     }
 
@@ -185,11 +192,21 @@ internal class NotePageStore(
 
     /**
      * Reads the page again after the server changed it; `false` when that failed. [inPlace] keeps the ids of the blocks
-     * that did not change, and the caret with them.
+     * that did not change, and the caret with them. [typedSince] is the Markdown whose write was not taken: what was
+     * typed after it is still in no write, so it is merged into the page read and written next.
      */
-    suspend fun refresh(inPlace: Boolean = false): Boolean = when (val answered = reads.fetch()) {
+    suspend fun refresh(
+        inPlace: Boolean = false,
+        typedSince: String? = null,
+    ): Boolean = when (val answered = reads.fetch()) {
         is Answer.Done -> {
+            val before = blocks
+            val typed = NoteDocument.markdown(blocks, origin)
             apply(answered.value, inPlace)
+            if (typedSince != null && typed != typedSince) {
+                val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
+                change(NoteMerge.adopt(before, merged).blocks)
+            }
             true
         }
         is Answer.Rejected -> {
@@ -224,7 +241,9 @@ internal class NotePageStore(
         }
     }
 
-    private suspend fun persist(ensurePage: Boolean): Boolean = writes.withLock {
+    private suspend fun persist(ensurePage: Boolean): Boolean = persistNow(ensurePage).also { if (missed) reread() }
+
+    private suspend fun persistNow(ensurePage: Boolean): Boolean = writes.withLock {
         val markdown = NoteDocument.markdown(blocks, origin)
         when {
             source is NoteEditorSource.Text -> {
@@ -258,7 +277,7 @@ internal class NotePageStore(
             }
             is Answer.Done -> when (val written = answered.value) {
                 PageWrite.Conflict -> {
-                    if (refresh()) host.update { it.reloaded() }
+                    if (refresh(typedSince = markdown)) host.update { it.reloaded() }
                     null
                 }
                 is PageWrite.Saved -> {

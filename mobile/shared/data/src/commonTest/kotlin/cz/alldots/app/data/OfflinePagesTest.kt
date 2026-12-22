@@ -37,6 +37,9 @@ private const val DAY_PATH = "/api/journal/periods/day/2026-11-23"
 private class PageServer : QueueSender {
     val pages = mutableMapOf<String, String>()
     private val versions = mutableMapOf<String, Int>()
+
+    /** What happens once a `PUT` was written and before its answer arrives. */
+    var afterPut: suspend () -> Unit = {}
     val sent = mutableListOf<String>()
     val scripted = mutableMapOf<Int, ApiResponse>()
     val gone = mutableSetOf<String>()
@@ -75,7 +78,7 @@ private class PageServer : QueueSender {
                 ApiResponse.Failure(FailureKind.REJECTED, 409)
             else -> {
                 put(itemId, request.body.orEmpty())
-                ApiResponse.Success(200, "{}", etag(itemId))
+                ApiResponse.Success(200, "{}", etag(itemId)).also { afterPut() }
             }
         }
     }
@@ -273,6 +276,18 @@ class OfflinePagesTest {
         layer.read(PAGE_SESSION, period, transmit)
         assertEquals(listOf("GET p1", "PUT p1"), server.sent)
         assertEquals(2, periodReads)
+    }
+
+    @Test fun `a page changed elsewhere before the answer of its write arrived is read again`() = runTest {
+        val layer = layer()
+        val page = layer.pages.read("p1").content()
+        server.afterPut = {
+            server.put("p1", "Mine and theirs")
+            layer.frameArrived(SyncFrame.PageChanged("p1").keptChange())
+        }
+        layer.pages.write("p1", "Mine", page.etag, page.markdown)
+        assertEquals("Mine and theirs", layer.pages.read("p1").content().markdown)
+        assertEquals(listOf("GET p1", "PUT p1", "GET p1"), server.sent)
     }
 
     @Test fun `a write saved without a version keeps the version it was written against`() = runTest {

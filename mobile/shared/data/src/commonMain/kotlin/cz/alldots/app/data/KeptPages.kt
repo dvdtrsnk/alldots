@@ -321,9 +321,10 @@ private class PageSync(private val store: OfflineStore, private val state: Layer
     /** One write of [text]; a page without a version reads the server first, as does a stale one before the [last]. */
     private suspend fun attempt(writing: PageWriting, page: KeptPage, text: String, last: Boolean): Attempt {
         val etag = page.etag ?: return rebased(writing, page, text)
+        val sentAt = state.locked { state.freshness.signal }
         val answer = send(writing.sender, page.itemId, text, etag)
         return when {
-            answer is ApiResponse.Success -> saved(writing.account, page, text, answer.etag ?: etag)
+            answer is ApiResponse.Success -> saved(writing.account, page, text, answer.etag ?: etag, sentAt)
             answer.waits() -> Attempt.Waits
             answer.isGone() -> gone(writing.account, page.itemId)
             !answer.isStale() -> refused(writing.account, page, text, answer.failureKind())
@@ -332,12 +333,22 @@ private class PageSync(private val store: OfflineStore, private val state: Layer
         }
     }
 
-    /** The server holds [text] at [etag]: it is the base and stays fresh; every other kept answer turns stale. */
-    private suspend fun saved(account: String, page: KeptPage, text: String, etag: String): Attempt {
+    /**
+     * The server holds [text] at [etag]: it is the base and stays fresh, unless a change was told since [sentAt], when
+     * the write went out, which may be one that followed it; every other kept answer turns stale.
+     */
+    private suspend fun saved(
+        account: String,
+        page: KeptPage,
+        text: String,
+        etag: String,
+        sentAt: FreshnessStamp,
+    ): Attempt {
         store.pages.keep(account, page.copy(base = text, etag = etag, local = null))
         state.locked {
+            val isLast = state.freshness.signal == sentAt
             state.freshness.wrote()
-            state.freshness.kept(account, pageKey(page.itemId), state.freshness.signal)
+            state.freshness.kept(account, pageKey(page.itemId), if (isLast) state.freshness.signal else sentAt)
         }
         return Attempt.Saved(etag, text)
     }
