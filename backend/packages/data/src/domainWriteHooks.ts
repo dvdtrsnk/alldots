@@ -387,7 +387,7 @@ const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook]
 ];
 
 const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHook])[] = [
-  // The settings item of a space is refused before the restore looks at its row.
+  // The settings item of a space is refused before the restore locks its row.
   [SYSTEM_SETTINGS_MODULE_ID, spaceSettingsItemRestorePreLockHook],
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
   // See the update hook of the same name.

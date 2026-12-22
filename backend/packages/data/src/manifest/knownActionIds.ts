@@ -28,7 +28,7 @@ import { PEOPLE_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { JOURNAL_EVENT_LINKS_OWNER_PROCESS } from "../journal/journalOwnerProcesses.js";
 import { TASKS_DAY_ROLLOVER_ACTION_ID } from "../tasks/tasksDayRolloverAction.js";
 import { JOURNAL_WEEKLY_CLEANUP_ACTION_ID } from "../journal/journalWeeklyCleanupKeys.js";
-import { SPACE_SETTINGS_OWNER_PROCESS } from "../systemSettings.js";
+import { SPACE_SETTINGS_OWNER_PROCESS } from "../tenancy/spaceSettingsGuard.js";
 
 /**
  * Hand-maintained list of every `*_ACTION_ID`, the default `moduleRegistry.checkDrift` diffs live

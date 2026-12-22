@@ -202,11 +202,11 @@ Recipes, Sleep, Journal or Health records. `seedSystem` chooses between this see
 
 After the seed the settings item of a space has one writer, the owner's `PATCH /api/spaces/:spaceId`. Its `name` and
 `timezone` are system properties of the process `spaceSettings`, which `updateSpace` names for the zone, so the choke
-point refuses every person, the owner included, and every agent the create and the change of an item of that database
-with 403 `owner_violation`. A delete hook and a restore pre-lock hook (`tenancy/spaceSettingsGuard.ts`) refuse its
-trash and its restore with the same answer, and a delete approval guard refuses an agent's delete before an approval
-request exists. An item that cannot be trashed is never purged. In a personal tenant both properties are the user's
-and the item routes write them.
+point refuses every member who may write, the owner included, and every agent the create and the change of an item of
+that database with 403 `owner_violation`. A delete hook and a restore pre-lock hook (`tenancy/spaceSettingsGuard.ts`)
+refuse its trash and its restore with the same answer, and a delete approval guard refuses an agent's delete before an
+approval request exists. An item that cannot be trashed is never purged. In a personal tenant both properties are the
+user's and the item routes write them.
 
 `createSpace(pool, { ownerUserId, name })` (`tenancy/createSpace.ts`) creates a space in this order:
 

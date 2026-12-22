@@ -5,15 +5,12 @@ import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { enqueueTenantSearchReindex } from "../search/itemSearchFanout.js";
-import {
-  getSystemSettingsDatabaseId,
-  getSystemSettingsItemId,
-  SPACE_SETTINGS_OWNER_PROCESS,
-} from "../systemSettings.js";
+import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../systemSettings.js";
 import { assertValidTimezone } from "../timezone.js";
 import { normalizeSpaceName } from "./createSpace.js";
 import { lockSpaceForMembershipChange, lockSpaceMemberships, requireSpaceOwner } from "./membershipsStore.js";
 import { updateSpaceProfile } from "./spaceProfilesStore.js";
+import { SPACE_SETTINGS_OWNER_PROCESS } from "./spaceSettingsGuard.js";
 
 const COLOR_PATTERN = /^#[0-9A-F]{6}$/;
 const ICON_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;

@@ -13,6 +13,9 @@ import type {
 import { ForbiddenError } from "../errors.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
 
+/** Owner of every System settings property of a space. After the seed only `updateSpace` writes them, and only the zone. */
+export const SPACE_SETTINGS_OWNER_PROCESS = "spaceSettings";
+
 const SPACE_SETTINGS_REFUSAL: ItemDeleteApprovalRefusal = {
   message: "The settings of a space are changed by its owner through the space itself",
   code: "owner_violation",
@@ -28,7 +31,7 @@ export const spaceSettingsItemDeleteHook: ItemDeleteHook = async ({ client, data
   if (database.ownerModuleId === SYSTEM_SETTINGS_MODULE_ID) await assertNotSpace(client);
 };
 
-/** Before the lookup, so a restore of the live item is refused too instead of answered as done. */
+/** Before the row is locked, so a restore of the live item is refused too instead of answered as done. */
 export const spaceSettingsItemRestorePreLockHook: ItemRestorePreLockHook = ({ client }) => assertNotSpace(client);
 
 /** An agent's trash is refused when it is asked for, so no approval request is queued for it. */
