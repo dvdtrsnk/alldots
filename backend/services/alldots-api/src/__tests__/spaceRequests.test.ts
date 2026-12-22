@@ -22,6 +22,7 @@ import {
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { describeWritesHeldThroughDemotion, type HeldWriteCase } from "./heldRequest.js";
 
 // A request in a space reaches the space's rows through a membership read at the edge and again in every
 // transaction; the rows of a user's personal tenant and of other spaces stay out of reach.
@@ -33,6 +34,7 @@ const moduleRegistry = await loadFullModuleRegistry();
 const errorBody = z.object({ error: z.object({ code: z.string() }) }).strict();
 const databaseList = z.object({ databases: z.array(z.object({ id: z.string(), key: z.string().nullable() })) });
 const itemBody = z.object({ id: z.string(), version: z.string(), properties: z.record(z.string(), z.unknown()) });
+const createdDatabase = z.object({ id: z.string() });
 const relationList = z.object({ relations: z.array(z.object({ targetItemId: z.string() })) });
 
 interface Caller {
@@ -485,4 +487,111 @@ describe("requests in a space", () => {
       expect(stored.rows[0]?.properties.name).toBe("Before demotion");
     });
   });
+
+  async function archivedDatabase(): Promise<string> {
+    const created = await inSpace(space.editor, "POST", "/databases", { name: "Packing lists" });
+    expect(created.status).toBe(201);
+    const { id } = createdDatabase.parse(await created.json());
+    expect((await inSpace(space.editor, "DELETE", `/databases/${id}`)).status).toBe(200);
+    return id;
+  }
+
+  async function trashedTask(): Promise<string> {
+    const task = await createTask(space.editor, "Trashed task");
+    expect((await inSpace(space.editor, "DELETE", `/items/${task.id}`)).status).toBe(200);
+    return task.id;
+  }
+
+  const isArchived = async (databaseId: string): Promise<boolean | undefined> =>
+    (
+      await adminPool.query<{ archived: boolean }>(
+        "SELECT archived_at IS NOT NULL AS archived FROM databases WHERE tenant_id = $1 AND id = $2",
+        [space.id, databaseId],
+      )
+    ).rows[0]?.archived;
+
+  const isTrashed = async (itemId: string): Promise<boolean | undefined> =>
+    (
+      await adminPool.query<{ trashed: boolean }>(
+        "SELECT deleted_at IS NOT NULL AS trashed FROM items WHERE tenant_id = $1 AND id = $2",
+        [space.id, itemId],
+      )
+    ).rows[0]?.trashed;
+
+  /** A series that ended with its only occurrence, which is done, so an edit of it writes the template alone. */
+  async function endedTaskSeries(): Promise<string> {
+    const created = await inSpace(space.editor, "POST", `/databases/${space.tasksDatabaseId}/items`, {
+      properties: { name: "Water the plants", date: "2026-10-22" },
+    });
+    expect(created.status).toBe(201);
+    const task = itemBody.parse(await created.json());
+    const repeated = await inSpace(space.editor, "PUT", `/tasks/${task.id}/recurrence`, {
+      mode: "fixed",
+      rule: { kind: "days", interval: 1, count: 1 },
+    });
+    expect(repeated.status).toBe(200);
+    const current = itemBody.parse(await repeated.json());
+    const done = await inSpace(space.editor, "PATCH", `/items/${task.id}`, {
+      properties: { status: "done" },
+      ifVersion: current.version,
+    });
+    expect(done.status).toBe(200);
+    return z.string().parse(current.properties.seriesId);
+  }
+
+  const templateNames = async (seriesId: string): Promise<(string | null)[]> =>
+    (
+      await adminPool.query<{ name: string | null }>(
+        "SELECT template->>'name' AS name FROM task_recurrence WHERE tenant_id = $1 AND series_id = $2",
+        [space.id, seriesId],
+      )
+    ).rows.map((row) => row.name);
+
+  const WRITES: readonly HeldWriteCase[] = [
+    {
+      title: "restores a database from the Trash",
+      status: 200,
+      arrange: async () => {
+        const databaseId = await archivedDatabase();
+        return {
+          method: "POST",
+          path: "/trash/restore",
+          json: { databaseIds: [databaseId] },
+          stored: () => isArchived(databaseId),
+        };
+      },
+    },
+    {
+      title: "restores a database and an item from the Trash",
+      status: 200,
+      arrange: async () => {
+        const databaseId = await archivedDatabase();
+        const itemId = await trashedTask();
+        return {
+          method: "POST",
+          path: "/trash/restore",
+          json: { databaseIds: [databaseId], itemIds: [itemId] },
+          stored: async () => [await isArchived(databaseId), await isTrashed(itemId)],
+        };
+      },
+    },
+    {
+      title: "edits a task series with no open occurrence",
+      status: 200,
+      arrange: async () => {
+        const seriesId = await endedTaskSeries();
+        return {
+          method: "PATCH",
+          path: `/tasks/series/${seriesId}`,
+          json: { name: "Water the garden" },
+          stored: () => templateNames(seriesId),
+        };
+      },
+    },
+  ];
+
+  describeWritesHeldThroughDemotion(
+    () => ({ server, spaceId: space.id, owner: space.owner, editor: space.editor }),
+    WRITES,
+  );
 });

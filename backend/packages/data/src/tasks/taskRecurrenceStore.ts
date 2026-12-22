@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
+import { assertMemberMayWrite, requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import type { Queryable } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStore.js";
@@ -155,6 +155,7 @@ export async function updateTaskRecurrenceTemplate(
   seriesId: string,
   template: TaskRecurrenceTemplate,
 ): Promise<void> {
+  assertMemberMayWrite();
   const parsed = parseTaskRecurrenceTemplate(template);
   const result = await client.query("UPDATE task_recurrence SET template = $2::jsonb WHERE series_id = $1::uuid", [
     seriesId,

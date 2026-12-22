@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, cancelJob, enqueueJob } from "@alldots/queue";
+import { assertMemberMayWrite } from "../db/pool.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 
 /** The sole process allowed to write Transcriptions' system-owned fields. */
@@ -45,6 +46,7 @@ export interface EnqueueTranscriptionJobInput {
  * transaction. Every attempt resumes from the pipeline's checkpoints.
  */
 export async function enqueueTranscriptionJob(client: PoolClient, input: EnqueueTranscriptionJobInput): Promise<void> {
+  assertMemberMayWrite();
   await enqueueJob(
     client,
     CORE_TASK_NAMES.TRANSCRIPTION_JOB,
@@ -58,6 +60,7 @@ export async function enqueueTranscriptionCreate(
   client: PoolClient,
   input: EnqueueTranscriptionJobInput,
 ): Promise<void> {
+  assertMemberMayWrite();
   await enqueueJob(
     client,
     CORE_TASK_NAMES.TRANSCRIPTION_CREATE,
