@@ -391,7 +391,7 @@ class SpaceApiTest {
         assertEquals(setOf(false, true), told.toSet())
     }
 
-    @Test fun `an older list that arrives after the one that found the loss is not fresh`() = runTest {
+    @Test fun `an older list that arrives after the one that found the loss is neither fresh nor kept`() = runTest {
         val api = api(offline = true)
         val spaces = HttpSpacesRepository(api)
         val release = CompletableDeferred<Unit>()
@@ -405,13 +405,12 @@ class SpaceApiTest {
 
         release.complete(Unit)
         older.await()
-        spaces.spaces()
-        runCurrent()
 
+        suspend fun listedNow() = assertIs<RepositoryResult.Content<List<Space>>>(spaces.spaces()).value.map { it.id }
+        assertEquals(listOf(SPACE_B), listedNow())
         assertEquals(3, sent.size)
-        val current = assertIs<RepositoryResult.Content<List<Space>>>(spaces.spaces())
-        assertEquals(listOf(SPACE_B), current.value.map { it.id })
-        assertEquals(3, sent.size)
+        withoutConnection(api)
+        assertEquals(listOf(SPACE_B), listedNow())
     }
 
     /** The item and the space of each reminder the device plans. */

@@ -208,6 +208,9 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     /** The answer files of the account in use, most recently kept first; `null` until read from its index. */
     private var index: MutableList<String>? = null
 
+    /** The order of the request that the kept list of the shared spaces answered. */
+    private var listOrder = 0L
+
     /** The answer kept for [key], or `null`. */
     suspend fun answer(account: String, key: String): KeptAnswer? = store.using(account, keeping = false) {
         memory[key]?.let { kept ->
@@ -227,16 +230,25 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     /**
      * Keeps [answer] for [key] and tells whether it is kept; an answer too long to keep, or one that cannot be written,
      * leaves the one kept before. With [clears], the [OfflineStore.clearedOf] its request went out under, an
-     * answer is not kept when the answers were cleared since: it may hold what the clear removed. A catalog page, kept
-     * or not, tells which databases the app modules own ([KeptAppModules.learnOwned]), which a clear of the answers
-     * does not make untrue.
+     * answer is not kept when the answers were cleared since: it may hold what the clear removed. Nor is a list of the
+     * shared spaces whose request went out before the one of the list kept, told by their [order] (the named changes
+     * before each, [FreshnessStamp.named]): it may name a space that was lost since. A catalog page, kept or not, tells
+     * which databases the app modules own ([KeptAppModules.learnOwned]), which a clear of the answers does not make
+     * untrue.
      */
-    suspend fun keep(account: String, key: String, answer: KeptAnswer, clears: Long? = null): Boolean {
+    suspend fun keep(
+        account: String,
+        key: String,
+        answer: KeptAnswer,
+        clears: Long? = null,
+        order: Long = 0,
+    ): Boolean {
         if (answer.isTooLong()) return false
         return store.using(account, keeping = true) {
             if (isCatalogKey(key)) store.appModules.learnOwned(account, answer.body)
             val space = keptSpaceOf(key)
             if (clears != null && clears != store.clearedOf(space)) return@using false
+            if (key == SPACES_KEY && order < listOrder) return@using false
             space?.let { store.spaces.note(account, it) }
             // Read before the file is written: reading the index deletes the files it does not name.
             val names = indexOf(account)
@@ -257,6 +269,7 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             val kept = unchanged ||
                 writeCacheFile(path(account, name), store.json.encodeToString(KeptAnswerFile.serializer(), file))
             if (kept) {
+                if (key == SPACES_KEY) listOrder = order
                 remember(key, answer)
                 names.remove(name)
                 names.add(0, name)
@@ -322,6 +335,7 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     fun reset() {
         memory.clear()
         index = null
+        listOrder = 0
     }
 
     private fun remember(key: String, answer: KeptAnswer) {

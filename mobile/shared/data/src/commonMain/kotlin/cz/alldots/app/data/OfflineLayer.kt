@@ -87,7 +87,9 @@ internal data class ApiRequest(
 }
 
 internal const val SPACES_PATH = "/api/spaces"
-private val SPACES_KEY = ApiRequest(HttpMethod.Get, SPACES_PATH).key()
+
+/** The key the list of the shared spaces is kept by. */
+internal val SPACES_KEY = ApiRequest(HttpMethod.Get, SPACES_PATH).key()
 private const val PATH_KEY_ELEMENT = 1
 private const val SPACE_KEY_ELEMENT = 4
 
@@ -287,7 +289,7 @@ class OfflineLayer internal constructor(
     /**
      * What is known before `GET /api/spaces` goes out to the server for [account], to be handed to [keepSpaces] with
      * its answer. It counts as a change on the server that names what it changed, so a list asked for earlier that
-     * arrives later is not fresh.
+     * arrives later is neither kept nor fresh.
      */
     internal suspend fun readingSpaces(account: String): Sent = reads.sendingAfterAChange(account, SPACES_KEY)
 
@@ -462,7 +464,7 @@ private class KeptReads(
     /** Keeps [response] for [key], fresh unless a change followed [sent] or it could not be kept. */
     suspend fun keep(account: String, key: String, response: ApiResponse.Success, sent: Sent) {
         val answer = KeptAnswer(response.status, response.body, response.etag, sent.acknowledged)
-        val keeps = store.answers.keep(account, key, answer, sent.clears)
+        val keeps = store.answers.keep(account, key, answer, sent.clears, sent.signal.named)
         state.locked {
             if (keeps) state.freshness.kept(account, key, sent.signal) else state.freshness.unkept(account, key)
         }

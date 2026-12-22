@@ -199,15 +199,16 @@ internal class OfflineWrites(
     }
 
     /**
-     * The server refused [request], a save of the page of [itemId] in a space, because the member is a viewer there:
+     * The server refused [request], a save of [page] of a space, because the member is a viewer there:
      * the text leaves the page and is listed among the refused changes, from where it can be sent again against the
      * version it was written for ([KeptQueue.refusePageText]).
      */
-    suspend fun refusePageText(account: String, itemId: String, request: ApiRequest) {
+    suspend fun refusePageText(account: String, page: KeptPage, request: ApiRequest) {
         val now = clock.now()
         val write = QueuedWrite.of(newId(), request, null, now)
         val failure = store.failureOf(account, write, FailureKind.REJECTED, now)
-        store.queue.refusePageText(account, itemId, request.space, failure)?.let { mutableStatus.value = it.status() }
+        store.queue.refusePageText(account, page.itemId, page.space, page.base, failure)
+            ?.let { mutableStatus.value = it.status() }
     }
 
     /** The store forgot every queue: nothing waits and nothing failed any more. */

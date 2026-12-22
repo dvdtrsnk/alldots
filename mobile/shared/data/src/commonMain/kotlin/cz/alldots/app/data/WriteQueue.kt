@@ -22,6 +22,7 @@ internal const val MAX_SETTLED_WRITES = 200
  * One write of the offline set that waits for the server: the request as the repository built it, the id made on the
  * device for what it creates ([newId], `null` when it creates nothing), how often it was sent without an answer the
  * server could act on, when it was queued, and the shared [space] it is for (`null` for the personal tenant).
+ * [refusedText] is set for the text of a page.
  */
 @Serializable
 internal data class QueuedWrite(
@@ -36,6 +37,7 @@ internal data class QueuedWrite(
     val attempts: Int = 0,
     val queuedAt: String,
     val space: String? = null,
+    val refusedText: RefusedText? = null,
 ) {
     fun toRequest(): ApiRequest = ApiRequest(
         method = HttpMethod.parse(method),
@@ -68,6 +70,13 @@ internal data class QueuedWrite(
         )
     }
 }
+
+/**
+ * What a refused text of a page keeps besides its request: the server's text it was written against ([base]), and its
+ * place in the order the texts were refused in ([order]), which sending it again does not change.
+ */
+@Serializable
+internal data class RefusedText(val base: String?, val order: Long)
 
 /**
  * A queued write the server acknowledged, as the [seq]-th acknowledged write of the account: the answers kept from
@@ -108,24 +117,34 @@ internal data class QueueState(
     /** How many writes the server acknowledged so far, the count that numbers each of [settled]. */
     val acknowledged: Long = 0,
 ) {
+    /** The texts of pages listed as refused or waiting to be sent again. */
+    private val pageTexts: List<QueuedWrite>
+        get() = (failures.mapNotNull { it.write } + writes).filter { it.isPageText() }
+
+    /** The place of the next refused text of a page ([RefusedText.order]). */
+    val nextTextOrder: Long get() = (pageTexts.mapNotNull { it.refusedText?.order }.maxOrNull() ?: 0) + 1
+
     /**
-     * This queue with [failure] recorded last. One recorded under the same id stays as it was, and the text of a page
-     * takes the place of the one recorded for that page before.
+     * This queue with [failure] recorded last. One recorded under the same id stays as it was. A page has one recorded
+     * text, the newest: a text takes the place of an older one, and one sent again that is refused after a newer text
+     * is not recorded.
      */
     fun recording(failure: QueuedWriteFailure): QueueState {
         val text = failure.write?.takeIf { it.isPageText() }
-        val others = failures.filterNot {
-            text != null && it.write?.path == text.path && it.write.space == text.space
-        }
-        return copy(failures = if (others.any { it.id == failure.id }) others else others + failure)
+        val listed = failures.filter { text != null && it.write?.path == text.path && it.write.space == text.space }
+        val order = text?.refusedText?.order ?: 0
+        val overtaken = listed.any { (it.write?.refusedText?.order ?: 0) > order }
+        if (overtaken || failures.any { it.id == failure.id }) return this
+        return copy(failures = failures - listed.toSet() + failure)
     }
 
-    /** Whether a text of the page at [path] in [space] that was written for its version [etag] is listed as refused. */
-    fun refusedText(path: String, space: String?, etag: String): Boolean =
-        failures.mapNotNull { it.write }.any { write ->
-            write.isPageText() && write.path == path && write.space == space &&
-                listOf("If-Match", etag) in write.headers
-        }
+    /**
+     * The server's text of the page at [path] in [space] at the version [etag], known from a refused text that was
+     * written against it.
+     */
+    fun textRefusedAgainst(path: String, space: String?, etag: String): String? = pageTexts.firstOrNull { write ->
+        write.path == path && write.space == space && listOf("If-Match", etag) in write.headers
+    }?.refusedText?.base
 }
 
 private val EMPTY_QUEUE = QueueState(emptyList(), emptyMap(), emptyMap(), emptyList())
@@ -187,18 +206,23 @@ internal class KeptQueue(private val store: OfflineStore) {
         }
 
     /**
-     * Records [failure], the text of the page of [itemId] in [space] that the server refused, in place of the text of
-     * that page recorded before it, and takes the text out of the page; `null` when the page is not kept any more, as
-     * when its space was lost, and nothing is recorded. Both happen under one hold of the store's lock.
+     * Records [failure], the text of the page of [itemId] in [space] that the server refused against its text [base],
+     * in place of the text of that page recorded before it, and takes the text out of the page; `null` when the page
+     * is not kept any more, as when its space was lost, and nothing is recorded. Both happen under one hold of the
+     * store's lock.
      */
     suspend fun refusePageText(
         account: String,
         itemId: String,
         space: String?,
+        base: String?,
         failure: QueuedWriteFailure,
     ): QueueState? = store.using(account, keeping = true) {
         store.pages.withoutLocalText(account, itemId, space) {
-            edited(account) { it.recording(failure) }
+            edited(account) {
+                val write = failure.write?.copy(refusedText = RefusedText(base, it.nextTextOrder))
+                it.recording(failure.copy(write = write))
+            }
         }
     }
 

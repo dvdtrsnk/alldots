@@ -27,9 +27,11 @@ would send the old text to everyone without anyone asking for it.
   ([[2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides]]), as a change of its item that the
   server rejected. A page has one such record; a later refusal takes its place, because closing the editor writes the
   text once more. The page and the record change under one hold of the store's lock.
-- An editor that stays open over the refusal goes on from a text the page does not hold any more. While the page is
-  still at the version of the listed text, its next save is not merged with the page, so nothing typed before the
-  refusal is taken for deleted.
+- The newest refused text of a page is the listed one: a text that was sent again and is refused after a newer text of
+  its page was listed is not recorded.
+- An editor that stays open over the refusal goes on from a text the page does not hold any more. The refused text is
+  recorded with the server's text it was written against, and the next save of such an editor is merged against that
+  one, so nothing typed before the refusal is taken for deleted.
 - The person sends it again or discards it. Sent again, it goes through the queue with the `If-Match` it was written
   against and is not merged, so it never overwrites a newer text; refused again, it is recorded again. A save of a page
   is still not a queued write otherwise: only a refused text that is sent again waits in the queue.

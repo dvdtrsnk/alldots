@@ -570,6 +570,70 @@ class SpacePageRefusedTest : QueueReplayFixture() {
         }
     }
 
+    @Test fun `an editor open over a refusal keeps what was typed before it when the page changed since`() = runTest {
+        val milk = "Plan\n\nMilk\n"
+        server.put(SPACE_A, "p1", "Plan\n")
+        val layer = layer()
+        val page = opened(layer)
+        answerSaves(failure(503, FailureKind.UNAVAILABLE))
+        layer.save(milk, page)
+        answerSaves(READ_ONLY)
+        layer.pages.writeWaiting()
+        server.put(SPACE_A, "p1", "Trip plan\n")
+        layer.frameArrived()
+        assertEquals("Trip plan\n", layer.pages.read("p1", SPACE_A).content().markdown)
+
+        layer.save("Plan\n\nMilk\n\nEggs\n", page.copy(markdown = milk))
+
+        val listed = assertNotNull(layer.queued().failures.single().write)
+        assertEquals("Trip plan\n\nMilk\n\nEggs", listed.body)
+        assertEquals(listOf(listOf("If-Match", server.etag(SPACE_A, "p1"))), listed.headers)
+    }
+
+    @Test fun `a text sent again that is refused after a newer one does not take its place`() = runTest {
+        val layer = layer()
+        val page = opened(layer)
+        answerSaves(READ_ONLY)
+        layer.save("Plan older", page)
+        answerSaves(failure(503, FailureKind.UNAVAILABLE))
+        layer.retry(layer.refused().single().id)
+        runCurrent()
+        assertEquals(listOf<String?>("Plan older"), layer.queued().writes.map { it.body })
+        answerSaves(READ_ONLY)
+        layer.save("Plan newer", page)
+
+        layer.writes.replaySoon()
+        runCurrent()
+
+        assertTrue(layer.queued().writes.isEmpty())
+        assertEquals(listOf<String?>("Plan newer"), layer.queued().failures.map { it.write?.body })
+        layer.retry(layer.refused().single().id)
+        runCurrent()
+        assertEquals(listOf<String?>("Plan newer"), layer.queued().failures.map { it.write?.body })
+    }
+
+    @Test fun `a page saved or merged while its space is lost is not kept again`() = runTest {
+        val routes = mapOf<String, (ApiRequest) -> ApiResponse?>(
+            "saved" to { request -> success().takeIf { request.method == HttpMethod.Put } },
+            "merged" to { request -> failure(409, FailureKind.REJECTED).takeIf { request.method == HttpMethod.Put } },
+        )
+        routes.forEach { (route, answers) ->
+            val layer = layer()
+            val page = opened(layer)
+            val answer = CompletableDeferred<Unit>()
+            server.instead = { request -> answer.await().let { answers(request) } }
+            val saving = async { layer.save("Plan mine", page) }
+            runCurrent()
+
+            layer.forgetSpaces(account, setOf(SPACE_A))
+            answer.complete(Unit)
+            saving.await()
+
+            assertNull(layer.store.pages.page(account, "p1", SPACE_A), route)
+            assertTrue(layer.keptSpaces(account).isEmpty(), route)
+        }
+    }
+
     @Test fun `a text typed on the server's text is merged with a newer one after an earlier refusal`() = runTest {
         server.put(SPACE_A, "p1", "Plan\n")
         val layer = layer()

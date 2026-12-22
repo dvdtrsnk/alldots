@@ -53,6 +53,7 @@ internal data class KeptPage(
  * decoded, reads as nothing and is deleted, and one naming another item reads as nothing
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md).
  */
+@Suppress("TooManyFunctions") // The one owner of the kept page files: each way it changes them is a function.
 internal class KeptPages(private val store: OfflineStore) {
     suspend fun page(account: String, itemId: String, space: String?): KeptPage? =
         store.using(account, keeping = false) {
@@ -73,9 +74,22 @@ internal class KeptPages(private val store: OfflineStore) {
     }
 
     /**
+     * Keeps [page] in place of the page kept for the item [from], which is its item, or the id the device made for it.
+     * Nothing is kept when that page is not kept any more, as when its space was lost since it was read.
+     */
+    suspend fun replace(account: String, page: KeptPage, from: String = page.itemId) {
+        store.using(account, keeping = true) {
+            val name = keptFileName(page.space, from)
+            if (read(account, name) == null) return@using
+            write(account, page)
+            if (from != page.itemId) deleteCachePath(store.pageFile(account, name))
+        }
+    }
+
+    /**
      * The page of [itemId] in [space] as the server last held it, for a text of it that was refused: [record] runs
-     * first and the local text is removed after it. `null`, without running
-     * [record], when no page is kept, as when the space was lost meanwhile. Called with the store's lock held.
+     * first and the local text is removed after it. `null`, without running [record], when no page is kept, as when the
+     * space was lost meanwhile. Called with the store's lock held.
      */
     fun <T> withoutLocalText(account: String, itemId: String, space: String?, record: () -> T): T? {
         val page = read(account, keptFileName(space, itemId))?.takeIf { it.itemId == itemId && it.space == space }
@@ -170,7 +184,7 @@ private data class KeptPageFile(
 class OfflinePages internal constructor(
     private val store: OfflineStore,
     private val state: LayerState,
-    refuse: suspend (account: String, itemId: String, request: ApiRequest) -> Unit,
+    refuse: suspend (account: String, page: KeptPage, request: ApiRequest) -> Unit,
     private val sender: () -> QueueSender?,
 ) {
     private val lock = Mutex()
@@ -223,16 +237,14 @@ class OfflinePages internal constructor(
         val target = queued.serverIdOf(itemId)
         val kept = store.pages.page(account, target, space) ?: store.pages.page(account, itemId, space)
         val current = kept?.let { it.local ?: it.base }
-        // The writer edited on from a text that was refused and left the page: the page's own text never held it, so a
-        // merge would take what the writer typed before for something deleted elsewhere.
-        val refused = queued?.refusedText(readOf(target, space).path, space, etag) == true
-        val onRefused = kept?.local == null && kept?.etag == etag && refused
-        val merges = current != null && current != base && !onRefused
-        val text = if (merges) NoteMerge.merge(base, markdown, current) else markdown
+        // The writer may have edited on from a text that was refused and left the page. Against that text a merge would
+        // take what the writer typed before for something deleted elsewhere, so it goes against the server's text.
+        val served = queued?.takeIf { kept?.local == null }?.textRefusedAgainst(readOf(target, space).path, space, etag)
+        val from = served ?: base
+        val text = if (current == null || current == from) markdown else NoteMerge.merge(from, markdown, current)
         val fresh = KeptPage(target, base.takeIf { etag.isNotEmpty() }, etag.takeIf { it.isNotEmpty() }, null, space)
         val page = (kept ?: fresh).copy(itemId = target, local = text)
-        store.pages.keep(account, page)
-        if (target != itemId) store.pages.forget(account, itemId, space)
+        if (kept == null) store.pages.keep(account, page) else store.pages.replace(account, page, from = kept.itemId)
         val written = if (queued.waitsFor(target)) {
             sync.held(account, page, text, markdown)
         } else {
@@ -272,10 +284,7 @@ class OfflinePages internal constructor(
     /** [page] kept under [target], the server's id of its item, in place of the id the device made for it. */
     private suspend fun moved(account: String, page: KeptPage, target: String): KeptPage {
         if (target == page.itemId) return page
-        val moved = page.copy(itemId = target)
-        store.pages.keep(account, moved)
-        store.pages.forget(account, page.itemId, page.space)
-        return moved
+        return page.copy(itemId = target).also { store.pages.replace(account, it, from = page.itemId) }
     }
 
     /**
@@ -324,7 +333,7 @@ private class PageWriting(val account: String, val sender: QueueSender, val sent
 private class PageSync(
     private val store: OfflineStore,
     private val state: LayerState,
-    private val refuse: suspend (account: String, itemId: String, request: ApiRequest) -> Unit,
+    private val refuse: suspend (account: String, page: KeptPage, request: ApiRequest) -> Unit,
 ) {
     /**
      * Sends [text], the local text of [page], merging with the server's text on a stale version. The answer compares
@@ -395,7 +404,7 @@ private class PageSync(
             answer.refusesAViewer(page.space) -> {
                 // A reader that goes away meanwhile leaves neither the record untold nor the page fresh.
                 withContext(NonCancellable) {
-                    refuse(writing.account, page.itemId, request)
+                    refuse(writing.account, page, request)
                     state.locked { state.freshness.forgot(writing.account, readOf(page.itemId, page.space).key()) }
                 }
                 Attempt.Finished(RepositoryResult.Failure(answer.failureKind()))
@@ -417,7 +426,7 @@ private class PageSync(
         etag: String,
         sentAt: FreshnessStamp,
     ): Attempt {
-        store.pages.keep(account, page.copy(base = text, etag = etag, local = null))
+        store.pages.replace(account, page.copy(base = text, etag = etag, local = null))
         state.locked {
             val unchanged = state.freshness.signal == sentAt
             state.freshness.wrote()
@@ -444,7 +453,7 @@ private class PageSync(
             read != null && version != null -> {
                 val next = NoteMerge.merge(page.base.orEmpty(), text, read.body)
                 val rebased = page.copy(base = read.body, etag = version, local = next)
-                store.pages.keep(writing.account, rebased)
+                store.pages.replace(writing.account, rebased)
                 Attempt.Rebased(rebased, next)
             }
             remote.waits() -> Attempt.Waits
