@@ -17,6 +17,7 @@ import cz.alldots.app.domain.SleepNight
 import cz.alldots.app.domain.SleepSettingsChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Instant
@@ -43,6 +44,8 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         keepsSettingsWrites = true,
     )
 
+    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+
     private fun viewModel(repository: FakeSleepRepository = this.repository) = WakeSettingsViewModel(
         wake,
         SleepAlarmSync(
@@ -54,6 +57,7 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             zone = { TimeZone.of("Europe/Prague") },
         ),
         EditWakeSettings(repository, EditSleepSettings(repository)),
+        changes,
     )
 
     @Test fun `the settings the device holds are the first state`() = runTest(dispatcher) {
@@ -85,6 +89,40 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             runCurrent()
             assertEquals(listOf("1", "2", "3"), repository.settingsWrites.single().wakeCodes)
             assertTrue(vm.state.value.loaded)
+            vm.close()
+        }
+
+    @Test fun `codes the server tells behind the kept answer are shown before one is added to them`() =
+        runTest(dispatcher) {
+            device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+            val kept = sleepContent()
+            val fresh = sleepContent(
+                sleepOverview(settings = sleepSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("1", "2"))),
+            )
+            val repository = FakeSleepRepository(kept, fresh, keepsSettingsWrites = true)
+            val vm = viewModel(repository)
+            vm.onAction(WakeSettingsAction.Load)
+            runCurrent()
+            assertEquals(emptyList(), vm.state.value.codes)
+
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("1", "2"), vm.state.value.codes)
+
+            vm.onAction(WakeSettingsAction.AddCode("3"))
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("1", "2", "3"), repository.settingsWrites.single().wakeCodes)
+            assertEquals(listOf("1", "2", "3"), vm.state.value.codes)
+            vm.close()
+        }
+
+    @Test fun `a screen that never asked for the server's settings does not follow the changes`() =
+        runTest(dispatcher) {
+            val vm = viewModel()
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(0, repository.overviewCalls)
             vm.close()
         }
 

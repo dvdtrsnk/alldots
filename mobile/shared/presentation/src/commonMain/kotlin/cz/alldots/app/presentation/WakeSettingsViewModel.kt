@@ -8,6 +8,8 @@ import cz.alldots.app.domain.WakeCodes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -81,6 +83,7 @@ class WakeSettingsViewModel internal constructor(
     private val wake: WakeMissions,
     private val sleepAlarms: SleepAlarmSync,
     private val editWake: EditWakeSettings,
+    private val changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<WakeSettingsState, WakeSettingsAction, Nothing>(stateOf(wake.settings.value, null)) {
     /** What the person wants the server to hold, while a change is waiting for its write or being written. */
     private var wanted: WakeSettings? = null
@@ -89,6 +92,10 @@ class WakeSettingsViewModel internal constructor(
     private var held: WakeSettings? = null
     private var writing: Job? = null
     private var loading: Job? = null
+    private var follows = false
+
+    /** Whether a read was asked for while a change was written; it runs after the write. */
+    private var loadWaits = false
 
     init {
         wake.settings.onEach { settings -> update { stateOf(settings, it.failure, it.loaded) } }.launchIn(viewModelScope)
@@ -97,7 +104,10 @@ class WakeSettingsViewModel internal constructor(
     override fun onAction(action: WakeSettingsAction) {
         if (isClosed) return
         when (action) {
-            WakeSettingsAction.Load -> load()
+            WakeSettingsAction.Load -> {
+                followChanges()
+                load()
+            }
             is WakeSettingsAction.SetRequiresCode -> change { it.copy(requiresCode = action.required) }
             is WakeSettingsAction.AddCode -> add(action.code)
             is WakeSettingsAction.RemoveCode -> {
@@ -108,15 +118,33 @@ class WakeSettingsViewModel internal constructor(
         }
     }
 
-    /** Changes that wait or are being written read the server's settings themselves once they are done. */
+    /**
+     * The first answer of a read can be the one the device kept, and what the server holds is told by an event of
+     * [changes] behind it, so a screen that reads the settings goes on following them.
+     */
+    private fun followChanges() {
+        if (follows) return
+        follows = true
+        reloadOnChanges(changes) { load() }
+    }
+
     private fun load() {
-        if (writing?.isActive == true) return
+        if (writing?.isActive == true) {
+            loadWaits = true
+            return
+        }
         loading?.cancel()
         loading = viewModelScope.launch {
             val read = sleepAlarms.readWakeSettings()
             ensureActive()
             update {
-                it.copy(failure = if (read) null else WakeSettingsFailure.READ_FAILED, loaded = it.loaded || read)
+                when {
+                    !read && it.loaded -> it
+                    !read -> it.copy(failure = WakeSettingsFailure.READ_FAILED)
+                    // A refused change still has to be told.
+                    it.failure == WakeSettingsFailure.READ_FAILED -> it.copy(failure = null, loaded = true)
+                    else -> it.copy(loaded = true)
+                }
             }
         }
     }
@@ -138,7 +166,16 @@ class WakeSettingsViewModel internal constructor(
         wanted = next
         wake.changeSettings { next }
         update { stateOf(next, null, it.loaded) }
-        if (writing?.isActive != true) writing = viewModelScope.launch { writeAndSync() }
+        if (writing?.isActive != true) {
+            writing = viewModelScope.launch {
+                writeAndSync()
+                writing = null
+                if (loadWaits) {
+                    loadWaits = false
+                    load()
+                }
+            }
+        }
     }
 
     /**
