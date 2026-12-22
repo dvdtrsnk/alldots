@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.note.NotePageRepository
@@ -66,7 +67,12 @@ class NoteEditorViewModel internal constructor(
         // A page the server holds a newer version of is read again in place, unless a change waits to be written.
         viewModelScope.launch { pageChanges.collect { itemId -> if (itemId == store.itemId) store.reread() } }
         // Also after a reconnect (which raises every topic) and for a Journal period whose page another device made.
-        viewModelScope.launch { itemChanges.collect { store.reread() } }
+        // A page that could not be reached when the note opened is read as if it opened now.
+        viewModelScope.launch {
+            itemChanges.collect {
+                if (state.value.failure == FailureKind.UNAVAILABLE) store.load() else store.reread()
+            }
+        }
     }
 
     override fun onAction(action: NoteEditorAction) {
