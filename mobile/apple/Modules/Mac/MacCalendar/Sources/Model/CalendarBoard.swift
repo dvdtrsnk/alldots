@@ -73,6 +73,8 @@ final class CalendarBoard: ObservableObject {
     @Published var sentItems: [CalendarNewItem] = []
     /// The selection of an item just made, which its day does not hold yet.
     var awaited: Selection?
+    /// The selected item as it was last seen, with the ids of what was on its day then.
+    private var lastSelected: (item: CalendarItem, ids: Set<String>)?
     /// An item that is to be shown on its day once the day is read.
     var wanted: CalendarWanted?
     var lastToggle: (id: String, time: TimeInterval)?
@@ -184,10 +186,16 @@ extension CalendarBoard {
         for day in around {
             guard let item = days[day]?.items.first(where: selection.matches) else { continue }
             awaited = nil
+            lastSelected = (item, Set(days[day]?.items.map(\.id) ?? []))
             let first = item.allDay ? max(item.firstDay ?? day, min(day, item.lastDay ?? day)) : item.firstDay ?? day
             let moved = Selection(key: item.key, id: item.id, day: day == selection.day ? day : first)
             if moved != selection { self.selection = moved }
             if isOpen, moved.day != selection.day { reveal(moved.day) }
+            return
+        }
+        if let new = successor(on: selection.day) {
+            self.selection = Selection(key: new.key, id: new.id, day: selection.day)
+            lastSelected = (new, Set(days[selection.day]?.items.map(\.id) ?? []))
             return
         }
         // Gone from a day that is known: deleted, or on a calendar that is hidden now.
@@ -199,6 +207,16 @@ extension CalendarBoard {
 
     /// The window of the page while its grid is on screen.
     var window: NSWindow? { timeline?.window ?? month?.window }
+
+    /// An item just made has an id of the device until the server gives it its own: the same item under an id that was
+    /// not on its day before.
+    private func successor(on day: CalDay) -> CalendarItem? {
+        guard let (item, known) = lastSelected, let selection, selection.key == item.key else { return nil }
+        return days[day]?.items.first {
+            !known.contains($0.id) && $0.kind == item.kind && $0.title == item.title && $0.date == item.date
+                && $0.startMinutes == item.startMinutes && $0.timeTo == item.timeTo
+        }
+    }
 
     var selectedItem: CalendarItem? {
         guard let selection else { return nil }

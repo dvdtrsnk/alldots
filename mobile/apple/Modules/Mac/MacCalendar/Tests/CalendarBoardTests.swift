@@ -30,10 +30,11 @@ final class CalendarBoardTests: XCTestCase {
     }
 
     private func item(
-        _ id: String, key: String? = nil, day: CalDay? = nil, endDate: String? = nil, repeating: Bool = false
+        _ id: String, key: String? = nil, title: String? = nil, day: CalDay? = nil, endDate: String? = nil,
+        repeating: Bool = false
     ) -> CalendarItem {
         CalendarItem(
-            id: id, key: key, kind: .event, title: id, color: "", date: (day ?? today).key, endDate: endDate,
+            id: id, key: key, kind: .event, title: title ?? id, color: "", date: (day ?? today).key, endDate: endDate,
             allDay: false, startMinutes: 600, endMinutes: 660, hasEnd: true, timeFrom: 600, timeTo: 660,
             repeating: repeating
         )
@@ -64,9 +65,11 @@ final class CalendarBoardTests: XCTestCase {
         board.created("made", by: form)
         board.take(state(items: [item("other")]))
         XCTAssertEqual(board.selection?.id, "made")
-        board.take(state(items: [item("made")]))
+        board.take(state(items: [item("made", title: "Lunch"), item("other", title: "Lunch")]))
         XCTAssertEqual(board.selectedItem?.id, "made")
-        board.take(state())
+        board.take(state(items: [item("other", title: "Lunch"), item("server", title: "Lunch")]))
+        XCTAssertEqual(board.selectedItem?.id, "server", "The id of the device gave way to the one of the server")
+        board.take(state(items: [item("other", title: "Lunch")]))
         XCTAssertNil(board.selection)
     }
 
