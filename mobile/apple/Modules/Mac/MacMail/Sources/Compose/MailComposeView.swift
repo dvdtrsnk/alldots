@@ -16,84 +16,68 @@ final class MailComposeSession: ObservableObject {
 }
 
 /// Writing a message: the recipients (people the person knows are suggested while typing), the account it is sent from,
-/// the subject, the text and the files. The subject and the text stay in this view and go to the shared ViewModel when
-/// the message is saved or sent. Leaving asks what to do with an unsent message; a place that takes the editor away
-/// without asking leaves the message in the drafts.
+/// the subject, the text and the files. Leaving asks what to do with an unsent message; a place that takes the editor
+/// away without asking leaves the message in the drafts.
 struct MailComposeView: View {
 
     // MARK: - Dependencies
-    @StateObject private var store: MailComposeStore
-    @ObservedObject private var session: MailComposeSession
-    /// Who a new message is for.
-    private let address: String?
-    private let onTitle: (String) -> Void
+    @ObservedObject var composition: MailComposition
+    @ObservedObject var session: MailComposeSession
+    var onTitle: (String) -> Void = { _ in }
     /// What Escape does; nothing in a window of the message's own.
-    private let onEscape: (() -> Void)?
-    private let close: () -> Void
+    var onEscape: (() -> Void)?
+    let close: () -> Void
 
     // MARK: - State
-    @State private var subject = ""
-    @State private var text = ""
-    @State private var saved: MailWriting?
     @State private var showsCopies = false
     @State private var asksToKeep = false
+    @State private var asksToDiscard = false
     @State private var picksFiles = false
     @State private var isDropTarget = false
-    @State private var isFinished = false
+    @State private var isGone = false
     @FocusState private var focus: MailComposeFocus?
     /// Counts the times the text should take the focus, which is AppKit's to give.
     @State private var textFocus = 0
-
-    // MARK: - Init
-    init(
-        start: MailComposeStart,
-        address: String? = nil,
-        models: any ScreenModelFactory,
-        session: MailComposeSession,
-        onTitle: @escaping (String) -> Void = { _ in },
-        onEscape: (() -> Void)? = nil,
-        close: @escaping () -> Void
-    ) {
-        _store = StateObject(wrappedValue: ScreenStore(models.makeMailCompose(start: start)))
-        self.session = session
-        self.address = address
-        self.onTitle = onTitle
-        self.onEscape = onEscape
-        self.close = close
-    }
 
     // MARK: - Body
     var body: some View {
         content
             .background(MacColors.page)
             .onExitCommand(perform: onEscape)
-            .observing(store) { effect in
+            .observing(composition.store) { effect in
                 switch effect {
                 case .close: finish()
                 }
             }
-            .onChange(of: state.phase, initial: true) { _, phase in if phase == .editing { seed() } }
-            .onChange(of: state.savePhase) { _, phase in if phase == .saved { saved = writing } }
+            .onChange(of: composition.isSeeded, initial: true) { _, isSeeded in if isSeeded { begin() } }
             .onChange(of: state.sendPhase) { _, phase in if phase == .sent { closeAfterSending() } }
             .onChange(of: session.closeRequests) { _, _ in leave() }
             .onChange(of: title, initial: true) { _, new in onTitle(new) }
-            .onDisappear(perform: keepWhatIsWritten)
+            .onDisappear {
+                isGone = true
+                MailComposeWindows.shared.keep(composition)
+            }
             .confirmationDialog(
                 Text("mail.compose.keep.title", bundle: .module), isPresented: $asksToKeep
             ) { keepButtons } message: { Text("mail.compose.keep.message", bundle: .module) }
+            .confirmationDialog(
+                Text("mail.drafts.discard.title", bundle: .module), isPresented: $asksToDiscard
+            ) {
+                Button(role: .destructive, action: composition.discard) {
+                    Text("mail.compose.discard", bundle: .module)
+                }
+            } message: { Text("mail.drafts.discard.message", bundle: .module) }
             .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
-                if case .success(let urls) = $0 { attach(MailFileReader.files(at: urls)) }
+                if case .success(let urls) = $0 { composition.attach(MailFileReader.files(at: urls)) }
             }
             .dropDestination(for: URL.self, action: { urls, _ in
-                attach(MailFileReader.files(at: urls))
+                composition.attach(MailFileReader.files(at: urls))
                 return urls.contains(where: \.isFileURL)
             }, isTargeted: { isDropTarget = $0 })
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacMailIdentifiers.composeScreen)
     }
 }
-
-typealias MailComposeStore = ScreenStore<MailComposeState, MailComposeAction, MailComposeEffect>
 
 enum MailComposeFocus: Hashable {
 
@@ -104,7 +88,9 @@ enum MailComposeFocus: Hashable {
 // MARK: - Subviews
 private extension MailComposeView {
 
-    var state: MailComposeState { store.state }
+    var state: MailComposeState { composition.state }
+
+    var store: MailComposeStore { composition.store }
 
     @ViewBuilder var content: some View {
         switch state.phase {
@@ -145,7 +131,9 @@ private extension MailComposeView {
             .padding(.horizontal, 18)
             // The suggestions of a recipient lie over the rows and the text below it.
             .zIndex(1)
-            MailTextEditor(text: $text, focusRequests: textFocus, onEscape: onEscape, onFiles: attach)
+            MailTextEditor(
+                text: $composition.text, focusRequests: textFocus, onEscape: onEscape, onFiles: composition.attach
+            )
                 .accessibilityIdentifier(MacMailIdentifiers.composeBody)
             if !state.attachments.isEmpty { files }
             Divider()
@@ -160,7 +148,7 @@ private extension MailComposeView {
             title: title,
             field: field,
             identifier: identifier,
-            store: store,
+            composition: composition,
             focus: $focus,
             trailing: trailingRoom(field),
             next: { focus = next(after: field) }
@@ -213,7 +201,7 @@ private extension MailComposeView {
 
     var subjectRow: some View {
         MailComposeLabel("mail.compose.subject") {
-            TextField(text: $subject) { EmptyView() }
+            TextField(text: $composition.subject) { EmptyView() }
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .medium))
                 .focused($focus, equals: .subject)
@@ -246,11 +234,11 @@ private extension MailComposeView {
 
     var bottomBar: some View {
         HStack(spacing: 8) {
-            Button(action: send) {
+            Button(action: composition.send) {
                 Label { Text("mail.compose.send", bundle: .module) } icon: { Image(systemName: "paperplane.fill") }
             }
             .buttonStyle(.macPrimary)
-            .disabled(!canSend)
+            .disabled(!composition.canSend)
             .keyboardShortcut(.return, modifiers: .command)
             .help(mailText("mail.compose.send") + " \u{2318}\u{21A9}")
             .accessibilityIdentifier(MacMailIdentifiers.composeSend)
@@ -259,15 +247,15 @@ private extension MailComposeView {
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .macHelp(Text("mail.compose.attach", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.composeAttach)
-            Button(action: save) { Image(systemName: "tray.and.arrow.down") }
+            Button { composition.save() } label: { Image(systemName: "tray.and.arrow.down") }
                 .buttonStyle(.macIcon)
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(state.senderId == nil || state.savePhase == .saving || !isUnsaved)
+                .disabled(state.senderId == nil || !composition.losesWriting)
                 .macHelp(Text("mail.compose.save", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.composeSave)
             status
             Spacer(minLength: 0)
-            Button(action: leave) { Image(systemName: "trash") }
+            Button(action: discard) { Image(systemName: "trash") }
                 .buttonStyle(.macIcon)
                 .macHelp(Text("mail.compose.discard", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.composeClose)
@@ -296,10 +284,8 @@ private extension MailComposeView {
     }
 
     @ViewBuilder var keepButtons: some View {
-        Button { store.send(.saveDraft(subject: subject, body: text, close: true)) } label: {
-            Text("mail.compose.save", bundle: .module)
-        }
-        Button(role: .destructive) { store.send(.cancel) } label: { Text("mail.compose.discard", bundle: .module) }
+        Button { composition.save(closing: true) } label: { Text("mail.compose.save", bundle: .module) }
+        Button(role: .destructive, action: composition.abandon) { Text("mail.compose.dontSave", bundle: .module) }
         Button(role: .cancel) {} label: { Text("mail.compose.cancel", bundle: .module) }
     }
 }
@@ -307,79 +293,42 @@ private extension MailComposeView {
 // MARK: - Acting
 private extension MailComposeView {
 
-    var writing: MailWriting { MailWriting(state: state, subject: subject, body: text) }
-
-    /// Whether leaving would lose something the drafts do not have.
-    var isUnsaved: Bool { saved.map { $0 != writing } ?? false }
-
     var title: String {
-        let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = composition.subject.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? mailText("mail.compose.title") : trimmed
     }
 
-    var canSend: Bool {
-        !state.toRecipients.isEmpty && state.sendPhase != .sending
-            && state.attachments.allSatisfy { $0.phase == .ready }
-    }
-
-    /// Puts the draft into the fields, once.
-    func seed() {
-        guard saved == nil else { return }
-        subject = state.initialSubject
-        text = state.initialBody
+    /// Puts the keyboard where the person goes on.
+    func begin() {
+        let state = composition.store.currentState
         showsCopies = !state.ccRecipients.isEmpty || !state.bccRecipients.isEmpty
-        saved = writing
-        if let address { store.send(.addAddress(address, field: .primary)) }
-        if state.toRecipients.isEmpty && address == nil {
+        if state.toRecipients.isEmpty {
             focus = .recipients(.primary)
-        } else if subject.isEmpty {
+        } else if composition.subject.isEmpty {
             focus = .subject
         } else {
             textFocus += 1
         }
     }
 
-    func send() {
-        guard canSend else { return }
-        store.send(.send(subject: subject, body: text))
-    }
-
-    func save() { store.send(.saveDraft(subject: subject, body: text, close: false)) }
-
-    func attach(_ files: [MailComposeFile]) {
-        guard !files.isEmpty else { return }
-        store.send(.attachFiles(files, subject: subject, body: text))
-    }
-
     func leave() {
-        let isLosing = isUnsaved && !writing.isBlank && state.sendPhase != .sent
-        if isLosing { asksToKeep = true } else { store.send(.cancel) }
+        if composition.losesWriting { asksToKeep = true } else { composition.abandon() }
+    }
+
+    func discard() {
+        if composition.losesWriting || composition.isInDrafts { asksToDiscard = true } else { composition.abandon() }
     }
 
     func finish() {
-        isFinished = true
+        composition.finish()
         close()
     }
 
-    /// The message says where it went before the window goes.
+    /// The message says where it went before its place closes, unless the person closed it first.
     func closeAfterSending() {
-        isFinished = true
         Task {
             try? await Task.sleep(for: .seconds(1.1))
-            close()
-        }
-    }
-
-    /// The editor goes without having been asked: a tab was closed, the panel was dismissed. What is written stays in
-    /// the drafts, and a draft made only for this screen goes when nothing was written. The store lives until the
-    /// server has been told.
-    func keepWhatIsWritten() {
-        guard !isFinished, state.phase == .editing else { return }
-        let keeps = isUnsaved && !writing.isBlank
-        store.send(keeps ? .saveDraft(subject: subject, body: text, close: true) : .cancel)
-        Task { [store] in
-            try? await Task.sleep(for: .seconds(30))
-            _ = store.state
+            if !isGone { close() }
         }
     }
 }

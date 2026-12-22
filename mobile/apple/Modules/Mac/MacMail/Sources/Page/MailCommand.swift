@@ -16,6 +16,8 @@ enum MailCommand: Hashable {
 struct MailFace: Equatable {
 
     var count = 0
+    /// Whether the conversation is loaded, so that something can be done in it.
+    var isOpen = false
     var canReply = false
     var isFlagged = false
     var isUnread = false
@@ -40,6 +42,7 @@ extension MailFace {
         isTrash = folderPurpose == "trash"
         isPutAway = isTrash || folderPurpose == "archive"
         guard rows.count == 1, let open, open.phase == .content else { return }
+        isOpen = true
         canReply = open.canReply
         isPutAway = open.archivedOrTrashed
         isActing = open.acting
@@ -49,6 +52,7 @@ extension MailFace {
     init(thread: MailThreadState) {
         guard thread.phase == .content else { return }
         count = 1
+        isOpen = true
         canReply = thread.canReply
         isFlagged = thread.flagged
         isPutAway = thread.archivedOrTrashed
@@ -124,7 +128,8 @@ extension MailCommand {
     func isEnabled(_ face: MailFace) -> Bool {
         switch self {
         case .reply, .replyAll, .forward: face.count == 1 && face.canReply
-        case .addTask, .openPage, .openTab, .openWindow: face.count == 1
+        case .addTask: face.count == 1 && face.isOpen
+        case .openPage, .openTab, .openWindow: face.count == 1
         case .archive, .restore, .trash: face.hasThreads && !face.isActing
         case .toggleFlag, .toggleRead, .askSemp: face.hasThreads
         }

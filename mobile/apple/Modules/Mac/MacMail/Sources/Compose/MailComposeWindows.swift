@@ -12,19 +12,39 @@ final class MailComposeWindows: NSObject {
     static let shared = MailComposeWindows()
     private var editors: [NSWindow: Editor] = [:]
 
+    /// Messages whose place went away, on their way to the drafts.
+    private var kept: [MailComposition] = []
+
     private struct Editor {
 
-        let start: MailComposeStart
+        let composition: MailComposition
         let session: MailComposeSession
     }
 
     // MARK: - Methods
-    /// Opens a window on `start`, or brings the one that writes the same draft to the front. `environment` is that of
-    /// the page that asked, so that the editor reaches the same app.
-    func open(_ start: MailComposeStart, address: String?, models: any ScreenModelFactory, navigator: MacNavigator) {
-        if case .draft = start, let window = editors.first(where: { $0.value.start == start })?.key {
+    /// Opens a window on `start`, or brings the one that writes the same draft to the front.
+    func open(_ start: MailComposeStart, address: String?, models: any ScreenModelFactory) {
+        if case .draft = start, let window = editors.first(where: { $0.value.composition.start == start })?.key {
             return window.makeKeyAndOrderFront(nil)
         }
+        show(MailComposition(start: start, address: address, models: models))
+    }
+
+    /// Takes over a message whose place went away without asking. One that cannot be saved comes back in a window.
+    func keep(_ composition: MailComposition) {
+        guard !composition.isFinished, !kept.contains(where: { $0 === composition }) else { return }
+        MacOpenWork.shared.register(self)
+        kept.append(composition)
+        Task {
+            let isKept = await composition.keep()
+            guard let index = kept.firstIndex(where: { $0 === composition }) else { return }
+            kept.remove(at: index)
+            if !isKept { show(composition) }
+        }
+    }
+
+    private func show(_ composition: MailComposition) {
+        MacOpenWork.shared.register(self)
         let session = MailComposeSession()
         let window = MailComposeWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 580),
@@ -40,16 +60,12 @@ final class MailComposeWindows: NSObject {
         window.minSize = NSSize(width: 460, height: 380)
         window.delegate = self
         let editor = MailComposeView(
-            start: start,
-            address: address,
-            models: models,
+            composition: composition,
             session: session,
             onTitle: { [weak window] in window?.title = $0 },
             close: { [weak window] in window?.close() }
         )
         let controller = NSHostingController(rootView: editor
-            .environment(\.macNavigator, navigator)
-            .environment(\.screenModels, models)
             .environment(\.macPagePlacement, .window)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .appAppearance())
@@ -57,7 +73,7 @@ final class MailComposeWindows: NSObject {
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 640, height: 580))
         place(window)
-        editors[window] = Editor(start: start, session: session)
+        editors[window] = Editor(composition: composition, session: session)
         window.makeKeyAndOrderFront(nil)
     }
 
@@ -72,6 +88,40 @@ final class MailComposeWindows: NSObject {
         window.setFrame(
             window.constrainFrameRect(NSRect(origin: origin, size: window.frame.size), to: screen), display: false
         )
+    }
+}
+
+// MARK: - Open work
+extension MailComposeWindows: MacWorkKeeping {
+
+    var hasWork: Bool { !kept.isEmpty || editors.values.contains { $0.composition.losesWriting } }
+
+    /// Saves every message to the drafts. For one that cannot be saved the person decides whether to quit anyway.
+    func finish() async -> Bool {
+        while !kept.isEmpty { try? await Task.sleep(for: .milliseconds(40)) }
+        var isEverythingKept = true
+        for editor in editors.values where editor.composition.losesWriting {
+            editor.composition.save()
+            isEverythingKept = await editor.composition.saved() && isEverythingKept
+        }
+        return isEverythingKept || quitsAnyway()
+    }
+
+    func sessionEnded() {
+        kept = []
+        for (window, editor) in editors {
+            editor.composition.finish()
+            window.close()
+        }
+    }
+
+    private func quitsAnyway() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = mailText("mail.compose.quit.title")
+        alert.informativeText = mailText("mail.compose.quit.message")
+        alert.addButton(withTitle: mailText("mail.compose.quit.stay"))
+        alert.addButton(withTitle: mailText("mail.compose.quit.leave")).hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }
 

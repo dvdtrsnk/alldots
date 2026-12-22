@@ -30,12 +30,10 @@ public enum MacMailPages: MacAreaPages {
 private struct MailComposerProvider: ViewModifier {
 
     let models: any ScreenModelFactory
-    @Environment(\.macNavigator)
-    private var navigator
 
     func body(content: Content) -> some View {
         content.environment(\.mailComposer, MailComposer { start, address in
-            MailComposeWindows.shared.open(start, address: address, models: models, navigator: navigator)
+            MailComposeWindows.shared.open(start, address: address, models: models)
         })
     }
 }
@@ -54,18 +52,21 @@ private struct MailComposeTab: View {
 
 private struct MailComposePanel: View {
 
-    let start: MailComposeStart
-    let models: any ScreenModelFactory
+    @StateObject private var composition: MailComposition
+    @StateObject private var session = MailComposeSession()
     @Environment(\.macNavigator)
     private var navigator
-    @StateObject private var session = MailComposeSession()
+
+    init(start: MailComposeStart, models: any ScreenModelFactory) {
+        _composition = StateObject(wrappedValue: MailComposition(start: start, models: models))
+    }
 
     var body: some View {
         MailComposeView(
-            start: start, models: models, session: session, onEscape: { navigator.endCreate() },
+            composition: composition, session: session, onEscape: { navigator.endCreate() },
             close: { navigator.endCreate() }
         )
-            .frame(maxWidth: .infinity)
-            .frame(height: 460)
+        .frame(maxWidth: .infinity)
+        .frame(height: 460)
     }
 }

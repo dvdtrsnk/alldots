@@ -51,7 +51,9 @@ struct MailDraftRows: View {
                 Button { composer(.draft(draftId: draft.id)) } label: { MailDraftRow(draft: draft) }
                     .buttonStyle(.plain)
                     .contextMenu {
-                        Button { composer(.draft(draftId: draft.id)) } label: { Text("mail.ownDraft.edit", bundle: .module) }
+                        Button { composer(.draft(draftId: draft.id)) } label: {
+                            Text("mail.ownDraft.edit", bundle: .module)
+                        }
                         Divider()
                         Button(role: .destructive) { discarding = draft } label: {
                             Text("mail.drafts.discard", bundle: .module)
@@ -105,7 +107,9 @@ private struct MailDraftRow: View {
                     }
                 }
                 Text(verbatim: draft.preview).font(MacTypography.caption).foregroundStyle(.secondary)
-                if draft.bySemp { MailTag(text: mailText("mail.drafts.bySemp"), symbol: "bubble.left").padding(.top, 3) }
+                if draft.bySemp {
+                    MailTag(text: mailText("mail.drafts.bySemp"), symbol: "bubble.left").padding(.top, 3)
+                }
             }
             .lineLimit(1)
         }

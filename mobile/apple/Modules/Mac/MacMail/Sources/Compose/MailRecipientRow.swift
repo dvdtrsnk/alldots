@@ -12,7 +12,7 @@ struct MailRecipientRow: View {
     let title: LocalizedStringKey
     let field: MailRecipientField
     let identifier: String
-    @ObservedObject var store: MailComposeStore
+    @ObservedObject var composition: MailComposition
     @FocusState.Binding var focus: MailComposeFocus?
     /// Room kept free at the trailing edge of the first line.
     let trailing: CGFloat
@@ -20,7 +20,6 @@ struct MailRecipientRow: View {
     let next: () -> Void
 
     // MARK: - State
-    @State private var typed = ""
     /// The suggestion the arrows are on.
     @State private var picked: Int?
 
@@ -50,6 +49,13 @@ struct MailRecipientRow: View {
 // MARK: - Subviews
 private extension MailRecipientRow {
 
+    var store: MailComposeStore { composition.store }
+
+    var typed: String {
+        get { composition.typed[field] ?? "" }
+        nonmutating set { composition.typed[field] = newValue }
+    }
+
     var isActive: Bool { focus == .recipients(field) }
 
     var suggestions: [MailSuggestion] { typed.isEmpty ? [] : store.state.suggestions }
@@ -63,7 +69,7 @@ private extension MailRecipientRow {
     }
 
     var input: some View {
-        TextField(text: $typed) {
+        TextField(text: Binding(get: { typed }, set: { typed = $0 })) {
             if recipients.isEmpty && field == .primary { Text("mail.compose.to.prompt", bundle: .module) }
         }
         .textFieldStyle(.plain)
@@ -131,7 +137,8 @@ private extension MailRecipientRow {
     }
 
     func details(_ person: MailSuggestion) -> String {
-        [person.address, person.relationship.map(MailFormatting.relationship)].compactMap(\.self).joined(separator: mailSeparator)
+        [person.address, person.relationship.map(MailFormatting.relationship)].compactMap(\.self)
+            .joined(separator: mailSeparator)
     }
 
     func row(_ person: MailSuggestion, isPicked: Bool) -> some View {
@@ -181,10 +188,7 @@ private extension MailRecipientRow {
             add(person)
             return true
         }
-        let found = MailAddressText.recipients(in: text)
-        found.forEach { store.send($0.adding(to: field)) }
-        // What is no address stays to be corrected; the shared layer says that it is none.
-        typed = found.filter { !$0.looksLikeAnAddress }.map(\.address).joined(separator: " ")
+        composition.commit(field)
         return true
     }
 

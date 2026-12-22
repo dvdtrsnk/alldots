@@ -15,15 +15,15 @@ struct MailFilterPopover: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    if store.state.mailboxes.count > 1 { mailboxes }
-                    projects
+                    if store.state.mailboxes.count > 1 || !store.state.search.isEmpty { mailboxes }
+                    if store.state.search.isEmpty { projects }
                 }
                 .padding(MacMetrics.Spacing.small)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 420)
             .fixedSize(horizontal: false, vertical: true)
-            if store.state.projectId != nil {
+            if store.state.projectId != nil && store.state.search.isEmpty {
                 Divider()
                 footer
             }

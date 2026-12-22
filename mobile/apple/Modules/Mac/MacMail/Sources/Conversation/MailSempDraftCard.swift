@@ -14,7 +14,8 @@ struct MailSempDraftCard: View {
 
     // MARK: - State
     @State private var text = ""
-    @State private var seededFor: String?
+    /// The draft the text came from.
+    @State private var seed: MailSempDraft?
 
     // MARK: - Body
     var body: some View {
@@ -46,9 +47,10 @@ struct MailSempDraftCard: View {
             RoundedRectangle(cornerRadius: MacMetrics.Radius.large).strokeBorder(Theme.Colors.appAccent.opacity(0.2))
         }
         .onChange(of: state.draft, initial: true) { _, draft in
-            guard let draft, seededFor != draft.id else { return }
-            text = draft.body
-            seededFor = draft.id
+            guard let draft else { return }
+            // The draft may change in the editor; what the person typed here is theirs and stays.
+            if seed?.id != draft.id || text == seed?.body { text = draft.body }
+            seed = draft
         }
     }
 

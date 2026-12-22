@@ -28,7 +28,8 @@ final class MailCommandTests: XCTestCase {
     }
 
     func testWhatIsPossibleForNoneOneAndSeveral() {
-        let one = MailFace(count: 1, canReply: true)
+        let one = MailFace(count: 1, isOpen: true, canReply: true)
+        XCTAssertFalse(MailCommand.addTask.isEnabled(MailFace(count: 1)))
         let several = MailFace(count: 2)
         for command in [MailCommand.reply, .replyAll, .forward, .addTask, .openPage, .openTab, .openWindow] {
             XCTAssertTrue(command.isEnabled(one))

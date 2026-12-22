@@ -31,7 +31,15 @@ struct MailListHeader: View {
             }
             if narrows {
                 HStack(spacing: 2) {
-                    ForEach(MailListFilter.allCases, id: \.self) { filter in quickFilter(filter) }
+                    if store.state.search.isEmpty {
+                        ForEach(MailListFilter.allCases, id: \.self) { filter in quickFilter(filter) }
+                    } else {
+                        // A search goes over every box and project; only an account narrows it.
+                        Text("mail.search.scope", bundle: .module)
+                            .font(MacTypography.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(height: 22)
+                    }
                     Spacer(minLength: 0)
                     filterButton
                 }

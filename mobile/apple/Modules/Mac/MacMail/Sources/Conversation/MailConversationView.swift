@@ -34,6 +34,10 @@ struct MailConversationView: View {
                 }
             }
             .onChange(of: offeredDraft, initial: true) { _, id in if let id { store.send(.showDraft(draftId: id)) } }
+            .onChange(of: drafts.first(where: \.bySemp)) { old, new in
+                // Its editor changed it, sent it or discarded it.
+                if let id = new?.id ?? old?.id, old != nil { store.send(.showDraft(draftId: id)) }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacMailIdentifiers.thread)
     }

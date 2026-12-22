@@ -40,6 +40,8 @@ private struct MailPageContent: View {
     private var composer
     @Environment(\.macPageIsActive)
     private var isActive
+    @Environment(\.controlActiveState)
+    private var windowState
 
     // MARK: - State
     @AppStorage("mac.mail.folders.shown")
@@ -74,9 +76,12 @@ private struct MailPageContent: View {
         .macSempSubject(subject)
         .onMacKeyDown(handle)
         .observing(threads)
-        .onChange(of: threads.state.threads) { old, new in workspace.rowsChanged(from: old, to: new) }
+        .onChange(of: threads.state) { old, new in workspace.listChanged(from: old, to: new) }
         .onChange(of: threads.state.actionFailed) { _, failed in if failed { workspace.refused() } }
         .onChange(of: workspace.cursor) { _, _ in workspace.moved() }
+        .onChange(of: isActive && windowState != .inactive, initial: true) { _, isWatched in
+            workspace.isWatched = isWatched
+        }
         .onChange(of: isActive) { _, active in if active { refreshLists() } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacMailIdentifiers.page)
@@ -197,13 +202,16 @@ private extension MailPageContent {
 
     var open: MailOpenThread? { workspace.open }
 
+    /// The open conversation while it is the one selected: the arrows are ahead of it for a moment.
+    var shown: MailOpenThread? { open.flatMap { workspace.targets == [$0.id] ? $0 : nil } }
+
     /// What the header, the menus and the keys act on.
     var face: MailFace {
         let targets = Set(workspace.targets)
         return MailFace(
             rows: workspace.rows.filter { targets.contains($0.id) },
             folderPurpose: folderPurpose,
-            open: open?.store.state
+            open: shown?.store.state
         )
     }
 
@@ -250,9 +258,9 @@ private extension MailPageContent {
 
     /// The keys of a Mac list and the single keys of mail. Escape is the peek's while one thread is selected.
     func handle(_ press: MacKeyPress) -> Bool {
+        guard !workspace.place.isDrafts else { return false }
         let ids = workspace.rows.map(\.id)
         if let step = MailKeys.step(press, count: ids.count) {
-            guard !workspace.place.isDrafts else { return false }
             workspace.cursor.move(step, in: ids, extending: press.isShift)
             return true
         }
@@ -296,7 +304,7 @@ private extension MailPageContent {
     func refresh() {
         refreshLists()
         folders.send(.refresh)
-        open?.store.send(.refresh)
+        open?.store.send(.reload)
     }
 }
 
@@ -325,15 +333,15 @@ private extension MailPageContent {
         let rows = workspace.rows.filter { ids.contains($0.id) }
         let face = MailFace(rows: rows, folderPurpose: folderPurpose)
         switch command {
-        case .reply: open?.store.send(.open(.reply(.reply)))
-        case .replyAll: open?.store.send(.open(.reply(.replyAll)))
-        case .forward: open?.store.send(.open(.reply(.forward)))
+        case .reply: shown?.store.send(.open(.reply(.reply)))
+        case .replyAll: shown?.store.send(.open(.reply(.replyAll)))
+        case .forward: shown?.store.send(.open(.reply(.forward)))
         case .archive: workspace.move(ids, .archive)
         case .restore: workspace.move(ids, .restore)
         case .trash: workspace.move(ids, .trash)
         case .toggleFlag: workspace.setFlagged(ids, !face.isFlagged)
         case .toggleRead: workspace.setRead(ids, face.isUnread)
-        case .addTask: open?.store.send(.addTask)
+        case .addTask: shown?.store.send(.addTask)
         case .askSemp: navigator.showSemp(about: rows.map(\.sempTarget))
         case .openPage: navigator.open(.mailThread(id: first), .current)
         case .openTab: navigator.open(.mailThread(id: first), .newTab)

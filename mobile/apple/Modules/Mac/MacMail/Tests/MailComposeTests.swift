@@ -32,7 +32,9 @@ final class MailComposeTests: XCTestCase {
     }
 
     func testWhatLooksLikeAnAddress() {
-        for address in ["a@x.cz", "a.b+c@x"] { XCTAssertTrue(MailRecipient(name: "", address: address).looksLikeAnAddress) }
+        for address in ["a@x.cz", "a.b+c@x"] {
+            XCTAssertTrue(MailRecipient(name: "", address: address).looksLikeAnAddress, address)
+        }
         for address in ["", "a", "a@", "@x.cz", "a b@x.cz", "a@b@c"] {
             XCTAssertFalse(MailRecipient(name: "", address: address).looksLikeAnAddress, address)
         }

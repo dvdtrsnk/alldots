@@ -46,6 +46,16 @@ final class MailWorkspace: ObservableObject {
     /// The row of the open thread as the list last had it. Reading a thread takes it out of a list of unread ones, and
     /// the row must not vanish from under the person who reads it.
     private var openRow: OpenRow?
+    /// Whether the person sees the page now. What arrives meanwhile is read only once they do.
+    var isWatched = true {
+        didSet {
+            guard isWatched, hasUnseen else { return }
+            hasUnseen = false
+            open?.store.send(.refresh)
+        }
+    }
+    /// The open conversation got a message while nobody watched.
+    private var hasUnseen = false
     /// The threads this page moved, whose place the next one takes.
     private var leaving: Set<String> = []
     private var opening: Task<Void, Never>?
@@ -74,6 +84,7 @@ final class MailWorkspace: ObservableObject {
     // MARK: - Reading
     /// The rows of the list, with the open thread in its place also when the list lost it.
     var rows: [MailThreadItem] {
+        guard !place.isDrafts else { return [] }
         var rows = threads.state.threads
         guard let openRow, openRow.view == threads.state.view, !leaving.contains(openRow.thread.id),
             !rows.contains(where: { $0.id == openRow.thread.id })
@@ -138,6 +149,7 @@ final class MailWorkspace: ObservableObject {
 
     private func show(thread id: String) {
         openRow = nil
+        hasUnseen = false
         remember(id, in: threads.state.threads)
         let store = ScreenStore(models.makeMailThread(threadId: id))
         openChanges = store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
@@ -150,6 +162,7 @@ final class MailWorkspace: ObservableObject {
 
     private func close() {
         opening?.cancel()
+        hasUnseen = false
         openChanges = nil
         openRow = nil
         open = nil
@@ -161,28 +174,39 @@ final class MailWorkspace: ObservableObject {
     }
 
     // MARK: - List
-    /// The rows of the list changed from `old`, by a command of this page, by the person elsewhere or by new mail.
-    func rowsChanged(from old: [MailThreadItem], to new: [MailThreadItem]) {
+    /// The list went from `old` to `new`, by a command of this page, by the person elsewhere or by new mail.
+    func listChanged(from old: MailThreadsState, to new: MailThreadsState) {
+        // While another view loads, the list has no rows to compare with.
+        guard new.phase == .content else { return }
+        rowsChanged(from: old.threads, to: new.threads, isRead: old.refreshing && !new.refreshing)
+    }
+
+    /// `isRead` says that the list was just read again, after which the open conversation may have changed too, in what
+    /// its row does not show: where it is filed, its tasks.
+    private func rowsChanged(from old: [MailThreadItem], to new: [MailThreadItem], isRead: Bool) {
         let ids = new.map(\.id)
         if let open {
-            if let row = new.first(where: { $0.id == open.id }) {
-                if let openRow, openRow.thread.conversation != row.conversation { open.store.send(.refresh) }
-                remember(open.id, in: new)
-            } else if leaving.contains(open.id) {
+            let row = new.first { $0.id == open.id }
+            if row == nil && leaving.contains(open.id) {
                 cursor.follow(from: old.map(\.id), to: ids)
                 close()
                 if let next = cursor.current { select(next) }
-            } else if let thread = openRow?.thread, old.contains(where: { $0.id == open.id }) {
-                openRow?.thread = thread.marked(unread: false)
+            } else if let row, let openRow, openRow.thread.conversation != row.conversation {
+                hasUnseen = !isWatched
+                open.store.send(isWatched ? .refresh : .reload)
+            } else if isRead, open.store.state.phase == .content, !open.store.state.refreshing {
+                open.store.send(.reload)
             }
+            if row != nil { remember(open.id, in: new) }
         }
         leaving.formIntersection(ids)
         if threads.state.view == shownView {
             cursor.follow(from: old.map(\.id), to: rows.map(\.id))
         } else {
-            // Another search or filter selects nothing by itself, but shows where the open thread is in it.
+            // Another search or filter shows where the open thread is in it. One without it closes the thread, or the
+            // commands would act on a thread the list does not show.
             shownView = threads.state.view
-            cursor.select(open.flatMap { ids.contains($0.id) ? $0.id : nil })
+            if let open, ids.contains(open.id) { cursor.select(open.id) } else { clearSelection() }
         }
     }
 
@@ -195,7 +219,7 @@ final class MailWorkspace: ObservableObject {
         let old = rows
         leaving.formUnion(ids)
         // The list has no row left that could go when it had lost the open thread before.
-        if old != rows { rowsChanged(from: old, to: rows) }
+        if old != rows { rowsChanged(from: old, to: rows, isRead: false) }
         threads.send(.move(threadIds: ids, move))
     }
 

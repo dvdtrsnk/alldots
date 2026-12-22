@@ -35,16 +35,19 @@ final class MailWorkspaceTests: XCTestCase {
     private func publish(
         _ rows: [MailThreadItem],
         filter: MailListFilter = .all,
+        phase: MailThreadsPhase = .content,
+        refreshing: Bool = false,
         to workspace: MailWorkspace
     ) async throws {
-        let old = workspace.threads.state.threads
+        let old = workspace.threads.state
         let store = workspace.threads
         if observations.isEmpty { observations.append(Task { await store.observe() }) }
         while lists[lists.count - 1].observations == 0 { await Task.yield() }
-        lists[lists.count - 1].publish(MailThreadsState(phase: .content, threads: rows, filter: filter))
-        for _ in 0..<1000 where workspace.threads.state.threads != rows { await Task.yield() }
-        XCTAssertEqual(workspace.threads.state.threads, rows)
-        workspace.rowsChanged(from: old, to: rows)
+        let state = MailThreadsState(phase: phase, refreshing: refreshing, threads: rows, filter: filter)
+        lists[lists.count - 1].publish(state)
+        for _ in 0..<1000 where workspace.threads.state != state { await Task.yield() }
+        XCTAssertEqual(workspace.threads.state, state)
+        workspace.listChanged(from: old, to: state)
     }
 
     private let rows = ["a", "b", "c"].map { MailThreadItem.row($0, unread: true) }
@@ -147,15 +150,49 @@ final class MailWorkspaceTests: XCTestCase {
         XCTAssertEqual(conversations.count, 1)
     }
 
-    func testAFilterThatDoesNotHoldTheOpenThreadDoesNotGetItAndOneThatDoesSelectsIt() async throws {
+    func testAFilterThatHoldsTheOpenThreadSelectsItAndOneWithoutItClosesIt() async throws {
         let workspace = workspace(rows)
         workspace.click("b", modifiers: [])
-        try await publish([rows[0]], filter: .flagged, to: workspace)
+        try await publish([rows[1]], filter: .flagged, to: workspace)
+        XCTAssertEqual(workspace.targets, ["b"])
+        XCTAssertEqual(conversations.count, 1)
+        try await publish([rows[0]], filter: .unread, to: workspace)
         XCTAssertEqual(workspace.rows.map(\.id), ["a"])
-        XCTAssertEqual(workspace.open?.id, "b")
-        XCTAssertEqual(workspace.cursor.selected, [])
+        XCTAssertNil(workspace.open)
+        XCTAssertEqual(workspace.targets, [])
+        workspace.click("a", modifiers: [])
+        try await publish([], filter: .flagged, phase: .loading, to: workspace)
+        XCTAssertEqual(workspace.open?.id, "a")
+        try await publish([], filter: .flagged, to: workspace)
+        XCTAssertNil(workspace.open)
+    }
+
+    func testAMessageThatComesWhileNobodyWatchesIsReadOnlyOnceSomebodyDoes() async throws {
+        let workspace = workspace(rows)
+        workspace.click("b", modifiers: [])
+        workspace.isWatched = false
+        try await publish([rows[0], .row("b", unread: true, count: 2), rows[2]], to: workspace)
+        XCTAssertEqual(conversations[0].model.actions, [.reload])
+        workspace.isWatched = true
+        workspace.isWatched = true
+        XCTAssertEqual(conversations[0].model.actions, [.reload, .refresh])
+    }
+
+    func testTheOpenConversationIsReadAgainAfterTheListWithoutMarkingItRead() async throws {
+        let workspace = workspace(rows)
+        workspace.click("b", modifiers: [])
+        try await publish(rows, refreshing: true, to: workspace)
+        XCTAssertEqual(conversations[0].model.actions, [])
         try await publish(rows, to: workspace)
-        XCTAssertTrue(workspace.cursor.isSelected("b"))
+        XCTAssertEqual(conversations[0].model.actions, [.reload])
+    }
+
+    func testTheListOfDraftsHasNoThreadsToActOn() {
+        let workspace = workspace(rows)
+        workspace.show(.drafts)
+        XCTAssertEqual(workspace.rows, [])
+        workspace.cursor.selectAll(in: workspace.rows.map(\.id))
+        XCTAssertEqual(workspace.targets, [])
     }
 
     // MARK: - Commands
