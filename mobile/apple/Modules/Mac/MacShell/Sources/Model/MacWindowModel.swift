@@ -40,8 +40,8 @@ public final class MacWindowModel: ObservableObject {
     private var shownLately: [UUID] = []
     /// Follows the list beside the peek, for the steps the peek can take.
     private var order: AnyCancellable?
-    /// What closed the quick create panel, to go on with once the person let its draft go.
-    var afterDiscarding: () -> Void = {}
+    /// Takes the answer of the person to whether the draft may go.
+    var answered: (Bool) -> Void = { _ in }
     /// The quick create panel that closed itself last; what it made may still be opened.
     var finished: MacCreateNavigation?
     private let shell: MacShellModel?
@@ -93,6 +93,13 @@ public final class MacWindowModel: ObservableObject {
     public var frontContexts: [MacPageContext] {
         [activeTab.peek?.current, current, isPanelOpen ? panel?.current : nil].compactMap { $0?.context }
     }
+    /// The command `id` as `page` offers it now; nil when the page is not in front or a panel floats over it. Two pages
+    /// of one kind in front have commands of the same ids.
+    public func command(_ id: String, of page: MacPageContext) -> MacCommand? {
+        guard !isCovered, frontContexts.contains(where: { $0 === page }) else { return nil }
+        return page.commands.first { $0.id == id }
+    }
+
     /// The pages of the tabs that stay mounted.
     var mounted: Set<UUID> { Set(shownLately) }
 }

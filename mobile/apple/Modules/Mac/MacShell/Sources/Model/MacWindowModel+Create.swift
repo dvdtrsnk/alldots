@@ -17,25 +17,51 @@ extension MacWindowModel {
 
     /// Closes the quick create panel and goes on with `next`, once the person let a draft in it go.
     func leaveCreate(_ next: @escaping () -> Void) {
-        guard creating?.losesDraft == true else {
+        guard losesDraft else {
             creating = nil
             return next()
         }
-        afterDiscarding = next
+        ask { if $0 { next() } }
+    }
+
+    /// Whether the window can close at once. When the quick create panel holds a draft the person is asked about it
+    /// instead, and `close` runs once they let it go.
+    public func mayClose(_ close: @escaping () -> Void) -> Bool {
+        guard losesDraft else { return true }
+        leaveCreate(close)
+        return false
+    }
+
+    /// Whether closing the window would lose what was typed into the quick create panel.
+    public var losesDraft: Bool { creating?.losesDraft == true }
+
+    /// Asks whether the draft may go, before the app quits or the person signs out; false when it is to stay.
+    public func letDraftGo() async -> Bool {
+        guard losesDraft else { return true }
+        return await withCheckedContinuation { answer in ask { answer.resume(returning: $0) } }
+    }
+
+    private func ask(_ answered: @escaping (Bool) -> Void) {
+        // What asked before gets its answer.
+        keepDraft()
+        self.answered = answered
         isDiscarding = true
     }
 
     /// The person lets the draft go.
     func discardDraft() {
-        let next = afterDiscarding
-        keepDraft()
         creating = nil
-        next()
+        answer(true)
     }
 
-    func keepDraft() {
+    /// The draft stays, and what would have closed it does not go on.
+    public func keepDraft() { answer(false) }
+
+    private func answer(_ goes: Bool) {
+        let answered = answered
+        self.answered = { _ in }
         isDiscarding = false
-        afterDiscarding = {}
+        answered(goes)
     }
 
     /// Closes the quick create panel of `creation`, if it is still the one that is open.

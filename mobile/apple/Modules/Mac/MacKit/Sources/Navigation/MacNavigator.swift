@@ -29,6 +29,9 @@ public protocol MacNavigating: AnyObject {
     func create(_ what: MacQuickCreate)
     /// Closes the quick create panel, for its content; a page has none to close.
     func endCreate()
+    /// Whether the quick create panel holds something besides the text in its fields, as a file: the person is asked
+    /// before it goes, as the shell does by itself for text.
+    func holdsDraft(_ holds: Bool)
     /// The page in the peek of the window, nil while it is closed. A list shows the row it moves to there as well.
     var peeked: MacDestination? { get }
 }
@@ -42,6 +45,8 @@ extension MacNavigating {
     }
 
     public func step(_ steps: Int) {}
+
+    public func holdsDraft(_ holds: Bool) {}
 
     public var peeked: MacDestination? { nil }
 
@@ -110,6 +115,9 @@ public struct MacNavigator {
     public func create(_ what: MacQuickCreate) { target?.create(what) }
 
     public func endCreate() { target?.endCreate() }
+
+    /// See `MacNavigating.holdsDraft(_:)`.
+    public func holdsDraft(_ holds: Bool) { target?.holdsDraft(holds) }
 }
 
 // MARK: - Environment

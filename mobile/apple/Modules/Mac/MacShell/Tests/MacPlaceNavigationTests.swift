@@ -176,6 +176,55 @@ final class MacPlaceNavigationTests: XCTestCase {
         XCTAssertEqual(shown, [.inbox])
     }
 
+    func testAWindowWithADraftClosesOnlyOnceThePersonLetItGo() throws {
+        var closed = 0
+        XCTAssertTrue(window.mayClose { closed += 1 })
+        window.create(.capture)
+        let capture = try XCTUnwrap(window.creating)
+        XCTAssertTrue(window.mayClose { closed += 1 }, "An empty panel is no draft")
+        capture.holdsDraft(true)
+        XCTAssertFalse(window.mayClose { closed += 1 }, "A file alone is one")
+        window.keepDraft()
+        XCTAssertEqual(closed, 0)
+        XCTAssertTrue(window.creating === capture)
+        XCTAssertFalse(window.mayClose { closed += 1 })
+        window.discardDraft()
+        XCTAssertEqual(closed, 1)
+        XCTAssertNil(window.creating)
+    }
+
+    func testWhoAskedAboutTheDraftBeforeIsToldThatItStays() async throws {
+        window.create(.task())
+        try XCTUnwrap(window.creating).holdsDraft(true)
+        let window = window
+        let first = Task { await window.letDraftGo() }
+        while !window.isDiscarding { await Task.yield() }
+        let second = Task { await window.letDraftGo() }
+        let isFirstGone = await first.value
+        XCTAssertFalse(isFirstGone)
+        window.discardDraft()
+        let isSecondGone = await second.value
+        XCTAssertTrue(isSecondGone)
+    }
+
+    // MARK: - Commands
+    func testACommandIsThatOfItsOwnPageWhenTwoInFrontOfferTheSame() throws {
+        var ran: [String] = []
+        let command = { (page: String) in MacCommand("item.delete", title: "Delete") { ran.append(page) } }
+        window.open(task, .peek)
+        let peek = try XCTUnwrap(window.activeTab.peek?.current.context)
+        let tab = window.current.context
+        tab.setCommands([command("tab")], owner: UUID())
+        peek.setCommands([command("peek")], owner: UUID())
+        window.command("item.delete", of: tab)?.action()
+        window.command("item.delete", of: peek)?.action()
+        XCTAssertEqual(ran, ["tab", "peek"])
+        window.closePeek()
+        XCTAssertNil(window.command("item.delete", of: peek), "It is not in front any more")
+        window.toggleSearch()
+        XCTAssertNil(window.command("item.delete", of: tab), "A panel floats over it")
+    }
+
     func testAMessageKeepsItselfAndIsNotAskedAbout() throws {
         window.create(.mail())
         try XCTUnwrap(window.creating).hasDraft = { true }

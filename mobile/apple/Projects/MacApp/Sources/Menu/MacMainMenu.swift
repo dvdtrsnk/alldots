@@ -58,19 +58,21 @@ private extension MacMainMenu {
     var window: MacWindowModel? { windows.active }
     /// Whether someone is signed in, so that there is a window to act on or one can be opened.
     var isSignedIn: Bool { composition.shell != nil }
+    typealias PageCommand = (page: MacPageContext, command: MacCommand)
+
     /// The commands of the pages in front, none while a panel floats over them.
-    var commands: [MacCommand] {
+    var commands: [PageCommand] {
         guard let window, !window.isCovered else { return [] }
-        return window.frontContexts.flatMap(\.commands)
+        return window.frontContexts.flatMap { page in page.commands.map { (page, $0) } }
     }
 
     func build() {
         // A menu that is open would lose its items under the pointer.
         guard menu.highlightedItem == nil else { return }
         let commands = commands
-        taken = Set(commands.filter(\.isEnabled).compactMap(\.shortcut))
+        taken = Set(commands.map(\.command).filter(\.isEnabled).compactMap(\.shortcut))
         var menus = [application, file(commands), edit(commands), view(commands)]
-        let page = commands.filter { $0.menu == .page }
+        let page = commands.filter { $0.command.menu == .page }
         if !page.isEmpty, let context = window?.pageContext {
             menus.append(submenu(context.destination.kindTitle, items(of: page)))
         }
@@ -99,15 +101,17 @@ private extension MacMainMenu {
     }
 
     /// The commands of the page for `menu`, after a separator.
-    func added(_ commands: [MacCommand], to menu: MacCommand.Menu) -> [NSMenuItem] {
-        let items = items(of: commands.filter { $0.menu == menu })
+    func added(_ commands: [PageCommand], to menu: MacCommand.Menu) -> [NSMenuItem] {
+        let items = items(of: commands.filter { $0.command.menu == menu })
         return items.isEmpty ? [] : [.separator()] + items
     }
 
-    func items(of commands: [MacCommand]) -> [NSMenuItem] {
+    func items(of commands: [PageCommand]) -> [NSMenuItem] {
         var used: Set<MacShortcut> = []
-        return commands.map { command in
-            let item = MacActionMenuItem(title: command.title) { [weak self] in self?.run(command) }
+        return commands.map { page, command in
+            let item = MacActionMenuItem(title: command.title) { [weak self, weak page] in
+                if let page { self?.run(command.id, of: page) }
+            }
             item.isAvailable = command.isEnabled
             item.state = command.isOn ? .on : .off
             item.image = command.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
@@ -144,7 +148,7 @@ private extension MacMainMenu {
         ])
     }
 
-    func file(_ commands: [MacCommand]) -> NSMenu {
+    func file(_ commands: [PageCommand]) -> NSMenu {
         let creations: [NSMenuItem] = [
             (MacCreation.task, MacShortcut("n")), (.event, MacShortcut("e", [.command, .shift])),
             (.project, MacShortcut("p", [.command, .shift])), (.capture, MacShortcut("i", [.command, .shift])),
@@ -178,7 +182,7 @@ private extension MacMainMenu {
         }
     }
 
-    func edit(_ commands: [MacCommand]) -> NSMenu {
+    func edit(_ commands: [PageCommand]) -> NSMenu {
         let find = submenu(String(localized: "menu.edit.spelling"), [
             standard("menu.edit.showSpelling", #selector(NSText.showGuessPanel(_:)), MacShortcut(":")),
             standard("menu.edit.checkSpelling", #selector(NSText.checkSpelling(_:)), MacShortcut(";")),
@@ -202,7 +206,7 @@ private extension MacMainMenu {
         ] + added(commands, to: .edit) + [.separator(), spelling])
     }
 
-    func view(_ commands: [MacCommand]) -> NSMenu {
+    func view(_ commands: [PageCommand]) -> NSMenu {
         let preferences = composition.preferences
         let isHidden = preferences.isSidebarHidden
         let isSempOpen = window?.isSempOpen ?? false
@@ -310,10 +314,10 @@ private extension MacMainMenu {
 // MARK: - Running
 private extension MacMainMenu {
 
-    /// Runs a command of a page, unless the page is not in front any more or a panel or a sheet took its place. A key
-    /// that writes goes to the text the person writes in.
-    func run(_ command: MacCommand) {
-        guard let command = commands.first(where: { $0.id == command.id }), let main = NSApp.mainWindow,
+    /// Runs the command `id` of `page` while the page is in front with nothing over it. A key that writes goes to the
+    /// text the person writes in.
+    func run(_ id: String, of page: MacPageContext) {
+        guard let command = window?.command(id, of: page), let main = NSApp.mainWindow,
               main.attachedSheet == nil else { return }
         if let event = NSApp.currentEvent, let text = MacTextKeys.text(taking: command.shortcut, in: NSApp.keyWindow),
            event.type == .keyDown {

@@ -47,6 +47,7 @@ final class MacWindows: NSObject {
         self.composition = composition
         self.defaults = defaults
         super.init()
+        composition.openWork.register(self)
         composition.notifications.openTarget = { [weak self] target in self?.show(target) }
         composition.undo.refused = { [weak self] in self?.showUndoRefusal() }
         composition.$shell.dropFirst()
@@ -336,10 +337,38 @@ private extension MacWindows {
     }
 }
 
+// MARK: - Open work
+extension MacWindows: MacWorkKeeping {
+
+    var hasWork: Bool { mains.contains { $0.content.model?.losesDraft == true } }
+
+    /// Asks about the draft in the quick create panel of each window; false as soon as one is to stay.
+    func finish() async -> Bool {
+        for main in mains {
+            guard let model = main.content.model, model.losesDraft else { continue }
+            if main.window.isMiniaturized { main.window.deminiaturize(nil) }
+            main.window.makeKeyAndOrderFront(nil)
+            guard await model.letDraftGo() else { return false }
+        }
+        return true
+    }
+
+    func sessionEnded() { mains.forEach { $0.content.model?.keepDraft() } }
+}
+
 // MARK: - NSWindowDelegate
 extension MacWindows: NSWindowDelegate {
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { composition.undo.manager }
+
+    /// The draft in a quick create panel is not dropped with its window without a question.
+    func windowShouldClose(_ window: NSWindow) -> Bool {
+        let model = mains.first { $0.window === window }?.content.model
+        return model?.mayClose { [weak window] in
+            // The question is a sheet of the window, which leaves first.
+            DispatchQueue.main.async { window?.close() }
+        } ?? true
+    }
 
     func windowDidMove(_ notification: Notification) { saveSoon() }
 

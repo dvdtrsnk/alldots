@@ -253,8 +253,9 @@ private extension MacShellView {
 // MARK: - Quick create
 private extension MacShellView {
 
+    /// The buttons answer; the alert may let go of the binding before their action runs, which is no answer.
     var isDiscarding: Binding<Bool> {
-        Binding(get: { window.isDiscarding }, set: { if !$0 { window.keepDraft() } })
+        Binding(get: { window.isDiscarding }, set: { _ in })
     }
 }
 

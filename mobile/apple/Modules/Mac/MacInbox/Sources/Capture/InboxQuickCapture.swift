@@ -19,6 +19,7 @@ struct InboxQuickCapture: View {
     // MARK: - Body
     var body: some View {
         InboxCaptureField(capture: capture, draft: draft, style: .panel)
+            .onChange(of: capture.state.attachment != nil, initial: true) { _, holds in navigator.holdsDraft(holds) }
             .observing(capture) { effect in
                 switch effect {
                 case .captured: navigator.endCreate()
