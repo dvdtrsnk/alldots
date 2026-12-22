@@ -11,6 +11,8 @@ import { hashToken } from "../auth/token.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { CALENDAR_SYNC_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
@@ -39,6 +41,8 @@ pinServerDay("2026-12-01");
 
 /** The request time, which the feed counts its 30 days back and 365 days ahead from. */
 const AT = new Date("2026-12-01T08:00:00Z");
+
+const EVERY_DAY = { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] };
 
 interface Caller {
   tenantId: string;
@@ -349,18 +353,27 @@ describe("the feed", () => {
   });
 
   it.each([
-    { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], weekdays: [1, 2, 3, 4, 5, 6, 7], count: 396 },
-    { days: ["mon", "tue", "wed", "thu", "fri"], weekdays: [1, 2, 3, 4, 5], count: 283 },
-    { days: ["tue", "thu"], weekdays: [2, 4], count: 113 },
-  ])("holds every occurrence of an open-ended series on $days in the window", async ({ days, weekdays, count }) => {
+    { rule: { recurrence: EVERY_DAY }, weekdays: [1, 2, 3, 4, 5, 6, 7], count: 396 },
+    { rule: { recurrenceRule: "FREQ=DAILY" }, weekdays: [1, 2, 3, 4, 5, 6, 7], count: 396 },
+    {
+      rule: { recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] } },
+      weekdays: [1, 2, 3, 4, 5],
+      count: 283,
+    },
+    { rule: { recurrence: { kind: "weekdays", days: ["tue", "thu"] } }, weekdays: [2, 4], count: 113 },
+  ])("holds every occurrence of an open-ended series with $rule in the window", async ({ rule, weekdays, count }) => {
     const space = await newSpace();
-    await createEvent(space, {
-      name: "Repeats",
-      date: "2026-10-05",
-      timeFrom: "09:00",
-      timeTo: "09:30",
-      recurrence: { kind: "weekdays", days },
-    });
+    const properties = { name: "Repeats", date: "2026-10-05", timeFrom: "09:00", timeTo: "09:30", ...rule };
+    // Only the calendar sync writes a raw rule.
+    await inSpace(space.owner, () =>
+      withTransaction(pool, (client) =>
+        createItemWithClient(
+          client,
+          { databaseId: space.eventsDatabaseId, properties },
+          { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: ["recurrenceRule"] },
+        ),
+      ),
+    );
 
     const events = await readFeed(await createLink(space.editor));
 
@@ -382,7 +395,7 @@ describe("the feed", () => {
       name: "Endless retreat",
       date: "2024-01-01",
       endDate: "2026-12-31",
-      recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+      recurrence: EVERY_DAY,
     });
     const token = await createLink(space.editor);
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});

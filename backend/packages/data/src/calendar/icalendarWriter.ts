@@ -43,12 +43,11 @@ export function escapeText(value: string): string {
 
 /** Folds a content line at 75 octets without splitting a UTF-8 sequence; continuation lines start with one space. */
 function fold(line: string): string {
-  const encoder = new TextEncoder();
   const parts: string[] = [];
   let current = "";
   let currentOctets = 0;
   for (const character of line) {
-    const octets = encoder.encode(character).length;
+    const octets = Buffer.byteLength(character);
     const limit = parts.length === 0 ? MAX_LINE_OCTETS : MAX_LINE_OCTETS - 1;
     if (currentOctets + octets > limit) {
       parts.push(current);

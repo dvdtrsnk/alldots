@@ -8,7 +8,7 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
-import { createRemindersFeedRouteHandler, type UpcomingReminder } from "../calendar/remindersFeedRouteHandler.js";
+import { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
 import { remindersResyncJobKey } from "../calendar/remindersResync.js";
 import { readSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
@@ -137,9 +137,7 @@ async function remindBoth(...itemIds: string[]): Promise<void> {
 /** The start days of the reminders the member's phone is given for the Event of this name, in order. */
 async function remindedDays(member: Member, title: string): Promise<string[]> {
   const { body } = await asMember(member, () => createRemindersFeedRouteHandler(pool)({ req: { url: REMINDERS_URL } }));
-  return (body as UpcomingReminder[])
-    .filter((reminder) => reminder.title === title)
-    .map((reminder) => reminder.startsAt.slice(0, 10));
+  return body.filter((reminder) => reminder.title === title).map((reminder) => reminder.startsAt.slice(0, 10));
 }
 
 async function timelineEntries(member: Member, title: string) {
