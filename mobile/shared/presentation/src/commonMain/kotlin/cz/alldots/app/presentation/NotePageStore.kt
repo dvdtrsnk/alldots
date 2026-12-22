@@ -137,22 +137,22 @@ internal class NotePageStore(
             val unsent = NoteDocument.markdown(blocks, origin) != saved
             val owners = text?.takeIf { it != saved && !unsent }
             if (owners != null) apply(NoteSnapshot(null, null, owners, "", null), inPlace = true)
-            return
         }
         missed = host.state.saving
-        if (missed) return
+        if (missed || source is NoteEditorSource.Text) return
         loadJob?.cancel()
         val seen = generation
         loadJob = host.scope.launch {
             val answered = reads.fetch()
             ensureActive()
             val current = generation == seen && !host.state.saving
-            if (current && isGone(source, answered) && gone()) return@launch
-            val news = (answered as? Answer.Done)?.value
-                ?.takeIf { current && it.isNews(host.state, etag, base) }
-            if (news != null) apply(news, inPlace = true)
-            // What came meanwhile may be older than the change this answer was dropped for telling of.
-            if (!current && answered is Answer.Done) reread()
+            when {
+                current && isGone(source, answered) && gone() -> Unit
+                answered !is Answer.Done -> Unit
+                // What came meanwhile may be older than the change this answer was dropped for telling of.
+                !current -> reread()
+                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true)
+            }
         }
     }
 
@@ -241,9 +241,7 @@ internal class NotePageStore(
         }
     }
 
-    private suspend fun persist(ensurePage: Boolean): Boolean = persistNow(ensurePage).also { if (missed) reread() }
-
-    private suspend fun persistNow(ensurePage: Boolean): Boolean = writes.withLock {
+    private suspend fun persist(ensurePage: Boolean): Boolean = writes.withLock {
         val markdown = NoteDocument.markdown(blocks, origin)
         when {
             source is NoteEditorSource.Text -> {
@@ -259,7 +257,7 @@ internal class NotePageStore(
                 write(markdown).also { writing = null }
             }
         }
-    }
+    }.also { if (missed) reread() }
 
     private suspend fun write(markdown: String): Boolean {
         val id = itemId ?: created()

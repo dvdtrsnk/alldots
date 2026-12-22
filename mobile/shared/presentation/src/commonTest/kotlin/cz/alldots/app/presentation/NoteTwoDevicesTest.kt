@@ -135,7 +135,8 @@ class NoteTwoDevicesTest : MainDispatcherTest() {
         following.forEach { it.cancel() }
         editors.forEach { it.close() }
         val wrong = words.flatten().filter { server.page.split(it).size != 2 }
-        return "seed $seed: $wrong in\n${server.page}\nshown as $shown".takeIf { wrong.isNotEmpty() || shown[0] != shown[1] }
+        return "seed $seed: $wrong in\n${server.page}\nshown as $shown"
+            .takeIf { wrong.isNotEmpty() || shown[0] != shown[1] }
     }
 
     @Test fun `every word typed on two devices at once is on both of them once`() =

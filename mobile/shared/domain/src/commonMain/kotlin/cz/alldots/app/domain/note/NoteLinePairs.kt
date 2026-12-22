@@ -1,0 +1,65 @@
+package cz.alldots.app.domain.note
+
+/** The pairs of [befores] and [afters], in order, that are the most alike together; the earliest of equal ones. */
+internal fun likestPairs(befores: List<String>, afters: List<String>): List<Pair<Int, Int>> {
+    if (befores.size.toLong() * afters.size > NOTE_MERGE_MAX_CELLS) return befores.indices.zip(afters.indices)
+    val pairs = LineTable(befores, afters).pairs()
+    val rewritten = pairs.isEmpty() && befores.size == afters.size
+    return if (rewritten) befores.indices.zip(afters.indices) else pairs
+}
+
+/** How alike each two lines are and, for each two suffixes of the lines, how alike their best pairs are together. */
+private class LineTable(private val befores: List<String>, private val afters: List<String>) {
+    private val alike = befores.map { before ->
+        IntArray(afters.size) { column ->
+            val after = afters[column]
+            splitLikeness(before, after, afters.getOrNull(column + 1)) ?: likeness(before, after)
+        }
+    }
+    private val best = List(befores.size + 1) { IntArray(afters.size + 1) }
+
+    init {
+        for (row in befores.indices.reversed()) {
+            for (column in afters.indices.reversed()) {
+                best[row][column] = maxOf(paired(row, column), best[row + 1][column], best[row][column + 1])
+            }
+        }
+    }
+
+    /** How alike the best pairs from here are together when these two lines are one of them; 0 when they are unlike. */
+    private fun paired(row: Int, column: Int) =
+        if (alike[row][column] > 0) alike[row][column] + best[row + 1][column + 1] else 0
+
+    fun pairs(): List<Pair<Int, Int>> {
+        val pairs = mutableListOf<Pair<Int, Int>>()
+        var row = 0
+        var column = 0
+        while (row < befores.size && column < afters.size && best[row][column] > 0) {
+            when (best[row][column]) {
+                paired(row, column) -> pairs += row++ to column++
+                best[row + 1][column] -> row += 1
+                else -> column += 1
+            }
+        }
+        return pairs
+    }
+}
+
+/** Whether [text] was written on from [before], which is not empty, and is not another text. */
+internal fun isWrittenOnFrom(before: String, text: String) = before.isNotEmpty() && likeness(before, text) > 0
+
+/** How alike [before] is to its first part, when its rest was moved to the [next] line and both may go on; or `null`. */
+private fun splitLikeness(before: String, after: String, next: String?): Int? {
+    val rest = before.removePrefix(before.commonPrefixWith(after))
+    val isSplit = next != null && rest.isNotEmpty() && rest.length < before.length && next.startsWith(rest)
+    return if (isSplit) 1 + before.length else null
+}
+
+/** How much of two lines is the same at their start and end, 0 for two different lines; an empty line is any line. */
+internal fun likeness(before: String, after: String): Int {
+    val shorter = minOf(before.length, after.length)
+    if (shorter == 0) return 1
+    val start = before.commonPrefixWith(after).length
+    val end = minOf(before.commonSuffixWith(after).length, shorter - start)
+    return if ((start + end) * 2 < shorter) 0 else 1 + start + end
+}

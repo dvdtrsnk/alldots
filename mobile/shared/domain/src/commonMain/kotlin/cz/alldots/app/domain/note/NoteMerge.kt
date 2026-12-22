@@ -109,11 +109,8 @@ object NoteMerge {
 
     /** Whether both sides wrote a text of their own in place of the one of [base], which may be empty. */
     private fun writtenApart(base: NoteBlock, local: NoteBlock, remote: NoteBlock): Boolean =
-        listOf(local, remote).all { it.plainText.isNotEmpty() && !holds(base.plainText, it.plainText) } &&
+        listOf(local, remote).all { it.plainText.isNotEmpty() && !isWrittenOnFrom(base.plainText, it.plainText) } &&
             blockKey(local) != blockKey(remote)
-
-    /** Whether [text] was written on from [before], which is not empty, and is not another text. */
-    private fun holds(before: String, text: String) = before.isNotEmpty() && likeness(before, text) > 0
 
     /**
      * The text of one line with what [local] and what [remote] made of [base], by character: for typing that an
@@ -280,59 +277,6 @@ private fun changedPairs(
         second = secondEnd + 1
     }
     return pairs
-}
-
-/** The pairs of [befores] and [afters], in order, that are the most alike together; the earliest of equal ones. */
-private fun likestPairs(befores: List<String>, afters: List<String>): List<Pair<Int, Int>> {
-    if (befores.isEmpty() || afters.isEmpty()) return emptyList()
-    if (befores.size.toLong() * afters.size > NOTE_MERGE_MAX_CELLS) return befores.indices.zip(afters.indices)
-    val width = afters.size + 1
-    val best = IntArray((befores.size + 1) * width)
-    val alike = IntArray(befores.size * afters.size)
-    for (row in befores.indices.reversed()) {
-        for (column in afters.indices.reversed()) {
-            val likeness = splitLikeness(befores[row], afters[column], afters.getOrNull(column + 1))
-                ?: likeness(befores[row], afters[column])
-            alike[row * afters.size + column] = likeness
-            val paired = if (likeness > 0) likeness + best[(row + 1) * width + column + 1] else 0
-            best[row * width + column] =
-                maxOf(paired, best[(row + 1) * width + column], best[row * width + column + 1])
-        }
-    }
-    val pairs = mutableListOf<Pair<Int, Int>>()
-    var row = 0
-    var column = 0
-    while (row < befores.size && column < afters.size) {
-        val likeness = alike[row * afters.size + column]
-        val here = best[row * width + column]
-        when {
-            likeness > 0 && here == likeness + best[(row + 1) * width + column + 1] -> {
-                pairs += row to column
-                row += 1
-                column += 1
-            }
-            here == best[(row + 1) * width + column] -> row += 1
-            else -> column += 1
-        }
-    }
-    val rewritten = pairs.isEmpty() && befores.size == afters.size
-    return if (rewritten) befores.indices.zip(afters.indices) else pairs
-}
-
-/** How alike [before] is to its first part, when its rest was moved to the [next] line and both may go on; or `null`. */
-private fun splitLikeness(before: String, after: String, next: String?): Int? {
-    val rest = before.removePrefix(before.commonPrefixWith(after))
-    val isSplit = next != null && rest.isNotEmpty() && rest.length < before.length && next.startsWith(rest)
-    return if (isSplit) 1 + before.length else null
-}
-
-/** How much of two lines is the same at their start and end, 0 for two different lines; an empty line is any line. */
-private fun likeness(before: String, after: String): Int {
-    val shorter = minOf(before.length, after.length)
-    if (shorter == 0) return 1
-    val start = before.commonPrefixWith(after).length
-    val end = minOf(before.commonSuffixWith(after).length, shorter - start)
-    return if ((start + end) * 2 < shorter) 0 else 1 + start + end
 }
 
 /**
