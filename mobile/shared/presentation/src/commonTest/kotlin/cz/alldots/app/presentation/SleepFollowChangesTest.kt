@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** A sleep page that stays open reads again after the writes of its window, once it asked to follow them. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,4 +91,24 @@ class SleepFollowChangesTest : MainDispatcherTest() {
             assertEquals(2, vm.state.value.plans.size)
             vm.close()
         }
+
+    @Test fun `a change whose read a failed write stopped is read after all`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent(), sleepContent(), onePlan)
+        val vm = sleep(repository)
+        vm.onAction(SleepAction.FollowChanges)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        repository.writeAnswer = sleepUnavailable()
+        changes.emit(Unit)
+        runCurrent()
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, false))
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(vm.state.value.saveFailed)
+        assertEquals(1, vm.state.value.plans.size)
+        vm.close()
+    }
 }

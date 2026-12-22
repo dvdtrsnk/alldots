@@ -23,6 +23,7 @@ import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -61,6 +62,44 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         val vm = viewModel()
 
         assertEquals(WakeSettingsState(true, listOf("123"), WakeMode.ACTIVE, null), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a device without alarms reads the codes of the server before one is added to them`() =
+        runTest(dispatcher) {
+            device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+            wake.changeSettings { WakeSettings(requiresCode = false, codes = listOf("somebody else's")) }
+            val stored = sleepSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("1", "2"))
+            val repository = FakeSleepRepository(
+                sleepContent(sleepOverview(settings = stored)),
+                keepsSettingsWrites = true,
+            )
+            val vm = viewModel(repository)
+            assertFalse(vm.state.value.loaded)
+
+            vm.onAction(WakeSettingsAction.Load)
+            runCurrent()
+            assertEquals(WakeSettingsState(true, listOf("1", "2"), WakeMode.ACTIVE, null, true), vm.state.value)
+
+            vm.onAction(WakeSettingsAction.AddCode("3"))
+            runCurrent()
+            assertEquals(listOf("1", "2", "3"), repository.settingsWrites.single().wakeCodes)
+            assertTrue(vm.state.value.loaded)
+            vm.close()
+        }
+
+    @Test fun `settings that could not be read are not loaded and a later read recovers`() = runTest(dispatcher) {
+        device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+        val vm = viewModel(FakeSleepRepository(sleepUnavailable(), sleepContent()))
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        assertFalse(vm.state.value.loaded)
+        assertEquals(WakeSettingsFailure.READ_FAILED, vm.state.value.failure)
+
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        assertTrue(vm.state.value.loaded)
+        assertNull(vm.state.value.failure)
         vm.close()
     }
 

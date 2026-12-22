@@ -100,7 +100,7 @@ internal class SleepSession(
 
     /**
      * Reads the overview again after a change made elsewhere, in place. While a write runs it waits its turn, a write
-     * that begins meanwhile reads for it, and a read that fails leaves what is shown. A night's draft the person did
+     * that begins meanwhile stops it and reads after itself, and a read that fails leaves what is shown. A night's draft the person did
      * not touch follows the night.
      */
     fun reread() {
@@ -167,6 +167,7 @@ internal class SleepSession(
             return
         }
         // A read that began before the write could answer after it with what was before.
+        val missed = rereading?.isActive == true
         rereading?.cancel()
         saving = true
         saveFailed = false
@@ -186,6 +187,8 @@ internal class SleepSession(
                     saveFailure = result.kind
                     saving = false
                     publish()
+                    // Only a write that succeeds reads for the one it stopped.
+                    if (missed) afterWrite { reread() }
                 }
             }
             while (!saving) (waiting.removeFirstOrNull() ?: break)()

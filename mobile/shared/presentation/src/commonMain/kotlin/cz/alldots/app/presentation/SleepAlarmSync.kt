@@ -27,7 +27,7 @@ enum class SleepAlarmSyncResult {
     /** The device holds the alarms the sleep plan asks for. */
     SYNCED,
 
-    /** The device has no alarms to ring; nothing was done. */
+    /** The device has no alarms to ring; only the wake settings were taken over. */
     UNSUPPORTED,
 
     /** The sleep plan could not be read, so the alarms the device holds stay. */
@@ -62,10 +62,13 @@ class SleepAlarmSync internal constructor(
 ) {
     private val watches = WakeWatchArming { ringAt -> alarms.ring(ringAt, opensWakeGuard = true) }
 
-    /** Reads the sleep plan and brings the alarms of the device in step with it. */
-    suspend fun sync(): SleepAlarmSyncResult = exclusively {
+    /**
+     * Reads the sleep plan and brings the alarms of the device in step with it. A device without alarms only takes the
+     * wake settings over, which it can still show and change.
+     */
+    suspend fun sync(): SleepAlarmSyncResult = exclusively { supported ->
         when (val read = guarded { load(PlanSleepAlarms.today(now(), zone())) }) {
-            is RepositoryResult.Content -> hold(read.value)
+            is RepositoryResult.Content -> if (supported) hold(read.value) else copy(read.value)
             is RepositoryResult.Failure, null -> SleepAlarmSyncResult.READ_FAILED
         }
     }
@@ -74,16 +77,20 @@ class SleepAlarmSync internal constructor(
      * Nobody is signed in: removes the alarms of the person who was, apart from one that rings now, and forgets the copy
      * of their wake settings on this device.
      */
-    suspend fun signedOut(): SleepAlarmSyncResult = exclusively {
-        hold(SleepAlarmNights(enabled = false, nights = emptyList()))
+    suspend fun signedOut(): SleepAlarmSyncResult = exclusively { supported ->
+        val nobody = SleepAlarmNights(enabled = false, nights = emptyList())
+        if (supported) hold(nobody) else copy(nobody)
     }
 
-    /** One run at a time, and none on a device that has no alarms. */
-    private suspend fun exclusively(run: suspend () -> SleepAlarmSyncResult): SleepAlarmSyncResult =
-        wake.lock.withLock {
-            val authorization = onDevice { alarms.authorization() }
-            if (authorization == DeviceAlarmAuthorization.UNSUPPORTED) SleepAlarmSyncResult.UNSUPPORTED else run()
-        }
+    /** One run at a time; [run] is told whether the device has alarms. */
+    private suspend fun exclusively(run: suspend (supported: Boolean) -> SleepAlarmSyncResult): SleepAlarmSyncResult =
+        wake.lock.withLock { run(onDevice { alarms.authorization() } != DeviceAlarmAuthorization.UNSUPPORTED) }
+
+    /** Keeps the server's wake settings as this device's copy, on a device that rings nothing. */
+    private suspend fun copy(nights: SleepAlarmNights): SleepAlarmSyncResult = onDevice {
+        wake.changeSettings { nights.wake }
+        SleepAlarmSyncResult.UNSUPPORTED
+    }
 
     /** Keeps the server's wake settings as this device's copy, and rings by them. */
     private suspend fun hold(nights: SleepAlarmNights): SleepAlarmSyncResult = onDevice {
