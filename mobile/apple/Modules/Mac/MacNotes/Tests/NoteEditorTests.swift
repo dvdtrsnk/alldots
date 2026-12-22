@@ -231,6 +231,23 @@ final class NoteEditorTests: XCTestCase {
         XCTAssertEqual(note.lines, ["heading1: x"])
     }
 
+    // MARK: - Long notes
+    func testALongNoteOpensAndTakesTypingWithoutDelay() {
+        let chapter = "## Chapter\n\nSome **bold** text, a [link](https://a.cz) and more.\n\n- one\n- two\n\n1. first"
+        let clock = ContinuousClock()
+        var note: NoteEditorFixture?
+        let opened = clock.measure {
+            note = NoteEditorFixture([String](repeating: chapter, count: 120).joined(separator: "\n\n"))
+            _ = note?.view.height(forWidth: 700)
+        }
+        guard let note else { return XCTFail("No note") }
+        XCTAssertEqual(note.editor.rows.count, 600)
+        note.place(300, 0)
+        let typed = clock.measure { note.type(String(repeating: "quick words ", count: 10)) }
+        XCTAssertLessThan(opened, .seconds(1))
+        XCTAssertLessThan(typed / 120, .milliseconds(30))
+    }
+
     // MARK: - Writing
     func testTypedTextReachesTheOwnerOfTheNote() async throws {
         let note = NoteEditorFixture("one")
