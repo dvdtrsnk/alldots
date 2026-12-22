@@ -67,5 +67,5 @@ final class MacSettingsNavigation: MacNavigating {
 
     func create(_ what: MacQuickCreate) { windows?.active?.create(what) }
 
-    func endCreate() { windows?.active?.endCreate() }
+    func endCreate() {}
 }

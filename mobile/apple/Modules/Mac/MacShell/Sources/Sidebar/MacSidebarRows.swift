@@ -41,11 +41,11 @@ struct MacSidebarItem: Identifiable, Equatable {
 extension MacSidebarItem {
 
     /// The areas of the app; the rows of an app module show under the conditions of the iPhone app's overview. Until
-    /// the overview is read the rows without a condition show.
-    static func areas(_ content: OverviewContent?) -> [MacSidebarItem] {
+    /// the overview is read the rows without a condition show. `requests` of Semp wait for a decision.
+    static func areas(_ content: OverviewContent?, requests: Int = 0) -> [MacSidebarItem] {
         let content = content ?? OverviewContent()
         var rows = [
-            MacSidebarItem("semp", .semp()),
+            MacSidebarItem("semp", .semp(), badge: requests > 0 ? .waiting(requests) : nil),
             MacSidebarItem(
                 "inbox", .inbox, badge: content.inboxPending > 0 ? .waiting(content.inboxPending) : nil
             ),

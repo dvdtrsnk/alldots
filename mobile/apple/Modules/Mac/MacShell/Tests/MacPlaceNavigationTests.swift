@@ -1,0 +1,156 @@
+import CoreKit
+import MacKit
+@testable import MacShell
+import XCTest
+
+/// A page asks its window for something when the server answers, and by then the person may be elsewhere.
+@MainActor
+final class MacPlaceNavigationTests: XCTestCase {
+
+    private let task = MacDestination.item(kind: .task, id: "t")
+    private let window = MacWindowModel(shell: nil, destination: .inbox)
+
+    // MARK: - Leaving
+    func testAPageThatLeavesBehindAnotherTabLeavesItsOwnTab() {
+        window.open(.project(id: "p"))
+        let page = window.navigation(of: window.current)
+        window.newTab(.habits)
+        page.leave()
+        XCTAssertEqual(shown, [.inbox, .habits])
+        XCTAssertEqual(window.current.destination, .habits)
+        page.leave()
+        XCTAssertEqual(shown, [.inbox, .habits], "It left already")
+    }
+
+    func testAPageThatWasGoneBackFromLeavesTheHistoryAndNotThePageInFront() {
+        window.open(.project(id: "p"))
+        let page = window.navigation(of: window.current)
+        window.goBack()
+        page.leave()
+        XCTAssertEqual(shown, [.inbox])
+        XCTAssertFalse(window.canGoForward)
+    }
+
+    func testAPageBeforeTheOneInFrontLeavesTheHistoryAndTheOneInFrontStays() {
+        window.open(.project(id: "p"))
+        let page = window.navigation(of: window.current)
+        window.open(.habits)
+        page.leave()
+        XCTAssertEqual(shown, [.habits])
+        window.goBack()
+        XCTAssertEqual(shown, [.inbox])
+    }
+
+    func testAPageOfAPeekBehindAnotherTabClosesItsOwnPeek() throws {
+        window.open(task, .peek)
+        let page = window.navigation(of: try XCTUnwrap(window.activeTab.peek?.current))
+        window.newTab(.habits)
+        window.open(.item(kind: .event, id: "e"), .peek)
+        page.leave()
+        XCTAssertNil(window.tabs[0].peek)
+        XCTAssertNotNil(window.activeTab.peek)
+    }
+
+    // MARK: - Links
+    func testAPageOpensItsLinkInItsOwnTabAndOnlyWhileItIsTheOneShown() {
+        let page = window.navigation(of: window.current)
+        window.newTab(.habits)
+        page.open(.trash, .current)
+        XCTAssertEqual(shown, [.trash, .habits])
+        XCTAssertEqual(window.current.destination, .habits)
+        page.open(.recordings, .current)
+        page.goBack()
+        XCTAssertEqual(shown, [.trash, .habits])
+    }
+
+    func testAPageOfAPeekThatWasClosedOpensAndClosesNothing() throws {
+        window.open(task, .peek)
+        let page = window.navigation(of: try XCTUnwrap(window.activeTab.peek?.current))
+        window.open(.item(kind: .event, id: "e"), .peek)
+        page.closePeek()
+        page.open(.trash, .current)
+        XCTAssertEqual(window.activeTab.peek?.entries.map(\.destination), [.item(kind: .event, id: "e")])
+        XCTAssertEqual(shown, [.inbox])
+    }
+
+    // MARK: - Steps
+    func testThePeekGoesThroughTheListBesideItAndStopsAtItsEnds() throws {
+        let list = (1...3).map { MacDestination.item(kind: .task, id: "\($0)") }
+        window.current.context.setOrder(list)
+        window.open(task, .peek)
+        XCTAssertFalse(window.canStepPeek(1), "The peek shows nothing of the list")
+        window.open(list[1], .peek)
+        XCTAssertTrue(window.canStepPeek(1) && window.canStepPeek(-1))
+        window.stepPeek(1)
+        XCTAssertEqual(window.activeTab.peek?.entries.map(\.destination), [list[2]], "A step is no page of the history")
+        XCTAssertFalse(window.canStepPeek(1))
+        window.stepPeek(1)
+        XCTAssertEqual(window.activeTab.peek?.current.destination, list[2])
+    }
+
+    // MARK: - Swipes
+    func testASwipeGoesOnlyWhereThePlaceHasAPage() throws {
+        window.open(.habits)
+        XCTAssertNil(window.swipeAction(.forward, on: window.current))
+        try XCTUnwrap(window.swipeAction(.back, on: window.current))()
+        XCTAssertEqual(shown, [.inbox])
+        XCTAssertNil(window.swipeAction(.back, on: window.current))
+        XCTAssertNotNil(window.swipeAction(.forward, on: window.current))
+    }
+
+    // MARK: - As a page
+    func testThePeekOpensAsAPageInTheTabUnderItAndTheSempPanelInANewOne() throws {
+        window.open(task, .peek)
+        window.navigation(of: try XCTUnwrap(window.activeTab.peek?.current)).openAsPage(task, nil)
+        XCTAssertNil(window.activeTab.peek)
+        XCTAssertEqual(shown, [task])
+        window.showSemp(.approvals)
+        window.navigation(of: try XCTUnwrap(window.panel?.current)).openAsPage(.semp(.approvals), nil)
+        XCTAssertFalse(window.isSempOpen)
+        XCTAssertEqual(shown, [task, .semp(.approvals)])
+    }
+
+    // MARK: - Moved pages
+    func testAPageMovedToAnotherWindowActsOnThatOne() throws {
+        var opened: MacWindowModel?
+        window.openWindow = { opened = $0 }
+        window.newTab(.habits)
+        _ = window.navigation(of: window.current)
+        window.moveToNewWindow(window.activeTabId)
+        let other = try XCTUnwrap(opened)
+        other.navigation(of: other.current).open(.trash, .current)
+        XCTAssertEqual(other.current.destination, .trash)
+        XCTAssertEqual(shown, [.inbox])
+    }
+
+    // MARK: - Quick create
+    func testAQuickCreatePanelOpensWhatItMadeInTheTabItWasOpenedOver() throws {
+        window.create(.project())
+        let creation = try XCTUnwrap(window.creating)
+        window.newTab(.habits)
+        creation.endCreate()
+        XCTAssertNil(window.creating)
+        creation.open(.project(id: "p"), .current)
+        XCTAssertEqual(shown, [.project(id: "p"), .habits])
+    }
+
+    func testAQuickCreatePanelThePersonClosedNeitherOpensItsThingNorClosesTheNextPanel() throws {
+        window.create(.project())
+        let closed = try XCTUnwrap(window.creating)
+        window.endCreate()
+        window.create(.task())
+        closed.endCreate()
+        closed.open(.project(id: "p"), .current)
+        XCTAssertEqual(window.creating?.what, .task())
+        XCTAssertEqual(shown, [.inbox])
+    }
+
+    func testAPageDoesNotCloseTheQuickCreatePanel() {
+        window.create(.task())
+        window.navigation(of: window.current).endCreate()
+        XCTAssertNotNil(window.creating)
+    }
+
+    // MARK: - Reading
+    private var shown: [MacDestination] { window.tabs.map(\.pages.current.destination) }
+}

@@ -23,9 +23,9 @@ final class MacWindowModelTests: XCTestCase {
     func testAPageThatLeavesIsNotGoneBackToAndTheFirstOneLeavesTheStartPage() {
         let window = window(.inbox)
         window.open(.project(id: "p"))
-        window.tabNavigation.leave()
+        window.navigation(of: window.current).leave()
         XCTAssertEqual(history(window), [.inbox])
-        window.tabNavigation.leave()
+        window.navigation(of: window.current).leave()
         XCTAssertEqual(history(window), [.start])
     }
 
@@ -131,20 +131,25 @@ final class MacWindowModelTests: XCTestCase {
     }
 
     // MARK: - Panels
-    func testALinkInThePeekStaysInThePeekAndALinkOutOfTheSempPanelOpensBesideIt() {
+    func testALinkInThePeekStaysInThePeekAndALinkOutOfTheSempPanelOpensBesideIt() throws {
         let window = window(.tasks())
         window.open(.item(kind: .task, id: "t1"), .peek)
-        window.peekNavigation.open(.item(kind: .event, id: "e1"), .current)
+        let task = try peekPage(window)
+        window.navigation(of: task).open(.item(kind: .event, id: "e1"), .current)
         XCTAssertEqual(window.activeTab.peek?.entries.map(\.destination), [
             .item(kind: .task, id: "t1"), .item(kind: .event, id: "e1")
         ])
         XCTAssertEqual(window.activeTab.peek?.current.context.canGoBack, true)
-        window.panelNavigation.open(.project(id: "p1"), .current)
+        window.showSemp()
+        let chat = try XCTUnwrap(window.panel?.current)
+        window.navigation(of: chat).open(.project(id: "p1"), .current)
         XCTAssertEqual(window.current.destination, .project(id: "p1"))
-        window.panelNavigation.open(.semp(.chats), .current)
+        window.navigation(of: chat).open(.semp(.chats), .current)
         XCTAssertEqual(window.panel?.current.destination, .semp(.chats))
-        window.peekNavigation.leave()
-        window.peekNavigation.leave()
+        window.goBack()
+        window.navigation(of: try peekPage(window)).leave()
+        XCTAssertEqual(window.activeTab.peek?.current === task, true)
+        window.navigation(of: task).leave()
         XCTAssertNil(window.activeTab.peek)
     }
 
@@ -154,7 +159,7 @@ final class MacWindowModelTests: XCTestCase {
         let chat = window.panel?.current.id
         window.toggleSemp()
         XCTAssertFalse(window.isSempOpen)
-        window.tabNavigation.showSemp(nil, about: [SempTarget(kind: .task, title: "Call")])
+        window.navigation(of: window.current).showSemp(nil, about: [SempTarget(kind: .task, title: "Call")])
         XCTAssertEqual(window.panel?.current.id, chat)
         XCTAssertEqual(window.sempObjects.take().map(\.title), ["Call"])
     }
@@ -238,6 +243,8 @@ final class MacWindowModelTests: XCTestCase {
 
 // MARK: - Reading
 private extension MacWindowModelTests {
+
+    func peekPage(_ window: MacWindowModel) throws -> MacPageEntry { try XCTUnwrap(window.activeTab.peek?.current) }
 
     func window(_ destination: MacDestination) -> MacWindowModel {
         MacWindowModel(shell: nil, destination: destination)

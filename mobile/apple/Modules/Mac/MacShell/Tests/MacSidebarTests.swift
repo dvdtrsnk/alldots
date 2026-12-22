@@ -24,7 +24,11 @@ final class MacSidebarTests: XCTestCase {
         let content = OverviewContent(
             inboxPending: 2, habitCount: 3, habitsScheduledToday: 3, habitsDoneToday: 1, habitsEnabled: true
         )
-        let badges = Dictionary(uniqueKeysWithValues: MacSidebarItem.areas(content).map { ($0.id, $0.badge) })
+        let badges = Dictionary(uniqueKeysWithValues: MacSidebarItem.areas(content, requests: 4).map {
+            ($0.id, $0.badge)
+        })
+        XCTAssertEqual(badges["semp"], .waiting(4))
+        XCTAssertNil(MacSidebarItem.areas(content)[0].badge)
         XCTAssertEqual(badges["inbox"], .waiting(2))
         XCTAssertEqual(badges["mail"], .some(nil))
         XCTAssertEqual(badges["habits"], .progress(done: 1, total: 3))

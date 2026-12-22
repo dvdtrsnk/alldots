@@ -11,6 +11,7 @@ struct MacSidebar: View {
     @ObservedObject var window: MacWindowModel
     let shell: MacShellModel
     @ObservedObject private var overview: ScreenStore<OverviewState, OverviewAction, OverviewTarget>
+    @ObservedObject private var bubble: ScreenStore<SempBubbleState, SempBubbleAction, SempBubbleEffect>
     @ObservedObject private var preferences: MacShellPreferences
     /// Hides the sidebar, or keeps it in place when it only slid in.
     let toggle: () -> Void
@@ -22,6 +23,7 @@ struct MacSidebar: View {
         self.shell = shell
         self.toggle = toggle
         overview = shell.overview
+        bubble = shell.bubble
         preferences = shell.preferences
     }
 
@@ -37,7 +39,9 @@ struct MacSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     MacSidebarSearchRow(window: window)
-                    ForEach(MacSidebarItem.areas(shell.content)) { MacSidebarItemRow(item: $0, window: window) }
+                    ForEach(MacSidebarItem.areas(shell.content, requests: bubble.state.badge)) { item in
+                        MacSidebarItemRow(item: item, window: window)
+                    }
                     MacSidebarProjects(window: window, shell: shell)
                     collections
                 }

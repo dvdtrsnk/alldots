@@ -46,7 +46,7 @@ private extension MacPageHeader {
         Button { openAsPage() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
             .macHelp(Text("header.openAsPage", bundle: .module))
             .accessibilityIdentifier(MacKitIdentifiers.peekExpand)
-        if let context { MacPanelBackButton(context: context, navigator: navigator) }
+        if let context { MacPanelMoves(context: context, navigator: navigator) }
         Color.clear.frame(width: 4, height: 1)
     }
 
@@ -65,19 +65,17 @@ private extension MacPageHeader {
             .accessibilityIdentifier(MacKitIdentifiers.semp)
     }
 
-    /// The peek's page in the tab under it, and in a new one when a modifier key asks for that. A page of the Semp panel
-    /// always gets a tab of its own, because `.current` keeps it in the panel.
+    /// The page of the panel as a page of a tab, where a modifier key asks for it if one is down.
     func openAsPage() {
         guard let context else { return }
         let requested = MacDisposition.requested
-        navigator.closePeek()
-        let plain = placement == .panel ? MacDisposition.newTab : .current
-        navigator.open(context.destination, requested.flatMap { $0 == .peek ? nil : $0 } ?? plain)
+        navigator.openAsPage(context.destination, requested == .peek ? nil : requested)
     }
 }
 
-/// The back button of a panel at the side, which a tab has in its strip.
-private struct MacPanelBackButton: View {
+/// The moves of a panel at the side: back, which a tab has in its strip, and to the things next to its own in the list
+/// beside it.
+private struct MacPanelMoves: View {
 
     @ObservedObject var context: MacPageContext
     let navigator: MacNavigator
@@ -87,6 +85,16 @@ private struct MacPanelBackButton: View {
             Button { navigator.goBack() } label: { Image(systemName: "chevron.left") }
                 .macHelp(Text("header.back", bundle: .module))
                 .accessibilityIdentifier(MacKitIdentifiers.panelBack)
+        }
+        if !context.steps.isEmpty {
+            Button { navigator.step(-1) } label: { Image(systemName: "chevron.up") }
+                .macHelp(Text("header.previous", bundle: .module))
+                .disabled(!context.steps.contains(-1))
+                .accessibilityIdentifier(MacKitIdentifiers.peekPrevious)
+            Button { navigator.step(1) } label: { Image(systemName: "chevron.down") }
+                .macHelp(Text("header.next", bundle: .module))
+                .disabled(!context.steps.contains(1))
+                .accessibilityIdentifier(MacKitIdentifiers.peekNext)
         }
     }
 }

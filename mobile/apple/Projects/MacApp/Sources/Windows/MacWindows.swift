@@ -226,7 +226,8 @@ private extension MacWindows {
                 .store(in: &front)
         }
         for page in active?.frontContexts ?? [] {
-            page.$commands.dropFirst().receive(on: DispatchQueue.main)
+            page.$commands.dropFirst().map { _ in }.merge(with: page.$steps.dropFirst().map { _ in })
+                .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in MainActor.assumeIsolated { self?.changes.send() } }
                 .store(in: &front)
         }

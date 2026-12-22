@@ -13,6 +13,10 @@ public struct MacShellView: View {
     @ObservedObject private var projects: ScreenStore<CollectionState, CollectionAction, CollectionEffect>
     private let shell: MacShellModel
 
+    // MARK: - Properties
+    /// The pages with what this window keeps for itself.
+    private var pages: MacPageFactory { window.pages ?? shell.pages }
+
     // MARK: - State
     /// Whether the hidden sidebar slid in over the page.
     @State private var isSidebarOver = false
@@ -147,7 +151,7 @@ private extension MacShellView {
     func content(_ layout: Layout) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                MacPagesHost(entry: window.current, keep: window.mounted) { place($0, window.tabNavigation) }
+                MacPagesHost(entry: window.current, keep: window.mounted, swipe: swipe(window.current)) { place($0) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if layout.peekIsInline { peek(layout) }
             }
@@ -169,7 +173,7 @@ private extension MacShellView {
                     identifier: MacShellIdentifiers.peekEdge
                 )
                 .zIndex(1)
-                MacPagesHost(entry: peek.current, keep: window.mounted) { place($0, window.peekNavigation) }
+                MacPagesHost(entry: peek.current, keep: window.mounted, swipe: swipe(peek.current)) { place($0) }
                     .frame(width: layout.peek)
             }
             .background(MacColors.page)
@@ -187,8 +191,10 @@ private extension MacShellView {
                     identifier: MacShellIdentifiers.panelEdge
                 )
                 .zIndex(1)
-                MacPagesHost(entry: panel.current, keep: Set(panel.entries.suffix(4).map(\.id))) {
-                    place($0, window.panelNavigation)
+                MacPagesHost(
+                    entry: panel.current, keep: Set(panel.entries.suffix(4).map(\.id)), swipe: swipe(panel.current)
+                ) {
+                    place($0)
                 }
                 .frame(width: layout.panel)
                 .modifier(MacSempDrop(objects: window.sempObjects))
@@ -205,8 +211,12 @@ private extension MacShellView {
         content().compositingGroup().shadow(color: .black.opacity(0.2), radius: 16, x: -3)
     }
 
-    func place(_ entry: MacPageEntry, _ navigation: MacPlaceNavigation) -> some View {
-        MacPlaceView(entry: entry, navigation: navigation, window: window, shell: shell)
+    func swipe(_ entry: MacPageEntry) -> (MacSwipe.Direction) -> (() -> Void)? {
+        { [window] direction in window.swipeAction(direction, on: entry) }
+    }
+
+    func place(_ entry: MacPageEntry) -> some View {
+        MacPlaceView(entry: entry, pages: pages, window: window, shell: shell)
     }
 }
 
@@ -216,14 +226,14 @@ private extension MacShellView {
     @ViewBuilder var floating: some View {
         if window.isSearching {
             MacFloatingPanel(width: 720, close: window.endSearch) { MacPalette(window: window, shell: shell) }
-        } else if let what = window.creating {
+        } else if let creation = window.creating {
             MacFloatingPanel(width: 560, close: window.endCreate) {
-                MacQuickCreateView(what: what, pages: shell.pages)
-                    .environment(\.macNavigator, MacNavigator(window.tabNavigation))
-                    .environment(\.macPages, shell.pages)
-                    .environment(\.screenModels, shell.pages.models)
+                MacQuickCreateView(what: creation.what, pages: pages)
+                    .environment(\.macNavigator, MacNavigator(creation))
+                    .environment(\.macPages, pages)
+                    .environment(\.screenModels, pages.models)
                     .environment(\.macPagePlacement, .window)
-                    .id(what)
+                    .id(ObjectIdentifier(creation))
             }
         } else if window.isMovingProject, let picker = projects.state.tree?.picker {
             MacFloatingPanel(width: 520, close: endMove) {
@@ -255,16 +265,16 @@ struct MacPlaceView: View {
 
     // MARK: - Dependencies
     let entry: MacPageEntry
-    let navigation: MacPlaceNavigation
+    let pages: MacPageFactory
     let window: MacWindowModel
     let shell: MacShellModel
     @ObservedObject private var context: MacPageContext
     @ObservedObject private var preferences: MacShellPreferences
 
     // MARK: - Init
-    init(entry: MacPageEntry, navigation: MacPlaceNavigation, window: MacWindowModel, shell: MacShellModel) {
+    init(entry: MacPageEntry, pages: MacPageFactory, window: MacWindowModel, shell: MacShellModel) {
         self.entry = entry
-        self.navigation = navigation
+        self.pages = pages
         self.window = window
         self.shell = shell
         context = entry.context
@@ -279,9 +289,9 @@ struct MacPlaceView: View {
             .environment(\.macPageContext, context)
             .environment(\.macPagePlacement, context.placement)
             .environment(\.macPageIsActive, context.isActive)
-            .environment(\.macNavigator, MacNavigator(navigation))
-            .environment(\.macPages, shell.pages)
-            .environment(\.screenModels, shell.pages.models)
+            .environment(\.macNavigator, MacNavigator(window.navigation(of: entry)))
+            .environment(\.macPages, pages)
+            .environment(\.screenModels, pages.models)
             .environment(\.macSempObjects, window.sempObjects)
             .environment(\.macTextScale, preferences.textScale)
             .tint(Theme.Colors.appAccent)
@@ -290,7 +300,7 @@ struct MacPlaceView: View {
     @ViewBuilder private var page: some View {
         switch context.destination {
         case .start: MacStartPage(window: window, shell: shell)
-        default: shell.pages.view(for: context.destination) ?? AnyView(MacPlaceholderPage(context.destination))
+        default: pages.view(for: context.destination) ?? AnyView(MacPlaceholderPage(context.destination))
         }
     }
 }

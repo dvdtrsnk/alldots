@@ -220,12 +220,20 @@ private extension MacMainMenu {
         return submenu(String(localized: "menu.go"), [
             tab("menu.go.back", MacShortcut("["), isOn: window?.canGoBack ?? false) { $0.goBack() },
             tab("menu.go.forward", MacShortcut("]"), isOn: window?.canGoForward ?? false) { $0.goForward() },
+            tab("menu.go.previousInPeek", MacShortcut("\u{F700}", [.command, .control]), isOn: canStep(-1)) {
+                $0.stepPeek(-1)
+            },
+            tab("menu.go.nextInPeek", MacShortcut("\u{F701}", [.command, .control]), isOn: canStep(1)) {
+                $0.stepPeek(1)
+            },
             .separator(),
             tab("menu.go.search", MacShortcut("k")) { $0.toggleSearch() },
             tab("menu.go.today", MacShortcut("t", [.command, .control])) { $0.open(.journal()) },
             .separator()
         ] + places)
     }
+
+    func canStep(_ steps: Int) -> Bool { window?.canStepPeek(steps) ?? false }
 
     var windowMenu: NSMenu {
         submenu(String(localized: "menu.window"), [

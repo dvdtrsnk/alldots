@@ -48,6 +48,7 @@ struct JournalPeriodPage: View {
         .contentMargins(.top, topInset, for: .scrollContent)
         .contentMargins(.top, topInset, for: .scrollIndicators)
         .paperScroll(scroll)
+        .macPageOrder(isInView ? content.events.map { .item(kind: .event, id: $0.id) } : nil)
     }
 
     /// The room under the axis and under the page.

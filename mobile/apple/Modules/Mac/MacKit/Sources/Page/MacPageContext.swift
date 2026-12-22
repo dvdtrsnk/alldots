@@ -36,6 +36,10 @@ public final class MacPageContext: ObservableObject {
     @Published public var isActive = true
     /// Whether the place has a page to go back to, for a panel at the side, whose header has the back button.
     @Published public var canGoBack = false
+    /// What the page lists, in the order it shows, for going from one thing to the next in the peek beside it.
+    @Published public private(set) var order: [MacDestination] = []
+    /// The steps to the next (1) and the previous (-1) thing of `order` the page in the peek can take.
+    @Published public var steps: Set<Int> = []
     @Published public private(set) var commands: [MacCommand] = []
     /// What the page is about, for Semp.
     @Published public private(set) var subject: SempTarget?
@@ -74,6 +78,10 @@ public final class MacPageContext: ObservableObject {
 
     public func setSubject(_ subject: SempTarget?) {
         if self.subject != subject { self.subject = subject }
+    }
+
+    public func setOrder(_ order: [MacDestination]) {
+        if self.order != order { self.order = order }
     }
 
     public func setCommands(_ commands: [MacCommand]) {

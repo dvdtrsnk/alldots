@@ -11,6 +11,8 @@ public final class MacPageEntry: Identifiable {
     public let id = UUID()
     public let context: MacPageContext
     public var destination: MacDestination { context.destination }
+    /// The shell of the page, kept here because the page itself holds it weakly.
+    var navigation: MacPlaceNavigation?
 
     // MARK: - Init
     init(context: MacPageContext) {
@@ -65,6 +67,9 @@ struct MacPageStack {
         index = entries.count - 1
     }
 
+    /// Shows `entry` in the place of the current page.
+    mutating func replace(with entry: MacPageEntry) { entries[index] = entry }
+
     mutating func goBack() {
         if canGoBack { index -= 1 }
     }
@@ -73,11 +78,16 @@ struct MacPageStack {
         if canGoForward { index += 1 }
     }
 
-    /// Goes back from a page that has nothing to show any more, which leaves the history.
-    mutating func leave() {
-        guard canGoBack else { return }
-        entries.remove(at: index)
-        index -= 1
+    func contains(_ entry: MacPageEntry) -> Bool { entries.contains { $0 === entry } }
+
+    /// Takes `entry`, which has nothing to show any more, out of the history, going back when it is the current page.
+    /// False when there is nothing before it to go back to.
+    mutating func remove(_ entry: MacPageEntry) -> Bool {
+        guard let place = entries.firstIndex(where: { $0 === entry }) else { return true }
+        guard place != index || canGoBack else { return false }
+        entries.remove(at: place)
+        if place <= index { index -= 1 }
+        return true
     }
 }
 
