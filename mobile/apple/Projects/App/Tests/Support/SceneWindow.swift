@@ -104,6 +104,21 @@ extension SceneWindow {
             return presented.flatMap(Self.firstNavigationController)?.topViewController?.navigationItem.title
         }
 
+        /// How light the window's picture is on average, from 0 (black) to 1 (white).
+        func brightness() throws -> Double {
+            let window = try XCTUnwrap(window, "The window must be shown")
+            let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ))
+            try context.draw(XCTUnwrap(picture.cgImage), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let average = try XCTUnwrap(context.data).load(as: UInt8.self)
+            return Double(average) / 255
+        }
+
         /// The navigation controller of the selected tab; SwiftUI builds a tab view and its stacks from UIKit
         /// controllers on iOS.
         private var selectedTabStack: UINavigationController? {
