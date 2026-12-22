@@ -147,6 +147,30 @@ class MailBatchTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a move that fails after another filter was picked leaves the list of that filter alone`() =
+        runTest(dispatcher) {
+            val answer = CompletableDeferred<RepositoryResult<MailOutcome<Unit>>>()
+            val rows = arrayOf(mailThread("c", unread = true), mailThread("b", unread = false))
+            val mail = ScriptedMailRepository(
+                threads = MailCall(
+                    mailContent(mailPage(*rows, changesCursor = "c1")),
+                    mailContent(mailPage(rows.first(), changesCursor = "c2")),
+                ),
+                moves = MailCall({ answer.await() }),
+            )
+            val vm = viewModel(mail)
+            runCurrent()
+            vm.onAction(MailThreadsAction.Move(listOf("b"), MailThreadMove.ARCHIVE))
+            vm.onAction(MailThreadsAction.SelectFilter(MailListFilter.UNREAD))
+            runCurrent()
+            assertEquals(listOf("c"), vm.ids())
+            answer.complete(RepositoryResult.Failure(FailureKind.UNAVAILABLE))
+            runCurrent()
+            assertEquals(listOf("c"), vm.ids())
+            assertTrue(vm.state.value.actionFailed)
+            vm.close()
+        }
+
     @Test fun `only a list that loses the threads hides them before the answer`() = runTest(dispatcher) {
         val all = listOf("c", "b", "a")
         val cases = listOf(
