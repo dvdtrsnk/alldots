@@ -107,6 +107,29 @@ class ItemDetailsSubtasksTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `quick ticks are written one after the other on the version the last one left`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+        var version = 1
+        fake.onUpdate = { item, change ->
+            version += 1
+            val status = if ((change as ItemChange.Done).done) TaskStatus.DONE else TaskStatus.NOT_DONE
+            RepositoryResult.Content(item.copy(status = status, version = "v$version"))
+        }
+
+        vm.onAction(ItemDetailsAction.ToggleSubtask("a"))
+        vm.onAction(ItemDetailsAction.ToggleSubtask("a"))
+        runCurrent()
+
+        assertEquals(
+            listOf("v1" to ItemChange.Done(true), "v2" to ItemChange.Done(false)),
+            fake.updates.map { (item, change) -> item.version to change },
+        )
+        assertFalse(vm.state.value.subtasks.first { it.id == "a" }.done)
+        vm.close()
+    }
+
     @Test fun `a repeating task and an event have no subtasks`() = runTest(dispatcher) {
         val repeating = open(parent.copy(repeat = TaskRepeat.DAILY))
         repeating.onAction(ItemDetailsAction.LoadSubtasks)

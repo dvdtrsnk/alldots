@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** A task below the one the Podrobnosti show, [depth] levels under its direct subtasks. */
 data class SubtaskRow(
@@ -49,6 +51,7 @@ internal class ItemSubtasksFlow(
     private var following: Job? = null
     private var reading: Job? = null
     private var pendingWrites = 0
+    private val writes = Mutex()
     private val written = WrittenTasks()
 
     val shown: List<SubtaskRow>
@@ -98,14 +101,24 @@ internal class ItemSubtasksFlow(
     }
 
     private fun toggle(id: String) {
-        val current = below.named(id) ?: return
-        val done = current.status == TaskStatus.NOT_DONE || current.status == TaskStatus.MISSED
+        val before = below.named(id) ?: return
+        val done = before.status == TaskStatus.NOT_DONE || before.status == TaskStatus.MISSED
         val change = ItemChange.Done(done)
-        show(current.copy(status = if (done) TaskStatus.DONE else TaskStatus.NOT_DONE))
-        write({ dependencies.undo.items.update(current, change) }, refused = { show(current) }) { answer ->
-            written.record(id, current.version, answer)
-            show(answer)
-            dependencies.undo.edited(current, answer, change)
+        show(before.copy(status = if (done) TaskStatus.DONE else TaskStatus.NOT_DONE))
+        var named = before
+        write(
+            {
+                // The write before this one may have left another version.
+                named = before.copy(version = below.named(id)?.version ?: before.version)
+                dependencies.undo.items.update(named, change)
+            },
+            refused = { show(before) },
+        ) { answer ->
+            written.record(id, named.version, answer)
+            // A tick that waits for this one keeps showing itself, on the version this one left.
+            val latest = below.named(id)?.takeIf { pendingWrites > 0 }
+            show(latest?.copy(version = answer.version) ?: answer)
+            dependencies.undo.edited(before, answer, change)
         }
     }
 
@@ -142,18 +155,21 @@ internal class ItemSubtasksFlow(
     ) {
         pendingWrites += 1
         scope.launch {
-            val result = guarded(call)
-            ensureActive()
-            pendingWrites -= 1
-            when (result) {
-                is RepositoryResult.Content -> {
-                    done(result.value)
-                    dependencies.changes.announce()
+            // One after the other: each names the version the one before it left.
+            writes.withLock {
+                val result = guarded(call)
+                ensureActive()
+                pendingWrites -= 1
+                when (result) {
+                    is RepositoryResult.Content -> done(result.value)
+                    is RepositoryResult.Failure -> {
+                        refused()
+                        failed(result.kind)
+                        // What was refused is most often an old version, so the subtasks are read as they are now.
+                        read()
+                    }
                 }
-                is RepositoryResult.Failure -> {
-                    refused()
-                    failed(result.kind)
-                }
+                if (result is RepositoryResult.Content) dependencies.changes.announce()
             }
         }
     }
