@@ -37,9 +37,8 @@ struct CollectionTableView: View {
     // MARK: - Body
     var body: some View {
         let lines = state.sections.lines(collapsed: collapsed)
-        let rows = lines.compactMap(\.row)
         let columns = preferences.visible(of: table.columns, databaseKey: databaseKey)
-        _ = shown.update(rows: rows, columns: columns)
+        let rows = shown.remember(lines.compactMap(\.row), columns: columns)
         VStack(spacing: 0) {
             header(columns)
             scroll(lines, rows: rows, columns: columns)
@@ -330,8 +329,9 @@ final class TableShown {
     private(set) var columns: [TableColumn] = []
     var refs: [RowRef] { rows.map(\.ref) }
 
-    func update(rows: [TableRow], columns: [TableColumn]) {
+    func remember(_ rows: [TableRow], columns: [TableColumn]) -> [TableRow] {
         self.rows = rows
         self.columns = columns
+        return rows
     }
 }

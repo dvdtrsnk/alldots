@@ -125,8 +125,9 @@ internal class CollectionTableFlow(
         val answered = answer { writes.update(database, held.id, held.version, change) }
         currentCoroutineContext().ensureActive()
         val now = edited.getValue(held.id)
-        // The answer of a write carries no relation targets, which the row goes on showing.
-        val saved = (answered as? Answer.Done)?.value?.withRelationsOf(held)
+        // The answer of a write carries no relation targets, and one from the queue maybe the change alone, so it goes
+        // over what the row shows.
+        val saved = (answered as? Answer.Done)?.value?.let { it.copy(values = held.changedBy(change).values + it.values) }
         val next = saved?.changedBy(now.waiting) ?: held
         swap(now.shown, next)
         now.shown = next
@@ -195,6 +196,3 @@ private fun CollectionItem.changedBy(changes: Map<String, FieldValue?>): Collect
     val kept = values - changes.keys
     return copy(values = kept + changes.mapNotNull { (key, value) -> value?.let { key to it } })
 }
-
-private fun CollectionItem.withRelationsOf(before: CollectionItem): CollectionItem =
-    copy(values = before.values.filterValues { it is FieldValue.Targets } + values)
