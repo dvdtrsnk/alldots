@@ -24,6 +24,7 @@
     "sharp": "0.35.5"
   },
   "devDependencies": {
+    "@alldots/application": "workspace:*",
     "@types/pg": "^8.23.1",
     "vitest": "^4.1.11"
   }
