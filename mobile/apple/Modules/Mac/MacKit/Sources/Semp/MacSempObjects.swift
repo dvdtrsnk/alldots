@@ -11,12 +11,19 @@ public final class MacSempObjects: ObservableObject {
     /// The objects that wait to be attached, dropped on the panel or given with `MacNavigator.showSemp(_:about:)`.
     @Published public private(set) var waiting: [SempTarget] = []
     /// The thing the page in front shows, if the page says so with `.macSempSubject(_:)`.
-    @Published public var subject: SempTarget?
+    @Published public private(set) var subject: SempTarget?
+
+    private var following: AnyCancellable?
 
     // MARK: - Init
     public init() {}
 
     // MARK: - Methods
+    /// Takes what the page of `context` is about as the subject, from now until the next page is followed.
+    public func follow(_ context: MacPageContext) {
+        following = context.$subject.removeDuplicates().sink { [weak self] in self?.subject = $0 }
+    }
+
     public func add(_ objects: [SempTarget]) {
         guard !objects.isEmpty else { return }
         waiting.append(contentsOf: objects.filter { !waiting.contains($0) })

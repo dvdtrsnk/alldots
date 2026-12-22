@@ -63,6 +63,8 @@ private struct MacPageModifier<Actions: View, MenuContent: View>: ViewModifier {
                     actions: actions,
                     menu: menu
                 )
+                // The paper of a page reaches under the header.
+                .zIndex(1)
             }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }

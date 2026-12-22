@@ -110,3 +110,20 @@ private struct MacCommandsModifier: ViewModifier {
         content.onChange(of: commands.map(\.face), initial: true) { context?.setCommands(commands) }
     }
 }
+
+// MARK: - Display
+extension MacShortcut {
+
+    /// The keys as a menu writes them: `⇧⌘N`.
+    public var display: String {
+        let symbols: [(NSEvent.ModifierFlags, String)] = [
+            (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")
+        ]
+        let special = [
+            Self.delete: "⌫", Self.return: "⏎", Self.tab: "⇥", Self.leftArrow: "←", Self.rightArrow: "→",
+            Self.upArrow: "↑", Self.downArrow: "↓"
+        ]
+        let held = symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()
+        return held + (special[key] ?? key.uppercased())
+    }
+}

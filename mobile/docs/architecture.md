@@ -141,6 +141,16 @@ iPhone and iPad app; the Mac app differs in this:
   Semp panel), so `.current` is the place the page is in. A click goes through
   `navigator.follow(_:)`, which reads the modifier keys: ⌘ a tab behind, ⌘⇧ a tab
   in front, ⌥ the peek.
+- `MacShellModel` is what the windows of the signed-in person share (the overview's
+  counts, the projects, the sync status, the pages visited lately, the arrangement
+  of the shell); `MacWindowModel` is one window: its tabs with a history each, the
+  peek of a tab and the Semp panel. `MacPagesHost` keeps the pages shown last
+  mounted, each in a hidden hosting view, so a tab comes back with its scroll and
+  drafts; a page behind another one keeps observing and has
+  `macPageIsActive == false`. `MacWindows` stores the windows
+  (`MacWindowSnapshot`) and opens them again after a relaunch.
+- A command of the page in front wins over an item of the menu bar with the same
+  keys. Focus a field that shows in a panel with `.macInitialFocus`.
 - `.macPage(title:icon:breadcrumb:actions:menu:)` tells the tab its title and draws
   the page header, `.macCommands(_:)` puts the page's commands into the menu bar,
   `.onMacKeyDown` and `.macListKeys` take single keys, and `.macSempSubject(_:)`
