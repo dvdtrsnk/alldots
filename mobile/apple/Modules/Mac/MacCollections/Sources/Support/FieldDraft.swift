@@ -76,7 +76,7 @@ enum FieldDraft {
     }
 
     /// The day a person typed, as `YYYY-MM-DD`: "24. 12.", "24.12.2026", "2026-12-24" or what the locale's own order
-    /// writes. A day without a year is the one of the current year.
+    /// writes. A day without a year is the one nearest to today.
     static func day(_ text: String, calendar: Calendar = .current, locale: Locale = .current, now: Date = Date())
         -> String? {
         let parts = text.split { !$0.isNumber }.compactMap { Int($0) }
@@ -93,7 +93,23 @@ enum FieldDraft {
             if parts.count == 3 { components.year = parts[2] < 100 ? 2000 + parts[2] : parts[2] }
         default: return nil
         }
+        if parts.count == 2 { components.year = nearestYear(of: components, around: year, calendar: calendar, now: now) }
         guard let date = calendar.date(from: components), components.isValidDate(in: calendar) else { return nil }
         return FieldFormat(calendar: calendar, locale: locale, now: now).iso(from: date)
+    }
+
+    private static func nearestYear(of day: DateComponents, around year: Int, calendar: Calendar, now: Date) -> Int {
+        [year, year + 1, year - 1].min { first, second in
+            distance(of: day, in: first, calendar: calendar, now: now)
+                < distance(of: day, in: second, calendar: calendar, now: now)
+        } ?? year
+    }
+
+    private static func distance(of day: DateComponents, in year: Int, calendar: Calendar, now: Date) -> TimeInterval {
+        var components = day
+        components.year = year
+        // 29 February is no day of most years, which are then no candidates.
+        guard components.isValidDate(in: calendar), let date = calendar.date(from: components) else { return .infinity }
+        return abs(date.timeIntervalSince(now))
     }
 }

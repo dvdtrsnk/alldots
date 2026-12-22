@@ -19,6 +19,10 @@ struct ChoiceEditor: View {
     @State private var current = 0
     /// The held keys as clicked, ahead of the write that is under way.
     @State private var selection: [String] = []
+    /// The keys there were when a new choice was sent, nil while none is on its way, and the choices clicked since,
+    /// which wait for it so that their write does not drop it.
+    @State private var keysBeforeNew: Set<String>?
+    @State private var waiting: [FieldOption] = []
     @State private var renamed: FieldOption?
     @State private var deleted: FieldOption?
 
@@ -36,7 +40,9 @@ struct ChoiceEditor: View {
             failure
         }
         .onAppear { selection = heldKeys }
-        .onChange(of: heldKeys) { _, keys in if !store.state.saving { selection = keys } }
+        .onChange(of: heldKeys) { _, keys in if !store.state.saving, keysBeforeNew == nil { selection = keys } }
+        .onChange(of: options) { finishNew() }
+        .onChange(of: store.state.choiceFailure) { _, failure in if failure != nil { finishNew(failed: true) } }
         .onChange(of: query) { current = 0 }
         .alert(Text(verbatim: deletionTitle), isPresented: isDeleting, presenting: deleted) { option in
             Button(role: .cancel) {} label: { Text("delete.cancel", bundle: .module) }
@@ -167,6 +173,7 @@ private extension ChoiceEditor {
 
     func take(_ option: FieldOption) {
         guard field.kind == .multiSelect else { return choose([option.key]) }
+        guard keysBeforeNew == nil else { return waiting.append(option) }
         var keys = Set(selection)
         if keys.contains(option.key) { keys.remove(option.key) } else { keys.insert(option.key) }
         choose(options.map(\.key).filter(keys.contains))
@@ -178,7 +185,21 @@ private extension ChoiceEditor {
         if field.kind == .select { close() }
     }
 
+    /// The new choice is held once the server made it; the clicks that waited for it follow.
+    func finishNew(failed: Bool = false) {
+        guard let before = keysBeforeNew else { return }
+        let added = options.map(\.key).filter { !before.contains($0) }
+        guard failed || !added.isEmpty else { return }
+        keysBeforeNew = nil
+        selection += added
+        let clicked = waiting
+        waiting = []
+        clicked.forEach(take)
+    }
+
     func create(_ name: String) {
+        guard keysBeforeNew == nil else { return }
+        keysBeforeNew = Set(options.map(\.key))
         store.send(.edit(.addChoice(propertyKey: field.propertyKey, label: name)))
         query = ""
     }
