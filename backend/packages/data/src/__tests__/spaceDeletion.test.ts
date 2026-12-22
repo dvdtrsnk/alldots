@@ -56,6 +56,9 @@ const PASSWORD = "s3cret-password";
 const IP = "10.1.2.3";
 const countSchema = z.object({ n: z.coerce.number() });
 
+/** For work that finishes in the background: as long as the lock helpers wait. */
+const BACKGROUND_WAIT = { timeout: 20_000 };
+
 interface Member {
   userId: string;
   tenantId: string;
@@ -196,7 +199,10 @@ async function invite(spaceId: string, owner: Member, email: string): Promise<st
   if (invitationId === undefined) throw new Error("the invitation was not recorded");
   if ((await scalar("SELECT count(*) AS n FROM users WHERE email = $1", [email])) > 0) {
     await expect
-      .poll(() => scalar("SELECT count(*) AS n FROM notifications WHERE source_id = $1", [invitationId]))
+      .poll(
+        () => scalar("SELECT count(*) AS n FROM notifications WHERE source_id = $1", [invitationId]),
+        BACKGROUND_WAIT,
+      )
       .toBe(1);
   }
   return invitationId;
@@ -271,8 +277,12 @@ async function unfinishedSpace(owner: Member, step: keyof typeof CREATION_STEPS)
     await adminPool.query("SELECT pg_cancel_backend($1)", [creationPid]);
     // The holder keeps the lock until the cancelled statement is gone, so it cannot succeed instead.
     await expect
-      .poll(() =>
-        scalar("SELECT count(*) AS n FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [creationPid]),
+      .poll(
+        () =>
+          scalar("SELECT count(*) AS n FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [
+            creationPid,
+          ]),
+        BACKGROUND_WAIT,
       )
       .toBe(0);
   });
@@ -539,11 +549,16 @@ describe("deleting spaces and the accounts of their members", () => {
       const owner = await newMember();
       let deletion: Promise<void> | undefined;
 
-      const creation = await whileCreating(owner, step, async (creationPid) => {
-        deletion = deleteWithPassword(owner);
-        if (deletionWaits) await waitForBackendBlockedBy(adminPool, creationPid);
-        else await deletion;
-      });
+      let creation: PromiseSettledResult<string>;
+      try {
+        creation = await whileCreating(owner, step, async (creationPid) => {
+          deletion = deleteWithPassword(owner);
+          if (deletionWaits) await waitForBackendBlockedBy(adminPool, creationPid);
+          else await deletion;
+        });
+      } finally {
+        await Promise.allSettled([deletion]);
+      }
       await deletion;
 
       expect(creation.status).toBe("rejected");
@@ -686,14 +701,18 @@ describe("deleting spaces and the accounts of their members", () => {
       async (first) => {
         const owner = await newMember();
         const member = await newMember();
-        const spaceId = await newSpace(owner);
+        // The deletion locks the spaces by id. It stops at the first one, so an accept that held the second one while
+        // it waits for the deletion would deadlock with it.
+        const [heldId, spaceId] = [await newSpace(owner, "One"), await newSpace(owner, "Two")].sort();
+        if (heldId === undefined || spaceId === undefined) throw new Error("expected two spaces");
         const invitationId = await invite(spaceId, owner, member.email);
+        await join_(heldId, member);
         await join_(spaceId, member);
 
         if (first === "the accept") {
           await deleteDuringAccept(invitationId, member);
         } else {
-          const result = await duringDeletion(member, spaceId, () => accept(invitationId, member));
+          const result = await duringDeletion(member, heldId, () => accept(invitationId, member));
           expect(result).toMatchObject({ status: "rejected", reason: { status: 401 } });
         }
 

@@ -588,8 +588,9 @@ decides what is pushed is always their own, read in their personal tenant.
 - A path that issues credentials or tenant-bound state because the tenant is active (`login`,
   `requestPasswordReset`, `resetPassword`, `changePassword`, `createSpace`, `acceptSpaceInvitation`) re-reads the
   status with `lockUserTenantBinding` in the transaction of the write, never from an earlier unlocked read.
-- Lock order is user row, then tenant row, then session rows, then push subscription rows. The rows of a space come
-  after the user's tenant row.
+- Lock order is user row, then tenant row, then session rows, then push subscription rows. An account
+  deletion locks the rows of the user's spaces between the user row and the tenant row, so a path that also locks a
+  space takes the user row first.
   Inserting a session or token takes `FOR KEY SHARE` on the user row through its foreign key, so
   locking the tenant row first would deadlock against a suspension.
 
