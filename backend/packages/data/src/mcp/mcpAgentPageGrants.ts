@@ -125,8 +125,8 @@ export async function listMcpToolGrantsForProject(
 }
 
 /**
- * The only route path to the `mcpGrantsAdminStore.ts` mutations: these wrappers are exported, the raw admin
- * functions are not, so `agent-runtime` has no importable path to them.
+ * A person's grant and classification reach the `mcpGrantsAdminStore.ts` mutations only through these wrappers: they
+ * are exported, the raw admin functions are not, so `agent-runtime` has no importable path to them.
  */
 export async function setProjectMcpGrantForAgentPage(
   client: PoolClient,

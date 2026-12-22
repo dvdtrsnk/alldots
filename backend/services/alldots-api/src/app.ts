@@ -47,7 +47,12 @@ import { createPageChangesRoutes } from "./pageChangesHandler.js";
 import { createSearchRoutes } from "./searchHandler.js";
 import { createPropertyRoutes } from "./propertiesHandler.js";
 import { createViewRoutes } from "./viewsHandler.js";
-import { createMcpAgentPageRequestListener } from "./mcpAgentPageHandler.js";
+import {
+  createMcpAgentPageRequestListener,
+  isMcpToolPatchPath,
+  isMcpGrantListPath,
+  isMcpServerSyncPath,
+} from "./mcpAgentPageHandler.js";
 import {
   createApprovalRequestsRequestListener,
   isApprovalRequestDecisionPath,
@@ -172,8 +177,8 @@ export function createResourceRouteDefinitions(
  * Module custom routes are tried first, then the generic resource routes through `mountRoutes`;
  * `mcpAgentPageListener` answers 404 for anything left unmatched. A request in the form
  * `/api/spaces/<id>/api/<rest>` is `/api/<rest>` in that space: only a custom or resource route that declares `space`,
- * and the content listeners (page Markdown, files, recordings, blobs, schema, notification visits, approval requests
- * and agent runs), serve it; anything else answers 404.
+ * and the content listeners (page Markdown, files, recordings, blobs, schema, notification visits, approval requests,
+ * agent runs and the MCP tool routes), serve it; anything else answers 404.
  */
 export async function createDispatcher(
   pool: Pool,
@@ -366,6 +371,9 @@ export async function createDispatcher(
     { method: "PATCH", matches: isApprovalRequestDecisionPath, listener: approvalRequestsListener },
     { method: "GET", matches: isAgentRunReadPath, listener: agentRunListener },
     { method: "POST", matches: isAgentRunRetryPath, listener: agentRunListener },
+    { method: "GET", matches: isMcpGrantListPath, listener: mcpAgentPageListener },
+    { method: "PATCH", matches: isMcpToolPatchPath, listener: mcpAgentPageListener },
+    { method: "POST", matches: isMcpServerSyncPath, listener: mcpAgentPageListener },
   ];
 
   function dispatchContentListener(req: IncomingMessage, res: ServerResponse, spaceId?: string): boolean {

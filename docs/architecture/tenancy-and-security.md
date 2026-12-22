@@ -143,7 +143,9 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   and the previous owner an `editor` in one transaction (409 `space_member_is_owner` for any other change that
   names the owner). A transfer's transaction runs in the space's scope and also moves what the previous owner held for
   the space's agents to the new owner: runs, pending and unexecuted approval requests, their notifications,
-  instructions and agent problems (`agents-approvals-and-ai.md`, *Agents of a space project*).
+  instructions and agent problems (`agents-approvals-and-ai.md`, *Agents of a space project*). The same transaction
+  deletes the stored credential of every MCP server of the space, switches the servers off and takes back the grants and
+  person-set classifications of their tools.
 - Every write of these actions takes its locks in one order: the space's `tenants` row `FOR NO KEY UPDATE`, then
   the membership rows involved `FOR UPDATE` in `user_id` order, then invitation rows. `FOR NO KEY UPDATE` serializes
   the membership changes of a space without waiting for the foreign-key checks of rows that requests write in the
@@ -165,12 +167,14 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   - **Per-member delivery**: reminders, the push badge and dismissal and calendar change notifications are
     addressed to one member. They branch on `getTenantKind` and do nothing in a space.
   - **Personal-only path**: mail, sleep, library, Semp, internet calendar accounts, the Inbox, the Journal's
-    duplicate check, the MCP stdio policy, the AI usage report's account start and the tenant export's account
+    duplicate check, the AI usage report's account start and the tenant export's account
     entry belong to the one user of a personal tenant. They keep calling `getTenantUserId` and
     `getTenantUserLocale`, which throw `SpaceTenantUserLookupError` (a plain `Error`, so a 500) in a space;
     statements that read `users` directly call `assertPersonalTenant` first or read the tenant kind in the
     same statement and throw it.
     A new caller picks its class; no helper returns a guessed user for a space.
+  - The MCP stdio policy (`tenantAllowsStdio`, `mcp/stdioTransportPolicy.ts`) is a permission rather than a lookup of
+    the user: it answers no in a space, so a `stdio` server is neither stored nor spawned there.
 
 ### Space provisioning
 
@@ -179,9 +183,10 @@ and none that reaches Journal or Health records; the System settings database an
 and no `selfPerson` relation; the Calendars database with its default calendar only (no relation to
 Mailboxes) and its Subscribed events database; the heartbeats of task day rollover, file transcription trigger,
 transcription requeue, next-occurrence refresh and the two drift checks, all attached to the Calendars project;
-and the app module rows, `transcripts` on and every other one off. The transcription trigger omits
+the `mcpServers` database, without an owning project and so without agent instructions; and the app module rows,
+`transcripts` on and every other one off. The transcription trigger omits
 `attachmentsRelationPropertyId`, since a space has no Emails. A space never has the "Alldots" project, system
-project guidance, Library, Email, the Inbox pipeline and its default types, MCP, the Invitations database,
+project guidance, Library, Email, the Inbox pipeline and its default types, the "MCP" project, the Invitations database,
 Recipes, Sleep, Journal or Health records. `seedSystem` chooses between this seed and the personal one by
 `getTenantKind` (`seed/seedSystem.ts`), under the same per-tenant advisory lock and tenant admission rule.
 
@@ -391,11 +396,15 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   habit routes and an event's people, invitations and attendance stay personal. A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
-  database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`. The content listeners are the page
+  database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers
+  and their tools (`GET /api/mcp-servers`, `POST /api/mcp-servers/:id/sync`, `GET /api/projects/:id/mcp-grants`,
+  `PATCH /api/projects/:id/mcp-grants/:registrationId` and `PATCH /api/mcp-tool-registrations/:id`). `POST
+  /api/mcp-servers/:id/copy-to-space` is personal only: it reads the session user's personal tenant and writes the named
+  space in one transaction each, the space entered as its owner. The content listeners are the page
   Markdown read (`read`), replace and insert (`write`), `POST /api/files`, `POST /api/blobs` and `POST /api/recordings`
-  (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`) and the approval request
-  and run paths above. Every other path in the space form, the remaining bespoke listeners and personal-only
-  routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
+  (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`), the approval request
+  and run paths above and the four MCP tool routes of the project's AGENT page (`owner`). Every other path in the space
+  form, the remaining bespoke listeners and personal-only routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
 - **Session only.** A space-scoped path accepts a session. An MCP run credential presented as the bearer token, which
   the page Markdown insert and replace listeners accept in the personal form, answers the same 404 on every space-scoped
   path.

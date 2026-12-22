@@ -20,6 +20,7 @@ const SPACE_DATABASES = [
   "companies",
   "events",
   "files",
+  "mcpServers",
   "people",
   "projects",
   "subscribedEvents",
@@ -199,6 +200,13 @@ describe("space provisioning", () => {
           spaceId,
         ),
       ).toEqual(["Calendar"]);
+      // No owning project, so no "MCP" project and no agent instructions.
+      expect(
+        await column(
+          "SELECT coalesce(owner_project_item_id::text, 'none') AS value FROM databases WHERE tenant_id = $1 AND owner_module_id = 'mcpServers'",
+          spaceId,
+        ),
+      ).toEqual(["none"]);
       const calendars = await adminPool.query<{ name: string; default: boolean; kind: string }>(
         `SELECT i.properties->>'name' AS name, (i.properties->>'isDefault')::boolean AS "default", i.properties->>'kind' AS kind
            FROM items i JOIN databases d ON d.id = i.database_id

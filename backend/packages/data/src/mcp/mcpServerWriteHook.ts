@@ -1,23 +1,47 @@
-// Validates `mcpServers.connectionConfig` on every item write through the choke point, inside the write's
-// transaction, confines a `stdio` config to a human writer in an admin's tenant, and keeps a server that holds a
-// stored credential from being re-pointed by an agent.
+// The rules of an `mcpServers` item write, inside the write's transaction: in a space only its owner and the system
+// write one; `connectionConfig` is validated, a `stdio` config is confined to a human writer in an admin's tenant, and
+// a server that holds a stored credential is not re-pointed by an agent.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
-import type { ItemCreateHookContext, ItemUpdateHookContext } from "../chokePoint/hooks.js";
+import { currentTenantScope } from "@alldots/shared";
+import { getTenantKind } from "../auth/usersStore.js";
+import type {
+  ItemCreateHookContext,
+  ItemDeleteApprovalRefusal,
+  ItemDeleteHookContext,
+  ItemRestoreHookContext,
+  ItemTrashPreLockHookContext,
+  ItemUpdateHookContext,
+} from "../chokePoint/hooks.js";
+import type { WriterKind } from "../chokePoint/writerKind.js";
 import { ValidationError } from "../errors.js";
 import { hasCredential } from "../credentials/externalCredentialsStore.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
+import { lockActiveMembership, spaceOwnerRequiredError } from "../tenancy/membershipsStore.js";
 import { assertStorableMcpConnectionConfig } from "./mcpConnectionConfig.js";
 import { publishMcpServersInvalidation } from "./mcpServersInvalidation.js";
 import { tenantAllowsStdio } from "./stdioTransportPolicy.js";
 
+/**
+ * In a space an MCP server is written by the system and by a request of the active owner, whose membership is held
+ * until the transaction ends. Every agent write is refused, an approved call included.
+ */
+async function assertSystemOrSpaceOwner(client: PoolClient, writerKind: WriterKind): Promise<void> {
+  if (writerKind === "system" || (await getTenantKind(client)) !== "space") return;
+  const scope = currentTenantScope();
+  if (writerKind === "user" && scope?.kind === "tenant" && scope.member) {
+    const membership = await lockActiveMembership(client, scope.tenantId, scope.member.userId);
+    if (membership?.role === "owner") return;
+  }
+  throw spaceOwnerRequiredError();
+}
+
 async function assertWrittenConfigStorable(
   client: PoolClient,
-  ownerModuleId: string | null,
   written: Record<string, unknown>,
   humanWriterUserId: string | undefined,
 ): Promise<void> {
-  if (ownerModuleId !== MCP_SERVERS_MODULE_ID || !Object.hasOwn(written, "connectionConfig")) return;
+  if (!Object.hasOwn(written, "connectionConfig")) return;
   const config = assertStorableMcpConnectionConfig(written.connectionConfig);
   if (config.transport !== "stdio") return;
   // One message for every refusal: it must not reveal whether the writer was an agent, an /mcp client or a non-admin.
@@ -47,16 +71,45 @@ export async function mcpServerItemCreateHook({
   database,
   properties,
   humanWriterUserId,
+  writer,
 }: ItemCreateHookContext): Promise<void> {
-  await assertWrittenConfigStorable(client, database.ownerModuleId, properties, humanWriterUserId);
+  if (database.ownerModuleId !== MCP_SERVERS_MODULE_ID) return;
+  await assertSystemOrSpaceOwner(client, writer.writerKind);
+  await assertWrittenConfigStorable(client, properties, humanWriterUserId);
 }
 
 /** A patch naming `active` on an MCP servers item publishes one `mcpServers` invalidation after commit. */
 export async function mcpServerItemUpdateHook(context: ItemUpdateHookContext): Promise<void> {
-  const { client, database, propertiesPatch, humanWriterUserId } = context;
-  await assertWrittenConfigStorable(client, database.ownerModuleId, propertiesPatch, humanWriterUserId);
-  if (database.ownerModuleId === MCP_SERVERS_MODULE_ID) await assertAgentMayChangeConfig(client, context);
-  if (database.ownerModuleId === MCP_SERVERS_MODULE_ID && Object.hasOwn(propertiesPatch, "active")) {
-    publishMcpServersInvalidation(client);
-  }
+  const { client, database, propertiesPatch, humanWriterUserId, writer } = context;
+  if (database.ownerModuleId !== MCP_SERVERS_MODULE_ID) return;
+  await assertSystemOrSpaceOwner(client, writer.writerKind);
+  await assertWrittenConfigStorable(client, propertiesPatch, humanWriterUserId);
+  await assertAgentMayChangeConfig(client, context);
+  if (Object.hasOwn(propertiesPatch, "active")) publishMcpServersInvalidation(client);
+}
+
+/** The trash and the restore of a server. */
+export async function mcpServerItemTrashHook({
+  client,
+  database,
+  writerKind,
+}: ItemDeleteHookContext | ItemRestoreHookContext): Promise<void> {
+  if (database.ownerModuleId === MCP_SERVERS_MODULE_ID) await assertSystemOrSpaceOwner(client, writerKind);
+}
+
+/** A purge names no writer: without an acting member in scope it is the system's. */
+export async function mcpServerItemPurgePreLockHook({ client }: ItemTrashPreLockHookContext): Promise<void> {
+  const scope = currentTenantScope();
+  if (scope?.kind === "tenant" && scope.member) await assertSystemOrSpaceOwner(client, "user");
+}
+
+/** An agent's trash of a space's server is refused when it is asked for, so no approval request is queued for it. */
+export async function mcpServerDeleteApprovalGuard({
+  client,
+}: {
+  client: PoolClient;
+}): Promise<ItemDeleteApprovalRefusal | null> {
+  if ((await getTenantKind(client)) !== "space") return null;
+  const { message, code } = spaceOwnerRequiredError();
+  return { message, code };
 }

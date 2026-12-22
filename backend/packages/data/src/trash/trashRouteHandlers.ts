@@ -523,8 +523,9 @@ function parseRestoreBody(body: unknown): { itemIds: string[]; databaseIds: stri
 }
 
 /**
- * `database_archived` or a restore hook's `409` (a Journal day whose period has a live entry). Anything else is a
- * defect or outage and is not mapped.
+ * `database_archived` or a restore hook's `409` (a Journal day whose period has a live entry). Anything else is not
+ * mapped and aborts the request, a hook's 403 included (a space's MCP server restored by a member who is not the
+ * owner).
  */
 function refusalOfItemRestore(error: unknown): "database_archived" | "conflict" | undefined {
   if (error instanceof ForbiddenError && error.code === "database_archived") return "database_archived";

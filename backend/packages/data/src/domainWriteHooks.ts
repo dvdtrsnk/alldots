@@ -89,7 +89,14 @@ import { linkRuleItemCreateHook, linkRuleItemHook, linkRuleItemRestoreHook } fro
 import { linkRuleEdgeHook, linkRuleEdgeLockHook } from "./valueLinks/linkRuleEdgeHook.js";
 import { eventAttachmentLinkReleaseEdgeChangedHook } from "./blobs/eventAttachmentLinkRelease.js";
 import { valueLinkSourceDeleteHook } from "./valueLinks/valueLinkSourceDeleteHook.js";
-import { mcpServerItemCreateHook, mcpServerItemUpdateHook } from "./mcp/mcpServerWriteHook.js";
+import {
+  mcpServerDeleteApprovalGuard,
+  mcpServerItemCreateHook,
+  mcpServerItemPurgePreLockHook,
+  mcpServerItemTrashHook,
+  mcpServerItemUpdateHook,
+} from "./mcp/mcpServerWriteHook.js";
+import { MCP_SERVERS_MODULE_ID } from "./seed/mcpModuleKeys.js";
 import { recipePhotoWriteHook } from "./recipes/recipePhotoHook.js";
 import { recipeSourceUrlWriteHook } from "./recipes/recipeSourceUrlHook.js";
 import { mailMessageFlagsItemUpdateHook } from "./mail/mailMessageFlagSyncStore.js";
@@ -383,6 +390,7 @@ const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHoo
 const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[] = [
   [TASKS_MODULE_ID, taskTreeItemPurgePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemPurgePreLockHook],
+  [MCP_SERVERS_MODULE_ID, mcpServerItemPurgePreLockHook],
 ];
 
 /** After a real insert. */
@@ -492,6 +500,8 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
  * `transcriptCompanyLinkReleaseItemDeleteHook`, then `eventHostedTasksDeleteHook`) is part of the contract.
  */
 const itemDeleteHooks: readonly ItemDeleteHook[] = [
+  // A space's MCP server is trashed by its owner or the system alone.
+  mcpServerItemTrashHook,
   // A user's or agent's trash of an Event in a read-only account calendar is refused before any other hook runs.
   accountCalendarEventDeleteHook,
   boundEventDeleteGuard,
@@ -536,6 +546,8 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
 
 /** Per restored row of the cascade; a restore sends no invitation. */
 const itemRestoreHooks: readonly ItemRestoreHook[] = [
+  // A space's MCP server is restored by its owner or the system alone.
+  mcpServerItemTrashHook,
   // Another member's restore of a bound space Event is refused unless the member allows it.
   boundEventRestoreGuard,
   nextOccurrenceSeriesItemRestoreHook,
@@ -684,6 +696,7 @@ registerItemUpdateCommand(TASKS_MODULE_ID, {
 });
 // An agent run's request to trash a Mailboxes item is refused before it is queued for approval.
 registerItemDeleteApprovalGuard(MAILBOXES_MODULE_ID, mailboxDeleteApprovalGuard);
+registerItemDeleteApprovalGuard(MCP_SERVERS_MODULE_ID, mcpServerDeleteApprovalGuard);
 registerItemDeleteApprovalGuard(EVENTS_MODULE_ID, accountCalendarEventDeleteApprovalGuard);
 // A recurring task's trash covers its whole series; the delete impact reader feeds the delete preview and the
 // `item.delete` approval projection.

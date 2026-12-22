@@ -9,5 +9,6 @@ export const MCP_TOOL_REGISTRATIONS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
 ];
