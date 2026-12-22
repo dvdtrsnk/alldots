@@ -66,6 +66,7 @@ import {
   createProperties,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
+  snapshotOf,
   withoutDerivedEnd,
 } from "./remoteEventPatch.js";
 
@@ -644,13 +645,18 @@ async function isSameEvent(client: PoolClient, eventsDatabaseId: string, binding
   return master?.properties.icalUid === binding.masterUid;
 }
 
+/** The snapshot to store with a `mergeBase`; every snapshot stored over it is a provider's version without the mark. */
+export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
+  return { ...snapshotOf({ ...event, fields: mergeBase }), awaitsMerge: true };
+}
+
 /**
- * Whether the state of the change's exception still holds the `mergeBase` it was stored with, so that no push has merged
- * the exception with the member's change yet. The push of that change can have settled before the state was there, when
- * it found no remote event, and the pass that stored the state can have ended before `resumeExceptionPush`.
+ * Whether no push has merged the provider's exception with the member's change since the state was stored with its
+ * `mergeBase`. The push of that change can have settled before the state was there, when it found no remote event, and
+ * the pass that stored the state can have ended before `resumeExceptionPush`.
  */
-export function holdsMergeBase({ live, event }: Extract<BoundChange, { kind: "update" }>): boolean {
-  return seriesRemoteIdOf(live.row) !== null && live.row.etag === null && event.etag !== null;
+function awaitsMerge(row: BoundRemoteEvent): boolean {
+  return row.baseSnapshot.awaitsMerge === true;
 }
 
 async function writeInSpace(
@@ -702,7 +708,7 @@ async function writeInSpace(
   }
   // A push stores its version before it settles, so with none pending here every version a settled one stored is seen.
   if (isSource && options.isStoredAnew !== undefined && (await options.isStoredAnew())) return { kind: "storedAnew" };
-  if (isSource && holdsMergeBase(change) && (await isBoundEventPushSent(client, item.id, binding.bindingId))) {
+  if (isSource && awaitsMerge(row) && (await isBoundEventPushSent(client, item.id, binding.bindingId))) {
     await recordBoundEventPushIntent(client, item.id, "update", binding.bindingId);
     await enqueueCalendarBoundEventPush(client, item.id);
     return { kind: "pendingPush" };

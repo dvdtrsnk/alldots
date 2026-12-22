@@ -15,7 +15,8 @@
 // they came from.
 //
 // Lock order in the space: the membership, the UID, the private details, the bindings, then the Events, a series before
-// its occurrences. In the personal tenant: the account calendar, the Events, the private details, the binding.
+// its occurrences. In the personal tenant: the account calendar, the Events, a series before its
+// exceptions as a sync pass locks them, the private details, the binding.
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { errorName, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
@@ -764,8 +765,8 @@ function unchanged(planned: PlannedEvent, current: ItemRow | null, snapshot: Rec
 /**
  * The personal transaction: the Events must still be as the plan read them, in its calendar, and have no linked content, their remote
  * states move to the space Events they bind, and the personal Events are removed for good (`removePersonalItems`). The
- * account calendar is locked before the Events, the order an Event write takes them in; the binding is held `FOR SHARE`
- * last and must still be the member's active source, so the move never follows an undo. Answers the space Events whose
+ * account calendar is locked before the Events, the order an Event write takes them in, and a series before its
+ * exceptions, the order a sync pass takes them in; the binding is held `FOR SHARE` last and must still be the member's active source, so the move never follows an undo. Answers the space Events whose
  * personal Event had an edit still waiting for its push.
  */
 async function moveToSpace(
@@ -777,8 +778,7 @@ async function moveToSpace(
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) throw new NotFoundError("Not found");
   await lockItemForShare(client, ids.calendarsDatabaseId, plan.calendarItemId);
-  const planned = writes.map((write) => write.planned).sort((a, b) => (a.item.id < b.item.id ? -1 : 1));
-  for (const event of planned) {
+  for (const { planned: event } of writes) {
     const current = await lockItemById(client, ids.eventsDatabaseId, event.item.id);
     const state = await getEventRemoteState(client, event.item.id);
     if (!unchanged(event, current, state?.baseSnapshot ?? null)) throw attachOutdated();

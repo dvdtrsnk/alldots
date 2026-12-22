@@ -23,7 +23,7 @@ import {
 import { listAccountWaitingBoundEventPushes } from "./boundEventPushStore.js";
 import {
   applyBoundChangeInSpace,
-  holdsMergeBase,
+  mergeBaseSnapshot,
   resumeExceptionPush,
   seriesRemoteIdOf,
   type BoundChange,
@@ -215,7 +215,8 @@ async function pairOne(
 
 /** A bound remote event whose binding ended comes back from its stored snapshot when the provider sent nothing newer. */
 export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
-  const snapshot = baseSnapshotSchema.safeParse(row.baseSnapshot);
+  const { awaitsMerge: _mark, ...stored } = row.baseSnapshot;
+  const snapshot = baseSnapshotSchema.safeParse(stored);
   return snapshot.success ? [{ ...snapshot.data, remoteId: row.remoteId, href: row.href, etag: row.etag }] : [];
 }
 
@@ -317,10 +318,7 @@ export async function applyBoundOperation(
 ): Promise<PassEnd | null> {
   const { row } = change.live;
   if (pass.releasedSeries.has(seriesKey(target.calendarItemId, seriesOf(change)))) return null;
-  const sameSnapshot =
-    change.kind === "update" &&
-    !holdsMergeBase(change) &&
-    isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
+  const sameSnapshot = change.kind === "update" && isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
   if (sameSnapshot && row.href === change.event.href && row.etag === change.event.etag) return null;
   const outcome: BoundSpaceOutcome | null = sameSnapshot
     ? { kind: "applied", spaceEventId: row.spaceEventId }
@@ -357,7 +355,7 @@ export async function applyBoundOperation(
         ...answer,
         ...(mergeBase === undefined
           ? { baseSnapshot: snapshotOf(event) }
-          : { etag: null, baseSnapshot: snapshotOf({ ...event, fields: mergeBase }) }),
+          : { etag: null, baseSnapshot: mergeBaseSnapshot(event, mergeBase) }),
         spaceTenantId: change.live.binding.spaceId,
         spaceEventId: outcome.spaceEventId,
       };

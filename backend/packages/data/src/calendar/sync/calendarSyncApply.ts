@@ -505,8 +505,9 @@ async function applyBatch(
     const states = await listEventRemoteStatesByRemoteIds(client, calendarItemId, named);
     statesByCalendar.set(calendarItemId, states);
     // An attach or a pairing holds these rows while it moves a series with its exceptions, so it is over by the check
-    // below, or it waits for the batch and finds the exceptions the batch creates. It takes an exception that sorts
-    // first before its series, so the two can deadlock, and a batch that loses is run again.
+    // below, or it waits for the batch and finds the exceptions the batch creates. All of them lock a series before its
+    // exceptions. A pairing of copies in several calendars can still deadlock with a batch of these calendars, which
+    // locks one calendar's Events after the other's, and a batch that loses is run again.
     for (const seriesItemId of await seriesItemIdsOf(client, calendarItemId, states)) {
       await lockItemById(client, ids.eventsDatabaseId, seriesItemId);
     }

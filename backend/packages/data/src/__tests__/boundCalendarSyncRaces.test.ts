@@ -662,6 +662,88 @@ describe("an event that becomes bound while a pass runs", () => {
     expect(await accountState(a)).toEqual({ status: "ok", last_error_code: null });
   });
 
+  /**
+   * The first of the person's weekly series, made one by one, whose exception of 9 December sorts before it by id. An id
+   * is random, so each has an even chance.
+   */
+  async function seriesAfterItsException(person: Person): Promise<{ remoteId: string; seriesId: string }> {
+    for (let n = 1; n <= 40; n += 1) {
+      const remoteId = `weekly-${n}`;
+      const uid = { icalUid: `${person.tenantId}-${n}@provider.example` };
+      person.fake.putEvent("work", weekly(remoteId, {}, uid));
+      person.fake.putEvent("work", exceptionOf(remoteId, "2026-12-09", {}, uid));
+      await worlds.pass(person);
+      const seriesId = await personalEventId(person, remoteId);
+      if ((await personalEventId(person, `${remoteId}-2026-12-09`)) < seriesId) return { remoteId, seriesId };
+    }
+    throw new Error("No exception sorts before its series");
+  }
+
+  /**
+   * Runs a pass with a change of the exception and, once its batch waits for the series, `move`, which then waits
+   * behind it.
+   */
+  async function overlapBatch<T>(
+    person: Person,
+    { remoteId, seriesId }: { remoteId: string; seriesId: string },
+    move: () => Promise<T>,
+  ): Promise<T> {
+    const event = person.fake.event("work", `${remoteId}-2026-12-09`);
+    const fields = { ...event.fields, name: "Weekly (moved)" };
+    person.fake.putEvent("work", { ...event, etag: `"${randomUUID()}"`, fields });
+    const eventsDatabaseId = await personalEventsDatabaseId(person);
+    const held = await holdTransaction(
+      (fn) => runInTenant(person.tenantId, fn),
+      pool,
+      (client) => lockItemById(client, eventsDatabaseId, seriesId),
+    );
+    const passing = outcomeOf(meanwhile(() => worlds.pass(person)));
+    const passPid = await waitForBackendBlockedBy(admin, held.pid);
+    const moving = meanwhile(move);
+    const moved = outcomeOf(moving);
+    await waitForBackendBlockedBy(admin, passPid);
+    held.release();
+    await held.done;
+    expect([await passing, await moved]).toEqual(["committed", "committed"]);
+    return moving;
+  }
+
+  it("is attached while a batch changes its exception, which sorts before it", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const series = await seriesAfterItsException(a);
+
+    const eventId = await overlapBatch(a, series, () => attach(world.space, a, series.remoteId));
+
+    const [exception] = await worlds.occurrencesOf(eventId);
+    expect(exception?.properties).toMatchObject({ name: "Weekly (moved)" });
+    expect(await worlds.boundStates(a)).toEqual([
+      { calendar: "work", remoteId: series.remoteId, spaceEventId: eventId },
+      { calendar: "work", remoteId: `${series.remoteId}-2026-12-09`, spaceEventId: exception?.id },
+    ]);
+  });
+
+  it("is paired while a batch changes its exception, which sorts before it", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const series = await seriesAfterItsException(b);
+    const { icalUid } = b.fake.event("work", series.remoteId);
+    const uid = { icalUid };
+    const eventId = await worlds.attachRemote(world, a, weekly("weekly-a", {}, uid), {
+      others: [exceptionOf("weekly-a", "2026-12-09", {}, uid)],
+    });
+
+    await overlapBatch(b, series, () =>
+      runInTenant(world.space, () => handleCalendarSpaceEventPairingTask(pool, { eventId })),
+    );
+
+    const [exception] = await worlds.occurrencesOf(eventId);
+    expect(await worlds.boundStates(b)).toEqual([
+      { calendar: "work", remoteId: series.remoteId, spaceEventId: eventId },
+      { calendar: "work", remoteId: `${series.remoteId}-2026-12-09`, spaceEventId: exception?.id },
+    ]);
+  });
+
   it("applies a batch again that deadlocks with a transaction holding its exception and then its series", async () => {
     const world = await worlds.newWorld();
     const { a } = world;
@@ -900,7 +982,9 @@ describe("a push that waited for the member's account", () => {
 
     await worlds.pass(b);
     expect(await queuedPushes(world)).toEqual([eventId]);
+    const writes = [a, b].map((person) => person.fake.writes.length);
     expect(await runQueuedPush(world, b, eventId)).toEqual({ kind: "nothing" });
+    expect([a, b].map((person) => person.fake.writes.length)).toEqual(writes);
     await worlds.pass(b);
 
     expect(await personalNames(b)).toEqual(["Trashed"]);
@@ -1140,6 +1224,30 @@ describe("a member's change that waits for its push", () => {
     expect(a.fake.event("work", "weekly-2026-12-09").fields).toMatchObject(both);
     await worlds.pass(a);
     expect(await queuedPushes(world)).toEqual([]);
+  });
+
+  it("is sent once also when the provider answers the write of an exception without an ETag", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly"), {
+      others: [exceptionOf("weekly", "2026-12-09")],
+    });
+    const [exception] = await worlds.occurrencesOf(seriesId);
+    if (exception === undefined) throw new Error("The series has no exception");
+    await worlds.edit(world, a, exception.id, { place: "Room B" });
+    const adapter = a.fake.adapter();
+    const withoutEtag: CalendarSyncAdapterRegistry = {
+      imap: () => ({ ...adapter, putEvent: async (...args) => ({ ...(await adapter.putEvent(...args)), etag: null }) }),
+    };
+    expect(await runQueuedPush(world, a, exception.id, withoutEtag)).toEqual({ kind: "sent", operation: "update" });
+    expect(await storedEtag(a, "weekly-2026-12-09")).toBeNull();
+    await worlds.forgetCursors(a);
+
+    await worlds.pass(a);
+
+    expect(await queuedPushes(world)).toEqual([]);
+    expect(await storedEtag(a, "weekly-2026-12-09")).toBe(a.fake.event("work", "weekly-2026-12-09").etag);
+    expect(await propertiesOf(exception.id)).toMatchObject({ place: "Room B" });
   });
 
   it("keeps the time of the provider's new exception when the calendar names no zone", async () => {
