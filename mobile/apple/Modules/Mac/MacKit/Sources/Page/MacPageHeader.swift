@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The row over a page: the path and the title at the leading edge, the page's actions and its "…" menu at the trailing
-/// one, and what the place adds: the button of Semp in a tab, "open as page" and "close" in the peek.
+/// one, and what the place adds: the button of Semp in a tab, and in a panel at the side "close", "open as page" and,
+/// once it has a history, "back".
 struct MacPageHeader<Actions: View, MenuContent: View>: View {
 
     // MARK: - Dependencies
@@ -20,7 +21,7 @@ struct MacPageHeader<Actions: View, MenuContent: View>: View {
     // MARK: - Body
     var body: some View {
         HStack(spacing: 2) {
-            if placement == .peek { peekButtons }
+            if placement == .peek || placement == .panel { panelButtons }
             MacBreadcrumb(crumbs: breadcrumb, title: title, icon: icon)
             Spacer(minLength: MacMetrics.Spacing.medium)
             actions
@@ -38,14 +39,15 @@ struct MacPageHeader<Actions: View, MenuContent: View>: View {
 // MARK: - Subviews
 private extension MacPageHeader {
 
-    @ViewBuilder var peekButtons: some View {
+    @ViewBuilder var panelButtons: some View {
         Button { navigator.closePeek() } label: { Image(systemName: "chevron.right.2") }
             .macHelp(Text("header.closePeek", bundle: .module))
             .accessibilityIdentifier(MacKitIdentifiers.peekClose)
         Button { openAsPage() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
             .macHelp(Text("header.openAsPage", bundle: .module))
             .accessibilityIdentifier(MacKitIdentifiers.peekExpand)
-            .padding(.trailing, 4)
+        if let context { MacPanelBackButton(context: context, navigator: navigator) }
+        Color.clear.frame(width: 4, height: 1)
     }
 
     var moreMenu: some View {
@@ -58,7 +60,7 @@ private extension MacPageHeader {
     }
 
     var sempButton: some View {
-        Button { navigator.showSemp() } label: { Image(systemName: "sparkles") }
+        Button { navigator.toggleSemp() } label: { Image(systemName: "sparkles") }
             .macHelp(Text("header.semp", bundle: .module))
             .accessibilityIdentifier(MacKitIdentifiers.semp)
     }
@@ -69,6 +71,21 @@ private extension MacPageHeader {
         let requested = MacDisposition.requested
         navigator.closePeek()
         navigator.open(context.destination, requested.flatMap { $0 == .peek ? nil : $0 } ?? .current)
+    }
+}
+
+/// The back button of a panel at the side, which a tab has in its strip.
+private struct MacPanelBackButton: View {
+
+    @ObservedObject var context: MacPageContext
+    let navigator: MacNavigator
+
+    var body: some View {
+        if context.canGoBack {
+            Button { navigator.goBack() } label: { Image(systemName: "chevron.left") }
+                .macHelp(Text("header.back", bundle: .module))
+                .accessibilityIdentifier(MacKitIdentifiers.panelBack)
+        }
     }
 }
 

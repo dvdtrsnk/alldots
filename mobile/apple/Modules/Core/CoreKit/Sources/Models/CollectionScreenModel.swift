@@ -110,6 +110,8 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
     public let subproject: String?
     /// The `#RRGGBB` colour of `subproject`, when it has one.
     public let subprojectColor: String?
+    /// The `#RRGGBB` colour the item was given, as a project is; nil for an item without one.
+    public let color: String?
 
     public init(
         id: String,
@@ -120,7 +122,8 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         fileType: String?,
         rating: Int? = nil,
         subproject: String? = nil,
-        subprojectColor: String? = nil
+        subprojectColor: String? = nil,
+        color: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -131,6 +134,7 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         self.rating = rating
         self.subproject = subproject
         self.subprojectColor = subprojectColor
+        self.color = color
     }
 }
 

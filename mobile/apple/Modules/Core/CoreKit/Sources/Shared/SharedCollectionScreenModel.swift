@@ -246,7 +246,8 @@ extension SharedCollectionScreenModel {
             fileType: row.fileType,
             rating: row.rating.map { Int(truncating: $0) },
             subproject: row.subproject,
-            subprojectColor: row.subprojectColor
+            subprojectColor: row.subprojectColor,
+            color: row.color
         )
     }
 

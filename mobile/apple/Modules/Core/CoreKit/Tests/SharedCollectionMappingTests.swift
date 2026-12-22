@@ -73,7 +73,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             fileType: "PDF",
             rating: 4,
             subproject: "Child project",
-            subprojectColor: "#AF52DE"
+            subprojectColor: "#AF52DE",
+            color: "#30B0C7"
         )
         XCTAssertEqual(
             mapped.sections,
@@ -222,7 +223,8 @@ private extension SharedCollectionMappingTests {
             fileType: "PDF",
             rating: KotlinInt(int: 4),
             subproject: "Child project",
-            subprojectColor: "#AF52DE"
+            subprojectColor: "#AF52DE",
+            color: "#30B0C7"
         )
         return SharedSDK.CollectionState(
             phase: .content,
@@ -267,7 +269,7 @@ private extension SharedCollectionMappingTests {
     func treeRow(_ id: String, _ title: String) -> SharedSDK.CollectionRow {
         SharedSDK.CollectionRow(
             id: id, title: title, group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
-            subproject: nil, subprojectColor: nil
+            subproject: nil, subprojectColor: nil, color: nil
         )
     }
 
