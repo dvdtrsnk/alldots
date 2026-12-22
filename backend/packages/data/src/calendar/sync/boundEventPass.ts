@@ -4,7 +4,7 @@
 // account. The space side of one change is `boundEventSync.ts`.
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
-import { currentTenantScope, runDetachedAsSystem, runInTenant } from "@alldots/shared";
+import { currentTenantScope, errorName, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { runAfterCommit, withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
@@ -23,6 +23,7 @@ import {
 import { listAccountWaitingBoundEventPushes } from "./boundEventPushStore.js";
 import {
   applyBoundChangeInSpace,
+  holdsMergeBase,
   resumeExceptionPush,
   seriesRemoteIdOf,
   type BoundChange,
@@ -63,20 +64,28 @@ const seriesKey = (calendarItemId: string, remoteId: string): string => `${calen
 /**
  * The provider answered the account's fetches, so the changes of space Events that wait for its sign-in or grant can
  * reach it: queues their pushes, in one transaction of each space the member belongs to. A push that waits in the queue
- * is one job with it; one that runs holds the lease, which the new job waits for.
+ * is one job with it; one that runs holds the lease, which the new job waits for. The pass has written its changes
+ * already, so a space that fails is logged and left to the next pass, which finds its pushes still waiting.
  */
 export async function resumeWaitingBoundPushes(pool: Pool, { memberUserId, targets }: PreparedPass): Promise<void> {
   if (memberUserId === null) return;
   const calendarItemIds = targets.map((target) => target.calendarItemId);
   await runDetachedAsSystem("calendar-bound-push-resume", async () => {
     for (const { tenantId: spaceId } of await listActiveSpaceMemberships(pool, memberUserId)) {
-      await runInTenant(spaceId, () =>
-        withTransaction(pool, async (client) => {
-          if ((await getActiveSpaceMembership(client, spaceId, memberUserId)) === null) return;
-          const waiting = await listAccountWaitingBoundEventPushes(client, spaceId, memberUserId, calendarItemIds);
-          for (const eventItemId of waiting) await enqueueCalendarBoundEventPush(client, eventItemId);
-        }),
-      );
+      try {
+        await runInTenant(spaceId, () =>
+          withTransaction(pool, async (client) => {
+            if ((await getActiveSpaceMembership(client, spaceId, memberUserId)) === null) return;
+            const waiting = await listAccountWaitingBoundEventPushes(client, spaceId, memberUserId, calendarItemIds);
+            for (const eventItemId of waiting) await enqueueCalendarBoundEventPush(client, eventItemId);
+          }),
+        );
+      } catch (error) {
+        logger.error(
+          { spaceId, errorName: errorName(error) },
+          "Calendar sync could not resume a space's waiting pushes",
+        );
+      }
     }
   });
 }
@@ -308,7 +317,10 @@ export async function applyBoundOperation(
 ): Promise<PassEnd | null> {
   const { row } = change.live;
   if (pass.releasedSeries.has(seriesKey(target.calendarItemId, seriesOf(change)))) return null;
-  const sameSnapshot = change.kind === "update" && isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
+  const sameSnapshot =
+    change.kind === "update" &&
+    !holdsMergeBase(change) &&
+    isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
   if (sameSnapshot && row.href === change.event.href && row.etag === change.event.etag) return null;
   const outcome: BoundSpaceOutcome | null = sameSnapshot
     ? { kind: "applied", spaceEventId: row.spaceEventId }

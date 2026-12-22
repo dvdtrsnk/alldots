@@ -55,6 +55,7 @@ import { TIMELINE_VISIBILITY_KEY } from "../timelineVisibilityKeys.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
   getPendingBoundEventPush,
+  isBoundEventPushSent,
   recordBoundEventPushIntent,
   type PendingBoundEventPush,
 } from "./boundEventPushStore.js";
@@ -643,6 +644,15 @@ async function isSameEvent(client: PoolClient, eventsDatabaseId: string, binding
   return master?.properties.icalUid === binding.masterUid;
 }
 
+/**
+ * Whether the state of the change's exception still holds the `mergeBase` it was stored with, so that no push has merged
+ * the exception with the member's change yet. The push of that change can have settled before the state was there, when
+ * it found no remote event, and the pass that stored the state can have ended before `resumeExceptionPush`.
+ */
+export function holdsMergeBase({ live, event }: Extract<BoundChange, { kind: "update" }>): boolean {
+  return seriesRemoteIdOf(live.row) !== null && live.row.etag === null && event.etag !== null;
+}
+
 async function writeInSpace(
   client: PoolClient,
   change: BoundChange,
@@ -680,15 +690,23 @@ async function writeInSpace(
   if (pending !== null && pending.desiredRevision !== options.mergeOfRevision) {
     // A change made since the push read the Event is merged by its own push.
     if (options.mergeOfRevision !== undefined) return { kind: "pendingPush" };
-    // As a new revision, so that a push that is settling now does not end the wait for this change. One that has failed
-    // keeps its count of attempts: every pass comes here until it settles.
-    if (isSource && !pending.hasFailed)
-      await recordBoundEventPushIntent(client, item.id, pending.operation, pending.sourceBindingId);
+    // As a new revision, so that a push that is settling now does not end the wait for this change. Every pass comes
+    // here until it settles, so its failed attempts count on.
+    if (isSource) {
+      await recordBoundEventPushIntent(client, item.id, pending.operation, pending.sourceBindingId, {
+        keepAttempts: true,
+      });
+    }
     await enqueueCalendarBoundEventPush(client, item.id);
     return isSource ? { kind: "pendingPush" } : applied;
   }
   // A push stores its version before it settles, so with none pending here every version a settled one stored is seen.
   if (isSource && options.isStoredAnew !== undefined && (await options.isStoredAnew())) return { kind: "storedAnew" };
+  if (isSource && holdsMergeBase(change) && (await isBoundEventPushSent(client, item.id, binding.bindingId))) {
+    await recordBoundEventPushIntent(client, item.id, "update", binding.bindingId);
+    await enqueueCalendarBoundEventPush(client, item.id);
+    return { kind: "pendingPush" };
+  }
   const patch = spacePatch({ ...change, live }, item.properties);
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   return applied;

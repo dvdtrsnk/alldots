@@ -14,22 +14,29 @@ export type BoundEventPushOperation = (typeof BOUND_EVENT_PUSH_OPERATIONS)[numbe
  * Records a change for the member's provider: a new row, or the next revision of an existing one, `pending` with no
  * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding the write is admitted under, `null` for a trash
  * that no source admits; it replaces the binding of an earlier change. Runs in the transaction of the Event's write, or
- * in that of a sync which leaves a waiting change to its push. Returns the new revision.
+ * in that of a sync which leaves a waiting change to its push. That one sets `keepAttempts`: what waits is the same
+ * change, so the failed attempts of a push that still waits count on, however many passes meet it. Returns the new
+ * revision.
  */
 export async function recordBoundEventPushIntent(
   client: Queryable,
   eventItemId: string,
   operation: BoundEventPushOperation,
   sourceBindingId: string | null,
+  { keepAttempts = false }: { keepAttempts?: boolean } = {},
 ): Promise<number> {
   const { rows } = await client.query<{ desired_revision: string }>(
     `INSERT INTO bound_event_push_state (event_item_id, operation, source_binding_id) VALUES ($1, $2, $3)
      ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET
        operation = EXCLUDED.operation, source_binding_id = EXCLUDED.source_binding_id,
        desired_revision = bound_event_push_state.desired_revision + 1,
-       status = 'pending', attempts = 0, last_error_code = NULL, updated_at = now()
+       attempts = CASE WHEN $4 AND bound_event_push_state.status = 'pending'
+                       THEN bound_event_push_state.attempts ELSE 0 END,
+       last_error_code = CASE WHEN $4 AND bound_event_push_state.status = 'pending'
+                              THEN bound_event_push_state.last_error_code END,
+       status = 'pending', updated_at = now()
      RETURNING desired_revision`,
-    [eventItemId, operation, sourceBindingId],
+    [eventItemId, operation, sourceBindingId, keepAttempts],
   );
   const revision = rows[0]?.desired_revision;
   if (revision === undefined) throw new Error("The bound event push upsert returned no row");
@@ -42,15 +49,12 @@ export interface PendingBoundEventPush {
   /** The binding the change was made under. */
   sourceBindingId: string | null;
   desiredRevision: number;
-  /** Whether an attempt of this revision has failed, so that its attempts are being counted. */
-  hasFailed: boolean;
 }
 
 const pendingPushRow = z.object({
   operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
   source_binding_id: z.uuid().nullable(),
   desired_revision: z.coerce.number().int(),
-  last_error_code: z.string().nullable(),
 });
 
 /**
@@ -62,7 +66,7 @@ export async function getPendingBoundEventPush(
   eventItemId: string,
 ): Promise<PendingBoundEventPush | null> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT operation, source_binding_id, desired_revision, last_error_code FROM bound_event_push_state
+    `SELECT operation, source_binding_id, desired_revision FROM bound_event_push_state
       WHERE event_item_id = $1 AND status = 'pending'`,
     [eventItemId],
   );
@@ -72,8 +76,21 @@ export async function getPendingBoundEventPush(
     operation: row.operation,
     sourceBindingId: row.source_binding_id,
     desiredRevision: row.desired_revision,
-    hasFailed: row.last_error_code !== null,
   };
+}
+
+/** Whether the Event's last change, made under the binding, was settled as sent. Read it with the Event's row locked. */
+export async function isBoundEventPushSent(
+  client: Queryable,
+  eventItemId: string,
+  sourceBindingId: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ event_item_id: string }>(
+    `SELECT event_item_id FROM bound_event_push_state
+      WHERE event_item_id = $1 AND source_binding_id = $2 AND status = 'sent'`,
+    [eventItemId, sourceBindingId],
+  );
+  return rows.length > 0;
 }
 
 const eventItemIdRow = z.object({ event_item_id: z.uuid() });

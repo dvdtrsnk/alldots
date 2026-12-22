@@ -60,6 +60,8 @@ type HookPoint =
   | "afterPrepare"
   | "beforeSpaceStep"
   | "afterSpaceStep"
+  | "beforeExceptionPushResumes"
+  | "beforeSpaceResumes"
   | "beforeMove"
   | "beforeMembershipEnds"
   | "afterMembershipEnds"
@@ -86,6 +88,24 @@ vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
       const outcome = await original.applyBoundChangeInSpace(...args);
       await HOOKS.run("afterSpaceStep");
       return outcome;
+    },
+    resumeExceptionPush: async (...args: Parameters<typeof original.resumeExceptionPush>) => {
+      await HOOKS.run("beforeExceptionPushResumes");
+      return original.resumeExceptionPush(...args);
+    },
+  };
+});
+
+vi.mock("../calendar/sync/boundEventPushStore.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/sync/boundEventPushStore.js")>();
+  return {
+    ...original,
+    // The step of a pass that resumes the waiting pushes of one space.
+    listAccountWaitingBoundEventPushes: async (
+      ...args: Parameters<typeof original.listAccountWaitingBoundEventPushes>
+    ) => {
+      await HOOKS.run("beforeSpaceResumes");
+      return original.listAccountWaitingBoundEventPushes(...args);
     },
   };
 });
@@ -825,7 +845,6 @@ describe("a push that waited for the member's account", () => {
     await allowAccountAgain(a);
     await worlds.pass(a);
     await runQueuedPush(world, a, waiting);
-    const settled = waiting;
     const retried = await worlds.attachRemote(world, a, timed("retried", "Retried"));
     await worlds.edit(world, a, retried, TWO);
     a.fake.failNextWrite = new CalendarSyncProviderError("providerUnavailable");
@@ -833,11 +852,38 @@ describe("a push that waited for the member's account", () => {
     await worlds.pass(a);
     expect(await worlds.pushes(world)).toEqual(
       [
-        { event_item_id: settled, status: "sent" },
+        { event_item_id: waiting, status: "sent" },
         { event_item_id: retried, status: "pending" },
       ].sort((left, right) => (left.event_item_id < right.event_item_id ? -1 : 1)),
     );
     expect(await queuedPushes(world)).toEqual([]);
+  });
+
+  it("is queued although the resume fails in another space of the member", async () => {
+    const family = await worlds.newWorld();
+    const { a } = family;
+    const space = await createSpace(pool, { ownerUserId: a.userId, name: "Club" });
+    const events = await worlds.inTenant(space, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
+    if (events === null) throw new Error("The space has no Events database");
+    const club: BoundWorld = { ...family, space, eventsDatabaseId: events.id };
+    const [lunch, dinner] = [
+      await worlds.attachRemote(family, a, timed("lunch", "Lunch")),
+      await worlds.attachRemote(club, a, timed("dinner", "Dinner")),
+    ];
+    await worlds.edit(family, a, lunch, TWO);
+    await worlds.edit(club, a, dinner, TWO);
+    await refusedPush(family, lunch, new CalendarSyncReauthorizationRequiredError());
+    await refusedPush(club, dinner, new CalendarSyncReauthorizationRequiredError());
+    await allowAccountAgain(a);
+    const queued = async () => [...(await queuedPushes(family)), ...(await queuedPushes(club))];
+    HOOKS.at("beforeSpaceResumes", () => Promise.reject(new Error("canceling statement due to lock timeout")));
+
+    await worlds.pass(a);
+    expect(await queued()).toHaveLength(1);
+    expect(await accountState(a)).toEqual({ status: "ok", last_error_code: null });
+
+    await worlds.pass(a);
+    expect(await queued()).toEqual([lunch, dinner]);
   });
 
   it("ends for a trashed Event that lost its source, so another member gets their own meeting back", async () => {
@@ -1066,6 +1112,36 @@ describe("a member's change that waits for its push", () => {
     },
   );
 
+  it.each([
+    { what: "differs from its series", exception: exceptionOf("weekly", "2026-12-09", { name: "Weekly (late)" }) },
+    {
+      what: "is what its series gives the day",
+      exception: exceptionOf("weekly", "2026-12-09", { timeFrom: "09:00", timeTo: "09:30" }),
+    },
+  ])("joins the provider's new exception that $what after the pass ended before it resumed the push", async (given) => {
+    const { world, id } = await occurrenceWithNewException((world, _seriesId, id) =>
+      worlds.edit(world, world.a, id, { place: "Room B" }),
+    );
+    const { a } = world;
+    const { exception } = given;
+    a.fake.putEvent("work", exception);
+    // The push finds no remote event yet and settles, and the process ends once the state is stored.
+    HOOKS.at("afterSpaceStep", () => meanwhile(() => runQueuedPush(world, a, id)));
+    HOOKS.at("beforeExceptionPushResumes", () => Promise.reject(new Error("The process ended")));
+    await expect(worlds.pass(a)).rejects.toThrow("The process ended");
+    expect(await queuedPushes(world)).toEqual([]);
+
+    await worlds.pass(a);
+
+    expect(await runQueuedPush(world, a, id)).toEqual({ kind: "merged", overwritten: [] });
+    const { name, timeFrom, timeTo } = exception.fields;
+    const both = { name, timeFrom, timeTo, place: "Room B" };
+    expect(await propertiesOf(id)).toMatchObject(both);
+    expect(a.fake.event("work", "weekly-2026-12-09").fields).toMatchObject(both);
+    await worlds.pass(a);
+    expect(await queuedPushes(world)).toEqual([]);
+  });
+
   it("keeps the time of the provider's new exception when the calendar names no zone", async () => {
     const world = await worlds.newWorld();
     const { a } = world;
@@ -1165,7 +1241,7 @@ describe("a member's change that waits for its push", () => {
 
     await worlds.pass(a);
 
-    expect(await attempts()).toEqual(failed);
+    expect(await attempts()).toEqual({ attempts: 1, desired_revision: String(Number(failed.desired_revision) + 1) });
     expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "merged", overwritten: [] });
     expect(await propertiesOf(eventId)).toMatchObject({ name: "Theirs", place: "Roof" });
   });
