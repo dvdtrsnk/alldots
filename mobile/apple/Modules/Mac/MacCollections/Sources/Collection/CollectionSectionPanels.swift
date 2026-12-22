@@ -234,7 +234,7 @@ struct MoveUnderPicker: View {
                             .accessibilityIdentifier(MacCollectionsIdentifiers.moveTopLevel)
                         }
                         ForEach(Array(picker.candidates.enumerated()), id: \.element.id) { index, candidate in
-                            row(candidate, isCurrent: index == current).id(index)
+                            row(candidate, isCurrent: index == current)
                         }
                         if picker.candidates.isEmpty {
                             Text("picker.empty", bundle: .module)
@@ -245,8 +245,10 @@ struct MoveUnderPicker: View {
                     }
                     .padding(.vertical, 5)
                 }
-                .frame(height: 280)
-                .onChange(of: current) { _, index in proxy.scrollTo(index) }
+                .frame(height: min(CGFloat(max(picker.candidates.count, 1)) * 36 + 44, 300))
+                .onChange(of: current) { _, index in
+                    if picker.candidates.indices.contains(index) { proxy.scrollTo(picker.candidates[index].id) }
+                }
             }
         }
         .font(MacTypography.body)

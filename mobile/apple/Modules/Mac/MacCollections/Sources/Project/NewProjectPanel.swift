@@ -14,6 +14,8 @@ struct NewProjectPanel: View {
 
     // MARK: - State
     @State private var name = ""
+    /// Return came before the projects were read; the project is created once they are.
+    @State private var isAsked = false
     @FocusState private var isFocused: Bool
 
     // MARK: - Init
@@ -63,7 +65,8 @@ struct NewProjectPanel: View {
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(maxWidth: .infinity)
+        .onChange(of: store.state.canCreate) { if isAsked { save() } }
         .observing(store) { effect in
             navigator.endCreate()
             if case .openItem(let id, _) = effect { navigator.open(.project(id: id)) }
@@ -89,6 +92,7 @@ extension NewProjectPanel {
     private var canCreate: Bool { !trimmed.isEmpty && store.state.canCreate && !store.state.creating }
 
     private func save() {
+        isAsked = !trimmed.isEmpty && !canCreate
         if canCreate { store.send(.write(.create(title: trimmed))) }
     }
 }

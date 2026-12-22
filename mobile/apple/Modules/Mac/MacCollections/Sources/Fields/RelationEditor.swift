@@ -81,14 +81,16 @@ private extension RelationEditor {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(Array(candidates.enumerated()), id: \.element.id) { index, target in
-                            candidate(target, isCurrent: index == current).id(index)
+                            candidate(target, isCurrent: index == current)
                         }
                     }
                     .padding(.vertical, 5)
                 }
                 .frame(maxHeight: 260)
                 .fixedSize(horizontal: false, vertical: true)
-                .onChange(of: current) { _, index in proxy.scrollTo(index) }
+                .onChange(of: current) { _, index in
+                    if candidates.indices.contains(index) { proxy.scrollTo(candidates[index].id) }
+                }
             }
         }
     }
