@@ -17,16 +17,14 @@ internal class SempAgentServersFlow(
     private val space: SempSpaceAgentRepository,
     private val read: suspend () -> List<SempToolServer>?,
     private val host: FlowHost<SempProjectAgentState, SempProjectAgentEffect>,
+    private val count: WriteCount,
 ) {
     private var choiceJob: Job? = null
-
-    /** How many servers were connected or disconnected here: a list read before the last of them is out of date. */
-    private var changes = 0
 
     /** Reads the tools of a server again. A failed read is shown on the server too, so the list is read after both. */
     fun sync(serverId: String) = onServer(serverId) {
         val result = guarded { space.sync(serverId) }
-        val servers = readCurrent()
+        val servers = count.settled(read)
         host.update {
             it.showing(servers, idle = serverId)
                 .copy(changeFailed = it.changeFailed || result !is RepositoryResult.Content)
@@ -37,7 +35,7 @@ internal class SempAgentServersFlow(
         val result = guarded { space.disconnect(serverId) }
         currentCoroutineContext().ensureActive()
         if (result is RepositoryResult.Content) {
-            changes += 1
+            count.add()
             host.update { state -> state.copy(servers = state.servers.filterNot { it.id == serverId }) }
         } else {
             host.update { it.copy(servers = it.servers.withBusy(serverId, false), changeFailed = true) }
@@ -84,8 +82,8 @@ internal class SempAgentServersFlow(
             currentCoroutineContext().ensureActive()
             when (answer) {
                 SempServerConnect.CONNECTED -> {
-                    changes += 1
-                    val servers = readCurrent()
+                    count.add()
+                    val servers = count.settled(read)
                     host.update { it.showing(servers).copy(choice = null) }
                 }
                 SempServerConnect.NOT_COPYABLE -> connectFailed(SempConnectFailure.NOT_COPYABLE)
@@ -96,16 +94,6 @@ internal class SempAgentServersFlow(
 
     private fun connectFailed(failure: SempConnectFailure) {
         host.update { it.copy(choice = it.choice?.copy(connectingId = null, failure = failure)) }
-    }
-
-    /** The servers as they are after every change made here, read again when one ended meanwhile. */
-    private suspend fun readCurrent(): List<SempToolServer>? {
-        while (true) {
-            val seen = changes
-            val servers = read()
-            currentCoroutineContext().ensureActive()
-            if (seen == changes) return servers
-        }
     }
 }
 

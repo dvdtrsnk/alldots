@@ -223,6 +223,7 @@ extension SempTaskRow {
             lastErrorSummary: task.lastErrorSummary,
             task: task.task,
             rule: task.rule.map(SempTaskRule.init),
+            canRun: task.canRun,
             start: SempTaskStart(task.start)
         )
     }

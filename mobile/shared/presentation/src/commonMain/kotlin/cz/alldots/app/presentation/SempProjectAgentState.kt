@@ -59,7 +59,7 @@ data class SempDatabaseRow(val id: String, val name: String, val access: SempDat
 /** A tool server of the person's own that they can connect to the space. */
 data class SempServerOption(val id: String, val name: String, val url: String?)
 
-/** Why connecting a server failed: the server only works for the person it belongs to, or any other reason. */
+/** Why connecting a server failed: it is one that cannot be copied into a space, or any other reason. */
 enum class SempConnectFailure { NOT_COPYABLE, FAILED }
 
 /** The choice of a server to connect to the space. [connectingId] is the one being connected. */
@@ -74,8 +74,9 @@ data class SempServerChoice(
 enum class SempTaskStart { IDLE, STARTING, STARTED, ALREADY_RUNNING }
 
 /**
- * An automatic task of the project. [lastErrorSummary] is the server's text when the last run failed; [ruleEditable]
- * is `false` for a rule of a kind the app only names.
+ * An automatic task of the project. [lastErrorSummary] is the server's text when the last run failed; [rule] is `null`
+ * for a kind the app only names. [canRun] is `false` for a task that is off or that an event starts, which the server
+ * does not run on request.
  */
 data class SempTaskRow(
     val id: String,
@@ -89,9 +90,10 @@ data class SempTaskRow(
     val lastErrorSummary: String?,
     val task: String,
     val rule: SempTaskRule?,
+    val onEvent: Boolean,
     val start: SempTaskStart = SempTaskStart.IDLE,
 ) {
-    val ruleEditable: Boolean get() = rule != null
+    val canRun: Boolean get() = enabled && !onEvent
 }
 
 /**
@@ -129,8 +131,9 @@ data class SempAgentRunRow(
 /**
  * The page of a project's agent. [canEdit] says whether the person may edit the instructions and the automatic tasks
  * and decide a finding, [canManage] whether they manage the tools; [inSpace] marks the agent of a space's project, whose
- * owner also manages its [databases] and the connections of its [servers]. What the person may not do is not in the
- * state either: no [form] without [canEdit], and no servers, databases or [choice] without [canManage].
+ * owner also manages its [databases] and the connections of its [servers], none of which is in the state without
+ * [canManage]. What the person typed outlasts the right to edit: an open [form] stays until they close it, and
+ * instructions that were not saved stay in [sections] with [SempSaveState.FAILED], so that both can be copied.
  */
 data class SempProjectAgentState(
     val phase: SempAgentPhase = SempAgentPhase.LOADING,
@@ -176,9 +179,6 @@ sealed interface SempProjectAgentAction {
     /** Opens the form of the task [taskId], or of a new one. */
     data class OpenTaskForm(val taskId: String?) : Edit
 
-    /** Closes the form; ignored while it is being saved. */
-    data object CloseTaskForm : Edit
-
     /** Saves the open form. [rule] is ignored for a task whose rule the app does not edit. */
     data class SaveTaskForm(val name: String, val task: String, val rule: SempTaskRule?) : Edit
 
@@ -196,6 +196,9 @@ sealed interface SempProjectAgentAction {
     data object CloseServerChoice : Manage
 
     data class ConnectServer(val ownServerId: String) : Manage
+
+    /** Closes the form; ignored while it is being saved. */
+    data object CloseTaskForm : SempProjectAgentAction
 
     data class OpenTask(val taskId: String) : SempProjectAgentAction
 

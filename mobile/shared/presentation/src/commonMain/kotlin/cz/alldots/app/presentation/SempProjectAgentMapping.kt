@@ -14,16 +14,14 @@ import cz.alldots.app.domain.SpaceAccess
 
 /**
  * This state for the member of the space of [access], or for the person's own project without one: what they may do,
- * and nothing of what they may not.
+ * and nothing of the owner's for another member.
  */
 internal fun SempProjectAgentState.allowedBy(access: SpaceAccess?): SempProjectAgentState {
-    val mayEdit = access == null || !access.readOnly.value
     val mayManage = access == null || access.owner.value
     return copy(
         inSpace = access != null,
-        canEdit = mayEdit,
+        canEdit = access == null || !access.readOnly.value,
         canManage = mayManage,
-        form = form.takeIf { mayEdit },
         servers = if (mayManage) servers else emptyList(),
         choice = choice.takeIf { mayManage },
         databases = if (mayManage) databases else emptyList(),
@@ -84,12 +82,9 @@ internal fun List<SempMcpServer>.withTools(grants: List<SempToolGrant>): List<Se
 
 internal fun SempDatabaseGrant.toRow() = SempDatabaseRow(databaseId, name, access)
 
-internal fun List<SempToolServer>.withTool(registrationId: String, granted: Boolean): List<SempToolServer> =
-    map { server ->
-        server.copy(
-            tools = server.tools.map { if (it.registrationId == registrationId) it.copy(granted = granted) else it },
-        )
-    }
+/** These servers with each tool switched as [granted] says. */
+internal fun List<SempToolServer>.withGrants(granted: (SempToolRow) -> Boolean): List<SempToolServer> =
+    map { server -> server.copy(tools = server.tools.map { it.copy(granted = granted(it)) }) }
 
 /** The row of a task; a task [inSpace] offers no thread. */
 internal fun SempProjectTask.toRow(inSpace: Boolean) = SempTaskRow(
@@ -104,6 +99,7 @@ internal fun SempProjectTask.toRow(inSpace: Boolean) = SempTaskRow(
     lastErrorSummary = lastErrorSummary,
     task = task,
     rule = rule,
+    onEvent = onEvent,
 )
 
 internal fun SempProjectRun.toRow() = SempAgentRunRow(

@@ -1,11 +1,12 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SempTaskRule
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempProjectTask
 import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempTaskChange
 import cz.alldots.app.domain.SempTaskDraft
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SempTaskWrite
 import cz.alldots.app.domain.map
 import kotlinx.coroutines.currentCoroutineContext
@@ -23,31 +24,41 @@ internal class SempAgentTasksFlow(
     private val projectId: String,
     private val tasks: SempProjectTaskRepository,
     private val host: FlowHost<SempProjectAgentState, SempProjectAgentEffect>,
+    private val count: WriteCount,
+    private val mayEdit: () -> Boolean,
 ) {
+    private val switches = SwitchWrites<Boolean>(
+        scope = host.scope,
+        count = count,
+        show = { taskId, enabled -> change(taskId) { it.copy(enabled = enabled) } },
+        failed = { host.update { it.copy(changeFailed = true) } },
+        write = { taskId, enabled ->
+            if (mayEdit()) guarded { tasks.setTaskEnabled(taskId, enabled) } else null
+        },
+    )
+
     fun setEnabled(taskId: String, enabled: Boolean) {
-        change(taskId) { it.copy(enabled = enabled) }
-        host.scope.launch {
-            val result = guarded { tasks.setTaskEnabled(taskId, enabled) }
-            currentCoroutineContext().ensureActive()
-            if (result !is RepositoryResult.Content) {
-                change(taskId) { it.copy(enabled = !enabled) }
-                host.update { it.copy(changeFailed = true) }
-            }
-        }
+        val row = host.state.tasks.firstOrNull { it.id == taskId } ?: return
+        switches.set(taskId, row.enabled, enabled)
+    }
+
+    /** The rows of the tasks the server answered, each switched as the person chose last. */
+    fun rows(listed: List<SempProjectTask>): List<SempTaskRow> = listed.map { task ->
+        val row = task.toRow(host.state.inSpace)
+        row.copy(enabled = switches.value(row.id, row.enabled))
     }
 
     fun run(taskId: String) {
         val row = host.state.tasks.firstOrNull { it.id == taskId } ?: return
-        if (row.start == SempTaskStart.STARTING) return
+        if (!row.canRun || row.start == SempTaskStart.STARTING) return
         change(taskId) { it.copy(start = SempTaskStart.STARTING) }
         host.scope.launch {
             val result = guarded { tasks.runTask(taskId) }
             currentCoroutineContext().ensureActive()
-            val start = when {
-                result is RepositoryResult.Content -> SempTaskStart.STARTED
-                // The server refuses a run only while another one of the task is waiting or running.
-                (result as? RepositoryResult.Failure)?.kind == FailureKind.REJECTED -> SempTaskStart.ALREADY_RUNNING
-                else -> SempTaskStart.IDLE
+            val start = when ((result as? RepositoryResult.Content)?.value) {
+                SempTaskTrigger.STARTED -> SempTaskStart.STARTED
+                SempTaskTrigger.ALREADY_RUNNING -> SempTaskStart.ALREADY_RUNNING
+                null -> SempTaskStart.IDLE
             }
             change(taskId) { it.copy(start = start) }
             if (start == SempTaskStart.IDLE) host.update { it.copy(changeFailed = true) }
@@ -114,15 +125,12 @@ internal class SempAgentTasksFlow(
 
     /** The answer of an edit does not name the rule, so the list is read again; one that cannot be read says so. */
     private suspend fun showEdited(taskId: String, change: SempTaskChange) {
-        val listed = guarded { tasks.tasks(projectId) }
-        currentCoroutineContext().ensureActive()
+        val listed = count.settled { guarded { tasks.tasks(projectId) } }
         if (listed is RepositoryResult.Content) {
             host.update { current ->
                 val starts = current.tasks.associate { it.id to it.start }
                 current.copy(
-                    tasks = listed.value.map {
-                        it.toRow(current.inSpace).copy(start = starts[it.id] ?: SempTaskStart.IDLE)
-                    },
+                    tasks = rows(listed.value).map { it.copy(start = starts[it.id] ?: SempTaskStart.IDLE) },
                 )
             }
         } else {

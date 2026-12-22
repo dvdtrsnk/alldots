@@ -7,6 +7,7 @@ import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempTaskChange
 import cz.alldots.app.domain.SempTaskDraft
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SempTaskWrite
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -86,7 +87,7 @@ class SempAgentTaskFormTest : MainDispatcherTest() {
 
     @Test fun `a task whose rule the app does not edit keeps its label and sends no rule`() = runTest(dispatcher) {
         val vm = page()
-        assertEquals(listOf(true, false), vm.state.value.tasks.map { it.ruleEditable })
+        assertEquals(listOf(WEEKLY, null), vm.state.value.tasks.map { it.rule })
         act(vm, SempProjectAgentAction.OpenTaskForm("t2"))
         assertNull(vm.state.value.form?.rule)
         assertEquals("On a new issue", vm.state.value.form?.ruleLabel)
@@ -175,13 +176,13 @@ class SempAgentTaskFormTest : MainDispatcherTest() {
 
     @Test fun `running a task now sends its trigger and says how it was taken`() = runTest(dispatcher) {
         val cases = listOf(
-            Triple(sempContent(), SempTaskStart.STARTED, false),
-            Triple(sempFailure(FailureKind.REJECTED), SempTaskStart.ALREADY_RUNNING, false),
-            Triple(sempFailure<Unit>(), SempTaskStart.IDLE, true),
+            Triple(RepositoryResult.Content(SempTaskTrigger.STARTED), SempTaskStart.STARTED, false),
+            Triple(RepositoryResult.Content(SempTaskTrigger.ALREADY_RUNNING), SempTaskStart.ALREADY_RUNNING, false),
+            Triple(sempFailure<SempTaskTrigger>(FailureKind.REJECTED), SempTaskStart.IDLE, true),
         )
         for ((answer, start, failed) in cases) {
             agent.ran.clear()
-            agent.writeAnswer = answer
+            agent.runAnswer = answer
             val vm = page()
 
             vm.onAction(SempProjectAgentAction.RunTask("t1"))
@@ -194,6 +195,19 @@ class SempAgentTaskFormTest : MainDispatcherTest() {
             assertEquals(failed, vm.state.value.changeFailed)
             vm.close()
         }
+    }
+
+    @Test fun `a task that is off or that an event starts is not run on request`() = runTest(dispatcher) {
+        agent.tasksAnswer = RepositoryResult.Content(
+            listOf(sempTask("on"), sempTask("off", enabled = false), sempTask("event", rule = null, onEvent = true)),
+        )
+        val vm = page()
+        assertEquals(listOf(true, false, false), vm.state.value.tasks.map { it.canRun })
+
+        for (id in listOf("off", "event", "on")) act(vm, SempProjectAgentAction.RunTask(id))
+
+        assertEquals(listOf("on"), agent.ran)
+        vm.close()
     }
 
     @Test fun `the page of a personal project offers every edit and no connection of a server`() = runTest(dispatcher) {

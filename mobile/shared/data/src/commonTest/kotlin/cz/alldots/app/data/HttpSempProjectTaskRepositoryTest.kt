@@ -7,6 +7,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempProjectTask
 import cz.alldots.app.domain.SempTaskChange
 import cz.alldots.app.domain.SempTaskDraft
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SempTaskWrite
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
@@ -77,6 +78,7 @@ class HttpSempProjectTaskRepositoryTest {
             val task = (HttpSempProjectTaskRepository(api).tasks("p1") as RepositoryResult.Content).value.single()
 
             assertEquals(rule, task.rule, document)
+            assertEquals("onItemEvent" in document, task.onEvent, document)
             assertEquals("Label", task.ruleLabel)
         }
     }
@@ -150,18 +152,27 @@ class HttpSempProjectTaskRepositoryTest {
         val repository = HttpSempProjectTaskRepository(recorder.api)
 
         assertEquals(RepositoryResult.Content(Unit), repository.setTaskEnabled("h1", false))
-        assertEquals(RepositoryResult.Content(Unit), repository.runTask("h1"))
+        assertEquals(RepositoryResult.Content(SempTaskTrigger.STARTED), repository.runTask("h1"))
 
         assertEquals("PATCH /api/heartbeats/h1", recorder.sent())
         assertEquals(document("""{"enabled":false}"""), recorder.bodyJson())
         assertEquals("POST /api/heartbeats/h1/trigger", recorder.sent(1))
     }
 
-    @Test fun `a second run of a task that already runs is refused`() = runTest {
-        val running = Recorder { json("""{"error":{"code":"heartbeat_running"}}""", HttpStatusCode.Conflict) }
+    @Test fun `only a refusal because another run is under way says that the task runs already`() = runTest {
+        val cases = listOf(
+            "heartbeat_running" to RepositoryResult.Content(SempTaskTrigger.ALREADY_RUNNING),
+            "heartbeat_disabled" to RepositoryResult.Failure(FailureKind.REJECTED),
+            "heartbeat_event_triggered" to RepositoryResult.Failure(FailureKind.REJECTED),
+        )
+        for ((code, expected) in cases) {
+            val refused = Recorder { json("""{"error":{"code":"$code"}}""", HttpStatusCode.Conflict) }
 
-        val answer = HttpSempProjectTaskRepository(running.api).runTask("h1")
-
-        assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), answer)
+            assertEquals<RepositoryResult<*>>(
+                expected,
+                HttpSempProjectTaskRepository(refused.api).runTask("h1"),
+                code,
+            )
+        }
     }
 }

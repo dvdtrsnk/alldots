@@ -983,17 +983,20 @@ instructions, deciding a finding and the automatic tasks. `canManage` (the perso
 and `inSpace` with it the access to the space's databases and the space's tool servers. A route the server keeps for the
 owner (the tool grants, the database grants, the tool servers, a run's steps and its retry) is asked for only while the
 member is known to be the owner. A `403 space_owner_required` ends the ownership at once, so the owner's sections leave
-the page, and reads the role again from the server; when it still says owner, the sections are read again.
+the page, and reads the role again from the server; when it still says owner, the sections are read again. What a member
+typed outlasts their right to edit: a form that is open stays until they close it, and instructions that were not saved
+stay on the page, marked as not saved, so that both can be copied. A switch of the page changes at once; the writes of
+one switch go out one after another (`SwitchWrites`), and a list read while a write ended is read again (`WriteCount`).
 
 An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and
 `interval` (`SempTaskRule`); a rule of another kind keeps the server's label and is not edited. A field the server
-refuses with a `400` is named in the form, which stays open. A run asked for now that the server refuses because one is
-under way shows as already running. A space's task and run offer no thread, and its run shows the text it ended with
-instead of what it cost. The owner connects one of their own tool servers to the space with
-`POST /api/mcp-servers/<id>/copy-to-space`, which goes to the personal tenant; a `409 mcp_server_not_copyable` is shown in
-the choice, which stays open. In the Apple app the page opens from the settings sheet of a space's project
-(`.sempProjectAgent` with the space) and a run from it on the same stack (`.sempSpaceRun`), so both close with the space;
-a run of the person's own opens in the chat.
+refuses with a `400` is named in the form, which stays open. A task that is off or that an event starts is not run on
+request; a `409 heartbeat_running` shows it as already running. A space's task and run offer no thread, and its run
+shows the text it ended with instead of what it cost. The owner connects one of their own tool servers to the space with
+`POST /api/mcp-servers/<id>/copy-to-space`, which goes to the personal tenant; a `409 mcp_server_not_copyable` is shown
+in the choice, which stays open. In the Apple app the page opens from the settings sheet of a space's project
+(`.sempProjectAgent` with the space) and a run from it on the same stack (`.sempSpaceRun`), so both close with the
+space; a run of the person's own opens in the chat.
 
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads

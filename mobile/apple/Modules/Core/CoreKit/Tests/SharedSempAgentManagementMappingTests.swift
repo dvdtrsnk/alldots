@@ -84,6 +84,94 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
         )
     }
 
+    func testTheStateKeepsWhatThePersonMayDoAndEveryPartOfThePage() {
+        let kotlin = SharedSDK.SempProjectAgentState(
+            phase: .ready,
+            failure: nil,
+            projectName: "Garden",
+            sections: SharedSDK.SempSections(purpose: "p", allowed: "a", notAllowed: "n", general: "g"),
+            saveState: .failed,
+            finding: nil,
+            inSpace: true,
+            canEdit: true,
+            canManage: false,
+            servers: [
+                SharedSDK.SempToolServer(
+                    id: "m1",
+                    name: "Notes",
+                    online: true,
+                    tools: [],
+                    connection: SharedSDK.SempServerConnection(url: nil, sync: .ok, busy: false)
+                )
+            ],
+            choice: SharedSDK.SempServerChoice(phase: .loading, servers: [], connectingId: nil, failure: nil),
+            databases: [SharedSDK.SempDatabaseRow(id: "d1", name: "Tasks", access: .read)],
+            form: SharedSDK.SempTaskForm(
+                taskId: nil, name: "", task: "", rule: nil, ruleLabel: "", saving: false, refusal: nil, failed: false
+            ),
+            tasks: [task(enabled: true, onEvent: false), task(enabled: false, onEvent: false)],
+            runs: [],
+            partialFailure: true,
+            changeFailed: false
+        )
+
+        let state = SharedSempProjectAgentScreenModel.state(kotlin)
+
+        XCTAssertEqual([state.inSpace, state.canEdit, state.canManage], [true, true, false])
+        XCTAssertEqual([state.partialFailure, state.changeFailed], [true, false])
+        XCTAssertEqual(state.saveState, .failed)
+        XCTAssertEqual(state.servers.first?.connection, CoreKit.SempServerConnection(url: nil, sync: .ok))
+        XCTAssertEqual(state.choice, CoreKit.SempServerChoice(phase: .loading))
+        XCTAssertEqual(state.databases, [CoreKit.SempDatabaseRow(id: "d1", name: "Tasks", access: .read)])
+        XCTAssertNotNil(state.form)
+        XCTAssertNil(state.form?.taskId)
+        XCTAssertEqual(state.tasks.map(\.canRun), [true, false])
+        XCTAssertEqual(state.tasks.first?.rule, .interval(minutes: 30))
+        XCTAssertEqual(state.tasks.first?.start, .alreadyRunning)
+    }
+
+    private func task(enabled: Bool, onEvent: Bool) -> SharedSDK.SempTaskRow {
+        SharedSDK.SempTaskRow(
+            id: "t",
+            name: "Weekly",
+            ruleLabel: "Hourly",
+            enabled: enabled,
+            threadId: nil,
+            lastAt: nil,
+            lastFailed: false,
+            lastWaiting: false,
+            lastErrorSummary: nil,
+            task: "Sum up",
+            rule: SharedSDK.SempTaskRuleInterval(minutes: 30),
+            onEvent: onEvent,
+            start: .alreadyRunning
+        )
+    }
+
+    func testARunOfASpaceKeepsItsResultAndHasNoCost() {
+        let run = SharedSDK.SempRunView(
+            id: "r1",
+            title: "Weekly",
+            display: .done,
+            trigger: .tick,
+            threadId: nil,
+            projectName: nil,
+            startedAt: "2026-12-01T08:00:00.000Z",
+            durationMs: nil,
+            approvalCount: 0,
+            pendingApprovalCount: 0,
+            errorSummary: nil,
+            result: "Done",
+            canRetry: false,
+            totalCostUsd: nil,
+            costIsEstimate: false,
+            usage: []
+        )
+
+        XCTAssertEqual(CoreKit.SempRunView(run).result, "Done")
+        XCTAssertNil(CoreKit.SempRunView(run).totalCostUsd)
+    }
+
     // MARK: - Actions
     func testTheTaskActionsMapToTheirKotlinActions() {
         let run = SharedSempProjectAgentScreenModel.action(.task(.run(taskId: "t")))

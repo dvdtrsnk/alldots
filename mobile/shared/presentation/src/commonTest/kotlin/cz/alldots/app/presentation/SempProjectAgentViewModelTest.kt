@@ -13,6 +13,7 @@ import cz.alldots.app.domain.SempProjectRun
 import cz.alldots.app.domain.SempRunStatus
 import cz.alldots.app.domain.SempRunTrigger
 import cz.alldots.app.domain.SempToolGrant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -104,15 +105,20 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `the page opens when only a part of it could not be read and says so`() = runTest(dispatcher) {
-        val fake = FakeSempProjectAgentRepository()
-        fake.tasksAnswer = sempFailure()
-        val vm = agent(fake)
-        runCurrent()
+        val parts = listOf<FakeSempProjectAgentRepository.() -> Unit>(
+            { tasksAnswer = sempFailure() },
+            { grantsAnswer = sempFailure() },
+        )
+        for (part in parts) {
+            val fake = FakeSempProjectAgentRepository().apply(part)
+            val vm = agent(fake)
+            runCurrent()
 
-        assertEquals(SempAgentPhase.READY, vm.state.value.phase)
-        assertTrue(vm.state.value.partialFailure)
-        assertTrue(vm.state.value.tasks.isEmpty())
-        vm.close()
+            assertEquals(SempAgentPhase.READY, vm.state.value.phase)
+            assertTrue(vm.state.value.partialFailure)
+            assertTrue(vm.state.value.tasks.isEmpty() && vm.state.value.servers.isEmpty())
+            vm.close()
+        }
     }
 
     @Test fun `instructions that cannot be read are an error with its reason and retry reads them again`() =
@@ -143,6 +149,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
 
         assertEquals(SempGuidance("Help", "- read\n- write", "", "Czech") to "v1", fake.saves.single())
         assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
+        assertEquals("- read\n- write", vm.state.value.sections.allowed)
 
         vm.onAction(SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Short"))
         runCurrent()
@@ -215,6 +222,62 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
         vm.close()
     }
+
+    @Test fun `a page loaded again keeps unsaved instructions and the version they were written over`() =
+        runTest(dispatcher) {
+            val fake = FakeSempProjectAgentRepository()
+            fake.saveAnswer = sempFailure()
+            val vm = agent(fake)
+            runCurrent()
+            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            runCurrent()
+            fake.guidanceAnswer =
+                RepositoryResult.Content(SempGuidanceDocument(SempGuidance("Help", "Theirs", "", "Czech"), "v7"))
+
+            vm.onAction(SempProjectAgentAction.Retry)
+            runCurrent()
+
+            assertEquals(SempSections("Mine", "- read", "", "Czech"), vm.state.value.sections)
+            assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+            vm.onAction(SempProjectAgentAction.RetrySave)
+            runCurrent()
+            assertEquals("v1", fake.saves.last().second)
+            vm.close()
+        }
+
+    @Test fun `a task switched twice sends one choice after the other and shows what the server took`() =
+        runTest(dispatcher) {
+            val cases = listOf(
+                Triple(sempContent(), sempFailure<Unit>(), false),
+                Triple(sempFailure<Unit>(), sempContent(), true),
+            )
+            for ((first, second, enabled) in cases) {
+                val fake = FakeSempProjectAgentRepository()
+                fake.tasksAnswer = RepositoryResult.Content(listOf(sempTask("t1")))
+                val answers = List(2) { CompletableDeferred<RepositoryResult<Unit>>() }
+                fake.heldWrites += answers
+                val vm = agent(fake)
+                runCurrent()
+
+                vm.onAction(SempProjectAgentAction.SetTask("t1", enabled = false))
+                runCurrent()
+                vm.onAction(SempProjectAgentAction.SetTask("t1", enabled = true))
+                runCurrent()
+                assertEquals(listOf("t1" to false), fake.taskWrites)
+                assertTrue(vm.state.value.tasks.single().enabled)
+
+                answers[0].complete(first)
+                runCurrent()
+                assertTrue(vm.state.value.tasks.single().enabled)
+                answers[1].complete(second)
+                runCurrent()
+
+                assertEquals(listOf("t1" to false, "t1" to true), fake.taskWrites)
+                assertEquals(enabled, vm.state.value.tasks.single().enabled)
+                assertEquals(!enabled, vm.state.value.changeFailed)
+                vm.close()
+            }
+        }
 
     @Test fun `instructions that changed meanwhile are taken from the server and the save says so`() =
         runTest(dispatcher) {

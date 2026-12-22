@@ -54,9 +54,11 @@ class SempProjectAgentViewModel internal constructor(
     private var managedAsked = false
 
     private val host = FlowHost(viewModelScope, { state.value }, ::update, ::emit)
-    private val tasks = SempAgentTasksFlow(projectId, cases.tasks, host)
-    private val tools = SempAgentToolsFlow(projectId, cases, host)
+    private val writes = WriteCount()
+    private val tasks = SempAgentTasksFlow(projectId, cases.tasks, host, writes) { mayEdit }
+    private val tools = SempAgentToolsFlow(projectId, cases, host, writes) { mayManage }
 
+    private val mayEdit get() = access == null || !access.readOnly.value
     private val mayManage get() = access == null || access.owner.value
 
     override val lifelong: (SempProjectAgentState) -> SempProjectAgentState
@@ -71,7 +73,9 @@ class SempProjectAgentViewModel internal constructor(
         if (isClosed) return
         when (action) {
             SempProjectAgentAction.Retry -> load()
+            is SempProjectAgentAction.SaveSection -> save(action.section, action.text)
             is SempProjectAgentAction.Edit -> if (state.value.canEdit) edit(action)
+            SempProjectAgentAction.CloseTaskForm -> tasks.close()
             is SempProjectAgentAction.Manage -> if (state.value.canManage) tools.onAction(action)
             is SempProjectAgentAction.OpenTask ->
                 state.value.tasks.firstOrNull { it.id == action.taskId }?.threadId
@@ -91,7 +95,6 @@ class SempProjectAgentViewModel internal constructor(
             is SempProjectAgentAction.SetTask -> tasks.setEnabled(action.taskId, action.enabled)
             is SempProjectAgentAction.RunTask -> tasks.run(action.taskId)
             is SempProjectAgentAction.OpenTaskForm -> tasks.open(action.taskId)
-            SempProjectAgentAction.CloseTaskForm -> tasks.close()
             is SempProjectAgentAction.SaveTaskForm -> tasks.save(action.name, action.task, action.rule)
         }
     }
@@ -104,27 +107,32 @@ class SempProjectAgentViewModel internal constructor(
             val guidance = guarded { cases.load.guidance(projectId) }
             val name = guarded { cases.load.projectName(projectId) }
             val drift = guarded { cases.load.drift(projectId) }
-            val tasks = guarded { cases.tasks.tasks(projectId) }
             val runs = guarded { cases.runs(projectId) }
             managedAsked = mayManage
-            val managed = if (managedAsked) tools.read() else null
-            currentCoroutineContext().ensureActive()
+            val (listed, managed) = writes.settled {
+                guarded { cases.tasks.tasks(projectId) } to if (managedAsked) tools.read() else null
+            }
             if (guidance !is RepositoryResult.Content) {
                 val kind = (guidance as? RepositoryResult.Failure)?.kind
                 update { it.copy(phase = SempAgentPhase.ERROR, failure = kind) }
                 return@launch
             }
-            document = guidance.value
+            // Instructions that were not saved are saved against the version they were written over.
+            if (unsaved == null) document = guidance.value
             finding = (drift as? RepositoryResult.Content)?.value?.findings?.firstOrNull()
-            val optional = listOf(drift, tasks, runs)
+            val optional = listOf(drift, listed, runs)
             update {
                 it.copy(
                     phase = SempAgentPhase.READY,
                     projectName = (name as? RepositoryResult.Content)?.value,
-                    sections = guidance.value.guidance.toSections(),
+                    sections = (unsaved ?: guidance.value.guidance).toSections(),
+                    saveState = when {
+                        unsaved == null -> SempSaveState.IDLE
+                        saveJob?.isActive == true -> SempSaveState.SAVING
+                        else -> SempSaveState.FAILED
+                    },
                     finding = finding?.toFinding(),
-                    tasks = (tasks as? RepositoryResult.Content)?.value.orEmpty()
-                        .map { task -> task.toRow(inSpace = access != null) },
+                    tasks = tasks.rows((listed as? RepositoryResult.Content)?.value.orEmpty()),
                     runs = (runs as? RepositoryResult.Content)?.value.orEmpty().map { run -> run.toRow() },
                     partialFailure = optional.any { result -> result !is RepositoryResult.Content },
                 )
@@ -154,18 +162,21 @@ class SempProjectAgentViewModel internal constructor(
         if (!mayManage || managedAsked || state.value.phase != SempAgentPhase.READY) return
         managedAsked = true
         viewModelScope.launch {
-            val managed = tools.read()
-            currentCoroutineContext().ensureActive()
-            showManaged(managed)
+            showManaged(writes.settled(tools::read))
         }
     }
 
+    /** Saves a part. One left by a member who may only read by now is not sent; it stays on the page as not saved. */
     private fun save(section: SempSection, text: String) {
         val base = unsaved ?: document?.guidance ?: return
         val changed = base.with(section, text)
         if (changed == base) return
         unsaved = changed
-        startSaving()
+        if (mayEdit) startSaving() else saveFailed()
+    }
+
+    private fun saveFailed() {
+        update { it.copy(saveState = SempSaveState.FAILED, sections = unsaved?.toSections() ?: it.sections) }
     }
 
     private fun startSaving() {
@@ -189,14 +200,20 @@ class SempProjectAgentViewModel internal constructor(
             is SempGuidanceSave.Saved -> {
                 document = content.document
                 if (unsaved == sent) unsaved = null
-                update { it.copy(saveState = if (unsaved == null) SempSaveState.SAVED else SempSaveState.SAVING) }
+                update {
+                    if (unsaved == null) {
+                        it.copy(saveState = SempSaveState.SAVED, sections = content.document.guidance.toSections())
+                    } else {
+                        it.copy(saveState = SempSaveState.SAVING)
+                    }
+                }
             }
             is SempGuidanceSave.Conflict -> {
                 document = content.current
                 unsaved = null
                 update { it.copy(saveState = SempSaveState.CONFLICT, sections = content.current.guidance.toSections()) }
             }
-            null -> update { it.copy(saveState = SempSaveState.FAILED) }
+            null -> saveFailed()
         }
         return content is SempGuidanceSave.Saved && unsaved != null
     }

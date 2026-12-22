@@ -111,7 +111,7 @@ public struct SempToolServer: Equatable, Identifiable, Sendable {
 }
 
 /// An automatic task of the project; `lastErrorSummary` is the server's text when the last run failed. `rule` is nil
-/// for a kind the app only names.
+/// for a kind the app only names. `canRun` is false for a task that is off or that an event starts.
 public struct SempTaskRow: Equatable, Identifiable, Sendable {
 
     public let id: String
@@ -125,6 +125,7 @@ public struct SempTaskRow: Equatable, Identifiable, Sendable {
     public let lastErrorSummary: String?
     public let task: String
     public let rule: SempTaskRule?
+    public let canRun: Bool
     public let start: SempTaskStart
 
     public init(
@@ -139,6 +140,7 @@ public struct SempTaskRow: Equatable, Identifiable, Sendable {
         lastErrorSummary: String?,
         task: String,
         rule: SempTaskRule?,
+        canRun: Bool,
         start: SempTaskStart = .idle
     ) {
         self.id = id
@@ -152,6 +154,7 @@ public struct SempTaskRow: Equatable, Identifiable, Sendable {
         self.lastErrorSummary = lastErrorSummary
         self.task = task
         self.rule = rule
+        self.canRun = canRun
         self.start = start
     }
 }
@@ -198,7 +201,8 @@ public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
 /// The page of a project's agent. `canEdit` says whether the person may edit the instructions and the automatic tasks
 /// and decide a finding, `canManage` whether they manage the tools; `inSpace` marks the agent of a space's project,
 /// whose owner also manages its `databases` and the connections of its `servers`. `form` is the open form of a task,
-/// `choice` the open choice of a server to connect.
+/// `choice` the open choice of a server to connect. What the person typed outlasts the right to edit: the open `form`
+/// stays, and instructions that were not saved stay in `sections` with a failed `saveState`; both can then be copied.
 public struct SempProjectAgentState: Equatable, Sendable {
 
     public var phase: SempPhase

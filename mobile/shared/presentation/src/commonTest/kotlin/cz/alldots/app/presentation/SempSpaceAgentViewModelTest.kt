@@ -29,10 +29,9 @@ private val grant = SempToolGrant("g1", "Create issues", "create_issue", true, f
 
 /** An action a member needs the right to edit for, and one that is the owner's. */
 private val EDITS = listOf(
-    SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "New"),
     SempProjectAgentAction.ResolveDrift(SempDriftAnswer.DISMISS),
-    SempProjectAgentAction.SetTask("t1", enabled = false),
     SempProjectAgentAction.RunTask("t1"),
+    SempProjectAgentAction.SetTask("t1", enabled = false),
     SempProjectAgentAction.OpenTaskForm(null),
 )
 private val MANAGEMENT = listOf(
@@ -113,6 +112,7 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         runTest(dispatcher) {
             val editor = page(SempSpaceFixture(SpaceRole.EDITOR))
             EDITS.forEach { act(editor, it) }
+            act(editor, SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "New"))
             assertEquals(4, writes())
             assertNull(editor.state.value.form?.taskId)
             assertTrue(editor.state.value.form != null)
@@ -149,7 +149,7 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
             assertTrue(vm.state.value.choice != null)
             fixture.serverRole = SpaceRole.VIEWER
             agent.onRunTask = { fixture.access.ownerRefused() }
-            agent.writeAnswer = sempFailure()
+            agent.runAnswer = sempFailure()
 
             act(vm, SempProjectAgentAction.RunTask("t1"))
 
@@ -209,7 +209,40 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a write refused as read-only closes the form and withdraws every edit`() = runTest(dispatcher) {
+    @Test fun `a refused first request of the owner's is the last one`() = runTest(dispatcher) {
+        val fixture = SempSpaceFixture(SpaceRole.OWNER).apply { serverRole = SpaceRole.EDITOR }
+        agent.onGrants = { fixture.access.ownerRefused() }
+        agent.grantsAnswer = sempFailure()
+
+        val vm = page(fixture)
+
+        assertEquals(1, agent.grantReads)
+        assertTrue(fixture.owner.calls.isEmpty())
+        assertFalse(vm.state.value.canManage || vm.state.value.partialFailure)
+        vm.close()
+    }
+
+    @Test fun `what a member typed stays on the page when a refused save ends their right to edit`() =
+        runTest(dispatcher) {
+            val fixture = SempSpaceFixture(SpaceRole.EDITOR)
+            val vm = page(fixture)
+            agent.saveAnswer = sempFailure()
+            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            fixture.access.writeRefused()
+            runCurrent()
+            assertFalse(vm.state.value.canEdit)
+            assertEquals("Mine", vm.state.value.sections.purpose)
+
+            act(vm, SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Also mine"))
+            act(vm, SempProjectAgentAction.RetrySave)
+
+            assertEquals(1, agent.saves.size)
+            assertEquals(SempSections("Mine", "- read", "", "Also mine"), vm.state.value.sections)
+            assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+            vm.close()
+        }
+
+    @Test fun `a write refused as read-only withdraws every edit and leaves the form open`() = runTest(dispatcher) {
         val fixture = SempSpaceFixture(SpaceRole.EDITOR)
         val vm = page(fixture)
         act(vm, SempProjectAgentAction.OpenTaskForm("t1"))
@@ -219,6 +252,10 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         runCurrent()
 
         assertFalse(vm.state.value.canEdit)
+        act(vm, SempProjectAgentAction.SaveTaskForm("Mine", "Do t1", null))
+        assertTrue(agent.edited.isEmpty())
+        assertEquals("t1", vm.state.value.form?.taskId)
+        act(vm, SempProjectAgentAction.CloseTaskForm)
         assertNull(vm.state.value.form)
         vm.close()
     }
@@ -277,6 +314,62 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
             assertTrue(vm.state.value.changeFailed)
             vm.close()
         }
+
+    @Test fun `quick changes of one access go out in order and end at what the server took last`() =
+        runTest(dispatcher) {
+            val cases = listOf(
+                Triple(sempFailure<Unit>(), sempContent(), SempDatabaseAccess.WRITE),
+                Triple(sempFailure<Unit>(), sempFailure<Unit>(), SempDatabaseAccess.READ),
+                Triple(sempContent(), sempFailure<Unit>(), SempDatabaseAccess.NONE),
+            )
+            for ((first, second, shown) in cases) {
+                val fixture = SempSpaceFixture(SpaceRole.OWNER)
+                val answers = List(2) { CompletableDeferred<RepositoryResult<Unit>>() }
+                fixture.owner.heldAccess += answers
+                val vm = page(fixture)
+                fixture.owner.calls.clear()
+
+                act(vm, SempProjectAgentAction.SetDatabase("d1", SempDatabaseAccess.NONE))
+                act(vm, SempProjectAgentAction.SetDatabase("d1", SempDatabaseAccess.WRITE))
+                assertEquals(listOf("setDatabaseAccess p1 d1 NONE"), fixture.owner.calls)
+                answers[0].complete(first)
+                runCurrent()
+                assertEquals(SempDatabaseAccess.WRITE, vm.state.value.databases.single().access)
+                answers[1].complete(second)
+                runCurrent()
+
+                assertEquals("setDatabaseAccess p1 d1 WRITE", fixture.owner.calls.last())
+                assertEquals(shown, vm.state.value.databases.single().access)
+                assertEquals(shown != SempDatabaseAccess.WRITE, vm.state.value.changeFailed)
+                vm.close()
+            }
+        }
+
+    @Test fun `a tool switched while the servers are read again keeps the choice`() = runTest(dispatcher) {
+        for (answeredFirst in listOf(true, false)) {
+            val fixture = SempSpaceFixture(SpaceRole.OWNER)
+            val vm = page(fixture)
+            val listed = CompletableDeferred<Unit>()
+            fixture.owner.serversGate = listed
+            val written = CompletableDeferred<RepositoryResult<Unit>>()
+            agent.heldWrites += written
+            agent.grantsAnswer = RepositoryResult.Content(listOf(grant))
+            act(vm, SempProjectAgentAction.SyncServer("s1"))
+
+            act(vm, SempProjectAgentAction.SetTool("g1", granted = true))
+            agent.grantsAnswer = RepositoryResult.Content(listOf(grant.copy(granted = true)))
+            if (answeredFirst) written.complete(sempContent())
+            runCurrent()
+            listed.complete(Unit)
+            runCurrent()
+
+            assertTrue(vm.state.value.servers.single().tools.single().granted, "$answeredFirst")
+            written.complete(sempContent())
+            runCurrent()
+            assertTrue(vm.state.value.servers.single().tools.single().granted, "$answeredFirst")
+            vm.close()
+        }
+    }
 
     @Test fun `connecting one of the person's own servers lists the copy of the space`() = runTest(dispatcher) {
         val fixture = SempSpaceFixture(SpaceRole.OWNER)
@@ -368,6 +461,46 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
             assertEquals(failed, vm.state.value.changeFailed)
             vm.close()
         }
+    }
+
+    @Test fun `servers that cannot be read again after a change stay as they were and the page says so`() =
+        runTest(dispatcher) {
+            val changes = listOf(
+                listOf(SempProjectAgentAction.SyncServer("s1")),
+                listOf(SempProjectAgentAction.ChooseServer, SempProjectAgentAction.ConnectServer("own1")),
+            )
+            for (actions in changes) {
+                val fixture = SempSpaceFixture(SpaceRole.OWNER)
+                val vm = page(fixture)
+                fixture.owner.serversFail = true
+
+                actions.forEach { act(vm, it) }
+
+                assertEquals(listOf("s1"), vm.state.value.servers.map { it.id })
+                assertEquals(false, vm.state.value.servers.single().connection?.busy)
+                assertNull(vm.state.value.choice)
+                assertTrue(vm.state.value.partialFailure)
+                assertFalse(vm.state.value.changeFailed)
+                vm.close()
+            }
+        }
+
+    @Test fun `a server that is still being read stays busy when another one is listed again`() = runTest(dispatcher) {
+        val fixture = SempSpaceFixture(SpaceRole.OWNER)
+        val vm = page(fixture)
+        val listed = CompletableDeferred<Unit>()
+        act(vm, SempProjectAgentAction.ChooseServer)
+        fixture.owner.serversGate = listed
+        act(vm, SempProjectAgentAction.SyncServer("s1"))
+        fixture.owner.serversGate = null
+
+        act(vm, SempProjectAgentAction.ConnectServer("own1"))
+
+        assertEquals(listOf(true, false), vm.state.value.servers.map { it.connection?.busy })
+        listed.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(false, false), vm.state.value.servers.map { it.connection?.busy })
+        vm.close()
     }
 
     @Test fun `a server disconnected while another one syncs does not come back with the list read for the sync`() =

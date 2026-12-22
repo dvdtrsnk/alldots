@@ -15,12 +15,12 @@ data class SempMcpServer(
     val sync: SempServerSync,
 )
 
-/** How connecting a server ended; [NOT_COPYABLE] is a server that only works for the person it belongs to. */
+/** How connecting a server ended; [NOT_COPYABLE] is a server that cannot be copied into a space. */
 enum class SempServerConnect { CONNECTED, NOT_COPYABLE }
 
 /**
  * What the owner of a space manages for its agents: the databases an agent of a project may use, and the tool servers
- * of the space. The server refuses all of it to every other member.
+ * of the space. The server refuses the requests of the space to every other member.
  */
 interface SempSpaceAgentRepository {
     suspend fun databases(projectId: String): RepositoryResult<List<SempDatabaseGrant>>
@@ -43,6 +43,6 @@ interface SempSpaceAgentRepository {
     /** Reads the tools of the space's server [serverId] again. */
     suspend fun sync(serverId: String): RepositoryResult<Unit>
 
-    /** Removes the space's server [serverId]. */
+    /** Moves the space's server [serverId] to the trash, from where the server deletes it with its credential later. */
     suspend fun disconnect(serverId: String): RepositoryResult<Unit>
 }

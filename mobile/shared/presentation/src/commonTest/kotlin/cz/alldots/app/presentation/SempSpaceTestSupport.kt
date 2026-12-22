@@ -34,6 +34,9 @@ class FakeSempSpaceAgentRepository : SempSpaceAgentRepository {
     var connectAnswer: RepositoryResult<SempServerConnect> = RepositoryResult.Content(SempServerConnect.CONNECTED)
     var writeAnswer: RepositoryResult<Unit> = sempContent()
 
+    /** The answers of the next changes of a database's access, before [writeAnswer]; each change waits for its own. */
+    val heldAccess = ArrayDeque<CompletableDeferred<RepositoryResult<Unit>>>()
+
     override suspend fun databases(projectId: String): RepositoryResult<List<SempDatabaseGrant>> {
         calls += "databases $projectId"
         return databasesAnswer
@@ -45,7 +48,7 @@ class FakeSempSpaceAgentRepository : SempSpaceAgentRepository {
         access: SempDatabaseAccess,
     ): RepositoryResult<Unit> {
         calls += "setDatabaseAccess $projectId $databaseId $access"
-        return writeAnswer
+        return heldAccess.removeFirstOrNull()?.await() ?: writeAnswer
     }
 
     override suspend fun servers(): RepositoryResult<List<SempMcpServer>> {

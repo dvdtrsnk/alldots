@@ -9,6 +9,7 @@ import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempStatusSummary
 import cz.alldots.app.domain.SempStepApproval
 import cz.alldots.app.domain.SempStepStatus
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempTickHeader
@@ -450,16 +451,20 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         val chats = chatWith(sempUser("u1", "Hi", T1))
         chats.threadAnswers["t1"] = RepositoryResult.Content(sempThread(kind = SempThreadKind.TICK, tick = tick))
         val agent = FakeSempProjectAgentRepository()
-        agent.writeAnswer = sempFailure(FailureKind.REJECTED)
-        val vm = thread(chats, agent = agent)
-        runCurrent()
+        val refusals =
+            listOf(sempFailure(FailureKind.REJECTED), RepositoryResult.Content(SempTaskTrigger.ALREADY_RUNNING))
+        for (refusal in refusals) {
+            agent.runAnswer = refusal
+            val vm = thread(chats, agent = agent)
+            runCurrent()
 
-        vm.onAction(SempThreadAction.RunAgain)
-        runCurrent()
+            vm.onAction(SempThreadAction.RunAgain)
+            runCurrent()
 
-        assertTrue(vm.state.value.tick?.triggerFailed == true)
-        assertFalse(vm.state.value.tick?.running == true)
-        vm.close()
+            assertTrue(vm.state.value.tick?.triggerFailed == true)
+            assertFalse(vm.state.value.tick?.running == true)
+            vm.close()
+        }
     }
 
     @Test fun `the main chat shows the notice of a problem until it is closed`() = runTest(dispatcher) {

@@ -69,7 +69,7 @@ private extension SempAgentTasksSection {
             Button { send(.task(.run(taskId: task.id))) } label: {
                 Label { Text("semp.agent.task.run", bundle: .module) } icon: { Image(systemName: "play") }
             }
-            .disabled(task.start == .starting)
+            .disabled(!task.canRun || task.start == .starting)
             Button { send(.task(.openForm(taskId: task.id))) } label: {
                 Label { Text("semp.agent.task.edit", bundle: .module) } icon: { Image(systemName: "pencil") }
             }

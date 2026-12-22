@@ -6,6 +6,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RetrySempReply
 import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempSendRequest
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SendSempMessage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -111,7 +112,7 @@ internal class SempThreadSender(
         store.scope.launch {
             val result = guarded { cases.tasks.runTask(tick.heartbeatId) }
             currentCoroutineContext().ensureActive()
-            if (result is RepositoryResult.Content) {
+            if ((result as? RepositoryResult.Content)?.value == SempTaskTrigger.STARTED) {
                 loader.ensurePolling()
             } else {
                 store.change { copy(tickRunning = false, triggerFailed = true) }

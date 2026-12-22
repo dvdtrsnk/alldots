@@ -166,13 +166,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Členové prostoru uvidí adresu serveru, ale ne jeho přihlašovací údaje."
+            "value" : "Členové prostoru uvidí adresu serveru, ale ne jeho přihlašovací údaje. Pokud je klíč přímo v adrese, uvidí i ten."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Members of the space will see the address of the server, but not its credential."
+            "value" : "Members of the space will see the address of the server, but not its credential. If the address itself contains a key, they will see that too."
           }
         }
       }
@@ -198,13 +198,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tenhle server funguje jen s tvým osobním přihlášením, do prostoru ho připojit nejde."
+            "value" : "Tenhle server do prostoru připojit nejde."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This server works only with your personal sign-in and cannot be connected to a space."
+            "value" : "This server cannot be connected to a space."
           }
         }
       }
@@ -469,6 +469,22 @@
         }
       }
     },
+    "semp.agent.form.readOnly" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V tomhle prostoru teď můžeš jen číst, úlohu proto nejde uložit. Jestli si text chceš nechat, zkopíruj si ho."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can only read this space now, so the task cannot be saved. Copy your text if you want to keep it."
+          }
+        }
+      }
+    },
     "semp.agent.form.refused.name" : {
       "localizations" : {
         "cs" : {
@@ -657,6 +673,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Instructions"
+          }
+        }
+      }
+    },
+    "semp.agent.instructions.unsaved" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V tomhle prostoru teď můžeš jen číst, tvoje úpravy instrukcí se proto neuložily. Jestli si text chceš nechat, zkopíruj si ho."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can only read this space now, so your changes to the instructions were not saved. Copy your text if you want to keep it."
           }
         }
       }
@@ -853,6 +885,22 @@
         }
       }
     },
+    "semp.agent.save.notSaved" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neuloženo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved"
+          }
+        }
+      }
+    },
     "semp.agent.save.saved" : {
       "localizations" : {
         "cs" : {
@@ -1002,13 +1050,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nástroje serveru ztratí všechny projekty prostoru a přihlašovací údaje uložené v prostoru se smažou."
+            "value" : "Všechny projekty prostoru přijdou o nástroje tohoto serveru. Server se přesune do koše prostoru a po 30 dnech se smaže i s přihlašovacími údaji."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Every project of the space loses the tools of the server, and the credential kept in the space is deleted."
+            "value" : "Every project of the space loses the tools of this server. The server goes to the trash of the space and is deleted with its credential after 30 days."
           }
         }
       }

@@ -5,7 +5,8 @@ import cz.alldots.app.core.SempTaskRule
 
 /**
  * An automatic task of a project. [rule] is `null` for a kind the app does not edit; [ruleLabel] is the server's text
- * of any rule, in the person's language. [task] is what the agent is told to do. [threadId] is `null` in a space.
+ * of any rule, in the person's language. [onEvent] marks a task that an event starts, which cannot be run on request.
+ * [task] is what the agent is told to do. [threadId] is `null` in a space.
  */
 data class SempProjectTask(
     val id: String,
@@ -19,6 +20,7 @@ data class SempProjectTask(
     val lastErrorSummary: String?,
     val task: String,
     val rule: SempTaskRule?,
+    val onEvent: Boolean,
 )
 
 /** A new automatic task. */
@@ -33,6 +35,9 @@ sealed interface SempTaskWrite<out T> {
     data class Refused(val field: SempTaskField) : SempTaskWrite<Nothing>
 }
 
+/** How a run on request was taken; [ALREADY_RUNNING] when another run of the task waits or is under way. */
+enum class SempTaskTrigger { STARTED, ALREADY_RUNNING }
+
 /** The automatic tasks of a project's agent. One is switched off, never deleted. */
 interface SempProjectTaskRepository {
     suspend fun tasks(projectId: String): RepositoryResult<List<SempProjectTask>>
@@ -45,5 +50,5 @@ interface SempProjectTaskRepository {
     suspend fun setTaskEnabled(taskId: String, enabled: Boolean): RepositoryResult<Unit>
 
     /** Runs the automatic task [taskId] now. */
-    suspend fun runTask(taskId: String): RepositoryResult<Unit>
+    suspend fun runTask(taskId: String): RepositoryResult<SempTaskTrigger>
 }

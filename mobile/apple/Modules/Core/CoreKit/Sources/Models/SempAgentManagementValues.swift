@@ -126,7 +126,7 @@ public struct SempServerOption: Equatable, Identifiable, Sendable {
     }
 }
 
-/// Why connecting a server failed: the server only works for the person it belongs to, or any other reason.
+/// Why connecting a server failed: it is one that cannot be copied into a space, or any other reason.
 public enum SempConnectFailure: CaseIterable, Equatable, Sendable {
 
     case notCopyable

@@ -38,8 +38,8 @@ internal data class SempMcpServerDto(
 /**
  * What the owner of the space [spaceId] manages for its agents, over the space's [api]. The person's own servers and
  * the copy of one of them into the space are requests of the personal tenant, so a refusal of the copy is told to the
- * space's access here. A server is disconnected by deleting its item; the delete is not queued, because the server
- * drops the credential with it and the person has to know that it did.
+ * space's access here. A server is disconnected by moving its item to the trash, whose purge deletes the credential.
+ * That write is not queued, because the person has to know whether the agents lost the server.
  */
 class HttpSempSpaceAgentRepository(
     private val api: AuthenticatedApi,

@@ -4,11 +4,13 @@ import SwiftUI
 
 /// The form of an automatic task: its name, when it runs and what Semp has to do. The text is edited here and the
 /// shared ViewModel saves it; the form stays open until the server took it, with the field it refused named under that
-/// field. A rule of a kind the app does not edit is only named.
+/// field. A rule of a kind the app does not edit is only named. A person who lost the right to edit while the form was
+/// open cannot save it any more, but finds what they typed.
 struct SempTaskFormSheet: View {
 
     // MARK: - Dependencies
     let form: SempTaskForm
+    let canSave: Bool
     let send: (SempTaskAction) -> Void
 
     // MARK: - State
@@ -18,8 +20,9 @@ struct SempTaskFormSheet: View {
     @State private var rule: SempTaskRuleDraft?
 
     // MARK: - Init
-    init(form: SempTaskForm, send: @escaping (SempTaskAction) -> Void) {
+    init(form: SempTaskForm, canSave: Bool, send: @escaping (SempTaskAction) -> Void) {
         self.form = form
+        self.canSave = canSave
         self.send = send
         _name = State(initialValue: form.name)
         _task = State(initialValue: form.task)
@@ -30,10 +33,8 @@ struct SempTaskFormSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if form.failed {
-                    Section {
-                        Text("semp.agent.form.failed", bundle: .module).foregroundStyle(Theme.Colors.destructive)
-                    }
+                if let failure {
+                    Section { Text(failure, bundle: .module).foregroundStyle(Theme.Colors.destructive) }
                 }
                 nameSection
                 ruleSection
@@ -56,7 +57,7 @@ struct SempTaskFormSheet: View {
                     Button { send(.saveForm(name: name, task: task, rule: rule?.rule)) } label: {
                         Text("semp.agent.form.save", bundle: .module)
                     }
-                    .disabled(form.saving)
+                    .disabled(form.saving || !canSave)
                     .accessibilityIdentifier(SempIdentifiers.taskFormSave)
                 }
             }
@@ -69,6 +70,12 @@ struct SempTaskFormSheet: View {
 
 // MARK: - Subviews
 private extension SempTaskFormSheet {
+
+    /// Why the form cannot be saved, or was not.
+    var failure: LocalizedStringKey? {
+        guard canSave else { return "semp.agent.form.readOnly" }
+        return form.failed ? "semp.agent.form.failed" : nil
+    }
 
     var nameSection: some View {
         Section {
@@ -205,6 +212,7 @@ private extension SempTaskFormSheet {
             ruleLabel: "",
             refusal: .rule
         ),
+        canSave: true,
         send: { _ in }
     )
 }
@@ -218,6 +226,7 @@ private extension SempTaskFormSheet {
             rule: nil,
             ruleLabel: "When an invoice arrives"
         ),
+        canSave: true,
         send: { _ in }
     )
 }

@@ -30,7 +30,9 @@ struct SempProjectAgentScreen: View {
                     Button { viewModel.send(.dismissFailure) } label: { Text("semp.action.dismiss", bundle: .module) }
                 }
             )
-            .sheet(item: form) { SempTaskFormSheet(form: $0.form, send: { viewModel.send(.task($0)) }) }
+            .sheet(item: form) {
+                SempTaskFormSheet(form: $0.form, canSave: state.canEdit, send: { viewModel.send(.task($0)) })
+            }
             .sheet(isPresented: isChoosingServer) {
                 SempServerChoiceSheet(
                     choice: state.choice ?? SempServerChoice(phase: .idle),
@@ -132,6 +134,10 @@ private extension SempProjectAgentScreen {
                 Spacer()
                 Text(verbatim: "AGENT.md").textCase(nil)
             }
+        } footer: {
+            if state.saveState == .failed, !state.canEdit {
+                Text("semp.agent.instructions.unsaved", bundle: .module).foregroundStyle(Theme.Colors.destructive)
+            }
         }
     }
 
@@ -157,6 +163,10 @@ private extension SempProjectAgentScreen {
         case .saving:
             Text("semp.agent.save.saving", bundle: .module).font(.footnote).foregroundStyle(Theme.Colors.sempWaiting)
         case .saved: Text("semp.agent.save.saved", bundle: .module).font(.footnote).foregroundStyle(.secondary)
+        case .failed where !state.canEdit:
+            Text("semp.agent.save.notSaved", bundle: .module)
+                .font(.footnote)
+                .foregroundStyle(Theme.Colors.destructive)
         case .failed:
             Button { viewModel.send(.retrySave) } label: { Text("semp.agent.save.failed", bundle: .module) }
                 .foregroundStyle(Theme.Colors.destructive)
@@ -336,7 +346,8 @@ private extension SempProjectAgentState {
                 lastWaiting: false,
                 lastErrorSummary: nil,
                 task: "Napiš, co se tenhle týden děje.",
-                rule: .weekly(weekdays: [1], time: "08:00")
+                rule: .weekly(weekdays: [1], time: "08:00"),
+                canRun: true
             )
         ]
     )

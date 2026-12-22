@@ -7,6 +7,7 @@ import cz.alldots.app.domain.SempProjectTask
 import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempTaskChange
 import cz.alldots.app.domain.SempTaskDraft
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SempTaskWrite
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
@@ -21,6 +22,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 private const val VALIDATION_CODE = "validation_failed"
+private const val RUNNING_CODE = "heartbeat_running"
+private const val EVENT_KIND = "onItemEvent"
 
 /** The fields of a task as the server names them in a refusal. */
 private val FIELDS =
@@ -84,8 +87,14 @@ class HttpSempProjectTaskRepository(private val api: AuthenticatedApi) : SempPro
         api.send(HttpMethod.Patch, "/api/heartbeats/$taskId", body = ApiJson.encodeToString(SempEnabledBody(enabled)))
             .ignoreBody()
 
-    override suspend fun runTask(taskId: String): RepositoryResult<Unit> =
-        api.send(HttpMethod.Post, "/api/heartbeats/$taskId/trigger").ignoreBody()
+    override suspend fun runTask(taskId: String): RepositoryResult<SempTaskTrigger> {
+        val answer = api.send(HttpMethod.Post, "/api/heartbeats/$taskId/trigger")
+        return if (answer is ApiResponse.Failure && answer.errorCode() == RUNNING_CODE) {
+            RepositoryResult.Content(SempTaskTrigger.ALREADY_RUNNING)
+        } else {
+            answer.ignoreBody().map { SempTaskTrigger.STARTED }
+        }
+    }
 
     private fun listPath(projectId: String) = "/api/projects/$projectId/heartbeats"
 }
@@ -159,4 +168,5 @@ private fun SempTaskDto.toDomain() = SempProjectTask(
     lastErrorSummary = lastOccurrence?.errorSummary,
     task = task,
     rule = rule?.toRule(),
+    onEvent = rule?.text("kind") == EVENT_KIND,
 )

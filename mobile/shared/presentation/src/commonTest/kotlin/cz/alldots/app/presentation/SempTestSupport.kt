@@ -50,6 +50,7 @@ import cz.alldots.app.domain.SempStepApproval
 import cz.alldots.app.domain.SempStepStatus
 import cz.alldots.app.domain.SempTaskChange
 import cz.alldots.app.domain.SempTaskDraft
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SempTaskWrite
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadKind
@@ -345,6 +346,7 @@ fun sempTask(
     task: String = "Do $id",
     rule: SempTaskRule? = SempTaskRule.DailyTime("08:30"),
     label: String = "Daily",
+    onEvent: Boolean = false,
 ) = SempProjectTask(
     id = id,
     name = name,
@@ -357,6 +359,7 @@ fun sempTask(
     lastErrorSummary = null,
     task = task,
     rule = rule,
+    onEvent = onEvent,
 )
 
 class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTaskRepository {
@@ -368,6 +371,10 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
     var grantsAnswer: RepositoryResult<List<SempToolGrant>> = RepositoryResult.Content(emptyList())
     var tasksAnswer: RepositoryResult<List<SempProjectTask>> = RepositoryResult.Content(emptyList())
     var writeAnswer: RepositoryResult<Unit> = sempContent()
+
+    /** The answers of the next writes of a switch, before [writeAnswer]; each write waits for its own. */
+    val heldWrites = ArrayDeque<CompletableDeferred<RepositoryResult<Unit>>>()
+    var runAnswer: RepositoryResult<SempTaskTrigger> = RepositoryResult.Content(SempTaskTrigger.STARTED)
     val saves = mutableListOf<Pair<SempGuidance, String?>>()
     val resolutions = mutableListOf<Triple<String, SempDriftChoice, String?>>()
     val grantWrites = mutableListOf<Triple<String, String, Boolean>>()
@@ -382,6 +389,9 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
 
     /** How often the tools were asked for, which only the owner of a space may. */
     var grantReads = 0
+
+    /** Runs before the tools are answered, for a refusal the server also tells the access of the space. */
+    var onGrants: () -> Unit = {}
 
     /** Runs before a run on request is answered, for a refusal the server also tells the access of the space. */
     var onRunTask: () -> Unit = {}
@@ -418,25 +428,26 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
 
     override suspend fun grants(projectId: String): RepositoryResult<List<SempToolGrant>> {
         grantReads += 1
+        onGrants()
         return grantsAnswer
     }
 
     override suspend fun setGrant(projectId: String, registrationId: String, granted: Boolean): RepositoryResult<Unit> {
         grantWrites += Triple(projectId, registrationId, granted)
-        return writeAnswer
+        return heldWrites.removeFirstOrNull()?.await() ?: writeAnswer
     }
 
     override suspend fun tasks(projectId: String) = tasksAnswer
 
     override suspend fun setTaskEnabled(taskId: String, enabled: Boolean): RepositoryResult<Unit> {
         taskWrites += taskId to enabled
-        return writeAnswer
+        return heldWrites.removeFirstOrNull()?.await() ?: writeAnswer
     }
 
-    override suspend fun runTask(taskId: String): RepositoryResult<Unit> {
+    override suspend fun runTask(taskId: String): RepositoryResult<SempTaskTrigger> {
         ran += taskId
         onRunTask()
-        return writeAnswer
+        return runAnswer
     }
 
     override suspend fun createTask(
