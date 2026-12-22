@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createRecord, digest, serializeRecord } from "./records.mjs";
 import { approveIssue, completeIssue } from "./store.mjs";
 import { verifyCompletion } from "./completion.mjs";
+import { checkPullRequestCompletion } from "./check-pr-completion.mjs";
 
 const body = "**Blocked by:** none\n\n## Context\nOne mechanism.\n\n## Task\nDeliver it.\n\n## Touches\n- example.txt\n\n## Scope\n### In scope\nThe mechanism.\n### Out of scope\nOther work.\n\n## Acceptance criteria\nThe mechanism works.\n";
 async function fixture(t) {
@@ -32,17 +34,73 @@ test("completion proves frozen approved bytes and handover while recording a val
   await assert.rejects(verifyCompletion(root, issue.metadata.id, revision, hash), /approved specification/);
 });
 
-test("every implementation PR revision retains completion even when a later edit keeps approval valid", async t => {
-  const { checkPullRequestCompletion } = await import("./check-pr-completion.mjs");
+/** The history GitHub checks out for a pull request: `base` moves on and `feature` completes the issue. */
+async function pullRequestFixture(t, { correctBase = false, finish = "complete" } = {}) {
   const { root, save, git } = await fixture(t);
-  assert.deepEqual(await checkPullRequestCompletion(root, {}), { skipped: true });
-  assert.deepEqual(await checkPullRequestCompletion(root, { pull_request: { body: "Maintenance" } }), { skipped: true });
-  await assert.rejects(checkPullRequestCompletion(root, { pull_request: { body: "Repository-Issue: invalid" } }));
-  const issue = approveIssue(createRecord({ title: "Deliver", body }), "maintainer"); await save(issue);
-  git("init", "-q"); git("config", "user.name", "Test"); git("config", "user.email", "test@example.com"); git("add", "."); git("commit", "-qm", "Approved task");
-  const sha = git("rev-parse", "HEAD"); const event = { pull_request: { body: `Repository-Issue: ${issue.metadata.id}\n`, base: { sha } } };
-  await completeIssue(root, issue.metadata.id, digest(serializeRecord(issue)), { handover: "Delivered the mechanism", commit: sha });
+  const issue = approveIssue(createRecord({ title: "Deliver", body }), "maintainer"); const id = issue.metadata.id; await save(issue);
+  git("init", "-q", "-b", "base"); git("config", "user.name", "Test"); git("config", "user.email", "test@example.com");
+  const commit = message => { git("add", "."); git("commit", "-qm", message); return git("rev-parse", "HEAD"); };
+  const openedBase = commit("Approved task");
+  git("checkout", "-qb", "feature"); await writeFile(join(root, "example.txt"), "Mechanism"); const implementation = commit("Implement");
+  git("checkout", "-q", "base"); await writeFile(join(root, "other.txt"), "Other work");
+  const correct = async () => { issue.body = issue.body.replace("Deliver it.", "Deliver it corrected."); approveIssue(issue, "maintainer"); await save(issue); };
+  if (correctBase) await correct();
+  const movedBase = commit("Move the base");
+  git("checkout", "-q", "feature");
+  if (correctBase) git("merge", "-q", "--no-edit", "base");
+  if (finish === "changeSpecification") await correct();
+  if (finish !== "leaveOpen") await completeIssue(root, id, digest(serializeRecord(issue)), { handover: "Delivered the mechanism", commit: implementation });
+  await writeFile(join(root, "example.txt"), "Finished mechanism"); const head = commit("Finish");
+  git("checkout", "-q", "base"); git("merge", "-q", "--no-ff", "--no-edit", "feature");
+  assert.equal(git("rev-list", "--parents", "-n", "1", "HEAD").split(" ").slice(1).join(" "), `${movedBase} ${head}`);
+  const event = { pull_request: { body: `Repository-Issue: ${id}\n`, base: { sha: openedBase }, head: { sha: head } } };
+  return { root, save, git, issue, id, openedBase, movedBase, head, event };
+}
+
+test("every implementation PR revision retains completion even when a later edit keeps approval valid", async t => {
+  const { root: empty } = await fixture(t);
+  assert.deepEqual(await checkPullRequestCompletion(empty, {}), { skipped: true });
+  assert.deepEqual(await checkPullRequestCompletion(empty, { pull_request: { body: "Maintenance" } }), { skipped: true });
+  await assert.rejects(checkPullRequestCompletion(empty, { pull_request: { body: "Repository-Issue: invalid" } }), /Invalid issue id/);
+  const { root, save, issue, event } = await pullRequestFixture(t);
   assert.equal((await checkPullRequestCompletion(root, event)).completed, true);
   await save(issue); // A later fix pushed the still-valid original open metadata.
   await assert.rejects(checkPullRequestCompletion(root, event), /completion metadata/);
+});
+
+test("a checkout of depth 2 passes when the event names a base older than the merge commit's", async t => {
+  const { root, id, openedBase, movedBase, event } = await pullRequestFixture(t);
+  const clone = await mkdtemp(join(tmpdir(), "alldots-local-lifecycle-clone-")); t.after(() => rm(clone, { recursive: true, force: true }));
+  execFileSync("git", ["clone", "-q", "--depth", "2", "--branch", "base", pathToFileURL(root).href, clone], { stdio: "pipe" });
+  const present = sha => spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: clone }).status === 0;
+  assert.equal(present(movedBase), true);
+  assert.equal(present(openedBase), false);
+  assert.deepEqual(await checkPullRequestCompletion(clone, event), { id, completed: true });
+});
+
+test("a completion is compared with the specification corrected on the base after the PR was opened", async t => {
+  const { root, git, id, openedBase, event } = await pullRequestFixture(t, { correctBase: true });
+  const opened = execFileSync("git", ["show", `${openedBase}:issues/items/${id}.md`], { cwd: root, encoding: "utf8" });
+  await assert.rejects(verifyCompletion(root, id, openedBase, digest(opened)), /Completion changed the approved specification/);
+  assert.equal(git("status", "--porcelain"), "");
+  assert.deepEqual(await checkPullRequestCompletion(root, event), { id, completed: true });
+});
+
+for (const [finish, message] of [
+  ["changeSpecification", /Completion changed the approved specification/],
+  ["leaveOpen", /Issue completion metadata is missing/],
+]) test(`a merge commit is refused against its first parent: ${finish}`, async t => {
+  const { root, event } = await pullRequestFixture(t, { finish });
+  await assert.rejects(checkPullRequestCompletion(root, event), message);
+});
+
+test("only the merge commit of the event's head is checked, and a skipped PR needs none", async t => {
+  const { root, git, event, movedBase, head } = await pullRequestFixture(t);
+  const refused = /The checkout is not the merge commit of this pull request/;
+  const pr = event.pull_request;
+  await assert.rejects(checkPullRequestCompletion(root, { pull_request: { ...pr, head: { sha: movedBase } } }), refused);
+  git("checkout", "-q", "--detach", head);
+  await assert.rejects(checkPullRequestCompletion(root, event), refused);
+  assert.deepEqual(await checkPullRequestCompletion(root, {}), { skipped: true });
+  assert.deepEqual(await checkPullRequestCompletion(root, { pull_request: { ...pr, body: "Maintenance" } }), { skipped: true });
 });

@@ -130,6 +130,8 @@ jobs:
           done
           echo "Areas: backend=$BACKEND web=$WEB android=$ANDROID apple=$APPLE"
 
+      # On a pull request, check-pr-completion.mjs needs the merge commit and both its
+      # parents: depth 2.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
