@@ -185,6 +185,7 @@ extension NoteEditor {
 
     private func enter() {
         let range = textView.selectedRange()
+        if range.length == 0, goesOnInCode(at: range.location) { return }
         let caret = rows.caret(at: range.location)
         let enter = NoteEditorAction.typing(
             .enter(blockId: caret.blockId, offset: caret.offset, folded: isFolded(caret.blockId))
@@ -192,6 +193,26 @@ extension NoteEditor {
         guard range.length > 0 else { return send(enter) }
         let end = rows.caret(at: range.upperBound)
         send([.typing(.replaceRange(start: caret, end: end)), enter])
+    }
+
+    /// Return in a block of code goes on in it; on an empty last line it leaves the block.
+    private func goesOnInCode(at location: Int) -> Bool {
+        let index = rows.index(at: location)
+        let block = rows.rows[index].block
+        guard block.isCodePanel else { return false }
+        let offset = location - rows.starts[index]
+        guard offset == block.length, block.text.hasSuffix("\n") else {
+            insertSoftBreak()
+            return true
+        }
+        send([
+            .typing(.replaceRange(
+                start: NoteEditorCaret(blockId: block.id, offset: offset - 1),
+                end: NoteEditorCaret(blockId: block.id, offset: offset)
+            )),
+            .typing(.enter(blockId: block.id, offset: offset - 1))
+        ])
+        return true
     }
 
     private func insertSoftBreak() {

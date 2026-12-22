@@ -49,9 +49,12 @@ struct NoteStyle: Equatable {
     }
 
     // MARK: - Layout
+    /// The space around the lines of code on their panel.
+    var panelInset: CGFloat { (12 * scale).rounded() }
+
     /// Where the text of `block` starts.
     func textIndent(_ block: NoteEditorBlock) -> CGFloat {
-        CGFloat(block.indent) * step + markerWidth(block)
+        CGFloat(block.indent) * step + markerWidth(block) + (block.isCodePanel ? panelInset : 0)
     }
 
     /// The width in front of the text of `block`, 0 for one without a marker. A long number takes more.
@@ -92,7 +95,7 @@ struct NoteStyle: Equatable {
         style.firstLineHeadIndent = indent
         style.headIndent = indent
         style.lineSpacing = (size(block.type) * (isHeading(block.type) ? 0.12 : 0.27)).rounded()
-        let space = space(block.type)
+        let space = block.isCodePanel ? (above: 12, below: 10) : space(block.type)
         style.paragraphSpacingBefore = row.isFirst ? 0 : space.above * scale
         style.paragraphSpacing = space.below * scale + (row.showsEmptyHint ? hintHeight : 0)
         // A tab character moves by one level; the next stops are found from this width.

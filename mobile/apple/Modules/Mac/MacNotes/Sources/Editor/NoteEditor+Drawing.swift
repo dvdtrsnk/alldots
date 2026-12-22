@@ -141,32 +141,43 @@ extension NoteEditor {
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
-    /// The colours behind highlighted text and code, as high as the letters and not as the line.
+    /// The colours behind highlighted text and code, as high as the letters and not as the line; a block that is all
+    /// code stands on a panel.
     private func drawBackgrounds(_ index: Int) {
-        guard let storage = textView.textStorage, let layout = textView.layoutManager,
-              let container = textView.textContainer else { return }
+        guard let storage = textView.textStorage,
+              let layout = textView.layoutManager as? NoteLayoutManager else { return }
         let block = rows.rows[index].block
         guard block.runs.contains(where: { $0.code || $0.highlight != nil }) else { return }
+        let codeColor = NSColor.labelColor.withAlphaComponent(0.06)
+        let isPanel = block.isCodePanel
+        if isPanel { drawPanel(index, codeColor) }
         storage.enumerateAttribute(.noteFormat, in: rows.textRange(index)) { value, range, _ in
-            guard let run = (value as? NoteFormat)?.run, run.code || run.highlight != nil else { return }
-            let font = style.font(block.type, run)
-            (run.highlight?.highlight ?? NSColor.labelColor.withAlphaComponent(0.07)).setFill()
-            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            let none = NSRange(location: NSNotFound, length: 0)
-            layout.enumerateEnclosingRects(
-                forGlyphRange: glyphs, withinSelectedGlyphRange: none, in: container
-            ) { [textView] rect, _ in
-                let glyph = layout.glyphIndex(for: NSPoint(x: rect.minX + 1, y: rect.midY), in: container)
-                let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-                let baseline = line.minY + layout.location(forGlyphAt: glyph).y
-                let padding: CGFloat = run.code ? 2 : 1
+            guard let run = (value as? NoteFormat)?.run, run.highlight != nil || (run.code && !isPanel) else { return }
+            (run.highlight?.highlight ?? codeColor).setFill()
+            let padding: CGFloat = run.code ? 2 : 1
+            for part in layout.parts(of: range) where part.letters.width > 0 {
                 let area = NSRect(
-                    x: rect.minX + textView.gutter - padding, y: baseline - font.ascender - 0.5,
-                    width: rect.width + padding * 2, height: font.ascender - font.descender + 1
+                    x: part.letters.minX + textView.gutter - padding,
+                    y: part.baseline - part.font.ascender - 0.5,
+                    width: part.letters.width + padding * 2,
+                    height: part.font.ascender - part.font.descender + 1
                 )
                 NSBezierPath(roundedRect: area, xRadius: 3, yRadius: 3).fill()
             }
         }
+    }
+
+    private func drawPanel(_ index: Int, _ color: NSColor) {
+        let block = rows.rows[index].block
+        let rect = textView.rowRect(index)
+        let left = textView.gutter + style.textIndent(block) - style.panelInset
+        let top = textView.baseline(index) - style.font(.text).ascender - 6 * style.scale
+        color.setFill()
+        NSBezierPath(
+            roundedRect: NSRect(x: left, y: top, width: textView.bounds.width - left, height: rect.maxY - top - 2),
+            xRadius: 6, yRadius: 6
+        )
+        .fill()
     }
 
     // MARK: - Placeholders

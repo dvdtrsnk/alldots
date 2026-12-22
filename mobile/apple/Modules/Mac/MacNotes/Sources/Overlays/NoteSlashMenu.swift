@@ -13,6 +13,8 @@ final class NoteSlashMenu: ObservableObject {
     enum Entry: Hashable {
 
         case kind(NoteBlockKind)
+        /// A block that is all code.
+        case code
         case duplicate
         case delete
     }
@@ -118,11 +120,15 @@ final class NoteSlashMenu: ObservableObject {
                     .map(Entry.kind)
             )
         }
+        let code = Section(
+            title: String(localized: "notes.style.code", bundle: .module),
+            entries: [Entry.code].filter { NoteSearch.matches(words, [$0.title, $0.hint ?? "", "code"]) }
+        )
         let actions = Section(
             title: String(localized: "notes.slash.actions", bundle: .module),
             entries: [Entry.duplicate, .delete].filter { NoteSearch.matches(words, [$0.title]) }
         )
-        return (kinds + [actions]).filter { !$0.entries.isEmpty }
+        return (kinds + [code, actions]).filter { !$0.entries.isEmpty }
     }
 
     // MARK: - Keys
@@ -164,6 +170,17 @@ final class NoteSlashMenu: ObservableObject {
         case .kind(let kind):
             let change = NoteEditorAction.blocks(.setType(blockIds: [id], type: kind.type, toggle: kind.toggle))
             editor.send(typed > 0 ? [removal, change] : [change])
+        case .code:
+            if block.length > typed {
+                let lines = [NoteFragment.block(.text, []), NoteFragment.block(.text, [])]
+                editor.send(.typing(.replaceRange(start: opening.start, end: end, blocks: lines)))
+            } else if typed > 0 {
+                editor.send(removal)
+            }
+            if let caret = editor.selectedCarets?.start,
+               let line = editor.rows.rows.first(where: { $0.block.id == caret.blockId })?.block {
+                editor.startCode(line)
+            }
         case .duplicate:
             if typed > 0 { editor.send(removal) }
             editor.duplicate(editor.chosenBlockIds)
@@ -178,6 +195,7 @@ extension NoteSlashMenu.Entry {
     var title: String {
         switch self {
         case .kind(let kind): kind.title
+        case .code: String(localized: "notes.format.code", bundle: .module)
         case .duplicate: String(localized: "notes.menu.duplicate", bundle: .module)
         case .delete: String(localized: "notes.menu.delete", bundle: .module)
         }
@@ -186,14 +204,18 @@ extension NoteSlashMenu.Entry {
     var symbol: String {
         switch self {
         case .kind(let kind): kind.symbol
+        case .code: "chevron.left.forwardslash.chevron.right"
         case .duplicate: "plus.square.on.square"
         case .delete: "trash"
         }
     }
 
     var hint: String? {
-        guard case .kind(let kind) = self else { return nil }
-        return kind.hint
+        switch self {
+        case .kind(let kind): return kind.hint
+        case .code: return "```"
+        case .duplicate, .delete: return nil
+        }
     }
 }
 

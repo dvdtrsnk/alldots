@@ -805,6 +805,22 @@
         }
       }
     },
+    "notes.style.code" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kód"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code"
+          }
+        }
+      }
+    },
     "notes.style.lists" : {
       "localizations" : {
         "cs" : {

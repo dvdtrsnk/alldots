@@ -181,6 +181,15 @@ final class NoteEditorTests: XCTestCase {
         XCTAssertEqual(note.lines, ["text: 2 * 3 * 4 snake_case_name ** x"])
     }
 
+    func testThreeBackQuotesStartCodeThatReturnGoesOnInUntilAnEmptyLine() {
+        let note = NoteEditorFixture("")
+        note.type("```let a\nlet b\n\nafter")
+        XCTAssertEqual(note.lines, ["text: let a\nlet b", "text: after"])
+        XCTAssertEqual(note.editor.state.blocks.map(\.runs), [
+            [NoteEditorRun("let a\nlet b", code: true)], [NoteEditorRun("after")]
+        ])
+    }
+
     func testTextTypedBehindALinkIsNotPartOfIt() {
         let note = NoteEditorFixture("see [this](https://a.cz)")
         note.place(0, 8)

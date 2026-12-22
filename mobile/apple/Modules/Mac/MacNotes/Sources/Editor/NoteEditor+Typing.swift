@@ -62,7 +62,9 @@ extension NoteEditor: NSTextStorageDelegate {
         let index = rows.index(at: caret)
         let offset = caret - rows.starts[index]
         let height = textView.rowRect(index).height
-        if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
+        if insertedText == "`", rows.rows[index].block.text == "```", rows.rows[index].block.type == .text {
+            startCode(rows.rows[index].block)
+        } else if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
             sendTyped(appliesPrefix: true)
         } else if let marked = NoteInlineMarkdown.apply(
             to: rows.rows[index].block, caret: offset, typed: insertedText
@@ -83,6 +85,12 @@ extension NoteEditor: NSTextStorageDelegate {
             typingRedrawn(index)
         }
         revealCaret()
+    }
+
+    /// Three back quotes at the start of a line make it code: they go, and what is typed next is code.
+    func startCode(_ block: NoteEditorBlock) {
+        send(.batch([.typing(.setRunsVerbatim(blockId: block.id, runs: []))]))
+        setTypingFormat(NoteFormat.plain.setting(.code, true))
     }
 
     /// The marks around the text of a row, such as its placeholder, are drawn again.
