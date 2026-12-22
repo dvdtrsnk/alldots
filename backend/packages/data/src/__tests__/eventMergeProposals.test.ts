@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
@@ -10,8 +10,8 @@ import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
 import {
   dismissMergeProposal,
+  handleCalendarMergeProposalsTask,
   listMergeProposals,
-  proposeMergesOfCreatedEvents,
 } from "../calendar/eventMergeProposals.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -20,16 +20,22 @@ import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError } from "../errors.js";
+import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, endMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
+import { leaveSpace } from "../tenancy/spaceMembers.js";
 import {
   FakeCalendarProvider,
+  queuedMergeProposalJobs,
   remoteEvent,
   runAccountSyncPass,
+  runQueuedMergeProposalJobs,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
+import { holdTransaction } from "../testSupport/heldTransaction.js";
+import { countBackendsWaitingForLock } from "../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Merge proposals: a personal Event that looks like a space Event but has another UID gets an open proposal, which the
@@ -95,7 +101,16 @@ async function newWorld(options: { bMember?: boolean } = {}): Promise<World> {
   return { a, b, space };
 }
 
-const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+const syncPass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+
+const runProposalJob = (person: Person, payload: unknown) =>
+  runInTenant(person.tenantId, () => handleCalendarMergeProposalsTask(pool, payload));
+
+/** A sync pass and the proposal jobs it queued. */
+async function pass(person: Person): Promise<void> {
+  await syncPass(person);
+  await runQueuedMergeProposalJobs(admin, pool, person.tenantId);
+}
 
 const idRow = z.object({ id: z.uuid() });
 const countRow = z.object({ n: z.number() });
@@ -346,6 +361,52 @@ describe("proposing a merge at the sync", () => {
   });
 });
 
+describe("the proposal job", () => {
+  it("is retried by the queue: a failed run leaves the pass ok and the next one makes one proposal", async () => {
+    const world = await newWorld();
+    await attach(world);
+    world.b.fake.putEvent("work", meeting("forwarded"));
+    await syncPass(world.b);
+    const [job, ...others] = await queuedMergeProposalJobs(admin, world.b.tenantId);
+    expect(others).toEqual([]);
+    expect(job?.max_attempts).toBeGreaterThan(1);
+    const personalId = await personalEventId(world.b, "forwarded");
+    await admin.query(
+      `CREATE FUNCTION fail_merge_proposal() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN RAISE EXCEPTION 'proposal step failed'; END $$`,
+    );
+    await admin.query(
+      "CREATE TRIGGER fail_merge_proposal BEFORE INSERT ON event_merge_proposals FOR EACH ROW EXECUTE FUNCTION fail_merge_proposal()",
+    );
+    try {
+      await expect(runProposalJob(world.b, job?.payload.payload)).rejects.toThrow("proposal step failed");
+    } finally {
+      await admin.query("DROP TRIGGER fail_merge_proposal ON event_merge_proposals");
+      await admin.query("DROP FUNCTION fail_merge_proposal()");
+    }
+    expect(await proposalsOf(world.b)).toEqual([]);
+    expect(await mergeNotificationsOf(world.b)).toEqual([]);
+    expect(
+      await count("SELECT count(*)::int AS n FROM calendar_account_sync_state WHERE tenant_id = $1 AND status = 'ok'", [
+        world.b.tenantId,
+      ]),
+    ).toBe(1);
+
+    await runProposalJob(world.b, job?.payload.payload);
+    await runProposalJob(world.b, job?.payload.payload);
+
+    expect(await proposalsOf(world.b)).toEqual([expect.objectContaining({ event_item_id: personalId, state: "open" })]);
+    expect(await mergeNotificationsOf(world.b)).toHaveLength(1);
+  });
+
+  it("is not queued by a pass that creates no Event", async () => {
+    const world = await newWorld();
+    await syncPass(world.a);
+
+    expect(await queuedMergeProposalJobs(admin, world.a.tenantId)).toEqual([]);
+  });
+});
+
 describe("proposing a merge at the pairing job", () => {
   it("records one open proposal for a personal event of another UID and none again once it is dismissed", async () => {
     const world = await newWorld();
@@ -424,7 +485,7 @@ describe("listing, accepting and dismissing a proposal", () => {
     ]);
     expect(await boundRemoteIds(world.b)).toEqual(["forwarded"]);
     expect(await personalEventCount(world.b, "Lunch")).toBe(0);
-    // The Event's removal takes the proposal row with it.
+    // The accepted proposal is deleted.
     expect(await proposalsOf(world.b)).toEqual([]);
     expect(await mergeNotificationsOf(world.b)).toEqual([
       { source_id: proposal.id, resolved: true, payload: expect.anything() },
@@ -558,7 +619,7 @@ describe("listing, accepting and dismissing a proposal", () => {
       { source_id: proposal.id, resolved: true, payload: expect.anything() },
     ]);
     expect(await listMergeProposals(pool, world.b.userId, personalId)).toEqual([]);
-    await proposeMergesOfCreatedEvents(pool, world.b.userId, [{ eventItemId: personalId }]);
+    await runProposalJob(world.b, { eventItemIds: [personalId] });
     await runPairing(world, { eventId });
     expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["dismissed"]);
     expect(await mergeNotificationsOf(world.b)).toHaveLength(1);
@@ -566,15 +627,115 @@ describe("listing, accepting and dismissing a proposal", () => {
     expect(await bindingsOf(world, eventId)).toHaveLength(1);
   });
 
-  it("answers a second accept of the same proposal with 404 while the first one pairs once", async () => {
-    const { world, eventId, proposal } = await worldWithProposal();
+  /** Holds the calendars of the person, so an accept plans its pairing and then waits to pair. */
+  const holdCalendars = (person: Person) =>
+    holdTransaction(
+      (fn) => runInTenant(person.tenantId, fn),
+      pool,
+      async (client) => {
+        const calendars = await getDatabaseByModuleId(client, CALENDARS_MODULE_ID);
+        await client.query("SELECT id FROM items WHERE database_id = $1 FOR UPDATE", [calendars?.id]);
+      },
+    );
 
-    const results = await Promise.allSettled([
+  const waiting = (backends: number) =>
+    vi.waitFor(async () => expect(await countBackendsWaitingForLock(admin)).toBe(backends), { timeout: 20_000 });
+
+  it("answers the second of two concurrent accepts with 404 while the first one pairs once", async () => {
+    const { world, eventId, proposal } = await worldWithProposal();
+    const held = await holdCalendars(world.b);
+
+    const accepts = Promise.allSettled([
       acceptMergeProposal(pool, world.b.userId, proposal.id),
       acceptMergeProposal(pool, world.b.userId, proposal.id),
     ]);
+    try {
+      await waiting(2);
+    } finally {
+      held.release();
+    }
+    await held.done;
+    const results = await accepts;
 
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))).toEqual([
+      expect.any(NotFoundError),
+    ]);
     expect(await bindingsOf(world, eventId)).toHaveLength(2);
+    expect(await proposalsOf(world.b)).toEqual([]);
+  });
+
+  it("answers an accept that meets a dismiss with 404 and pairs nothing", async () => {
+    const { world, eventId, proposal } = await worldWithProposal();
+    const held = await holdCalendars(world.b);
+
+    const accepting = expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    try {
+      await waiting(1);
+      await dismissMergeProposal(pool, world.b.userId, proposal.id);
+    } finally {
+      held.release();
+    }
+    await held.done;
+    await accepting;
+
+    expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["dismissed"]);
+    expect(await bindingsOf(world, eventId)).toHaveLength(1);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+  });
+
+  it("answers 404 when another accept took the copy before this one planned", async () => {
+    const { world, proposal, personalId } = await worldWithProposal();
+    // What the other accept commits, applied while this one waits for the remote states: no call stops it there.
+    const held = await holdTransaction(
+      (fn) => runAsSystem("test", fn),
+      admin,
+      async (client) => {
+        await client.query("LOCK TABLE event_remote_state IN ACCESS EXCLUSIVE MODE");
+        await client.query("DELETE FROM event_merge_proposals WHERE id = $1", [proposal.id]);
+        await client.query("DELETE FROM event_remote_state WHERE event_item_id = $1", [personalId]);
+      },
+    );
+
+    const accepting = expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    try {
+      await waiting(1);
+    } finally {
+      held.release();
+    }
+    await held.done;
+    await accepting;
+  });
+
+  it("fails an accept in a tenant without calendar databases as an unexpected error and keeps the proposal", async () => {
+    const { world, proposal } = await worldWithProposal();
+    // A tenant that was never set up, which no API produces.
+    await admin.query(
+      "UPDATE databases SET owner_module_id = 'unseeded' WHERE tenant_id = $1 AND owner_module_id = $2",
+      [world.b.tenantId, CALENDARS_MODULE_ID],
+    );
+
+    const failed = await acceptMergeProposal(pool, world.b.userId, proposal.id).catch((error: unknown) => error);
+
+    expect(failed).not.toBeInstanceOf(ConflictError);
+    expect(failed).not.toBeInstanceOf(NotFoundError);
+    expect(failed).toMatchObject({ message: "The member's tenant has no calendar databases" });
+    expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
+  });
+
+  it("makes the accepted copy the source of truth of an event that lost its own", async () => {
+    const { world, eventId, proposal } = await worldWithProposal();
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+
+    await acceptMergeProposal(pool, world.b.userId, proposal.id);
+
+    expect(await bindingsOf(world, eventId)).toEqual([
+      { who: "a", role: "sourceOfTruth", state: "ended" },
+      { who: "b", role: "sourceOfTruth", state: "active" },
+    ]);
   });
 });
