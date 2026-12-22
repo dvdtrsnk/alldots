@@ -46,6 +46,7 @@ struct JournalInboxSection: View {
                 .transition(.opacity)
             }
         }
+        .accessibilityElement(children: .contain)
         .onDrop(of: isToday ? CaptureFile.droppedTypes : [], isTargeted: $isDropTarget) { providers in
             attach(providers)
             return true

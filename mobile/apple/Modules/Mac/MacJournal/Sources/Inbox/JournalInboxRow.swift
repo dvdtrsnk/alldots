@@ -70,7 +70,7 @@ struct JournalInboxRow: View {
             isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }),
             presenting: problem
         ) { _ in
-            Button(role: .cancel) {} label: { Text("journal.problem.dismiss", bundle: .module) }
+            Button {} label: { Text("journal.problem.dismiss", bundle: .module) }
         } message: {
             Text(verbatim: $0.message)
         }
@@ -138,7 +138,13 @@ private extension JournalInboxRow {
         .fixedSize()
         .allowsHitTesting(isEditable)
         .macHelp(Text("journal.capture.type", bundle: .module))
+        .accessibilityValue(typeName)
         .accessibilityIdentifier(MacJournalIdentifiers.inboxTypePrefix + item.id)
+    }
+
+    var typeName: Text {
+        capture.state.types.first { $0.id == item.typeId }.map { Text(verbatim: $0.label) }
+            ?? Text("journal.capture.noType", bundle: .module)
     }
 
     @ViewBuilder
@@ -200,7 +206,8 @@ private extension JournalInboxRow {
                 .buttonStyle(.macIcon)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .opacity(isHovering ? 1 : 0)
+                // Never quite gone, which would take it from VoiceOver too.
+                .opacity(isHovering ? 1 : 0.01)
                 .macHelp(Text("journal.inbox.more", bundle: .module))
                 .accessibilityIdentifier(MacJournalIdentifiers.inboxMenuPrefix + item.id)
         }

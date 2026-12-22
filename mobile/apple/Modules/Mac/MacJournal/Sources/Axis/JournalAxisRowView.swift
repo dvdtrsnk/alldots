@@ -81,8 +81,14 @@ final class JournalAxisRowView: NSView {
 
     // MARK: - Content
     /// Takes the periods of `row`. With a window other than before every face is given its period again; otherwise
-    /// only the periods that changed are, and a period that turned selected animates to it.
-    func load(_ row: JournalAxisRow, selection: JournalSelection, today: String, isNewWindow: Bool) {
+    /// only the periods that changed are, and with `animated` a period that turned selected animates to it.
+    func load(
+        _ row: JournalAxisRow,
+        selection: JournalSelection,
+        today: String,
+        isNewWindow: Bool,
+        animated: Bool
+    ) {
         cells = row.cells
         self.selection = selection
         self.today = today
@@ -90,7 +96,7 @@ final class JournalAxisRowView: NSView {
             track = JournalAxisTrack(row: row)
             recycleAll()
         }
-        refreshCells(at: offset, animated: !isNewWindow)
+        refreshCells(at: offset, animated: animated && !isNewWindow)
     }
 
     /// The period at `index`. The row of years goes on past its window, which on a wide axis would leave it short

@@ -139,7 +139,9 @@ final class JournalAxisNSView: NSView {
         }
         signatures = newSignatures
         for (view, row) in zip(rowViews, rows) {
-            view.load(row, selection: selection, today: today, isNewWindow: isNewWindow)
+            view.load(
+                row, selection: selection, today: today, isNewWindow: isNewWindow, animated: !reducesMotion
+            )
         }
         guard isNewWindow, laidOutWidth > 0 else { return }
         let isInside = cursor.map { cursorRange?.contains($0) ?? false } ?? false
@@ -233,6 +235,7 @@ final class JournalAxisElement: NSAccessibilityElement {
         setAccessibilityLabel(JournalDates.title(of: cell.selection))
         setAccessibilityIdentifier(cell.identifier)
         setAccessibilitySelected(cell.current)
+        setAccessibilityValue(cell.today ? String(localized: "journal.today", bundle: .module) : nil)
     }
 
     // MARK: - NSAccessibility

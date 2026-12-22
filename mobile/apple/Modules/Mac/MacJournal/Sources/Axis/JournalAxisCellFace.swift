@@ -15,7 +15,7 @@ final class JournalAxisCellFace {
     // MARK: - Properties
     let layer = CALayer()
     let text = CATextLayer()
-    private let pill = CALayer()
+    let pill = CALayer()
     private let hover = CALayer()
     private(set) var cell: JournalAxisCell?
     private var textSize = CGSize.zero
