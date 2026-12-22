@@ -247,6 +247,19 @@ final class MacPlaceNavigationTests: XCTestCase {
         XCTAssertNotNil(window.creating)
     }
 
+    // MARK: - Semp
+    func testSempIsOfferedTheThingInThePeekAndThatOfThePageOnceItCloses() throws {
+        window.showSemp()
+        window.current.context.setSubject(SempTarget(kind: .project, title: "Page"))
+        window.open(task, .peek)
+        XCTAssertNil(window.sempObjects.subject)
+        let peek = try XCTUnwrap(window.activeTab.peek?.current)
+        peek.context.setSubject(SempTarget(kind: .task, title: "Peek"))
+        XCTAssertEqual(window.sempObjects.subject?.title, "Peek")
+        window.navigation(of: peek).leave()
+        XCTAssertEqual(window.sempObjects.subject?.title, "Page")
+    }
+
     // MARK: - Reading
     private var shown: [MacDestination] { window.tabs.map(\.pages.current.destination) }
 }

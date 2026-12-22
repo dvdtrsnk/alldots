@@ -352,7 +352,7 @@ private extension MacWindowModel {
         if shownLately.last != shown.last || !shownLately.contains(current.id) { visited() }
         let before = shownLately.filter { known.contains($0) && !shown.contains($0) }
         shownLately = (before + shown).suffix(Self.mountedLimit)
-        sempObjects.follow(current.context)
+        sempObjects.follow((peek ?? current).context)
         followOrder(peek)
         tellCovered()
     }
