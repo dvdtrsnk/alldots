@@ -15,6 +15,7 @@ import cz.alldots.app.presentation.InternetAccountViewModelFactory
 import cz.alldots.app.presentation.InternetAccountsViewModel
 import cz.alldots.app.presentation.MailComposeStart
 import cz.alldots.app.presentation.MailComposeViewModel
+import cz.alldots.app.presentation.MailDraftsViewModel
 import cz.alldots.app.presentation.MailFoldersViewModel
 import cz.alldots.app.presentation.MailListStart
 import cz.alldots.app.presentation.MailThreadViewModel
@@ -68,6 +69,8 @@ class MailSDK internal constructor(
     fun threadViewModel(threadId: String): MailThreadViewModel = factory.threadViewModel(threadId)
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel = factory.composeViewModel(start)
+
+    fun draftsViewModel(): MailDraftsViewModel = factory.draftsViewModel()
 
     fun foldersViewModel(): MailFoldersViewModel = factory.foldersViewModel()
 

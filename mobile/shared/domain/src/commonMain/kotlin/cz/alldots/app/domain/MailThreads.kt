@@ -141,10 +141,18 @@ data class MailMessage(
     val preview: String?,
     val read: Boolean,
     val attachments: List<MailAttachment>,
+    /**
+     * The body as the server sanitized it: no scripts and no style sheets, and an image of another server without its
+     * address. Empty while [contentState] is [MailContentState.REMOTE].
+     */
+    val bodyHtml: String = "",
 )
 
-/** The body of one message as `messageContent` answers it, fetched from the provider when the server had none. */
-data class MailMessageContent(val emailId: String, val bodyText: String)
+/**
+ * The body of one message as `messageContent` answers it, fetched from the provider when the server had none.
+ * [bodyHtml] is sanitized as [MailMessage.bodyHtml], with the images of other servers when they were asked for.
+ */
+data class MailMessageContent(val emailId: String, val bodyText: String, val bodyHtml: String = "")
 
 /** A task made from a thread; [status] is the stored key (`notDone`, `done`). */
 data class MailThreadTask(

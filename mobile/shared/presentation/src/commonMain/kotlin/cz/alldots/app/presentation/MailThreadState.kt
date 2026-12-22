@@ -54,6 +54,25 @@ data class MailMessageItem(
     val bodyUnavailable: MailContentUnavailable?,
     val attachments: List<MailAttachmentItem>,
     val expanded: Boolean,
+    val ccNames: List<String> = emptyList(),
+    /** The body as sanitized HTML while [bodyPhase] is [MailBodyPhase.READY]; `null` for a message of plain text. */
+    val bodyHtml: String? = null,
+    val remoteImages: MailRemoteImages = MailRemoteImages.NONE,
+)
+
+/**
+ * The images of a message that lie on other servers, which learn from a request that the message was opened: there are
+ * none ([NONE]), [bodyHtml][MailMessageItem.bodyHtml] leaves them out ([BLOCKED]) until the person asks for them
+ * ([LOADING]), names them ([SHOWN]), or they could not be asked for ([FAILED]).
+ */
+enum class MailRemoteImages { NONE, BLOCKED, LOADING, SHOWN, FAILED }
+
+/** An unsent draft of the thread other than Semp's reply, to go on writing in the editor. */
+data class MailThreadDraft(
+    val id: String,
+    val date: String?,
+    val toNames: List<String>,
+    val preview: String,
 )
 
 /** A task made from the thread. [people] holds the names of the people of the conversation, joined by the app. */
@@ -102,6 +121,8 @@ data class MailThreadState(
     val creatingTask: Boolean = false,
     val actionFailed: Boolean = false,
     val actionRefusal: MailRefusal? = null,
+    /** The drafts of the thread besides [draft], oldest first. */
+    val otherDrafts: List<MailThreadDraft> = emptyList(),
 )
 
 enum class MailThreadMove { ARCHIVE, TRASH, RESTORE }
@@ -118,25 +139,51 @@ sealed interface MailThreadTarget {
 sealed interface MailThreadAction {
     data object Retry : MailThreadAction
     data object Refresh : MailThreadAction
+
+    /** Reads the thread again without marking it read, for a change nobody has seen yet. */
+    data object Reload : MailThreadAction
+
     /** Opens or closes a message; opening one whose body is only at the provider fetches it. */
     data class ToggleMessage(val emailId: String) : MailThreadAction
 
-    /** Fetches the body of a message that is only at the provider again, after it failed. */
-    data class LoadBody(val emailId: String) : MailThreadAction
+    /** What the thread asks the mail provider for: a body, its images, an attachment. */
+    sealed interface Fetch : MailThreadAction
+
+    /**
+     * Fetches the body of a message that is only at the provider again, after it failed; [remoteImages] reads any
+     * message again with the images that lie on other servers.
+     */
+    data class LoadBody(val emailId: String, val remoteImages: Boolean = false) : Fetch
 
     /** Saves an attachment of a message into Files. */
-    data class SaveAttachment(val emailId: String, val attachmentId: String) : MailThreadAction
+    data class SaveAttachment(val emailId: String, val attachmentId: String) : Fetch
     data object ToggleFlag : MailThreadAction
 
+    /** What the person does to be done with the thread; it closes the screen, except a move back to the inbox. */
+    sealed interface PutAway : MailThreadAction
+
+    /** Marks the thread unread again, which its opening had marked read. */
+    data object MarkUnread : PutAway
+
     /** Moves the thread to the archive or the trash, or back to the inbox. */
-    data class Move(val to: MailThreadMove) : MailThreadAction
+    data class Move(val to: MailThreadMove) : PutAway
+
+    /** What is done with the reply Semp prepared. */
+    sealed interface Drafting : MailThreadAction
+
+    /**
+     * Offers the draft [draftId] as Semp's reply, for a draft the thread does not name itself: one the mail provider has
+     * not got yet, or one that changed in the editor. A draft of another thread or of the person's own is not offered,
+     * and one that is gone leaves the thread.
+     */
+    data class ShowDraft(val draftId: String) : Drafting
 
     /** Sends Semp's draft with [body] as its text; a text other than the stored one is saved first. */
-    data class SendDraft(val body: String) : MailThreadAction
+    data class SendDraft(val body: String) : Drafting
     data object AddTask : MailThreadAction
 
     /** Saves [body] when it differs from the stored text, then opens Semp's draft in the editor. */
-    data class EditDraft(val body: String) : MailThreadAction
+    data class EditDraft(val body: String) : Drafting
 
     /** Asks the app to show [target]: a reply in the editor, a task of the thread or a saved attachment. */
     data class Open(val target: MailThreadTarget) : MailThreadAction

@@ -15,6 +15,10 @@ extension SharedScreenModelFactory {
         SharedMailComposeScreenModel(sdk.mail.composeViewModel(start: start.shared))
     }
 
+    public func makeMailDrafts() -> any MailDraftsScreenModel {
+        SharedMailDraftsScreenModel(sdk.mail.draftsViewModel())
+    }
+
     public func makeMailFolders() -> any MailFoldersScreenModel {
         SharedMailFoldersScreenModel(sdk.mail.foldersViewModel())
     }

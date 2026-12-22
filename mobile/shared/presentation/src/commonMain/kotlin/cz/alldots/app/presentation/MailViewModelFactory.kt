@@ -19,8 +19,8 @@ import kotlin.native.HiddenFromObjC
 
 /**
  * Creates the mail ViewModels, whose constructors are internal, for the SDK in the umbrella module. Hidden from
- * Objective-C and Swift so that the repositories it takes stay out of the exported native API. The mailbox screens
- * and the thread list follow the mail changes the server reports through [sync]; the thread list keeps its rows in
+ * Objective-C and Swift so that the repositories it takes stay out of the exported native API. The mailbox screens,
+ * the drafts and the thread list follow the mail changes the server reports through [sync]; the thread list keeps its rows in
  * [threadLists].
  */
 @OptIn(ExperimentalObjCRefinement::class)
@@ -57,6 +57,9 @@ class MailViewModelFactory(
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel =
         MailComposeViewModel(start, drafts, mailboxes)
+
+    fun draftsViewModel(): MailDraftsViewModel =
+        MailDraftsViewModel(drafts, merge(changes, sync.changes(SyncTopic.MAIL_ACCOUNTS)))
 
     fun foldersViewModel(): MailFoldersViewModel =
         MailFoldersViewModel(mail, mailboxes, sync.changes(SyncTopic.MAIL_ACCOUNTS))

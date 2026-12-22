@@ -120,6 +120,7 @@ private extension MacAppComposition {
         case .signedOut:
             models.stopLiveUpdates()
             undo.manager.removeAllActions()
+            MacOpenWork.shared.sessionEnded()
             shell?.forgetPerson()
             shell = nil
             person = nil
@@ -132,6 +133,7 @@ private extension MacAppComposition {
     func enter(_ user: SessionUser) {
         guard person != user else { return }
         if shell != nil {
+            MacOpenWork.shared.sessionEnded()
             shell?.forgetPerson()
             shell = nil
         }
