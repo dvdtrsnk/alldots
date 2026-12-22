@@ -42,6 +42,7 @@ import {
   type CalendarSyncAdapter,
   type CalendarSyncAdapterRegistry,
   type CalendarSyncWindow,
+  type PutRemoteEventResult,
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventFields,
@@ -616,7 +617,7 @@ async function createRemote(
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
   const content = { ref: null, fields, icalUid, createKey: context.eventItemId };
-  let ref: RemoteEventRef;
+  let ref: PutRemoteEventResult;
   try {
     ref = await adapter.putEvent(
       endpoint.remote,
@@ -658,7 +659,8 @@ async function createRemote(
       remoteId: ref.remoteId,
       href: ref.href,
       etag: ref.etag,
-      baseSnapshot: snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [] }),
+      // The UID the provider holds: what a copy of the Event in another account is found by.
+      baseSnapshot: snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [], icalUid: ref.icalUid }),
     });
     return "sent";
   });

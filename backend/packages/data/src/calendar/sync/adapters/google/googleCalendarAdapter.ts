@@ -12,6 +12,7 @@ import {
   CalendarSyncEventConflictError,
   CalendarSyncProviderError,
   CalendarSyncWriteUnsupportedError,
+  reportedIcalUid,
   type AttendeeChange,
   type CalendarChanges,
   type CalendarSyncAccount,
@@ -20,6 +21,7 @@ import {
   type CalendarSyncWindow,
   type InvitationResponse,
   type PutRemoteEventInput,
+  type PutRemoteEventResult,
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventRef,
@@ -143,9 +145,14 @@ export function googleEventIdOf(calendarRemoteId: string, createKey: string, gen
   return id;
 }
 
-function refOfWritten(body: unknown): RemoteEventRef {
+function refOfWritten(body: unknown): PutRemoteEventResult {
   const written = parseGoogleBody(googleEventSchema, body);
-  return { remoteId: written.id, href: null, etag: written.etag ?? null };
+  return {
+    remoteId: written.id,
+    href: null,
+    etag: written.etag ?? null,
+    icalUid: reportedIcalUid(written.iCalUID),
+  };
 }
 
 function invalidResponse(message: string): CalendarSyncProviderError {
@@ -269,7 +276,11 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     };
   }
 
-  async putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef> {
+  async putEvent(
+    calendar: RemoteCalendar,
+    event: PutRemoteEventInput,
+    signal: AbortSignal,
+  ): Promise<PutRemoteEventResult> {
     const { fields } = event;
     let ref = event.ref;
     if (ref === null && fields.recurrenceId !== null) {
@@ -302,7 +313,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     created: Record<string, unknown>,
     body: Record<string, unknown>,
     signal: AbortSignal,
-  ): Promise<RemoteEventRef> {
+  ): Promise<PutRemoteEventResult> {
     for (let generation = 0; generation < MAX_CREATE_ID_GENERATIONS; generation += 1) {
       const id = googleEventIdOf(calendar.remoteId, createKey, generation);
       const answer = await this.http.request(
@@ -343,7 +354,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     createKey: string | null,
     body: Record<string, unknown>,
     signal: AbortSignal,
-  ): Promise<RemoteEventRef> {
+  ): Promise<PutRemoteEventResult> {
     const marked =
       createKey === null ? body : { ...body, extendedProperties: { private: { [CREATE_KEY_PROPERTY]: createKey } } };
     const answer = await this.http.request(
@@ -392,7 +403,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       | { method: "POST"; body: Record<string, unknown> }
       | { method: "PATCH"; eventId: string; body: Record<string, unknown>; ifMatch: string | null },
     signal: AbortSignal,
-  ): Promise<RemoteEventRef> {
+  ): Promise<PutRemoteEventResult> {
     const query = new URLSearchParams({ sendUpdates: "none" });
     const patch = write.method === "PATCH";
     const { status, body } = await this.http.request(

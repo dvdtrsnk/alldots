@@ -7,6 +7,7 @@ import { logger } from "../../../logger.js";
 import {
   CalendarSyncEventConflictError,
   CalendarSyncWriteUnsupportedError,
+  reportedIcalUid,
   type CalendarChanges,
   type CalendarSyncAccount,
   type CalendarSyncAdapter,
@@ -14,6 +15,7 @@ import {
   type CalendarSyncWindow,
   type RemoteCalendar,
   type RemoteEvent,
+  type PutRemoteEventResult,
   type RemoteEventRef,
 } from "../../adapter.js";
 import {
@@ -219,6 +221,12 @@ function edited<T>(edit: () => T): T {
   }
 }
 
+/** The answer of a write: every event of a resource has the resource's UID, which an override's id holds with its start. */
+function answerOf(remoteId: string, href: URL, etag: string | null): PutRemoteEventResult {
+  const uid = parseOverrideRemoteId(remoteId)?.[0] ?? remoteId;
+  return { remoteId, href: href.href, etag, icalUid: reportedIcalUid(uid) };
+}
+
 /**
  * `account.serverSettings` must be set: an `imap` account has its user name there. Every method opens its own session
  * (HTTP clients closed when it settles) under the pass's `signal`.
@@ -287,7 +295,7 @@ export function createCalDavAdapter(
           const uid = icalUid || name;
           const href = new URL(`${name}.ics`, url);
           const outcome = await createResource(s, href, serializeNewResource(uid, fields));
-          if (outcome.kind === "written") return { remoteId: uid, href: href.href, etag: outcome.etag };
+          if (outcome.kind === "written") return answerOf(uid, href, outcome.etag);
           if (!createKey) throw new CalendarSyncEventConflictError();
           // The resource of an earlier attempt: these fields are written onto it.
           const existing = await fetchResource(s, href);
@@ -295,7 +303,7 @@ export function createCalDavAdapter(
           const { text, remoteId } = edited(() => updateResource(existing.text, fields));
           const replaced = await replaceResource(s, href, text, existing.etag);
           if (replaced.kind !== "written") throw new CalendarSyncEventConflictError();
-          return { remoteId, href: href.href, etag: replaced.etag };
+          return answerOf(remoteId, href, replaced.etag);
         }
         const href = eventHref(ref);
         const current = await fetchResource(s, href);
@@ -305,7 +313,7 @@ export function createCalDavAdapter(
         const { text, remoteId } = edited(() => updateResource(current.text, fields));
         const outcome = await replaceResource(s, href, text, current.etag);
         if (outcome.kind !== "written") throw new CalendarSyncEventConflictError();
-        return { remoteId, href: href.href, etag: outcome.etag };
+        return answerOf(remoteId, href, outcome.etag);
       }),
 
     getEvent: (_calendar, ref, { signal }) =>

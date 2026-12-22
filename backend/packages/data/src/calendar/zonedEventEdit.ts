@@ -1,6 +1,7 @@
 // A user or agent edits an Event's times as the tenant's wall clock, the way every client shows them. An Event with a
 // zone of its own (a synced one) stores its times in that zone, so an edit is converted there before it is stored:
 // the Event keeps its zone, and the times not edited keep their instant.
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ItemPreWritePreparation, ItemPreWriteTransform } from "../chokePoint/hooks.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { deriveTaskTime } from "../tasks/deriveTaskTime.js";
@@ -23,13 +24,21 @@ function readSchedule(properties: Record<string, unknown>): Schedule | undefined
   return { date, endDate: typeof endDate === "string" ? endDate : null, timeFrom, timeTo };
 }
 
+const eventZoneScope = new AsyncLocalStorage<true>();
+
+/** Runs `fn`, whose Event updates carry times in the Event's own zone, such as those an occurrence takes from its series. */
+export function withTimesInEventZone<T>(fn: () => Promise<T>): Promise<T> {
+  return eventZoneScope.run(true, fn);
+}
+
 /**
  * Runs after the Events time transform, on its normalized patch. Only a user's or agent's update of a timed Event
  * whose zone differs from the tenant's is converted: the stored times are shown in the tenant's zone, the patched
  * ones laid over them, and the result converted back. An all-day result names days, which are not moved. The
- * calendar sync and other system writers store their values as sent.
+ * calendar sync and other system writers store their values as sent, and so does an update in `withTimesInEventZone`.
  */
 export const zonedEventEditTransform: ItemPreWriteTransform = async ({ client, stored, patch, writer }) => {
+  if (eventZoneScope.getStore() === true) return patch;
   if (stored === null || (writer.writerKind !== "user" && writer.writerKind !== "agent")) return patch;
   if (!SCHEDULE_KEYS.some((key) => Object.hasOwn(patch, key))) return patch;
   const zone = readEventTimeZone(stored.properties);

@@ -519,7 +519,12 @@ describe("CalDAV adapter against a fake server", () => {
 
     const written = await caldav.putEvent(work, { ref: master, fields: master.fields, base: master.fields }, signal());
     const afterMaster = server.resource("work", "standup.ics");
-    expect(written).toEqual({ remoteId: "standup-uid", href: master.href, etag: afterMaster?.etag });
+    expect(written).toEqual({
+      remoteId: "standup-uid",
+      href: master.href,
+      etag: afterMaster?.etag,
+      icalUid: "standup-uid",
+    });
     const overrideRef = { remoteId: override.remoteId, href: override.href, etag: written.etag };
     await caldav.putEvent(work, { ref: overrideRef, fields: override.fields, base: override.fields }, signal());
 
@@ -543,7 +548,7 @@ describe("CalDAV adapter against a fake server", () => {
       { ref: null, fields: STANDUP_FIELDS, icalUid: "standup-0f4c@alldots" },
       signal(),
     );
-    expect(created.remoteId).toBe("standup-0f4c@alldots");
+    expect(created).toMatchObject({ remoteId: "standup-0f4c@alldots", icalUid: "standup-0f4c@alldots" });
     expect(created.href).toMatch(new RegExp(`^${work.url}[0-9a-f-]{36}\\.ics$`));
     const file = created.href?.slice(work.url?.length ?? 0) ?? "";
     expect(server.resource("work", file)?.text).toContain("BEGIN:VTIMEZONE");
@@ -553,7 +558,10 @@ describe("CalDAV adapter against a fake server", () => {
       { ref: created, fields: LATE_STANDUP_FIELDS, base: STANDUP_FIELDS },
       signal(),
     );
-    expect(override.remoteId).toBe(JSON.stringify([created.remoteId, "2026-11-25T09:00"]));
+    expect(override).toMatchObject({
+      remoteId: JSON.stringify([created.remoteId, "2026-11-25T09:00"]),
+      icalUid: "standup-0f4c@alldots",
+    });
 
     const events = byRemoteId((await caldav.fetchChanges(work, null, fetchOptions())).upserts);
     expect(events.get(created.remoteId)?.fields).toEqual(STANDUP_FIELDS);
@@ -572,6 +580,7 @@ describe("CalDAV adapter against a fake server", () => {
     expect(override).toMatchObject({
       remoteId: JSON.stringify([series.remoteId, "2026-11-25T09:00"]),
       href: series.href,
+      icalUid: series.remoteId,
     });
 
     const options = { window: WINDOW, signal: signal() };
@@ -630,7 +639,13 @@ describe("CalDAV adapter against a fake server", () => {
       { ref: null, fields: { ...lunch.fields, name: "Brunch" }, createKey },
       signal(),
     );
-    expect(repeated).toEqual({ remoteId: created.remoteId, href: created.href, etag: expect.any(String) });
+    expect(repeated).toEqual({
+      remoteId: created.remoteId,
+      href: created.href,
+      etag: expect.any(String),
+      icalUid: created.remoteId,
+    });
+    expect(created.icalUid).toBe(created.remoteId);
     expect(repeated.etag).not.toBe(created.etag);
     expect(server.files("work")).toHaveLength(before + 1);
     const name = created.href?.slice(work.url?.length ?? 0) ?? "";
@@ -639,6 +654,35 @@ describe("CalDAV adapter against a fake server", () => {
     const other = await caldav.putEvent(work, { ref: null, fields: lunch.fields, createKey: randomUUID() }, signal());
     expect(other.href).not.toBe(created.href);
     expect(other.remoteId).not.toBe(created.remoteId);
+  });
+
+  it("answers a repeated create with the UID of the resource it writes onto, not the one it was sent with", async () => {
+    const caldav = adapter();
+    const work = await calendarNamed(caldav, "Work");
+    const lunch = eventNamed((await caldav.fetchChanges(work, null, fetchOptions())).upserts, "Lunch");
+    const create = { ref: null, fields: lunch.fields, createKey: randomUUID(), icalUid: "sent-uid" };
+    const created = await caldav.putEvent(work, create, signal());
+    expect(created.icalUid).toBe("sent-uid");
+    const file = created.href?.slice(work.url?.length ?? 0) ?? "";
+    server.putResource("work", file, singleIcs("kept-uid", "Lunch"));
+
+    expect(await caldav.putEvent(work, create, signal())).toEqual({
+      remoteId: "kept-uid",
+      href: created.href,
+      etag: server.resource("work", file)?.etag,
+      icalUid: "kept-uid",
+    });
+    expect(propertyLines(server.resource("work", file)?.text ?? "", ["UID"])).toEqual(["UID:kept-uid"]);
+  });
+
+  it.each([
+    { what: "a UID of the longest length a sync reads", sent: "u".repeat(2048), icalUid: "u".repeat(2048) },
+    { what: "no UID for a longer one", sent: "u".repeat(2049), icalUid: null },
+  ])("answers a create with $what", async ({ sent, icalUid }) => {
+    const caldav = adapter();
+    const work = await calendarNamed(caldav, "Work");
+    const created = await caldav.putEvent(work, { ref: null, fields: STANDUP_FIELDS, icalUid: sent }, signal());
+    expect(created).toMatchObject({ remoteId: sent, icalUid });
   });
 
   it("deletes a single Event with If-Match and cancels one occurrence inside its series", async () => {

@@ -12,6 +12,7 @@ import {
   type InvitationResponse,
   type SeriesOccurrence,
   type PutRemoteEventInput,
+  type PutRemoteEventResult,
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventFields,
@@ -74,6 +75,8 @@ export class FakeCalendarProvider {
    * the answer (a lost one).
    */
   beforeNextPutAnswer: ((ref: RemoteEventRef) => Promise<void>) | null = null;
+  /** The UID a new Event gets whatever the one it was sent with, as Microsoft assigns them; the sent one when `null`. */
+  assignIcalUid: (() => string) | null = null;
 
   addCalendar(calendar: RemoteCalendar): void {
     this.calendars.set(calendar.remoteId, { calendar, events: new Map(), tombstones: new Map(), created: new Map() });
@@ -152,12 +155,13 @@ export class FakeCalendarProvider {
   }
 
   /** A conditional write: a stored Event whose etag differs from `ref.etag`, or one that is gone, is a conflict. */
-  private adapterPut(calendarRemoteId: string, input: PutRemoteEventInput): RemoteEventRef {
+  private adapterPut(calendarRemoteId: string, input: PutRemoteEventInput): PutRemoteEventResult {
     this.throwPendingWriteFailure();
     const stored = this.calendarOf(calendarRemoteId);
     let remoteId: string;
     let previous: RemoteEvent | undefined;
     let seriesRemoteId: string | null = null;
+    let icalUid: string | null = null;
     if (input.ref !== null) {
       previous = stored.events.get(input.ref.remoteId)?.event;
       if (!previous || previous.etag !== input.ref.etag) throw new CalendarSyncEventConflictError();
@@ -167,6 +171,7 @@ export class FakeCalendarProvider {
       if (!input.seriesRef || !stored.events.has(input.seriesRef.remoteId)) throw new CalendarSyncEventConflictError();
       seriesRemoteId = input.seriesRef.remoteId;
       remoteId = `${seriesRemoteId}@${input.fields.recurrenceId}`;
+      icalUid = stored.events.get(seriesRemoteId)?.event.icalUid ?? null;
     } else {
       // A create repeated for the same local Event writes onto the Event the first one made, as Google and CalDAV do.
       const earlier = input.createKey ? stored.created.get(input.createKey) : undefined;
@@ -175,6 +180,7 @@ export class FakeCalendarProvider {
         remoteId = earlier;
       } else {
         remoteId = input.icalUid || `fake-${this.version + 1}`;
+        icalUid = this.assignIcalUid?.() ?? (input.icalUid || null);
         if (stored.events.has(remoteId)) throw new CalendarSyncEventConflictError();
       }
       if (input.createKey) stored.created.set(input.createKey, remoteId);
@@ -188,11 +194,12 @@ export class FakeCalendarProvider {
       fields: input.fields,
       organizer: previous?.organizer ?? null,
       attendees: previous?.attendees ?? [],
+      icalUid: previous?.icalUid ?? icalUid,
     };
     stored.events.set(remoteId, { event, version: this.version });
     stored.tombstones.delete(remoteId);
     this.writes.push({ kind: "put", calendarRemoteId, remoteId });
-    return { remoteId, href: null, etag: event.etag };
+    return { remoteId, href: null, etag: event.etag, icalUid: event.icalUid };
   }
 
   /**

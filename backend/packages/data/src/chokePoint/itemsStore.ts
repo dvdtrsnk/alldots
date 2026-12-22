@@ -294,6 +294,19 @@ export async function findIdempotentReplay(
   return item;
 }
 
+/** The idempotency key the item was created under; `null` when it has none, or when the key names another item by now. */
+export async function getItemIdempotencyKey(
+  client: Queryable,
+  databaseId: string,
+  itemId: string,
+): Promise<string | null> {
+  const { rows } = await client.query<{ key: string }>(
+    "SELECT key FROM idempotency_keys WHERE database_id = $1 AND item_id = $2 ORDER BY key LIMIT 1",
+    [databaseId, itemId],
+  );
+  return rows[0]?.key ?? null;
+}
+
 export interface UpdateItemInput {
   databaseId: string;
   itemId: string;

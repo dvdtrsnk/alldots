@@ -5,6 +5,9 @@
 // member's copies of every Event that has another member's source of truth or lost its own. After a member's copies are
 // handled, an Event without a source of truth gets the successor that qualifies (`calendarSourceTakeover.ts`).
 //
+// Before it pairs anyone, `{ eventId }` finishes or undoes the attach a request left half done
+// (`settleSpaceEventAttach`), so no copy is paired with an Event whose source has no provider event behind it.
+//
 // Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing, the space
 // takes the member's answer to an invitation as their `response` on the Event, and the personal tenant pairs the copies.
 // The last one pairs as the sync does: under the membership's share lock it writes the binding, moves the remote states
@@ -41,7 +44,12 @@ import {
   listEventIdsToPairFor,
   type BindingRole,
 } from "../calendarBindingStore.js";
-import { hasLinkedContent, listLiveExceptionIds, removePersonalItems } from "../calendarBinding.js";
+import {
+  hasLinkedContent,
+  listLiveExceptionIds,
+  removePersonalItems,
+  settleSpaceEventAttach,
+} from "../calendarBinding.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { takeOverSpaceEventSource } from "../calendarSourceTakeover.js";
 import { proposeMergesOfSpaceEvent } from "../eventMergeProposals.js";
@@ -49,7 +57,6 @@ import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import { listSeriesOccurrences } from "./boundEventPairing.js";
 import {
   bindEventRemoteStates,
-  getAccountOfCalendar,
   getEventAccountCalendar,
   getEventRemoteState,
   listEventRemoteStatesByIcalUid,
@@ -57,7 +64,7 @@ import {
   type CalendarSyncIds,
 } from "./calendarSyncStore.js";
 import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
-import { accountOwnAddresses, invitationOf, lockInvitationOfEvent } from "./syncedInvitations.js";
+import { copyRoleOf, lockInvitationOfEvent } from "./syncedInvitations.js";
 
 const payloadSchema = z.union([z.strictObject({ eventId: z.uuid() }), z.strictObject({ userId: z.uuid() })]);
 
@@ -175,19 +182,6 @@ async function readWork(
   return work;
 }
 
-async function roleOf(
-  client: PoolClient,
-  ids: CalendarSyncIds,
-  calendarItemId: string,
-  event: z.infer<typeof baseSnapshotSchema> & { remoteId: string; href: string | null; etag: string | null },
-): Promise<PersonalCopy["role"]> {
-  const accountItemId = await getAccountOfCalendar(client, ids, calendarItemId);
-  const account = accountItemId === null ? null : await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
-  if (account === null) return "observer";
-  const ownAddresses = new Set(await accountOwnAddresses(client, account.id, account.properties));
-  return invitationOf(event, ownAddresses) === null ? "observer" : "attendee";
-}
-
 function answerOf(status: unknown): NonNullable<PersonalCopy["invitation"]>["answer"] {
   return ANSWERS.find((answer) => answer === status) ?? null;
 }
@@ -220,7 +214,7 @@ export async function readCopy(
   if (invitation !== null && (await hasPageContent(client, [invitation.id]))) return "linkedContent";
   return {
     calendarItemId: state.calendarItemId,
-    role: await roleOf(client, ids, state.calendarItemId, {
+    role: await copyRoleOf(client, ids, state.calendarItemId, {
       ...snapshot.data,
       remoteId: state.remoteId,
       href: state.href,
@@ -387,6 +381,7 @@ export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: u
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");
   const spaceId = scope.tenantId;
+  if ("eventId" in input) await settleSpaceEventAttach(pool, spaceId, input.eventId);
   const work = await withTransaction(pool, (client) => readWork(client, spaceId, input));
   let spaceName: string | undefined;
   for (const { event, members } of work) {

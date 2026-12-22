@@ -2,22 +2,37 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
+import { DateTime } from "luxon";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
+import { splitEventSeries } from "../calendar/eventSeriesFuture.js";
+import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
+import { readSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
+import type { RemoteEvent } from "../calendar/sync/adapter.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
+import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
+import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, setRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
+import { getSystemSettingsDatabaseId, getSystemSettingsItemId, getSystemTimezone } from "../systemSettings.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, getCalendarWriteThrough, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
-import { FakeCalendarProvider, remoteEvent, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
+import { updateSpace } from "../tenancy/updateSpace.js";
+import {
+  FakeCalendarProvider,
+  remoteEvent,
+  runAccountSyncPass,
+  syncAccountCalendars,
+} from "../testSupport/accountCalendarFixture.js";
 import {
   CalendarHttpProviders,
   GOOGLE_REMINDERS,
@@ -658,5 +673,324 @@ describe("the member's switch", () => {
     );
 
     expect(await read()).toBe(false);
+  });
+});
+
+describe("the zone of an Event in a space whose zone is not its member's", () => {
+  const DAY = "2026-12-10";
+  const RANGE = { from: "2026-12-01", to: "2026-12-31", shape: "full" } as const;
+
+  /** A space in America/New_York of a member and an observer in Europe/Prague, each with a calendar `work`. */
+  async function newZonedWorld() {
+    const owner = await newUser();
+    const member = await newUser();
+    const observer = await newUser();
+    const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Overseas" });
+    await setZone(space, owner, "America/New_York");
+    await runAsSystem("test", () =>
+      withTransaction(pool, async (client) => {
+        await activateMembership(client, space, member.userId, "editor");
+        await activateMembership(client, space, observer.userId, "editor");
+      }),
+    );
+    expect(await inTenant(member.tenantId, getSystemTimezone)).toBe("Europe/Prague");
+    expect(await inTenant(space, getSystemTimezone)).toBe("America/New_York");
+    const fake = provider();
+    const accountId = await syncAccountCalendars(pool, member.tenantId, member.userId, fake);
+    return { owner, member, observer, space, fake, accountId };
+  }
+  type ZonedWorld = Awaited<ReturnType<typeof newZonedWorld>>;
+
+  const setZone = (space: string, owner: Member, timezone: string) =>
+    updateSpace(pool, { spaceId: space, actorUserId: owner.userId, update: { timezone } });
+
+  /** Creates an Event in the member's calendar in the app and sends it to the provider; answers its remote id. */
+  async function createAndPush(zoned: ZonedWorld, properties: Record<string, unknown>): Promise<string> {
+    const { rows } = await admin.query(
+      "SELECT calendar_item_id AS id FROM calendar_remote_state WHERE tenant_id = $1 AND remote_id = 'work'",
+      [zoned.member.tenantId],
+    );
+    const created = await inTenant(zoned.member.tenantId, (client) =>
+      createEventInCalendar(client, { properties }, idRow.parse(rows[0]).id, {
+        writer: USER_WRITER,
+        actingUserId: zoned.member.userId,
+      }),
+    );
+    expect(
+      await runInTenant(zoned.member.tenantId, () =>
+        handleCalendarEventPushTask(pool, { eventItemId: created.id }, { adapters: zoned.fake.registry() }),
+      ),
+    ).toEqual({ kind: "sent", operation: "create" });
+    const [remote] = zoned.fake.events("work").filter((event) => event.fields.name === properties.name);
+    if (remote === undefined) throw new Error("the event was not sent");
+    return remote.remoteId;
+  }
+
+  async function sync(zoned: ZonedWorld, event: RemoteEvent): Promise<void> {
+    zoned.fake.putEvent("work", event);
+    await runAccountSyncPass(pool, zoned.member.tenantId, zoned.accountId, zoned.fake);
+  }
+
+  async function attachRemote(zoned: ZonedWorld, remoteId: string): Promise<string> {
+    const { rows } = await admin.query(
+      "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+      [zoned.member.tenantId, remoteId],
+    );
+    const { eventId } = await attachEventToSpace(pool, {
+      userId: zoned.member.userId,
+      eventId: idRow.parse(rows[0]).id,
+      spaceId: zoned.space,
+      projectId: null,
+      privateDetails: false,
+    });
+    return eventId;
+  }
+
+  const propertiesOf = async (itemId: string) => {
+    const { rows } = await admin.query(
+      "SELECT id, deleted_at IS NOT NULL AS deleted, properties FROM items WHERE id = $1",
+      [itemId],
+    );
+    return itemRow.parse(rows[0]).properties;
+  };
+
+  /** The start of every Event the tenant's timeline shows, in the tenant's zone. */
+  const starts = (tenantId: string) =>
+    inTenant(tenantId, async (client) =>
+      (await readCalendarTimeline(client, RANGE)).items.flatMap((item) =>
+        item.kind === "event" ? [`${item.date} ${item.timeFrom ?? "all day"}`] : [],
+      ),
+    );
+
+  const instantIn = (zone: string, start: string) =>
+    DateTime.fromFormat(start, "yyyy-MM-dd HH:mm", { zone }).toMillis();
+
+  async function editAndPush(zoned: ZonedWorld, eventId: string, patch: Record<string, unknown>) {
+    const databaseIdOfEvents = await databaseId(zoned.space, EVENTS_MODULE_ID);
+    await runInSpace(zoned.space, { userId: zoned.member.userId, role: "editor" }, () =>
+      chokePoint.updateItem(
+        { databaseId: databaseIdOfEvents, itemId: eventId, propertiesPatch: patch },
+        zoned.member.userId,
+        zoned.member.userId,
+        USER_WRITER,
+      ),
+    );
+    return runInTenant(zoned.space, () =>
+      handleCalendarBoundEventPushTask(pool, { eventItemId: eventId }, { adapters: zoned.fake.registry() }),
+    );
+  }
+
+  it("is the member's for an Event made in Alldots, in the timeline, the feed and what a change sends", async () => {
+    const zoned = await newZonedWorld();
+    const remoteId = await createAndPush(zoned, { name: "Call", date: DAY, timeFrom: "10:00", timeTo: "11:00" });
+    const writes = zoned.fake.writes.length;
+
+    const eventId = await attachRemote(zoned, remoteId);
+
+    expect(await propertiesOf(eventId)).toMatchObject({ timeFrom: "10:00", timeZone: "Europe/Prague" });
+    expect(await starts(zoned.space)).toEqual([`${DAY} 04:00`]);
+    const feed = await inTenant(zoned.space, (client) =>
+      readSpaceCalendarFeed(client, new Date("2026-12-01T08:00:00Z")),
+    );
+    expect(feed).toContain("DTSTART:20261210T090000Z");
+    expect(zoned.fake.writes).toHaveLength(writes);
+
+    expect(await editAndPush(zoned, eventId, { name: "Weekly call" })).toEqual({ kind: "sent", operation: "update" });
+    expect(zoned.fake.event("work", remoteId).fields).toMatchObject({
+      name: "Weekly call",
+      date: DAY,
+      timeFrom: "10:00",
+      timeTo: "11:00",
+      timeZone: "Europe/Prague",
+    });
+
+    await editAndPush(zoned, eventId, { timeFrom: "11:00", timeTo: "12:00" });
+    expect(zoned.fake.event("work", remoteId).fields).toMatchObject({
+      date: DAY,
+      timeFrom: "17:00",
+      timeTo: "18:00",
+      timeZone: "Europe/Prague",
+    });
+    expect(await starts(zoned.space)).toEqual([`${DAY} 11:00`]);
+  });
+
+  it("is the one its provider got it in, not the member's own after that changed", async () => {
+    const zoned = await newZonedWorld();
+    const remoteId = await createAndPush(zoned, { name: "Call", date: DAY, timeFrom: "10:00", timeTo: "11:00" });
+    const settings = await inTenant(zoned.member.tenantId, async (client) => ({
+      databaseId: await getSystemSettingsDatabaseId(client),
+      itemId: await getSystemSettingsItemId(client),
+    }));
+    await runInTenant(zoned.member.tenantId, () =>
+      chokePoint.updateItem({ ...settings, propertiesPatch: { timezone: "Asia/Tokyo" } }),
+    );
+    expect(await inTenant(zoned.member.tenantId, getSystemTimezone)).toBe("Asia/Tokyo");
+
+    const eventId = await attachRemote(zoned, remoteId);
+
+    expect(await propertiesOf(eventId)).toMatchObject({ timeFrom: "10:00", timeZone: "Europe/Prague" });
+  });
+
+  it.each([{ seriesZone: null }, { seriesZone: "Europe/London" }])(
+    "keeps the instants of a series in zone $seriesZone and of its exception without a zone",
+    async ({ seriesZone }) => {
+      const zoned = await newZonedWorld();
+      const at = { timeFrom: "09:00", timeTo: "09:30" };
+      zoned.fake.putEvent(
+        "work",
+        remoteEvent("swim", {
+          name: "Swim",
+          date: "2026-12-02",
+          ...at,
+          timeZone: seriesZone,
+          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+        }),
+      );
+      await sync(
+        zoned,
+        remoteEvent(
+          "swim-1",
+          {
+            name: "Swim (late)",
+            date: "2026-12-09",
+            timeFrom: "12:00",
+            timeTo: "12:30",
+            recurrenceId: "2026-12-09T09:00",
+          },
+          { seriesRemoteId: "swim" },
+        ),
+      );
+      const zone = seriesZone ?? "Europe/Prague";
+
+      await attachRemote(zoned, "swim");
+
+      const expected = [
+        "2026-12-02 09:00",
+        "2026-12-09 12:00",
+        "2026-12-16 09:00",
+        "2026-12-23 09:00",
+        "2026-12-30 09:00",
+      ];
+      expect((await starts(zoned.space)).map((start) => instantIn("America/New_York", start))).toEqual(
+        expected.map((start) => instantIn(zone, start)),
+      );
+    },
+  );
+
+  it.each([
+    { prague: ["10:00", "11:00"], later: { timeFrom: "05:00", timeTo: "06:00" }, laterInPrague: "11:00" },
+    // The day before in New York.
+    { prague: ["01:00", "02:00"], later: { timeFrom: "20:00", timeTo: "21:00" }, laterInPrague: "02:00" },
+  ])(
+    "stays with the stored occurrences and the split of a series made at $prague.0 in Alldots",
+    async ({ prague: [timeFrom, timeTo], later, laterInPrague }) => {
+      const zoned = await newZonedWorld();
+      const remoteId = await createAndPush(zoned, {
+        name: "Swim",
+        date: "2026-12-02",
+        timeFrom,
+        timeTo,
+        recurrence: { kind: "weekdays", days: ["wed"] },
+      });
+      const seriesId = await attachRemote(zoned, remoteId);
+      const asUser = <T>(userId: string, work: (client: PoolClient) => Promise<T>) =>
+        runInSpace(zoned.space, { userId, role: "editor" }, () => withTransaction(pool, work));
+      const instants = async () =>
+        (await starts(zoned.space)).map((start) => instantIn("America/New_York", start)).sort((a, b) => a - b);
+      const inPrague = (days: string[], time: string) =>
+        days.map((day) => instantIn("Europe/Prague", `2026-12-${day} ${time}`));
+      const weeks = ["02", "09", "16", "23", "30"];
+      expect(await instants()).toEqual(inPrague(weeks, timeFrom ?? ""));
+
+      for (const occurrenceDate of ["2026-12-09", "2026-12-23"]) {
+        const { created } = await asUser(zoned.member.userId, (client) =>
+          materializeEventOccurrence(client, {
+            seriesId,
+            occurrenceDate,
+            options: { writer: USER_WRITER, actingUserId: zoned.member.userId },
+          }),
+        );
+        expect(created).toBe(true);
+      }
+      expect(await instants()).toEqual(inPrague(weeks, timeFrom ?? ""));
+
+      await editAndPush(zoned, seriesId, later);
+      expect(await instants()).toEqual(inPrague(weeks, laterInPrague));
+
+      await runAsSystem("test", () => leaveSpace(pool, zoned.space, zoned.member.userId));
+      await asUser(zoned.observer.userId, (client) =>
+        splitEventSeries(client, {
+          seriesId,
+          from: "2026-12-16",
+          to: "2026-12-17",
+          userId: zoned.observer.userId,
+        }),
+      );
+      expect(await instants()).toEqual(inPrague(["02", "09", "17", "24", "31"], laterInPrague));
+    },
+  );
+
+  it("is the space's for a time given in the space to an all-day Event, also after the space's zone changed", async () => {
+    const zoned = await newZonedWorld();
+    await sync(zoned, remoteEvent("trip", { name: "Trip", date: DAY }, { icalUid: "trip@provider.example" }));
+    const eventId = await attachRemote(zoned, "trip");
+    const observerFake = provider();
+    const copy = remoteEvent("trip-b", { name: "Trip", date: DAY }, { icalUid: "trip@provider.example" });
+    observerFake.putEvent("work", copy);
+    const observerAccount = await syncAccountCalendars(
+      pool,
+      zoned.observer.tenantId,
+      zoned.observer.userId,
+      observerFake,
+    );
+    const { rows } = await admin.query(
+      "SELECT role FROM space_event_bindings WHERE event_id = $1 AND user_id = $2 AND state = 'active'",
+      [eventId, zoned.observer.userId],
+    );
+    expect(z.array(z.object({ role: z.string() })).parse(rows)).toEqual([{ role: "observer" }]);
+    const sent = () => zoned.fake.event("work", "trip").fields;
+    /** The observer's calendar shows what the provider got, as a shared calendar does. */
+    const observe = async () => {
+      observerFake.putEvent("work", { ...copy, etag: `"${randomUUID()}"`, sequence: null, fields: sent() });
+      await runAccountSyncPass(pool, zoned.observer.tenantId, observerAccount, observerFake);
+    };
+
+    await editAndPush(zoned, eventId, { timeFrom: "10:00", timeTo: "11:00" });
+    expect(sent()).toMatchObject({ date: DAY, timeFrom: "10:00", timeZone: "America/New_York" });
+    await editAndPush(zoned, eventId, { timeFrom: "12:00", timeTo: "13:00" });
+    expect(sent()).toMatchObject({ date: DAY, timeFrom: "12:00", timeZone: "America/New_York" });
+
+    await setZone(zoned.space, zoned.owner, "Asia/Tokyo");
+    await editAndPush(zoned, eventId, { timeFrom: "15:00", timeTo: "16:00" });
+    expect(sent()).toMatchObject({ date: DAY, timeFrom: "15:00", timeZone: "Asia/Tokyo" });
+    await observe();
+    expect(await starts(zoned.space)).toEqual([`${DAY} 15:00`]);
+  });
+
+  it("is an Event's own when it has one, and none for an all-day Event", async () => {
+    const zoned = await newZonedWorld();
+    zoned.fake.putEvent("work", remoteEvent("fair", { name: "Fair", date: DAY }));
+    await sync(
+      zoned,
+      remoteEvent("flight", { name: "Flight", date: DAY, timeFrom: "09:00", timeTo: "10:00", timeZone: "Asia/Tokyo" }),
+    );
+    const flightId = await attachRemote(zoned, "flight");
+    const fairId = await attachRemote(zoned, "fair");
+    expect((await propertiesOf(fairId)).timeZone ?? null).toBeNull();
+
+    await editAndPush(zoned, flightId, { place: "Gate 4" });
+    await editAndPush(zoned, fairId, { place: "Hall 2" });
+
+    expect(zoned.fake.event("work", "flight").fields).toMatchObject({
+      place: "Gate 4",
+      timeFrom: "09:00",
+      timeZone: "Asia/Tokyo",
+    });
+    expect(zoned.fake.event("work", "fair").fields).toMatchObject({
+      place: "Hall 2",
+      date: DAY,
+      timeFrom: null,
+      timeZone: null,
+    });
   });
 });

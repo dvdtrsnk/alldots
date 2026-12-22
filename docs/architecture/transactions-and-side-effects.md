@@ -272,7 +272,8 @@ A change to any of these paths must keep the order:
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |
 | `calendars-default:<tenant>` | every writer of the Calendars default mark, before the calendar rows (`data/calendar/calendarRowHooks.ts`; `calendarItemUpdatePreLockHook` when a patch names `isDefault`) |
-| `event-private-details:<space uuid>:<event uuid>` | shared: a pairing that copies `private_details` to a new binding of a space Event, and the personal transaction of an attach that checks it. Exclusive: a repeated attach that changes it, before the binding rows (`data/calendar/calendarBindingStore.ts`). To the end of the transaction |
+| `space-event-uid:<space uuid>:<iCalendar UID>` | the space transaction of an attach, after the membership and before `event-private-details`, the binding rows and any item (`data/calendar/calendarBinding.ts`). To the end of the transaction |
+| `event-private-details:<space uuid>:<event uuid>` | shared: a pairing that copies `private_details` to a new binding of a space Event, and the personal transaction of an attach that checks it. Exclusive: a repeated attach that sets it, changed or not, before the binding rows (`data/calendar/calendarBindingStore.ts`). To the end of the transaction |
 | `alldots_password_reset_request:<user uuid>` | `requestPasswordReset`, after the tenant binding lock and before the recent-token count |
 
 - Locks that guard a write are transaction-scoped (`pg_advisory_xact_lock`). Session-scoped

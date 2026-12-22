@@ -42,6 +42,8 @@ import { isCalendarDate } from "./eventValidationHook.js";
 import { isInAccountCalendar } from "./materializeEventOccurrence.js";
 import { refreshSeriesNextOccurrenceDate } from "./nextOccurrenceSeriesHooks.js";
 import { shiftDays } from "./recurrenceExpansion.js";
+import { EVENT_TIME_ZONE_PROPERTY_KEY, withOverrideMaterialization } from "./syncedEventFields.js";
+import { withTimesInEventZone } from "./zonedEventEdit.js";
 
 const seriesIdSchema = z.uuid();
 
@@ -223,7 +225,7 @@ function shiftEventRecurrenceRule(rule: EventRecurrenceRule, delta: number): Eve
   }
 }
 
-/** The series' user fields as an occurrence copies them, as a series starting on `date` with `rule`. */
+/** The series' user fields and zone as an occurrence copies them, as a series starting on `date` with `rule`. */
 function newSeriesProperties(
   locked: LockedSeries,
   date: string,
@@ -235,7 +237,7 @@ function newSeriesProperties(
   const { recurrenceEnd } = locked.definition;
   return {
     ...copiedProperties(properties, EVENT_PROPERTY_KEYS),
-    ...copiedProperties(properties, ["timeFrom", "timeTo"]),
+    ...copiedProperties(properties, ["timeFrom", "timeTo", EVENT_TIME_ZONE_PROPERTY_KEY]),
     date,
     ...(endDate === undefined ? {} : { endDate }),
     [EVENT_RECURRENCE_PROPERTY_KEY]: rule,
@@ -258,8 +260,8 @@ function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: num
 
 /**
  * Prepares an edit of a series from `from` on. A `from` on or before the series' first rule day with no move (`to`
- * absent or `from`) splits nothing and returns the series row. Otherwise a new series copies the series' user fields
- * and edges as an occurrence materialization does, starts on `to`, and has the rule and `recurrenceEnd` moved by
+ * absent or `from`) splits nothing and returns the series row. Otherwise a new series copies the series' user fields,
+ * zone and edges as an occurrence materialization does, starts on `to`, and has the rule and `recurrenceEnd` moved by
  * `to - from` days; the live occurrence items for `from` and later move to it by as many days; the old series ends
  * the day before `from`, or is trashed when the new one replaces all of it. Refused with 400 on `from` when the series
  * has no rule day from `from` on because its `recurrenceEnd` passed.
@@ -285,10 +287,13 @@ export async function splitEventSeries(
   const { userId } = input;
   const options: CreateItemWithClientOptions = { writer: USER_WRITER, actingUserId: userId, humanWriterUserId: userId };
   const properties = newSeriesProperties(locked, to, shiftEventRecurrenceRule(definition.rule, delta), delta);
-  const created =
-    locked.calendarId === undefined
-      ? await createItemWithClient(client, { databaseId: events.id, properties }, options)
-      : await createEventInCalendar(client, { properties }, locked.calendarId, options);
+  const { calendarId } = locked;
+  const createOptions = { ...options, allowedSystemKeys: [EVENT_TIME_ZONE_PROPERTY_KEY] };
+  const created = await withOverrideMaterialization(() =>
+    calendarId === undefined
+      ? createItemWithClient(client, { databaseId: events.id, properties }, createOptions)
+      : createEventInCalendar(client, { properties }, calendarId, createOptions),
+  );
   await copyEventEdges(client, {
     databaseId: events.id,
     fromItemId: series.id,
@@ -298,10 +303,13 @@ export async function splitEventSeries(
   });
 
   for (const occurrence of await lockOccurrencesFrom(client, events.id, seriesId, from)) {
-    await updateItemWithClient(
-      client,
-      { databaseId: events.id, itemId: occurrence.id, propertiesPatch: repointPatch(occurrence, created.id, delta) },
-      { ...options, allowedSystemKeys: OCCURRENCE_PROPERTY_KEYS, systemOwnerProcess: CALENDAR_MODULE_ID },
+    const propertiesPatch = repointPatch(occurrence, created.id, delta);
+    await withTimesInEventZone(() =>
+      updateItemWithClient(
+        client,
+        { databaseId: events.id, itemId: occurrence.id, propertiesPatch },
+        { ...options, allowedSystemKeys: OCCURRENCE_PROPERTY_KEYS, systemOwnerProcess: CALENDAR_MODULE_ID },
+      ),
     );
   }
   await refreshSeriesNextOccurrenceDate(client, events.id, created.id);
