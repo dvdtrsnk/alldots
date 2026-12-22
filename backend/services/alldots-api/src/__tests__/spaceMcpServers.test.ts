@@ -100,18 +100,13 @@ let baseUrl: string;
 let contract: McpContractServer;
 let restoreOutbound: () => void;
 let stranger: Caller;
-const stdioServers: McpContractServer[] = [];
+const contractServers: McpContractServer[] = [];
 
-/** A stdio contract server, stopped after the test. */
+/** A stdio contract server; it and every other server in `contractServers` stop after the test. */
 function stdioServer(): McpContractServer {
   const started = startStdioContractServer();
-  stdioServers.push(started);
+  contractServers.push(started);
   return started;
-}
-
-/** A second connection, so a copy of it makes a second server of the space. */
-function otherConfig(): { transport: "http"; url: string } {
-  return { transport: "http", url: `${new URL(baseUrl).origin}/unused` };
 }
 
 async function newCaller(): Promise<Caller> {
@@ -337,7 +332,7 @@ describe("the MCP servers of a space", () => {
   let space: Space;
 
   afterEach(async () => {
-    for (const started of stdioServers.splice(0)) await started.stop();
+    for (const started of contractServers.splice(0)) await started.stop();
   });
 
   beforeEach(async () => {
@@ -661,13 +656,27 @@ describe("the MCP servers of a space", () => {
       requiresApproval: false,
     });
     expect(reclassified.status, reclassified.text).toBe(200);
+    // A second server, whose tool is granted too before the server goes to the trash.
+    const other = await startHttpContractServer([{ name: "read_page", inputSchema: { type: "object" } }]);
+    contractServers.push(other);
     const trashedId = await copied(
       space.owner,
-      await personalServer(space.owner, { connectionConfig: otherConfig() }),
+      await personalServer(space.owner, { connectionConfig: other.connectionConfig }),
       space.id,
       201,
     );
+    await runSyncs();
+    const before = await inSpace(space, space.owner, "GET", `/projects/${projectId}/mcp-grants`);
+    const otherTool = grantList.parse(before.body).rows.find((row) => row.toolName === "read_page");
+    if (!otherTool) throw new Error(`The sync stored no tool of the second server: ${before.text}`);
+    const otherPath = `/projects/${projectId}/mcp-grants/${otherTool.mcpToolRegistrationId}`;
+    expect((await inSpace(space, space.owner, "PATCH", otherPath, { granted: true })).status).toBe(200);
     expect((await inSpace(space, space.owner, "DELETE", `/items/${trashedId}`)).status).toBe(200);
+    const grants = (): Promise<unknown[]> =>
+      admin
+        .query("SELECT 1 FROM project_mcp_grants WHERE tenant_id = $1 AND granted", [space.id])
+        .then((result) => result.rows);
+    expect(await grants()).toHaveLength(2);
 
     const transferred = await send(space.owner, "POST", `/api/spaces/${space.id}/ownership`, {
       userId: space.editor.userId,
@@ -680,6 +689,7 @@ describe("the MCP servers of a space", () => {
     ]);
     const { rows } = await admin.query("SELECT 1 FROM external_credentials WHERE tenant_id = $1", [space.id]);
     expect(rows).toEqual([]);
+    expect(await grants()).toEqual([]);
     expect(await grantedTools(space.id, projectId)).toEqual([]);
     const own = await personalServer(space.editor, {
       credential: { credentialType: "bearer_token", plaintext: "successor-token" },
