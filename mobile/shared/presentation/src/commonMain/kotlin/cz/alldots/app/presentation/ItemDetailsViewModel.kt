@@ -132,9 +132,8 @@ class ItemDetailsViewModel internal constructor(
                 viewModelScope,
                 eventId = { item?.id ?: itemId },
                 changed = { publish() },
-                shared = { event -> leaveFor(event) },
-                // A read that found the event gone while the share ran was ignored, so it is read again.
-                kept = { reread() },
+                // A read that found the event gone while a share that did not succeed ran was ignored: read it again.
+                answered = { event -> if (event != null) leaveFor(event) else reread() },
                 failed = { failure -> update { it.copy(notice = failure) } },
             )
         }
