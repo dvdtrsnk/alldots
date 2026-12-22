@@ -90,8 +90,8 @@ export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): 
 
 /**
  * The owner becomes an `editor` and the chosen active member the owner, who also takes over the space's agents
- * (`handOverSpaceAgents`), and the space's MCP servers lose their credentials (`disconnectSpaceMcpServers`), in one
- * transaction of the space.
+ * (`handOverSpaceAgents`), and the space's MCP servers lose their credentials and tool permissions
+ * (`disconnectSpaceMcpServers`), in one transaction of the space.
  */
 export async function transferSpaceOwnership(
   pool: Pool,

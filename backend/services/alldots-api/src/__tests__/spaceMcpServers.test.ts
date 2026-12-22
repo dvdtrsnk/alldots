@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { CAPABILITY_IDS, runInSpace, runInTenant } from "@alldots/shared";
@@ -79,7 +79,15 @@ const serverList = z.array(
   }),
 );
 const grantList = z.object({
-  rows: z.array(z.object({ mcpToolRegistrationId: z.string(), toolName: z.string(), granted: z.boolean() })),
+  rows: z.array(
+    z.object({
+      mcpToolRegistrationId: z.string(),
+      toolName: z.string(),
+      granted: z.boolean(),
+      riskClass: z.string(),
+      requiresApproval: z.boolean(),
+    }),
+  ),
 });
 const idBody = z.object({ id: z.string() });
 const versionBody = z.object({ version: z.string() });
@@ -92,6 +100,19 @@ let baseUrl: string;
 let contract: McpContractServer;
 let restoreOutbound: () => void;
 let stranger: Caller;
+const stdioServers: McpContractServer[] = [];
+
+/** A stdio contract server, stopped after the test. */
+function stdioServer(): McpContractServer {
+  const started = startStdioContractServer();
+  stdioServers.push(started);
+  return started;
+}
+
+/** A second connection, so a copy of it makes a second server of the space. */
+function otherConfig(): { transport: "http"; url: string } {
+  return { transport: "http", url: `${new URL(baseUrl).origin}/unused` };
+}
 
 async function newCaller(): Promise<Caller> {
   const tenantId = await createTestTenant(admin, { status: "provisioning" });
@@ -315,6 +336,10 @@ afterAll(async () => {
 describe("the MCP servers of a space", () => {
   let space: Space;
 
+  afterEach(async () => {
+    for (const started of stdioServers.splice(0)) await started.stop();
+  });
+
   beforeEach(async () => {
     // A queued sync of an earlier test must not run in this one.
     await admin.query("DELETE FROM graphile_worker._private_jobs");
@@ -378,13 +403,10 @@ describe("the MCP servers of a space", () => {
       "a stdio server",
       409,
       "mcp_server_not_copyable",
-      async (s: Space) => {
-        const stdio = startStdioContractServer();
-        return {
-          caller: s.owner,
-          serverId: await personalServer(s.owner, { connectionConfig: stdio.connectionConfig }),
-        };
-      },
+      async (s: Space) => ({
+        caller: s.owner,
+        serverId: await personalServer(s.owner, { connectionConfig: stdioServer().connectionConfig }),
+      }),
     ],
     [
       "a server with an OAuth credential",
@@ -435,7 +457,7 @@ describe("the MCP servers of a space", () => {
   });
 
   it("lists the live servers of the personal tenant and, for the owner, of the space, without a credential", async () => {
-    const stdio = startStdioContractServer();
+    const stdio = stdioServer();
     const local = await personalServer(space.owner, { name: "Local", connectionConfig: stdio.connectionConfig });
     const remote = await personalServer(space.owner, { name: "Remote" });
     const inTheSpace = await copied(space.owner, remote, space.id, 201);
@@ -510,6 +532,26 @@ describe("the MCP servers of a space", () => {
 
     const restored = await inSpace(space, space.owner, "POST", "/trash/restore", { itemIds: [serverId] });
     expect(restoreBody.parse(restored.body).results).toEqual([expect.objectContaining({ status: "restored" })]);
+  });
+
+  it.each([
+    [
+      "the owner",
+      (s: Space) => (work: () => Promise<unknown>) => runInSpace(s.id, { userId: s.owner.userId, role: "owner" }, work),
+    ],
+    ["the system sweep", (s: Space) => (work: () => Promise<unknown>) => runInTenant(s.id, work)],
+  ])("lets %s purge a trashed server with its credential", async (_who, scopeOf) => {
+    const serverId = await copied(space.owner, await personalServer(space.owner), space.id, 201);
+    expect((await inSpace(space, space.owner, "DELETE", `/items/${serverId}`)).status).toBe(200);
+
+    const purged = await scopeOf(space)(() =>
+      createChokePoint(pool).purgeExpiredTrashSubtree(serverId, new Date(Date.now() + 60_000)),
+    );
+
+    expect(purged).toMatchObject({ purgedItemIds: [serverId] });
+    expect(await serversOf(space.id)).toEqual([]);
+    const { rows } = await admin.query("SELECT 1 FROM external_credentials WHERE tenant_id = $1", [space.id]);
+    expect(rows).toEqual([]);
   });
 
   it("refuses every write of an agent of the space, an approved call included, and queues no request", async () => {
@@ -587,7 +629,7 @@ describe("the MCP servers of a space", () => {
   });
 
   it("refuses a stdio server of the space and spawns none", async () => {
-    const stdio = startStdioContractServer();
+    const stdio = stdioServer();
     const databaseId = await databaseIdOf(space.id, "mcpServers");
 
     const created = await inSpace(space, space.owner, "POST", `/databases/${databaseId}/items`, {
@@ -610,15 +652,18 @@ describe("the MCP servers of a space", () => {
     expect(synced.status, synced.text).toBe(502);
     expect(synced.body).toMatchObject({ reason: "transport_not_allowed" });
     expect(stdio.getHandshakeCount()).toBe(0);
-    await stdio.stop();
   });
 
-  it("switches the servers off and deletes their credentials with a transfer, and the new owner copies their own", async () => {
-    const { serverId, projectId } = await connectedServer(space);
-    const other = { transport: "http", url: `${new URL(baseUrl).origin}/unused` };
+  it("disconnects the servers with a transfer, and the new owner copies their own and grants again", async () => {
+    const { serverId, projectId, registrationId } = await connectedServer(space);
+    const reclassified = await inSpace(space, space.owner, "PATCH", `/mcp-tool-registrations/${registrationId}`, {
+      riskClass: "read",
+      requiresApproval: false,
+    });
+    expect(reclassified.status, reclassified.text).toBe(200);
     const trashedId = await copied(
       space.owner,
-      await personalServer(space.owner, { connectionConfig: other }),
+      await personalServer(space.owner, { connectionConfig: otherConfig() }),
       space.id,
       201,
     );
@@ -641,6 +686,26 @@ describe("the MCP servers of a space", () => {
     });
     expect(await copied(space.editor, own, space.id, 200)).toBe(serverId);
     expect(await storedCredential(space.id, serverId)).toBe("successor-token");
+    await runSyncs();
+    // Nothing the previous owner decided about the tool applies to the new owner's account.
+    const listed = await inSpace(space, space.editor, "GET", `/projects/${projectId}/mcp-grants`);
+    expect(grantList.parse(listed.body).rows).toEqual([
+      expect.objectContaining({
+        mcpToolRegistrationId: registrationId,
+        granted: false,
+        riskClass: "unclassified",
+        requiresApproval: true,
+      }),
+    ]);
+    expect(await grantedTools(space.id, projectId)).toEqual([]);
+    const regranted = await inSpace(
+      space,
+      space.editor,
+      "PATCH",
+      `/projects/${projectId}/mcp-grants/${registrationId}`,
+      { granted: true },
+    );
+    expect(regranted.status, regranted.text).toBe(200);
     expect(await grantedTools(space.id, projectId)).toEqual(["search_web"]);
     expect((await copy(space.owner, await personalServer(space.owner), space.id)).status).toBe(403);
   });

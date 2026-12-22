@@ -225,11 +225,14 @@ The project set on a mail thread never takes part in a send decision.
 - `project_mcp_grants` has exactly one writer: `setProjectMcpGrant` (`backend/packages/data/src/mcp/mcpGrantsAdminStore.ts`,
   off the package's public surface) reached only by `PATCH /api/projects/:projectItemId/mcp-grants/:mcpToolRegistrationId`.
   In a space the route, the grant list, the reclassification and the sync are the owner's, over the space's own servers.
+  The one other write is the ownership transfer of a space (`resetMcpToolPermissions`), which only takes back: it
+  switches off every grant of the space's tools.
   Confirm routes, sync jobs, agent tools, `/mcp`, credentials and heartbeats never grant; an MCP card's project
   selection only pre-fills read-class tools on the client. A grant decides visibility, approval decides execution.
 - `mcp_tool_registrations.risk_class`/`requires_approval` are owned by the annotation sync
   (`classifyMcpToolFromAnnotations`, `upsertClassifiedMcpToolRegistration`) while `classification_source =
-  'annotation'`, and by a person once a person sets either (`manual`, one way). Mapping: `readOnlyHint` → `read`, no
+  'annotation'`, and by a person once a person sets either (`manual`; only the ownership transfer of a space returns a
+  tool to `annotation`, as unclassified with approval). Mapping: `readOnlyHint` → `read`, no
   approval; else `destructiveHint` not explicitly false → `destructive`; else `openWorldHint` explicitly true →
   `outbound`; else `write`; no annotations → `unclassified` with approval.
 - `display_label` is user-owned; `suggestMcpToolLabels` fills only `display_label IS NULL` (condition inside the
@@ -425,7 +428,9 @@ The project set on a mail thread never takes part in a send decision.
   change, trash, restore or purge of an `mcpServers` item is the active owner's or a system writer's. Everyone else is
   refused 403 `space_owner_required`. Every agent write is refused the same way, the execution of an approved call
   included, and an agent's trash is refused before an approval request is stored (`mcp/mcpServerWriteHook.ts`). Members read a server's name and connection through the item
-  routes and never its credential. `GET /api/mcp-servers` lists the servers of the personal tenant and, to the owner, of
+  routes and never its credential; an address that itself carries a secret is read like any address. A tool granted in a
+  space acts with the owner's account in every run of the project, whoever starts it, editors included.
+  `GET /api/mcp-servers` lists the servers of the personal tenant and, to the owner, of
   a space. The owner disconnects a server by trashing its item.
 
 ## Proposals (Processing proposals cards)
@@ -640,8 +645,10 @@ space's scope.
   approved and not yet executed (its replay compares it with the run), the owner of every instruction row and the user
   of every active `agents` and `guidance` problem they held. The previous owner's `approval_pending` notifications of
   pending requests are resolved, the new owner gets one for each, and both badges are refreshed. The transaction also
-  deletes the stored credential of every MCP server of the space and switches the servers off, trashed ones included
-  (`disconnectSpaceMcpServers`): the new owner copies their own. A run's creation, an
+  deletes the stored credential of every MCP server of the space and switches the servers off, trashed ones included,
+  switches off every grant of their tools and returns the classifications a person set to unclassified
+  (`disconnectSpaceMcpServers`): the new owner copies their own and grants again. A server keeps its address. A run's
+  creation, an
   approval request's creation and a new instruction row first hold the space's active memberships `FOR SHARE`
   (`holdSpaceOwner`), so a concurrent transfer either waits and moves what they wrote or commits before they name the
   owner. An agent session open across a transfer keeps the previous owner as its actor, so a destructive operation it

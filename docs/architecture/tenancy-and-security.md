@@ -144,7 +144,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   names the owner). A transfer's transaction runs in the space's scope and also moves what the previous owner held for
   the space's agents to the new owner: runs, pending and unexecuted approval requests, their notifications,
   instructions and agent problems (`agents-approvals-and-ai.md`, *Agents of a space project*). The same transaction
-  deletes the stored credential of every MCP server of the space and switches the servers off.
+  deletes the stored credential of every MCP server of the space, switches the servers off and takes back the grants and
+  person-set classifications of their tools.
 - Every write of these actions takes its locks in one order: the space's `tenants` row `FOR NO KEY UPDATE`, then
   the membership rows involved `FOR UPDATE` in `user_id` order, then invitation rows. `FOR NO KEY UPDATE` serializes
   the membership changes of a space without waiting for the foreign-key checks of rows that requests write in the
