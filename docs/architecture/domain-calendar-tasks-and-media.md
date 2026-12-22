@@ -520,8 +520,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `sourceOfTruth` binding the change was made under, `desired_revision`, `status`, `attempts`, a lease) in the write's
     transaction and queues `calendarBoundEventPush` (key `calendar-bound-event-push:<item id>`). A later change replaces
     the operation and the binding. With `privateDetails`, a change of only `description` or `url` records nothing: they
-    are the member's private note and never leave the space. An Event without a `sourceOfTruth` binding records only its
-    trash, with no binding, and only when another binding of it is active.
+    are the member's private note and never leave the space. A change that no `sourceOfTruth` binding admits, because the
+    Event has none or because a handover committed after the guard's check gave it to a member who does not admit the
+    write, records nothing, except that a trash is recorded with no binding while any binding of the Event is active.
   - The job writes only while the intent's binding is the Event's active `sourceOfTruth`. When that binding ended
     (however it did) before the job runs, first or as a retry, the change is dropped: the job opens no account, writes to
     no provider and settles the intent as `sent`, so a member who takes the Event over never gets a change or a deletion

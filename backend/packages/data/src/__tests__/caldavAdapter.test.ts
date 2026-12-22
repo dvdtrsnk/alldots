@@ -517,11 +517,11 @@ describe("CalDAV adapter against a fake server", () => {
     const master = eventNamed(fetched, "Standup");
     const override = eventNamed(fetched, "Standup (late)");
 
-    const written = await caldav.putEvent(work, { ref: master, fields: master.fields }, signal());
+    const written = await caldav.putEvent(work, { ref: master, fields: master.fields, base: master.fields }, signal());
     const afterMaster = server.resource("work", "standup.ics");
     expect(written).toEqual({ remoteId: "standup-uid", href: master.href, etag: afterMaster?.etag });
     const overrideRef = { remoteId: override.remoteId, href: override.href, etag: written.etag };
-    await caldav.putEvent(work, { ref: overrideRef, fields: override.fields }, signal());
+    await caldav.putEvent(work, { ref: overrideRef, fields: override.fields, base: override.fields }, signal());
 
     const stored = server.resource("work", "standup.ics")?.text ?? "";
     const modelled = ["DTSTART", "DTEND", "RRULE", "EXDATE", "RECURRENCE-ID", "SUMMARY", "LOCATION", "TRIGGER"];
@@ -548,7 +548,11 @@ describe("CalDAV adapter against a fake server", () => {
     const file = created.href?.slice(work.url?.length ?? 0) ?? "";
     expect(server.resource("work", file)?.text).toContain("BEGIN:VTIMEZONE");
     expect(server.resource("work", file)?.text).toContain("UID:standup-0f4c@alldots");
-    const override = await caldav.putEvent(work, { ref: created, fields: LATE_STANDUP_FIELDS }, signal());
+    const override = await caldav.putEvent(
+      work,
+      { ref: created, fields: LATE_STANDUP_FIELDS, base: STANDUP_FIELDS },
+      signal(),
+    );
     expect(override.remoteId).toBe(JSON.stringify([created.remoteId, "2026-11-25T09:00"]));
 
     const events = byRemoteId((await caldav.fetchChanges(work, null, fetchOptions())).upserts);
@@ -586,13 +590,17 @@ describe("CalDAV adapter against a fake server", () => {
     const etagBefore = server.resource("work", "lunch.ics")?.etag;
 
     server.refuseNextWrite = true;
-    const refused = caldav.putEvent(work, { ref: lunch, fields: { ...lunch.fields, name: "Brunch" } }, signal());
+    const refused = caldav.putEvent(
+      work,
+      { ref: lunch, fields: { ...lunch.fields, name: "Brunch" }, base: lunch.fields },
+      signal(),
+    );
     await expect(refused).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
     await expect(refused).rejects.not.toBeInstanceOf(CalendarSyncProviderError);
 
     server.putResource("work", "lunch.ics", singleIcs("lunch-uid", "Lunch elsewhere"));
     await expect(
-      caldav.putEvent(work, { ref: lunch, fields: { ...lunch.fields, name: "Brunch" } }, signal()),
+      caldav.putEvent(work, { ref: lunch, fields: { ...lunch.fields, name: "Brunch" }, base: lunch.fields }, signal()),
     ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
     await expect(caldav.deleteEvent(work, { ...lunch, etag: etagBefore ?? null }, signal())).rejects.toBeInstanceOf(
       CalendarSyncEventConflictError,
@@ -765,7 +773,11 @@ describe("CalDAV adapter against a fake server", () => {
     );
 
     it.each<[string, (caldav: CalendarSyncAdapter, work: RemoteCalendar, ref: RemoteEventRef) => Promise<unknown>]>([
-      ["an update", (caldav, work, ref) => caldav.putEvent(work, { ref, fields: STANDUP_FIELDS }, signal())],
+      [
+        "an update",
+        (caldav, work, ref) =>
+          caldav.putEvent(work, { ref, fields: { ...STANDUP_FIELDS, name: "Daily" }, base: STANDUP_FIELDS }, signal()),
+      ],
       [
         "an invitation answer",
         (caldav, work, ref) =>

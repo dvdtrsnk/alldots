@@ -217,9 +217,9 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
   async putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef> {
     const { ref, fields } = event;
     const body =
-      ref !== null && event.base
-        ? graphEventPatchOf(fields, event.base, this.tenantTimeZone)
-        : graphEventBodyOf(fields, this.tenantTimeZone);
+      event.ref === null
+        ? graphEventBodyOf(fields, this.tenantTimeZone)
+        : graphEventPatchOf(fields, event.base, this.tenantTimeZone);
     if (ref !== null && Object.keys(body).length === 0) return ref;
     let saved: GraphEvent;
     if (ref !== null) {

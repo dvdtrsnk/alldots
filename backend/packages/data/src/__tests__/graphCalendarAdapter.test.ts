@@ -587,12 +587,14 @@ describe("Microsoft Graph calendar adapter", () => {
       });
       const adapter = adapterOn(graph);
       const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
-      expect(await adapter.putEvent(WORK, { ref, fields }, signal())).toMatchObject({ etag: 'W/"r2"' });
+      expect(await adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal())).toMatchObject({
+        etag: 'W/"r2"',
+      });
       expect(graph.graphRequests()[0]?.headers.get("if-match")).toBe('W/"r1"');
       status = 412;
-      await expect(adapter.putEvent(WORK, { ref, fields }, signal())).rejects.toBeInstanceOf(
-        CalendarSyncEventConflictError,
-      );
+      await expect(
+        adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal()),
+      ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
     });
 
     const written = {
@@ -617,7 +619,7 @@ describe("Microsoft Graph calendar adapter", () => {
         base: { ...fields, alertMinutes: null },
         sent: { isReminderOn: true, reminderMinutesBeforeStart: 10 },
       },
-      { what: "nothing it was told of", base: null, sent: written },
+      { what: "everything", base: remoteFields({ date: "2026-11-16" }), sent: written },
     ])("an update that changes $what sends only that", async ({ base, sent }) => {
       const graph = new FakeGraph({ "PATCH /me/events/AAMkEv-review": () => saved("AAMkEv-review", 'W/"r2"') });
       const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
@@ -661,9 +663,9 @@ describe("Microsoft Graph calendar adapter", () => {
         });
         const adapter = adapterOn(graph);
         const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
-        await expect(adapter.putEvent(WORK, { ref, fields }, signal())).rejects.toBeInstanceOf(
-          CalendarSyncEventConflictError,
-        );
+        await expect(
+          adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal()),
+        ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
         expect(await adapter.getEvent(WORK, ref, { window: WINDOW, signal: signal() })).toBeNull();
       },
     );

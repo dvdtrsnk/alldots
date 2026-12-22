@@ -993,8 +993,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 -- to the member's provider: the operation last recorded (`update` also covers a new occurrence override), a revision
 -- every recorded change raises, the push job's outcome, and the lease of the one push job running for the Event. Written
 -- in the transaction of the Event's write and by the `calendarBoundEventPush` job, in the space. `source_binding_id` is
--- the `space_event_bindings` row (a global table, so without a key) that was the Event's source of truth when the change
--- was recorded; `NULL` for the trash of an Event that had none, which reaches no provider and only ends its bindings.
+-- the `space_event_bindings` row, the Event's source of truth, that the change was admitted under; `NULL` for a trash no
+-- source admits, which reaches no provider and only ends the Event's bindings. It has no foreign key: binding rows are
+-- deleted only with their space.
 CREATE TABLE public.bound_event_push_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,

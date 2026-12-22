@@ -141,17 +141,17 @@ export interface RemoteEventRef {
   etag: string | null;
 }
 
-/** `ref` is `null` for an Event the provider does not have yet. */
-export interface PutRemoteEventInput {
-  ref: RemoteEventRef | null;
+/**
+ * `ref` is `null` for an Event the provider does not have yet, which is sent whole. For one it has, `base` is the
+ * provider's fields as last read or written: Google and Graph get only the properties whose modelled value differs from
+ * it, since the model holds less than the provider does (a text rendering of a body, one reminder), and nothing at all
+ * when none does. CalDAV compares with its resource instead.
+ */
+export type PutRemoteEventInput = RemoteEventContent &
+  ({ ref: null; base?: undefined } | { ref: RemoteEventRef; base: RemoteEventFields });
+
+interface RemoteEventContent {
   fields: RemoteEventFields;
-  /**
-   * With `ref`: the provider's fields as last read or written. Google and Graph then get only the properties whose
-   * modelled value differs from it, since the model holds less than the provider does (a text rendering of a body, one
-   * reminder), and nothing at all when none does. Absent, every property is sent. CalDAV compares with its resource
-   * instead.
-   */
-  base?: RemoteEventFields | null;
   /**
    * The iCalendar UID a new Event is created with (Google `iCalUID`, the CalDAV resource's `UID`); ignored when `ref`
    * is set and by providers that assign their own (Microsoft Graph).

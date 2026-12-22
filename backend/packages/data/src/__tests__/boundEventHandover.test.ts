@@ -1060,6 +1060,40 @@ describe("trashing a bound event", () => {
     await expectBackAtB(world);
   });
 
+  it("holds no other binding while it waits for the source's row, which a handover locks first", async () => {
+    const { world, eventId } = await pairedLunch("editor", "observer");
+    // The observer's row comes first in id order; only a chosen id makes that certain.
+    const observerId = `00000000-0000-4000-8000-${randomUUID().slice(-12)}`;
+    await admin.query("UPDATE space_event_bindings SET id = $1 WHERE event_id = $2 AND role = 'observer'", [
+      observerId,
+      eventId,
+    ]);
+    await trash(world, eventId, world.a.userId);
+    const handover = await holdTransaction(
+      (fn) => runAsSystem("test", fn),
+      pool,
+      (client) =>
+        client.query("SELECT id FROM space_event_bindings WHERE event_id = $1 AND role = 'sourceOfTruth' FOR UPDATE", [
+          eventId,
+        ]),
+    );
+
+    const pushing = push(world, eventId, world.a.fake.registry());
+    try {
+      await waitForBackendBlockedBy(admin, handover.pid);
+      const free = await admin.query("SELECT id FROM space_event_bindings WHERE id = $1 FOR UPDATE NOWAIT", [
+        observerId,
+      ]);
+      expect(free.rowCount).toBe(1);
+    } finally {
+      handover.release();
+    }
+    await handover.done;
+
+    expect(await pushing).toEqual({ kind: "sent", operation: "delete" });
+    expect(await statesOf(world, eventId)).toEqual(["ended", "ended"]);
+  });
+
   it("ends no binding of an event restored before its push ran", async () => {
     const { world, eventId } = await pairedLunch("editor", "observer");
     await trash(world, eventId, world.a.userId);

@@ -267,7 +267,7 @@ function icalDay(date: string): string {
 export function googleEventBody(
   fields: RemoteEventFields,
   zone: string,
-  base: RemoteEventFields | null = null,
+  base?: RemoteEventFields,
 ): Record<string, unknown> {
   const allDay = fields.timeFrom === null;
   let start: GoogleEventTime;
@@ -312,7 +312,7 @@ export function googleEventBody(
     }
     body.recurrence = lines;
   }
-  if (base === null) return body;
+  if (base === undefined) return body;
   const changed = new Set(changedEventFields(base, fields));
   const { summary, location, description, reminders, source, ...schedule } = body;
   return {

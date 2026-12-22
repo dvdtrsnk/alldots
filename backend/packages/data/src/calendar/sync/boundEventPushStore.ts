@@ -8,9 +8,9 @@ export type BoundEventPushOperation = "update" | "delete";
 
 /**
  * Records a change for the member's provider: a new row, or the next revision of an existing one, `pending` with no
- * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding as the write found it, `null` for the trash of an
- * Event without one; it replaces the binding of an earlier change. Runs in the Event write's transaction. Returns the
- * new revision.
+ * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding the write is admitted under, `null` for a trash
+ * that no source admits; it replaces the binding of an earlier change. Runs in the Event write's transaction. Returns
+ * the new revision.
  */
 export async function recordBoundEventPushIntent(
   client: Queryable,

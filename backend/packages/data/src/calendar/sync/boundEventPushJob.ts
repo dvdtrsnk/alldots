@@ -1,13 +1,12 @@
 // The push of a space Event's change to the account calendar it is bound to (task `calendarBoundEventPush`). The job is
 // queued in the space and starts there: a short transaction takes the lease and reads the Event and its source of truth
 // binding. A change recorded under another binding than that one reaches no provider: the member it was made under no
-// longer holds the source, and the one who does never made it. The
-// provider is reached in the binding member's personal tenant, the only tenant whose scope can open the account's
-// credential: a transaction there plans the push from the member's `bound_event_remote_state`, the adapter calls run
-// with no transaction open, and the provider's answer is stored in a transaction of its own under the account's guard.
-// The outcome is recorded in the space in a last transaction. A retry after a failure between the scopes finds the
-// stored snapshot equal to the Event's fields and writes the provider nothing more, so a revision reaches the
-// provider at most once.
+// longer holds the source, and the one who does never made it. The provider is reached in the binding member's personal
+// tenant, the only tenant whose scope can open the account's credential: a transaction there plans the push from the
+// member's `bound_event_remote_state`, the adapter calls run with no transaction open, and the provider's answer is
+// stored in a transaction of its own under the account's guard. The outcome is recorded in the space in a last
+// transaction. A retry after a failure between the scopes finds the stored snapshot equal to the Event's fields and
+// writes the provider nothing more, so a revision reaches the provider at most once.
 //
 // What is sent is the Event's content as the member's calendar holds it: the member's personal values never are
 // (`alertMinutes` stays as the snapshot has it), and with private details neither are the description and the link.

@@ -1494,8 +1494,8 @@ const cases: Record<string, TaskCase> = {
             databaseId: eventsId,
             properties: { name: "Dinner", date: "2026-11-27" },
           });
-          // What an attach leaves, without the member's calendar: this package has no writer of the row. The member has
-          // no remote event for it, so the job reaches no provider.
+          // Raw, since the case also runs in a personal tenant, where nothing binds an Event. The member has no remote
+          // event for it, so the job reaches no provider.
           await client.query(
             `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state)
              VALUES ($1, $2, $3, 'sourceOfTruth', $4, true, false, 'active')`,

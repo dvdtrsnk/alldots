@@ -307,8 +307,8 @@ function endingCondition(ending: Ending): { condition: string; sourceOfTruthOnly
 
 /**
  * Holds the Events' `sourceOfTruth` rows, ended ones included, until the transaction ends. Whatever ends a binding by
- * `endBindingsWithHandover`, whatever promotes a successor and the settled trash of the Event take these first, so for one Event the second of them
- * reads what the first committed.
+ * `endBindingsWithHandover`, whatever promotes a successor and the settled trash of the Event take these first, so for
+ * one Event the second of them reads what the first committed.
  */
 async function lockSourceRows(client: PoolClient, spaceId: string, eventIds: readonly string[]): Promise<void> {
   await client.query(
