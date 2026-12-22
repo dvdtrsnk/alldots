@@ -111,4 +111,18 @@ class SleepFollowChangesTest : MainDispatcherTest() {
         assertEquals(1, vm.state.value.plans.size)
         vm.close()
     }
+
+    @Test fun `a setting that was taken and refused later shows what the server holds`() = runTest(dispatcher) {
+        // The write waits on the device, which answers it at once; the server refuses it before the next read.
+        val vm = sleep(FakeSleepRepository(sleepContent()))
+        vm.onAction(SleepAction.FollowChanges)
+        runCurrent()
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, false))
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        changes.emit(Unit)
+        runCurrent()
+        assertTrue(vm.state.value.alarmSnooze)
+        vm.close()
+    }
 }
