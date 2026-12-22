@@ -1,11 +1,15 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CountSempApprovals
+import cz.alldots.app.domain.ListSempThreads
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -51,6 +55,28 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a change of a request counts them again`() = runTest(dispatcher) {
+        val approvals = FakeSempApprovalRepository()
+        val sync = SyncChanges()
+        val vm = SempBubbleViewModel(
+            session,
+            CountSempApprovals(approvals),
+            ListSempThreads(FakeSempRepository()),
+            sync.changes(SyncTopic.APPROVALS),
+        )
+        runCurrent()
+        approvals.pending += sempApproval("ap2")
+
+        sync.raise(setOf(SyncTopic.ITEMS))
+        runCurrent()
+        assertEquals(1, vm.state.value.badge)
+
+        sync.raise(setOf(SyncTopic.APPROVALS))
+        runCurrent()
+        assertEquals(2, vm.state.value.badge)
+        vm.close()
+    }
+
     @Test fun `a count that cannot be read keeps the badge it had`() = runTest(dispatcher) {
         val approvals = FakeSempApprovalRepository()
         val vm = bubble(approvals = approvals)
@@ -61,8 +87,8 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
         }
         val other = SempBubbleViewModel(
             session,
-            cz.alldots.app.domain.CountSempApprovals(failing),
-            cz.alldots.app.domain.ListSempThreads(FakeSempRepository()),
+            CountSempApprovals(failing),
+            ListSempThreads(FakeSempRepository()),
         )
         runCurrent()
 

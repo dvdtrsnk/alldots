@@ -21,6 +21,8 @@ public final class SharedScreenModelFactory {
 
     // MARK: - Dependencies
     let sdk: SharedSDK.HomeSDK
+    /// Semp with what this window keeps for itself.
+    let semp: SharedSDK.SempSDK
     private let undo: SharedUndoModel
 
     // MARK: - Init
@@ -69,12 +71,23 @@ public final class SharedScreenModelFactory {
             serverEnvironments: environments,
             previewServerUrl: previewServerUrl
         )
+        semp = sdk.semp
         undo = SharedUndoModel(sdk.undo)
+    }
+
+    private init(windowOf other: SharedScreenModelFactory) {
+        sdk = other.sdk
+        semp = other.sdk.semp.forWindow()
+        undo = other.undo
     }
 }
 
 // MARK: - Protocol conformance
 extension SharedScreenModelFactory: ScreenModelFactory {
+
+    public func forWindow() -> any ScreenModelFactory {
+        SharedScreenModelFactory(windowOf: self)
+    }
 
     public func startLiveUpdates() {
         sdk.sync.start()
