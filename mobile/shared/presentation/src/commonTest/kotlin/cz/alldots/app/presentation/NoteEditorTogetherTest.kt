@@ -64,17 +64,29 @@ class NoteEditorTogetherTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `the block typed in stays when a write was not taken and the page is read again`() = runTest(dispatcher) {
+        val vm = following()
+        val ids = vm.state.value.blocks.map { it.id }
+        pages.put("p1", "$NOTE_PAGE\n- theirs")
+        typed(vm, 3, "two and more")
+        assertEquals(NoteEditorProblem.RELOADED, vm.state.value.problem)
+        assertEquals(ids, vm.state.value.blocks.map { it.id }.take(4))
+        vm.close()
+    }
+
     @Test fun `what was typed after a write that was not taken stays and is written`() = runTest(dispatcher) {
         val vm = following()
         val hold = CompletableDeferred<Unit>()
         pages.replaceHold = hold
         typed(vm, 1, "Mine")
-        vm.onAction(NoteEditorAction.SetRuns(vm.block(3).id, runs("two and typed since")))
+        val typedIn = vm.block(3).id
+        vm.onAction(NoteEditorAction.SetRuns(typedIn, runs("two and typed since")))
         pages.put("p1", "$NOTE_PAGE\n- theirs")
         pages.replaceHold = null
         hold.complete(Unit)
         settle()
         assertEquals(listOf("two and typed since", "theirs"), vm.texts().takeLast(2))
+        assertEquals(typedIn, vm.block(3).id)
         assertEquals("$NOTE_PAGE\n- theirs".replace("- two", "- two and typed since"), pages.markdown["p1"])
         vm.close()
     }

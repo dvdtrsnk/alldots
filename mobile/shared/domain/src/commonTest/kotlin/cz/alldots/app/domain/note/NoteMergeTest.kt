@@ -64,6 +64,17 @@ class NoteMergeTest {
         assertEquals("four K B1", NoteMerge.merge("four B0", "four K", "four B0 B1"))
     }
 
+    @Test fun `a line one side wrote into at two places is still the line the other side went on with`() {
+        assertEquals(
+            "fourB1 KRTL0KRTL1 B3",
+            NoteMerge.merge("fourKRTL0", "fourKRTL0KRTL1", "fourB1 KRTL0 B3"),
+        )
+        assertEquals(
+            note("fourB1 KRTL0KRTL1 B3", "New"),
+            NoteMerge.merge("fourKRTL0", note("fourKRTL0KRTL1", "New"), "fourB1 KRTL0 B3"),
+        )
+    }
+
     @Test fun `a text written in place of one the other side took away stays whole`() {
         assertEquals("a0ax", NoteMerge.merge("row0", "a0ax", EMPTY_LINE))
         assertEquals("a0ax", NoteMerge.merge("row0", EMPTY_LINE, "a0ax"))

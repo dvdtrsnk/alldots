@@ -41,6 +41,7 @@ private class TypingPerson(
             request = state.caretRequest
             state.caret?.let { edit(it.blockId) }
         }
+        check(state.blocks.any { it.id == blockId }) { "The block typed in is gone from the screen" }
         if (timer == null) state.blocks.firstOrNull { it.id == blockId }?.let { show(it.text()) }
     }
 
@@ -107,7 +108,7 @@ class NoteTwoDevicesTest : MainDispatcherTest() {
         val pause = listOf(300L, 1_000L, 3_000L).random(random)
         val server = SharedNoteServer("- [ ] one\n- [ ] two\n- [ ] three\n- [ ] four", this, random)
         val editors = List(2) {
-            val pages = DeviceNotePages(server)
+            val pages = DeviceNotePages(server, maxRounds = random.nextInt(1, 4))
             NoteEditorViewModel(
                 NoteEditorSource.Page("p1", titleEditable = false),
                 pages,

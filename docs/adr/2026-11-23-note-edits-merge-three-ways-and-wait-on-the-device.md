@@ -53,7 +53,8 @@ path beside the Markdown route. Rejected too: last writer wins, which loses what
    - `409` or `412`: the server's page is read, base, local and server are merged three ways and the merge is sent
      against the server's `ETag`, up to three rounds. After the third the write answers `Conflict` as before; the
      device keeps the merge, and the next write, the next read that goes to the server or the next background write
-     sends it again. The editor shows the page read again, with what was typed since that write merged into it.
+     sends it again. The editor shows the page read again, with what was typed since that write merged into it and the
+     blocks still shown keeping their ids, as editing ends with the block typed in.
    - No answer, a `5xx` or a `429`: the text waits on the device.
    - `404`: the page is forgotten with its local text, because the server no longer has the item to write it to.
    - Any other refusal: the text stays on the device and the write answers `Refused` with the reason. The editor

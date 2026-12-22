@@ -55,11 +55,20 @@ private fun splitLikeness(before: String, after: String, next: String?): Int? {
     return if (isSplit) 1 + before.length else null
 }
 
-/** How much of two lines is the same at their start and end, 0 for two different lines; an empty line is any line. */
+/**
+ * How much of two lines is the same at their start and end, 0 for two different lines; an empty line is any line. All
+ * of the shorter one counts when the rest of it stands in one piece in the longer one, written on at both its ends.
+ */
 internal fun likeness(before: String, after: String): Int {
-    val shorter = minOf(before.length, after.length)
-    if (shorter == 0) return 1
-    val start = before.commonPrefixWith(after).length
-    val end = minOf(before.commonSuffixWith(after).length, shorter - start)
-    return if ((start + end) * 2 < shorter) 0 else 1 + start + end
+    val (short, long) = if (before.length <= after.length) before to after else after to before
+    val start = short.commonPrefixWith(long).length
+    val end = minOf(short.commonSuffixWith(long).length, short.length - start)
+    val rest = short.substring(start, short.length - end)
+    val isWhole = start + end > 0 && rest in long.substring(start, long.length - end)
+    return when {
+        short.isEmpty() -> 1
+        isWhole -> 1 + short.length
+        (start + end) * 2 < short.length -> 0
+        else -> 1 + start + end
+    }
 }

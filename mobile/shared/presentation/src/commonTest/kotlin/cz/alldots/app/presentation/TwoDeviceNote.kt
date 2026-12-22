@@ -48,9 +48,10 @@ internal class SharedNoteServer(var page: String, private val scope: CoroutineSc
 
 /**
  * The page as one device reads and writes it: one request at a time, the copy it holds answered until the server tells
- * of a change, and a write against an old version merged three ways, as `OfflinePages` does.
+ * of a change, and a write against an old version merged three ways, as `OfflinePages` does, up to [maxRounds] times before
+ * it answers a conflict.
  */
-internal class DeviceNotePages(private val server: SharedNoteServer) : NotePageRepository {
+internal class DeviceNotePages(private val server: SharedNoteServer, private val maxRounds: Int) : NotePageRepository {
     val changes = MutableSharedFlow<String>(extraBufferCapacity = 64)
     private val lock = Mutex()
     private var base = ""
@@ -99,7 +100,7 @@ internal class DeviceNotePages(private val server: SharedNoteServer) : NotePageR
                 local = null
                 break
             }
-            if (rounds == MAX_ROUNDS) return RepositoryResult.Content(PageWrite.Conflict)
+            if (rounds == maxRounds) return RepositoryResult.Content(PageWrite.Conflict)
             val before = this.base
             fetch()
             rounds += 1
@@ -127,8 +128,4 @@ internal class DeviceNotePages(private val server: SharedNoteServer) : NotePageR
     override suspend fun duplicateSubpage(pageItemId: String) = RepositoryResult.Content(Unit)
     override suspend fun restoreSubpages(pageItemIds: List<String>) = RepositoryResult.Content(Unit)
     override suspend fun rename(pageItemId: String, title: String) = RepositoryResult.Content(Unit)
-
-    private companion object {
-        const val MAX_ROUNDS = 3
-    }
 }

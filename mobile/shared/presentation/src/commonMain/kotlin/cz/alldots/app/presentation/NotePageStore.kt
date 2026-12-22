@@ -275,7 +275,7 @@ internal class NotePageStore(
             }
             is Answer.Done -> when (val written = answered.value) {
                 PageWrite.Conflict -> {
-                    if (refresh(typedSince = markdown)) host.update { it.reloaded() }
+                    if (refresh(inPlace = true, typedSince = markdown)) host.update { it.reloaded() }
                     null
                 }
                 is PageWrite.Saved -> {
