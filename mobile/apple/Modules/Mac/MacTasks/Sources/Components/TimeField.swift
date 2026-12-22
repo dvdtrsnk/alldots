@@ -24,7 +24,7 @@ struct TimeField: View {
         WritingField(
             text: Binding(get: { text.wrappedValue ?? shown }, set: { text.wrappedValue = $0 }),
             placeholder: placeholder,
-            style: .init(hasDigitsOfOneWidth: true, hugsText: true),
+            style: .init(hasDigitsOfOneWidth: true, hugsText: true, isProse: false),
             isFocused: $isFocused,
             keys: .init(onReturn: commit, onEscape: cancel, onArrow: step),
             selectsAll: true,

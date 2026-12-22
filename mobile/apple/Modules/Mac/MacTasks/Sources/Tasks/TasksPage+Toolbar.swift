@@ -105,6 +105,7 @@ extension TasksPage {
             WritingField(
                 text: $query,
                 placeholder: String(localized: "tasks.search", bundle: .module),
+                style: .init(isProse: false),
                 isFocused: $searchHasFocus,
                 keys: .init(
                     onReturn: { searchHasFocus = false },

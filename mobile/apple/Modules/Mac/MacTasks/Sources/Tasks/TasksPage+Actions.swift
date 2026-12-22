@@ -137,7 +137,7 @@ extension TasksPage {
         case .indent: TaskBulk.topmost(ids, in: groups).forEach { store.send(.indent(taskId: $0)) }
         case .outdent: TaskBulk.topmost(ids, in: groups).reversed().forEach { store.send(.outdent(taskId: $0)) }
         case .askSemp:
-            navigator.showSemp(about: rows.map { SempTarget(kind: .task, title: $0.title, itemId: $0.id) })
+            navigator.showSemp(about: rows.map(sempTarget))
         case .delete: delete(rows)
         }
     }
@@ -148,6 +148,7 @@ extension TasksPage {
 
     func deleteNow(_ ids: [String]) {
         deleting = []
+        if case .item(.task, let id)? = navigator.peeked, ids.contains(id) { navigator.closePeek() }
         store.send(ids.count == 1 ? .delete(taskId: ids[0]) : .deleteAll(taskIds: ids))
     }
 

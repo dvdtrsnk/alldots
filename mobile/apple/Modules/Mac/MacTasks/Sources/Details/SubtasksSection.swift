@@ -74,6 +74,7 @@ private extension SubtasksSection {
         .padding(.leading, 20 * CGFloat(subtask.depth))
         .padding(.trailing, 8)
         .macRow()
+        .sempDraggable(SempTarget(kind: .task, title: subtask.title, itemId: subtask.id))
     }
 
     var addRow: some View {

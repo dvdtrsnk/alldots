@@ -11,7 +11,20 @@ extension TasksPage {
     func beginDrag(_ row: TaskRow) -> NSItemProvider {
         commit()
         drag.begin(dragged(from: row))
-        return MacSempDrag(target: SempTarget(kind: .task, title: row.title, itemId: row.id)).itemProvider
+        return MacSempDrag(target: sempTarget(row)).itemProvider
+    }
+
+    /// The task as Semp shows it: its title, and when it is, what it is under, its project and how it repeats.
+    func sempTarget(_ row: TaskRow) -> SempTarget {
+        let kind = groups.first { $0.rows.contains { $0.id == row.id } }?.kind ?? .noDate
+        let parts = [
+            WorkFormatting.whenText(for: row, in: kind, today: IsoDay.today()),
+            row.parentTrail.joined(separator: " › "),
+            row.projectTitle ?? "",
+            WorkFormatting.repeatText(for: row)
+        ]
+        let meta = parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return SempTarget(kind: .task, title: row.title, meta: meta.isEmpty ? nil : meta, itemId: row.id)
     }
 
     /// Nothing is moved while a card is open or the list is searched, whose order is not the real one.

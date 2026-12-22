@@ -78,6 +78,7 @@ private extension InviteePicker {
             WritingField(
                 text: $query,
                 placeholder: String(localized: "invitees.search", bundle: .module),
+                style: .init(isProse: false),
                 isFocused: $isFocused,
                 keys: .init(onReturn: pickCurrent, onCommandReturn: { store.send(.confirm) }, onArrow: move),
                 identifier: MacTasksIdentifiers.inviteesSearch

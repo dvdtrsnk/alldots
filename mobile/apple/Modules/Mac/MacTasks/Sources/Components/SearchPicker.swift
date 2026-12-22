@@ -48,6 +48,7 @@ private extension SearchPicker {
             WritingField(
                 text: $search,
                 placeholder: prompt,
+                style: .init(isProse: false),
                 isFocused: $isFocused,
                 keys: .init(onReturn: pickCurrent, onArrow: move),
                 identifier: fieldIdentifier
