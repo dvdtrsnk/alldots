@@ -79,6 +79,8 @@ public struct SempChatsState: Equatable, Sendable {
 public enum SempChatsAction: Equatable, Sendable {
 
     case retry
+    /// Reads the newest chats and requests again behind the list.
+    case refresh
     case setQuery(String)
     case setFilter(SempChatsFilter)
     case loadMore
@@ -139,6 +141,8 @@ public struct SempApprovalsState: Equatable, Sendable {
 public enum SempApprovalsAction: Equatable, Sendable {
 
     case retry
+    /// Reads the newest requests again behind the list.
+    case refresh
     case setTab(SempApprovalsTab)
     case loadMore
     case decide(approvalId: String, approve: Bool)

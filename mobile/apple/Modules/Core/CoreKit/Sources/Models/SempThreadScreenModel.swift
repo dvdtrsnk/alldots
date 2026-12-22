@@ -181,6 +181,8 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
     public let failure: SempReplyFailure?
     public let incomplete: Bool
     public let canRegenerate: Bool
+    /// When the server took the message; nil for one it does not have yet.
+    public let createdAt: String?
 
     public init(
         id: String,
@@ -196,7 +198,8 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         approvals: [SempApprovalItem] = [],
         failure: SempReplyFailure? = nil,
         incomplete: Bool = false,
-        canRegenerate: Bool = false
+        canRegenerate: Bool = false,
+        createdAt: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -212,6 +215,7 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         self.failure = failure
         self.incomplete = incomplete
         self.canRegenerate = canRegenerate
+        self.createdAt = createdAt
     }
 }
 

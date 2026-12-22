@@ -73,6 +73,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             assertEquals(SempThreadPhase.READY, state.phase)
             assertEquals("t1", state.threadId)
             assertEquals(listOf("u1", "a1"), state.entries.map { it.id })
+            assertEquals(listOf<String?>(T1, T2), state.entries.map { it.createdAt })
             assertEquals(SempTargetKind.TASK, state.entries[0].chips.single().kind)
             assertEquals("Send invoice", state.entries[0].chips.single().label)
             val run = state.entries[1].run
@@ -173,6 +174,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             vm.onAction(SempThreadAction.Send("  Move it  "))
             runCurrent()
             val sending = vm.state.value.entries.single()
+            assertNull(sending.createdAt)
             assertEquals(SempDelivery.SENDING, sending.delivery)
             assertEquals("Move it", sending.text)
             assertTrue(vm.state.value.sending)
