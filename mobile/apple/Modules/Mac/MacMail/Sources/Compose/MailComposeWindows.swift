@@ -37,7 +37,7 @@ final class MailComposeWindows: NSObject, ObservableObject {
         window.isReleasedWhenClosed = false
         window.title = mailText("mail.compose.title")
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = .textBackgroundColor
+        window.backgroundColor = NSColor(MacColors.page)
         window.tabbingMode = .disallowed
         window.minSize = NSSize(width: 460, height: 380)
         window.delegate = self

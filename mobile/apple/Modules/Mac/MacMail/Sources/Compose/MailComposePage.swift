@@ -18,7 +18,7 @@ struct MailComposePage: View {
         MailComposeView(start: start, models: models, session: session, onTitle: { title = $0 }, close: close)
             .frame(maxWidth: 860)
             .frame(maxWidth: .infinity)
-            .background(Color.mailPaper)
+            .background(MacColors.page)
             .macPage(title: title)
     }
 }

@@ -36,9 +36,9 @@ struct MailRecipientRow: View {
         }
         .contentShape(.rect)
         .onTapGesture { focus = .recipients(field) }
-        .overlay(alignment: .bottomLeading) {
+        .overlay(alignment: .topLeading) {
             if isActive && !suggestions.isEmpty {
-                list.padding(.leading, 66).alignmentGuide(.bottom) { $0[.top] }
+                GeometryReader { proxy in list.offset(x: 66, y: proxy.size.height + 2) }
             }
         }
         .zIndex(isActive ? 1 : 0)
@@ -77,7 +77,8 @@ private extension MailRecipientRow {
         .onKeyPress(keys: [.tab]) { press in
             guard !press.modifiers.contains(.shift) else { return .ignored }
             take()
-            next()
+            // What was no address waits to be corrected.
+            if typed.isEmpty { next() }
             return .handled
         }
         .onKeyPress(.downArrow) { pick(1) }

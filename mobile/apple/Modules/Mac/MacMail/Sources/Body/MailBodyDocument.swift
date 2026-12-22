@@ -35,11 +35,12 @@ struct MailBodyDocument: Equatable {
         }
     }
 
+    /// The page has the colours of `MacColors.page`, on which it lies.
     private static func style(scale: CGFloat) -> String {
         """
         :root{color-scheme:light dark;--link:light-dark(#164A78,#7FB2E5);--line:light-dark(#0000001f,#ffffff26);\
         --quiet:light-dark(#00000008,#ffffff0d);--muted:light-dark(#6b6b70,#a1a1a6)}
-        html,body{margin:0;padding:0;background:-apple-system-text-background;overflow:hidden}
+        html,body{margin:0;padding:0;background:light-dark(#FDFCFB,#151618);overflow:hidden}
         body{font:\(14 * scale)px/1.5 -apple-system,sans-serif;color:-apple-system-label;overflow-wrap:break-word;\
         -webkit-text-size-adjust:none}
         #message{display:flow-root;overflow-x:auto}

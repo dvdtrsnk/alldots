@@ -195,7 +195,7 @@ private extension MailPageContent {
                 MacStatusView(.empty(title: Text("mail.pick", bundle: .module), symbol: "envelope"))
             }
         }
-        .background(Color.mailPaper)
+        .background(MacColors.page)
     }
 }
 

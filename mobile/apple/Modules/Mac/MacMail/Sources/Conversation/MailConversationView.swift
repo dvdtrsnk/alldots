@@ -24,7 +24,7 @@ struct MailConversationView: View {
     // MARK: - Body
     var body: some View {
         content
-            .background(Color.mailPaper)
+            .background(MacColors.page)
             .observing(store) { effect in
                 switch effect {
                 case .close: onClose()
