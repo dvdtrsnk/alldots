@@ -25,7 +25,8 @@ final class NoteFormatBar: ObservableObject {
 
     // MARK: - State
     unowned let editor: NoteEditor
-    private lazy var panel = NoteFloatingPanel(NoteFormatBarView(bar: self))
+    /// Made when it shows and let go when it hides: its view holds this object.
+    private var panel: NoteFloatingPanel?
     private var scrolling: AnyCancellable?
     private var isShown = false
 
@@ -57,11 +58,17 @@ final class NoteFormatBar: ObservableObject {
         isShown = false
         scrolling = nil
         palette = nil
-        panel.hide()
+        dropPanel()
+    }
+
+    private func dropPanel() {
+        panel?.hide()
+        panel = nil
     }
 
     func showTypes() {
-        editor.popUpTypes(at: NSPoint(x: panel.frame.minX, y: panel.frame.minY - 4))
+        guard let frame = panel?.frame else { return }
+        editor.popUpTypes(at: NSPoint(x: frame.minX, y: frame.minY - 4))
     }
 
     private func place() {
@@ -70,9 +77,11 @@ final class NoteFormatBar: ObservableObject {
         let range = view.selectedRange()
         let start = view.caretRect(at: range.location)
         let end = view.caretRect(at: range.upperBound)
-        guard view.visibleRect.intersects(start.union(end).insetBy(dx: -1, dy: 0)) else { return panel.hide() }
+        guard view.visibleRect.intersects(start.union(end).insetBy(dx: -1, dy: 0)) else { return dropPanel() }
         let left = abs(start.midY - end.midY) < 2 ? start.minX : min(start.minX, end.minX)
         let top = max(start.minY, view.visibleRect.minY)
+        let panel = panel ?? NoteFloatingPanel(NoteFormatBarView(bar: self))
+        self.panel = panel
         panel.show(
             beside: NSRect(x: left - 8, y: top, width: 1, height: max(end.maxY - top, 1)), of: view, prefersAbove: true
         )

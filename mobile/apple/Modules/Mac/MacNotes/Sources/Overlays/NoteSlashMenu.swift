@@ -32,7 +32,8 @@ final class NoteSlashMenu: ObservableObject {
 
     // MARK: - State
     private unowned let editor: NoteEditor
-    private lazy var panel = NoteFloatingPanel(NoteSlashMenuView(menu: self))
+    /// Made when it shows and let go when it hides: its view holds this object.
+    private var panel: NoteFloatingPanel?
     /// Where the typed name starts, and how much in front of it opened the menu: 1 for the slash, 0 for the plus.
     private var opening: (start: NoteEditorCaret, lead: Int)? {
         // The bubble of a correction would cover the menu and take its Escape.
@@ -57,7 +58,8 @@ final class NoteSlashMenu: ObservableObject {
 
     /// `inserted` was typed: a slash at the start of a word opens the menu.
     func textChanged(inserted: String) {
-        if !isOpen, inserted == "/", let caret = editor.selectedCarets?.start, caret.offset > 0,
+        if !isOpen, inserted == "/", !editor.typingFormat.run.code,
+           let caret = editor.selectedCarets?.start, caret.offset > 0,
            let block = editor.rows.rows.first(where: { $0.block.id == caret.blockId })?.block {
             let before = (block.text as NSString).substring(to: caret.offset - 1)
             guard before.last?.isWhitespace ?? true else { return }
@@ -74,7 +76,8 @@ final class NoteSlashMenu: ObservableObject {
     func close() {
         guard isOpen else { return }
         opening = nil
-        panel.hide()
+        panel?.hide()
+        panel = nil
     }
 
     // MARK: - Query
@@ -104,6 +107,8 @@ final class NoteSlashMenu: ObservableObject {
 
     private func show() {
         guard let opening, let location = editor.rows.location(of: opening.start) else { return }
+        let panel = panel ?? NoteFloatingPanel(NoteSlashMenuView(menu: self))
+        self.panel = panel
         panel.show(beside: editor.textView.caretRect(at: location), of: editor.textView, prefersAbove: false)
     }
 

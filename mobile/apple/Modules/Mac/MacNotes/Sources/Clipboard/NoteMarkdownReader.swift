@@ -13,7 +13,7 @@ enum NoteMarkdownReader {
         var levels: [Int] = []
         for line in NoteFragment.split(text) {
             let content = line.trimmingCharacters(in: .whitespaces)
-            if content.hasPrefix("```") {
+            if content.hasPrefix("```"), !content.dropFirst(3).contains("`") {
                 if let code = fence { blocks.append(codeBlock(code)) }
                 fence = fence == nil ? [] : nil
                 continue

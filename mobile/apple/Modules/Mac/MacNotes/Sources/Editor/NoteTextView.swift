@@ -107,6 +107,11 @@ final class NoteTextView: NSTextView {
         return accepted
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { editor?.closePanels() }
+    }
+
     // MARK: - Hover
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -195,7 +200,10 @@ final class NoteTextView: NSTextView {
         // The line feed that ends the last block is not a place for the caret.
         let end = max((string as NSString).length - 1, 0)
         let clamped = ranges.map { value -> NSValue in
-            let range = value.rangeValue
+            var range = value.rangeValue
+            // A triple click takes the text of a block and not its end, so that typing over it joins no other block.
+            if selectionGranularity == .selectByParagraph, range.length > 0,
+               (string as NSString).character(at: min(range.upperBound, end + 1) - 1) == 10 { range.length -= 1 }
             let start = min(range.location, end)
             return NSValue(range: NSRange(location: start, length: min(range.upperBound, end) - start))
         }
@@ -225,10 +233,40 @@ final class NoteTextView: NSTextView {
         editor?.drawDecorations(in: dirtyRect)
         super.draw(dirtyRect)
     }
+}
+
+/// Holds the text view of a note and tells assistive apps of the boxes, arrows and subpages drawn in it, which a text
+/// view has no way to name as its children.
+final class NoteContainerView: NSView {
+
+    // MARK: - Dependencies
+    let textView: NoteTextView
+
+    // MARK: - Init
+    init(_ textView: NoteTextView) {
+        self.textView = textView
+        super.init(frame: textView.frame)
+        addSubview(textView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    // MARK: - NSView
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        textView.frame = bounds
+    }
 
     // MARK: - Accessibility
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
     override func accessibilityChildren() -> [Any]? {
-        (super.accessibilityChildren() ?? []) + (editor?.accessibilityMarkers() ?? [])
+        [textView] + (textView.editor?.accessibilityMarkers() ?? [])
     }
 }
 

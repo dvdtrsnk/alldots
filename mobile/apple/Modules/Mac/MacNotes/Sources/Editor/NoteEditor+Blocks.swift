@@ -107,9 +107,11 @@ extension NoteEditor {
         setFolded(toggles.isSubset(of: folded) ? [] : toggles)
     }
 
+    /// Indents or outdents the chosen blocks with what is under them; a block at the first level stays, and so does
+    /// what is under it.
     func indent(by delta: Int) {
-        let ids = chosenBlockIds
-        guard delta < 0 || NoteOutline.canIndent(ids, in: state.blocks) else { return }
+        let ids = delta > 0 ? chosenBlockIds : NoteOutline.outdentable(Set(touchedBlockIds), in: state.blocks)
+        guard !ids.isEmpty, delta < 0 || NoteOutline.canIndent(ids, in: state.blocks) else { return }
         send(.blocks(.shiftIndent(blockIds: ids, delta: delta)))
     }
 
@@ -187,14 +189,34 @@ extension NoteEditor {
     /// An empty text block under the block `blockId` and what is under it, or above it, with the caret in it.
     func insertBlock(besides blockId: String, above: Bool) {
         blockSelection = nil
-        if above { return send(.typing(.enter(blockId: blockId, offset: 0))) }
         let blocks = state.blocks
         guard let index = blocks.firstIndex(where: { $0.id == blockId }) else { return }
-        let last = blocks[NoteOutline.subtreeEnd(of: index, in: blocks) - 1]
-        let line = NoteEditorBlock(id: "", type: .text, indent: blocks[index].indent - last.indent)
-        let caret = NoteEditorCaret(blockId: last.id, offset: last.length)
-        let joins = last.type == .page ? [] : [NoteEditorBlock(id: "", type: .text)]
-        send(.typing(.replaceRange(start: caret, end: caret, blocks: joins + [line])))
+        let line = [NoteEditorBlock(id: "", type: .text)]
+        if !above {
+            let last = blocks[NoteOutline.subtreeEnd(of: index, in: blocks) - 1]
+            insert(line, below: last, indent: blocks[index].indent)
+        } else if index > 0 {
+            insert(line, below: blocks[index - 1], indent: blocks[index].indent)
+        } else if blocks[index].type == .page {
+            let start = NoteEditorCaret(blockId: blockId, offset: 0)
+            send(.typing(.replaceRange(start: start, end: start, blocks: line)))
+        } else {
+            send(.typing(.enter(blockId: blockId, offset: 0)))
+            select(NSRange(location: 0, length: 0))
+        }
+    }
+
+    /// Puts `blocks`, `indent` levels deep, right under the one block `block`; the caret goes behind them.
+    func insert(_ blocks: [NoteEditorBlock], below block: NoteEditorBlock, indent: Int) {
+        let caret = NoteEditorCaret(blockId: block.id, offset: block.length)
+        let placed = blocks.map { inserted in
+            var inserted = inserted
+            inserted.indent += indent - block.indent
+            return inserted
+        }
+        // Behind a subpage the blocks stand on their own; behind a text the first one would join it.
+        let joins = block.type == .page ? [] : [NoteEditorBlock(id: "", type: .text)]
+        send(.typing(.replaceRange(start: caret, end: caret, blocks: joins + placed)))
     }
 
     func openPage(_ block: NoteEditorBlock) {

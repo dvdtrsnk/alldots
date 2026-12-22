@@ -65,7 +65,10 @@ struct NoteBody: View {
         content
             .observing(editor.store, onEffect: { handle($0) })
             .onAppear { focus?.editor = editor }
-            .onDisappear { editor.send(.flush) }
+            .onDisappear {
+                editor.send(.flush)
+                handOver()
+            }
             .onChange(of: text) { _, text in
                 if let text { editor.send(.showText(text)) }
             }
@@ -117,6 +120,20 @@ private extension NoteBody {
         return options
     }
 
+    /// The view's own observation ends with it; the text its owner has to save last is handed over all the same.
+    func handOver() {
+        guard case .text = source else { return }
+        let observing = Task { [store = editor.store, onTextChanged] in
+            await store.observe { effect in
+                if case .textChanged(let markdown) = effect { onTextChanged(markdown) }
+            }
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            observing.cancel()
+        }
+    }
+
     func handle(_ effect: NoteEditorEffect) {
         switch effect {
         case .openPage(let pageId, _, let focusTitle):
@@ -148,18 +165,18 @@ struct NoteTextArea: NSViewRepresentable {
     private static let space: CGFloat = 24
 
     // MARK: - NSViewRepresentable
-    func makeNSView(context: Context) -> NoteTextView {
+    func makeNSView(context: Context) -> NoteContainerView {
         editor.apply(options, navigator: navigator)
-        return editor.textView
+        return editor.container
     }
 
-    func updateNSView(_ view: NoteTextView, context: Context) {
+    func updateNSView(_ view: NoteContainerView, context: Context) {
         editor.apply(options, navigator: navigator)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoteTextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoteContainerView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > options.gutter else { return nil }
-        return CGSize(width: width, height: max(nsView.height(forWidth: width) + Self.space, minHeight))
+        return CGSize(width: width, height: max(nsView.textView.height(forWidth: width) + Self.space, minHeight))
     }
 }
 

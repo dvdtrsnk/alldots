@@ -26,13 +26,14 @@ final class NoteEditor: NSObject, ObservableObject {
     // MARK: - Dependencies
     let store: ScreenStore<NoteEditorState, NoteEditorAction, NoteEditorEffect>
     let textView = NoteTextView.make()
+    private(set) lazy var container = NoteContainerView(textView)
     var options = NoteEditorOptions()
     var navigator = MacNavigator()
 
     // MARK: - Published Properties
     @Published private(set) var face = NoteFace()
     /// Whether the caret or a selection of blocks is in the note.
-    @Published private(set) var isFocused = false
+    @Published var isFocused = false
     /// Counts the changes of the height the content needs.
     @Published private(set) var layoutChanges = 0
 
@@ -57,8 +58,14 @@ final class NoteEditor: NSObject, ObservableObject {
     /// The column the caret keeps while it moves up and down past blocks without text.
     var column: CGFloat?
     /// The caret to show once the view has its new height.
-    private var revealsCaret = false
+    var revealsCaret = false
     private var caretRequest = 0
+    /// The blocks of the state shown last, by which toggles and selected blocks are found again when an operation of
+    /// the server gave the blocks new ids.
+    private var shownBlocks: [NoteEditorBlock] = []
+    /// A title that is typed and not sent yet, and one that is on its way to the server.
+    var titleDraft: String?
+    private var sentTitle: String?
     private var observation: AnyCancellable?
     private var notifications: Set<AnyCancellable> = []
 
@@ -98,12 +105,12 @@ extension NoteEditor {
     func apply(_ options: NoteEditorOptions, navigator: MacNavigator) {
         self.navigator = navigator
         let style = NoteStyle(bodySize: options.bodySize, scale: options.scale)
-        let changesText = style != self.style || options.placeholder != self.options.placeholder
+        if options.placeholder != self.options.placeholder { textView.needsDisplay = true }
         self.options = options
         textView.gutter = options.gutter
-        guard changesText else { return }
+        guard style != self.style else { return }
         self.style = style
-        renderAll()
+        restyle()
     }
 }
 
@@ -137,13 +144,31 @@ extension NoteEditor {
         guard state.phase == .content, !textView.hasMarkedText() else { return }
         let caret = state.caretRequest == caretRequest ? nil : state.caret
         caretRequest = state.caretRequest
+        keepPlaces(in: state.blocks)
         if let caret { folded = NoteOutline.revealing(caret.blockId, in: state.blocks, folded: folded) }
         render(NoteOutline.rows(state.blocks, folded: folded))
         if let caret { place(caret) } else { keepCaretOffSubpages() }
     }
 
+    /// Finds the closed toggles and the selected blocks among `blocks`: by their ids, or by their place and text when
+    /// the page was read anew, as after a line was made a subpage. A selection whose blocks are gone ends.
+    private func keepPlaces(in blocks: [NoteEditorBlock]) {
+        let old = shownBlocks
+        shownBlocks = blocks
+        let ids = Set(blocks.map(\.id))
+        let isSelected = blockSelection.map { ids.isSuperset(of: [$0.anchor, $0.head]) } ?? true
+        guard !isSelected || !folded.isSubset(of: ids) else { return }
+        let renamed = NoteOutline.renamed(from: old, to: blocks)
+        folded = Set(folded.compactMap { renamed[$0] })
+        if let selection = blockSelection {
+            let anchor = renamed[selection.anchor]
+            let head = renamed[selection.head]
+            blockSelection = (anchor ?? head).map { NoteBlockSelection($0, to: head ?? $0) }
+        }
+    }
+
     /// A subpage takes no caret: where one is left on it, as after a line was made one, the subpage is selected.
-    private func keepCaretOffSubpages() {
+    func keepCaretOffSubpages() {
         guard isFocused, blockSelection == nil, !rows.isEmpty, textView.selectedRange().length == 0 else { return }
         let block = rows.rows[rows.index(at: textView.selectedRange().location)].block
         if block.type == .page { blockSelection = NoteBlockSelection(block.id) }
@@ -163,22 +188,40 @@ extension NoteEditor {
 
     /// The last typed text is written before the app ends.
     private func finishWriting() {
+        rename()
         send(.flush)
         let deadline = Date(timeIntervalSinceNow: 1.5)
-        while store.currentState.saving, Date() < deadline {
+        while store.currentState.saving || isRenaming, Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
         }
+    }
+
+    /// Sends the title typed last.
+    func rename() {
+        guard let title = titleDraft, !face.path.isEmpty else { return }
+        titleDraft = nil
+        guard title != face.title else { return }
+        sentTitle = title
+        send(.setTitle(title))
+    }
+
+    private var isRenaming: Bool {
+        sentTitle != nil && store.currentState.path.last?.title != sentTitle && store.currentState.problem == nil
     }
 }
 
 // MARK: - Rendering
 extension NoteEditor {
 
-    private func renderAll() {
-        let rows = rows.rows
-        self.rows.replace([])
-        editText { $0.setAttributedString(NSAttributedString()) }
-        render(rows)
+    /// Draws every row anew in the current style; the text, the selection and a composition stay.
+    private func restyle() {
+        guard !rows.isEmpty else { return }
+        editText { storage in
+            for index in rows.rows.indices { setAttributes(of: rows.rows[index], at: rows.starts[index], in: storage) }
+        }
+        updateTypingAttributes()
+        // The view around the note is being updated: it is told of the new height afterwards.
+        DispatchQueue.main.async { [weak self] in self?.contentChanged() }
     }
 
     /// Makes the text show `next` by changing only the rows that differ; the selection stays with its text.
@@ -223,6 +266,11 @@ extension NoteEditor {
                 with: text.attributedSubstring(from: NSRange(location: head, length: row.length - head - tail))
             )
         }
+        setAttributes(of: row, at: start, in: storage)
+    }
+
+    private func setAttributes(of row: NoteRow, at start: Int, in storage: NSTextStorage) {
+        let text = style.text(row)
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
             storage.setAttributes(attributes, range: NSRange(location: start + range.location, length: range.length))
         }
@@ -247,92 +295,6 @@ extension NoteEditor {
     /// The row typed into has its new text; the shared model gets it next.
     func setTypedRuns(_ runs: [NoteEditorRun], at index: Int) {
         rows.setRuns(runs, at: index)
-    }
-}
-
-// MARK: - Selection
-extension NoteEditor {
-
-    /// The two ends of the selected text.
-    var selectedCarets: (start: NoteEditorCaret, end: NoteEditorCaret)? {
-        guard !rows.isEmpty else { return nil }
-        let range = textView.selectedRange()
-        return (rows.caret(at: range.location), rows.caret(at: range.upperBound))
-    }
-
-    /// Puts the selection back on the text it was on in the rows `old`.
-    private func restore(_ selection: (start: NoteEditorCaret, end: NoteEditorCaret)?, from old: [NoteRow]) {
-        guard let selection else { return select(NSRange(location: 0, length: 0)) }
-        let start = location(of: selection.start, from: old)
-        let end = location(of: selection.end, from: old)
-        select(NSRange(location: min(start, end), length: abs(end - start)))
-    }
-
-    private func location(of caret: NoteEditorCaret, from old: [NoteRow]) -> Int {
-        guard let before = old.first(where: { $0.block.id == caret.blockId }),
-              let index = rows.index(of: caret.blockId) else {
-            let place = old.firstIndex { $0.block.id == caret.blockId } ?? 0
-            return rows.starts[min(place, max(rows.count - 1, 0))]
-        }
-        let offset = NoteText.map(caret.offset, from: before.block.text, to: rows.rows[index].block.text)
-        return rows.starts[index] + offset
-    }
-
-    func select(_ range: NSRange) {
-        if textView.selectedRange() != range { textView.setSelectedRange(range) }
-        updateTypingAttributes()
-    }
-
-    /// Puts the caret where the shared model asks for it.
-    func place(_ caret: NoteEditorCaret) {
-        guard let location = rows.location(of: caret) else { return }
-        blockSelection = nil
-        select(NSRange(location: location, length: 0))
-        revealCaret()
-    }
-
-    /// Scrolls the page so that the caret shows, once the view has the height of its new content.
-    func revealCaret() {
-        revealsCaret = true
-        DispatchQueue.main.async { [weak self] in self?.revealIfNeeded() }
-    }
-
-    func frameChanged() {
-        if revealsCaret { revealIfNeeded() }
-        handle.update()
-        formatBar.update()
-        slashMenu.reposition()
-    }
-
-    private func revealIfNeeded() {
-        guard revealsCaret, isFocused else { return }
-        let location = textView.selectedRange().upperBound
-        let rect = textView.caretRect(at: location).insetBy(dx: 0, dy: -12)
-        // The view grows in the next layout pass; until then the caret is outside of it.
-        guard rect.maxY <= textView.bounds.maxY + 14 else { return }
-        revealsCaret = false
-        textView.scrollToVisible(NSRect(x: rect.minX, y: rect.minY, width: 2, height: rect.height))
-    }
-
-    /// The panels beside the text go when the person turns to another window, and the bar comes back with this one.
-    private func windowChanged(_ window: NSWindow?) {
-        guard isFocused, let window, window === textView.window else { return }
-        if !window.isKeyWindow { slashMenu.close() }
-        formatBar.update()
-    }
-
-    func focusChanged(_ isFocused: Bool) {
-        self.isFocused = isFocused
-        if !isFocused {
-            blockSelection = nil
-            slashMenu.close()
-            send(.flush)
-        } else {
-            keepCaretOffSubpages()
-        }
-        formatBar.update()
-        textView.needsDisplay = true
-        options.onFocus(isFocused)
     }
 }
 

@@ -72,7 +72,7 @@ extension NoteEditor {
         case .arrow(let index): toggleFold(rows.rows[index].block.id)
         case .page(let index): follow(event, page: index)
         case .hint(let index): send(.typing(.addChild(blockId: rows.rows[index].block.id)))
-        case .margin(let index): selectBlocks(from: index)
+        case .margin(let index): selectBlocks(from: rows.rows[index].block.id)
         case .below:
             blockSelection = nil
             send(.tapBelow)
@@ -82,17 +82,17 @@ extension NoteEditor {
 
     /// A click opens the subpage where its modifier keys say; a drag from it selects blocks.
     private func follow(_ event: NSEvent, page index: Int) {
+        let block = rows.rows[index].block
         let start = event.locationInWindow
         while let next = textView.window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             let distance = hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y)
-            if next.type == .leftMouseUp { return openPage(rows.rows[index].block) }
-            if distance > 4 { return selectBlocks(from: index) }
+            if next.type == .leftMouseUp { return openPage(block) }
+            if distance > 4 { return selectBlocks(from: block.id) }
         }
     }
 
     /// Follows the pointer until the button is let go and selects the rows between where it started and where it is.
-    private func selectBlocks(from index: Int) {
-        let anchor = rows.rows[index].block.id
+    private func selectBlocks(from anchor: String) {
         blockSelection = nil
         var moved = false
         trackDrag { [self] point in
@@ -101,7 +101,7 @@ extension NoteEditor {
             blockSelection = NoteBlockSelection(anchor, to: rows.rows[row].block.id)
         }
         // A click beside the text goes into the block next to it.
-        if !moved, blockSelection == nil, rows.rows[index].block.type != .page {
+        if !moved, let index = rows.index(of: anchor), rows.rows[index].block.type != .page {
             select(NSRange(location: rows.starts[index], length: 0))
         }
     }

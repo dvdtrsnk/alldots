@@ -58,24 +58,32 @@ extension NoteEditor: NSTextStorageDelegate {
     func textChanged() {
         guard !isRendering, !textView.hasMarkedText() else { return }
         guard !typedRows.isEmpty else { return showAgain() }
+        let composed = composedBlock != nil
         let caret = textView.selectedRange().location
         let index = rows.index(at: caret)
         let offset = caret - rows.starts[index]
         let height = textView.rowRect(index).height
-        if insertedText == "`", rows.rows[index].block.text == "```", rows.rows[index].block.type == .text {
+        if rows.rows[index].block.isCodePanel || typingFormat.run.code, insertedText != "`" {
+            sendTyped()
+        } else if insertedText == "`", rows.rows[index].block.text == "```", rows.rows[index].block.type == .text {
             startCode(rows.rows[index].block)
         } else if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
             sendTyped(appliesPrefix: true)
         } else if let marked = NoteInlineMarkdown.apply(
             to: rows.rows[index].block, caret: offset, typed: insertedText
         ) {
+            let id = rows.rows[index].block.id
             sendTyped()
-            send(.batch([.typing(.setRunsVerbatim(blockId: rows.rows[index].block.id, runs: marked.runs))]))
-            select(NSRange(location: rows.starts[index] + marked.caret, length: 0))
+            send(.batch([.typing(.setRunsVerbatim(blockId: id, runs: marked.runs))]))
+            if let place = rows.location(of: NoteEditorCaret(blockId: id, offset: marked.caret)) {
+                select(NSRange(location: place, length: 0))
+            }
             stopFormat()
         } else {
             sendTyped()
         }
+        // What came from elsewhere while the input method composed was not shown.
+        if composed { showAgain() }
         relayIfReshaped(rows.index(at: textView.selectedRange().location))
         slashMenu.textChanged(inserted: insertedText)
         handle.rest()
@@ -83,7 +91,7 @@ extension NoteEditor: NSTextStorageDelegate {
         if height != textView.rowRect(rows.index(at: textView.selectedRange().location)).height {
             contentChanged()
         } else {
-            typingRedrawn(index)
+            typingRedrawn(min(index, rows.count - 1))
         }
         revealCaret()
     }

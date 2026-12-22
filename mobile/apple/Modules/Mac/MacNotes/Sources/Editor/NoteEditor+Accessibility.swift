@@ -82,7 +82,7 @@ extension NoteEditor {
                 width: row.width - textView.gutter - style.textIndent(block), height: style.hintHeight
             )
         }
-        element.setAccessibilityParent(textView)
+        element.setAccessibilityParent(container)
         element.setAccessibilityFrame(textView.window?.convertToScreen(textView.convert(rect, to: nil)) ?? .zero)
         return element
     }

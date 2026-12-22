@@ -93,3 +93,10 @@ final class NoteEditorFixture {
         }
     }
 }
+
+// MARK: - Input methods
+extension NSRange {
+
+    /// "Where the selection is", as input methods say it.
+    static let none = NSRange(location: NSNotFound, length: 0)
+}

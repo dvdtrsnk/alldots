@@ -70,9 +70,6 @@ final class NoteBlockHandle {
             editor.select(NSRange(location: start, length: 0))
         } else {
             editor.insertBlock(besides: block.id, above: event.modifierFlags.contains(.option))
-            if event.modifierFlags.contains(.option), let index = editor.rows.index(of: block.id), index > 0 {
-                editor.select(NSRange(location: editor.rows.starts[index - 1], length: 0))
-            }
         }
         editor.slashMenu.openAtCaret()
     }
@@ -96,7 +93,7 @@ final class NoteBlockHandle {
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseUp { return showMenu() }
             let distance = hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y)
-            if distance > 3 { return drag(index, from: start) }
+            if distance > 3 { return drag(from: start) }
         }
     }
 
@@ -106,12 +103,13 @@ final class NoteBlockHandle {
     }
 
     // MARK: - Dragging
-    private func drag(_ index: Int, from start: NSPoint) {
+    /// Follows the pointer with the chosen blocks. The note can change from elsewhere meanwhile, so the rows are looked
+    /// up again with every move.
+    private func drag(from start: NSPoint) {
         let view = editor.textView
         let ids = editor.chosenBlockIds
         let moving = Set(ids)
-        let first = editor.rows.rows.firstIndex { moving.contains($0.block.id) } ?? index
-        let last = editor.rows.rows.lastIndex { moving.contains($0.block.id) } ?? index
+        guard let (first, last) = rows(of: moving) else { return }
         let origin = view.convert(start, from: nil)
         let level = editor.rows.rows[first].block.indent
         let ghost = ghost(first...last)
@@ -120,7 +118,8 @@ final class NoteBlockHandle {
         defer { ghost.removeFromSuperview() }
         NSCursor.closedHand.push()
         defer { NSCursor.pop() }
-        editor.trackDrag { [editor] point in
+        editor.trackDrag { [self] point in
+            guard let (first, last) = rows(of: moving) else { return editor.drop = nil }
             ghost.setFrameOrigin(NSPoint(x: point.x - offset.x + view.gutter, y: point.y - offset.y))
             var target = editor.rows.rows.indices.first { view.rowRect($0).midY > point.y } ?? editor.rows.count
             if (first...(last + 1)).contains(target) { target = first }
@@ -136,6 +135,13 @@ final class NoteBlockHandle {
         guard let drop = editor.drop else { return }
         editor.drop = nil
         editor.move(drop.blockIds, before: drop.target, indent: drop.indent)
+    }
+
+    /// The first and the last row that shows one of `ids`.
+    private func rows(of ids: Set<String>) -> (first: Int, last: Int)? {
+        let shown = editor.rows.rows.indices.filter { ids.contains(editor.rows.rows[$0].block.id) }
+        guard let first = shown.first, let last = shown.last else { return nil }
+        return (first, last)
     }
 
     /// The dragged rows as they look, faded, under the pointer.

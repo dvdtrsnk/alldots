@@ -42,6 +42,10 @@ final class NoteClipboardTests: XCTestCase {
         XCTAssertEqual(NoteHTMLReader.read("<a href=\"javascript:x\">t</a>")[0].runs, [NoteEditorRun("t")])
     }
 
+    func testAnEmptyHeadingGivesItsTypeToNothing() {
+        XCTAssertEqual(shape(NoteHTMLReader.read("<h1><img src=x></h1><p>Text</p>")), ["text: Text"])
+    }
+
     // MARK: - Plain text
     func testLinesOfMarkdownBecomeBlocks() {
         let text = """
@@ -69,6 +73,10 @@ final class NoteClipboardTests: XCTestCase {
             NoteEditorRun("plain "), NoteEditorRun("bold", bold: true), NoteEditorRun(" and "),
             NoteEditorRun("code", code: true)
         ])
+    }
+
+    func testCodeInOneLineIsNoFence() {
+        XCTAssertEqual(shape(NoteFragment.plainText("```code``` here\nnext")), ["text: code here", "text: next"])
     }
 
     func testOneLineIsTakenAsItIs() {

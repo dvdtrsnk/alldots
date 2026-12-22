@@ -38,7 +38,8 @@ private struct NotePageContent: View {
                         face: editor.face,
                         focusTitle: focusTitle,
                         focus: focus,
-                        onRename: { editor.send(.setTitle($0)) }
+                        onEdit: { editor.titleDraft = $0 },
+                        onLeave: { editor.rename() }
                     )
                 }
                 NoteBody(
@@ -76,7 +77,9 @@ private struct NotePageHeader: View {
     let face: NoteFace
     let focusTitle: Bool
     let focus: MacNoteFocus
-    let onRename: (String) -> Void
+    /// The title as it is typed, and that the person left it.
+    let onEdit: (String) -> Void
+    let onLeave: () -> Void
 
     // MARK: - State
     @State private var title = ""
@@ -93,7 +96,10 @@ private struct NotePageHeader: View {
                     .onKeyPress(.return) { leaveTitle() }
                     .onKeyPress(.downArrow) { leaveTitle() }
                     .onKeyPress(.tab) { leaveTitle() }
-                    .onChange(of: isTitleFocused) { _, isFocused in if !isFocused { rename() } }
+                    .onChange(of: isTitleFocused) { _, isFocused in if !isFocused { onLeave() } }
+                    .onChange(of: title) { _, title in
+                        onEdit(title.replacingOccurrences(of: "\n", with: " "))
+                    }
                     .accessibilityIdentifier(MacNotesIdentifiers.title)
             } else if !face.title.isEmpty {
                 Text(verbatim: face.title)
@@ -113,32 +119,27 @@ private struct NotePageHeader: View {
             focus.onLeaveUp = { isTitleFocused = true }
             if focusTitle, isSubpage, face.title.isEmpty { isTitleFocused = true }
         }
-        .onDisappear { rename() }
+        .onDisappear { onLeave() }
         .onChange(of: face.title) { _, next in if !isTitleFocused { title = next } }
     }
 
     private var isSubpage: Bool { !face.path.isEmpty }
 
     private func leaveTitle() -> KeyPress.Result {
-        rename()
+        onLeave()
         focus.begin()
         return .handled
-    }
-
-    private func rename() {
-        guard isSubpage, title != face.title else { return }
-        onRename(title.replacingOccurrences(of: "\n", with: " "))
     }
 }
 
 /// "Edited 5 minutes ago · 120 words".
 enum NoteMeta {
 
-    static func line(wordCount: Int, lastEditedAt: String?, now: Date = .now) -> String {
+    static func line(wordCount: Int, lastEditedAt: String?) -> String {
         let words = String(format: String(localized: "notes.meta.words", bundle: .module), locale: .current, wordCount)
         guard let edited = lastEditedAt.flatMap(date) else { return words }
         let format = String(localized: "notes.meta.edited", bundle: .module)
-        return String(format: format, locale: .current, relative(edited, now: now), words)
+        return String(format: format, locale: .current, relative(edited), words)
     }
 
     private static func date(_ iso: String) -> Date? {
@@ -147,8 +148,8 @@ enum NoteMeta {
     }
 
     /// "just now" within a minute, otherwise as the system says how long ago something was.
-    private static func relative(_ date: Date, now: Date) -> String {
-        if abs(date.timeIntervalSince(now)) < 60 { return String(localized: "notes.meta.justNow", bundle: .module) }
+    private static func relative(_ date: Date) -> String {
+        if abs(date.timeIntervalSinceNow) < 60 { return String(localized: "notes.meta.justNow", bundle: .module) }
         let style = Date.RelativeFormatStyle(presentation: .named)
         return date.formatted(style)
     }

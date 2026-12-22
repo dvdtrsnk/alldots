@@ -149,7 +149,9 @@ extension NoteEditor {
         case _ where Self.deletesBackward.contains(selector) && range.length == 0 && range.location == text.location:
             backspaceAtStart(index)
         case _ where Self.deletesForward.contains(selector) && range.length == 0 && range.location == text.upperBound:
-            send(.typing(.deleteAtEnd(blockId: rows.rows[index].block.id)))
+            // What a closed toggle hides comes next, so it opens first.
+            let id = rows.rows[index].block.id
+            if isFolded(id) { toggleFold(id) } else { send(.typing(.deleteAtEnd(blockId: id))) }
         case #selector(NSResponder.moveUp(_:)) where index == 0 && isOnFirstLine(range.location):
             guard let leave = options.onLeaveUp else { return false }
             leave()

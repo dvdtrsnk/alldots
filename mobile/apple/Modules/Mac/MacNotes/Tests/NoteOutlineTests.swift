@@ -9,7 +9,8 @@ final class NoteOutlineTests: XCTestCase {
         lines.map { line in
             let name = line.filter(\.isLetter)
             return NoteEditorBlock(
-                id: name, type: line.contains("^") ? .toggle : .bullet, indent: line.filter { $0 == ">" }.count
+                id: name, type: line.contains("^") ? .toggle : .bullet, indent: line.filter { $0 == ">" }.count,
+                runs: [NoteEditorRun(name)]
             )
         }
     }
@@ -37,6 +38,17 @@ final class NoteOutlineTests: XCTestCase {
         XCTAssertFalse(NoteOutline.canIndent(["a"], in: blocks))
         XCTAssertFalse(NoteOutline.canIndent(["b"], in: blocks))
         XCTAssertTrue(NoteOutline.canIndent(["d"], in: blocks))
+    }
+
+    func testBlocksReadAnewAreFoundByTheirTextAndPlace() {
+        let old = note("a", "^b", "c", "d")
+        var new = old
+        for index in new.indices { new[index].id = "new-\(index)" }
+        new[2].type = .page
+        XCTAssertEqual(
+            NoteOutline.renamed(from: old, to: new), ["a": "new-0", "b": "new-1", "c": "new-2", "d": "new-3"]
+        )
+        XCTAssertEqual(NoteOutline.renamed(from: old, to: Array(new.prefix(2))), ["a": "new-0", "b": "new-1"])
     }
 
     func testDroppedBlocksTakeALevelBetweenTheirNeighbours() {

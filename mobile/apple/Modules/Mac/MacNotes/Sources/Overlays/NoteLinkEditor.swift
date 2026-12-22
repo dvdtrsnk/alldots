@@ -25,6 +25,10 @@ final class NoteLinkEditor: NSObject {
     }
 
     // MARK: - Methods
+    func close() {
+        popover?.close()
+    }
+
     func open() {
         guard canEdit, popover == nil else { return }
         let view = editor.textView
@@ -69,7 +73,10 @@ extension NoteLinkEditor: NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         popover = nil
-        editor.textView.window?.makeFirstResponder(editor.textView)
+        // A click that closed the popover may have put the caret elsewhere already.
+        if let window = editor.textView.window, window.firstResponder === window {
+            window.makeFirstResponder(editor.textView)
+        }
         editor.formatBar.update()
     }
 }

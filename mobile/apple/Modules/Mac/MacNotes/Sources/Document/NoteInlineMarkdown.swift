@@ -32,7 +32,7 @@ enum NoteInlineMarkdown {
     static func apply(to block: NoteEditorBlock, caret: Int, typed: String) -> Result? {
         guard ["*", "_", "~", "`", ")"].contains(typed) else { return nil }
         let text = block.text as NSString
-        guard caret <= text.length else { return nil }
+        guard caret <= text.length, !block.isCodePanel else { return nil }
         let head = text.substring(to: caret) as NSString
         if typed == ")" { return link(block, head) }
         guard let rule = rules.first(where: { head.hasSuffix($0.close) }) else { return nil }
