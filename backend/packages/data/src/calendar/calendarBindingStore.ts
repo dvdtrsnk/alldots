@@ -350,14 +350,7 @@ export async function setEventPrivateDetails(
   privateDetails: boolean,
 ): Promise<number> {
   await lockPrivateDetails(client, spaceId, eventId, "exclusive");
-  await lockSourceRows(client, spaceId, [eventId]);
-  await client.query(
-    `SELECT id FROM space_event_bindings
-      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active'
-      ORDER BY id
-        FOR UPDATE`,
-    [spaceId, eventId],
-  );
+  await lockActiveEventBindings(client, spaceId, eventId);
   const result = await client.query(
     `UPDATE space_event_bindings SET private_details = $3
       WHERE tenant_id = $1 AND event_id = $2 AND state = 'active' AND private_details <> $3`,
