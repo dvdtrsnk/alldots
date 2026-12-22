@@ -25,7 +25,10 @@ struct MailSignalsPage: View {
         content
             .observing(store)
             .macPage(title: mailText("mail.signals.title"), breadcrumb: [
-                MacCrumb(mailText("mail.signals.project"), destination: .project(id: projectId))
+                MacCrumb(
+                    CollectionTitleHints.itemTitle(id: projectId) ?? mailText("mail.signals.project"),
+                    destination: .project(id: projectId)
+                )
             ], actions: { save })
             .macCommands([
                 MacCommand(
