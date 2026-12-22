@@ -131,12 +131,14 @@ extension NoteEditor {
         ])
     }
 
-    /// Text dropped on the note is pasted where it is dropped; text dragged inside the note moves there.
+    /// Text dropped on the note is pasted where it is dropped; text dragged inside the note moves there, unless Option
+    /// is held. A text view offers its text to be copied or used in any way and never names a move; Option leaves only
+    /// the copy.
     func drop(_ sender: any NSDraggingInfo) -> Bool {
         let location = textView.location(at: textView.convert(sender.draggingLocation, from: nil))
         let source = textView.selectedRange()
         let isMove = (sender.draggingSource as? NSTextView) === textView
-            && sender.draggingSourceOperationMask.contains(.move)
+            && !sender.draggingSourceOperationMask.isDisjoint(with: [.move, .generic])
         if isMove {
             guard location < source.location || location > source.upperBound else { return false }
             moveSelection(to: rows.caret(at: location))

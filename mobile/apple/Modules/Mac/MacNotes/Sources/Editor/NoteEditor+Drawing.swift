@@ -201,6 +201,8 @@ extension NoteEditor {
         case .page: return String(localized: "notes.page.untitled", bundle: .module)
         case .text where state.blocks.count == 1 && !hasCaret:
             return options.placeholder ?? String(localized: "notes.placeholder.empty", bundle: .module)
+        case .text where hasCaret && typingFormat.run.code:
+            return String(localized: "notes.style.code", bundle: .module)
         case .text: return hasCaret ? String(localized: "notes.placeholder.text", bundle: .module) : nil
         case .heading1, .heading2, .heading3, .bullet, .number, .todo, .toggle, .quote:
             return NoteBlockKind(type: block.type, toggle: block.toggle).title

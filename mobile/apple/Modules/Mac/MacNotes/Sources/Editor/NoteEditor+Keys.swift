@@ -117,7 +117,7 @@ extension NoteEditor {
         guard !rows.isEmpty else { return }
         let block = rows.rows[rows.index(at: textView.selectedRange().location)].block
         switch block.type {
-        case .page: openPage(block)
+        case .page: openPage(block, nil)
         case _ where NoteOutline.folds(block): toggleFold(block.id)
         default:
             let ids = touchedBlockIds

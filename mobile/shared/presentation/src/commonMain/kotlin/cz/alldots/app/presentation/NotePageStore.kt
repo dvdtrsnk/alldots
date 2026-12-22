@@ -53,6 +53,15 @@ internal class NotePageStore(
     /** The Markdown the page was read or written with last. */
     private var saved = ""
 
+    /**
+     * The Markdown of the last write when the server refused it and the device holds it; `null` otherwise. The next
+     * write is edited from it, and goes out even when it only takes the refused change back.
+     */
+    private var refused: String? = null
+
+    /** The Markdown the next write is edited from. */
+    private val base: String get() = refused ?: saved
+
     /** The Markdown of the write under way; `null` while there is none. */
     private var writing: String? = null
 
@@ -134,11 +143,8 @@ internal class NotePageStore(
             ensureActive()
             val current = generation == seen && !host.state.saving
             if (current && isGone(source, answered) && gone()) return@launch
-            // The version this device holds already (most often the echo of its own write) is not applied again:
-            // applying it in place would race with typing the editor has not reported yet.
             val news = (answered as? Answer.Done)?.value
-                ?.takeIf { it.etag != etag || it.title != host.state.title || it.path.toPath() != host.state.path }
-                ?.takeIf { current }
+                ?.takeIf { current && it.isNews(host.state, etag, base) }
             if (news != null) apply(news, inPlace = true)
         }
     }
@@ -151,7 +157,7 @@ internal class NotePageStore(
         blocks = next
         if (!isReplay) edited = true
         generation++
-        val pending = NoteDocument.markdown(next, origin) != saved
+        val pending = refused != null || NoteDocument.markdown(next, origin) != saved
         host.update { it.copy(blocks = next.toEditor(), wordCount = NoteDocument.wordCount(next), saving = pending) }
         waitJob?.cancel()
         waitJob = host.scope.launch {
@@ -203,6 +209,7 @@ internal class NotePageStore(
         blocks = read.blocks
         origin = read.source
         saved = NoteDocument.markdown(blocks, origin)
+        refused = null
         host.update {
             it.copy(
                 phase = NoteEditorPhase.CONTENT,
@@ -227,7 +234,7 @@ internal class NotePageStore(
                 true
             }
             // A page nobody wrote on shows one empty block the server does not hold; a subpage operation needs it there.
-            markdown == saved && !(ensurePage && (itemId == null || serverBlank)) -> true
+            markdown == saved && refused == null && !(ensurePage && (itemId == null || serverBlank)) -> true
             else -> {
                 writing = markdown
                 write(markdown).also { writing = null }
@@ -244,7 +251,7 @@ internal class NotePageStore(
         val center = undo.takeIf { hadEdits }
         edited = false
         // What the server, or the device until the server can be reached, holds now; `null` when nothing was written.
-        val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, saved) }) {
+        val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, base) }) {
             is Answer.Rejected -> {
                 host.update { it.failed(answered.kind) }
                 null
@@ -254,11 +261,20 @@ internal class NotePageStore(
                     if (refresh()) host.update { it.reloaded() }
                     null
                 }
-                is PageWrite.Saved -> markdown.also {
+                is PageWrite.Saved -> {
                     etag = written.etag
                     center?.written(id, before, markdown)
+                    markdown
                 }
-                PageWrite.Kept -> markdown.also { center?.written(id, before, markdown) }
+                is PageWrite.Refused -> {
+                    refused = markdown
+                    host.update { it.failed(written.kind) }
+                    null
+                }
+                PageWrite.Kept -> {
+                    center?.written(id, before, markdown)
+                    markdown
+                }
                 is PageWrite.Merged -> {
                     etag = written.etag
                     val read = shownAfterMerge(blocks, origin, markdown, written.markdown, newId)
@@ -276,9 +292,11 @@ internal class NotePageStore(
         } else {
             generation++
             saved = holds
+            val solved = refused != null
+            refused = null
             serverBlank = holds.isBlank()
             val pending = NoteDocument.markdown(blocks, origin) != saved
-            host.update { it.copy(saving = pending, lastEditedAt = settings.now()) }
+            host.update { it.written(pending, settings.now(), solved) }
         }
         return holds != null
     }
@@ -325,6 +343,28 @@ private fun shownAfterMerge(
     val shown = if (current == sent) written else NoteMerge.merge(sent, current, written)
     return NoteMerge.adopt(blocks, NoteDocument.parse(shown, newId))
 }
+
+/**
+ * Whether this answer differs from what the editor holds: [state], the version [etag] and the Markdown [saved]. What it
+ * holds already (most often the echo of its own write) is not applied again: applying it in place would race with typing
+ * the editor has not reported yet. An undo kept on the device leaves the version as it was, so the text counts too.
+ */
+private fun NoteSnapshot.isNews(state: NoteEditorState, etag: String?, saved: String) = this.etag != etag ||
+    title != state.title || path.toPath() != state.path || canonical(markdown) != saved
+
+/** [markdown] as the editor writes it back unchanged. */
+private fun canonical(markdown: String): String {
+    var last = 0
+    val read = NoteDocument.parse(markdown) { "read-${++last}" }
+    return NoteDocument.markdown(read.blocks, read.source)
+}
+
+/** A write ended at [at]; [solved] when it also put a refused one right, whose failure is over then. */
+private fun NoteEditorState.written(saving: Boolean, at: String, solved: Boolean) = copy(
+    saving = saving,
+    lastEditedAt = at,
+    problem = problem?.takeUnless { solved && it == NoteEditorProblem.FAILED },
+)
 
 /** The page was read again because it changed elsewhere; editing ends. */
 internal fun NoteEditorState.reloaded() =

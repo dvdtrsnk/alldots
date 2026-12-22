@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 @testable import MacNotes
 import XCTest
 
@@ -76,6 +77,38 @@ final class NoteEditorBlockTests: XCTestCase {
         note.select((0, 0), (1, 1))
         note.editor.moveSelection(to: caret(1, 4))
         XCTAssertEqual(note.lines, ["text: hre twoone", "text: te", "text: four"])
+    }
+
+    func testTextDroppedInItsOwnNoteMovesAndWithOptionIsCopied() {
+        // What the text view offers as the source of a drag, whole and with Option held.
+        for (mask, lines) in [
+            (NSDragOperation([.copy, .generic]), ["text:  two", "text: threeone"]),
+            (.copy, ["text: one two", "text: threeone"])
+        ] {
+            let note = NoteEditorFixture("one two\n\nthree")
+            note.select((0, 0), (0, 3))
+            let end = note.view.caretRect(at: note.editor.rows.textRange(1).upperBound)
+            let drag = ScriptedDrag(note.view, mask, at: note.view.convert(NSPoint(x: end.minX, y: end.midY), to: nil))
+            note.view.writeSelection(to: drag.draggingPasteboard, types: note.view.writablePasteboardTypes)
+            XCTAssertTrue(note.view.performDragOperation(drag))
+            XCTAssertEqual(note.lines, lines)
+            drag.draggingPasteboard.releaseGlobally()
+        }
+    }
+
+    func testASubpageOpensWhereTheKeysOfTheClickSaidEvenWhenTheyAreUpAgain() throws {
+        let note = NoteEditorFixture("one")
+        let shell = RecordingMacNavigator()
+        note.editor.apply(note.editor.options, navigator: shell.navigator)
+        let block = try XCTUnwrap(note.editor.rows.rows.first?.block)
+        let page = MacDestination.note(itemId: "p1")
+        note.editor.openPage(block, .newTab)
+        note.editor.show(subpage: page, isNew: false)
+        note.editor.openPage(block, nil)
+        note.editor.show(subpage: page, isNew: false)
+        note.editor.openPage(block, .backgroundTab)
+        note.editor.show(subpage: page, isNew: true)
+        XCTAssertEqual(shell.calls, [.open(page, .newTab), .open(page, .current), .open(page, .current)])
     }
 
     func testSelectedBlocksThatAreGoneAreNotSelectedAnyMore() {

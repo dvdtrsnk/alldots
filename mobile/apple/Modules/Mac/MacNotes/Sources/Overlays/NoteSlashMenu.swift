@@ -28,9 +28,12 @@ final class NoteSlashMenu: ObservableObject {
 
     // MARK: - Published Properties
     @Published private(set) var sections: [Section] = []
-    @Published var selected = 0
+    @Published private(set) var selected = 0
 
     // MARK: - State
+    /// Where the pointer was when a key last chose the row. The menu opens and scrolls under a pointer at rest, which
+    /// chooses nothing until it moves.
+    private var restingPointer = NSPoint.zero
     private unowned let editor: NoteEditor
     /// Made when it shows and let go when it hides: its view holds this object.
     private var panel: NoteFloatingPanel?
@@ -97,7 +100,7 @@ final class NoteSlashMenu: ObservableObject {
         guard let query, query.count < 30, !query.hasPrefix(" ") else { return close() }
         sections = Self.sections(matching: query, offersSubpages: editor.options.offersSubpages)
         guard !sections.isEmpty else { return close() }
-        selected = 0
+        choose(0)
         show()
     }
 
@@ -133,12 +136,24 @@ final class NoteSlashMenu: ObservableObject {
         return (kinds + [code, actions]).filter { !$0.entries.isEmpty }
     }
 
+    // MARK: - Choosing
+    private func choose(_ index: Int) {
+        selected = index
+        restingPointer = NSEvent.mouseLocation
+    }
+
+    /// The pointer at `location` on the screen is over the row at `index`.
+    func hovered(_ index: Int, at location: NSPoint = NSEvent.mouseLocation) {
+        guard location != restingPointer, selected != index else { return }
+        selected = index
+    }
+
     // MARK: - Keys
     /// Takes the keys that work the menu.
     func command(_ selector: Selector) -> Bool {
         switch selector {
-        case #selector(NSResponder.moveUp(_:)): selected = (selected - 1 + entries.count) % entries.count
-        case #selector(NSResponder.moveDown(_:)): selected = (selected + 1) % entries.count
+        case #selector(NSResponder.moveUp(_:)): choose((selected - 1 + entries.count) % entries.count)
+        case #selector(NSResponder.moveDown(_:)): choose((selected + 1) % entries.count)
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)): pick(entries[selected])
         case #selector(NSResponder.cancelOperation(_:)), #selector(NSResponder.complete(_:)): close()
         default: return false
@@ -301,7 +316,7 @@ private extension NoteSlashMenuView {
         )
         .contentShape(.rect)
         .onContinuousHover { phase in
-            if case .active = phase, menu.selected != index { menu.selected = index }
+            if case .active = phase { menu.hovered(index) }
         }
         .onTapGesture { menu.pick(entry) }
         .id(entry)

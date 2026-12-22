@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 
 // MARK: - Selected blocks
 extension NoteEditor {
@@ -227,7 +228,18 @@ extension NoteEditor {
         send(.typing(.replaceRange(start: caret, end: caret, blocks: joins + placed)))
     }
 
-    func openPage(_ block: NoteEditorBlock) {
+    /// Opens the subpage of `block`. The modifier keys that say where are read now: the note is written before the
+    /// shared model answers, and the keys may be up by then.
+    func openPage(_ block: NoteEditorBlock, _ disposition: MacDisposition? = .requested) {
+        requestedDisposition = disposition
         send(.blocks(.openPage(blockId: block.id)))
+    }
+
+    /// Shows the subpage the shared model answered with: a new one in place of this page, any other where the click
+    /// asked for.
+    func show(subpage: MacDestination, isNew: Bool) {
+        let asked = isNew ? .current : requestedDisposition
+        requestedDisposition = nil
+        navigator.open(subpage, asked ?? subpage.naturalDisposition)
     }
 }

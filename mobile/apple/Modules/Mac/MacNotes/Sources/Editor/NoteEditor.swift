@@ -70,6 +70,8 @@ final class NoteEditor: NSObject, ObservableObject {
     private var sentTitle: String?
     /// What was typed while the server makes a subpage: the start of its title. nil while none is being made.
     var typedAhead: String?
+    /// Where the subpage being opened was asked to open; nil for its usual place.
+    var requestedDisposition: MacDisposition?
     private var observation: AnyCancellable?
     private var notifications: Set<AnyCancellable> = []
 

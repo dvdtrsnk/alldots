@@ -137,9 +137,9 @@ private extension NoteBody {
             if focusTitle { NoteTitleStart.typed[pageId] = editor.typedAhead }
             editor.typedAhead = nil
             let name = configuration.title ?? editor.face.title
-            navigator.follow(
-                .note(itemId: pageId, trail: configuration.trail + [name], focusTitle: focusTitle),
-                plain: focusTitle ? .current : nil
+            editor.show(
+                subpage: .note(itemId: pageId, trail: configuration.trail + [name], focusTitle: focusTitle),
+                isNew: focusTitle
             )
         case .pendingMark(let mark): editor.pend(mark)
         case .textChanged(let markdown): onTextChanged(markdown)

@@ -108,6 +108,7 @@ class NoteEditorUndoTest : NoteEditorTest() {
             runCurrent()
 
             assertEquals(page, pages.kept["p1"])
+            assertEquals("t1", vm.block(1).pageId)
             assertEquals(emptyList(), pages.calls.filter { it.startsWith("restore") })
             vm.close()
         }

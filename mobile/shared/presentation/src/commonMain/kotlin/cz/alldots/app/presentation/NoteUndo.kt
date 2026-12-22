@@ -57,7 +57,8 @@ internal class NoteUndo(private val pages: NotePageRepository, private val cente
     private suspend fun write(itemId: String, next: String, now: PageDocument): RepositoryResult<Unit> =
         when (val written = pages.replace(itemId, next, now.etag, now.markdown)) {
             is RepositoryResult.Failure -> written
-            is RepositoryResult.Content -> when (written.value) {
+            is RepositoryResult.Content -> when (val answer = written.value) {
+                is PageWrite.Refused -> RepositoryResult.Failure(answer.kind)
                 PageWrite.Conflict -> RepositoryResult.Failure(FailureKind.REJECTED)
                 is PageWrite.Saved, is PageWrite.Merged, PageWrite.Kept -> RepositoryResult.Content(Unit)
             }
