@@ -37,7 +37,14 @@ struct MacSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     MacSidebarSearchRow(window: window)
-                    ForEach(MacSidebarItem.areas(shell.content)) { MacSidebarItemRow(item: $0, window: window) }
+                    ForEach(MacSidebarItem.areas(shell.content)) { item in
+                        if item.destination == .semp() {
+                            MacSidebarItemRow(item: item, window: window)
+                                .sempDropTarget { window.showSemp(about: $0) }
+                        } else {
+                            MacSidebarItemRow(item: item, window: window)
+                        }
+                    }
                     MacSidebarProjects(window: window, shell: shell)
                     collections
                 }

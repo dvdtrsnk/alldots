@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -35,5 +36,36 @@ extension View {
     /// another purpose too, add a `MacSempDrag` to that drag's own item instead.
     public func sempDraggable(_ target: SempTarget) -> some View {
         draggable(MacSempDrag(target: target))
+    }
+}
+
+// MARK: - Drop
+extension View {
+
+    /// Makes a button or a row of Semp take the objects dropped on it into the next message.
+    public func sempDropTarget(_ take: @escaping @MainActor ([SempTarget]) -> Void) -> some View {
+        modifier(SempDropTarget(take: take))
+    }
+}
+
+private struct SempDropTarget: ViewModifier {
+
+    let take: @MainActor ([SempTarget]) -> Void
+    @State private var isTargeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                Theme.Colors.appAccent.opacity(isTargeted ? 0.22 : 0), in: .rect(cornerRadius: MacMetrics.Radius.small)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
+                    .strokeBorder(Theme.Colors.appAccent, lineWidth: isTargeted ? 1.5 : 0)
+                    .allowsHitTesting(false)
+            }
+            .dropDestination(for: MacSempDrag.self) { drags, _ in
+                take(drags.map(\.target))
+                return !drags.isEmpty
+            } isTargeted: { isTargeted = $0 }
     }
 }

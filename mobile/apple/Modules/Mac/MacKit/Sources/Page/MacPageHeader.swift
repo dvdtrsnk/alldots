@@ -63,10 +63,11 @@ private extension MacPageHeader {
         Button { navigator.toggleSemp() } label: { Image(systemName: "sparkles") }
             .macHelp(Text("header.semp", bundle: .module))
             .accessibilityIdentifier(MacKitIdentifiers.semp)
+            .sempDropTarget { navigator.showSemp(about: $0) }
     }
 
-    /// The peek's page in the tab under it, and in a new one when a modifier key asks for that. A page of the Semp panel
-    /// always gets a tab of its own, because `.current` keeps it in the panel.
+    /// The peek's page in the tab under it, and in a new one when a modifier key asks for that. A page of the Semp
+    /// panel always gets a tab of its own, because `.current` keeps it in the panel.
     func openAsPage() {
         guard let context else { return }
         let requested = MacDisposition.requested
