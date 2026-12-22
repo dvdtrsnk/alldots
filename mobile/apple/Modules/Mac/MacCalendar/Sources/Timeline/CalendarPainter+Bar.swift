@@ -66,7 +66,7 @@ extension CalendarPainter {
         }
     }
 
-    /// The title, then at the trailing edge the start or the note, when there is room for both.
+    /// The title, then at the trailing edge the start or the note, when the title stays readable beside it.
     private static func words(_ item: CalendarItem, strong: NSColor, isFull: Bool, isFilled: Bool, in room: CGRect) {
         let title = text(
             item.shownTitle, font: isFilled ? titleFont : lineFont, color: strong, struck: item.isClosed
@@ -82,7 +82,7 @@ extension CalendarPainter {
         let detail = text(beside, font: detailFont, color: color, alignment: .right)
         let wanted = min(ceil(detail.size().width) + 1, room.width * 0.5)
         let left = room.width - wanted - 6
-        guard left > 44 || left >= title.size().width else {
+        guard left > 96 || left >= title.size().width else {
             line(title, in: room)
             return
         }
