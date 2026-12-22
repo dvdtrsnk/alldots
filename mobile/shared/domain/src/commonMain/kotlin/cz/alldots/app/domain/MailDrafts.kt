@@ -20,6 +20,8 @@ data class MailDraft(
     val attachments: List<MailDraftAttachment> = emptyList(),
     /** When it was last written (ISO 8601). */
     val updatedAt: String = "",
+    /** The message went out; the server still answers with it, but there is nothing left to write or send. */
+    val isSent: Boolean = false,
 )
 
 /** A file of a draft; [fileItemId] is its Files item. */

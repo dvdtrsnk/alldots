@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The list of unsent drafts, and offering one of them as Semp's reply in its thread. */
@@ -131,6 +132,22 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
             vm.state.value.draft?.body
         }
         assertEquals(listOf("Dobrý den", "Nově", "Nově", null), shown)
+        vm.close()
+    }
+
+    @Test fun `an offered draft leaves once it was sent, here or in its editor`() = runTest(dispatcher) {
+        val sent = mailContent(mailDraft(version = "v2").copy(isSent = true))
+        val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(mailDraft()), sent, sent))
+        val vm = factory(drafts).threadViewModel("t1")
+        runCurrent()
+        vm.onAction(MailThreadAction.ShowDraft("d1"))
+        runCurrent()
+        assertEquals("d1", vm.state.value.draft?.id)
+        repeat(2) {
+            vm.onAction(MailThreadAction.ShowDraft("d1"))
+            runCurrent()
+            assertNull(vm.state.value.draft)
+        }
         vm.close()
     }
 

@@ -32,7 +32,7 @@ internal class MailSempDraftFlow(
 
     /** The draft [emailId] if an agent made it; the person's own drafts are not offered as a reply. */
     suspend fun read(emailId: String): MailDraft? =
-        (mailAttempt { drafts.read(emailId) } as? RepositoryResult.Content)?.value?.takeIf { it.createdByAgent }
+        (mailAttempt { drafts.read(emailId) } as? RepositoryResult.Content)?.value?.takeIf { it.isOfferable() }
 
     /** Takes the draft a load of the thread found and answers the one to show. */
     fun show(loaded: MailDraft?): MailDraft? {
@@ -49,11 +49,11 @@ internal class MailSempDraftFlow(
             ensureActive()
             if (host.state.sendPhase == MailSendPhase.SENDING) return@launch
             val given = (answer as? RepositoryResult.Content)?.value
-            if (given != null && given.createdByAgent && given.threadId == threadId) {
+            if (given != null && given.isOfferable() && given.threadId == threadId) {
                 draft = given
                 isGiven = true
                 host.update { it.copy(draft = given.toSempDraft()) }
-            } else if (answer.isGone() && draft?.id == draftId) {
+            } else if ((answer.isGone() || given?.isSent == true) && draft?.id == draftId) {
                 draft = null
                 isGiven = false
                 host.update { it.copy(draft = null) }
@@ -115,7 +115,9 @@ internal class MailSempDraftFlow(
     }
 }
 
-/** Whether the server has the draft no more: it was sent or discarded elsewhere. */
+private fun MailDraft.isOfferable() = createdByAgent && !isSent
+
+/** Whether the server has the draft no more: it was discarded, here or elsewhere. */
 private fun RepositoryResult<MailDraft>?.isGone() =
     this is RepositoryResult.Failure && (kind == FailureKind.NOT_FOUND || kind == FailureKind.REJECTED)
 
