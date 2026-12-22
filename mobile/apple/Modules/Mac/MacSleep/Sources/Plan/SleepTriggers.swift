@@ -258,6 +258,7 @@ private extension SleepTriggerEditor {
         } label: {
             Text("sleep.trigger.anchor", bundle: .module)
         }
+        .tint(.primary)
         .accessibilityIdentifier(MacSleepIdentifiers.triggerAnchor)
     }
 

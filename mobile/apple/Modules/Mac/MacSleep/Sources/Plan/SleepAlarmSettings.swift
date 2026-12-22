@@ -57,6 +57,7 @@ private extension SleepAlarmSettings {
                 Text("sleep.alarm.sound", bundle: .module)
             }
             .pickerStyle(.menu)
+            .tint(.primary)
             .fixedSize()
             .accessibilityIdentifier(MacSleepIdentifiers.sound)
         }

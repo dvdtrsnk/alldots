@@ -139,6 +139,7 @@ private extension SleepPlanPage {
             Text(title, bundle: .module)
         }
         .pickerStyle(.menu)
+        .tint(.primary)
         .fixedSize()
     }
 }
