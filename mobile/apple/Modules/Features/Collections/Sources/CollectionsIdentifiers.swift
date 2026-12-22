@@ -78,7 +78,6 @@ enum CollectionsIdentifiers {
     /// The heading of the tasks of a project, which opens them.
     static let projectTasks = "project.tasks"
     static let projectRelated = "project.related"
-    static let projectContent = "project.content"
     /// The entry to Semp's settings in the project, in the project's settings.
     static let projectAgent = "project.settings.agent"
     /// Followed by the subproject's id, e.g. `project.subproject.p2`.

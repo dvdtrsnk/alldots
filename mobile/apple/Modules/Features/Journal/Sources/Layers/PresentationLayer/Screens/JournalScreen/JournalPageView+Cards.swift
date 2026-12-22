@@ -7,41 +7,37 @@ extension JournalPageView {
     func section<Content: View>(
         _ title: Text,
         count: Int? = nil,
-        collapsing: JournalSectionCollapsing? = nil,
+        collapsing: JournalSectionCollapsing,
         @ViewBuilder content: () -> Content
     ) -> some View {
         section(title, count: count, collapsing: collapsing, trailing: { EmptyView() }, content: content)
     }
 
-    /// A section of the day: its heading with a count and an action, then its rows, straight on the page. With
-    /// `collapsing`, the heading opens and closes the rows with the week's chevron, and they are open or closed by
-    /// default as it says.
+    /// A section of the day: its heading with a count and an action, then its rows, straight on the page. The
+    /// heading opens and closes the rows with the week's chevron, and they are open or closed by default as
+    /// `collapsing` says.
     func section<Trailing: View, Content: View>(
         _ title: Text,
         count: Int? = nil,
-        collapsing: JournalSectionCollapsing? = nil,
+        collapsing: JournalSectionCollapsing,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let isOpen = collapsing.map { flippedSections.contains($0.key) != $0.openByDefault } ?? true
+        let isOpen = flippedSections.contains(collapsing.key) != collapsing.openByDefault
         return VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             HStack(spacing: Theme.Spacing.small) {
-                if let collapsing {
-                    Button { toggle(collapsing.key) } label: {
-                        HStack(spacing: Theme.Spacing.medium) {
-                            chevron(isOpen: isOpen)
-                            heading(title, count: count)
-                        }
-                        .contentShape(.rect)
+                Button { toggle(collapsing.key) } label: {
+                    HStack(spacing: Theme.Spacing.medium) {
+                        chevron(isOpen: isOpen)
+                        heading(title, count: count)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(
-                        Text(isOpen ? "journal.week.expanded" : "journal.week.collapsed", bundle: .module)
-                    )
-                    .accessibilityIdentifier(collapsing.identifier)
-                } else {
-                    heading(title, count: count)
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .accessibilityValue(
+                    Text(isOpen ? "journal.week.expanded" : "journal.week.collapsed", bundle: .module)
+                )
+                .accessibilityIdentifier(collapsing.identifier)
                 Spacer(minLength: 0)
                 trailing()
             }
