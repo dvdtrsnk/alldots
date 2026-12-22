@@ -12,6 +12,7 @@ import cz.alldots.app.domain.PageBlockType
  * - A block the change moved is moved as it is now.
  * - Where the note no longer holds what the change replaces, a block or a word, nothing is done there. Several blocks
  *   replaced together, as when a line is split or joined, are changed all together or not at all.
+ * - The blocks the change adds stand in the order of the version it goes to.
  * - A block that others put back already is not added once more, and neither is a subpage the note links elsewhere.
  * - A subpage's block that others changed is never taken away.
  */
@@ -66,12 +67,20 @@ object NoteStep {
                 val single = rows.size == 1 || rows.all { it.second == null } || rows.all { it.first == null }
                 val makes = single || rows.mapNotNull { it.first }.all(::holds)
                 val added = if (makes) rows.filterNot(::replace) else emptyList()
-                val place = found.placeAfter(olds.last, now.size)
-                (added.mapNotNull { it.second } + news.filter { it in moved }).sorted().forEach { add(it, place) }
+                val stands = (rows - added.toSet()).mapNotNull { (one, other) ->
+                    found.pairs[one]?.let { place -> other?.let { it to place } }
+                }
+                (added.mapNotNull { it.second } + news.filter { it in moved }).sorted().forEach { index ->
+                    add(index, stands.placeOf(index) ?: found.placeAfter(olds.last, now.size))
+                }
             }
             moved.values.forEach { index -> found.pairs[index]?.let { edit.replace(it, null) } }
             return edit.result()
         }
+
+        /** The place next to the nearest block before [index] that stands in the note, or else to the first after it. */
+        private fun List<Pair<Int, Int>>.placeOf(index: Int): Int? =
+            lastOrNull { it.first < index }?.let { it.second + 1 } ?: firstOrNull { it.first > index }?.second
 
         /**
          * Which of [olds] became which of [news], in order: the ones that share most of their words, and between two

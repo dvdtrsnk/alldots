@@ -37,6 +37,22 @@ class NoteStepTest {
         }
     }
 
+    @Test fun `undo of a join puts both lines back in their order beside blocks others added`() {
+        val theirs = "[Trip](alldots://page/t1)\n\nFrom B"
+        listOf(
+            Triple("lima delta\n\ngamma nov alpha", "lima delta gamma nov alpha", "the second half is longer"),
+            Triple("gamma nov alpha\n\nlima delta", "gamma nov alpha lima delta", "the first half is longer"),
+            Triple("one\n\ntwo three four\n\nfive", "one two three four five", "the middle one is the longest"),
+            Triple("Plan\n\nPlan\n\nTrip", "Plan more\n\nPlan\n\n# Trip", "a line that is there twice"),
+        ).forEach { (before, sent, name) ->
+            listOf("$sent\n\n$theirs" to "$before\n\n$theirs", "$theirs\n\n$sent" to "$theirs\n\n$before")
+                .forEach { (page, undone) ->
+                    assertEquals(undone, NoteStep.made(from = sent, to = before, current = page), "undo: $name")
+                    assertEquals(page, NoteStep.made(from = before, to = sent, current = undone), "redo: $name")
+                }
+        }
+    }
+
     @Test fun `a change the note does not hold leaves it as it is`() {
         assertEquals("Theirs", NoteStep.made(from = "Mine", to = "Before", current = "Theirs"))
     }
