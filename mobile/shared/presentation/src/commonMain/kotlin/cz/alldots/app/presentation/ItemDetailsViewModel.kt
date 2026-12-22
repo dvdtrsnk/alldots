@@ -133,6 +133,8 @@ class ItemDetailsViewModel internal constructor(
                 eventId = { item?.id ?: itemId },
                 changed = { publish() },
                 shared = { event -> leaveFor(event) },
+                // A read that found the event gone while the share ran was ignored, so it is read again.
+                kept = { reread() },
                 failed = { failure -> update { it.copy(notice = failure) } },
             )
         }
@@ -333,8 +335,8 @@ class ItemDetailsViewModel internal constructor(
                     if (result.value.onWritableAccountCalendar) share?.loadSpaces()
                 }
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
-                    // A merge removes the personal event: the sheet then leaves for the space event instead.
-                    if (merge?.merging != true) emit(ItemDetailsEffect.Deleted)
+                    // A merge or a share removes the personal event: the sheet then leaves for the space event instead.
+                    if (merge?.merging != true && share?.leaving != true) emit(ItemDetailsEffect.Deleted)
                 else -> meeting?.load()
             }
         }

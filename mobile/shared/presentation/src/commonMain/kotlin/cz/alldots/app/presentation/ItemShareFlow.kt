@@ -19,8 +19,9 @@ data class ShareSpace(val id: String, val name: String)
 /**
  * Moving the personal event of a Podrobnosti sheet into a space: the spaces the person may write to, the projects of
  * the one being picked, and the request. A failed read of either keeps what the sheet shows. [changed] runs whenever
- * what the flow holds may have changed; [shared] runs with the event the space holds once the move succeeded, and
- * [failed] with the reason when the request failed for no reason the person can read.
+ * what the flow holds may have changed; [shared] runs with the event the space holds once the move succeeded, [kept]
+ * when the request ended without that success, and [failed] with the reason when the request failed for no reason the
+ * person can read.
  */
 internal class ItemShareFlow(
     private val sharing: EventSharing,
@@ -28,6 +29,7 @@ internal class ItemShareFlow(
     private val eventId: () -> String,
     private val changed: () -> Unit,
     private val shared: (SharedEvent) -> Unit,
+    private val kept: () -> Unit,
     private val failed: (FailureKind) -> Unit,
 ) {
     var spaces: List<ShareSpace> = emptyList()
@@ -47,6 +49,11 @@ internal class ItemShareFlow(
 
     var refusal: EventShareRefusal? = null
         private set
+
+    private var moved = false
+
+    /** A share is running or has succeeded: the event is leaving the personal calendar, or has left it. */
+    val leaving get() = saving || moved
 
     private var spacesLoaded = false
     private var spacesJob: Job? = null
@@ -98,10 +105,19 @@ internal class ItemShareFlow(
             saving = false
             when (result) {
                 is RepositoryResult.Content -> when (val outcome = result.value) {
-                    is EventShareOutcome.Shared -> shared(outcome.event)
-                    is EventShareOutcome.Refused -> refusal = outcome.refusal
+                    is EventShareOutcome.Shared -> {
+                        moved = true
+                        shared(outcome.event)
+                    }
+                    is EventShareOutcome.Refused -> {
+                        refusal = outcome.refusal
+                        kept()
+                    }
                 }
-                is RepositoryResult.Failure -> failed(result.kind)
+                is RepositoryResult.Failure -> {
+                    failed(result.kind)
+                    kept()
+                }
             }
             changed()
         }

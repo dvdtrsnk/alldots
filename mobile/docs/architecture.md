@@ -949,7 +949,9 @@ that takes changes and `shareSpaces` lists the spaces the person owns or edits. 
 reads the projects of the picked space through that space's catalog, and `ShareToSpace` calls
 `POST /api/events/<id>/attach-to-space` (`EventSharingRepository`). A refusal (`EventShareRefusal`) is in
 `shareRefusal` and leaves the event as it was; success emits `SharedToSpace`, which the app routes to the event sheet of
-the space event. The Apple sheet asks before it moves the event.
+the space event. While a share runs and after it succeeded, a read that no longer finds the personal event does not close
+the sheet; after a refusal or a failure the sheet reads the event again, so one that is gone closes it. The Apple sheet
+asks before it moves the event.
 
 A personal event that looks like an event of one of the person's spaces has a merge proposal, which the Podrobnosti sheet
 offers; nothing merges until the person accepts it. The sheet of a personal event reads
