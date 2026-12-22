@@ -71,8 +71,9 @@ private val byTime = compareBy<CalendarEntry>({ it.date }, { it.timeFrom != null
  *
  * Every schedule it takes and answers is on the person's clock: a space's are converted from the zone its timeline names
  * to the personal timeline's and back in a write of a schedule, which uses the zones of the last window read or, before one was
- * read, those of [zones]. A space in another zone is asked for a day more on each side, and one whose zone the device
- * does not know is left out as unavailable and takes no write of a schedule.
+ * read, those of [zones]. A space that [zones] show to be in another zone is asked for a day more on each side; without
+ * the person's zone there the request stays as it is. A space whose timeline names a zone the device does not know is
+ * left out as unavailable and takes no write of a schedule.
  */
 class MergedCalendarRepository(
     private val personal: CalendarRepository,

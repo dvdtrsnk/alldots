@@ -1022,12 +1022,12 @@ screen; a space whose read fails is left out and named in `unavailableSpaces`. E
 its own zone's wall clock, so `SpaceClock` (`shared/domain`) converts a space's timed entries from the zone its timeline
 names to the personal timeline's before they are merged, and converts the schedule of a write back with the zones of the
 last window read. The agenda, whose answer names no zone, and a write before any window take the zones from
-`SpaceZones`: `Space.timezone` and the zone of the personal `GET /api/schema`. A space in another zone is asked for a day
-more on each side (its agenda from the day before). A space whose zone, or the person's, is not known is named in
-`unavailableSpaces` and takes no write of a schedule. A task or a trace that would reach over midnight is cut
-at `24:00` (`CalendarEntry.spaceSchedule` keeps the stored times for a write that does not change them), and a repeating
-draft whose days the space's rule cannot name is refused. A space's holidays are left out, since the personal tenant
-gives the same days. The key of an item on screen
+`SpaceZones`: `Space.timezone` and the zone of the personal `GET /api/schema`. A space that these show to be in another
+zone is asked for a day more on each side (its agenda from the day before). A space whose zone, or the
+person's, is not known is named in `unavailableSpaces` and takes no write of a schedule. A task or a trace that would
+reach over midnight is cut at `24:00` (`CalendarEntry.spaceSchedule` keeps the stored times for a write that does not
+change them), and a repeating draft whose days the space's rule cannot name is refused. A space's holidays are
+left out, since the personal tenant gives the same days. The key of an item on screen
 (`CalendarItem.key`, `CalendarAgendaEntry.key`) includes its space, so two tenants' items with one id stay two; a space's
 item opens in its space, is moved there and is read-only for a viewer. An editor puts a new event on a space's calendar
 (`NewCalendarItemViewModel` offers it as a group of its own, and an event goes to the tenant of its calendar) and a new
