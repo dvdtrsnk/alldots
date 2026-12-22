@@ -29,10 +29,13 @@ final class CalendarBoardTests: XCTestCase {
         )
     }
 
-    private func item(_ id: String, key: String? = nil, day: CalDay? = nil, repeating: Bool = false) -> CalendarItem {
+    private func item(
+        _ id: String, key: String? = nil, day: CalDay? = nil, endDate: String? = nil, repeating: Bool = false
+    ) -> CalendarItem {
         CalendarItem(
-            id: id, key: key, kind: .event, title: id, color: "", date: (day ?? today).key, allDay: false,
-            startMinutes: 600, endMinutes: 660, hasEnd: true, timeFrom: 600, timeTo: 660, repeating: repeating
+            id: id, key: key, kind: .event, title: id, color: "", date: (day ?? today).key, endDate: endDate,
+            allDay: false, startMinutes: 600, endMinutes: 660, hasEnd: true, timeFrom: 600, timeTo: 660,
+            repeating: repeating
         )
     }
 
@@ -68,10 +71,8 @@ final class CalendarBoardTests: XCTestCase {
     }
 
     func testTheDayViewLetsGoOfAnItemOfAnotherDayAndKeepsOneThatGoesOn() {
-        var trip = item("trip", day: today)
-        var next = item("trip", day: today + 1)
-        trip.endDate = (today + 1).key
-        next.endDate = trip.endDate
+        let trip = item("trip", day: today, endDate: (today + 1).key)
+        let next = item("trip", day: today + 1, endDate: (today + 1).key)
         let (board, _) = board(state(items: [trip, next, item("lunch", day: today + 1)]))
         board.show(.day, day: today)
         board.select(trip, on: today, opens: true)
