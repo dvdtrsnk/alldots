@@ -164,16 +164,16 @@ private struct LaunchDrawing {
 /// The colours of the app icon in dark appearance, which the launch animation keeps in light appearance too.
 private enum Palette {
 
-    static let leftTop = color(0x8FBBE6)
-    static let leftFoot = color(0x4C8AC6)
-    static let leftEdge = color(0xD6EAFF)
+    static let leftTop = color(0xC9AE78)
+    static let leftFoot = color(0x8F7341)
+    static let leftEdge = color(0xF3E4C3)
     static let right = color(0xF4F8FC)
     static let rightFill = Gradient(stops: [
         Gradient.Stop(color: .white, location: 0),
         Gradient.Stop(color: .white, location: 0.25),
-        Gradient.Stop(color: color(0xD5E3F1), location: 1)
+        Gradient.Stop(color: color(0xDCE6F0), location: 1)
     ])
-    static let shadow = color(0x061426).opacity(0.75)
+    static let shadow = color(0x140E04).opacity(0.75)
     static let dot = color(0x7D8996)
 
     private static func color(_ value: UInt32) -> Color {
