@@ -17,10 +17,13 @@ final class MailCompositionTests: XCTestCase {
         initialSubject: "Re: Nabídka", initialBody: "> citace"
     )
 
-    private func composition(_ state: MailComposeState) async -> MailComposition {
+    private func composition(
+        _ state: MailComposeState,
+        start: MailComposeStart = .new
+    ) async -> MailComposition {
         let models = ScriptedScreenModelFactory()
         models.mailCompose = { [model] _ in model }
-        let composition = MailComposition(start: .new, models: models)
+        let composition = MailComposition(start: start, models: models)
         observation = Task { await composition.store.observe() }
         while model.observations == 0 { await Task.yield() }
         await publish(state, to: composition)
@@ -35,7 +38,7 @@ final class MailCompositionTests: XCTestCase {
 
     // MARK: - Writing
     func testTheDraftFillsTheFieldsOnceAndAnUntouchedOneLosesNothing() async {
-        let composition = await composition(editing)
+        let composition = await composition(editing, start: .draft(draftId: "d1"))
         XCTAssertEqual([composition.subject, composition.text], ["Re: Nabídka", "> citace"])
         XCTAssertFalse(composition.losesWriting)
         composition.text = "Ahoj"
@@ -46,8 +49,22 @@ final class MailCompositionTests: XCTestCase {
         XCTAssertTrue(composition.losesWriting)
     }
 
+    func testABlankMessageIsWrittenWhileTheAccountsAreReadAndItsRecipientsWait() async {
+        let composition = await composition(MailComposeState())
+        XCTAssertTrue(composition.isSeeded)
+        composition.typed[.primary] = "a@x.cz"
+        composition.text = "Ahoj"
+        XCTAssertFalse(composition.commit(.primary))
+        XCTAssertFalse(composition.canSend)
+        XCTAssertEqual(model.actions, [])
+        await publish(MailComposeState(phase: .editing, senderId: "m1"), to: composition)
+        XCTAssertEqual(composition.text, "Ahoj")
+        composition.send()
+        XCTAssertEqual(model.actions, [.addAddress("a@x.cz", field: .primary), .send(subject: "", body: "Ahoj")])
+    }
+
     func testWhatIsTypedWhileASaveIsUnderWayIsStillUnsaved() async {
-        let composition = await composition(editing)
+        let composition = await composition(editing, start: .draft(draftId: "d1"))
         composition.text = "A"
         composition.save()
         composition.text = "AB"
@@ -63,7 +80,7 @@ final class MailCompositionTests: XCTestCase {
     }
 
     func testARecipientTypedToItsEndIsSentAndHalfOfOneHoldsTheMessageUp() async {
-        let composition = await composition(editing)
+        let composition = await composition(editing, start: .draft(draftId: "d1"))
         composition.typed[.copy] = "b@x.cz"
         XCTAssertTrue(composition.losesWriting)
         composition.send()
@@ -85,7 +102,7 @@ final class MailCompositionTests: XCTestCase {
     }
 
     func testAMessageWhosePlaceWentAwayIsSavedToTheDrafts() async {
-        let composition = await composition(editing)
+        let composition = await composition(editing, start: .draft(draftId: "d1"))
         composition.text = "Ahoj"
         let isKept = await keeping(composition) { model.emit(.close) }
         XCTAssertEqual(model.actions, [.saveDraft(subject: "Re: Nabídka", body: "Ahoj", close: true)])
@@ -94,7 +111,7 @@ final class MailCompositionTests: XCTestCase {
     }
 
     func testAMessageThatCouldNotBeSavedIsNotKept() async {
-        let composition = await composition(editing)
+        let composition = await composition(editing, start: .draft(draftId: "d1"))
         composition.text = "Ahoj"
         var failed = editing
         failed.savePhase = .failed
@@ -105,14 +122,14 @@ final class MailCompositionTests: XCTestCase {
     }
 
     func testAnUntouchedMessageIsLeft() async {
-        let composition = await composition(editing)
+        let composition = await composition(editing, start: .draft(draftId: "d1"))
         let isKept = await keeping(composition) { model.emit(.close) }
         XCTAssertTrue(isKept)
         XCTAssertEqual(model.actions, [.cancel])
     }
 
     func testAMessageThatIsBeingSentIsNotSavedToo() async {
-        let composition = await composition(editing)
+        let composition = await composition(editing, start: .draft(draftId: "d1"))
         composition.text = "Ahoj"
         var state = editing
         state.sendPhase = .sending

@@ -94,6 +94,7 @@ private extension MailComposeView {
 
     @ViewBuilder var content: some View {
         switch state.phase {
+        case .loading where composition.isSeeded: editor
         case .loading: MacStatusView(.loading)
         case .failure(let failure):
             if let refusal = state.refusal {
@@ -105,7 +106,8 @@ private extension MailComposeView {
             } else {
                 MacStatusView(.failure(failure) { store.send(.retry) })
             }
-        case .editing: editor
+        case .editing where composition.isSeeded: editor
+        case .editing: MacStatusView(.loading)
         }
     }
 

@@ -43,6 +43,7 @@ struct MailRecipientRow: View {
         .zIndex(isActive ? 1 : 0)
         .onChange(of: suggestions) { _, _ in picked = nil }
         .onChange(of: isActive) { _, active in if !active { left() } }
+        .onChange(of: store.state.phase) { _, phase in if phase == .editing && !isActive { left() } }
     }
 }
 
@@ -84,7 +85,7 @@ private extension MailRecipientRow {
             guard !press.modifiers.contains(.shift) else { return .ignored }
             take()
             // What was no address waits to be corrected.
-            if typed.isEmpty { next() }
+            if typed.isEmpty || store.state.phase == .loading { next() }
             return .handled
         }
         .onKeyPress(.downArrow) { pick(1) }

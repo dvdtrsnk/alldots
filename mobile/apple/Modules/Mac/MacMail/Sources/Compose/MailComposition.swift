@@ -28,6 +28,7 @@ final class MailComposition: ObservableObject {
     private(set) var isFinished = false
     /// Whether the drafts hold a version of it that the person wanted there.
     private(set) var isInDrafts: Bool
+    private var isReady = false
     private var stored = MailWriting()
     /// What the save under way was asked to store. The person may type on meanwhile.
     private var saving: MailWriting?
@@ -39,6 +40,8 @@ final class MailComposition: ObservableObject {
         self.address = address
         if case .draft = start { isInDrafts = true } else { isInDrafts = false }
         store = ScreenStore(models.makeMailCompose(start: start))
+        // Nothing has to come for a blank message, so the person writes while the accounts are read.
+        isSeeded = start == .new
         store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &changes)
         store.$state.sink { [weak self] in self?.follow($0) }.store(in: &changes)
     }
@@ -55,7 +58,7 @@ final class MailComposition: ObservableObject {
     }
 
     var canSend: Bool {
-        !(state.toRecipients.isEmpty && (typed[.primary] ?? "").isEmpty) && state.sendPhase != .sending
+        state.phase == .editing && !(state.toRecipients.isEmpty && (typed[.primary] ?? "").isEmpty) && state.sendPhase != .sending
             && state.attachments.allSatisfy { $0.phase == .ready }
     }
 
@@ -72,6 +75,8 @@ extension MailComposition {
     /// it is none; answers whether nothing stayed.
     @discardableResult
     func commit(_ field: MailRecipientField) -> Bool {
+        // The recipients taken before the editor is ready would be lost, so they wait in their field.
+        guard store.currentState.phase == .editing else { return false }
         let found = MailAddressText.recipients(in: typed[field] ?? "")
         found.forEach { store.send($0.adding(to: field)) }
         typed[field] = found.filter { !$0.looksLikeAnAddress }.map(\.address).joined(separator: " ")
@@ -112,11 +117,9 @@ extension MailComposition {
 
     /// Brings what is written to the drafts, and answers whether nothing was lost. It goes on without a view.
     func keep() async -> Bool {
-        guard store.currentState.phase == .editing else {
-            isFinished = true
-            return true
-        }
-        let following = Task { [store] in
+        if losesWriting { await wait { $0.phase != .loading } }
+        guard store.currentState.phase == .editing else { return !losesWriting }
+        let following = Task { [weak self, store] in
             await store.observe { [weak self] effect in
                 switch effect {
                 case .close: self?.isFinished = true
@@ -158,7 +161,12 @@ extension MailComposition {
 private extension MailComposition {
 
     func follow(_ state: MailComposeState) {
-        if state.phase == .editing && !isSeeded { seed(state) }
+        if state.phase == .editing && !isReady {
+            isReady = true
+            if !isSeeded { seed(state) }
+            stored.senderId = state.senderId
+            if let address { store.send(.addAddress(address, field: .primary)) }
+        }
         if state.sendPhase == .sent { isFinished = true }
         if state.savePhase == .saved, let written = saving {
             stored = written
@@ -167,12 +175,11 @@ private extension MailComposition {
         }
     }
 
-    /// Puts the draft into the fields, once.
+    /// Puts the draft into the fields.
     func seed(_ state: MailComposeState) {
         subject = state.initialSubject
         text = state.initialBody
         stored = MailWriting(state: state, subject: subject, body: text)
         isSeeded = true
-        if let address { store.send(.addAddress(address, field: .primary)) }
     }
 }
