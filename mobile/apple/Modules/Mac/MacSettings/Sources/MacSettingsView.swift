@@ -68,10 +68,11 @@ public struct MacSettingsView: View {
         .onChange(of: sync.state.refused) { old, new in
             guard let change = Self.newRefusal(in: new, after: old) else { return }
             refusals += 1
-            // A change made in a main window is told there.
-            if activeState == .key { refused = Failed(kind: change.reason) }
+            // A change made in a main window is told there; under a sheet the window is active and not the key one.
+            if activeState != .inactive { refused = Failed(kind: change.reason) }
         }
-        .settingsFailure("notifications.failed", refused) { refused = nil }
+        // The calendars tell it themselves, because it cannot show here under the sheet of one.
+        .settingsFailure("notifications.failed", selection == .calendars ? nil : refused) { refused = nil }
         .settingsFailure("profile.failed.title", moduleFailure) { moduleFailure = nil }
         .settingsFailure("profile.failed.title", profile.state.writeFailure) { profile.send(.dismissFailure) }
         .accessibilityElement(children: .contain)
@@ -120,7 +121,7 @@ private extension MacSettingsView {
         case .profile: ProfilePage(store: profile) { selection = $0 }
         case .internetAccounts: InternetAccountsPage(store: accounts) { selection = $0 }
         case .internetAccount(let id): InternetAccountPage(accountId: id, models: models) { selection = $0 }
-        case .calendars: CalendarsPage(models: models)
+        case .calendars: CalendarsPage(models: models, refused: $refused)
         case .notifications: NotificationsPage(models: models).id(refusals)
         case .appearance: AppearancePage()
         case .modules: ModulesPage(store: modules) { selection = $0 }

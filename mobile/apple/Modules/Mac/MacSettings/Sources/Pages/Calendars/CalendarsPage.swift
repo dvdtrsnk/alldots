@@ -11,6 +11,8 @@ struct CalendarsPage: View {
 
     // MARK: - Dependencies
     @StateObject private var store: CalendarListStore
+    /// Why the server refused a change after the device had shown it as made.
+    @Binding private var refused: Failed?
     @Environment(\.macNavigator)
     private var navigator
     @StateObject private var writes = CalendarWrites()
@@ -21,7 +23,8 @@ struct CalendarsPage: View {
     @State private var beforeAdding: Set<String>?
 
     // MARK: - Init
-    init(models: any ScreenModelFactory) {
+    init(models: any ScreenModelFactory, refused: Binding<Failed?> = .constant(nil)) {
+        _refused = refused
         _store = StateObject(wrappedValue: ScreenStore(models.makeCalendarList()))
     }
 
@@ -42,7 +45,9 @@ struct CalendarsPage: View {
             }
             .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { closeDetail() } })) {
                 if let detail {
-                    CalendarDetailSheet(calendar: detail, store: store, send: send, close: closeDetail)
+                    CalendarDetailSheet(
+                        calendar: detail, store: store, refused: $refused, send: send, close: closeDetail
+                    )
                 }
             }
             .settingsFailure(
@@ -50,6 +55,7 @@ struct CalendarsPage: View {
             ) {
                 store.send(.dismissProblem)
             }
+            .settingsFailure("notifications.failed", detail == nil ? refused : nil) { refused = nil }
             .onDisappear { writes.finish(in: store) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSettingsIdentifiers.calendars)
