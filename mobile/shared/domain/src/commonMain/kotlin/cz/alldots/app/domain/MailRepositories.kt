@@ -71,11 +71,23 @@ interface MailContentRepository {
     suspend fun search(query: String, mailboxId: String?): RepositoryResult<MailSearchResult>
 }
 
+/** The files of the person's drafts. */
+interface MailDraftFileRepository {
+    /** Stores [file] in Files and attaches it to the draft, whose new version the answer carries. */
+    suspend fun attach(draftId: String, file: MailDraftFile): RepositoryResult<MailOutcome<MailDraft>>
+
+    /** Attaches the Files item [fileItemId], which is stored already. */
+    suspend fun attachStored(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>>
+
+    /** Takes the file [fileItemId] off the draft; its Files item stays. */
+    suspend fun detach(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>>
+}
+
 /**
  * The drafts of the signed-in person. Sending goes through the server as the person; agents only propose. A draft
  * write or a send the server refused for a known reason is [MailOutcome.Refused].
  */
-interface MailDraftRepository {
+interface MailDraftRepository : MailDraftFileRepository {
     suspend fun create(fields: MailDraftFields, threadId: String?): RepositoryResult<MailOutcome<MailDraft>>
 
     suspend fun createPrefilled(prefill: MailPrefill): RepositoryResult<MailOutcome<MailDraft>>
@@ -95,15 +107,6 @@ interface MailDraftRepository {
     ): RepositoryResult<MailOutcome<MailDraft>>
 
     suspend fun discard(draftId: String): RepositoryResult<Unit>
-
-    /** Stores [file] in Files and attaches it to the draft, whose new version the answer carries. */
-    suspend fun attach(draftId: String, file: MailDraftFile): RepositoryResult<MailOutcome<MailDraft>>
-
-    /** Attaches the Files item [fileItemId], which is stored already. */
-    suspend fun attachStored(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>>
-
-    /** Takes the file [fileItemId] off the draft; its Files item stays. */
-    suspend fun detach(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>>
 
     suspend fun send(draftId: String): RepositoryResult<MailOutcome<MailSentDraft>>
 

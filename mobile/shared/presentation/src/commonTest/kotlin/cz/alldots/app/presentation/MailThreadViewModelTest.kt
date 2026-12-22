@@ -41,7 +41,8 @@ class MailThreadViewModelTest : MainDispatcherTest() {
     @Test fun `a thread that stays open follows its changes without marking itself read`() = runTest(dispatcher) {
         for ((follows, reads) in listOf(true to 2, false to 1)) {
             val sync = SyncChanges()
-            val mail = ScriptedMailRepository(thread = MailCall(mailContent(mailDetail()), mailContent(mailDetail(unread = true))))
+            val unread = mailDetail(unread = true)
+            val mail = ScriptedMailRepository(thread = MailCall(mailContent(mailDetail()), mailContent(unread)))
             val vm = MailViewModelFactory(
                 mail, mail, ScriptedMailDraftRepository(), ScriptedMailboxRepository(), mail, mail, sync = sync,
             ).threadViewModel("t1", followsChanges = follows)

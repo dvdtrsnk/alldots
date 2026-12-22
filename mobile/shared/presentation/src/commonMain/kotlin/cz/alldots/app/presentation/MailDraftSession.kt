@@ -3,7 +3,6 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftFields
 import cz.alldots.app.domain.MailDraftFile
-import cz.alldots.app.domain.MailDraftMode
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailPrefill
@@ -88,75 +87,27 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
         return mailAttempt { drafts.discard(unsent.id) } is RepositoryResult.Content
     }
 
-    /** Updates the draft, or makes one of a blank message. */
+    /** Updates the draft, or makes one of a blank message; for another mailbox it is made again there. */
     private suspend fun store(fields: MailDraftFields): MailWrite<MailDraft> {
         val existing = draft
-        if (existing != null && existing.mailboxId != fields.mailboxId) return move(existing, fields)
-        if (existing != null) return changing { drafts.update(existing.id, existing.version, fields) }
-        return changing { drafts.create(fields, threadId = null) }.also { if (it is MailWrite.Done) isTemporary = true }
-    }
-
-    /**
-     * The server keeps a draft in the mailbox it was made in, so for another sender it is made again there, with the
-     * same files. [old] goes only once the new draft has everything; one that could not be finished goes itself.
-     */
-    private suspend fun move(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> {
-        val made = mailWrite { remake(old, fields) }
-        if (made !is MailWrite.Done) return made
-        val filled = fill(made.value, old, fields)
-        val left = if (filled is MailWrite.Done) old else made.value
-        // The message is safe in the other draft; one the server would not delete stays in the drafts.
-        mailAttempt { drafts.discard(left.id) }
-        if (filled is MailWrite.Done) draft = filled.value
-        return filled
-    }
-
-    private suspend fun remake(old: MailDraft, fields: MailDraftFields): RepositoryResult<MailOutcome<MailDraft>> {
-        val source = old.sourceEmailId
-        return if (old.mode == MailDraftMode.NEW || source == null) {
-            drafts.create(fields, old.threadId)
-        } else {
-            drafts.createPrefilled(MailPrefill(fields.mailboxId, old.mode, source, body = ""))
+        return when {
+            existing == null -> changing { drafts.create(fields, threadId = null) }
+                .also { if (it is MailWrite.Done) isTemporary = true }
+            existing.mailboxId != fields.mailboxId -> move(existing, fields)
+            else -> changing { drafts.update(existing.id, existing.version, fields) }
         }
     }
 
-    /**
-     * Gives the draft [made] the text of [fields] and the files of [old]. A draft has files of its own, so a file of
-     * the new draft is told from its name and size, and [copies] knows it by the item it was attached as.
-     */
-    private suspend fun fill(made: MailDraft, old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> {
-        var filled = made
-        if (old.mode != MailDraftMode.NEW) {
-            when (val written = mailWrite { drafts.update(made.id, made.version, fields) }) {
-                is MailWrite.Done -> filled = written.value
-                is MailWrite.Failed -> return written
+    private suspend fun move(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> =
+        when (val moved = MailDraftMove(drafts).move(old, fields)) {
+            is MailWrite.Done -> {
+                val taken = moved.value.files
+                copies = copies.mapValues { (_, id) -> taken[id] ?: id } + taken
+                draft = moved.value.draft
+                MailWrite.Done(moved.value.draft)
             }
+            is MailWrite.Failed -> moved
         }
-        val spare = filled.attachments.toMutableList()
-        val taken = mutableMapOf<String, String>()
-        for (file in old.attachments) {
-            val same = spare.firstOrNull { it.filename == file.filename && it.byteSize == file.byteSize }
-            if (same != null) {
-                spare -= same
-                taken[file.fileItemId] = same.fileItemId
-                continue
-            }
-            val before = filled.fileItemIds()
-            when (val attached = mailWrite { drafts.attachStored(made.id, file.fileItemId) }) {
-                is MailWrite.Done -> filled = attached.value
-                is MailWrite.Failed -> return attached
-            }
-            filled.fileItemIds().firstOrNull { it !in before }?.let { taken[file.fileItemId] = it }
-        }
-        for (file in spare) {
-            when (val detached = mailWrite { drafts.detach(made.id, file.fileItemId) }) {
-                is MailWrite.Done -> filled = detached.value
-                is MailWrite.Failed -> return detached
-            }
-        }
-        copies = copies.mapValues { (_, id) -> taken[id] ?: id } + taken
-        return MailWrite.Done(filled)
-    }
 
     private suspend fun changing(
         write: suspend () -> RepositoryResult<MailOutcome<MailDraft>>,
