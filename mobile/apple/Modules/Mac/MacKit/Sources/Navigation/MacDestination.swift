@@ -54,6 +54,8 @@ public enum MacDestination: Hashable, Codable, Sendable {
 
     // MARK: - Modules
     case habits
+    /// One habit: its streaks, its year and how it goes on each weekday (MacHabits).
+    case habit(seriesId: String)
     /// The sleep plan, or with `night` (the evening, `YYYY-MM-DD`) that night (MacSleep).
     case sleep(night: String? = nil)
     case recordings
