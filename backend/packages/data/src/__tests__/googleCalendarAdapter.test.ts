@@ -840,6 +840,53 @@ describe("Google Calendar adapter", () => {
       expect(google.requests.map((request) => request.query.get("sendUpdates"))).toEqual(["none", "none"]);
     });
 
+    describe("an update that names what Google has", () => {
+      const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
+      const linked = { ...fields, description: "Bring numbers", url: "https://example.test/a" };
+      const written = {
+        summary: "Standup",
+        location: "Room 4",
+        description: "Bring numbers",
+        start: { dateTime: "2026-11-18T09:00:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-18T09:30:00", timeZone: "America/New_York" },
+        recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE", "EXDATE;TZID=America/New_York:20261202T090000"],
+        reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 15 }] },
+        source: { title: "Standup", url: "https://example.test/a" },
+      };
+      const { start, end, recurrence } = written;
+
+      it.each([
+        { what: "the name", base: { ...linked, name: "Daily" }, sent: { summary: written.summary } },
+        { what: "the place", base: { ...linked, place: null }, sent: { location: written.location } },
+        { what: "the description", base: { ...linked, description: null }, sent: { description: "Bring numbers" } },
+        { what: "the end time", base: { ...linked, timeTo: "10:00" }, sent: { start, end, recurrence } },
+        { what: "an exception date", base: { ...linked, exceptionDates: null }, sent: { start, end, recurrence } },
+        { what: "the reminder", base: { ...linked, alertMinutes: null }, sent: { reminders: written.reminders } },
+        { what: "the link", base: { ...linked, url: null }, sent: { source: written.source } },
+        { what: "nothing it was told of", base: null, sent: written },
+      ])("sends only $what when only that changed", async ({ base, sent }) => {
+        google.on("PATCH", `/calendars/${PRIMARY}/events/standup`, () => ({
+          status: 200,
+          body: { id: "standup", etag: '"e-2"' },
+        }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        await run((adapter) => adapter.putEvent(calendar, { ref, fields: linked, base }, signal()));
+
+        expect(google.requests.map((request) => request.body)).toEqual([sent]);
+      });
+
+      it("asks Google nothing when nothing changed, and answers the event as it was", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        expect(await run((adapter) => adapter.putEvent(calendar, { ref, fields, base: fields }, signal()))).toEqual(
+          ref,
+        );
+
+        expect(google.requests).toEqual([]);
+      });
+    });
+
     it.each([404, 410])(
       "an update of an event Google no longer has (%i) is a conflict, and reading it back finds it gone",
       async (status) => {

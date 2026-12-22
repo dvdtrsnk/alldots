@@ -307,7 +307,7 @@ function endingCondition(ending: Ending): { condition: string; sourceOfTruthOnly
 
 /**
  * Holds the Events' `sourceOfTruth` rows, ended ones included, until the transaction ends. Whatever ends a binding by
- * `endBindingsWithHandover` and whatever promotes a successor takes these first, so for one Event the second of them
+ * `endBindingsWithHandover`, whatever promotes a successor and the settled trash of the Event take these first, so for one Event the second of them
  * reads what the first committed.
  */
 async function lockSourceRows(client: PoolClient, spaceId: string, eventIds: readonly string[]): Promise<void> {
@@ -450,6 +450,22 @@ export async function endSpaceEventBindingsById(
     [spaceId, bindingIds],
   );
   return result.rowCount ?? 0;
+}
+
+/**
+ * Holds every active binding of a space Event `FOR UPDATE` until the transaction ends and answers their ids. The Event's
+ * `sourceOfTruth` rows come first, as an ending with its handover takes them, then the rest in id order.
+ */
+export async function lockActiveEventBindings(client: PoolClient, spaceId: string, eventId: string): Promise<string[]> {
+  await lockSourceRows(client, spaceId, [eventId]);
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM space_event_bindings
+      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active'
+      ORDER BY id
+        FOR UPDATE`,
+    [spaceId, eventId],
+  );
+  return rows.map((row) => row.id);
 }
 
 /** Ends every active binding of a space Event, whoever's. Returns how many ended. */

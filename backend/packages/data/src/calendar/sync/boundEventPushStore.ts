@@ -8,20 +8,24 @@ export type BoundEventPushOperation = "update" | "delete";
 
 /**
  * Records a change for the member's provider: a new row, or the next revision of an existing one, `pending` with no
- * attempts. Runs in the Event write's transaction. Returns the new revision.
+ * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding as the write found it, `null` for the trash of an
+ * Event without one; it replaces the binding of an earlier change. Runs in the Event write's transaction. Returns the
+ * new revision.
  */
 export async function recordBoundEventPushIntent(
   client: Queryable,
   eventItemId: string,
   operation: BoundEventPushOperation,
+  sourceBindingId: string | null,
 ): Promise<number> {
   const { rows } = await client.query<{ desired_revision: string }>(
-    `INSERT INTO bound_event_push_state (event_item_id, operation) VALUES ($1, $2)
+    `INSERT INTO bound_event_push_state (event_item_id, operation, source_binding_id) VALUES ($1, $2, $3)
      ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET
-       operation = EXCLUDED.operation, desired_revision = bound_event_push_state.desired_revision + 1,
+       operation = EXCLUDED.operation, source_binding_id = EXCLUDED.source_binding_id,
+       desired_revision = bound_event_push_state.desired_revision + 1,
        status = 'pending', attempts = 0, last_error_code = NULL, updated_at = now()
      RETURNING desired_revision`,
-    [eventItemId, operation],
+    [eventItemId, operation, sourceBindingId],
   );
   const revision = rows[0]?.desired_revision;
   if (revision === undefined) throw new Error("The bound event push upsert returned no row");
@@ -29,7 +33,8 @@ export async function recordBoundEventPushIntent(
 }
 
 export type BoundEventPushClaim =
-  | { kind: "claimed"; desiredRevision: number }
+  /** `sourceBindingId` is the binding the claimed revision was recorded under. */
+  | { kind: "claimed"; desiredRevision: number; sourceBindingId: string | null }
   /** Another push job of the Event holds the lease until `until`. */
   | { kind: "leased"; until: Date }
   /** No pending push. */
@@ -42,16 +47,20 @@ export async function claimBoundEventPush(
   leaseId: string,
   leaseMs: number,
 ): Promise<BoundEventPushClaim> {
-  const claimed = await client.query<{ desired_revision: string }>(
+  const claimed = await client.query<{ desired_revision: string; source_binding_id: string | null }>(
     `UPDATE bound_event_push_state
         SET lease_id = $2, lease_until = now() + $3 * interval '1 millisecond'
       WHERE event_item_id = $1 AND status = 'pending' AND (lease_until IS NULL OR lease_until <= now())
-      RETURNING desired_revision`,
+      RETURNING desired_revision, source_binding_id`,
     [eventItemId, leaseId, leaseMs],
   );
-  const revision = claimed.rows[0]?.desired_revision;
-  if ((claimed.rowCount ?? 0) > 0 && revision !== undefined) {
-    return { kind: "claimed", desiredRevision: Number(revision) };
+  const row = claimed.rows[0];
+  if ((claimed.rowCount ?? 0) > 0 && row !== undefined) {
+    return {
+      kind: "claimed",
+      desiredRevision: Number(row.desired_revision),
+      sourceBindingId: row.source_binding_id,
+    };
   }
   const { rows } = await client.query<{ lease_until: Date | null }>(
     "SELECT lease_until FROM bound_event_push_state WHERE event_item_id = $1 AND status = 'pending'",
@@ -80,12 +89,17 @@ export async function releaseBoundEventPush(
   return (released.rowCount ?? 0) > 0 && released.rows[0]?.newer === true;
 }
 
+export interface BoundEventPushOutcome {
+  status: "sent" | "conflict" | "failed";
+  errorCode: string | null;
+}
+
 /** Ends the push of `desiredRevision`; `false` (nothing written) when a newer change was recorded meanwhile. */
 export async function recordBoundEventPushOutcome(
   client: Queryable,
   eventItemId: string,
   desiredRevision: number,
-  outcome: { status: "sent" | "conflict" | "failed"; errorCode: string | null },
+  outcome: BoundEventPushOutcome,
 ): Promise<boolean> {
   const result = await client.query(
     `UPDATE bound_event_push_state SET status = $3, last_error_code = $4, updated_at = now()

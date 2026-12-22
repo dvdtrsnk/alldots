@@ -35,6 +35,7 @@ import { GRAPH_API_ROOT, GraphCalendarHttp, type GraphRequest } from "./graphCal
 import {
   GraphEventUnreadableError,
   graphEventBodyOf,
+  graphEventPatchOf,
   graphEventSchema,
   graphTransactionIdOf,
   localStartOf,
@@ -215,7 +216,11 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
 
   async putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef> {
     const { ref, fields } = event;
-    const body = graphEventBodyOf(fields, this.tenantTimeZone);
+    const body =
+      ref !== null && event.base
+        ? graphEventPatchOf(fields, event.base, this.tenantTimeZone)
+        : graphEventBodyOf(fields, this.tenantTimeZone);
+    if (ref !== null && Object.keys(body).length === 0) return ref;
     let saved: GraphEvent;
     if (ref !== null) {
       const response = await this.http.send(

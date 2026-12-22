@@ -595,6 +595,63 @@ describe("Microsoft Graph calendar adapter", () => {
       );
     });
 
+    const written = {
+      subject: "Planning",
+      body: { contentType: "text", content: "Bring numbers" },
+      location: { displayName: "Room 1" },
+      start: { dateTime: "2026-11-23T10:00:00", timeZone: "Central Europe Standard Time" },
+      end: { dateTime: "2026-11-23T11:00:00", timeZone: "Central Europe Standard Time" },
+      isAllDay: false,
+      isReminderOn: true,
+      reminderMinutesBeforeStart: 10,
+    };
+    const { start, end, isAllDay } = written;
+
+    it.each([
+      { what: "the name", base: { ...fields, name: "Plan" }, sent: { subject: written.subject } },
+      { what: "the description", base: { ...fields, description: null }, sent: { body: written.body } },
+      { what: "the place", base: { ...fields, place: null }, sent: { location: written.location } },
+      { what: "the end time", base: { ...fields, timeTo: "12:00" }, sent: { start, end, isAllDay } },
+      {
+        what: "the reminder",
+        base: { ...fields, alertMinutes: null },
+        sent: { isReminderOn: true, reminderMinutesBeforeStart: 10 },
+      },
+      { what: "nothing it was told of", base: null, sent: written },
+    ])("an update that changes $what sends only that", async ({ base, sent }) => {
+      const graph = new FakeGraph({ "PATCH /me/events/AAMkEv-review": () => saved("AAMkEv-review", 'W/"r2"') });
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+
+      await adapterOn(graph).putEvent(WORK, { ref, fields, base }, signal());
+
+      expect(graph.graphRequests().map((request) => request.body)).toEqual([sent]);
+    });
+
+    it("sends a series' start, end and recurrence together when only its rule changes", async () => {
+      const graph = new FakeGraph({ "PATCH /me/events/AAMkEv-review": () => saved("AAMkEv-review", 'W/"r2"') });
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+      const weekly = { ...fields, recurrenceRule: "FREQ=WEEKLY;BYDAY=MO" };
+
+      await adapterOn(graph).putEvent(WORK, { ref, fields: weekly, base: fields }, signal());
+
+      expect(graph.graphRequests()[0]?.body).toEqual({ start, end, isAllDay, recurrence: expect.anything() });
+    });
+
+    it("sends nothing for a changed link, which Microsoft sets itself, and answers the Event as it was", async () => {
+      const graph = new FakeGraph();
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+
+      expect(
+        await adapterOn(graph).putEvent(
+          WORK,
+          { ref, fields: { ...fields, url: "https://example.test/a" }, base: fields },
+          signal(),
+        ),
+      ).toEqual(ref);
+
+      expect(graph.graphRequests()).toEqual([]);
+    });
+
     it.each([404, 410])(
       "an update of an Event Microsoft no longer has (%i) is a conflict, and reading it back finds it gone",
       async (status) => {

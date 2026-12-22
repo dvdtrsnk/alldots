@@ -676,14 +676,14 @@ async function updateRemote(
   operation: CalendarEventPushOperation,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
-  const base = snapshotFields(stored.baseSnapshot);
-  if (changedEventFields(baseFieldsOf(base), fields).length === 0) {
+  const base = baseFieldsOf(snapshotFields(stored.baseSnapshot));
+  if (changedEventFields(base, fields).length === 0) {
     await storeResult(context, endpoint.account.accountItemId, async () => "sent");
     return { kind: "sent", operation };
   }
   let ref: RemoteEventRef;
   try {
-    ref = await adapter.putEvent(endpoint.remote, { ref: refOf(stored), fields }, context.signal);
+    ref = await adapter.putEvent(endpoint.remote, { ref: refOf(stored), fields, base }, context.signal);
   } catch (error) {
     if (!(error instanceof CalendarSyncEventConflictError)) throw error;
     return mergeWithRemote(context, endpoint, stored, fields);
@@ -787,7 +787,11 @@ async function mergeWithRemote(
     };
     let ref: RemoteEventRef;
     try {
-      ref = await adapter.putEvent(endpoint.remote, { ref: refOf(remoteStored), fields: merge.fields }, context.signal);
+      ref = await adapter.putEvent(
+        endpoint.remote,
+        { ref: refOf(remoteStored), fields: merge.fields, base: remote.fields },
+        context.signal,
+      );
     } catch (error) {
       if (!(error instanceof CalendarSyncEventConflictError)) throw error;
       await storeResult(context, accountItemId, async () => "conflict");
@@ -887,9 +891,10 @@ async function cancelOccurrence(
   fields: RemoteEventFields,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
+  const base = baseFieldsOf(snapshotFields(series.stored.baseSnapshot));
   let ref: RemoteEventRef;
   try {
-    ref = await adapter.putEvent(endpoint.remote, { ref: refOf(series.stored), fields }, context.signal);
+    ref = await adapter.putEvent(endpoint.remote, { ref: refOf(series.stored), fields, base }, context.signal);
   } catch (error) {
     if (!(error instanceof CalendarSyncEventConflictError)) throw error;
     await storeResult(context, endpoint.account.accountItemId, async () => "conflict");

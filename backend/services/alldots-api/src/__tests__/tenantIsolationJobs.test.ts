@@ -169,6 +169,8 @@ interface TenantTaskCase {
   /** The error this composition root's run ends with; `createApiQueueRuntime` wires no mail transport. */
   expectedError?: RegExp;
   expectDone(tenant: Tenant, payload: Payload): Promise<void>;
+  /** After a foreign run: what the seed left in global tables, which no tenant's fingerprint shows. */
+  expectUntouched?(tenant: Tenant, payload: Payload): Promise<void>;
 }
 
 type Check = () => Promise<void>;
@@ -324,6 +326,22 @@ async function rows<T extends Record<string, unknown>>(
   params: unknown[] = [],
 ): Promise<T[]> {
   return inTenant(tenant, async () => (await pool.query<T>(sql, params)).rows);
+}
+
+/** The push of a bound Event and the Event's binding, which is a row of a global table. */
+async function expectBoundPush(
+  tenant: Tenant,
+  payload: Payload,
+  expected: { status: string; binding: string },
+): Promise<void> {
+  await expectRows(
+    tenant,
+    `SELECT p.status, b.state AS binding FROM bound_event_push_state p
+       JOIN space_event_bindings b ON b.tenant_id = p.tenant_id AND b.event_id = p.event_item_id
+      WHERE p.event_item_id = $1`,
+    [str(payload, "eventItemId")],
+    [expected],
+  );
 }
 
 async function expectRows(tenant: Tenant, sql: string, params: unknown[], expected: unknown[]): Promise<void> {
@@ -1476,22 +1494,25 @@ const cases: Record<string, TaskCase> = {
             databaseId: eventsId,
             properties: { name: "Dinner", date: "2026-11-27" },
           });
-          // An Event with no binding has nothing to push; the row stands for a change recorded before the binding ended.
-          await client.query("INSERT INTO bound_event_push_state (event_item_id, operation) VALUES ($1, 'update')", [
-            event.id,
-          ]);
+          // What an attach leaves, without the member's calendar: this package has no writer of the row. The member has
+          // no remote event for it, so the job reaches no provider.
+          await client.query(
+            `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state)
+             VALUES ($1, $2, $3, 'sourceOfTruth', $4, true, false, 'active')`,
+            [tenant.tenantId, event.id, tenant.userId, randomUUID()],
+          );
           return event.id;
         }),
       );
+      // The trash of a bound Event records the push, and the push of a trash ends the Event's bindings.
+      await inTenant(tenant, () => chokePoint.softDeleteItem(eventsId, eventItemId));
       return { eventItemId };
     },
     async expectDone(tenant, payload) {
-      await expectRows(
-        tenant,
-        "SELECT status FROM bound_event_push_state WHERE event_item_id = $1",
-        [str(payload, "eventItemId")],
-        [{ status: "sent" }],
-      );
+      await expectBoundPush(tenant, payload, { status: "sent", binding: "ended" });
+    },
+    async expectUntouched(tenant, payload) {
+      await expectBoundPush(tenant, payload, { status: "pending", binding: "active" });
     },
   },
   [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: {
@@ -2882,6 +2903,7 @@ describe("background task isolation across two tenants: api runtime", () => {
         const extra = FOREIGN_RUN_CHECKS[name];
         if (extra?.quiet) expect(foreign).toEqual(NO_EFFECTS);
         await extra?.check?.();
+        await c.expectUntouched?.(tenantA, payload);
         expect(await fingerprint(tenantA)).toEqual(beforeA);
       },
     );
@@ -2936,12 +2958,13 @@ describe("background task isolation across two tenants: api runtime", () => {
   });
 
   describe("space tenants", () => {
-    /** The jobs a space runs that read or write rows: search indexing, value links, the pairing of calendar copies and the reply of an attendee member. */
+    /** The jobs a space runs that read or write rows: search indexing, value links, the push of a bound event, the pairing of calendar copies and the reply of an attendee member. */
     const SPACE_JOB_NAMES = [
       CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL,
       CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS,
       CORE_TASK_NAMES.ITEM_SEARCH_PAGE_TEXT,
       CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE,
+      CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH,
       CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
       CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY,
     ] as const;
@@ -3000,6 +3023,7 @@ describe("background task isolation across two tenants: api runtime", () => {
         const random = await runObservedIn(spaceOfB, name, randomizedPayload(payload));
 
         expect(foreign).toEqual(random);
+        await c.expectUntouched?.(spaceOfA, payload);
         expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
       },
     );

@@ -146,6 +146,13 @@ export interface PutRemoteEventInput {
   ref: RemoteEventRef | null;
   fields: RemoteEventFields;
   /**
+   * With `ref`: the provider's fields as last read or written. Google and Graph then get only the properties whose
+   * modelled value differs from it, since the model holds less than the provider does (a text rendering of a body, one
+   * reminder), and nothing at all when none does. Absent, every property is sent. CalDAV compares with its resource
+   * instead.
+   */
+  base?: RemoteEventFields | null;
+  /**
    * The iCalendar UID a new Event is created with (Google `iCalUID`, the CalDAV resource's `UID`); ignored when `ref`
    * is set and by providers that assign their own (Microsoft Graph).
    */
@@ -185,8 +192,8 @@ export interface CalendarSyncAdapter {
     options: { window: CalendarSyncWindow; signal: AbortSignal; known: readonly RemoteEventRef[] },
   ): Promise<CalendarChanges>;
   /**
-   * Creates the Event, or replaces it when `ref` is set (conditional on `ref.etag` when the provider supports it). A
-   * conditional write the provider refuses throws `CalendarSyncEventConflictError`.
+   * Creates the Event, or writes `fields` onto it when `ref` is set (conditional on `ref.etag` when the provider
+   * supports it). A conditional write the provider refuses throws `CalendarSyncEventConflictError`.
    */
   putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef>;
   deleteEvent(calendar: RemoteCalendar, event: RemoteEventRef, signal: AbortSignal): Promise<void>;

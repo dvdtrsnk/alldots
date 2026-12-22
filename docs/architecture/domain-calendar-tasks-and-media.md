@@ -338,8 +338,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     calendar's `readOnly`, for the rows that differ, so a calendar that became read-only at the provider is not
     chosen. After a handover the binding's sync, the write guard (with
     the new member's `calendar_write_through`), the push and a deletion seen through the binding all use the new
-    `sourceOfTruth` binding; the new member is not notified. Trashing the bound Event is no handover: the push of the
-    trash ends only the `sourceOfTruth` binding.
+    `sourceOfTruth` binding; the new member is not notified. A change whose push was still waiting is not theirs: it is
+    dropped (*Writing a bound Event through*). Trashing the bound Event is no handover: it ends every binding of the
+    Event, once its push is settled.
   - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
     takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth` with the `private_details` of the latest
@@ -515,10 +516,17 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     a membership change takes them. Pre-lock hooks of update, trash and restore take both locks before the write locks
     the Event's row, the order the binding's sync takes them in.
   - A permitted change of those keys by anyone (the member included) records a push intent in the space
-    (`bound_event_push_state`, one row per Event item: `operation` `update` or `delete`, `desired_revision`, `status`,
-    `attempts`, a lease) in the write's transaction and queues `calendarBoundEventPush` (key
-    `calendar-bound-event-push:<item id>`). With `privateDetails`, a change of only `description` or `url` records
-    nothing: they are the member's private note and never leave the space.
+    (`bound_event_push_state`, one row per Event item: `operation` `update` or `delete`, `source_binding_id`, the
+    `sourceOfTruth` binding the change was made under, `desired_revision`, `status`, `attempts`, a lease) in the write's
+    transaction and queues `calendarBoundEventPush` (key `calendar-bound-event-push:<item id>`). A later change replaces
+    the operation and the binding. With `privateDetails`, a change of only `description` or `url` records nothing: they
+    are the member's private note and never leave the space. An Event without a `sourceOfTruth` binding records only its
+    trash, with no binding, and only when another binding of it is active.
+  - The job writes only while the intent's binding is the Event's active `sourceOfTruth`. When that binding ended
+    (however it did) before the job runs, first or as a retry, the change is dropped: the job opens no account, writes to
+    no provider and settles the intent as `sent`, so a member who takes the Event over never gets a change or a deletion
+    made under another's binding. The change stays in the space, and the next change made under the new binding sends the
+    Event as the space has it, the dropped change included.
   - The job runs as the space's tenant, and carries out the intent as the binding's member in three steps, in
     sequence, one transaction per scope: it reads the space Event and, in the member's personal tenant, the account
     and the item's `bound_event_remote_state`; it calls the adapter conditionally on the stored etag (outside any
@@ -526,16 +534,29 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     marks the intent done in the space. A retry after a failure between the scopes finds the stored base snapshot equal to
     the Event's current fields, sends nothing a second time, and finishes the bookkeeping. The fields sent are
     the Event's, with the member's own `alertMinutes` from the snapshot, and `description` and `url` from the snapshot
-    when the binding has private details.
+    when the binding has private details. Google and Microsoft get only those that differ from the snapshot (*Internet
+    account calendar sync*, *Partial writes*), so what the space does not hold of the member's event stays as it is.
   - A conflict (the provider's etag moved) merges as a personal Event does (`mergeEventFields` against the base
     snapshot): the remote's changes the space Event does not hold are written to it as `CALENDAR_SYNC_WRITER` acting
     for the member, the merged result is pushed when it still differs from the remote, and the member gets a
     `calendar_change_overwritten` notification in their personal tenant. A remote that was deleted meanwhile cancels the
     space Event as the sync does and ends the binding. The member's notification can be lost when the job fails between
     the space write and the member's transaction; the retry does not repeat it.
-  - Trashing the bound Event (a series master or a single Event) deletes the remote event, deletes the states of the
-    series and ends the binding, in that order; trashing an exception deletes its remote event and its state only. The
-    job gives up after `MAX_EVENT_PUSH_ATTEMPTS` (`status` `failed`).
+  - Trashing the bound Event (a series master or a single Event) deletes the source member's remote event and the states
+    of the series, and then ends every active binding of the Event, whoever's and whatever its role, in the transaction
+    that settles the intent. This holds for every outcome: sent, given up after `MAX_EVENT_PUSH_ATTEMPTS` or as
+    unsupported (`failed`), refused twice as a `conflict`, dropped, or nothing left to delete because an earlier run
+    failed after the states were deleted. The other members' remote events are not touched; their next pass finds the
+    binding ended and writes their copy as a personal Event again, and so does the source member's when the deletion was
+    given up. The settling transaction locks the Event's bindings (its `sourceOfTruth` rows first, as an ending with its
+    handover does, then the active ones in id order), then the Event `FOR SHARE`, and ends the bindings only when the
+    Event is still in the trash and no newer change was recorded. Trashing an exception deletes its remote event and its
+    state only.
+  - A restore of the Event before its trash is settled keeps the bindings; when the remote event was deleted by then, the
+    source's binding stays without one, and nothing is sent for it. After the bindings ended, a restored Event is a space
+    Event that follows no calendar. A member whose pass already gave their copy back keeps it as a personal Event beside
+    the restored one. A member whose first pass after the ending runs after the restore is paired to the Event again by its
+    UID, and the late takeover may then make them its source.
   - Not pushed: an occurrence item that has no `bound_event_remote_state` (an override the provider never had, a
     cancelled occurrence of the series) is stored in the space and sent nowhere; nor are participants and replies.
 
@@ -612,6 +633,13 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   left out and logged without its content, and a Graph series with an unreadable master or instance is left out whole;
   only an unusable page envelope fails the pass. A full fetch then treats a stored copy of a left-out Event as one the
   provider no longer lists. Reading one Event (`getEvent`) still fails as `invalidResponse`.
+- **Partial writes.** The stored fields hold less than the provider does (a text rendering of an HTML body, one display
+  reminder, a place's name), so a write of an existing remote event names, as `base`, the provider's fields as last read
+  or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph
+  adapters leave out of the `PATCH` every property whose fields equal it (title, place, description, reminders, Google's
+  `source`), and send the date, times, zone and recurrence as one group when any of them changed. When nothing is left
+  they send nothing and answer the Event's address and ETag as they got them. A create sends everything. CalDAV compares
+  with the resource itself (below).
 - **CalDAV** (`adapters/caldav/`, sync mode `imap`: iCloud and generic accounts). The protocol is `tsdav`'s request
   builders and multistatus parser; every `tsdav` call gets the session fetch of `caldavHttp.ts`, built on
   `createOutboundHttp()`: the stored user name and password as Basic credentials, 20 s per request, a 10 MiB body cap,

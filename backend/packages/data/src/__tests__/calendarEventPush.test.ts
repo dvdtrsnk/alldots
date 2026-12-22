@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createUser } from "../auth/usersStore.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
@@ -28,6 +28,13 @@ import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { ensureMailAccountSyncState } from "../mail/mailAccountSyncStateStore.js";
 import { writeMailboxAddresses } from "../mail/mailboxAddresses.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import {
+  CalendarHttpProviders,
+  GOOGLE_REMINDERS,
+  GRAPH_HTML_BODY,
+  syncHttpCalendarAccount,
+  useCalendarHttpProviders,
+} from "../testSupport/calendarHttpProviders.js";
 import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -744,6 +751,62 @@ describe("pushing local changes of synced Events", () => {
     expect(await runPush(dinner, fake, foreign)).toEqual({ kind: "nothing" });
     expect(fake.writes.filter((write) => write.kind === "put")).toEqual([]);
     expect(await pushState(dinner)).toMatchObject({ status: "pending" });
+  });
+});
+
+describe.each([
+  {
+    provider: "graph" as const,
+    remoteId: "graph-review",
+    renamed: { subject: "Renamed" },
+    moved: { location: { displayName: "Room 9", address: { city: "Brno" } } },
+    kept: { body: { contentType: "html", content: GRAPH_HTML_BODY }, reminderMinutesBeforeStart: 15 },
+  },
+  {
+    provider: "google" as const,
+    remoteId: "google-dentist",
+    renamed: { summary: "Renamed" },
+    moved: { location: "Room 9" },
+    kept: { description: "<b>Bring</b> the card", reminders: GOOGLE_REMINDERS },
+  },
+])("a push of a rename to a $provider account", ({ provider: name, remoteId, renamed, moved, kept }) => {
+  let providers: CalendarHttpProviders;
+
+  beforeEach(async () => {
+    providers = new CalendarHttpProviders();
+    useCalendarHttpProviders(runtime, providers);
+    await syncHttpCalendarAccount(runtime, tenant, name);
+  });
+
+  afterEach(() => useCalendarHttpProviders(runtime, null));
+
+  const push = (eventItemId: string) =>
+    runInTenant(tenant, () => handleCalendarEventPushTask(runtime, { eventItemId }));
+  const stored = () => (name === "graph" ? providers.graphEvent : providers.googleEvent);
+
+  it("sends the name alone", async () => {
+    const eventItemId = await eventOf(remoteId);
+    await patchEvent(eventItemId, { name: "Renamed" });
+
+    expect(await push(eventItemId)).toEqual({ kind: "sent", operation: "update" });
+
+    expect(providers.patches).toEqual([{ provider: name, status: 200, body: renamed }]);
+    expect(stored()).toMatchObject({ ...renamed, ...kept });
+  });
+
+  it("sends the name alone again after a conflict", async () => {
+    const eventItemId = await eventOf(remoteId);
+    providers.changeAtProvider(name, moved);
+    await patchEvent(eventItemId, { name: "Renamed" });
+
+    expect(await push(eventItemId)).toEqual({ kind: "merged", overwritten: [] });
+
+    expect(providers.patches).toEqual([
+      { provider: name, status: 412, body: renamed },
+      { provider: name, status: 200, body: renamed },
+    ]);
+    expect(stored()).toMatchObject({ ...renamed, ...moved, ...kept });
+    expect(await properties(eventItemId)).toMatchObject({ name: "Renamed", place: "Room 9" });
   });
 });
 

@@ -12,6 +12,7 @@ import {
   type RemoteEventFields,
   type RemoteParticipant,
 } from "../../adapter.js";
+import { changedEventFields, SCHEDULE_FIELD_KEYS } from "../../eventMerge.js";
 import {
   graphRecurrenceOfRrule,
   graphRecurrenceSchema,
@@ -299,6 +300,31 @@ export function graphEventBodyOf(fields: RemoteEventFields, tenantZone: string):
     ...(fields.alertMinutes !== null ? { reminderMinutesBeforeStart: fields.alertMinutes } : {}),
     ...(fields.recurrenceRule !== null
       ? { recurrence: graphRecurrenceOfRrule(fields.recurrenceRule, { startDate: fields.date, zone, graphZone }) }
+      : {}),
+  };
+}
+
+/**
+ * `graphEventBodyOf` without the properties whose fields are as in `base`; the start, end and recurrence go together.
+ * Empty when nothing Graph gets differs (`url` is never written).
+ */
+export function graphEventPatchOf(
+  fields: RemoteEventFields,
+  base: RemoteEventFields,
+  tenantZone: string,
+): Partial<GraphEventBody> {
+  const changed = new Set(changedEventFields(base, fields));
+  const { subject, body, location, isReminderOn, reminderMinutesBeforeStart, ...schedule } = graphEventBodyOf(
+    fields,
+    tenantZone,
+  );
+  return {
+    ...(changed.has("name") ? { subject } : {}),
+    ...(changed.has("description") ? { body } : {}),
+    ...(changed.has("place") ? { location } : {}),
+    ...(SCHEDULE_FIELD_KEYS.some((key) => changed.has(key)) ? schedule : {}),
+    ...(changed.has("alertMinutes")
+      ? { isReminderOn, ...(reminderMinutesBeforeStart === undefined ? {} : { reminderMinutesBeforeStart }) }
       : {}),
   };
 }
