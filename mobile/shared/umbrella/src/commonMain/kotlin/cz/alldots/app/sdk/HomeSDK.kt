@@ -254,10 +254,9 @@ class HomeSDK(
 
     fun homeViewModel(): HomeViewModel = viewModels.homeViewModel()
 
-    fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
-
-    /** The overview for a window that shows it all the time; its unread mail follows the server too. */
-    fun lastingOverviewViewModel(): OverviewViewModel = overviewViewModels.lastingOverviewViewModel()
+    /** The overview; the [lasting] one of a window that shows it all the time follows the unread mail on the server too. */
+    fun overviewViewModel(lasting: Boolean = false): OverviewViewModel =
+        if (lasting) overviewViewModels.lastingOverviewViewModel() else overviewViewModels.overviewViewModel()
 
     fun searchViewModel(): SearchViewModel = overviewViewModels.searchViewModel()
 

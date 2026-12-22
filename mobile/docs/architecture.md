@@ -153,7 +153,7 @@ iPhone and iPad app; the Mac app differs in this:
   `macPageIsActive == false`. The screen models a window hands its pages come from
   `ScreenModelFactory.forWindow()`: the same data, but the objects given to Semp stay in
   that window, and its overview, which the sidebar shows all the time, follows the unread
-  mail on the server (`HomeSDK.lastingOverviewViewModel`). The peek belongs to the page it
+  mail on the server (`HomeSDK.overviewViewModel(lasting)`). The peek belongs to the page it
   was opened from: it goes behind with that page and comes back with it. The three places
   of a window (page, peek, Semp panel) are always in the view and only hide, so no draft
   goes when the window gets narrow. `MacWindows` stores the windows

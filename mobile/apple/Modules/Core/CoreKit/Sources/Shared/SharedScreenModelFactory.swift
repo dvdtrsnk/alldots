@@ -126,7 +126,7 @@ extension SharedScreenModelFactory: ScreenModelFactory {
     }
 
     public func makeOverview() -> any OverviewScreenModel {
-        SharedOverviewScreenModel(isOfWindow ? sdk.lastingOverviewViewModel() : sdk.overviewViewModel())
+        SharedOverviewScreenModel(sdk.overviewViewModel(lasting: isOfWindow))
     }
 
     public func makeSearch() -> any SearchScreenModel {
