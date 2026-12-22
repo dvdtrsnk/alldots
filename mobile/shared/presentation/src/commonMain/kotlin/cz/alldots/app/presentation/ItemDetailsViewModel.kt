@@ -45,8 +45,10 @@ import kotlin.native.HiddenFromObjC
 
 /**
  * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
- * event's attendance, [reloads], the reports that the calendar or the invitations changed, and
- * [calendar], through which the calendar of the window shows the sheet's changes before the server answers them.
+ * event's attendance, [reloads], the reports that the calendar or the invitations changed,
+ * [calendar], through which the calendar of the window shows the sheet's changes before the server answers them, and
+ * [foreignZone], which reads the zone of the item's space unless the person's is known to be the same; `null` in the
+ * personal tenant.
  */
 internal class ItemDetailsDependencies(
     val catalog: CatalogRepository,
@@ -61,6 +63,7 @@ internal class ItemDetailsDependencies(
     val sharing: EventSharing? = null,
     val bindings: EventBindingRepository? = null,
     val merges: EventMergeRepository? = null,
+    val foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
 ) {
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
@@ -105,6 +108,8 @@ class ItemDetailsViewModel internal constructor(
     private var choices: Choices? = null
     private var names: MemberNames? = null
     private var loadJob: Job? = null
+    private var timezone: String? = null
+    private var zoneJob: Job? = null
     private var choicesJob: Job? = null
     private val writes = Mutex()
     private var pendingWrites = 0
@@ -215,7 +220,9 @@ class ItemDetailsViewModel internal constructor(
     }
 
     override val lifelong: (ItemDetailsState) -> ItemDetailsState
-        get() = { state -> state.copy(inSpace = dependencies.access != null, readOnly = readOnly) }
+        get() = { state ->
+            state.copy(inSpace = dependencies.access != null, readOnly = readOnly, timezone = timezone)
+        }
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemDetailsAction) {
@@ -287,7 +294,28 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
+    /** Reads the zone beside the item, which shows without waiting for it; a failed read keeps what is shown. */
+    private fun readZone() {
+        val read = dependencies.foreignZone ?: return
+        zoneJob?.cancel()
+        zoneJob = viewModelScope.launch {
+            val zone = try {
+                read()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            ensureActive()
+            if (zone is RepositoryResult.Content) {
+                timezone = zone.value
+                update { it }
+            }
+        }
+    }
+
     private fun load(silent: Boolean) {
+        readZone()
         loadJob?.cancel()
         if (!silent) update { it.copy(phase = ItemDetailsPhase.LOADING, failure = null) }
         loadJob = viewModelScope.launch {
@@ -327,6 +355,7 @@ class ItemDetailsViewModel internal constructor(
     /** Reads the item again after a change elsewhere; an answer that comes back while the sheet writes is dropped. */
     private fun reread() {
         if (pendingWrites > 0) return
+        readZone()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val result = guardedLoad()

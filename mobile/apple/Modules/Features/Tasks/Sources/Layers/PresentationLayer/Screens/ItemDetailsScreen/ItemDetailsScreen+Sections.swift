@@ -13,14 +13,26 @@ extension ItemDetailsScreen {
                 taskRows
             }
         } footer: {
-            if !isEvent, hasNoEnd || repeatLock != nil || ringsAsAlarm {
+            let showsTaskHints = !isEvent && (hasNoEnd || repeatLock != nil || ringsAsAlarm)
+            if showsTaskHints || zoneText != nil {
                 VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                    if hasNoEnd { Text("details.noEnd", bundle: .module) }
-                    if let repeatLock { Text(LocalizedStringKey(repeatLock.hintKey), bundle: .module) }
-                    if ringsAsAlarm { Text("details.reminder.alarmHint", bundle: .module) }
+                    if let zoneText { Text(zoneText) }
+                    if showsTaskHints {
+                        if hasNoEnd { Text("details.noEnd", bundle: .module) }
+                        if let repeatLock { Text(LocalizedStringKey(repeatLock.hintKey), bundle: .module) }
+                        if ringsAsAlarm { Text("details.reminder.alarmHint", bundle: .module) }
+                    }
                 }
             }
         }
+    }
+
+    /// Names the zone of a space's times while the item has one and the person's clock is another.
+    private var zoneText: String? {
+        guard state.timeFrom != nil, let timezone = state.timezone else { return nil }
+        return String(
+            format: String(localized: "details.timesInZone", bundle: .module), locale: .current, timezone
+        )
     }
 
     private var hasNoEnd: Bool { controls.offersDayTime && state.timeFrom != nil && state.timeTo == nil }

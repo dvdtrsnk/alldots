@@ -6,17 +6,23 @@ import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarCancellationImpact
 import cz.alldots.app.domain.CalendarCatalogRepository
+import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEdit
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.CalendarKind
+import cz.alldots.app.domain.CalendarRepeat
 import cz.alldots.app.domain.CalendarRepository
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.CalendarTimeline
 import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.ClockTime
+import cz.alldots.app.domain.CollectionSchema
+import cz.alldots.app.domain.CreateCalendarItem
+import cz.alldots.app.domain.EditCalendarEntry
+import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
@@ -27,9 +33,12 @@ import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProfileChange
+import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,12 +70,23 @@ private fun entry(id: String, day: CalendarDay = DAY, from: String? = null, cale
 private fun calendarInfo(id: String, name: String = "Calendar") =
     CalendarInfo(id, name, "#007AFF", true, false, false, CalendarKind.OWN, null, "v")
 
-private fun space(id: String, name: String, role: SpaceRole = SpaceRole.EDITOR) = Space(id, role, "UTC", name, "en")
+private const val PRAGUE = "Europe/Prague"
+private const val LONDON = "Europe/London"
 
-private fun windowOf(vararg entries: CalendarEntry, calendars: List<CalendarInfo> = emptyList(), pending: Int = 0) =
-    RepositoryResult.Content(
-        CalendarWindow(CalendarTimeline("Europe/Prague", DAY, 600, DAY, LATER, entries.toList()), calendars, pending),
-    )
+private fun space(id: String, name: String, role: SpaceRole = SpaceRole.EDITOR, zone: String = PRAGUE) =
+    Space(id, role, zone, name, "en")
+
+private fun windowOf(
+    vararg entries: CalendarEntry,
+    calendars: List<CalendarInfo> = emptyList(),
+    pending: Int = 0,
+    zone: String = PRAGUE,
+) = RepositoryResult.Content(
+    CalendarWindow(CalendarTimeline(zone, DAY, 600, DAY, LATER, entries.toList()), calendars, pending),
+)
+
+private fun personalSchema(zone: String? = PRAGUE): RepositoryResult<CollectionSchema> =
+    RepositoryResult.Content(CollectionSchema("$DAY", emptyList(), zone))
 
 /** The spaces list a test sets; nothing else of the spaces API is used by the calendar. */
 private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRepository {
@@ -132,11 +152,39 @@ private class ScriptedTenant(
     private val log: MutableList<String>,
 ) : CalendarRepository, CalendarAgendaRepository, CalendarCatalogRepository {
     val agendaReads = mutableListOf<String?>()
+    val agendaDays = mutableListOf<CalendarDay>()
+    val ranges = mutableListOf<Pair<CalendarDay, CalendarDay>>()
 
-    override suspend fun window(from: CalendarDay, to: CalendarDay) = window
+    /** The entry and the schedule each write that gives an entry a schedule was handed. */
+    val scheduled = mutableListOf<Pair<CalendarEntry, CalendarSchedule>>()
+    val drafts = mutableListOf<NewCalendarItem>()
+
+    override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
+        ranges += from to to
+        return window
+    }
 
     override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
         log += "$owner reschedule ${entry.id}"
+        scheduled += entry to schedule
+        return RepositoryResult.Content(Unit)
+    }
+
+    override suspend fun rescheduleFollowing(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+    ): RepositoryResult<String> {
+        scheduled += entry to schedule
+        return RepositoryResult.Content("series")
+    }
+
+    override suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        scheduled += trace to schedule
+        return RepositoryResult.Content(Unit)
+    }
+
+    override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        scheduled += task to schedule
         return RepositoryResult.Content(Unit)
     }
 
@@ -147,6 +195,7 @@ private class ScriptedTenant(
 
     override suspend fun duplicate(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> {
         log += "$owner duplicate ${entry.id}"
+        scheduled += entry to schedule
         return RepositoryResult.Content("copy")
     }
 
@@ -157,6 +206,7 @@ private class ScriptedTenant(
 
     override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> {
         log += "$owner create ${draft.title}"
+        drafts += draft
         return RepositoryResult.Content("new")
     }
 
@@ -168,6 +218,7 @@ private class ScriptedTenant(
 
     override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
         agendaReads += cursor
+        agendaDays += from
         return agenda(cursor)
     }
 
@@ -204,8 +255,9 @@ class MergedCalendarsTest {
 
     private fun spaceOf(id: String) = tenants.getValue(id).let { SpaceCalendars(it, it, it) }
 
-    private val calendar = MergedCalendarRepository(own, spaces, ::spaceOf)
-    private val agenda = MergedCalendarAgendaRepository(own, spaces, ::spaceOf)
+    private val zones = SpaceZones(spaces::spaces) { personalSchema() }
+    private val calendar = MergedCalendarRepository(own, spaces, zones, ::spaceOf)
+    private val agenda = MergedCalendarAgendaRepository(own, spaces, zones, ::spaceOf)
     private val catalog = MergedCalendarCatalogRepository(own, spaces, ::spaceOf)
 
     private suspend fun read(): CalendarWindow =
@@ -422,4 +474,336 @@ class MergedCalendarsTest {
             assertEquals(listOf(false, true), calendars.map { it.memberReadOnly })
             assertEquals(listOf("shared"), calendars.filter { it.takesNewEvents }.map { it.id })
         }
+}
+
+/** The merged calendar of a person in Prague with a space in London and one in their own zone. */
+class MergedCalendarZonesTest {
+    private val own = ScriptedTenant("personal", log = mutableListOf())
+    private val london = ScriptedTenant("london", windowOf(zone = LONDON), log = mutableListOf())
+    private val home = ScriptedTenant("home", log = mutableListOf())
+    private val spaces = ListedSpaces(
+        RepositoryResult.Content(listOf(space(SPACE_A, "London", zone = LONDON), space(SPACE_B, "Home"))),
+    )
+    private var schema = personalSchema()
+    private val zones = SpaceZones(spaces::spaces) { schema }
+    private val inLondon = Tenant.Space(SPACE_A)
+
+    private fun spaceOf(id: String) = (if (id == SPACE_A) london else home).let { SpaceCalendars(it, it, it) }
+
+    private val calendar = MergedCalendarRepository(own, spaces, zones, ::spaceOf)
+    private val agenda = MergedCalendarAgendaRepository(own, spaces, zones, ::spaceOf)
+
+    private fun timed(
+        id: String,
+        from: String,
+        to: String? = null,
+        day: CalendarDay = DAY,
+        kind: CalendarEntryKind = CalendarEntryKind.EVENT,
+    ) = entry(id, day, from).copy(
+        kind = kind,
+        timeTo = to?.let(ClockTime::parse),
+        effectiveTo = ClockTime.parse(to ?: "23:59"),
+    )
+
+    private fun times(from: String, to: String? = null, day: CalendarDay = DAY) =
+        CalendarSchedule(day, null, ClockTime.parse(from), to?.let(ClockTime::parse))
+
+    private suspend fun read(from: CalendarDay = DAY, to: CalendarDay = LATER): CalendarWindow =
+        assertIs<RepositoryResult.Content<CalendarWindow>>(calendar.window(from, to)).value
+
+    private suspend fun page(from: CalendarDay = DAY, cursor: String? = null): CalendarAgendaPage =
+        assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(from, cursor)).value
+
+    private fun agendaOf(vararg entries: CalendarEntry, next: String? = null) =
+        RepositoryResult.Content(CalendarAgendaPage(entries.toList(), next))
+
+    private fun List<CalendarEntry>.shown() = map { Triple(it.id, it.date, "${it.timeFrom}-${it.timeTo}") }
+
+    @Test fun `a space's times are the person's in the window and in the agenda and are ordered by them`() = runTest {
+        val mine = timed("mine", "15:30", "16:30")
+        val theirs = arrayOf(timed("theirs", "15:00", "16:00"), entry("all-day"))
+        own.window = windowOf(mine)
+        london.window = windowOf(*theirs, zone = LONDON)
+        own.agenda = { agendaOf(mine) }
+        london.agenda = { agendaOf(*theirs) }
+
+        val expected = listOf(
+            Triple("all-day", DAY, "null-null"),
+            Triple("mine", DAY, "15:30-16:30"),
+            Triple("theirs", DAY, "16:00-17:00"),
+        )
+        assertEquals(expected, read().timeline.entries.shown())
+        assertEquals(expected, page().entries.shown())
+    }
+
+    @Test fun `an event without an end starts at the person's time and still lasts through its day`() = runTest {
+        london.window = windowOf(timed("open", "15:00"), zone = LONDON)
+
+        val open = read().timeline.entries.single()
+
+        assertEquals(times("16:00"), open.schedule)
+        assertEquals(ClockTime.parse("23:59"), open.effectiveTo)
+    }
+
+    @Test fun `an event that is on another day here is in the window and the agenda of that day`() = runTest {
+        val dayBefore = DAY.plusDays(-1)
+        val late = arrayOf(
+            timed("ended", "15:00", "16:00", dayBefore),
+            timed("before", "23:30", "23:45", dayBefore),
+            timed("same", "23:30", "23:45"),
+        )
+        london.window = windowOf(*late, zone = LONDON)
+        london.agenda = { agendaOf(*late, next = "more".takeIf { _ -> it == null }) }
+
+        assertEquals(
+            listOf(Triple("before", DAY, "00:30-00:45")),
+            read(DAY, DAY).timeline.entries.shown(),
+        )
+        assertEquals(listOf(dayBefore to LATER), london.ranges)
+
+        val first = page()
+        assertEquals(
+            listOf(Triple("before", DAY, "00:30-00:45"), Triple("same", LATER, "00:30-00:45")),
+            first.entries.shown(),
+        )
+        page(cursor = first.nextCursor)
+        assertEquals(listOf(dayBefore, dayBefore), london.agendaDays, "Every page of a space asks from the same day")
+    }
+
+    @Test fun `personal items and those of a space in the same zone are read and written as they are`() = runTest {
+        val outside = timed("theirs", "23:30", day = LATER.plusDays(1))
+        own.window = windowOf(timed("mine", "15:00"))
+        home.window = windowOf(outside)
+        home.agenda = { agendaOf(timed("listed", "15:00")) }
+        val inHome = Tenant.Space(SPACE_B)
+
+        assertEquals(
+            listOf(timed("mine", "15:00"), outside.copy(tenant = inHome)),
+            read().timeline.entries,
+        )
+        assertEquals(listOf(DAY to LATER), home.ranges)
+        assertEquals(listOf(timed("listed", "15:00").copy(tenant = inHome)), page().entries)
+        assertEquals(listOf(DAY), home.agendaDays)
+
+        listOf(Tenant.Personal to own, inHome to home).forEach { (tenant, repository) ->
+            val item = timed("item", "10:00").copy(tenant = tenant)
+            calendar.reschedule(item, times("15:00", "16:00"))
+            assertEquals(listOf(item to times("15:00", "16:00")), repository.scheduled)
+            val draft = draftAt(times("00:30"), CalendarRepeat.WEEKDAYS).copy(tenant = tenant)
+            calendar.create(draft)
+            assertEquals(listOf(draft), repository.drafts)
+        }
+    }
+
+    @Test fun `a space whose timeline names an unknown zone is named and the others show`() = runTest {
+        own.window = windowOf(entry("mine"))
+        london.window = windowOf(entry("theirs"), calendars = listOf(calendarInfo("c")), zone = "Mars/Olympus")
+        home.window = windowOf(entry("home"))
+
+        val window = read()
+
+        assertEquals(listOf("mine", "home"), window.timeline.entries.map { it.id })
+        assertEquals(listOf("London"), window.unavailableSpaces)
+        assertTrue(window.calendars.isEmpty())
+        val theirs = timed("theirs", "10:00").copy(tenant = inLondon)
+        assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), calendar.reschedule(theirs, times("15:00")))
+        assertTrue(london.scheduled.isEmpty())
+    }
+
+    @Test fun `the zones of the timelines decide when the spaces list names an older one`() = runTest {
+        spaces.listed = RepositoryResult.Content(listOf(space(SPACE_A, "London")))
+        london.window = windowOf(timed("theirs", "15:00"), zone = LONDON)
+
+        assertEquals(listOf(times("16:00")), read().timeline.entries.map { it.schedule })
+        assertEquals(listOf(DAY to LATER), london.ranges)
+        calendar.reschedule(timed("theirs", "16:00").copy(tenant = inLondon), times("15:00"))
+        assertEquals(listOf(times("14:00")), london.scheduled.map { it.second })
+    }
+
+    @Test fun `every write of a schedule gives the space its own times with and without a window read before`() =
+        runTest {
+            val event = timed("event", "11:00", "12:00").copy(tenant = inLondon)
+            val task = event.copy(id = "task", kind = CalendarEntryKind.TASK)
+            val target = times("15:00", "16:00")
+            listOf(false, true).forEach { read ->
+                if (read) read()
+                london.scheduled.clear()
+                london.drafts.clear()
+
+                calendar.reschedule(event, target)
+                calendar.rescheduleFollowing(event, target)
+                calendar.duplicate(event, target)
+                calendar.pullTaskOutOfEvents(task, target)
+                calendar.create(draftAt(target))
+
+                assertEquals(List(4) { times("14:00", "15:00") }, london.scheduled.map { it.second }, "read=$read")
+                assertEquals(List(4) { times("10:00", "11:00") }, london.scheduled.map { it.first.schedule })
+                assertEquals(times("14:00", "15:00"), london.drafts.single().schedule)
+            }
+        }
+
+    @Test fun `a write whose zones are not known fails and sends nothing`() = runTest {
+        val event = timed("event", "11:00").copy(tenant = inLondon)
+        schema = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), calendar.reschedule(event, times("15:00")))
+        schema = personalSchema(zone = null)
+        assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), calendar.create(draftAt(times("15:00"))))
+        assertTrue(london.scheduled.isEmpty() && london.drafts.isEmpty())
+    }
+
+    @Test fun `a changed time of a trace names its stored day and another day is refused`() = runTest {
+        val stored = timed("trace", "23:30", "23:45", kind = CalendarEntryKind.TRACE)
+        london.window = windowOf(stored, zone = LONDON)
+        val shown = read().timeline.entries.single()
+        assertEquals(LATER, shown.date)
+
+        assertIs<RepositoryResult.Content<Unit>>(calendar.setTraceDayTime(shown, times("00:15", day = LATER)))
+        val cleared = CalendarSchedule(LATER, null, null, null)
+        assertIs<RepositoryResult.Content<Unit>>(calendar.setTraceDayTime(shown, cleared))
+        assertEquals(listOf(DAY, DAY), london.scheduled.map { it.first.date })
+        assertEquals(
+            listOf(times("23:15"), CalendarSchedule(DAY, null, null, null)),
+            london.scheduled.map { it.second },
+        )
+
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.REJECTED),
+            calendar.setTraceDayTime(shown, times("15:00", day = LATER)),
+        )
+        assertEquals(2, london.scheduled.size)
+    }
+
+    private fun draftAt(schedule: CalendarSchedule, repeat: CalendarRepeat = CalendarRepeat.NEVER) = NewCalendarItem(
+        CalendarEntryKind.EVENT, "Dinner", schedule, null, null, repeat = repeat, submissionKey = "k",
+        repeatEnd = CalendarDay(2027, 2, 2).takeIf { repeat != CalendarRepeat.NEVER }, tenant = inLondon,
+    )
+
+    @Test fun `a new weekly event is handed over from the day it has in the space`() = runTest {
+        calendar.create(draftAt(times("00:30", "00:45", LATER), CalendarRepeat.WEEKLY))
+
+        val handed = london.drafts.single()
+        assertEquals(times("23:30", "23:45", DAY), handed.schedule)
+        assertEquals(CalendarDay(2027, 2, 1), handed.repeatEnd)
+    }
+
+    @Test fun `the calendar is told of a new item at the time the person chose`() = runTest {
+        val changes = CalendarChanges()
+        val told = mutableListOf<CalendarEntry>()
+        val collecting = launch(start = CoroutineStart.UNDISPATCHED) { changes.created.collect { told += it } }
+
+        val chosen = listOf(times("15:00", "16:00"), times("00:30", "00:45", LATER))
+        CreateCalendarItem(calendar, changes)(draftAt(chosen[0]))
+        CreateCalendarItem(calendar, changes)(draftAt(chosen[1], CalendarRepeat.WEEKLY))
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf(times("14:00", "15:00"), times("23:30", "23:45")), london.drafts.map { it.schedule })
+        assertEquals(chosen, told.map { it.schedule })
+        assertEquals(listOf(null, DAY), told.map { it.occurrenceDate })
+        collecting.cancel()
+    }
+
+    @Test fun `a task cut at the end of the day keeps its stored end in a write that keeps its times`() = runTest {
+        val stored = timed("task", "22:30", "23:30", kind = CalendarEntryKind.TASK)
+        london.window = windowOf(stored, zone = LONDON)
+        val shown = read().timeline.entries.single()
+        assertEquals(times("23:30", "24:00"), shown.schedule)
+        val party = timed("party", "20:00", "21:00").copy(tenant = inLondon)
+
+        EditCalendarEntry(calendar).moveToEvent(shown, party, emptyList())
+        EditCalendarEntry(calendar).pullOutOfEvents(shown, shown.schedule)
+        EditCalendarEntry(calendar).duplicate(shown, shown.schedule)
+        EditCalendarEntry(calendar).reschedule(shown, times("10:00", "10:30"))
+
+        assertEquals(List(4) { stored.schedule }, london.scheduled.map { it.first.schedule })
+        assertEquals(
+            List(3) { stored.schedule } + times("09:00", "09:30"),
+            london.scheduled.map { it.second },
+        )
+    }
+
+    @Test fun `a repetition the space cannot name the days of is refused and sends nothing`() = runTest {
+        listOf(
+            LATER to CalendarRepeat.WEEKDAYS,
+            CalendarDay(2026, 12, 1) to CalendarRepeat.MONTHLY,
+            CalendarDay(2026, 12, 30) to CalendarRepeat.MONTHLY,
+        ).forEach { (day, repeat) ->
+            london.drafts.clear()
+            assertEquals(
+                RepositoryResult.Failure(FailureKind.REJECTED),
+                calendar.create(draftAt(times("00:30", day = day), repeat)),
+                "$repeat $day",
+            )
+            assertTrue(london.drafts.isEmpty())
+
+            assertIs<RepositoryResult.Content<String>>(calendar.create(draftAt(times("15:00", day = day), repeat)))
+            assertEquals(times("14:00", day = day), london.drafts.single().schedule)
+        }
+    }
+
+    @Test fun `a space whose last read failed is written by the zones known now`() = runTest {
+        london.window = windowOf(zone = "UTC")
+        read()
+        london.window = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        read()
+        schema = personalSchema(zone = "Europe/Helsinki")
+
+        calendar.reschedule(timed("theirs", "10:00").copy(tenant = inLondon), times("15:00"))
+
+        assertEquals(listOf(times("13:00")), london.scheduled.map { it.second })
+    }
+
+    @Test fun `the personal zone is the one the schema of the server names`() {
+        listOf(
+            """"timezone":"$PRAGUE",""" to PRAGUE,
+            """"timezone":"",""" to null,
+            "" to null,
+        ).forEach { (wire, zone) ->
+            val schema = ApiJson.decodeFromString<SchemaDto>("""{"tenant":{$wire"today":"$DAY"},"databases":[]}""")
+            assertEquals(zone, schema.toDomain().timezone, wire)
+        }
+    }
+
+    @Test fun `without the personal zone the agenda is the personal one and names the spaces`() = runTest {
+        own.agenda = { agendaOf(entry("mine")) }
+        listOf(personalSchema(zone = null), RepositoryResult.Failure(FailureKind.UNAVAILABLE)).forEach { read ->
+            schema = read
+
+            val page = page()
+
+            assertEquals(listOf("mine"), page.entries.map { it.id })
+            assertEquals(listOf("London", "Home"), page.unavailableSpaces)
+        }
+        assertTrue(london.agendaReads.isEmpty() && home.agendaReads.isEmpty())
+    }
+
+    @Test fun `a holiday every tenant answers is the personal one alone and its calendar hides it`() = runTest {
+        fun derived(id: String, kind: CalendarEntryKind, calendarId: String? = null) =
+            entry(id, calendarId = calendarId).copy(kind = kind)
+        val holidays = calendarInfo("h").copy(kind = CalendarKind.SYSTEM, systemKey = "holidaysCz")
+        own.window = windowOf(derived("holiday", CalendarEntryKind.HOLIDAY, "h"), calendars = listOf(holidays))
+        listOf(london, home).forEach { tenant ->
+            tenant.window = windowOf(
+                derived("holiday", CalendarEntryKind.HOLIDAY),
+                derived("birthday", CalendarEntryKind.BIRTHDAY),
+                derived("trace", CalendarEntryKind.TRACE),
+                derived("task", CalendarEntryKind.TASK),
+                entry("event"),
+                zone = if (tenant === london) LONDON else PRAGUE,
+            )
+        }
+
+        val entries = read().timeline.entries
+        assertEquals(listOf(Tenant.Personal), entries.filter { it.id == "holiday" }.map { it.tenant })
+        assertEquals(
+            listOf("birthday", "event", "task", "trace").flatMap { listOf(it, it) },
+            entries.filter { it.tenant != Tenant.Personal }.map { it.id }.sorted(),
+        )
+
+        own.window = windowOf(
+            derived("holiday", CalendarEntryKind.HOLIDAY, "h"),
+            calendars = listOf(holidays.copy(hidden = true)),
+        )
+        val shown = assertIs<RepositoryResult.Content<CalendarWindow>>(LoadCalendarWindow(calendar)(DAY, LATER)).value
+        assertTrue(shown.timeline.entries.none { it.kind == CalendarEntryKind.HOLIDAY })
+    }
 }

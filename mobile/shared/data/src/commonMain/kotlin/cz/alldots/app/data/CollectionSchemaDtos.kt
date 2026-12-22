@@ -12,10 +12,11 @@ import cz.alldots.app.domain.SortSpec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
-/** `GET /api/schema`: the calendar day of the tenant and every database with its properties and view hints. */
+/** `GET /api/schema`: the calendar day and the zone of the tenant and every database with its properties and view hints. */
 @Serializable
 internal data class SchemaDto(val tenant: TenantDto, val databases: List<SchemaDatabaseDto>) {
-    fun toDomain(): CollectionSchema = CollectionSchema(tenant.today, databases.map { it.toDomain() })
+    fun toDomain(): CollectionSchema =
+        CollectionSchema(tenant.today, databases.map { it.toDomain() }, tenant.timezone.ifBlank { null })
 }
 
 @Serializable

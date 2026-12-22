@@ -55,6 +55,7 @@ extension SharedItemDetailsScreenModel {
         mapped.cancelled = state.cancelled
         mapped.bindingReadOnly = state.bindingReadOnly
         mapped.bindingRefused = state.bindingRefused
+        mapped.timezone = state.timezone
         return mapped
     }
 
