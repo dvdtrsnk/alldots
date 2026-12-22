@@ -1,0 +1,93 @@
+package cz.alldots.app.presentation
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+/** A sleep page that stays open reads again after the writes of its window, once it asked to follow them. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SleepFollowChangesTest : MainDispatcherTest() {
+    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    private val onePlan = sleepContent(sleepOverview(plans = listOf(sleepWeekdayPlan())))
+
+    private fun sleep(repository: FakeSleepRepository, startOnNight: Boolean = false) =
+        SleepViewModelFactory(repository, changes).sleepViewModel("2026-10-16", startOnNight)
+
+    @Test fun `it reads again only after it was asked to follow the changes`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent(), onePlan)
+        val vm = sleep(repository)
+        runCurrent()
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(1, repository.overviewCalls)
+
+        vm.onAction(SleepAction.FollowChanges)
+        vm.onAction(SleepAction.FollowChanges)
+        runCurrent()
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(2, repository.overviewCalls)
+        assertEquals(listOf("p1"), vm.state.value.plans.map { it.id })
+        vm.close()
+    }
+
+    @Test fun `a change keeps an open editor and a switch that is not written and shows no waiting`() =
+        runTest(dispatcher) {
+            val vm = sleep(FakeSleepRepository(sleepContent(), onePlan))
+            vm.onAction(SleepAction.FollowChanges)
+            runCurrent()
+            vm.onAction(SleepAction.Draft.EditPlan("p1"))
+            vm.onAction(SleepAction.Draft.MoveDial(SleepDialHandle.BED, 22 * 60))
+            vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, false))
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(SleepPhase.READY, vm.state.value.phase)
+            assertEquals(22 * 60, vm.state.value.editor?.bedMinutes)
+            assertFalse(vm.state.value.muteSemp)
+            assertEquals(1, vm.state.value.plans.size)
+            vm.close()
+        }
+
+    @Test fun `a night nobody touched follows its new times and a draft in hand stays`() = runTest(dispatcher) {
+        val moved = sleepContent(sleepOverview(night = sleepFridayNight(changed = true).copy(bed = sleepClock("22:00"))))
+        for ((edits, expected) in listOf(false to 22 * 60, true to 21 * 60)) {
+            val vm = sleep(FakeSleepRepository(sleepContent(), moved), startOnNight = true)
+            vm.onAction(SleepAction.FollowChanges)
+            runCurrent()
+            if (edits) vm.onAction(SleepAction.Draft.MoveDial(SleepDialHandle.BED, 21 * 60))
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(expected, vm.state.value.nightDraft?.bedMinutes)
+            vm.close()
+        }
+    }
+
+    @Test fun `a change while a write runs is read after it and a failed read leaves what is shown`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val repository = FakeSleepRepository(sleepContent(), sleepContent(), sleepUnavailable())
+            val vm = sleep(repository)
+            vm.onAction(SleepAction.FollowChanges)
+            runCurrent()
+            repository.gate = gate
+            vm.onAction(SleepAction.Draft.EditPlan("p1"))
+            vm.onAction(SleepAction.Draft.SetDraftAlarm(false))
+            vm.onAction(SleepAction.Draft.ConfirmDraft("Weekdays"))
+            runCurrent()
+            changes.emit(Unit)
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(1, repository.overviewCalls)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(3, repository.overviewCalls)
+            assertEquals(SleepPhase.READY, vm.state.value.phase)
+            assertEquals(2, vm.state.value.plans.size)
+            vm.close()
+        }
+}

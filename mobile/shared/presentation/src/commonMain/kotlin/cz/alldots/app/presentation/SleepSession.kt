@@ -42,6 +42,8 @@ internal class SleepSession(
     private val publishState: (SleepState) -> Unit,
 ) {
     private var job: Job? = null
+    private var rereading: Job? = null
+    private var rereadWaits = false
     var overview: SleepOverview? = null
     private var phase = SleepPhase.LOADING
     private var loadFailure: FailureKind? = null
@@ -74,6 +76,8 @@ internal class SleepSession(
 
     fun load() {
         job?.cancel()
+        rereading?.cancel()
+        rereadWaits = false
         waiting.clear()
         pendingSkippedTriggers = null
         phase = SleepPhase.LOADING
@@ -90,6 +94,34 @@ internal class SleepSession(
                     loadFailure = result.kind
                 }
             }
+            publish()
+        }
+    }
+
+    /**
+     * Reads the overview again after a change made elsewhere, in place. While a write runs it waits its turn, a write
+     * that begins meanwhile reads for it, and a read that fails leaves what is shown. A night's draft the person did
+     * not touch follows the night.
+     */
+    fun reread() {
+        if (overview == null) return
+        if (saving) {
+            if (!rereadWaits) {
+                rereadWaits = true
+                afterWrite {
+                    rereadWaits = false
+                    reread()
+                }
+            }
+            return
+        }
+        rereading?.cancel()
+        rereading = scope.launch {
+            val result = attempt { useCases.load(nightDay) }
+            ensureActive()
+            if (saving || result !is Attempt.Done) return@launch
+            nightDraft = nightDraft?.takeIf { it.current != it.original }
+            show(result.value)
             publish()
         }
     }
@@ -134,6 +166,8 @@ internal class SleepSession(
             publish()
             return
         }
+        // A read that began before the write could answer after it with what was before.
+        rereading?.cancel()
         saving = true
         saveFailed = false
         saveFailure = null
