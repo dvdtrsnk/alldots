@@ -18,6 +18,7 @@ struct MacSettingsHost: View {
     @ObservedObject var selection: MacSettingsSelection
     let pages: MacPageFactory
     let navigation: MacSettingsNavigation
+    let notifications: MacNotifications
 
     // MARK: - Body
     var body: some View {
@@ -26,6 +27,9 @@ struct MacSettingsHost: View {
             .environment(\.macPages, pages)
             .environment(\.screenModels, pages.models)
             .environment(\.macPagePlacement, .window)
+            .environment(\.requestNotificationPermission) { [notifications] in
+                await notifications.requestPermission()
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MacColors.page)
             .tint(Theme.Colors.appAccent)

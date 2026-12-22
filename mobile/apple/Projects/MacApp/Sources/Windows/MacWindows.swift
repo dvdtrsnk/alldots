@@ -94,8 +94,14 @@ extension MacWindows {
         main.window.makeKeyAndOrderFront(nil)
     }
 
+    /// The profile is what "Settings" without a page names, which keeps the page the person was on last. Nobody
+    /// signed in has no settings, only the system's panel about the app.
     func openSettings(_ page: MacSettingsPage) {
-        settingsSelection.page = page
+        guard composition.shell != nil else {
+            if page == .about { NSApp.orderFrontStandardAboutPanel(nil) }
+            return
+        }
+        if page != .profile { settingsSelection.page = page }
         let window = settings ?? makeSettings()
         settings = window
         window.makeKeyAndOrderFront(nil)
@@ -105,7 +111,9 @@ extension MacWindows {
     func show(_ destination: MacDestination, _ disposition: MacDisposition) {
         NSApp.activate()
         if mains.isEmpty { open() }
-        guard let main = activeMain ?? mains.first else { return }
+        // The Settings may be in front: the main window right behind it is the one the person sees.
+        let behind = NSApp.orderedWindows.lazy.compactMap { shown in self.mains.first { $0.window === shown } }.first
+        guard let main = activeMain ?? behind ?? mains.first else { return }
         if main.window.isMiniaturized { main.window.deminiaturize(nil) }
         main.window.makeKeyAndOrderFront(nil)
         if let model = main.content.model {
@@ -161,13 +169,20 @@ extension MacWindows {
         )
         window.isReleasedWhenClosed = false
         window.title = MacDestination.settings().kindTitle
+        // The page draws its title itself; the window's names it in the Window menu.
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 720, height: 480)
+        // Its pages are one column of rows, which more width would only surround with nothing.
+        window.maxSize = NSSize(width: 960, height: CGFloat.greatestFiniteMagnitude)
+        window.collectionBehavior = [.fullScreenNone]
         window.delegate = self
         let controller = NSHostingController(rootView: MacSettingsHost(
-            selection: settingsSelection, pages: composition.pages, navigation: MacSettingsNavigation(windows: self)
+            selection: settingsSelection, pages: composition.pages, navigation: MacSettingsNavigation(windows: self),
+            notifications: composition.notifications
         ))
         controller.sizingOptions = []
+        controller.sceneBridgingOptions = [.title]
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 820, height: 580))
         window.center()
@@ -182,6 +197,7 @@ private extension MacWindows {
     func shellChanged(to shell: MacShellModel?) {
         guard let shell else {
             settings?.close()
+            settingsSelection.page = .profile
             for main in mains { main.content.empty() }
             defaults.removeObject(forKey: Self.key)
             return frontChanged()
