@@ -192,14 +192,14 @@ final class JournalAxisRowView: NSView {
     private func recycleAll() { shown.keys.forEach(recycle) }
 
     // MARK: - Pointer
-    /// The index of the period at `x` of the row, which may have none there.
-    func index(at x: CGFloat) -> Int {
-        Int(((offset + x - bounds.midX) / kind.cellWidth).rounded(.down))
+    /// The index of the period at `place` of the row, which may have none there.
+    func index(at place: CGFloat) -> Int {
+        Int(((offset + place - bounds.midX) / kind.cellWidth).rounded(.down))
     }
 
-    /// Fills the period at `x` faintly; nil for none.
-    func hover(at x: CGFloat?) {
-        let index = x.map(index(at:))
+    /// Fills the period at `place` faintly; nil for none.
+    func hover(at place: CGFloat?) {
+        let index = place.map(index(at:))
         if let hovered, hovered != index { shown[hovered]?.setHovered(false) }
         hovered = index
         if let index { shown[index]?.setHovered(true) }

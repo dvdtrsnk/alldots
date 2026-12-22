@@ -45,10 +45,8 @@ final class JournalAxisCellFace {
     /// Takes the colors of the current appearance and the scale of the window. The caller makes the appearance current.
     func refreshStyle() {
         guard let cell else { return }
-        let font = NSFont.systemFont(
-            ofSize: cell.kind.fontSize,
-            weight: cell.current || cell.today ? .semibold : .regular
-        )
+        let isEmphasized = cell.current || cell.today
+        let font = NSFont.systemFont(ofSize: cell.kind.fontSize, weight: isEmphasized ? .semibold : .regular)
         let string = NSAttributedString(
             string: cell.title,
             attributes: [.font: font, .foregroundColor: Self.color(of: cell)]

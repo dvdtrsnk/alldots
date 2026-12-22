@@ -200,7 +200,7 @@ private extension JournalInboxRow {
                 .buttonStyle(.macIcon)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .opacity(isHovering || isEditing ? 1 : 0)
+                .opacity(isHovering ? 1 : 0)
                 .macHelp(Text("journal.inbox.more", bundle: .module))
                 .accessibilityIdentifier(MacJournalIdentifiers.inboxMenuPrefix + item.id)
         }

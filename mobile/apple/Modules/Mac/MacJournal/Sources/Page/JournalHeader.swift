@@ -31,8 +31,8 @@ enum JournalHeaderLayout {
     static var height: CGFloat { top + JournalAxisLayout.height + bottom }
 }
 
-/// The paper at the place of the header, as faint as behind the page, over a blur of the page scrolled under it. Only it
-/// redraws as the haze moves.
+/// The paper at the place of the header, as faint as behind the page, over a blur of the page scrolled under it. Only
+/// it redraws as the haze moves.
 private struct JournalHeaderMaterial: View {
 
     let paper: PaperScroll

@@ -1,5 +1,5 @@
-import CoreKit
 import CoreGraphics
+import CoreKit
 
 /// The way the page moves to another period: sideways to one of the same kind, as a swipe turns it, and along the
 /// levels of the axis to one of another kind. A longer period comes down from above, as the axis has the longer ones

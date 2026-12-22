@@ -11,8 +11,8 @@ import SwiftUI
 /// fingers move and a turn plays with a Core Animation spring: the render server draws it whatever the main thread is
 /// doing, which is laying out the page that comes. A swipe catches a turn under way and goes on from there.
 ///
-/// While the pages move, only their layers do: AppKit draws no text of a view whose frame is out of sight, so the frames
-/// of all pages stay in view until the pages rest.
+/// While the pages move, only their layers do: AppKit draws no text of a view whose frame is out of sight, so the
+/// frames of all pages stay in view until the pages rest.
 @MainActor
 final class JournalPagerView: NSView {
 
@@ -199,8 +199,8 @@ final class JournalPagerView: NSView {
 
     /// A note edited on the page that leaves is no longer the one typed into.
     private func endEditing() {
-        guard let window, let focused = window.firstResponder as? NSView, focused.isDescendant(of: strip) else { return }
-        window.makeFirstResponder(nil)
+        guard let focused = window?.firstResponder as? NSView, focused.isDescendant(of: strip) else { return }
+        window?.makeFirstResponder(nil)
     }
 
     // MARK: - Constants

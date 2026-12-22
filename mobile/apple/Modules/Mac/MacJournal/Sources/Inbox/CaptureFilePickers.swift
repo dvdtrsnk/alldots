@@ -54,7 +54,9 @@ private struct CaptureFilePickersModifier: ViewModifier {
             .fileImporter(isPresented: shown(.file), allowedContentTypes: CaptureFile.acceptedTypes) { result in
                 // A cancelled panel answers with no URL and nothing to report.
                 guard case .success(let url) = result else { return }
-                Task { onFile(await Result.reading { () throws(CaptureFileProblem) in try await CaptureFile.read(url) }) }
+                Task {
+                    onFile(await Result.reading { () throws(CaptureFileProblem) in try await CaptureFile.read(url) })
+                }
             }
             .onChange(of: photo) { _, item in
                 guard let item else { return }
