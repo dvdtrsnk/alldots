@@ -6,9 +6,11 @@ import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.ListSempThreads
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempApprovalsPage
 import cz.alldots.app.domain.SempPreview
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadRow
+import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -48,6 +50,12 @@ data class SempChatsState(
 
 sealed interface SempChatsAction {
     data object Retry : SempChatsAction
+
+    /**
+     * Reads the newest chats and the waiting requests again behind the list, for a list that comes back to the front or
+     * whose chat has moved on. The pages already read stay, and so does the whole list when the read fails.
+     */
+    data object Refresh : SempChatsAction
 
     data class SetQuery(val text: String) : SempChatsAction
 
@@ -95,6 +103,9 @@ class SempChatsViewModel internal constructor(
     private var cursor: String? = null
     private val decisions = mutableMapOf<String, Job>()
 
+    /** The requests decided here. A list read before the server has the decision still names them. */
+    private val decided = mutableSetOf<String>()
+
     init {
         load(wait = false)
     }
@@ -103,6 +114,7 @@ class SempChatsViewModel internal constructor(
         if (isClosed) return
         when (action) {
             SempChatsAction.Retry -> load(wait = false)
+            SempChatsAction.Refresh -> refresh()
             is SempChatsAction.SetQuery -> {
                 update { it.copy(query = action.text) }
                 load(wait = true)
@@ -154,8 +166,7 @@ class SempChatsViewModel internal constructor(
                             phase = SempChatsPhase.READY,
                             rows = threads.value.rows.map { row -> row.toChatRow() },
                             hasMore = cursor != null,
-                            approvals = (approvals as? RepositoryResult.Content)?.value?.rows.orEmpty()
-                                .take(SHOWN_APPROVALS).map { approval -> approval.toItem() },
+                            approvals = (approvals as? RepositoryResult.Content)?.value.waiting(),
                             approvalCount = (count as? RepositoryResult.Content)?.value ?: 0,
                         )
                     }
@@ -164,6 +175,42 @@ class SempChatsViewModel internal constructor(
                 null -> update { it.copy(phase = SempChatsPhase.ERROR, failure = null) }
             }
         }
+    }
+
+    /** The requests to show of [this] page: the first that nobody decided here. */
+    private fun SempApprovalsPage?.waiting(): List<SempApprovalItem> =
+        this?.rows.orEmpty().filter { it.id !in decided }.take(SHOWN_APPROVALS).map { it.toItem() }
+
+    private fun refresh() {
+        if (state.value.phase != SempChatsPhase.READY) return load(wait = false)
+        if (loadJob?.isActive == true || moreJob?.isActive == true) return
+        loadJob = viewModelScope.launch {
+            val threads = guarded { reads.threads(query(null)) }
+            val approvals = guarded { reads.approvals(true, null) }
+            val count = guarded { reads.count() }
+            currentCoroutineContext().ensureActive()
+            (threads as? RepositoryResult.Content)?.value?.let(::adoptNewest)
+            update {
+                it.copy(
+                    approvals = (approvals as? RepositoryResult.Content)?.value?.waiting() ?: it.approvals,
+                    approvalCount = (count as? RepositoryResult.Content)?.value ?: it.approvalCount,
+                )
+            }
+        }
+    }
+
+    /** Puts [page], the newest chats, over the older pages the list has read already. */
+    private fun adoptNewest(page: SempThreadsPage) {
+        val newest = page.rows.map { row -> row.toChatRow() }
+        val ids = newest.map { it.id }.toSet()
+        val oldest = newest.lastOrNull()?.lastActivityAt
+        val older = if (page.nextCursor == null || oldest == null) {
+            emptyList()
+        } else {
+            state.value.rows.filter { it.id !in ids && it.lastActivityAt <= oldest }
+        }
+        if (older.isEmpty()) cursor = page.nextCursor
+        update { it.copy(rows = newest + older, hasMore = cursor != null) }
     }
 
     private fun loadMore() {
@@ -194,7 +241,10 @@ class SempChatsViewModel internal constructor(
                 }
             }
             val settled = state.value.approvals.firstOrNull { it.id == approvalId }?.decision
-            if (settled != SempDecisionState.PENDING) load(wait = false)
+            if (settled != SempDecisionState.PENDING) {
+                decided += approvalId
+                refresh()
+            }
         }
     }
 }

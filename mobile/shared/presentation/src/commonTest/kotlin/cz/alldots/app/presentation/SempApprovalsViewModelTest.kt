@@ -134,6 +134,32 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
             other.close()
         }
 
+    @Test fun `a refresh brings new requests and keeps what was decided here`() = runTest(dispatcher) {
+        val fake = FakeSempApprovalRepository()
+        fake.decideAnswer = RepositoryResult.Content(null)
+        val vm = approvals(fake)
+        runCurrent()
+        vm.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+        runCurrent()
+
+        fake.pending += sempApproval("ap2")
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        val decisions = vm.state.value.items.associate { it.id to it.decision }
+        assertEquals(mapOf("ap1" to SempDecisionState.REJECTED, "ap2" to SempDecisionState.PENDING), decisions)
+
+        fake.pending.clear()
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
+
+        fake.listAnswer = sempFailure()
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
+        vm.close()
+    }
+
     @Test fun `a request that conflicted when it was carried out says so`() = runTest(dispatcher) {
         val fake = FakeSempApprovalRepository()
         fake.getAnswers += RepositoryResult.Content(

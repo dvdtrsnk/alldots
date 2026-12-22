@@ -29,7 +29,8 @@ private const val SETTLE_MAX_POLLS = 20
 /**
  * Decides one request and then watches it until it was carried out: an approved request is queued first, and the
  * server runs it a moment later, so the answer is read again until it is no longer queued (or a bounded number of
- * times). An answer that still says "pending" is older than the decision and is passed over. Every step is reported to [publish], so the screen shows "deciding", "carrying out" and the result.
+ * times). An answer that still says "pending" is older than the decision and is passed over. Every step is reported to
+ * [publish], so the screen shows "deciding", "carrying out" and the result.
  */
 internal class SempApprovalFlow(private val decide: DecideSempApproval, private val get: GetSempApproval) {
 
@@ -56,6 +57,16 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
             }
         }
     }
+}
+
+/**
+ * The request as it was read again, next to [previous], how the screen shows it: a decision the device has taken stays
+ * while the read is older than it, and a request that still waits keeps the note that the last decision on it failed.
+ */
+internal fun SempApprovalItem.readAfter(previous: SempApprovalItem?): SempApprovalItem = when {
+    previous == null || decision != SempDecisionState.PENDING -> this
+    previous.decision != SempDecisionState.PENDING -> previous
+    else -> copy(decisionFailed = previous.decisionFailed, decisionFailure = previous.decisionFailure)
 }
 
 /** Applies [update] to [item]: a decision in flight, the answer of the server, or a failure back to pending. */
