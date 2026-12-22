@@ -27,7 +27,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -70,10 +69,10 @@ private val byTime = compareBy<CalendarEntry>({ it.date }, { it.timeFrom != null
  * named in [CalendarWindow.unavailableSpaces], while a failed personal read fails the window. A write goes to the
  * tenant of the entry it is for; a new item is created in the tenant its draft names.
  *
- * Every day and time it takes and answers is on the person's clock: a space's are converted from the zone its timeline
- * names to the personal timeline's and back in a write, which uses the zones of the last window read or, before one was
+ * Every schedule it takes and answers is on the person's clock: a space's are converted from the zone its timeline names
+ * to the personal timeline's and back in a write of a schedule, which uses the zones of the last window read or, before one was
  * read, those of [zones]. A space in another zone is asked for a day more on each side, and one whose zone the device
- * does not know is left out as unavailable and takes no write.
+ * does not know is left out as unavailable and takes no write of a schedule.
  */
 class MergedCalendarRepository(
     private val personal: CalendarRepository,
@@ -82,7 +81,7 @@ class MergedCalendarRepository(
     private val spaceOf: (String) -> SpaceCalendars,
 ) : CalendarRepository {
 
-    /** The clock of each space whose timeline was read, by its id: the one its last timeline named. */
+    /** The clock the timeline of each space named in the last window read, by the space's id. */
     private val clocks = MutableStateFlow<Map<String, RepositoryResult<SpaceClock>>>(emptyMap())
 
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> = coroutineScope {
@@ -109,15 +108,14 @@ class MergedCalendarRepository(
         reads: List<Pair<Space, RepositoryResult<CalendarWindow>>>,
         inRange: (Space, SpaceClock, CalendarEntry) -> Boolean,
     ): CalendarWindow {
-        if (reads.isEmpty()) return this
+        if (reads.isEmpty()) return also { clocks.value = emptyMap() }
         val entries = timeline.entries.toMutableList()
         val calendars = this.calendars.toMutableList()
         val unavailable = mutableListOf<String>()
+        val named = mutableMapOf<String, RepositoryResult<SpaceClock>>()
         reads.forEach { (space, read) ->
-            val clock = read.then { window ->
-                SpaceClock.of(space = window.timeline.timezone, person = timeline.timezone)
-                    .also { named -> clocks.update { it + (space.id to named) } }
-            }
+            val clock = read.then { SpaceClock.of(space = it.timeline.timezone, person = timeline.timezone) }
+            if (read is RepositoryResult.Content) named[space.id] = clock
             if (read is RepositoryResult.Content && clock is RepositoryResult.Content) {
                 entries += read.value.timeline.entries.of(space, clock.value)
                     .filter { inRange(space, clock.value, it) }
@@ -128,6 +126,7 @@ class MergedCalendarRepository(
                 unavailable += space.name
             }
         }
+        clocks.value = named
         return copy(
             timeline = timeline.copy(entries = entries.sortedWith(byTime)),
             calendars = calendars,

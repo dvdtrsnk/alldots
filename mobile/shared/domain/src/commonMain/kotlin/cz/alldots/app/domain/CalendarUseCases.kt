@@ -179,7 +179,11 @@ sealed interface NewCalendarItemOutcome {
     data object BreaksRules : NewCalendarItemOutcome
 }
 
-/** Creates a new event or task after the checks that need no server: a title and a schedule that fits its kind. */
+/**
+ * Creates a new event or task after the checks that need no server: a title and a schedule that fits its kind. The
+ * calendar is told of it at once, except of a repeating event of a space: the space may count its occurrences by other
+ * days than the person's, so the one told here could be shown beside the one read. The read after the write shows it.
+ */
 class CreateCalendarItem(
     private val repository: CalendarRepository,
     private val changes: CalendarChanges? = null,
@@ -199,7 +203,8 @@ class CreateCalendarItem(
         return when (val created = repository.create(trimmed)) {
             is RepositoryResult.Failure -> created
             is RepositoryResult.Content -> {
-                changes?.created(trimmed.asEntry(created.value))
+                val entry = trimmed.asEntry(created.value)
+                if (entry.seriesId == null || entry.tenant == Tenant.Personal) changes?.created(entry)
                 RepositoryResult.Content(NewCalendarItemOutcome.Created(created.value))
             }
         }

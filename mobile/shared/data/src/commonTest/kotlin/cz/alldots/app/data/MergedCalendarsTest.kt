@@ -6,19 +6,21 @@ import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarCancellationImpact
 import cz.alldots.app.domain.CalendarCatalogRepository
+import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEdit
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.CalendarKind
+import cz.alldots.app.domain.CalendarRepeat
 import cz.alldots.app.domain.CalendarRepository
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.CalendarTimeline
 import cz.alldots.app.domain.CalendarWindow
-import cz.alldots.app.domain.CalendarRepeat
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.CollectionSchema
+import cz.alldots.app.domain.CreateCalendarItem
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
@@ -34,6 +36,8 @@ import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -623,6 +627,7 @@ class MergedCalendarZonesTest {
             listOf(false, true).forEach { read ->
                 if (read) read()
                 london.scheduled.clear()
+                london.drafts.clear()
 
                 calendar.reschedule(event, target)
                 calendar.rescheduleFollowing(event, target)
@@ -632,7 +637,7 @@ class MergedCalendarZonesTest {
 
                 assertEquals(List(4) { times("14:00", "15:00") }, london.scheduled.map { it.second }, "read=$read")
                 assertEquals(List(4) { times("10:00", "11:00") }, london.scheduled.map { it.first.schedule })
-                assertEquals(times("14:00", "15:00"), london.drafts.last().schedule)
+                assertEquals(times("14:00", "15:00"), london.drafts.single().schedule)
             }
         }
 
@@ -655,7 +660,10 @@ class MergedCalendarZonesTest {
         val cleared = CalendarSchedule(LATER, null, null, null)
         assertIs<RepositoryResult.Content<Unit>>(calendar.setTraceDayTime(shown, cleared))
         assertEquals(listOf(DAY, DAY), london.scheduled.map { it.first.date })
-        assertEquals(listOf(times("23:15"), CalendarSchedule(DAY, null, null, null)), london.scheduled.map { it.second })
+        assertEquals(
+            listOf(times("23:15"), CalendarSchedule(DAY, null, null, null)),
+            london.scheduled.map { it.second },
+        )
 
         assertEquals(
             RepositoryResult.Failure(FailureKind.REJECTED),
@@ -677,6 +685,34 @@ class MergedCalendarZonesTest {
         assertEquals(CalendarDay(2027, 2, 1), handed.repeatEnd)
     }
 
+    @Test fun `the calendar is told of a new item at the time the person chose`() = runTest {
+        val changes = CalendarChanges()
+        val told = mutableListOf<CalendarEntry>()
+        val collecting = launch(start = CoroutineStart.UNDISPATCHED) { changes.created.collect { told += it } }
+
+        CreateCalendarItem(calendar, changes)(draftAt(times("15:00", "16:00")))
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(times("14:00", "15:00"), london.drafts.single().schedule)
+        assertEquals(listOf(times("15:00", "16:00")), told.map { it.schedule })
+        collecting.cancel()
+    }
+
+    @Test fun `the calendar is told of a new series only when it is the person's own`() = runTest {
+        val changes = CalendarChanges()
+        val told = mutableListOf<Tenant>()
+        val collecting = launch(start = CoroutineStart.UNDISPATCHED) { changes.created.collect { told += it.tenant } }
+        val weekly = draftAt(times("00:30", "00:45", LATER), CalendarRepeat.WEEKLY)
+
+        CreateCalendarItem(calendar, changes)(weekly)
+        CreateCalendarItem(calendar, changes)(weekly.copy(tenant = Tenant.Personal))
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(1, london.drafts.size)
+        assertEquals(listOf<Tenant>(Tenant.Personal), told)
+        collecting.cancel()
+    }
+
     @Test fun `a repetition the space cannot name the days of is refused and sends nothing`() = runTest {
         listOf(
             LATER to CalendarRepeat.WEEKDAYS,
@@ -693,6 +729,29 @@ class MergedCalendarZonesTest {
 
             assertIs<RepositoryResult.Content<String>>(calendar.create(draftAt(times("15:00", day = day), repeat)))
             assertEquals(times("14:00", day = day), london.drafts.single().schedule)
+        }
+    }
+
+    @Test fun `a space whose last read failed is written by the zones known now`() = runTest {
+        london.window = windowOf(zone = "UTC")
+        read()
+        london.window = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        read()
+        schema = personalSchema(zone = "Europe/Helsinki")
+
+        calendar.reschedule(timed("theirs", "10:00").copy(tenant = inLondon), times("15:00"))
+
+        assertEquals(listOf(times("13:00")), london.scheduled.map { it.second })
+    }
+
+    @Test fun `the personal zone is the one the schema of the server names`() {
+        listOf(
+            """"timezone":"$PRAGUE",""" to PRAGUE,
+            """"timezone":"",""" to null,
+            "" to null,
+        ).forEach { (wire, zone) ->
+            val schema = ApiJson.decodeFromString<SchemaDto>("""{"tenant":{$wire"today":"$DAY"},"databases":[]}""")
+            assertEquals(zone, schema.toDomain().timezone, wire)
         }
     }
 

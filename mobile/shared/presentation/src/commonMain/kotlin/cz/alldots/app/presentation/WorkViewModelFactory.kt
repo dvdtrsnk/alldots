@@ -25,8 +25,8 @@ import kotlin.native.HiddenFromObjC
  * from Objective-C and Swift so that the repositories it takes stay out of the exported native API. [serverChanges]
  * are the server's reports that the calendar or the invitations changed, on which an open event reads its attendance
  * again. [calendarChanges] are those of the calendar of the same window, which shows the sheet's changes at once;
- * without them no calendar does. [foreignZone] reads the zone of the space the items are in when it is not the
- * person's; `null` in the personal tenant.
+ * without them no calendar does. [foreignZone] reads the zone of the space the items are in unless the person's is
+ * known to be the same; `null` in the personal tenant.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC

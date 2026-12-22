@@ -17,23 +17,23 @@ fun CalendarSchedule.inZone(kind: CalendarEntryKind, from: TimeZone, to: TimeZon
     val start = timeFrom
     if (start == null || from == to) return this
     val (startDay, startTime) = wallClock(date, start).inZone(from, to)
-    val end = timeTo ?: return CalendarSchedule(
-        date = startDay,
-        endDate = endDate?.plusDays((startDay.epochDay - date.epochDay).toInt()),
-        timeFrom = startTime,
-        timeTo = null,
-    )
-    val (endDay, endTime) = wallClock(endDate ?: date, end).inZone(from, to)
-    val closesDay = endTime.minutes == 0 && endDay > startDay
-    val lastDay = if (closesDay) endDay.plusDays(-1) else endDay
-    val reachesOver = lastDay > startDay
-    val cut = reachesOver && kind != CalendarEntryKind.EVENT
-    return CalendarSchedule(
-        date = startDay,
-        endDate = lastDay.takeIf { reachesOver && !cut },
-        timeFrom = startTime,
-        timeTo = if (closesDay || cut) ClockTime(ClockTime.DAY_MINUTES) else endTime,
-    )
+    val end = timeTo
+    return if (end == null) {
+        val lastDay = endDate?.plusDays((startDay.epochDay - date.epochDay).toInt())
+        CalendarSchedule(startDay, lastDay, startTime, null)
+    } else {
+        val (endDay, endTime) = wallClock(endDate ?: date, end).inZone(from, to)
+        val closesDay = endTime.minutes == 0 && endDay > startDay
+        val lastDay = if (closesDay) endDay.plusDays(-1) else endDay
+        val reachesOver = lastDay > startDay
+        val cut = reachesOver && kind != CalendarEntryKind.EVENT
+        CalendarSchedule(
+            date = startDay,
+            endDate = lastDay.takeIf { reachesOver && !cut },
+            timeFrom = startTime,
+            timeTo = if (closesDay || cut) ClockTime(ClockTime.DAY_MINUTES) else endTime,
+        )
+    }
 }
 
 /** [time] on [day]; `24:00` is midnight at the start of the next day. */

@@ -50,6 +50,13 @@ extension SharedDetailsMappingTests {
     }
 
     @MainActor
+    func testDetailsMapTheZoneOfASpace() {
+        XCTAssertNil(Details.state(detailsState(.content)).timezone)
+        let foreign = Details.state(detailsState(.content, inSpace: true, timezone: "Europe/London"))
+        XCTAssertEqual(foreign.timezone, "Europe/London")
+    }
+
+    @MainActor
     func testDetailsMapEveryBindingRole() {
         typealias Pair = (SharedSDK.ItemBindingRole, CoreKit.ItemBindingRole)
         let pairs: [Pair] = [(.sourceOfTruth, .sourceOfTruth), (.observer, .observer), (.attendee, .attendee)]

@@ -75,6 +75,25 @@ class SpaceClockTest {
         )
     }
 
+    @Test fun `the hours between two zones are those of the day`() {
+        listOf(
+            // New York changes to summer time three weeks before Prague.
+            "2026-03-02 15:00-19:00" to "2026-03-02 21:00-01:00 (2026-03-03)",
+            "2026-03-16 15:00-19:00" to "2026-03-16 20:00-24:00",
+            "2026-04-06 15:00-19:00" to "2026-04-06 21:00-01:00 (2026-04-07)",
+            // Prague skips the hour from 02:00 while the event runs.
+            "2026-03-28 20:30-21:30" to "2026-03-29 01:30-03:30",
+        ).forEach { (stored, shown) ->
+            assertEquals(
+                scheduleOf(shown),
+                scheduleOf(stored).inZone(
+                    CalendarEntryKind.EVENT, TimeZone.of("America/New_York"), TimeZone.of(PRAGUE),
+                ),
+                stored,
+            )
+        }
+    }
+
     @Test fun `a task and a trace are cut at the end of the day they start on`() {
         listOf(CalendarEntryKind.TASK, CalendarEntryKind.TRACE).forEach { kind ->
             listOf(
@@ -154,6 +173,7 @@ class SpaceClockTest {
             Triple("2026-12-01", CalendarRepeat.MONTHLY, false),
             Triple("2026-12-30", CalendarRepeat.MONTHLY, false),
             Triple("2026-12-29", CalendarRepeat.MONTHLY, false),
+            Triple("2027-03-01", CalendarRepeat.MONTHLY, false),
             Triple("2026-12-28", CalendarRepeat.MONTHLY, true),
             Triple("2026-12-22", CalendarRepeat.DAILY, true),
             Triple("2026-12-22", CalendarRepeat.NEVER, true),

@@ -47,7 +47,8 @@ import kotlin.native.HiddenFromObjC
  * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
  * event's attendance, [reloads], the reports that the calendar or the invitations changed,
  * [calendar], through which the calendar of the window shows the sheet's changes before the server answers them, and
- * [foreignZone], which reads the zone of the item's space when it is not the person's; `null` in the personal tenant.
+ * [foreignZone], which reads the zone of the item's space unless the person's is known to be the same; `null` in the
+ * personal tenant.
  */
 internal class ItemDetailsDependencies(
     val catalog: CatalogRepository,
@@ -298,7 +299,13 @@ class ItemDetailsViewModel internal constructor(
         val read = dependencies.foreignZone ?: return
         zoneJob?.cancel()
         zoneJob = viewModelScope.launch {
-            val zone = read()
+            val zone = try {
+                read()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
             ensureActive()
             if (zone is RepositoryResult.Content) {
                 timezone = zone.value

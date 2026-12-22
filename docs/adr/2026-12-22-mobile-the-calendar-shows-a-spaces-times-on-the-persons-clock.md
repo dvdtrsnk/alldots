@@ -21,30 +21,32 @@ that a member could hide them, its birthdays or its sleep and carried-over tasks
 
 - **One clock on the calendar: the person's.** The merging repositories convert the days and times of a space's timed
   entries from the space's zone to the personal tenant's before they merge, filter or order them, and convert the
-  schedule of a write back, so a space's repository only ever sees the space's wall clock. All-day entries name days and
-  are not moved. The ids, the series and the occurrence's day are identities and stay the space's.
+  schedule of a write back, so a space's repository is given schedules on the space's wall clock. All-day entries name
+  days and are not moved. The ids, the series and the occurrence's day are identities and stay the space's.
 - **The zones come from the answers.** A window converts by the zones its timelines name, and a write by those of the
   last window read. The agenda and a write before any window take the space's zone from the spaces list and the person's
-  from their own schema. A space whose zones are not both known is named as unavailable, and a write to it fails: a time
-  is never drawn or sent on the wrong clock.
+  from their own schema. A space whose zones are not both known is named as unavailable, and a write of a schedule to
+  it fails, so its times are not drawn or sent on a guessed clock.
 - **A task and a trace are cut at `24:00`.** The server keeps them on one day, so an end that passes midnight on the
   other clock becomes the end of the day the entry starts on. An event reaches into the next day instead.
 - **What the other clock cannot express is refused.** A timed trace keeps its stored day, so a time that lies on another
   day in the space is refused. So is a new item that repeats from Monday to Friday, or monthly around the turn of a
   month, when the space starts it on another day: its rule would name other days than the person chose.
 - **A space's own screens keep the space's clock.** Its tasks, its groups on Today and the Podrobnosti sheet show and
-  write the space's times, because a series' rule and end are days in the space. The sheet names the zone when it is not
-  the person's.
+  write the space's times, because a series' rule and end are days in the space. The sheet names the zone unless
+  the person's is known to be the same.
 - **A holiday comes from the personal tenant only.** The merge leaves out the holidays of a space.
 - **The personal system calendars hide the derived entries of every tenant.** A space's nights, traces and birthdays
   carry no calendar, so hiding Sleep, Tasks or Birthdays hides them together with the personal ones.
 - **A space serves the whole calendar.** Creating an item in it, repeating items and series, a day's time, host events,
-  duplicating and the device's reminders are served in a space and offered to a member who may write.
+  duplicating and the device's reminders are served in a space. The writes are offered to a member who may write, the
+  reminders to every member.
 
 ## Consequences
 
 - A calendar screen of a person with a space reads the personal schema with every load, which the device keeps offline.
 - A space in another zone is asked for a wider range than the screen shows, and what lies outside it is dropped.
-- A task cut at `24:00` that is then moved keeps the length it is shown with.
+- An end cut at `24:00` is lost in a write: a task stored past midnight on the other clock, created, moved or
+  duplicated, has the length up to midnight.
 - A series keeps the space's clock: on the weeks when only one of the zones has changed to summer time, its occurrences
   move by an hour on the person's calendar.
