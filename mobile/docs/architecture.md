@@ -945,6 +945,17 @@ reads the projects of the picked space through that space's catalog, and `ShareT
 `shareRefusal` and leaves the event as it was; success emits `SharedToSpace`, which the app routes to the event sheet of
 the space event. The Apple sheet asks before it moves the event.
 
+A personal event that looks like an event of one of the person's spaces has a merge proposal, which the Podrobnosti sheet
+offers; nothing merges until the person accepts it. The sheet of a personal event reads
+`GET /api/events/<id>/merge-proposals` (`EventMergeRepository`; the series' id for an occurrence) with every read of its
+item, and `ItemDetailsState.mergeProposals` names the space and its event for each; a failed read keeps what is shown.
+`AcceptMerge` calls `POST /api/calendar/merge-proposals/<id>/accept`: success announces the change and emits
+`SharedToSpace` with the space event, as sharing does. A `409 event_not_mergeable` sets `mergeRefusal` (`linkedContent`,
+`spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept or a dismissal while
+one runs is dropped. While an accept runs, a read that no longer finds the personal event does not close the sheet. `DismissMerge`
+calls `.../dismiss`, where a `404` counts as dismissed, and removes the proposal. Neither write is queued. The Apple
+sheet shows "This looks like <event> in <space>" with "Merge", which asks first, and "Keep apart".
+
 Every member of a space, a viewer included, has one calendar feed link of it, which the space settings page offers
 (`SpacesRepository.feedLink`, `replaceFeedLink` and `revokeFeedLink` call `/api/spaces/<id>/api/calendar/feed-link`).
 `SpaceSettingsState` holds whether the link is active and since when; the address of a link just made, the session's

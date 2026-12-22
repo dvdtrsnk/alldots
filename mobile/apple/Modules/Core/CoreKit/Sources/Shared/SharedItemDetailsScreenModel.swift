@@ -48,6 +48,7 @@ extension SharedItemDetailsScreenModel {
 
     static func state(_ state: SharedSDK.ItemDetailsState) -> ItemDetailsState {
         var mapped = content(state)
+        mapped.merge = EventMergeState(state)
         mapped.bindings = state.bindings.map(ItemBinding.init)
         mapped.bindingEnded = state.bindingEnded
         mapped.responseGoesToCalendar = state.responseGoesToCalendar
@@ -203,6 +204,9 @@ extension ItemDetailsAction {
                 privateDetails: privateDetails
             )
         case .dismissShareRefusal: SharedSDK.ItemDetailsActionDismissShareRefusal.shared
+        case .acceptMerge(let proposalId): SharedSDK.ItemDetailsActionAcceptMerge(proposalId: proposalId)
+        case .dismissMerge(let proposalId): SharedSDK.ItemDetailsActionDismissMerge(proposalId: proposalId)
+        case .dismissMergeRefusal: SharedSDK.ItemDetailsActionDismissMergeRefusal.shared
         }
     }
 }

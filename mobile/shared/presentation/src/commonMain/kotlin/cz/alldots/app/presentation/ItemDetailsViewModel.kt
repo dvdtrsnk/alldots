@@ -17,6 +17,7 @@ import cz.alldots.app.domain.Choices
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.EventBindingRepository
+import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
@@ -25,6 +26,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
+import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.WorkItem
@@ -58,6 +60,7 @@ internal class ItemDetailsDependencies(
     val directory: SpaceDirectory? = null,
     val sharing: EventSharing? = null,
     val bindings: EventBindingRepository? = null,
+    val merges: EventMergeRepository? = null,
 ) {
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
@@ -129,10 +132,20 @@ class ItemDetailsViewModel internal constructor(
                 viewModelScope,
                 eventId = { item?.id ?: itemId },
                 changed = { publish() },
-                shared = { event ->
-                    dependencies.changes.announce()
-                    emit(ItemDetailsEffect.SharedToSpace(event.spaceId, event.eventId))
-                },
+                shared = { event -> leaveFor(event) },
+                failed = { failure -> update { it.copy(notice = failure) } },
+            )
+        }
+
+    // Only a personal event can be merged into an event of a space.
+    private val merge: ItemMergeFlow? =
+        dependencies.merges?.takeIf { kind == ItemKind.EVENT && dependencies.access == null }?.let { merges ->
+            ItemMergeFlow(
+                merges,
+                viewModelScope,
+                eventId = { item?.let { it.series?.seriesId ?: it.id } ?: itemId },
+                changed = { publish() },
+                merged = { event -> leaveFor(event) },
                 failed = { failure -> update { it.copy(notice = failure) } },
             )
         }
@@ -209,6 +222,9 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.LoadShareProjects -> share?.loadProjects(action.spaceId)
             is ItemDetailsAction.ShareToSpace -> share?.share(action.spaceId, action.projectId, action.privateDetails)
             ItemDetailsAction.DismissShareRefusal -> share?.dismissRefusal()
+            is ItemDetailsAction.AcceptMerge -> merge?.accept(action.proposalId)
+            is ItemDetailsAction.DismissMerge -> merge?.dismiss(action.proposalId)
+            ItemDetailsAction.DismissMergeRefusal -> merge?.dismissRefusal()
             is ItemDetailsAction.SetHabit ->
                 if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -289,6 +305,7 @@ class ItemDetailsViewModel internal constructor(
                     meeting?.load()
                     habit?.refresh()
                     calendarBinding?.load()
+                    merge?.load()
                     if (result.value.onWritableAccountCalendar) share?.loadSpaces()
                 }
             }
@@ -312,13 +329,21 @@ class ItemDetailsViewModel internal constructor(
                     meeting?.load()
                     habit?.refresh()
                     calendarBinding?.load()
+                    merge?.load()
                     if (result.value.onWritableAccountCalendar) share?.loadSpaces()
                 }
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
-                    emit(ItemDetailsEffect.Deleted)
+                    // A merge removes the personal event: the sheet then leaves for the space event instead.
+                    if (merge?.merging != true) emit(ItemDetailsEffect.Deleted)
                 else -> meeting?.load()
             }
         }
+    }
+
+    /** Tells the open lists that the event left the personal calendar and sends the person to the space event. */
+    private fun leaveFor(event: SharedEvent) {
+        dependencies.changes.announce()
+        emit(ItemDetailsEffect.SharedToSpace(event.spaceId, event.eventId))
     }
 
     /**
@@ -504,6 +529,9 @@ class ItemDetailsViewModel internal constructor(
                 shareProjectsPhase = share?.projectsPhase ?: ChoicesPhase.IDLE,
                 sharing = share?.saving == true,
                 shareRefusal = share?.refusal,
+                mergeProposals = merge?.proposals.orEmpty(),
+                merging = merge?.merging == true,
+                mergeRefusal = merge?.refusal,
                 bindings = calendarBinding?.shown.orEmpty(),
                 bindingEnded = calendarBinding?.ended() == true,
                 responseGoesToCalendar = calendarBinding?.answersThroughCalendar(dependencies.directory?.me) == true,

@@ -1041,6 +1041,150 @@
         }
       }
     },
+    "details.merge.accept" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sloučit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge"
+          }
+        }
+      }
+    },
+    "details.merge.confirm.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost opustí váš osobní kalendář v Alldots a zastoupí ji událost v prostoru."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The event leaves your personal calendar in Alldots and the event in the space stands for it."
+          }
+        }
+      }
+    },
+    "details.merge.confirm.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sloučit tyto události?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge these events?"
+          }
+        }
+      }
+    },
+    "details.merge.dismiss" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponechat zvlášť"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep apart"
+          }
+        }
+      }
+    },
+    "details.merge.looksLike" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vypadá to jako %1$@ v prostoru %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This looks like %1$@ in %2$@"
+          }
+        }
+      }
+    },
+    "details.merge.refusal.linkedContent" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost s navázanými nahrávkami, soubory nebo úkoly nelze sloučit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An event with recordings, files or tasks tied to it cannot be merged."
+          }
+        }
+      }
+    },
+    "details.merge.refusal.notPairable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tuto událost nelze sloučit jako celek."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event cannot be merged as a whole."
+          }
+        }
+      }
+    },
+    "details.merge.refusal.spaceEventGone" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost v prostoru byla smazána nebo zrušena."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The event in the space was deleted or cancelled."
+          }
+        }
+      }
+    },
+    "details.merge.refusal.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Události se nepodařilo sloučit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The events were not merged"
+          }
+        }
+      }
+    },
     "details.missed" : {
       "localizations" : {
         "cs" : {

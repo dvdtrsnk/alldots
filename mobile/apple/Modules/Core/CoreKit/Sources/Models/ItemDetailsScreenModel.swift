@@ -124,6 +124,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var inMyDay: Bool?
     /// Moving a personal event into a space.
     public var sharing: EventSharingState
+    /// Merging a personal event into an event of a space that looks like it.
+    public var merge = EventMergeState()
     /// The calendars the event of a space is bound to, the source of truth first; empty for an event with none.
     public var bindings: [ItemBinding] = []
     /// The event has bindings and none follows a calendar as its source of truth any more.
@@ -363,6 +365,12 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case shareToSpace(spaceId: String, projectId: String?, privateDetails: Bool)
     /// Closes the message of the sharing state's refusal.
     case dismissShareRefusal
+    /// Merges the personal event into the space event of the proposal.
+    case acceptMerge(proposalId: String)
+    /// Keeps the personal event and the space event of the proposal apart.
+    case dismissMerge(proposalId: String)
+    /// Closes the message of the merge state's refusal.
+    case dismissMergeRefusal
 }
 
 public enum ItemDetailsEffect: Equatable, Sendable {
@@ -371,7 +379,7 @@ public enum ItemDetailsEffect: Equatable, Sendable {
     case deleted
     /// Shows the People item `personId`.
     case showPerson(personId: String)
-    /// The personal event moved into the space, where it is the event `eventId`: the sheet closes.
+    /// The personal event moved or was merged into the space, where it is the event `eventId`: the sheet closes.
     case sharedToSpace(spaceId: String, eventId: String)
 }
 

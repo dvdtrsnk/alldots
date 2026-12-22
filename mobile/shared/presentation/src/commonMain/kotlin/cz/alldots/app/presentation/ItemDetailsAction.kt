@@ -140,6 +140,15 @@ sealed interface ItemDetailsAction {
 
     /** Closes the message of [ItemDetailsState.shareRefusal]. */
     data object DismissShareRefusal : ItemDetailsAction
+
+    /** Merges the personal event into the space event of the proposal [proposalId]. */
+    data class AcceptMerge(val proposalId: String) : ItemDetailsAction
+
+    /** Keeps the personal event and the space event of the proposal [proposalId] apart. */
+    data class DismissMerge(val proposalId: String) : ItemDetailsAction
+
+    /** Closes the message of [ItemDetailsState.mergeRefusal]. */
+    data object DismissMergeRefusal : ItemDetailsAction
 }
 
 sealed interface ItemDetailsEffect {
@@ -149,6 +158,9 @@ sealed interface ItemDetailsEffect {
     /** Shows the People item [personId]. */
     data class ShowPerson(val personId: String) : ItemDetailsEffect
 
-    /** The personal event moved into the space [spaceId], where it is the event [eventId]: its sheet closes. */
+    /**
+     * The personal event moved or was merged into the space [spaceId], where it is the event [eventId]: its sheet
+     * closes.
+     */
     data class SharedToSpace(val spaceId: String, val eventId: String) : ItemDetailsEffect
 }
