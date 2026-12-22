@@ -96,6 +96,21 @@ data class CollectionDatabase(
     fun contextRelations(): List<CollectionProperty> =
         CONTEXT_RELATIONS.mapNotNull { key -> property(key)?.takeIf { it.kind == PropertyKind.RELATION } }
             .take(MAX_EXPANDED_RELATIONS)
+
+    /**
+     * The query a collection screen sends when it opens: the default quick filter (else the first), its order (else the
+     * database's default) and the context relations expanded. The offline warm-up sends the same query, so the screen
+     * finds its answer on the device.
+     */
+    fun openingQuery(scope: CollectionScope = CollectionScope.Everything): CollectionQuery {
+        val chip = quickFilters.firstOrNull { it.isDefault } ?: quickFilters.firstOrNull()
+        return CollectionQuery(
+            scope = scope,
+            quickFilter = chip?.filter,
+            sort = chip?.sort.orEmpty().ifEmpty { listOf(defaultSort) },
+            expand = contextRelations().map { it.key },
+        )
+    }
 }
 
 /** The keys of the context relations, in the order they are expanded and shown in. */

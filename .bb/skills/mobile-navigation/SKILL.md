@@ -270,4 +270,6 @@ the device tests on a reserved emulator and simulator (`mobile-verify`).
 - [ ] No deep link, URL scheme or universal link was added without an ADR, and `MainActivity` still
       replaces its launch intent and every new intent with
       `withoutLaunchContent()` before anything reads them.
+- [ ] A new pushed Apple screen lists the trailing items of its navigation bar with `.trailingBarItems(...)` on its
+      root `body` (`apple-swiftui`), not with `.toolbar`, so its icons are there from the first frame of the push.
 - [ ] The navigation tests of each touched platform cover the change.

@@ -179,6 +179,7 @@ class OfflinePages internal constructor(
         // Taken before the page is read. Until the first list of the app modules is loaded the server's copy of a page
         // of an item in an app module's database is not answered from the device, as its other reads are not; a page
         // with a local text is what the person wrote and is.
+        if (state.locked { state.connectivity.offline }) unloaded.adoptKept(account)
         val gate = if (space == null) unloaded.gate(account) else null
         val kept = (store.pages.page(account, target, space) ?: store.pages.page(account, itemId, space))
             ?.takeUnless { page -> page.local == null && gate?.holdsBackPage(target, itemId) == true }

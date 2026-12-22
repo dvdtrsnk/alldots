@@ -106,6 +106,13 @@ private extension AppScene {
         #endif
     }
 
+    /// A tab's label with its outline symbol in every state: the tab bar fills a selected symbol that has a filled
+    /// variant, and `calendar` has none, so one tab would otherwise swap outline for fill and the others not.
+    static func tabLabel(_ title: LocalizedStringKey, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .environment(\.symbolVariants, .none)
+    }
+
     static func tabs(
         _ composition: AppComposition,
         rootNavigator: Navigator,
@@ -118,16 +125,22 @@ private extension AppScene {
             SyncStatusBanner(viewModel: SyncStatusViewModel(model: composition.models.makeSyncStatus()))
             PauseChipHost(presenter: composition.pause, composition: composition)
             TabView(selection: SceneTab.selection(selectedTab, chat: composition.sempChat)) {
-                Tab("tab.overview", systemImage: "list.bullet.rectangle", value: SceneTab.area(.overview)) {
+                Tab(value: SceneTab.area(.overview)) {
                     Self.stack(.overview, composition) { OverviewTab.root(composition) }
+                } label: {
+                    Self.tabLabel("tab.overview", symbol: "list.bullet.rectangle")
                 }
                 .accessibilityIdentifier(AppIdentifiers.overviewTab)
-                Tab("tab.calendar", systemImage: "calendar", value: SceneTab.area(.calendar)) {
+                Tab(value: SceneTab.area(.calendar)) {
                     Self.stack(.calendar, composition) { CalendarTab.root(composition) }
+                } label: {
+                    Self.tabLabel("tab.calendar", symbol: "calendar")
                 }
                 .accessibilityIdentifier(AppIdentifiers.calendarTab)
-                Tab("tab.journal", systemImage: "book", value: SceneTab.area(.journal)) {
+                Tab(value: SceneTab.area(.journal)) {
                     Self.stack(.journal, composition) { JournalTab.root(composition) }
+                } label: {
+                    Self.tabLabel("tab.journal", symbol: "book")
                 }
                 .accessibilityIdentifier(AppIdentifiers.journalTab)
                 // Semp's button, which the system draws apart from the tabs at the trailing end of an iPhone's tab
@@ -200,12 +213,7 @@ private extension AppScene {
             CollectionDestination(target: target, tab: tab, space: space, composition: composition)
         case .notes(let itemId, let tab, let trail, let focusTitle, let space):
             NotesDestination(
-                itemId: itemId,
-                tab: tab,
-                trail: trail,
-                focusTitle: focusTitle,
-                space: space,
-                composition: composition
+                itemId: itemId, tab: tab, trail: trail, focusTitle: focusTitle, space: space, composition: composition
             )
         case .inbox(let tab):
             InboxDestination(tab: tab, composition: composition)
@@ -219,6 +227,7 @@ private extension AppScene {
         case .collectionItem(let itemId, let databaseKey, let tab, let space):
             CollectionsScreenFactory.item(
                 itemId: itemId,
+                databaseKey: databaseKey,
                 makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
                 makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },
                 memberPicker: Self.memberPicker(in: space, composition: composition),

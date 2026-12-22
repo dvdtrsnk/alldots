@@ -26,6 +26,7 @@ struct NoteEditorScreen: View {
     @State private var folded: Set<String> = []
     /// Counts the folds and unfolds the person makes, for their haptic.
     @State private var folds = 0
+    @State private var keyboardHold = NoteKeyboardHold()
 
     // MARK: - Init
     /// `viewModel` runs once per editor, when SwiftUI creates the state object.
@@ -141,6 +142,7 @@ private extension NoteEditorScreen {
                 interaction.visible = CGRect(origin: .zero, size: size)
             }
             .overlay(alignment: .topLeading) { overlays }
+            .noteKeyboardHeld(by: keyboardHold, for: viewModel)
         }
     }
 
@@ -390,7 +392,9 @@ private extension NoteEditorScreen {
 
     /// Editing ends when the edited block loses focus, unless the style list or the link dialog took it.
     func blurred(_ blockId: String) {
-        guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil else { return }
+        guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil, !keyboardHold.isHolding else {
+            return
+        }
         viewModel.endEditing()
     }
 }

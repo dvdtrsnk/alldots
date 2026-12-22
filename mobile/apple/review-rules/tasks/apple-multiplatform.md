@@ -61,7 +61,9 @@ finding of this task.
    not say), DesignSystem's `DocumentScanner.swift` (the system document
    scanner, a view controller SwiftUI has no view for), DesignSystem's
    `MessageComposer.swift` (the system message composer, a view controller
-   SwiftUI has no view for), the Sleep feature's `ShortcutImporter.swift` (the
+   SwiftUI has no view for), DesignSystem's `TrailingBarItemsBridge.swift` (the
+   trailing items of a pushed screen's navigation bar, written to its
+   `navigationItem` before the push, which `.toolbar` does only after the layout), the Sleep feature's `ShortcutImporter.swift` (the
    share sheet offered when a failed open of a `.shortcut` file answers, which
    `ShareLink` cannot present without a tap), `TriggerCodePasteboard.swift` and
    the Spaces feature's `FeedLinkPasteboard.swift` (the pasteboard, which

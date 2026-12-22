@@ -34,6 +34,8 @@ struct NoteBlockEditor: View {
     @State private var batch = NoteTypingBatch()
     @FocusState private var isFocused: Bool
     @State private var handoff = NoteFocusHandoff()
+    @Environment(\.noteKeyboardHold)
+    private var keyboardHold
 
     // MARK: - Body
     var body: some View {
@@ -66,7 +68,7 @@ struct NoteBlockEditor: View {
             .onAppear {
                 layOut(block.runs, keepingCursor: false)
                 place(caretTarget, focusing: false)
-                handoff.appeared { isFocused = true }
+                handoff.appeared { takeFocus() }
             }
             .onDisappear {
                 // The editor goes away: an edit still waiting is read now, while its block is still shown.
@@ -227,14 +229,20 @@ private extension NoteBlockEditor {
     /// The focus left the editor: for good, or only because the editor of the block before it was still letting go
     /// while this one took it.
     func blurred() {
-        if !handoff.lost(focus: { isFocused = true }) { onBlur() }
+        if !handoff.lost(focus: { takeFocus() }) { onBlur() }
     }
 
     func place(_ target: NoteCaretTarget?, focusing: Bool = true) {
         guard let target, target.blockId == block.id else { return }
         if NoteText.editedRuns(text) != block.runs { layOut(block.runs, keepingCursor: false) }
         moveCursor(to: target.offset)
-        if focusing { isFocused = true }
+        if focusing { takeFocus() }
+    }
+
+    /// Takes the focus, from the hidden field when that holds the keyboard.
+    func takeFocus() {
+        keyboardHold?.letGo()
+        isFocused = true
     }
 
     func moveCursor(to offset: Int) {

@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 
 class OfflineRoutesTest {
     @Test
-    fun `the reads of transcripts trash approvals the account summary and spaces are kept the others are not`() {
+    fun `the reads of mail filters spaces trash approvals and account summaries are kept the others are not`() {
         val reads = listOf(
             "/api/account/summary" to true,
             "/api/transcripts" to true,
@@ -25,7 +25,11 @@ class OfflineRoutesTest {
             "/api/space-invitations" to true,
             "/api/spaces/s1/invitations" to false,
             "/api/spaces/s1" to false,
+            "/api/mail/mailboxes" to true,
+            "/api/mail/threads/facets?includeSubprojects=true" to true,
             "/api/mail/threads" to false,
+            "/api/mail/threads/t1" to false,
+            "/api/mail/mailboxes/m1/history-index" to false,
             "/api/search?q=bank" to false,
             "/api/agent-runs/r1" to false,
             "/api/auth/sessions" to false,

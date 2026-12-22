@@ -157,6 +157,19 @@ class AuthenticatedApiOfflineTest {
         assertEquals(1, count("GET /api/overview"))
     }
 
+    @Test fun `an upload that changes what the screens show makes the kept reads read again`() = runTest {
+        val api = api()
+        val audio = RawBody("audio/m4a", byteArrayOf(1))
+        api.send(HttpMethod.Get, "/api/transcripts")
+        api.upload("/api/blobs", audio, emptyList())
+        api.send(HttpMethod.Get, "/api/transcripts")
+        assertEquals(1, count("GET /api/transcripts"))
+
+        api.upload("/api/recordings", audio, emptyList())
+        api.send(HttpMethod.Get, "/api/transcripts")
+        assertEquals(2, count("GET /api/transcripts"))
+    }
+
     @Test fun `without a connection a kept read answers and a read never kept fails`() = runTest {
         val api = api()
         val kept = api.send(HttpMethod.Get, "/api/overview")
