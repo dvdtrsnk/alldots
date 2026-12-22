@@ -16,4 +16,15 @@ final class JournalCaptureDraft: ObservableObject {
     // MARK: - Published Properties
     @Published var text = ""
     @Published var notice: Notice?
+
+    // MARK: - Properties
+    /// The text of the capture being sent.
+    var submitted = ""
+
+    // MARK: - Methods
+    /// The capture went through: its text goes, and what was typed since stays.
+    func captured() {
+        text = text.hasPrefix(submitted) ? String(text.dropFirst(submitted.count)) : text
+        submitted = ""
+    }
 }

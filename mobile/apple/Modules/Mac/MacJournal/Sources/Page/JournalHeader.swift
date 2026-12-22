@@ -7,7 +7,9 @@ struct JournalHeader<Axis: View>: View {
 
     // MARK: - Dependencies
     let paper: PaperScroll
-    let pageHeight: CGFloat
+    /// How far the glass goes on up over the axis.
+    let underlap: CGFloat
+    let paperHeight: CGFloat
     @ViewBuilder let axis: Axis
 
     // MARK: - Body
@@ -17,7 +19,7 @@ struct JournalHeader<Axis: View>: View {
             .frame(maxWidth: .infinity)
             .padding(.top, JournalHeaderLayout.top)
             .padding(.bottom, JournalHeaderLayout.bottom)
-            .background { JournalHeaderMaterial(paper: paper, pageHeight: pageHeight) }
+            .background { JournalHeaderMaterial(paper: paper, height: paperHeight).padding(.top, -underlap) }
             .overlay(alignment: .bottom) {
                 Divider().accessibilityHidden(true)
             }
@@ -36,15 +38,16 @@ enum JournalHeaderLayout {
 private struct JournalHeaderMaterial: View {
 
     let paper: PaperScroll
-    let pageHeight: CGFloat
+    /// The height the haze of the paper spans.
+    let height: CGFloat
 
     var body: some View {
         Rectangle()
             .fill(.ultraThinMaterial)
             .overlay(alignment: .top) {
-                if pageHeight > 0 {
-                    PaperPattern(scrolled: paper.offset, pageHeight: pageHeight)
-                        .frame(height: pageHeight, alignment: .top)
+                if height > 0 {
+                    PaperPattern(scrolled: paper.offset, pageHeight: height)
+                        .frame(height: height, alignment: .top)
                         .compositingGroup()
                         .opacity(0.55)
                 }

@@ -38,9 +38,11 @@ extension JournalPagerView {
             return false
         case .vertical:
             let held = current.held
+            let caught = current.caught
             current.held = []
+            current.caught = false
             swipe = current
-            if current.caught { springBack(speed: 0) }
+            if caught { springBack(speed: 0) }
             replay(held)
             return false
         case .sideways:
@@ -54,7 +56,10 @@ extension JournalPagerView {
     /// The fingers came down: a turn or a spring under way stops where it is drawn and they go on from there.
     private func touchDown() -> Swipe {
         let caught = strip.drawnOffset != .zero
-        if caught { startMoving() }
+        if caught {
+            startMoving()
+            refresh()
+        }
         return Swipe(start: strip.shift.x, caught: caught)
     }
 

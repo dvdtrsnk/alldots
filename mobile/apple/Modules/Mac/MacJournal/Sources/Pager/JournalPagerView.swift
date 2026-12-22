@@ -92,6 +92,12 @@ final class JournalPagerView: NSView {
         monitor.watch(window) { [weak self] event in self?.takes(event) ?? false }
     }
 
+    /// While the pages move their frames lie over one another; the page in view takes the clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isMoving else { return super.hitTest(point) }
+        return frame.contains(point) ? sheets[slots.live].hitTest(strip.convert(point, from: superview)) : nil
+    }
+
     /// Only the page in view is read by accessibility.
     override func accessibilityChildren() -> [Any]? { NSAccessibility.unignoredChildren(from: [hosts[slots.live]]) }
 
@@ -112,7 +118,7 @@ final class JournalPagerView: NSView {
     }
 
     /// Gives every slot its page.
-    private func refresh() {
+    func refresh() {
         guard let state else { return }
         for slot in hosts.indices {
             let content = slots.content(of: slot, in: state)
@@ -135,6 +141,8 @@ final class JournalPagerView: NSView {
     }
 
     private func begin(_ way: JournalTurnWay, from old: JournalState, to target: JournalSelection?, speed: CGFloat) {
+        // Fingers still down belong to the page that leaves.
+        swipe?.isOver = true
         startMoving()
         endEditing()
         slots.begin(way, from: old, to: target)
@@ -156,6 +164,7 @@ final class JournalPagerView: NSView {
             strip.move(to: .zero)
             slots.settle()
             isMoving = false
+            isAheadOfState = false
             placeSlots()
             refresh()
         }
@@ -175,7 +184,6 @@ final class JournalPagerView: NSView {
         } else {
             strip.move(to: CGPoint(x: drawn.x + CGFloat(way?.side ?? 0) * bounds.width, y: 0))
         }
-        refresh()
     }
 
     private func placeSlots() {

@@ -1,6 +1,7 @@
 import AppKit
 import CoreKit
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 /// Why a file cannot be attached to an Inbox item.
@@ -23,10 +24,9 @@ struct CaptureFile: Equatable, Sendable {
     let source: InboxCaptureSource
 
     // MARK: - Types
-    /// The pictures the server keeps as they are; any other one is attached as a PNG.
-    private static let keptPictures: [UTType] = [.png, .jpeg, .heic]
-    /// What the server keeps (`fileTypeDetection.ts`).
-    static let acceptedTypes: [UTType] = [.pdf, .image, .audio] + ["docx", "xlsx"].compactMap {
+    /// The files an Inbox item takes (`attachmentTypes.ts`), and pictures of any type, which are attached as one the
+    /// server keeps.
+    static let acceptedTypes: [UTType] = [.pdf, .image, .mp3, .mpeg4Audio] + ["docx", "xlsx"].compactMap {
         UTType(filenameExtension: $0)
     }
 
@@ -41,7 +41,7 @@ struct CaptureFile: Equatable, Sendable {
         else { throw .unsupported }
         guard let data = try? Data(contentsOf: url) else { throw .unreadable }
         if type.conforms(to: .image) {
-            return try picture(data, type: type, named: url.deletingPathExtension().lastPathComponent, source: .files)
+            return try picture(data, named: url.deletingPathExtension().lastPathComponent, source: .files)
         }
         return CaptureFile(
             filename: url.lastPathComponent,
@@ -51,23 +51,31 @@ struct CaptureFile: Equatable, Sendable {
         )
     }
 
-    /// A picture's bytes under `name`, as the type its data has says.
+    /// The picture `data` holds, under `name`. The server keeps PNG and JPEG; a photo of the iPhone (HEIC) becomes a
+    /// JPEG and any other picture a PNG. What `data` is, its bytes say.
     static func picture(
         _ data: Data,
-        type: UTType,
         named name: String,
         source: InboxCaptureSource
     ) throws(CaptureFileProblem) -> CaptureFile {
-        guard let kept = keptPictures.first(where: type.conforms) else {
-            guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else {
-                throw .unreadable
-            }
-            return try picture(png, type: .png, named: name, source: source)
+        let type = CGImageSourceCreateWithData(data as CFData, nil)
+            .flatMap(CGImageSourceGetType)
+            .flatMap { UTType($0 as String) }
+        guard let type else { throw .unreadable }
+        let isPhoto = type.conforms(to: .jpeg) || type.conforms(to: .heic)
+        var kept = data
+        if type != .png, type != .jpeg {
+            let converted = NSBitmapImageRep(data: data)?.representation(
+                using: isPhoto ? .jpeg : .png,
+                properties: isPhoto ? [.compressionFactor: 0.9] : [:]
+            )
+            guard let converted else { throw .unreadable }
+            kept = converted
         }
         return CaptureFile(
-            filename: "\(name).\(kept.preferredFilenameExtension ?? "")",
-            mimeType: kept.preferredMIMEType ?? "",
-            base64: data.base64EncodedString(),
+            filename: "\(name).\(isPhoto ? "jpg" : "png")",
+            mimeType: isPhoto ? "image/jpeg" : "image/png",
+            base64: kept.base64EncodedString(),
             source: source
         )
     }
@@ -93,7 +101,7 @@ extension CaptureFile {
         }
         let type = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.first { $0.conforms(to: .image) }
         guard let type, let data = await provider.data(of: type.identifier) else { throw .unreadable }
-        return try picture(data, type: type, named: pictureName, source: .files)
+        return try picture(data, named: pictureName, source: .files)
     }
 }
 
@@ -118,7 +126,7 @@ private extension NSItemProvider {
 enum CapturePaste {
 
     case files([URL])
-    case picture(Data, UTType)
+    case picture(Data)
 
     // MARK: - Init
     /// What `pasteboard` holds to attach; nil when it holds text, which a paste writes.
@@ -132,7 +140,7 @@ enum CapturePaste {
         guard pasteboard.string(forType: .string) == nil else { return nil }
         for type in [UTType.png, .jpeg, .heic, .tiff] {
             if let data = pasteboard.data(forType: NSPasteboard.PasteboardType(type.identifier)) {
-                self = .picture(data, type)
+                self = .picture(data)
                 return
             }
         }

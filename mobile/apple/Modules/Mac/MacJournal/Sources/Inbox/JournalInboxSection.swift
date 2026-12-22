@@ -78,8 +78,15 @@ struct JournalInboxSection: View {
 // MARK: - Capture
 extension JournalCaptureStore {
 
-    /// Attaches `file` to the capture being written.
+    /// Attaches `file` to the capture being written, once the one being sent, whose end clears the attachment, is gone.
     func attach(_ file: CaptureFile) {
+        guard !state.sending else {
+            Task {
+                for await state in $state.values where !state.sending { break }
+                attach(file)
+            }
+            return
+        }
         send(.attach(filename: file.filename, mimeType: file.mimeType, base64: file.base64, source: file.source))
     }
 

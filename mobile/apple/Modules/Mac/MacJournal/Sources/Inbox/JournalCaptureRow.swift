@@ -98,6 +98,7 @@ private extension JournalCaptureRow {
             }
         }
         .captureMenu()
+        .disabled(capture.state.sending)
         .macHelp(Text("journal.capture.type", bundle: .module))
         .accessibilityValue(Text(verbatim: pickedType?.label ?? ""))
         .accessibilityIdentifier(MacJournalIdentifiers.captureType)
@@ -173,6 +174,7 @@ private extension JournalCaptureRow {
         isWriting = true
         guard canSend, !capture.state.sending else { return }
         draft.notice = nil
+        draft.submitted = draft.text
         capture.send(.submit(text: draft.text, day: day, time: ClockTime.string(from: .now)))
     }
 
@@ -190,8 +192,8 @@ private extension JournalCaptureRow {
         Task {
             take(await Result.reading { () throws(CaptureFileProblem) in
                 switch paste {
-                case .picture(let data, let type):
-                    try CaptureFile.picture(data, type: type, named: CaptureFile.pictureName, source: .files)
+                case .picture(let data):
+                    try CaptureFile.picture(data, named: CaptureFile.pictureName, source: .files)
                 case .files(let urls): try await CaptureFile.read(urls[0])
                 }
             })

@@ -64,8 +64,10 @@ enum JournalSwipeRule {
 
     /// The same for fingers that caught a turn under way: the page the pages come to rest on once the speed has carried
     /// them on.
+    /// A flick turns on, however wide the page.
     static func steps(caught offset: CGFloat, width: CGFloat, speed: CGFloat) -> Int? {
         guard width > 0 else { return nil }
+        if abs(speed) > flick { return speed < 0 ? 1 : -1 }
         let steps = Int(max(-1, min(1, (-(offset + speed * projection) / width).rounded())))
         return steps == 0 ? nil : steps
     }

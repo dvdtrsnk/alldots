@@ -62,6 +62,7 @@ extension JournalAxisRow {
     }
 }
 
+// MARK: - Cells
 extension JournalAxisCell {
 
     static func axis(

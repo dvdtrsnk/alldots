@@ -72,8 +72,7 @@ private struct CaptureFilePickersModifier: ViewModifier {
 
     private func read(_ item: PhotosPickerItem) async throws(CaptureFileProblem) -> CaptureFile {
         guard let data = try? await item.loadTransferable(type: Data.self) else { throw .unreadable }
-        let type = item.supportedContentTypes.first { $0.conforms(to: .image) } ?? .jpeg
-        return try CaptureFile.picture(data, type: type, named: CaptureFile.pictureName, source: .photoLibrary)
+        return try CaptureFile.picture(data, named: CaptureFile.pictureName, source: .photoLibrary)
     }
 }
 

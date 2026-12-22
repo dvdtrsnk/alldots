@@ -6,6 +6,7 @@ import SwiftUI
 struct JournalAxis: NSViewRepresentable {
 
     // MARK: - Dependencies
+    let link: JournalAxisLink
     let rows: [JournalAxisRow]
     let selection: JournalSelection
     let today: String
@@ -18,6 +19,7 @@ struct JournalAxis: NSViewRepresentable {
     func makeNSView(context: Context) -> JournalAxisNSView { JournalAxisNSView() }
 
     func updateNSView(_ view: JournalAxisNSView, context: Context) {
+        link.view = view
         view.onSelect = onSelect
         view.onMove = onMove
         view.onPageScroll = onPageScroll
@@ -28,4 +30,13 @@ struct JournalAxis: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: JournalAxisNSView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 0, height: JournalAxisLayout.height)
     }
+}
+
+/// How the page brings the axis back to a period that is selected already, which changes no state to follow.
+@MainActor
+final class JournalAxisLink {
+
+    weak var view: JournalAxisNSView?
+
+    func center(on selection: JournalSelection) { view?.center(on: selection) }
 }

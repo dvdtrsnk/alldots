@@ -24,11 +24,36 @@ final class JournalAxisNSViewTests: XCTestCase {
         XCTAssertEqual(axis.cursor.map(JournalDay.day(at:)), "2026-03-16")
     }
 
-    func testAWindowWithoutTheMomentStandsOnTheSelection() {
+    func testAWindowWithoutTheMomentStandsOnTheSelection() throws {
         let axis = makeAxis(selection: march)
-        let far = JournalSelection(kind: .year, start: "2040-01-01")
-        axis.update(rows: rows(2038...2042), selection: far, today: "2026-12-21")
-        XCTAssertEqual(axis.cursor.map(JournalDay.day(at:)), "2040-07-02")
+        axis.place(at: try XCTUnwrap(JournalDay.epochDay("2028-05-01")))
+        axis.update(rows: rows(2023...2027), selection: march, today: "2026-12-21")
+        XCTAssertEqual(axis.cursor.map(JournalDay.day(at:)), "2026-03-16")
+    }
+
+    func testTheAxisComesBackToThePeriodThatIsSelectedAlready() throws {
+        let axis = makeAxis(selection: march)
+        axis.place(at: try XCTUnwrap(JournalDay.epochDay("2025-05-01")))
+        axis.center(on: march)
+        XCTAssertEqual(axis.cursor.map(JournalDay.day(at:)), "2026-03-16")
+        axis.center(on: JournalSelection(kind: .year, start: "2050-01-01"))
+        XCTAssertEqual(axis.cursor.map(JournalDay.day(at:)), "2026-03-16", "Its windows are not there")
+    }
+
+    // MARK: - Dragging
+    func testADragGoesOnFromWhereItIsWhenTheWindowMovesUnderThePointer() throws {
+        let axis = makeAxis(selection: march)
+        axis.onMove = { [unowned axis, self] day in
+            let year = Int(day.prefix(4)) ?? 0
+            axis.update(rows: rows((year - 2)...(year + 2)), selection: march, today: "2026-12-21")
+        }
+        axis.mouseDown(with: try event(.leftMouseDown, at: 600))
+        for place in stride(from: 590, through: 200, by: -10) {
+            axis.mouseDragged(with: try event(.leftMouseDragged, at: CGFloat(place)))
+        }
+        // 400 points of the row of years, 80 to a year, are five years.
+        let fiveYearsOn = try XCTUnwrap(JournalDay.epochDay("2031-03-16"))
+        XCTAssertEqual(try XCTUnwrap(axis.cursor), fiveYearsOn, accuracy: 20)
     }
 
     // MARK: - Windows
@@ -68,6 +93,15 @@ final class JournalAxisNSViewTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    /// The pointer over the row of years.
+    private func event(_ type: NSEvent.EventType, at place: CGFloat) throws -> NSEvent {
+        // Measured from the bottom, as in a window.
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: place, y: JournalAxisLayout.height - 10), modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+    }
+
     private func makeAxis(selection: JournalSelection) -> JournalAxisNSView {
         let axis = JournalAxisNSView(frame: CGRect(x: 0, y: 0, width: 800, height: JournalAxisLayout.height))
         axis.update(rows: rows(2024...2028), selection: selection, today: "2026-12-21")

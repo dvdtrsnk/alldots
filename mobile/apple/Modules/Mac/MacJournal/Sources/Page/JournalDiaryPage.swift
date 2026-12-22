@@ -23,10 +23,13 @@ struct JournalDiaryPage: View {
     @StateObject private var draft = JournalCaptureDraft()
     @Environment(\.macNavigator)
     private var navigator
+    @Environment(\.macPagePlacement)
+    private var placement
 
     // MARK: - State
     @State private var paper = JournalPaper()
     @State private var pager = JournalPagerLink()
+    @State private var axis = JournalAxisLink()
     @State private var path = JournalPath()
     /// The weeks and quarters whose open state the person flipped from what the page shows by default.
     @State private var flipped: Set<String> = []
@@ -43,9 +46,8 @@ struct JournalDiaryPage: View {
     var body: some View {
         pages
             .overlay(alignment: .top) { header }
-            .background { MacPaper(scroll: paper.scroll) }
+            .background { MacPaper(scroll: paper.scroll).padding(.top, -underlap) }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { pageHeight = $0 })
-            .clipped()
             .macPage(
                 title: JournalDates.pageTitle(of: diary.state.selection),
                 breadcrumb: [MacCrumb(String(localized: "journal.title", bundle: .module))],
@@ -63,7 +65,7 @@ struct JournalDiaryPage: View {
             .observing(capture) { effect in
                 // The day lists what was captured or changed once it is read again.
                 diary.send(.retry)
-                if effect == .captured { draft.text = "" }
+                if effect == .captured { draft.captured() }
             }
             .onReceive(Self.returns) { _ in diary.send(.retry) }
     }
@@ -110,8 +112,9 @@ private extension JournalDiaryPage {
     }
 
     var header: some View {
-        JournalHeader(paper: paper.scroll, pageHeight: pageHeight) {
+        JournalHeader(paper: paper.scroll, underlap: underlap, paperHeight: pageHeight + underlap) {
             JournalAxis(
+                link: axis,
                 rows: diary.state.axis,
                 selection: diary.state.selection,
                 today: diary.state.today,
@@ -128,19 +131,16 @@ private extension JournalDiaryPage {
         Button { diary.send(.turn(steps: -1)) } label: { Image(systemName: "chevron.left") }
             .macHelp(Text(verbatim: kind.previousTitle))
             .accessibilityIdentifier(MacJournalIdentifiers.previous)
-        Button { diary.send(.goToday) } label: { Text("journal.today", bundle: .module) }
+        Button(action: goToday) { Text("journal.today", bundle: .module) }
             .buttonStyle(.macQuiet)
-            .disabled(isToday)
             .accessibilityIdentifier(MacJournalIdentifiers.today)
         Button { diary.send(.turn(steps: 1)) } label: { Image(systemName: "chevron.right") }
             .macHelp(Text(verbatim: kind.nextTitle))
             .accessibilityIdentifier(MacJournalIdentifiers.next)
     }
 
-    /// Whether today's own day is selected, where Today leads nowhere.
-    var isToday: Bool {
-        diary.state.selection == JournalSelection(kind: .day, start: diary.state.today)
-    }
+    /// How far the paper and the glass go on up under the page header, which has no background of its own.
+    var underlap: CGFloat { placement == .embedded ? 0 : MacMetrics.pageHeaderHeight }
 
     var previewedFile: Binding<URL?> {
         Binding(get: { diary.state.attachment?.url }, set: { if $0 == nil { diary.send(.closeAttachment) } })
@@ -154,6 +154,12 @@ private extension JournalDiaryPage {
         guard let selection = ref?.selection, let ref else { return }
         if [.week, .quarter].contains(ref.kind) { flipped.insert(ref.period) }
         select(selection)
+    }
+
+    /// Selects today and brings the axis back to it, also when today is selected and the axis was scrolled away.
+    func goToday() {
+        diary.send(.goToday)
+        axis.center(on: JournalSelection(kind: .day, start: diary.state.today))
     }
 
     func select(_ selection: JournalSelection?) {
@@ -177,7 +183,7 @@ private extension JournalDiaryPage {
         case .rightArrow: diary.send(.turn(steps: 1))
         case .upArrow: select(longer)
         case .downArrow: select(shorter)
-        case .character("t"): diary.send(.goToday)
+        case .character("t"): goToday()
         default: return false
         }
         return true
@@ -199,9 +205,8 @@ private extension JournalDiaryPage {
             MacCommand(
                 "journal.today",
                 title: String(localized: "journal.goToday", bundle: .module),
-                shortcut: MacShortcut("t", [.command, .control]),
-                isEnabled: !isToday
-            ) { diary.send(.goToday) },
+                shortcut: MacShortcut("t", [.command, .control])
+            ) { goToday() },
             MacCommand(
                 "journal.previous",
                 title: kind.previousTitle,

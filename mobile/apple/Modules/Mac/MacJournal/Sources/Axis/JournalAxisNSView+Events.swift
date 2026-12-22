@@ -116,23 +116,26 @@ extension JournalAxisNSView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         window?.makeFirstResponder(self)
-        guard let row = row(at: point) else { return }
+        // The second click of a double click means the period the first one picked, which is on its way to the middle.
+        guard event.clickCount < 2, let row = row(at: point) else { return }
         catchMotion()
-        press = Press(row: row, start: point, offset: row.offset)
+        press = Press(row: row, start: point, last: point.x)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard var press else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let distance = point.x - press.start.x
-        if !press.isDragging, abs(distance) > Self.dragThreshold {
+        if !press.isDragging, abs(point.x - press.start.x) > Self.dragThreshold {
             press.isDragging = true
             NSCursor.closedHand.push()
         }
         press.samples.add(point.x, at: event.timestamp)
+        // Step by step, because the window of the row may move under the pointer.
+        if press.isDragging {
+            drag(press.row, by: point.x - press.last)
+            press.last = point.x
+        }
         self.press = press
-        guard press.isDragging else { return }
-        move(press.row, to: press.offset - distance)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -146,6 +149,8 @@ extension JournalAxisNSView {
             animate(to: clamped(moment))
         } else if let cell = cell(at: press.start) {
             onSelect(cell, event.modifierFlags)
+        } else {
+            rest()
         }
     }
 

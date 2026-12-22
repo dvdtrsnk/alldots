@@ -65,7 +65,8 @@ final class JournalAxisNSView: NSView {
 
         let row: JournalAxisRowView
         let start: NSPoint
-        let offset: CGFloat
+        /// Where the pointer dragged the row to so far.
+        var last: CGFloat
         var isDragging = false
         var samples = JournalSpeedSamples()
     }
@@ -145,8 +146,11 @@ final class JournalAxisNSView: NSView {
     }
 
     // MARK: - Moments
-    /// The moment the axis rests on for the selection: the middle of the selected period.
-    var anchor: Double {
+    /// The moment the axis rests on for the selection.
+    var anchor: Double { middle(of: selection) }
+
+    /// The middle of a period.
+    private func middle(of selection: JournalSelection) -> Double {
         guard let start = JournalDay.epochDay(selection.start) else { return 0 }
         guard let row = rowViews.first(where: { $0.kind == selection.kind }), !row.cells.isEmpty else {
             return start + 0.5
@@ -160,6 +164,12 @@ final class JournalAxisNSView: NSView {
         guard let lower = bounds.map(\.lowerBound).max(), let upper = bounds.map(\.upperBound).min(), lower < upper
         else { return nil }
         return lower...upper
+    }
+
+    /// Moves the axis to `selection`; one outside the windows brings its own once it is selected.
+    func center(on selection: JournalSelection) {
+        guard let start = JournalDay.epochDay(selection.start), cursorRange?.contains(start) == true else { return }
+        animate(to: middle(of: selection))
     }
 
     func clamped(_ moment: Double) -> Double {

@@ -17,19 +17,23 @@ final class JournalMovingTests: XCTestCase {
 
     // MARK: - Swipe
     func testASwipeTurnsPastAThirdOrAfterAFlickItsWay() {
-        let cases: [(offset: CGFloat, width: CGFloat, speed: CGFloat, steps: Int?)] = [
-            (-180, 1_200, 0, 1), (180, 1_200, 0, -1), (-170, 1_200, 0, nil), (-120, 300, 0, 1),
-            (-20, 1_200, -600, 1), (20, 1_200, 600, -1), (-20, 1_200, 600, nil), (0, 1_200, 900, nil), (-500, 0, 0, nil)
+        let wide: [(offset: CGFloat, speed: CGFloat, steps: Int?)] = [
+            (-180, 0, 1), (180, 0, -1), (-170, 0, nil), (-20, -600, 1), (20, 600, -1), (-20, 600, nil), (0, 900, nil)
         ]
-        for (offset, width, speed, steps) in cases {
-            XCTAssertEqual(JournalSwipeRule.steps(offset: offset, width: width, speed: speed), steps, "\(offset) \(speed)")
+        for (offset, speed, steps) in wide {
+            let turn = JournalSwipeRule.steps(offset: offset, width: 1_200, speed: speed)
+            XCTAssertEqual(turn, steps, "\(offset) at \(speed)")
         }
+        XCTAssertEqual(JournalSwipeRule.steps(offset: -120, width: 300, speed: 0), 1, "A third of a narrow page")
+        XCTAssertNil(JournalSwipeRule.steps(offset: -500, width: 0, speed: 0))
     }
 
     func testFingersThatCaughtATurnGoToThePageTheirSpeedCarriesThemTo() {
         XCTAssertNil(JournalSwipeRule.steps(caught: -400, width: 1_000, speed: 0))
-        XCTAssertEqual(JournalSwipeRule.steps(caught: -400, width: 1_000, speed: -1_000), 1)
+        XCTAssertEqual(JournalSwipeRule.steps(caught: -400, width: 1_000, speed: -400), nil)
+        XCTAssertEqual(JournalSwipeRule.steps(caught: 0, width: 1_400, speed: -600), 1, "A second flick turns on")
         XCTAssertEqual(JournalSwipeRule.steps(caught: 600, width: 1_000, speed: 0), -1)
+        XCTAssertEqual(JournalSwipeRule.steps(caught: -480, width: 1_000, speed: -300), 1)
         XCTAssertNil(JournalSwipeRule.steps(caught: 600, width: 0, speed: 0))
     }
 
@@ -40,6 +44,24 @@ final class JournalMovingTests: XCTestCase {
         samples.add(120, at: 1.05)
         XCTAssertEqual(samples.speed(at: 1.05), 400, accuracy: 0.01)
         XCTAssertEqual(samples.speed(at: 2), 0, "The fingers stood still before they lifted")
+    }
+
+    // MARK: - Draft
+    @MainActor
+    func testACaptureThatWentThroughLeavesWhatWasTypedSince() {
+        let draft = JournalCaptureDraft()
+        draft.text = "milk"
+        draft.submitted = "milk"
+        draft.captured()
+        XCTAssertEqual(draft.text, "")
+        draft.submitted = "bread"
+        draft.text = "bread and butter"
+        draft.captured()
+        XCTAssertEqual(draft.text, " and butter")
+        draft.submitted = "tea"
+        draft.text = "coffee"
+        draft.captured()
+        XCTAssertEqual(draft.text, "coffee")
     }
 
     // MARK: - Path
@@ -70,15 +92,18 @@ final class JournalMovingTests: XCTestCase {
 
     // MARK: - Page refs
     func testAPageOfAnyKindSelectsThePeriodThatShowsIt() {
-        let cases: [(JournalPeriodKind, String, JournalPeriodKind, String)] = [
-            (.day, "2026-10-16", .day, "2026-10-16"), (.month, "2026-10", .month, "2026-10-01"),
-            (.year, "2026", .year, "2026-01-01"), (.quarter, "2026-Q4", .year, "2026-01-01"),
-            (.week, "2026-W42", .month, "2026-10-01"), (.week, "2026-W53", .month, "2026-12-01"),
-            (.week, "2027-W01", .month, "2027-01-01"), (.week, "2020-W01", .month, "2020-01-01")
+        let cases: [(JournalPeriodKind, String, JournalSelection)] = [
+            (.day, "2026-10-16", JournalSelection(kind: .day, start: "2026-10-16")),
+            (.month, "2026-10", JournalSelection(kind: .month, start: "2026-10-01")),
+            (.year, "2026", JournalSelection(kind: .year, start: "2026-01-01")),
+            (.quarter, "2026-Q4", JournalSelection(kind: .year, start: "2026-01-01")),
+            (.week, "2026-W42", JournalSelection(kind: .month, start: "2026-10-01")),
+            (.week, "2026-W53", JournalSelection(kind: .month, start: "2026-12-01")),
+            (.week, "2027-W01", JournalSelection(kind: .month, start: "2027-01-01")),
+            (.week, "2020-W01", JournalSelection(kind: .month, start: "2020-01-01"))
         ]
-        for (kind, period, shownKind, start) in cases {
-            let selection = JournalPageRef(kind: kind, period: period).selection
-            XCTAssertEqual(selection, JournalSelection(kind: shownKind, start: start), period)
+        for (kind, period, selection) in cases {
+            XCTAssertEqual(JournalPageRef(kind: kind, period: period).selection, selection, period)
         }
         XCTAssertNil(JournalPageRef(kind: .day, period: "2026-10").selection)
         XCTAssertNil(JournalPageRef(kind: .week, period: "nonsense").selection)
