@@ -39,9 +39,9 @@ export interface RequestScope {
 
 /**
  * Where a listener that reads or streams its own body enters the request's tenant. The personal form (`spaceId`
- * undefined) runs in the session's tenant with the session user as the acting user. The space form reads the session user's membership of the space with
- * `resolveSpaceIdentity` for the listener's `access` (`read`, `write` or `owner`), which refuses before the caller reads a byte of the body, and
- * runs in that space with the member in scope.
+ * undefined) runs in the session's tenant with the session user as the acting user. The space form reads the session
+ * user's membership of the space with `resolveSpaceIdentity` for the listener's `access` (`read`, `write` or `owner`),
+ * which refuses before the caller reads a byte of the body, and runs in that space with the member in scope.
  */
 export async function openRequestScope(
   pool: Pool,

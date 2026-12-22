@@ -189,8 +189,8 @@ async function queueRetryOfHeartbeatRun(client: PoolClient, run: AgentRunRow): P
 
 /**
  * `GET /api/agent-runs/:id`: one run with its derived detail, error fields and usage in the session
- * user's locale. A run whose `actorUserId` is not the session user answers the 404 of an unknown id
- * before anything else is read. With `?messageId=` the detail describes that one reply of a chat
+ * user's locale. In the personal form a run whose `actorUserId` is not the session user answers the
+ * 404 of an unknown id before anything else of the run is read. With `?messageId=` the detail describes that one reply of a chat
  * run; a message that is no assistant message of the run answers the same 404, and a non-chat run
  * answers with the whole run.
  *
@@ -201,8 +201,8 @@ async function queueRetryOfHeartbeatRun(client: PoolClient, run: AgentRunRow): P
  * `nextCursor`, with `truncatedHistory` when retention removed the opening events. Same 404 rule
  * and `?messageId=` scoping as the detail.
  *
- * In a space the detail is any member's and answers the runs whose actor is the space's active owner, without their
- * thread and without `usage`, and with `approvals` for the owner alone. The steps and the retry are the owner's.
+ * In a space the detail is any member's and answers the runs whose actor is the space's active owner, with a `null`
+ * thread and `usage`, and with `approvals` for the owner alone. The steps and the retry are the owner's.
  * `mcp-credentials` serves no space.
  *
  * `POST /api/agent-runs/mcp-credentials` mints a single-run `agent_run` plus an opaque credential

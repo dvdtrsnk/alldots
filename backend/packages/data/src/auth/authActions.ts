@@ -249,8 +249,8 @@ export async function verifySessionToken(client: Pool | PoolClient, token: strin
  * The membership a request names a space by, read before the request body: a user without an active membership in an
  * active space, a personal tenant and an unknown id are the same `NotFoundError`, a viewer on a `write` route is
  * refused `space_read_only`, and any member but the owner on an `owner` route `space_owner_required`. `access` is the
- * route's `space` attribute; a route without one serves no space. The returned identity has the space as `tenantId`, the role `member` (the account's role says nothing about a space)
- * and the member's role as `spaceRole`.
+ * route's `space` attribute; a route without one serves no space. The returned identity has the space as `tenantId`,
+ * the role `member` (the account's role says nothing about a space) and the member's role as `spaceRole`.
  */
 export async function resolveSpaceIdentity(
   pool: Pool,
