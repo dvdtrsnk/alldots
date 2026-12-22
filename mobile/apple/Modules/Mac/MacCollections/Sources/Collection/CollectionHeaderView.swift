@@ -71,8 +71,14 @@ private extension CollectionHeaderView {
                         }
                     }
                 } label: {
-                    Text(verbatim: state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? "…")
+                    HStack(spacing: 5) {
+                        Text(verbatim: state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? "…")
+                            .foregroundStyle(.primary)
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                    }
                 }
+                .menuStyle(.button)
+                .buttonStyle(.macQuiet)
                 .fixedSize()
             }
             .opacity(state.search.isEmpty ? 1 : 0.4)

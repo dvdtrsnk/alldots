@@ -35,7 +35,6 @@ struct MediaCover: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 10)
             }
-            .shadow(color: .black.opacity(0.18), radius: 7, y: 6)
             .accessibilityHidden(true)
     }
 }

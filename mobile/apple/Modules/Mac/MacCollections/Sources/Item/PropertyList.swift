@@ -34,7 +34,8 @@ struct PropertyLayout: Equatable {
         case DatabaseKey.books, DatabaseKey.movies:
             ["status", "rating", "secondaryRating", "sourceUrl", notes, "name"]
         case DatabaseKey.files: ["file"]
-        default: []
+        // The photo of a recipe is at the top of its page.
+        default: ["photo"]
         }
     }
 

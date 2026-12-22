@@ -24,7 +24,14 @@ struct ItemPageContent: View {
                 MediaHead(state: state, header: header, isNarrow: isNarrow, commit: commit)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    mark
+                    if let photo {
+                        ItemPictureView(picture: photo) { Color.primary.opacity(0.05) }
+                            .frame(height: isNarrow ? 190 : 280)
+                            .clipShape(.rect(cornerRadius: MacMetrics.Radius.medium))
+                            .accessibilityIdentifier(MacCollectionsIdentifiers.itemPhoto)
+                    } else {
+                        mark
+                    }
                     ItemTitleField(title: header.title, size: isNarrow ? 22 : 28, commit: commit)
                 }
             }
@@ -67,6 +74,14 @@ private extension ItemPageContent {
                 label: fileType,
                 size: isNarrow ? 36 : 46
             )
+        }
+    }
+
+    /// The photo of an item that has one, such as a recipe, in place of its mark.
+    var photo: ItemPicture? {
+        guard header.databaseKey != DatabaseKey.files else { return nil }
+        return ItemPicture(itemId: header.itemId) { key in
+            state.fields.first { $0.propertyKey == key }?.content
         }
     }
 

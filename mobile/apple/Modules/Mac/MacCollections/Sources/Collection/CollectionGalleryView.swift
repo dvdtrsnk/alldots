@@ -53,6 +53,11 @@ private extension CollectionGalleryView {
         CollectionAppearance(databaseKey: state.header?.key, color: state.header?.color)
     }
 
+    var isIllustrated: Bool {
+        guard !isMedia, let cells = state.table?.cells else { return false }
+        return cells.contains { id, values in ItemPicture(itemId: id) { values[$0]?.content } != nil }
+    }
+
     var minimum: CGFloat { isMedia ? 132 : 150 }
     var spacing: CGFloat { isMedia ? 22 : 12 }
 
@@ -68,6 +73,8 @@ private extension CollectionGalleryView {
     func tile(_ row: TableRow, rows: [TableRow]) -> some View {
         GalleryTile(
             row: row.row,
+            picture: ItemPicture(itemId: row.ref.id) { state.table?.cells[row.ref.id]?[$0]?.content },
+            isIllustrated: isIllustrated,
             appearance: appearance,
             isMedia: isMedia,
             isCurrent: cursor.cell?.row == row.ref
@@ -111,6 +118,9 @@ private struct GalleryTile: View {
 
     // MARK: - Dependencies
     let row: CollectionRow
+    let picture: ItemPicture?
+    /// Whether some item of the collection has a picture, so that every tile keeps the room of one.
+    let isIllustrated: Bool
     let appearance: CollectionAppearance
     let isMedia: Bool
     let isCurrent: Bool
@@ -134,7 +144,9 @@ private extension GalleryTile {
     /// so that every cover of a row starts and ends at the same height.
     var cover: some View {
         VStack(alignment: .leading, spacing: 7) {
-            MediaCover(title: row.title, subtitle: subtitle)
+            ItemPictureView(picture: picture) { MediaCover(title: row.title, subtitle: subtitle) }
+                .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                .shadow(color: .black.opacity(0.16), radius: 6, y: 4)
                 .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Theme.Colors.appAccent, lineWidth: isCurrent ? 2.5 : 0)
@@ -160,9 +172,17 @@ private extension GalleryTile {
     }
 
     var card: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            appearance.badge(of: row, size: 38)
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            if isIllustrated {
+                ItemPictureView(picture: picture) {
+                    appearance.tint(of: row).opacity(0.1)
+                        .overlay { if picture == nil { appearance.badge(of: row, size: 44) } }
+                }
+                .frame(height: 104)
+            } else {
+                appearance.badge(of: row, size: 38).padding([.top, .leading], 12)
+                Spacer(minLength: 10)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: row.title).font(MacTypography.bodyStrong).lineLimit(2)
                 if let subtitle {
@@ -170,13 +190,15 @@ private extension GalleryTile {
                 }
                 if let rating = row.rating { RatingStars(rating: rating, size: 9) }
             }
+            .frame(minHeight: isIllustrated ? 32 : 0, alignment: .topLeading)
+            .padding(12)
         }
-        .padding(12)
         .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
         .background(
             Color.primary.opacity(isHovering ? 0.055 : 0.03),
             in: .rect(cornerRadius: MacMetrics.Radius.medium)
         )
+        .clipShape(.rect(cornerRadius: MacMetrics.Radius.medium))
         .overlay {
             RoundedRectangle(cornerRadius: MacMetrics.Radius.medium).strokeBorder(
                 isCurrent ? Theme.Colors.appAccent : Color.primary.opacity(0.07),

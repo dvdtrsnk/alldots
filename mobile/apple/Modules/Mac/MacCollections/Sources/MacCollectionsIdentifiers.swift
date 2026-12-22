@@ -39,6 +39,7 @@ enum MacCollectionsIdentifiers {
     static let originUnlink = "collections.origin.unlink"
     static let itemPage = "collections.item"
     static let itemTitle = "collections.item.title"
+    static let itemPhoto = "collections.item.photo"
     static let itemNotes = "collections.item.notes"
     static let moreProperties = "collections.item.moreProperties"
     static let mediaStatus = "collections.item.media.status"

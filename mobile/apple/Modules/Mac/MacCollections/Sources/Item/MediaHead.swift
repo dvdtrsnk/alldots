@@ -16,7 +16,11 @@ struct MediaHead: View {
     // MARK: - Body
     var body: some View {
         HStack(alignment: .top, spacing: isNarrow ? 16 : 24) {
-            MediaCover(title: header.title, subtitle: meta.first, width: isNarrow ? 104 : 148)
+            ItemPictureView(picture: ItemPicture(itemId: header.itemId) { field($0)?.content }) {
+                MediaCover(title: header.title, subtitle: meta.first, width: isNarrow ? 104 : 148)
+            }
+            .clipShape(.rect(cornerRadius: 8, style: .continuous))
+            .shadow(color: .black.opacity(0.16), radius: 6, y: 4)
             VStack(alignment: .leading, spacing: 10) {
                 ItemTitleField(title: header.title, size: isNarrow ? 20 : 26, commit: commit)
                 if !meta.isEmpty {
