@@ -279,7 +279,7 @@ struct MacPlaceView: View {
             .environment(\.macPageContext, context)
             .environment(\.macPagePlacement, context.placement)
             .environment(\.macPageIsActive, context.isActive)
-            .environment(\.macNavigator, MacNavigator(navigation))
+            .environment(\.macNavigator, MacNavigator(navigation, page: context))
             .environment(\.macPages, shell.pages)
             .environment(\.screenModels, shell.pages.models)
             .environment(\.macSempObjects, window.sempObjects)

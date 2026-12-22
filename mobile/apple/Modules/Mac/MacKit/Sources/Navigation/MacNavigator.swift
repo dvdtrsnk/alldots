@@ -13,6 +13,8 @@ public protocol MacNavigating: AnyObject {
     /// The page no longer has anything to show (its item was deleted, its app module was switched off): the place goes
     /// back to the page before it, or closes.
     func leave()
+    /// The same for `page`, which can also be behind another one or in a tab behind: only that page goes.
+    func leave(_ page: MacPageContext)
     /// Closes the panel at the side the page is in; from a tab, the peek, if one is open.
     func closePeek()
     /// Opens the Semp panel on `place` (nil keeps what it shows) with `objects` attached to the next message.
@@ -33,6 +35,8 @@ extension MacNavigating {
     public var peeked: MacDestination? { nil }
 
     public func toggleSemp() { showSemp(nil, about: []) }
+
+    public func leave(_ page: MacPageContext) { leave() }
 }
 
 /// How a page reaches the shell: `@Environment(\.macNavigator) private var navigator`. Without a shell (a preview, a
@@ -42,13 +46,16 @@ public struct MacNavigator {
 
     // MARK: - Properties
     private weak var target: (any MacNavigating)?
+    private weak var page: MacPageContext?
 
     // MARK: - Init
     /// A navigator that does nothing.
     public nonisolated init() {}
 
-    public init(_ target: any MacNavigating) {
+    /// `page` is the page that has the navigator, the one `leave()` is about.
+    public init(_ target: any MacNavigating, page: MacPageContext? = nil) {
         self.target = target
+        self.page = page
     }
 
     /// Whether the place it leads to still exists; its window can have been closed.
@@ -72,7 +79,9 @@ public struct MacNavigator {
     public func goForward() { target?.goForward() }
 
     /// See `MacNavigating.leave()`.
-    public func leave() { target?.leave() }
+    public func leave() {
+        if let page { target?.leave(page) } else { target?.leave() }
+    }
 
     public func closePeek() { target?.closePeek() }
 
