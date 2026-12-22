@@ -8,7 +8,7 @@ Repository-Issue: sp-4f4d8c0f-cf6a-46ff-a37f-6b28ea95dc75
   joins the member's `users` row and its tenant and answers `null` unless that tenant is `active`, which the public
   listener turns into the uniform 404. The link's row stays, so the same link answers again after a reactivation.
   `getActiveSpaceMembership` and `suspendAccount` are unchanged.
-- **The feed holds every occurrence of its 396 days**: `readCalendarTimeline` takes an optional `maxEntriesPerSeries`,
+- **The feed holds every occurrence of an Event series in its 396 days**: `readCalendarTimeline` takes an optional `maxEntriesPerSeries`,
   carried by `CalendarTimelineContext` to the cut in `expandEventOccurrences`. Without it the cap stays
   `MAX_OCCURRENCES_PER_SERIES` (100) and nothing is logged. The feed passes 1000 (`MAX_FEED_ENTRIES_PER_SERIES`); a series
   that reaches a cap a caller set is logged as a warning with `seriesId` and `maxEntries`.
@@ -39,3 +39,6 @@ Repository-Issue: sp-4f4d8c0f-cf6a-46ff-a37f-6b28ea95dc75
   account, so a suspended member's calendar still receives a space's changes when it is the source. Read in the code, not
   tested.
 - Subscribed calendars keep their own cut of 100 entries per series (`calendar/timelineSubscribedEventSource.ts`).
+- A space's timeline, and so its feed, fails when the space holds a recurring subscribed event: `applyMemberDay`
+  (`calendar/timelineMemberDay.ts`) looks its `<row id>@<date>` entry id up as a uuid. No code creates a calendar of kind
+  `subscription` and a member's write of `kind` is refused, so no space holds one. Whoever adds that has to fix it.

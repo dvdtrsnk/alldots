@@ -272,8 +272,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `runInSpace` as that member, so the feed is the member's own day: `readCalendarTimeline` from 30 days before to 365
   days after the space's today, without sleep, keeping the Event entries. Tasks, birthdays and holidays are never
   written, and neither is an alarm, an attendee, an organizer or a personal value.
-- The feed holds every occurrence of its window. The timeline's 100 entries per series do not apply to it; its own bound
-  of 1000 guards against stored nonsense.
+- The feed holds every occurrence of an Event series in its window. The timeline's 100 entries per series do not apply to
+  it; its own bound of 1000 guards against stored nonsense. A subscribed series keeps the timeline's cut.
 - One `VEVENT` per Event entry (`renderCalendarFeed`, `calendar/spaceCalendarFeedIcs.ts`, which escapes and folds as
   `icalendarWriter.ts` does). `UID` is the Event's `icalUid`, else its item id with `@alldots`; an occurrence of a
   series carries the series Event's `UID` and a `RECURRENCE-ID` of the start the rule gave it (its `occurrenceDate` at
