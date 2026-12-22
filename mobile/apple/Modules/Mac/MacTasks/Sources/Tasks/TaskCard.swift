@@ -93,7 +93,7 @@ private extension TaskCard {
         WritingField(
             text: $draft.notes,
             placeholder: String(localized: "tasks.editor.notes", bundle: .module),
-            style: .init(size: 12.5, color: .secondaryLabelColor),
+            style: .init(size: 12.5, color: .secondaryLabelColor, isProse: true),
             isFocused: focused(.notes),
             keys: .init(
                 onCommandReturn: openDetails,
