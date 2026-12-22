@@ -13,10 +13,11 @@ import kotlinx.coroutines.launch
 internal class MailThreadFetchFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
     private val content: MailContentRepository,
+    showsHtml: Boolean,
     private val detail: () -> MailThreadDetail?,
     private val expanded: () -> Set<String>,
 ) {
-    var fetches = MailThreadFetches()
+    var fetches = MailThreadFetches(showsHtml)
         private set
 
     fun onAction(action: MailThreadAction.Fetch) = when (action) {

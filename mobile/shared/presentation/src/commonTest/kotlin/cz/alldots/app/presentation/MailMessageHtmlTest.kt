@@ -21,7 +21,9 @@ class MailMessageHtmlTest : MainDispatcherTest() {
     private fun viewModel(
         mail: ScriptedMailRepository,
         drafts: ScriptedMailDraftRepository = ScriptedMailDraftRepository(),
-    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail).threadViewModel("t1")
+        showsHtml: Boolean = true,
+    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail)
+        .threadViewModel("t1", showsHtml)
 
     private fun repository(
         message: MailMessage,
@@ -46,6 +48,17 @@ class MailMessageHtmlTest : MainDispatcherTest() {
             val vm = viewModel(repository(mailMessage("e1").copy(bodyHtml = stored)))
             runCurrent()
             assertEquals(expected, vm.message.bodyHtml to vm.message.remoteImages, stored)
+            vm.close()
+        }
+    }
+
+    @Test fun `a screen that does not show HTML gets none of it`() = runTest(dispatcher) {
+        val messages = listOf(mailMessage("e1").copy(bodyHtml = HELD), mailMessage("e1", state = MailContentState.REMOTE))
+        for (message in messages) {
+            val vm = viewModel(repository(message, mailFetched(MailMessageContent("e1", "Ahoj", HELD))), showsHtml = false)
+            runCurrent()
+            assertEquals(MailBodyPhase.READY, vm.message.bodyPhase)
+            assertEquals(null to MailRemoteImages.NONE, vm.message.bodyHtml to vm.message.remoteImages)
             vm.close()
         }
     }

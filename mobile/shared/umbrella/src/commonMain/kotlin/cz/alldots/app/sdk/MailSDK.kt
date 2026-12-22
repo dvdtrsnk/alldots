@@ -66,7 +66,9 @@ class MailSDK internal constructor(
     /** The thread list that [start] selects. */
     fun threadsViewModel(start: MailListStart): MailThreadsViewModel = factory.threadsViewModel(start)
 
-    fun threadViewModel(threadId: String): MailThreadViewModel = factory.threadViewModel(threadId)
+    /** The thread [threadId]; [showsHtml] is for a screen that shows the messages as HTML and not only as text. */
+    fun threadViewModel(threadId: String, showsHtml: Boolean): MailThreadViewModel =
+        factory.threadViewModel(threadId, showsHtml)
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel = factory.composeViewModel(start)
 
