@@ -116,8 +116,7 @@ export function scheduleInTenantZone(schedule: Schedule, eventZone: string | nul
 }
 
 /**
- * Whether an entry of `exceptionDates`, or an override's `recurrenceId`, names the occurrence that starts at
- * `start` in the series' zone: a day names that day's occurrence, a date-time the occurrence starting then.
+ * Whether an entry of `exceptionDates` names the occurrence that starts at `start` in the series' zone: a day names that day's occurrence, a date-time the occurrence starting then.
  */
 export function namesLocalStart(entry: LocalStart, start: { date: string; time: string }, allDay: boolean): boolean {
   if (!entry.includes("T")) return entry === start.date;

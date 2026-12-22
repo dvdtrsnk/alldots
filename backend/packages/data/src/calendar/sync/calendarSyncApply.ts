@@ -54,6 +54,7 @@ import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent }
 import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import {
   applyBoundChangeInSpace,
+  boundCancellations,
   classifyBoundEvents,
   endBoundEventBindings,
   seriesRemoteIdOf,
@@ -524,10 +525,7 @@ async function preparePass(
         personalUpserts.push(event);
       }
     }
-    for (const remoteId of deletions) {
-      const own = liveById.get(remoteId);
-      if (own !== undefined) changes.push({ kind: "cancel", live: own });
-    }
+    changes.push(...boundCancellations(liveById, deletions));
     boundOperations.push(...changes.map((change) => ({ target, change })));
     pairable.push(...pairableEvents(target, personalUpserts, storedIds));
     const personalDeletions = deletions.filter((remoteId) => !liveById.has(remoteId));
@@ -663,6 +661,7 @@ async function pairOne(
           userId,
           privateDetails: binding.privateDetails,
           masterEventId: match.eventId,
+          masterUid: uidOf(event),
         },
       },
     };
@@ -707,13 +706,13 @@ async function applyBoundOperation(
     if ("kind" in entered) return entered;
     await lockItemForShare(client, input.ids.calendarsDatabaseId, target.calendarItemId);
     const { calendarItemId } = target;
+    if (change.kind === "cancel") {
+      await deleteBoundEventRemoteStatesOfSeries(client, calendarItemId, row.remoteId);
+      return null;
+    }
     if (outcome.kind === "ended") {
       await deleteBoundEventRemoteStates(client, calendarItemId, [row.remoteId]);
       if (change.kind === "update") pass.operations.push({ kind: "upsert", target, event: change.event });
-      return null;
-    }
-    if (change.kind === "cancel") {
-      await deleteBoundEventRemoteStatesOfSeries(client, calendarItemId, row.remoteId);
       return null;
     }
     const { event } = change;

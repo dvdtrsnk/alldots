@@ -152,6 +152,7 @@ import { nextOccurrenceDateTransform, prepareNextOccurrenceDate } from "./calend
 import {
   seriesOccurrenceDeletePreLockHook,
   seriesOccurrenceFollowItemUpdateHook,
+  seriesOccurrenceFollowPersonalWriteHook,
   seriesOccurrenceUpdatePreLockHook,
 } from "./calendar/eventOccurrenceFollow.js";
 import {
@@ -660,6 +661,8 @@ const relationEdgeBeforeLinkBreakHooks: readonly RelationEdgeBeforeLinkBreakHook
 const personalValueWriteHooks: readonly PersonalValueWriteHook[] = [
   eventReminderValuesPersonalWriteHook,
   projectPersonalPinHook,
+  // Runs these hooks again for each stored occurrence it writes.
+  seriesOccurrenceFollowPersonalWriteHook,
   remindersResyncPersonalWriteHook,
   boundEventReplyPersonalWriteHook,
 ];

@@ -12,9 +12,10 @@ import {
 } from "../chokePoint/itemWrites.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
-import type { WriterIdentity } from "../chokePoint/writerKind.js";
+import { CALENDAR_BINDING_WRITER, type WriterIdentity } from "../chokePoint/writerKind.js";
 import { assertMemberMayWrite } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
+import { copyItemMemberValues, lockMembersWithValues } from "../personalValues/memberPropertyValuesStore.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { firstOccurrenceAfter } from "../tasks/nextDueDate.js";
@@ -42,7 +43,11 @@ import { isCalendarDate } from "./eventValidationHook.js";
 import { isInAccountCalendar } from "./materializeEventOccurrence.js";
 import { refreshSeriesNextOccurrenceDate } from "./nextOccurrenceSeriesHooks.js";
 import { shiftDays } from "./recurrenceExpansion.js";
-import { EVENT_TIME_ZONE_PROPERTY_KEY, withOverrideMaterialization } from "./syncedEventFields.js";
+import {
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
+  EVENT_TIME_ZONE_PROPERTY_KEY,
+  withOverrideMaterialization,
+} from "./syncedEventFields.js";
 import { withTimesInEventZone } from "./zonedEventEdit.js";
 
 const seriesIdSchema = z.uuid();
@@ -259,12 +264,21 @@ function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: num
 }
 
 /**
+ * The original start an occurrence names, moved to the day it now stands for; `null` when there is nothing to move. Only
+ * an occurrence stored while its series followed a member's calendar names one.
+ */
+function movedOriginalStart(occurrence: OccurrenceRow, delta: number): string | null {
+  const start = occurrence.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY];
+  return delta === 0 || typeof start !== "string" ? null : `${shiftDays(start.slice(0, 10), delta)}${start.slice(10)}`;
+}
+
+/**
  * Prepares an edit of a series from `from` on. A `from` on or before the series' first rule day with no move (`to`
  * absent or `from`) splits nothing and returns the series row. Otherwise a new series copies the series' user fields,
- * zone and edges as an occurrence materialization does, starts on `to`, and has the rule and `recurrenceEnd` moved by
- * `to - from` days; the live occurrence items for `from` and later move to it by as many days; the old series ends
- * the day before `from`, or is trashed when the new one replaces all of it. Refused with 400 on `from` when the series
- * has no rule day from `from` on because its `recurrenceEnd` passed.
+ * zone and edges as an occurrence materialization does, and in a space each member's own values, starts on `to`, and
+ * has the rule and `recurrenceEnd` moved by `to - from` days; the live occurrence items for `from` and later move to it
+ * by as many days; the old series ends the day before `from`, or is trashed when the new one replaces all of it.
+ * Refused with 400 on `from` when the series has no rule day from `from` on because its `recurrenceEnd` passed.
  */
 export async function splitEventSeries(
   client: PoolClient,
@@ -274,6 +288,7 @@ export async function splitEventSeries(
   const seriesId = requireSeriesId(input.seriesId);
   const from = requireDate(input.from, "from");
   const to = input.to === undefined ? from : requireDate(input.to, "to");
+  await lockMembersWithValues(client, seriesId);
   const locked = await lockLocalSeries(client, seriesId);
   if (locked === null) throw notFound(seriesId);
   const { events, series, definition } = locked;
@@ -301,6 +316,7 @@ export async function splitEventSeries(
     writer: USER_WRITER,
     userId,
   });
+  await copyItemMemberValues(client, { fromItemId: series.id, toItemId: created.id });
 
   for (const occurrence of await lockOccurrencesFrom(client, events.id, seriesId, from)) {
     const propertiesPatch = repointPatch(occurrence, created.id, delta);
@@ -310,6 +326,22 @@ export async function splitEventSeries(
         { databaseId: events.id, itemId: occurrence.id, propertiesPatch },
         { ...options, allowedSystemKeys: OCCURRENCE_PROPERTY_KEYS, systemOwnerProcess: CALENDAR_MODULE_ID },
       ),
+    );
+    const originalStart = movedOriginalStart(occurrence, delta);
+    if (originalStart === null) continue;
+    // `updateItemWithClient` takes a provider field only from the calendar sync and the calendar binding.
+    await updateItemWithClient(
+      client,
+      {
+        databaseId: events.id,
+        itemId: occurrence.id,
+        propertiesPatch: { [EVENT_RECURRENCE_ID_PROPERTY_KEY]: originalStart },
+      },
+      {
+        writer: CALENDAR_BINDING_WRITER,
+        actingUserId: userId,
+        allowedSystemKeys: [EVENT_RECURRENCE_ID_PROPERTY_KEY],
+      },
     );
   }
   await refreshSeriesNextOccurrenceDate(client, events.id, created.id);
