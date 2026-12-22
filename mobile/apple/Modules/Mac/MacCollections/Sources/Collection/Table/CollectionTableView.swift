@@ -153,7 +153,7 @@ extension CollectionTableView {
         .dropDestination(for: CollectionItemDrag.self) { items, _ in
             guard state.sectionsMovable else { return false }
             return drop(items.flatMap { $0.moves(toSection: section.key) })
-        } isTargeted: { target(section.id, state.sectionsMovable && $0) }
+        } isTargeted: { target(section.id, $0 && dragState.drag != nil && state.sectionsMovable) }
     }
 
     func row(_ row: TableRow, rows: [TableRow], columns: [TableColumn]) -> some View {
@@ -185,7 +185,7 @@ extension CollectionTableView {
                 ? drags.flatMap { $0.moves(toSection: row.sectionKey) }
                 : drags.flatMap { $0.moves(under: row.ref.id) }
             return canDrop(on: row, rows: rows) && drop(moves)
-        } isTargeted: { target(TableLine.row(row).id, $0 && canDrop(on: row, rows: rows)) })
+        } isTargeted: { target(TableLine.row(row).id, $0 && dragState.drag != nil && canDrop(on: row, rows: rows)) })
     }
 
     @ViewBuilder var footer: some View {
