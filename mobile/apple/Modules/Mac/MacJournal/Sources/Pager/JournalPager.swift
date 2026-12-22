@@ -23,6 +23,7 @@ struct JournalPager<Page: View>: NSViewRepresentable {
         link.view = view
         view.paper = paper
         view.topInset = topInset
+        view.strip.reducesMotion = environment.accessibilityReduceMotion
         view.onTurn = onTurn
         view.page = { content, slot, isInView in
             AnyView(page(content, slot, isInView).environment(\.self, environment))

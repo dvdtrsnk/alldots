@@ -18,7 +18,7 @@ extension JournalAxisNSView {
         let isThere = rowViews.allSatisfy { row in
             abs(row.offset - row.track.position(of: target) * row.kind.cellWidth) < Self.restTolerance
         }
-        guard !isThere, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard !isThere, !reducesMotion else {
             place(at: target)
             return rest()
         }

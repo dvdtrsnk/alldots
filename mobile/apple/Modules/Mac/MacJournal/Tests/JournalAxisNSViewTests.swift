@@ -40,6 +40,17 @@ final class JournalAxisNSViewTests: XCTestCase {
         XCTAssertEqual(axis.cursor.map(JournalDay.day(at:)), "2026-03-16", "Its windows are not there")
     }
 
+    func testWithReduceMotionTheAxisMovesAtOnce() throws {
+        let axis = makeAxis(selection: march)
+        let target = try XCTUnwrap(JournalDay.epochDay("2025-05-01"))
+        axis.animate(to: target)
+        XCTAssertNotNil(axis.motion)
+        axis.reducesMotion = true
+        axis.animate(to: target + 40)
+        XCTAssertNil(axis.motion)
+        XCTAssertEqual(axis.cursor, target + 40)
+    }
+
     // MARK: - Dragging
     func testADragGoesOnFromWhereItIsWhenTheWindowMovesUnderThePointer() throws {
         let axis = makeAxis(selection: march)
@@ -79,6 +90,24 @@ final class JournalAxisNSViewTests: XCTestCase {
         XCTAssertNil(axis.rowViews[1].cell(at: -1))
     }
 
+    // MARK: - Appearance
+    func testEveryPeriodTakesTheColorsOfTheNewAppearance() throws {
+        let axis = makeAxis(selection: march)
+        axis.appearance = NSAppearance(named: .aqua)
+        axis.rowViews.forEach { $0.viewDidChangeEffectiveAppearance() }
+        let light = try drawnColors(of: axis)
+        // The faces that wait for a period while the appearance changes are not left behind.
+        axis.place(at: try XCTUnwrap(JournalDay.epochDay("2025-03-16")))
+        axis.appearance = NSAppearance(named: .darkAqua)
+        axis.rowViews.forEach { $0.viewDidChangeEffectiveAppearance() }
+        axis.place(at: try XCTUnwrap(JournalDay.epochDay("2026-03-16")))
+        let dark = try drawnColors(of: axis)
+        XCTAssertEqual(light.keys.sorted(), dark.keys.sorted())
+        for (period, color) in dark {
+            XCTAssertNotEqual(color, light[period], period)
+        }
+    }
+
     // MARK: - Accessibility
     func testAPeriodInViewIsAButtonThatSelectsIt() throws {
         let axis = makeAxis(selection: march)
@@ -93,6 +122,17 @@ final class JournalAxisNSViewTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    /// The color each period in view is written in, as a text layer compares it.
+    private func drawnColors(of axis: JournalAxisNSView) throws -> [String: NSColor] {
+        var colors: [String: NSColor] = [:]
+        for face in axis.rowViews[1].shown.values {
+            let string = try XCTUnwrap(face.text.string as? NSAttributedString)
+            let start = try XCTUnwrap(face.cell?.start)
+            colors[start] = string.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        }
+        return colors
+    }
+
     /// The pointer over the row of years.
     private func event(_ type: NSEvent.EventType, at place: CGFloat) throws -> NSEvent {
         // Measured from the bottom, as in a window.
