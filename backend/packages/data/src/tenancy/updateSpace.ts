@@ -4,7 +4,12 @@ import { isSupportedLocale, type SupportedLocale } from "../auth/locales.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
-import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../systemSettings.js";
+import { enqueueTenantSearchReindex } from "../search/itemSearchFanout.js";
+import {
+  getSystemSettingsDatabaseId,
+  getSystemSettingsItemId,
+  SPACE_SETTINGS_OWNER_PROCESS,
+} from "../systemSettings.js";
 import { assertValidTimezone } from "../timezone.js";
 import { normalizeSpaceName } from "./createSpace.js";
 import { lockSpaceForMembershipChange, lockSpaceMemberships, requireSpaceOwner } from "./membershipsStore.js";
@@ -65,7 +70,8 @@ export function parseSpaceUpdate(body: Readonly<Record<string, unknown>>): Space
 /**
  * Changes the profile and the time zone of a space for its owner, in one transaction in the space's scope. The space
  * id is a claim until the transaction has locked the `active` space and the actor's owner membership, which happens
- * before any row of the space is read.
+ * before any row of the space is read. A changed locale queues the rebuild of the space's search documents, which hold
+ * option labels in it.
  */
 export async function updateSpace(
   pool: Pool,
@@ -76,7 +82,10 @@ export async function updateSpace(
     withTransaction(pool, async (client) => {
       await lockSpaceForMembershipChange(client, input.spaceId);
       requireSpaceOwner(await lockSpaceMemberships(client, input.spaceId, [input.actorUserId]), input.actorUserId);
-      if (Object.keys(profile).length > 0) await updateSpaceProfile(client, profile);
+      if (Object.keys(profile).length > 0) {
+        const { localeChanged } = await updateSpaceProfile(client, profile);
+        if (localeChanged) await enqueueTenantSearchReindex(client);
+      }
       if (timezone !== undefined) {
         await updateItemWithClient(
           client,
@@ -85,7 +94,11 @@ export async function updateSpace(
             itemId: await getSystemSettingsItemId(client),
             propertiesPatch: { timezone },
           },
-          { actingUserId: input.actorUserId },
+          {
+            actingUserId: input.actorUserId,
+            allowedSystemKeys: ["timezone"],
+            systemOwnerProcess: SPACE_SETTINGS_OWNER_PROCESS,
+          },
         );
       }
     }),

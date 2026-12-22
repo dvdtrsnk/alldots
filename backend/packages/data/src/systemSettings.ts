@@ -6,6 +6,8 @@ import type { Queryable } from "./db/pool.js";
 /** The singleton "System settings" database (seed/seedSystem.ts). */
 export const SYSTEM_SETTINGS_MODULE_ID = "systemSettings";
 export const DEFAULT_TIMEZONE = "Europe/Prague";
+/** Owner of every System settings property of a space; `updateSpace` is the one writer (`tenancy/spaceSettingsGuard.ts`). */
+export const SPACE_SETTINGS_OWNER_PROCESS = "spaceSettings";
 
 export async function getSystemSettingsDatabaseId(client: Queryable): Promise<string> {
   const { rows } = await client.query<{ id: string }>(

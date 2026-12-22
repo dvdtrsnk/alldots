@@ -6,6 +6,8 @@ import { createUser } from "../auth/usersStore.js";
 import { createPool, withTransaction } from "../db/pool.js";
 import { runSeed } from "../db/runSeed.js";
 import { ValidationError } from "../errors.js";
+import { KNOWN_OWNER_PROCESS_IDS } from "../manifest/knownActionIds.js";
+import { findOrphanedOwnerProcessIds } from "../manifest/moduleRegistryDriftCheck.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { listUserSpaces } from "../tenancy/spaceProfilesStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
@@ -230,6 +232,34 @@ describe("space provisioning", () => {
         { module_key: "recipes", enabled: false },
         { module_key: "transcripts", enabled: true },
       ]);
+    });
+
+    it("owns its settings itself, by a process the drift check knows, while a person owns theirs", async () => {
+      const owner = await newOwner("en");
+      const spaceId = await createSpace(dataPool, { ownerUserId: owner.userId, name: "Family" });
+      const settingsOwners = async (tenantId: string) =>
+        (
+          await adminPool.query<{ key: string; owner: string; owner_process: string | null }>(
+            `SELECT p.key, p.owner, p.owner_process FROM properties p JOIN databases d ON d.id = p.database_id
+              WHERE d.tenant_id = $1 AND d.owner_module_id = 'systemSettings' AND p.key IN ('name', 'timezone')
+              ORDER BY p.key`,
+            [tenantId],
+          )
+        ).rows;
+
+      expect(await settingsOwners(spaceId)).toEqual([
+        { key: "name", owner: "system", owner_process: "spaceSettings" },
+        { key: "timezone", owner: "system", owner_process: "spaceSettings" },
+      ]);
+      expect(await settingsOwners(owner.tenantId)).toEqual([
+        { key: "name", owner: "user", owner_process: null },
+        { key: "timezone", owner: "user", owner_process: null },
+      ]);
+      expect(
+        await runInTenant(spaceId, () =>
+          withTransaction(dataPool, (client) => findOrphanedOwnerProcessIds(client, KNOWN_OWNER_PROCESS_IDS)),
+        ),
+      ).toEqual([]);
     });
 
     it("attaches every heartbeat to the Calendars project and leaves the transcription trigger without an attachments relation", async () => {

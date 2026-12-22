@@ -144,7 +144,10 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   from the session, and the data layer decides from the membership or invitation rows it reads itself, under the
   locks below wherever it writes. Changing the profile
   and the time zone runs in the space's scope; the time zone is written to the System settings item through the
-  choke point. The owner's own row is changed only by a transfer, which makes the chosen active member the owner
+  choke point, and this route is that item's only writer (see *Space provisioning*). A `locale` that differs from the stored one queues the
+  rebuild of the space's search documents (`enqueueTenantSearchReindex`) in the same transaction, because they hold
+  option labels in the tenant's language; `PATCH /api/account/profile` does the same for a personal tenant. The owner's
+  own row is changed only by a transfer, which makes the chosen active member the owner
   and the previous owner an `editor` in one transaction (409 `space_member_is_owner` for any other change that
   names the owner). A transfer's transaction runs in the space's scope and also moves what the previous owner held for
   the space's agents to the new owner: runs, pending and unexecuted approval requests, their notifications,
@@ -196,6 +199,14 @@ the `mcpServers` database, without an owning project and so without agent instru
 project guidance, Library, Email, the Inbox pipeline and its default types, the "MCP" project, the Invitations database,
 Recipes, Sleep, Journal or Health records. `seedSystem` chooses between this seed and the personal one by
 `getTenantKind` (`seed/seedSystem.ts`), under the same per-tenant advisory lock and tenant admission rule.
+
+The settings item of a space has one writer, the owner's `PATCH /api/spaces/:spaceId`. Its `name` and `timezone` are
+system properties of the process `spaceSettings`, which `updateSpace` names for the zone, so the choke point refuses
+every person, the owner included, and every agent the create and the change of an item of that database with 403
+`owner_violation`. A delete hook and a restore pre-lock hook (`tenancy/spaceSettingsGuard.ts`) refuse its trash and its
+restore with the same answer, and a delete approval guard refuses an agent's delete before an approval request exists.
+An item that cannot be trashed is never purged. In a personal tenant both properties are the user's and the item routes
+write them.
 
 `createSpace(pool, { ownerUserId, name })` (`tenancy/createSpace.ts`) creates a space in this order:
 

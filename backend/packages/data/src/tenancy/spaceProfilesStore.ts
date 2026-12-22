@@ -47,11 +47,14 @@ export async function insertSpaceProfile(
   await client.query("INSERT INTO space_profiles (name, locale) VALUES ($1, $2)", [profile.name, profile.locale]);
 }
 
-/** Rewrites the profile of the space in scope with the fields of `update` that are present. */
+/**
+ * Rewrites the profile of the space in scope with the fields of `update` that are present. Reports whether the stored
+ * locale changed, judged under the row's lock.
+ */
 export async function updateSpaceProfile(
   client: PoolClient,
   update: { name?: string; locale?: SupportedLocale; color?: string | null; icon?: string | null },
-): Promise<void> {
+): Promise<{ localeChanged: boolean }> {
   const { rows } = await client.query<SpaceProfileDbRow>(
     "SELECT name, locale, color, icon FROM space_profiles FOR UPDATE",
   );
@@ -71,6 +74,7 @@ export async function updateSpaceProfile(
     ]),
     "space profile update",
   );
+  return { localeChanged: next.locale !== current.locale };
 }
 
 /** Reads the space in its own scope; the caller may be in a system scope or none. */

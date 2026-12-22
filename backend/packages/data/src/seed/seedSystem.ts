@@ -12,7 +12,7 @@ import { createViewTypeRegistry, type ViewTypeRegistry } from "../chokePoint/vie
 import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { DRIFT_CHECK_ACTION_ID } from "../manifest/driftCheck.js";
 import { MODULE_REGISTRY_CHECK_DRIFT_ACTION_ID } from "../manifest/moduleRegistryDriftCheck.js";
-import { DEFAULT_TIMEZONE, SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
+import { DEFAULT_TIMEZONE, SPACE_SETTINGS_OWNER_PROCESS, SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
 import { registerTemporalSwitcherViewType } from "../views/temporalSwitcherViewType.js";
 import { registerLibraryGridViewType } from "../views/libraryGridViewType.js";
 import { registerMailboxClientViewType } from "../views/mailboxClientViewType.js";
@@ -393,7 +393,8 @@ async function seedSpaceInTransaction(
     name: "Name",
     type: "text",
     locked: true,
-    owner: "user",
+    owner: "system",
+    ownerProcess: SPACE_SETTINGS_OWNER_PROCESS,
   });
   await propertiesStore.createProperty(client, {
     databaseId: settingsDb.id,
@@ -401,7 +402,8 @@ async function seedSpaceInTransaction(
     name: "Timezone",
     type: "text",
     locked: true,
-    owner: "user",
+    owner: "system",
+    ownerProcess: SPACE_SETTINGS_OWNER_PROCESS,
   });
   await itemsStore.insertItem(client, {
     databaseId: settingsDb.id,
