@@ -19,6 +19,9 @@ public struct MacKeyPress: Equatable, Sendable {
     public let isCommand: Bool
     public let isOption: Bool
     public let isControl: Bool
+    /// Whether the key is held down and this is not its first press. What moves takes these too; what decides or
+    /// deletes does not.
+    public let isRepeat: Bool
     /// Whether no modifier but Shift is held.
     public var isPlain: Bool { !isCommand && !isOption && !isControl }
 
@@ -28,13 +31,15 @@ public struct MacKeyPress: Equatable, Sendable {
         isShift: Bool = false,
         isCommand: Bool = false,
         isOption: Bool = false,
-        isControl: Bool = false
+        isControl: Bool = false,
+        isRepeat: Bool = false
     ) {
         self.key = key
         self.isShift = isShift
         self.isCommand = isCommand
         self.isOption = isOption
         self.isControl = isControl
+        self.isRepeat = isRepeat
     }
 
     init?(event: NSEvent) {
@@ -45,7 +50,8 @@ public struct MacKeyPress: Equatable, Sendable {
             isShift: flags.contains(.shift),
             isCommand: flags.contains(.command),
             isOption: flags.contains(.option),
-            isControl: flags.contains(.control)
+            isControl: flags.contains(.control),
+            isRepeat: event.isARepeat
         )
     }
 
