@@ -1,4 +1,5 @@
 import CoreKit
+import Foundation
 import MacKit
 
 /// The shell of one page. It acts on the place the page is in, whatever is in front meanwhile: a page that leaves when
