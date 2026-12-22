@@ -105,18 +105,12 @@ private extension SharedCalendarScreenModel {
     }
 
     static func gesture(_ action: CalendarGesture) -> any SharedSDK.CalendarAction {
+        drag(action) ?? inPlace(action)
+    }
+
+    /// Carrying an item or one of its edges; nil for any other gesture.
+    static func drag(_ action: CalendarGesture) -> (any SharedSDK.CalendarAction)? {
         switch action {
-        case .tap(let id): SharedSDK.CalendarActionGestureTap(itemId: id)
-        case .tapBackground: SharedSDK.CalendarActionGestureTapBackground.shared
-        case .select(let id): SharedSDK.CalendarActionGestureSelect(itemId: id)
-        case .toggleDone(let id, let inEventId):
-            SharedSDK.CalendarActionGestureToggleDone(itemId: id, inEventId: inEventId)
-        case .skipTask(let id, let inEventId): SharedSDK.CalendarActionGestureSkipTask(itemId: id, inEventId: inEventId)
-        case .pullFromEvent(let id, let day, let rawStart, let overAllDayRow):
-            SharedSDK.CalendarActionGesturePullFromEvent(
-                itemId: id, day: day, rawStart: Int32(rawStart), overAllDayRow: overAllDayRow
-            )
-        case .moveToEvent(let id, let eventId): SharedSDK.CalendarActionGestureMoveToEvent(itemId: id, eventId: eventId)
         case .dragMove(let id, let day, let rawStart, let overAllDayRow, let overEventId):
             SharedSDK.CalendarActionGestureDragMove(
                 itemId: id,
@@ -135,6 +129,23 @@ private extension SharedCalendarScreenModel {
             )
         case .dragResize(let id, let edge, let raw):
             SharedSDK.CalendarActionGestureDragResize(itemId: id, edge: edge.shared, rawMinutes: Int32(raw))
+        default: nil
+        }
+    }
+
+    static func inPlace(_ action: CalendarGesture) -> any SharedSDK.CalendarAction {
+        switch action {
+        case .tap(let id): SharedSDK.CalendarActionGestureTap(itemId: id)
+        case .tapBackground: SharedSDK.CalendarActionGestureTapBackground.shared
+        case .select(let id): SharedSDK.CalendarActionGestureSelect(itemId: id)
+        case .toggleDone(let id, let inEventId):
+            SharedSDK.CalendarActionGestureToggleDone(itemId: id, inEventId: inEventId)
+        case .skipTask(let id, let inEventId): SharedSDK.CalendarActionGestureSkipTask(itemId: id, inEventId: inEventId)
+        case .pullFromEvent(let id, let day, let rawStart, let overAllDayRow):
+            SharedSDK.CalendarActionGesturePullFromEvent(
+                itemId: id, day: day, rawStart: Int32(rawStart), overAllDayRow: overAllDayRow
+            )
+        case .moveToEvent(let id, let eventId): SharedSDK.CalendarActionGestureMoveToEvent(itemId: id, eventId: eventId)
         case .endDrag(let commit): SharedSDK.CalendarActionGestureEndDrag(commit: commit)
         case .applyScope(let scope): SharedSDK.CalendarActionGestureApplyScope(scope: scope.shared)
         case .cancelScope: SharedSDK.CalendarActionGestureCancelScope.shared
@@ -142,6 +153,7 @@ private extension SharedCalendarScreenModel {
             SharedSDK.CalendarActionGestureSleepDrag(night: night, edge: edge?.shared, deltaMinutes: Int32(delta))
         case .endSleepDrag(let commit): SharedSDK.CalendarActionGestureEndSleepDrag(commit: commit)
         case .moveToDay(let id, let day): SharedSDK.CalendarActionGestureMoveToDay(itemId: id, day: day)
+        case .dragMove, .dragToDay, .dragEdge, .dragResize: preconditionFailure("drag(_:) maps these")
         }
     }
 

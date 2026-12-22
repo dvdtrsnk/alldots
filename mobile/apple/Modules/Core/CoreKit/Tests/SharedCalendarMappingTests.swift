@@ -301,7 +301,9 @@ private extension SharedCalendarMappingTests {
         )
         XCTAssertEqual([timed.itemId, timed.day], ["g", "2026-10-18"])
         XCTAssertEqual(timed.rawStart, 610)
-        let whole = SharedCalendarScreenModel.action(.gesture(.dragToDay(itemId: "g", day: "2026-10-18", rawStart: nil)))
+        let whole = SharedCalendarScreenModel.action(
+            .gesture(.dragToDay(itemId: "g", day: "2026-10-18", rawStart: nil))
+        )
         XCTAssertNil(try XCTUnwrap(whole as? SharedSDK.CalendarActionGestureDragToDay).rawStart)
         let edge = try XCTUnwrap(
             SharedCalendarScreenModel.action(

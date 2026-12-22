@@ -214,8 +214,7 @@ extension CalendarDrag {
             startMinutes: drag.startMinutes.map { Int(truncating: $0) },
             endMinutes: drag.endMinutes.map { Int(truncating: $0) },
             intoEventId: drag.intoEventId,
-            committing: drag.committing,
-            endDate: drag.endDate
+            committing: drag.committing, endDate: drag.endDate
         )
     }
 }
