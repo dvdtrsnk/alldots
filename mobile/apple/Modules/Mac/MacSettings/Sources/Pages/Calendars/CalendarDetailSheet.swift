@@ -9,6 +9,7 @@ struct CalendarDetailSheet: View {
     // MARK: - Dependencies
     let calendar: CalendarRow
     @ObservedObject var store: CalendarListStore
+    let sync: SyncStatusStore
     let send: (CalendarListAction) -> Void
     let close: () -> Void
 
@@ -63,8 +64,9 @@ struct CalendarDetailSheet: View {
         } message: {
             Text(verbatim: $0.words)
         }
-        // The page cannot show it under this sheet.
+        // The page cannot show them under this sheet.
         .settingsFailure("profile.failed.title", store.state.failedChange) { store.send(.dismissProblem) }
+        .modifier(RefusalAlert(sync: sync))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSettingsIdentifiers.calendarDetail)
     }

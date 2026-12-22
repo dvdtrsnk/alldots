@@ -112,6 +112,15 @@ final class MacAppComposition: ObservableObject {
         passwordReset = link
         return true
     }
+
+    /// The server the new password of `link` is sent to. A Debug build takes another one from its launch argument
+    /// `-AlldotsDebugResetServer <url>`, because every link names the production server.
+    static func resetServer(of link: PasswordResetLink) -> String {
+        #if DEBUG
+        if let server = UserDefaults.standard.string(forKey: "AlldotsDebugResetServer") { return server }
+        #endif
+        return link.serverUrl
+    }
 }
 
 // MARK: - Session

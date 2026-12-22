@@ -11,6 +11,7 @@ struct CalendarsPage: View {
 
     // MARK: - Dependencies
     @StateObject private var store: CalendarListStore
+    private let sync: SyncStatusStore
     @Environment(\.macNavigator)
     private var navigator
     @StateObject private var writes = CalendarWrites()
@@ -21,7 +22,8 @@ struct CalendarsPage: View {
     @State private var beforeAdding: Set<String>?
 
     // MARK: - Init
-    init(models: any ScreenModelFactory) {
+    init(models: any ScreenModelFactory, sync: SyncStatusStore) {
+        self.sync = sync
         _store = StateObject(wrappedValue: ScreenStore(models.makeCalendarList()))
     }
 
@@ -42,7 +44,9 @@ struct CalendarsPage: View {
             }
             .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { closeDetail() } })) {
                 if let detail {
-                    CalendarDetailSheet(calendar: detail, store: store, send: send, close: closeDetail)
+                    CalendarDetailSheet(
+                        calendar: detail, store: store, sync: sync, send: send, close: closeDetail
+                    )
                 }
             }
             .settingsFailure(
@@ -234,5 +238,5 @@ private struct CalendarSettingsRow: View {
             accounts: [CalendarAccountSection(id: "m1", name: "Gmail", provider: "gmail", status: .ok)]
         ))
     }
-    return CalendarsPage(models: models).frame(width: 600, height: 520)
+    return CalendarsPage(models: models, sync: ScreenStore(models.makeSyncStatus())).frame(width: 600, height: 520)
 }

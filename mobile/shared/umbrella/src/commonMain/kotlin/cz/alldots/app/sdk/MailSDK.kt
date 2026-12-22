@@ -60,6 +60,7 @@ class MailSDK internal constructor(
             mailboxes,
             IndexMailHistory(HttpMailHistoryRepository(api), ImapMailHistorySource()),
             sync,
+            api.changes.events,
         ),
     )
 

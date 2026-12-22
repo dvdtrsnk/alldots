@@ -19,7 +19,11 @@ public struct MacSettingsView: View {
     /// The internet accounts, kept while the window is open: the older mail of an account just added is indexed from
     /// here for as long as the model lives.
     @StateObject private var accounts: InternetAccountsStore
+    /// The changes the server refused after the device had shown them as made.
+    @StateObject private var sync: SyncStatusStore
     @State private var moduleFailure: Failed?
+    /// How many times a refusal came, which makes the page that shows the refused value read the stored one.
+    @State private var refusals = 0
     @State private var trashHasSelection = false
 
     // MARK: - Init
@@ -28,6 +32,7 @@ public struct MacSettingsView: View {
         self.models = models
         _profile = StateObject(wrappedValue: ScreenStore(models.makeProfile()))
         _accounts = StateObject(wrappedValue: ScreenStore(models.makeInternetAccounts()))
+        _sync = StateObject(wrappedValue: ScreenStore(models.makeSyncStatus()))
         _modules = StateObject(wrappedValue: ScreenStore(models.makeAppModulesSettings()))
     }
 
@@ -56,6 +61,11 @@ public struct MacSettingsView: View {
             case .failed(let kind): moduleFailure = Failed(kind: kind)
             }
         }
+        .observing(sync)
+        .onChange(of: sync.state.refused) { old, new in
+            if RefusalAlert.newRefusal(in: new, after: old) != nil { refusals += 1 }
+        }
+        .modifier(RefusalAlert(sync: sync))
         .settingsFailure("profile.failed.title", moduleFailure) { moduleFailure = nil }
         .settingsFailure("profile.failed.title", profile.state.writeFailure) { profile.send(.dismissFailure) }
         .accessibilityElement(children: .contain)
@@ -104,14 +114,14 @@ private extension MacSettingsView {
         case .profile: ProfilePage(store: profile) { selection = $0 }
         case .internetAccounts: InternetAccountsPage(store: accounts) { selection = $0 }
         case .internetAccount(let id): InternetAccountPage(accountId: id, models: models) { selection = $0 }
-        case .calendars: CalendarsPage(models: models)
-        case .notifications: NotificationsPage(models: models)
+        case .calendars: CalendarsPage(models: models, sync: sync)
+        case .notifications: NotificationsPage(models: models).id(refusals)
         case .appearance: AppearancePage()
         case .modules: ModulesPage(store: modules) { selection = $0 }
         case .devices: DevicesPage(models: models)
         case .aiUsage: UsagePage(models: models)
         case .semp: SempSettingsPage(store: profile)
-        case .appBlocking: AppBlockingPage(models: models) { selection = $0 }
+        case .appBlocking: AppBlockingPage(models: models) { selection = $0 }.id(refusals)
         case .trash: TrashList(models: models, hasSelection: $trashHasSelection)
         case .about: AboutPage(models: models, profile: profile.state)
         }

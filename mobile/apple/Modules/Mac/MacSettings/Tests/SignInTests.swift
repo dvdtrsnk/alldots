@@ -44,6 +44,15 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(InternetAccountSignIn(failed), .failed)
     }
 
+    func testASignInSharesThePersonsBrowserUnlessItIsStartedWithThePrivateOne() throws {
+        let name = "SignInTests.browser"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertNil(SystemSignIn.browserSession(in: defaults))
+        defaults.set(true, forKey: "AlldotsDebugPrivateBrowser")
+        XCTAssertNotNil(SystemSignIn.browserSession(in: defaults))
+    }
+
     func testAnAddressThatIsNoAddressOpensNothing() async {
         let outcome = await system(browser: .success("alldots://oauth")).openBrowser("")
         XCTAssertEqual(outcome, .failed)

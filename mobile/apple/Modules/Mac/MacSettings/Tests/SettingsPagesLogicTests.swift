@@ -75,6 +75,14 @@ final class SettingsPagesLogicTests: XCTestCase {
         XCTAssertTrue(words(4, 2, 3).contains("(2) get cancellations (3)"))
     }
 
+    // MARK: - Refusals
+    func testARefusalIsToldOnceAndNotWhenAnotherOneIsDiscarded() {
+        let change = { RefusedChange(id: $0, title: nil, kind: .changed, reason: .rejected) }
+        XCTAssertEqual(RefusalAlert.newRefusal(in: [change("a"), change("b")], after: [change("a")])?.id, "b")
+        XCTAssertNil(RefusalAlert.newRefusal(in: [change("a")], after: [change("a"), change("b")]))
+        XCTAssertNil(RefusalAlert.newRefusal(in: [], after: [change("a")]))
+    }
+
     // MARK: - Writes
     func testCalendarChangesWaitForTheOneBeforeAndForARefusalToBeSeen() {
         let model = ScriptedCalendarListScreenModel(state: CalendarListState(phase: .content, busy: true))
