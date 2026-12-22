@@ -1,6 +1,7 @@
 import path from "node:path";
 import pg from "pg";
-import { afterAll, expect } from "vitest";
+import { afterAll, afterEach, expect } from "vitest";
+import { endLeftoverWork } from "./leftoverWork.js";
 import {
   CLONE_LOCK_KEY,
   CLUSTER_LOCK_KEY,
@@ -17,6 +18,7 @@ import {
  * - Holds a cluster lock for the whole file: shared for ordinary files, exclusive for the files in
  *   `clusterExclusiveFiles.json`, which change cluster-wide state (roles and their passwords) that every worker sees.
  *   Postgres queues lock requests in order, so a waiting exclusive file is not starved by later shared ones.
+ * - After a failed test, ends what its body still runs in the worker's database, before the next test's `beforeEach`.
  *
  * docs/architecture/testing.md#parallel-integration-workers
  */
@@ -68,7 +70,12 @@ async function setUpWorkerDatabase(): Promise<void> {
 
   const url = new URL(adminUrl);
   url.pathname = `/${name}`;
-  process.env.TEST_DATABASE_URL = url.toString();
+  const databaseUrl = url.toString();
+  process.env.TEST_DATABASE_URL = databaseUrl;
+
+  afterEach(async ({ task }) => {
+    if (task.result?.state === "fail") await endLeftoverWork(databaseUrl);
+  });
 
   // Ending the session releases the lock; a crashed worker's session ends with it.
   afterAll(async () => {

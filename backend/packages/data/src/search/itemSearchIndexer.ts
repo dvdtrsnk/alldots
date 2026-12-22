@@ -49,7 +49,12 @@ interface RelatedTitleDbRow {
   title: unknown;
 }
 
-/** Batches both directions using the property on the source item's side of the definition. */
+/**
+ * Batches both directions using the property on the source item's side of the definition. The join order is fixed,
+ * because a planner without statistics would start from the tenant's items: `MATERIALIZED` reads the source items'
+ * edges first, through one index per direction, and `OFFSET 0` looks each linked item up by its id. An edge from an
+ * item to itself is only in the first half.
+ */
 async function relatedTitles(
   client: PoolClient,
   sourceIds: string[],
@@ -59,20 +64,31 @@ async function relatedTitles(
 ): Promise<RelatedTitleDbRow[]> {
   if (sourceIds.length === 0) return [];
   const { rows } = await client.query<RelatedTitleDbRow>(
-    `SELECT target.id, target_db.owner_module_id, target.properties -> title_property.key AS title
-     FROM items source
-     JOIN item_relations edge ON edge.item_a = source.id OR edge.item_b = source.id
+    `WITH edge AS MATERIALIZED (
+       SELECT source.id AS source_id, source.database_id AS source_database_id,
+              own.relation_definition_id, own.item_b AS target_id, true AS from_side_a
+       FROM items source JOIN item_relations own ON own.item_a = source.id
+       WHERE source.id = ANY($1::uuid[]) AND source.database_id = ANY($2::uuid[]) AND source.deleted_at IS NULL
+       UNION ALL
+       SELECT source.id, source.database_id, own.relation_definition_id, own.item_a, false
+       FROM items source JOIN item_relations own ON own.item_b = source.id AND own.item_a <> own.item_b
+       WHERE source.id = ANY($1::uuid[]) AND source.database_id = ANY($2::uuid[]) AND source.deleted_at IS NULL
+     )
+     SELECT target.id, target_db.owner_module_id, target.properties -> title_property.key AS title
+     FROM edge
+     CROSS JOIN LATERAL (
+       SELECT linked.id, linked.database_id, linked.properties FROM items linked
+       WHERE linked.id = edge.target_id AND linked.database_id = ANY($2::uuid[]) AND linked.deleted_at IS NULL
+       OFFSET 0
+     ) target
      JOIN relation_definitions definition ON definition.id = edge.relation_definition_id
      JOIN properties source_property
-       ON source_property.id = CASE WHEN edge.item_a = source.id THEN definition.property_id_a ELSE definition.property_id_b END
-       AND source_property.database_id = source.database_id AND source_property.type = 'relation'
-     JOIN items target ON target.id = CASE WHEN edge.item_a = source.id THEN edge.item_b ELSE edge.item_a END
-       AND target.database_id = ANY($2::uuid[]) AND target.deleted_at IS NULL
+       ON source_property.id = CASE WHEN edge.from_side_a THEN definition.property_id_a ELSE definition.property_id_b END
+       AND source_property.database_id = edge.source_database_id AND source_property.type = 'relation'
      JOIN databases target_db ON target_db.id = target.database_id
      JOIN properties title_property ON title_property.database_id = target.database_id AND title_property.type = 'title'
-     WHERE source.id = ANY($1::uuid[]) AND source.database_id = ANY($2::uuid[]) AND source.deleted_at IS NULL
-       AND (source_property.key = ANY($3::text[]) OR target_db.owner_module_id = ANY($4::text[]))
-     ORDER BY source.id, source_property.key, target.id, title_property.key`,
+     WHERE source_property.key = ANY($3::text[]) OR target_db.owner_module_id = ANY($4::text[])
+     ORDER BY edge.source_id, source_property.key, target.id, title_property.key`,
     [sourceIds, databaseIds, declaredFields, includedModuleIds],
   );
   return rows;
