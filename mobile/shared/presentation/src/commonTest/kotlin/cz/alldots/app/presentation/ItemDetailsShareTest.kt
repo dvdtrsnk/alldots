@@ -14,6 +14,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -40,6 +41,9 @@ private class FakeEventSharing : EventSharingRepository {
         RepositoryResult.Content(EventShareOutcome.Shared(SharedEvent("s1", "space-e1")))
     val requests = mutableListOf<ShareRequest>()
 
+    /** Holds the answer back until it completes. */
+    var gate: CompletableDeferred<Unit>? = null
+
     override suspend fun share(
         eventId: String,
         spaceId: String,
@@ -47,6 +51,7 @@ private class FakeEventSharing : EventSharingRepository {
         privateDetails: Boolean,
     ): RepositoryResult<EventShareOutcome> {
         requests += ShareRequest(eventId, spaceId, projectId, privateDetails)
+        gate?.await()
         return answer
     }
 }
@@ -229,6 +234,76 @@ class ItemDetailsShareTest : MainDispatcherTest() {
         assertEquals(before.copy(notice = FailureKind.UNAVAILABLE), vm.state.value)
         vm.close()
     }
+
+    @Test fun `the event the share removes does not close the sheet as a deleted one`() = runTest(dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        events.gate = answer
+        val vm = open()
+        val received = mutableListOf<ItemDetailsEffect>()
+        backgroundScope.launch { vm.effects.collect { received += it } }
+
+        vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
+        runCurrent()
+        fake.onLoad = { _, _ -> RepositoryResult.Failure(FailureKind.NOT_FOUND) }
+        fake.serverChanges.emit(Unit)
+        runCurrent()
+        assertTrue(received.isEmpty())
+
+        answer.complete(Unit)
+        runCurrent()
+        fake.serverChanges.emit(Unit)
+        runCurrent()
+
+        assertEquals(listOf<ItemDetailsEffect>(ItemDetailsEffect.SharedToSpace("s1", "space-e1")), received)
+        vm.close()
+    }
+
+    private val unsuccessful = listOf<RepositoryResult<EventShareOutcome>>(
+        RepositoryResult.Content(EventShareOutcome.Refused(EventShareRefusal.NOT_FOUND)),
+        RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+    )
+
+    @Test fun `an event that is gone after a refused or failed share closes the sheet`() = runTest(dispatcher) {
+        for (answer in unsuccessful) {
+            events.answer = answer
+            val vm = open()
+            val received = mutableListOf<ItemDetailsEffect>()
+            backgroundScope.launch { vm.effects.collect { received += it } }
+            vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
+            runCurrent()
+
+            fake.onLoad = { _, _ -> RepositoryResult.Failure(FailureKind.NOT_FOUND) }
+            fake.serverChanges.emit(Unit)
+            runCurrent()
+
+            assertEquals(listOf<ItemDetailsEffect>(ItemDetailsEffect.Deleted), received, "$answer")
+            vm.close()
+        }
+    }
+
+    @Test fun `an event found gone while a share that does not succeed runs closes the sheet afterwards`() =
+        runTest(dispatcher) {
+            for (answer in unsuccessful) {
+                val gate = CompletableDeferred<Unit>()
+                events.answer = answer
+                events.gate = gate
+                val vm = open()
+                val received = mutableListOf<ItemDetailsEffect>()
+                backgroundScope.launch { vm.effects.collect { received += it } }
+                vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
+                runCurrent()
+                fake.onLoad = { _, _ -> RepositoryResult.Failure(FailureKind.NOT_FOUND) }
+                fake.serverChanges.emit(Unit)
+                runCurrent()
+                assertTrue(received.isEmpty(), "$answer")
+
+                gate.complete(Unit)
+                runCurrent()
+
+                assertEquals(listOf<ItemDetailsEffect>(ItemDetailsEffect.Deleted), received, "$answer")
+                vm.close()
+            }
+        }
 
     @Test fun `a second request while one is on its way is dropped`() = runTest(dispatcher) {
         val vm = open()
