@@ -34,7 +34,9 @@ extension ItemDetailsPage {
                 // An event always has a day, and a repeating task keeps one until its repeat is turned off.
                 allowsNoDate: !isEvent && state.repeats == .never,
                 hasTime: false,
-                change: { send(.setDate($0.date)) },
+                change: { new in
+                    if isEvent, let day = new.date { send(.setEventDay(day)) } else { send(.setDate(new.date)) }
+                },
                 close: { openEditor = nil }
             )
         }
@@ -158,6 +160,7 @@ extension ItemDetailsPage {
     @ViewBuilder var eventRows: some View {
         PropertyRow(title: "details.placeLabel", symbol: "mappin.and.ellipse", tint: .green) { placeValue }
         PropertyRow(title: "details.date", symbol: "calendar", tint: .red) { dateValue }
+        PropertyRow(title: "details.lastDay", symbol: "calendar.badge.clock", tint: .red) { lastDayValue }
         PropertyRow(title: "details.allDay", symbol: "sun.max", tint: .orange) {
             PropertySwitch(
                 isOn: Binding(get: { state.allDay }, set: { send(.setAllDay($0)) }),
@@ -168,14 +171,35 @@ extension ItemDetailsPage {
         if !state.allDay {
             PropertyRow(title: "details.time", symbol: "clock", tint: .blue) {
                 TimeField(time: state.timeFrom, identifier: MacTasksIdentifiers.detailsTimeFrom) {
-                    send(.setTimeFrom($0))
+                    send(.setEventStart($0))
                 }
                 Text(verbatim: "–").foregroundStyle(.tertiary)
-                TimeField(time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) { send(.setTimeTo($0)) }
+                TimeField(time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) { send(.setEventEnd($0)) }
                 lasts
             }
         }
         if let rule = state.repeatRule { seriesRows(rule) }
+    }
+
+    /// The day the event ends, when it runs past midnight or over several days.
+    private var lastDayValue: some View {
+        let sameDay = String(localized: "details.lastDay.same", bundle: .module)
+        return PropertyButton(isEmpty: lastDay == nil, identifier: MacTasksIdentifiers.detailsLastDay, action: {
+            openEditor = .lastDay
+        }, label: {
+            Text(verbatim: lastDay.map { WorkFormatting.longDayLabel($0, today: today) } ?? sameDay)
+        })
+        .macPopover(isPresented: isOpen(.lastDay), width: 250) {
+            LastDayEditor(day: lastDay, none: sameDay, symbol: "calendar", earliest: state.date) { day in
+                send(.setEventLastDay(day))
+                openEditor = nil
+            }
+        }
+    }
+
+    /// nil for an event that ends on the day it starts.
+    private var lastDay: String? {
+        state.endDate.flatMap { end in state.date.flatMap { end > $0 ? end : nil } }
     }
 
     @ViewBuilder private var placeValue: some View {
@@ -219,29 +243,45 @@ extension ItemDetailsPage {
                 Text(verbatim: state.seriesEnd.map { WorkFormatting.longDayLabel($0, today: today) }
                     ?? String(localized: "details.repeatEnd.never", bundle: .module))
             })
-            .macPopover(isPresented: isOpen(.seriesEnd), width: 250) { seriesEndEditor }
+            .macPopover(isPresented: isOpen(.seriesEnd), width: 250) {
+                LastDayEditor(
+                    day: state.seriesEnd,
+                    none: String(localized: "details.repeatEnd.never", bundle: .module),
+                    symbol: "infinity",
+                    earliest: state.date
+                ) { day in
+                    send(.setSeriesEnd(day))
+                    openEditor = nil
+                }
+            }
         }
     }
+}
 
-    private var seriesEndEditor: some View {
+/// Picks the day something ends, or none.
+private struct LastDayEditor: View {
+
+    // MARK: - Dependencies
+    let day: String?
+    let none: String
+    let symbol: String
+    let earliest: String?
+    let pick: (String?) -> Void
+
+    // MARK: - Body
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PopoverRow(
-                isPicked: state.seriesEnd == nil,
+                isPicked: day == nil,
                 identifier: MacTasksIdentifiers.dateChoicePrefix + "none",
-                action: {
-                    send(.setSeriesEnd(nil))
-                    openEditor = nil
-                },
+                action: { pick(nil) },
                 label: {
-                    PopoverSymbol(name: "infinity")
-                    Text("details.repeatEnd.never", bundle: .module)
+                    PopoverSymbol(name: symbol)
+                    Text(verbatim: none)
                 }
             )
             PopoverDivider()
-            MiniCalendar(selected: Set([state.seriesEnd].compactMap { $0 }), earliest: state.date) { day in
-                send(.setSeriesEnd(day))
-                openEditor = nil
-            }
+            MiniCalendar(selected: Set([day].compactMap { $0 }), earliest: earliest) { pick($0) }
         }
         .padding(8)
     }
