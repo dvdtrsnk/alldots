@@ -23,8 +23,12 @@ final class MacMainMenu: NSObject {
         self.windows = windows
         self.composition = composition
         super.init()
+        // What changed while a menu was open is built once it closes.
+        let closed = NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification, object: menu)
         windows.changes
             .merge(with: composition.preferences.objectWillChange)
+            .merge(with: composition.$shell.compactMap { $0 }.map(\.placeChanges).switchToLatest())
+            .merge(with: closed.map { _ in })
             .debounce(for: .milliseconds(30), scheduler: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.build() } }
             .store(in: &observations)

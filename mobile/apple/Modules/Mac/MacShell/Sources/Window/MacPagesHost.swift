@@ -67,7 +67,9 @@ final class MacPagesView: NSView {
     private func hideFront() {
         guard let front, let page = pages[front] else { return }
         if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: page.view) {
-            pages[front]?.responder = responder
+            // The editor a text field shares with the others leaves it, so the field itself is asked again.
+            let editor = (responder as? NSTextView).flatMap { $0.isFieldEditor ? $0.delegate as? NSView : nil }
+            pages[front]?.responder = editor ?? responder
             window?.makeFirstResponder(nil)
         }
         page.view.isHidden = true
