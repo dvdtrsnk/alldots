@@ -125,21 +125,13 @@ private extension LaunchCover {
 }
 
 // MARK: - Paper
-/// The paper of the launch storyboard: its two images, laid out as there.
+/// The paper of the launch storyboard, laid out as there.
 private struct LaunchPaper: View {
 
     var body: some View {
         Image(decorative: "LaunchPaper")
             .resizable()
-            .overlay {
-                Image(decorative: "LaunchGrain")
-                    .resizable(resizingMode: .tile)
-                    .frame(width: Self.grainSide, height: Self.grainSide)
-            }
     }
-
-    /// Three tiles of the grain each way, centred, which is more than the longest side of an iPad's screen.
-    private static let grainSide: CGFloat = 1_536
 }
 
 // MARK: - Hold
