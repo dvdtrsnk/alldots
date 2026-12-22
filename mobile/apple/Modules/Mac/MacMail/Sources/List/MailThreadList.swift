@@ -12,6 +12,8 @@ struct MailThreadList: View {
     let folderPurpose: String?
     /// The unsent drafts that belong over the threads.
     let drafts: MailDraftRows?
+    /// Opens the accounts; nil where there is one already.
+    let addAccount: (@MainActor () -> Void)?
     let perform: (MailCommand, [String]) -> Void
 
     private var store: MailThreadsStore { workspace.threads }
@@ -22,7 +24,11 @@ struct MailThreadList: View {
         case .loading: MacStatusView(.loading)
         case .failure(let failure): MacStatusView(.failure(failure) { store.send(.retry) })
         case .content where workspace.rows.isEmpty && drafts?.drafts.isEmpty != false:
-            MacStatusView(.empty(title: Text("mail.empty", bundle: .module), symbol: "tray"))
+            MacStatusView(.empty(
+                title: Text(addAccount == nil ? "mail.empty" : "mail.noAccount", bundle: .module),
+                symbol: "tray",
+                action: addAccount.map { .init(Text("mail.noAccount.add", bundle: .module), run: $0) }
+            ))
         case .content: list
         }
     }
