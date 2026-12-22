@@ -101,7 +101,7 @@ private extension MailMessageView {
                 action: message.remoteImages == .loading
                     ? Text("mail.images.loading", bundle: .module) : Text("mail.images.show", bundle: .module),
                 actionIdentifier: MacMailIdentifiers.messageImagesPrefix + message.id,
-                perform: { send(.loadRemoteImages(emailId: message.id)) }
+                perform: { send(.loadBody(emailId: message.id, remoteImages: true)) }
             )
             .help(mailText("mail.images.reason"))
             .disabled(message.remoteImages == .loading)

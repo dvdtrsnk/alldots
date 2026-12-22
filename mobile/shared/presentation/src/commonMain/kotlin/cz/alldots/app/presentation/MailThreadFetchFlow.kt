@@ -20,8 +20,8 @@ internal class MailThreadFetchFlow(
         private set
 
     fun onAction(action: MailThreadAction.Fetch) = when (action) {
-        is MailThreadAction.LoadBody -> fetchBody(action.emailId)
-        is MailThreadAction.LoadRemoteImages -> loadImages(action.emailId)
+        is MailThreadAction.LoadBody ->
+            if (action.remoteImages) loadImages(action.emailId) else fetchBody(action.emailId)
         is MailThreadAction.SaveAttachment -> saveAttachment(action.emailId, action.attachmentId)
     }
 

@@ -149,11 +149,11 @@ sealed interface MailThreadAction {
     /** What the thread asks the mail provider for: a body, its images, an attachment. */
     sealed interface Fetch : MailThreadAction
 
-    /** Fetches the body of a message that is only at the provider again, after it failed. */
-    data class LoadBody(val emailId: String) : Fetch
-
-    /** Reads the message again with the images that lie on other servers. */
-    data class LoadRemoteImages(val emailId: String) : Fetch
+    /**
+     * Fetches the body of a message that is only at the provider again, after it failed; [remoteImages] reads any
+     * message again with the images that lie on other servers.
+     */
+    data class LoadBody(val emailId: String, val remoteImages: Boolean = false) : Fetch
 
     /** Saves an attachment of a message into Files. */
     data class SaveAttachment(val emailId: String, val attachmentId: String) : Fetch

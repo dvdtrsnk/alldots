@@ -34,11 +34,14 @@ final class MailMacMappingTests: XCTestCase {
 
     @MainActor
     func testTheThreadActionsMap() throws {
-        let images = try XCTUnwrap(
-            SharedMailThreadScreenModel.action(.loadRemoteImages(emailId: "e1"))
-                as? SharedSDK.MailThreadActionLoadRemoteImages
-        )
-        XCTAssertEqual(images.emailId, "e1")
+        for wanted in [true, false] {
+            let body = try XCTUnwrap(
+                SharedMailThreadScreenModel.action(.loadBody(emailId: "e1", remoteImages: wanted))
+                    as? SharedSDK.MailThreadActionLoadBody
+            )
+            XCTAssertEqual(body.emailId, "e1")
+            XCTAssertEqual(body.remoteImages, wanted)
+        }
         let draft = try XCTUnwrap(
             SharedMailThreadScreenModel.action(.showDraft(draftId: "d1")) as? SharedSDK.MailThreadActionShowDraft
         )

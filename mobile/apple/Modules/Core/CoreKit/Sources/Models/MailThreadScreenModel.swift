@@ -310,10 +310,9 @@ public enum MailThreadAction: Equatable, Sendable {
     case reload
     /// Opens or closes a message; opening one whose body is only at the mail provider fetches it.
     case toggleMessage(emailId: String)
-    /// Fetches the body of a message that is only at the mail provider again, after it failed.
-    case loadBody(emailId: String)
-    /// Reads the message again with the images that lie on other servers.
-    case loadRemoteImages(emailId: String)
+    /// Fetches the body of a message that is only at the mail provider again, after it failed; `remoteImages` reads any
+    /// message again with the images that lie on other servers.
+    case loadBody(emailId: String, remoteImages: Bool = false)
     /// Marks the thread unread and closes the screen, whose opening had marked it read.
     case markUnread
     /// Saves an attachment of a message into Files.
