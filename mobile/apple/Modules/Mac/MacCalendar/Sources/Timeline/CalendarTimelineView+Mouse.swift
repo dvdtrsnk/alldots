@@ -165,24 +165,22 @@ extension CalendarTimelineView {
             guard hypot(point.x - press.start.x, point.y - press.start.y) > 3 else { return }
             press.isDragging = true
             if case .item(let item, let edge) = press.what {
-                guard item.isMovable else {
+                guard item.isMovable || item.sempTarget != nil else {
                     self.press = nil
                     return
                 }
-                press.isCopying = event.modifierFlags.contains(.option) && edge == nil && item.kind != .trace
+                press.isCopying = item.isMovable && event.modifierFlags.contains(.option) && edge == nil
+                    && item.kind != .trace
             }
             self.press = press
             startAutoscroll()
         }
-        // Beside the calendar an item is not moved in time any more, it is on its way to Semp.
-        if case .item(let item, edge: nil) = press.what, let target = item.sempTarget, isBeside(point) {
+        if case .item(let item, edge: nil) = press.what, let target = item.sempTarget, isOutside(point) {
             _ = cancelDrag()
             return beginSempDrag(target, event: event)
         }
         follow(point)
     }
-
-    private func isBeside(_ point: CGPoint) -> Bool { point.x < bounds.minX - 12 || point.x > bounds.maxX + 12 }
 
     override func mouseUp(with event: NSEvent) {
         stopAutoscroll()

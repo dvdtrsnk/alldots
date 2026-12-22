@@ -8,7 +8,7 @@ extension CalendarTimelineView {
     func follow(_ point: CGPoint) {
         guard let press, press.isDragging else { return }
         switch press.what {
-        case .item(let item, let edge): carry(item, edge: edge, to: point, press: press)
+        case .item(let item, let edge): if item.isMovable { carry(item, edge: edge, to: point, press: press) }
         case .taskRow(let task, _): carry(task, to: point)
         case .empty(let minutes): stretchDraft(from: minutes, to: point, press: press)
         case .emptyStrip:
@@ -117,6 +117,7 @@ extension CalendarTimelineView {
     func drop(_ press: TimelinePress, at point: CGPoint) {
         switch press.what {
         case .item(let item, _):
+            guard item.isMovable else { return }
             actions?.endDrag(commit: !press.isCopying)
             guard press.isCopying, let drag = input.drag, let day = CalDay(key: drag.date) else { return }
             actions?.copy(item, to: day, minutes: drag.startMinutes, allDay: drag.allDay)
@@ -190,6 +191,7 @@ extension CalendarTimelineView {
         guard let window, var press, press.isDragging, motion == nil else { return }
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         if case .divider = press.what { return }
+        if case .item(let item, _) = press.what, !item.isMovable { return }
         let reach: CGFloat = 26
         let top = scroll.frame.minY
         if !isOnStrip(point) || point.y > top {

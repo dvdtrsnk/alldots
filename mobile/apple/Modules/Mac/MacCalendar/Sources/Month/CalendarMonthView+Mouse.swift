@@ -76,27 +76,25 @@ extension CalendarMonthView {
             guard hypot(point.x - press.start.x, point.y - press.start.y) > 3 else { return }
             if case .item(let item, let edge) = press.what {
                 // The trace of a past day stays on its day.
-                guard item.isMovable, item.kind != .trace else {
+                guard item.kind != .trace, item.isMovable || item.sempTarget != nil else {
                     self.press = nil
                     return
                 }
-                press.isCopying = event.modifierFlags.contains(.option) && edge == nil
+                press.isCopying = item.isMovable && event.modifierFlags.contains(.option) && edge == nil
             }
             press.isDragging = true
             self.press = press
         }
-        // Beside the calendar an item is not moved in time any more, it is on its way to Semp.
-        if case .item(let item, edge: nil) = press.what, let target = item.sempTarget, isBeside(point) {
+        if case .item(let item, edge: nil) = press.what, let target = item.sempTarget, isOutside(point) {
             _ = cancelDrag()
             return beginSempDrag(target, event: event)
         }
         follow(point)
     }
 
-    private func isBeside(_ point: CGPoint) -> Bool { point.x < bounds.minX - 12 || point.x > bounds.maxX + 12 }
-
     private func follow(_ point: CGPoint) {
         guard let press else { return }
+        if case .item(let item, _) = press.what, !item.isMovable { return }
         autoscroll(at: point)
         let day = day(at: point)
         switch press.what {
@@ -133,6 +131,7 @@ extension CalendarMonthView {
                 actions?.select(item, on: press.day, opens: true)
                 return
             }
+            guard item.isMovable else { return }
             actions?.endDrag(commit: !press.isCopying)
             tellMonth()
             guard press.isCopying, let drag = input.drag, let day = CalDay(key: drag.date) else { return }
