@@ -74,7 +74,8 @@ internal fun collectionState(
         sectionsMovable = movable,
         activeFilterCount = inputs.selections.count,
         hasMore = loaded.nextCursor != null,
-        canCreate = database.title != null && database.uploadProperty() == null,
+        // The server gives a system-owned title itself, as to a day of the journal, and refuses an item that brings one.
+        canCreate = database.title?.system == false && database.uploadProperty() == null,
         canUpload = database.uploadProperty() != null,
         creating = previous.creating,
         writeFailure = previous.writeFailure,
