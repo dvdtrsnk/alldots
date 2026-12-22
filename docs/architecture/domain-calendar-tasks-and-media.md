@@ -626,8 +626,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     calendar keeps its cursor, and the intent is recorded as a new revision and its push queued: the push reads the
     exception and merges it with what the member changed. Every version stored after that has no mark. When the pass
     ended before it queued that push, the next pass finds the mark and a push settled as `sent`, and records the intent
-    again. An item with only what its series gives that day holds no such change, although following the series recorded
-    a push for it: it takes the provider's fields, and that push is queued again.
+    again. When it ended before it stored the state, the next pass finds an item without a state that has `recurrenceId`,
+    no `occurrenceDate`, no `cancelled` and a push settled as `sent`, and treats its change as one that waits. An item
+    with only what its series gives that day holds no such change, although following the series recorded a push for it:
+    it takes the provider's fields, and that push is queued again.
   - A deletion of a bound remote event (a provider deletion, a full fetch that no longer lists it, or a cancellation the
     adapter reports as a deletion) seen through the `sourceOfTruth` binding, unless it is a move of a series master or
     single Event (*A move between the source member's own calendars*), sets `cancelled` on its space Event and, for a

@@ -1226,6 +1226,30 @@ describe("a member's change that waits for its push", () => {
     expect(await queuedPushes(world)).toEqual([]);
   });
 
+  it("joins the provider's new exception after the pass ended before it stored the exception's state", async () => {
+    const { world, id } = await occurrenceWithNewException((world, _seriesId, id) =>
+      worlds.edit(world, world.a, id, { place: "Room B" }),
+    );
+    const { a } = world;
+    a.fake.putEvent("work", exceptionOf("weekly", "2026-12-09", { name: "Weekly (late)", place: "Room D" }));
+    // The push finds no remote event and settles, and the process ends with the exception marked in the space alone.
+    HOOKS.at("afterSpaceStep", async () => {
+      await meanwhile(() => runQueuedPush(world, a, id));
+      throw new Error("The process ended");
+    });
+    await expect(worlds.pass(a)).rejects.toThrow("The process ended");
+    expect(await queuedPushes(world)).toEqual([]);
+    expect(await propertiesOf(id)).toMatchObject({ place: "Room B", recurrenceId: "2026-12-09T09:00" });
+
+    await worlds.pass(a);
+
+    expect(await runQueuedPush(world, a, id)).toEqual({ kind: "merged", overwritten: ["place"] });
+    expect(await propertiesOf(id)).toMatchObject({ name: "Weekly (late)", place: "Room D" });
+    expect(await overwrittenNotices(id)).toBe(1);
+    await worlds.pass(a);
+    expect(await queuedPushes(world)).toEqual([]);
+  });
+
   it("is sent once also when the provider answers the write of an exception without an ETag", async () => {
     const world = await worlds.newWorld();
     const { a } = world;

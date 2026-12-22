@@ -423,11 +423,29 @@ interface ExceptionWriter {
 }
 
 /**
+ * Whether the item, which has no remote state, may still hold a member's change that no push merged with the provider's
+ * exception: a pass marked it as the exception and ended before it stored the state, and the push of the change, which
+ * found no remote event, settled as sent. A cancelled one had a state, which the provider's deletion took.
+ */
+async function isLeftUnmerged(
+  client: PoolClient,
+  binding: BoundBinding,
+  { id, properties }: ItemRow,
+): Promise<boolean> {
+  return (
+    text(properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) !== null &&
+    text(properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY]) === null &&
+    properties[EVENT_CANCELLED_PROPERTY_KEY] !== true &&
+    (await isBoundEventPushSent(client, id, binding.bindingId))
+  );
+}
+
+/**
  * Makes `itemId`, the occurrence item the space holds for the day of a new exception, the exception of the source's
  * provider. Any other binding leaves the item as it is. While a member's change of the item waits for its push, the
  * item keeps its content, for the push to merge with the exception, and gets only what marks it as one the provider
- * holds. A push that waits although the item only follows its series is queued again, for one that runs now may have
- * read the item before.
+ * holds. So does an item an earlier pass marked without storing the exception's state (`isLeftUnmerged`). A push that
+ * waits although the item only follows its series is queued again, for one that runs now may have read the item before.
  */
 async function takeException(
   client: PoolClient,
@@ -447,10 +465,11 @@ async function takeException(
     if (pending !== null) await enqueueCalendarBoundEventPush(client, item.id);
     return applied;
   }
-  if (pending === null || hasOnlySeriesContent(item.properties, series, binding.privateDetails)) {
+  const waits = pending !== null || (await isLeftUnmerged(client, binding, item));
+  if (!waits || hasOnlySeriesContent(item.properties, series, binding.privateDetails)) {
     const patch = exceptionPatch(fields, item.properties, binding.privateDetails);
     await writeBoundItem(client, events.id, item.id, patch, binding.userId);
-    return pending === null ? applied : { ...applied, resumePush: true };
+    return waits ? { ...applied, resumePush: true } : applied;
   }
   const marks: Record<string, unknown> = {
     [EVENT_RECURRENCE_ID_PROPERTY_KEY]: recurrenceId,
