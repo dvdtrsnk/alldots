@@ -1,8 +1,8 @@
 import AppKit
 import CoreKit
-import CoreTransferable
 import ImageIO
 @testable import MacInbox
+import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 
