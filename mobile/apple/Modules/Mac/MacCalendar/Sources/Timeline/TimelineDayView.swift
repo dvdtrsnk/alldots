@@ -170,6 +170,8 @@ final class TimelineDayView: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let isFaint = look.isLeft || (look.isPast && !look.isSelected)
         if isFaint {
+            // What it lies over does not show through its words.
+            if !look.isLeft { CalendarPainter.clear(layout.frame) }
             context.saveGState()
             context.setAlpha(look.isLeft ? 0.35 : 0.55)
             context.beginTransparencyLayer(in: layout.frame.insetBy(dx: -2, dy: -2), auxiliaryInfo: nil)

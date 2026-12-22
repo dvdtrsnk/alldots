@@ -40,6 +40,10 @@ final class TimelineHeaderDayView: NSView {
     // MARK: - Drawing
     override func draw(_ dirtyRect: NSRect) {
         let color: NSColor = day.isWeekend ? .secondaryLabelColor : .labelColor
+        guard isAlone || bounds.width >= Self.fullWidth else {
+            drawCompact(color: color)
+            return
+        }
         let name = CalendarPainter.text(
             isAlone ? CalendarFormats.fullWeekday(day.weekday) : CalendarFormats.weekday(day.weekday),
             font: .systemFont(ofSize: 15), color: color
@@ -61,6 +65,35 @@ final class TimelineHeaderDayView: NSView {
         }
         let size = number.size()
         number.draw(at: CGPoint(x: place.midX - size.width / 2, y: place.midY - size.height / 2))
+    }
+
+    /// The width that the longest name of a day has with today's disc beside it, the same for all days of a week.
+    private static var fullWidth: CGFloat {
+        let names = (1...7).map {
+            CalendarPainter.text(CalendarFormats.weekday($0), font: .systemFont(ofSize: 15), color: .labelColor)
+        }
+        return ceil(names.map { $0.size().width }.max() ?? 0) + 5 + 25 + 8
+    }
+
+    /// In a narrow column the letter of the day stands over its number.
+    private func drawCompact(color: NSColor) {
+        let letter = CalendarPainter.text(
+            CalendarFormats.weekdayInitial(day.weekday), font: .systemFont(ofSize: 9.5, weight: .medium),
+            color: .secondaryLabelColor
+        )
+        let size = letter.size()
+        letter.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: 0))
+        let disc = CGRect(x: (bounds.midX - 10).rounded(), y: 12, width: 20, height: 20)
+        if isToday {
+            CalendarPalette.today.setFill()
+            NSBezierPath(ovalIn: disc).fill()
+        }
+        let number = CalendarPainter.text(
+            "\(day.parts.day)", font: .systemFont(ofSize: 13, weight: isToday ? .semibold : .regular),
+            color: isToday ? .white : color
+        )
+        let extent = number.size()
+        number.draw(at: CGPoint(x: disc.midX - extent.width / 2, y: disc.midY - extent.height / 2))
     }
 
     // MARK: - Accessibility

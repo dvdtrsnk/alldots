@@ -65,6 +65,13 @@ enum CalendarPainter {
         outline(item, tint: tint, frame: frame, radius: radius, look: look)
     }
 
+    /// Puts the page where a block that is drawn faint will stand.
+    static func clear(_ frame: CGRect) {
+        let radius = min(5, frame.height / 3)
+        CalendarPalette.page.setFill()
+        NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius).fill()
+    }
+
     private static func outline(_ item: CalendarItem, tint: NSColor, frame: CGRect, radius: CGFloat, look: Look) {
         let inner = NSBezierPath(roundedRect: frame.insetBy(dx: 0.75, dy: 0.75), xRadius: radius, yRadius: radius)
         if look.isTarget {

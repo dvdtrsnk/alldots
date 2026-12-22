@@ -32,7 +32,7 @@ struct CalendarTitleBar: View {
                 turning
             }
             HStack(spacing: 6) {
-                title((CalendarFormats.shortMonth(board.day), " \(board.day.parts.year)"), size: 16)
+                title(shortTitle, size: 16)
                 Spacer(minLength: 0)
                 modeMenu
                 turning
@@ -51,6 +51,12 @@ struct CalendarTitleBar: View {
             .fixedSize()
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier(MacCalendarIdentifiers.title)
+    }
+
+    /// For a narrow page: the month in short, in the day view with the day, whose name stands under it anyway.
+    private var shortTitle: (strong: String, light: String) {
+        guard board.mode != .day else { return (CalendarFormats.dayOfYear(board.day), "") }
+        return (CalendarFormats.shortMonth(board.day), " \(board.day.parts.year)")
     }
 
     /// The month in strong letters with its year; the day in full; the year alone.
