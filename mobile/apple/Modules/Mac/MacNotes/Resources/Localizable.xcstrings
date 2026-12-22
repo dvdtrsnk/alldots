@@ -161,6 +161,22 @@
         }
       }
     },
+    "notes.editor.label" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text poznámky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text of the note"
+          }
+        }
+      }
+    },
     "notes.format.bold" : {
       "localizations" : {
         "cs" : {
