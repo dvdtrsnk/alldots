@@ -46,7 +46,7 @@ private extension UsagePage {
             .onChange(of: state.periods, initial: true) { scroll.scrollTo(state.period) }
         }
         .frame(maxWidth: SettingsForm<EmptyView>.width)
-        .padding(.vertical, 4)
+        .padding(.top, 8)
     }
 
     func chip(_ period: UsagePeriod) -> some View {

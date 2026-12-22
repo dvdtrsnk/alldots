@@ -4,13 +4,15 @@ import MacKit
 import SwiftUI
 
 /// The pages of the Settings window: the person on top, the others in groups, each with the tile the iPhone app gives
-/// its row and a badge for what needs the person. ↑ and ↓ move between them.
+/// its row and a badge for what needs the person. ↑ and ↓ move between them, so the rows take no focus of their own.
 struct SettingsSidebar: View {
 
     // MARK: - Dependencies
     @Binding var selection: MacSettingsPage
     let profile: ProfileState
     let appBlocking: Bool
+    /// Off while a list of the page has the arrows.
+    let takesArrows: Bool
 
     static let width: CGFloat = 216
 
@@ -32,7 +34,7 @@ struct SettingsSidebar: View {
         .padding(.top, 44)
         .frame(width: Self.width)
         .background(MacColors.sidebar)
-        .onMacKeyDown { press in
+        .onMacKeyDown(isEnabled: takesArrows) { press in
             guard press.isPlain else { return false }
             switch press.key {
             case .upArrow: move(-1)
@@ -67,6 +69,7 @@ private extension SettingsSidebar {
             .macRow(isSelected: selection == .profile)
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .help(profile.email ?? "")
         .accessibilityAddTraits(selection == .profile ? .isSelected : [])
         .accessibilityIdentifier(MacSettingsIdentifiers.sidebarPrefix + MacSettingsPage.profile.identifier)
@@ -86,6 +89,7 @@ private extension SettingsSidebar {
             .macRow(isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(MacSettingsIdentifiers.sidebarPrefix + place.page.identifier)
     }

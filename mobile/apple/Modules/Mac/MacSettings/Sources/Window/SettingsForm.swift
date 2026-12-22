@@ -15,8 +15,6 @@ struct SettingsForm<Content: View>: View {
         Form { content }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
-            // The header over the page has the room the form would leave at its top.
-            .contentMargins(.top, 6, for: .scrollContent)
             .frame(maxWidth: Self.width)
             .frame(maxWidth: .infinity)
     }

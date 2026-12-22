@@ -16,13 +16,14 @@ enum AccountFormat {
         ISO8601DateFormatter().date(from: iso.replacing(/\.\d+/, with: ""))
     }
 
-    /// How long ago `iso` was ("2 hr. ago"); a moment the server's clock puts ahead of this one is now.
+    /// How long ago `iso` was ("2 hr. ago"), "now" within a minute. The server's clock may be ahead of this one.
     static func relative(_ iso: String, now: Date = .now, locale: Locale = .current) -> String? {
         guard let date = instant(iso) else { return nil }
         let formatter = RelativeDateTimeFormatter()
         formatter.locale = locale
         formatter.unitsStyle = .short
-        return formatter.localizedString(for: min(date, now), relativeTo: now)
+        formatter.dateTimeStyle = .named
+        return formatter.localizedString(for: now.timeIntervalSince(date) < 60 ? now : date, relativeTo: now)
     }
 
     /// The day `iso` falls on, numeric ("12. 9. 2026").

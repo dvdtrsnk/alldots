@@ -30,7 +30,7 @@ extension TrashEntry {
         self.init(
             id: item.id,
             title: item.title.isEmpty ? String(localized: "trash.untitled", bundle: .module) : item.title,
-            symbol: MacSymbols.database(item.databaseKey),
+            symbol: item.databaseKey == "emails" ? "envelope" : MacSymbols.database(item.databaseKey),
             detail: [item.databaseName, deleted].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
             daysLeft: item.daysLeft
         )

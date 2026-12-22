@@ -7,10 +7,11 @@ struct TrashPage: View {
 
     // MARK: - Dependencies
     let models: any ScreenModelFactory
+    @State private var hasSelection = false
 
     // MARK: - Body
     var body: some View {
-        TrashList(models: models).macPage(title: MacDestination.trash.kindTitle)
+        TrashList(models: models, hasSelection: $hasSelection).macPage(title: MacDestination.trash.kindTitle)
     }
 }
 
@@ -21,16 +22,28 @@ struct TrashList: View {
 
     // MARK: - Dependencies
     @StateObject private var store: ScreenStore<TrashState, TrashAction, TrashEffect>
+    /// Whether a row is selected, which takes the arrows from the sidebar of the Settings window.
+    @Binding private var hasSelection: Bool
+    @Environment(\.macPagePlacement)
+    private var placement
     @State private var cursor = MacListCursor<String>()
     /// What shows while the list is read again after a restore, so that it does not blink.
     @State private var kept: TrashState?
     /// What the last restore came to, for a moment after it.
-    @State private var notice: String?
+    @State private var notice: Notice?
+
+    /// Every restore has a notice of its own, so that one with the same words shows as long again.
+    private struct Notice: Equatable {
+
+        let id = UUID()
+        let words: String
+    }
 
     static let width: CGFloat = 820
 
     // MARK: - Init
-    init(models: any ScreenModelFactory) {
+    init(models: any ScreenModelFactory, hasSelection: Binding<Bool>) {
+        _hasSelection = hasSelection
         _store = StateObject(wrappedValue: ScreenStore(models.makeTrash()))
     }
 
@@ -45,12 +58,16 @@ struct TrashList: View {
         .observing(store) { effect in
             switch effect {
             case .restored(let restored, let refused, let databaseName):
-                notice = Self.notice(restored: restored, refused: refused, databaseName: databaseName)
+                notice = Notice(
+                    words: Self.notice(restored: restored, refused: refused, databaseName: databaseName)
+                )
             }
         }
         .onChange(of: store.state, initial: true) { _, new in
             if new.phase == .content { kept = new }
         }
+        .onChange(of: selection.isEmpty) { _, isEmpty in hasSelection = !isEmpty }
+        .onDisappear { hasSelection = false }
         .task(id: notice) {
             guard notice != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
             notice = nil
@@ -116,7 +133,7 @@ private extension TrashList {
         .frame(height: 28)
         .frame(maxWidth: Self.width)
         .padding(.horizontal, 20)
-        .padding(.bottom, 8)
+        .padding(.vertical, 8)
     }
 
     func select(_ tab: TrashTab) {
@@ -168,7 +185,15 @@ private extension TrashList {
             }
             .onChange(of: cursor.current) { _, current in if let current { scroll.scrollTo(current) } }
         }
-        .macListKeys($cursor, ids: rows.map(\.id)) { _ in restore(selection) }
+        .macListKeys(
+            $cursor, ids: rows.map(\.id), isEnabled: placement != .window || !selection.isEmpty
+        ) { _ in restore(selection) }
+        // The Settings window has no commands of its page in the menu bar.
+        .onMacKeyDown { press in
+            guard press.key == .delete, press.isCommand, !selection.isEmpty else { return false }
+            restore(selection)
+            return true
+        }
     }
 
     @ViewBuilder
@@ -185,7 +210,7 @@ private extension TrashList {
 
     @ViewBuilder var noticeView: some View {
         if let notice {
-            Label { Text(verbatim: notice) } icon: {
+            Label { Text(verbatim: notice.words) } icon: {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             }
             .font(MacTypography.bodyStrong)
@@ -227,5 +252,5 @@ extension TrashList {
             )
         ]))
     }
-    return TrashList(models: models).frame(width: 600, height: 420)
+    return TrashList(models: models, hasSelection: .constant(false)).frame(width: 600, height: 420)
 }

@@ -20,7 +20,7 @@ struct UsageChart: View {
     var body: some View {
         Chart {
             ForEach(Array(points.enumerated()), id: \.element.key) { index, point in
-                BarMark(x: .value("day", point.key), y: .value("usd", point.costUsd), width: .ratio(0.72))
+                BarMark(x: .value("day", point.key), y: .value("usd", point.costUsd), width: Self.width(of: points.count))
                     .cornerRadius(3)
                     .foregroundStyle(Theme.Colors.appAccent.opacity(shown == nil || shown == index ? 1 : 0.35))
                     .accessibilityLabel(Text(verbatim: UsageFormat.label(of: point.key)))
@@ -112,6 +112,9 @@ extension UsageChart {
         let highest = max(points.map(\.costUsd).max() ?? 0, cap ?? 0)
         return highest > 0 ? highest * 1.3 : 1
     }
+
+    /// A few bars keep to the width of a bar and do not fill the chart.
+    static func width(of count: Int) -> MarkDimension { count > 6 ? .ratio(0.72) : .fixed(44) }
 
     /// At most `limit` of `keys`, evenly spread from the first one.
     static func labelled(_ keys: [String], at limit: Int) -> [String] {

@@ -64,6 +64,7 @@ enum MacSettingsIdentifiers {
     static let calendarColorPrefix = "calendars.detail.color."
     static let calendarRemoteColor = "calendars.detail.remoteColor"
     static let calendarNotify = "calendars.detail.notify"
+    static let calendarDone = "calendars.detail.done"
     static let calendarDelete = "calendars.detail.delete"
 
     // Notifications, appearance, modules, app blocking

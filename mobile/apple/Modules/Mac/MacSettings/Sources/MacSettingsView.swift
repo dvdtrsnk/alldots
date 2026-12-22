@@ -17,6 +17,7 @@ public struct MacSettingsView: View {
         AppModulesSettingsState, AppModulesSettingsAction, AppModulesSettingsEffect
     >
     @State private var moduleFailure: Failed?
+    @State private var trashHasSelection = false
 
     // MARK: - Init
     public init(selection: Binding<MacSettingsPage>, models: any ScreenModelFactory) {
@@ -29,11 +30,17 @@ public struct MacSettingsView: View {
     // MARK: - Body
     public var body: some View {
         HStack(spacing: 0) {
-            SettingsSidebar(selection: $selection, profile: profile.state, appBlocking: showsAppBlocking)
+            SettingsSidebar(
+                selection: $selection, profile: profile.state, appBlocking: showsAppBlocking,
+                takesArrows: !trashHasSelection
+            )
             MacColors.separator.frame(width: 1)
             VStack(spacing: 0) {
                 header
-                page.id(selection).frame(maxWidth: .infinity, maxHeight: .infinity)
+                page
+                    .id(selection)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .top) { scrollEdge }
             }
         }
         .font(MacTypography.body)
@@ -79,7 +86,18 @@ private extension MacSettingsView {
         }
         .padding(.leading, selection.row == selection ? 20 : 12)
         .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48, alignment: .leading)
+        // A form leaves room at its top, which belongs to the header already.
+        .padding(.bottom, -Self.formMargin)
     }
+
+    /// Rows that scroll under the header fade there.
+    var scrollEdge: some View {
+        LinearGradient(colors: [MacColors.page, MacColors.page.opacity(0)], startPoint: .top, endPoint: .bottom)
+            .frame(height: Self.formMargin)
+            .allowsHitTesting(false)
+    }
+
+    static var formMargin: CGFloat { 12 }
 
     @ViewBuilder var page: some View {
         switch selection {
@@ -94,7 +112,7 @@ private extension MacSettingsView {
         case .aiUsage: UsagePage(models: models)
         case .semp: SempSettingsPage(store: profile)
         case .appBlocking: AppBlockingPage(models: models) { selection = $0 }
-        case .trash: TrashList(models: models)
+        case .trash: TrashList(models: models, hasSelection: $trashHasSelection)
         case .about: AboutPage(models: models, profile: profile.state)
         }
     }

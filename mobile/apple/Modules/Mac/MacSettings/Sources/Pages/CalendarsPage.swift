@@ -13,6 +13,11 @@ struct CalendarsPage: View {
     @StateObject private var store: CalendarListStore
     @Environment(\.macNavigator)
     private var navigator
+    /// The changes made while another one is being written, which the shared model takes one at a time.
+    @State private var waiting: [CalendarListChange] = []
+    /// The calendar whose settings are open, as the list last had it. The shared model forgets it when a list read
+    /// before a calendar was made arrives after it; only the person closes the settings here.
+    @State private var detail: CalendarRow?
 
     // MARK: - Init
     init(models: any ScreenModelFactory) {
@@ -27,21 +32,13 @@ struct CalendarsPage: View {
                 case .openSleep: navigator.open(.sleep())
                 }
             }
-            .alert(
-                Text(verbatim: SettingsWords.text("calendars.delete.title", deleted?.name ?? "")),
-                isPresented: Binding(
-                    get: { store.state.impact != nil },
-                    set: { if !$0, store.currentState.impact != nil { store.send(.cancelDelete) } }
-                ),
-                presenting: store.state.impact
-            ) { _ in
-                Button(role: .destructive) { store.send(.confirmDelete) } label: {
-                    Text("calendars.delete.confirm", bundle: .module)
-                }
-                Button(role: .cancel) {} label: { Text("calendars.delete.cancel", bundle: .module) }
-            } message: {
-                Text(verbatim: $0.words)
+            .onChange(of: store.state.busy) { _, isBusy in
+                if !isBusy, !waiting.isEmpty { store.send(.change(waiting.removeFirst())) }
             }
+            .onChange(of: opened, initial: true) { _, opened in if let opened { detail = opened } }
+            .sheet(item: $detail, onDismiss: { store.send(.closeDetail) }, content: { calendar in
+                CalendarDetailSheet(calendar: calendar, store: store, change: change) { detail = nil }
+            })
             .settingsFailure(
                 "profile.failed.title", store.state.problem ? Failed(kind: store.state.problemFailure) : nil
             ) {
@@ -92,7 +89,7 @@ private extension CalendarsPage {
     func group(_ rows: [CalendarRow], @ViewBuilder title: () -> some View) -> some View {
         if !rows.isEmpty {
             Section {
-                ForEach(rows) { CalendarSettingsRow(calendar: $0, store: store) }
+                ForEach(rows) { CalendarSettingsRow(calendar: $0, store: store, change: change) }
             } header: {
                 title()
             }
@@ -113,8 +110,13 @@ private extension CalendarsPage {
     /// Adds a calendar with a default name; the shared model opens its settings once it exists.
     func add() { store.send(.add(name: String(localized: "calendars.add.defaultName", bundle: .module))) }
 
-    var deleted: CalendarRow? {
-        store.state.impact.flatMap { impact in store.state.calendars.first { $0.id == impact.calendarId } }
+    func change(_ change: CalendarListChange) {
+        if store.currentState.busy { waiting.append(change) } else { store.send(.change(change)) }
+    }
+
+    /// The row of the calendar the shared model opened, or of the one that is open; nil while the list lacks it.
+    var opened: CalendarRow? {
+        (store.state.detailId ?? detail?.id).flatMap { id in store.state.calendars.first { $0.id == id } }
     }
 }
 
@@ -145,11 +147,12 @@ private struct CalendarSettingsRow: View {
     // MARK: - Dependencies
     let calendar: CalendarRow
     @ObservedObject var store: CalendarListStore
+    let change: (CalendarListChange) -> Void
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: 10) {
-            Button { store.send(.change(.toggleHidden(calendarId: calendar.id))) } label: {
+            Button { change(.toggleHidden(calendarId: calendar.id)) } label: {
                 HStack(spacing: 10) {
                     checkbox
                     SettingsLabel(
@@ -178,15 +181,6 @@ private struct CalendarSettingsRow: View {
             .macHelp(Text(verbatim: isSleep ? String(localized: "calendars.info.sleep", bundle: .module)
                     : SettingsWords.text("calendars.info.edit", calendar.name)))
             .accessibilityIdentifier(MacSettingsIdentifiers.calendarInfoPrefix + calendar.id)
-            .macPopover(
-                isPresented: Binding(
-                    get: { store.state.detailId == calendar.id },
-                    set: { if !$0 { store.send(.closeDetail) } }
-                ),
-                edge: .trailing, width: 290
-            ) {
-                CalendarDetail(calendar: calendar, store: store)
-            }
         }
     }
 
@@ -207,81 +201,101 @@ private struct CalendarSettingsRow: View {
     }
 }
 
-/// The name, the colour and the notifications of one calendar, and deleting it. A calendar of an account is renamed
-/// and recoloured in Alldots only and can go back to the provider's colour.
-private struct CalendarDetail: View {
+/// The name, the colour and the notifications of one calendar, and deleting it, which says first what goes with it. A
+/// calendar of an account is renamed and recoloured in Alldots only and can go back to the provider's colour.
+private struct CalendarDetailSheet: View {
 
     // MARK: - Dependencies
     let calendar: CalendarRow
     @ObservedObject var store: CalendarListStore
+    let change: (CalendarListChange) -> Void
+    let close: () -> Void
 
     // MARK: - Body
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            name
-            colors
-            VStack(alignment: .leading, spacing: 5) {
+        SettingsSheet(title: Text(verbatim: title)) {
+            Section {
+                name
+                LabeledContent { colors } label: { Text("calendars.detail.color", bundle: .module) }
+            } footer: {
+                if let providerName = calendar.providerName {
+                    Text(verbatim: providerName).font(MacTypography.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section {
                 Toggle(isOn: Binding(
                     get: { calendar.notify },
-                    set: { store.send(.change(.setNotify(calendarId: calendar.id, notify: $0))) }
+                    set: { change(.setNotify(calendarId: calendar.id, notify: $0)) }
                 )) {
-                    Text("calendars.detail.notify", bundle: .module)
+                    SettingsLabel(Text("calendars.detail.notify", bundle: .module), detail: Text(verbatim: calendar.hint))
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.calendarNotify)
-                Text(verbatim: calendar.hint)
-                    .font(MacTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+        } buttons: {
             if calendar.canDelete {
-                Divider()
                 Button(role: .destructive) { store.send(.requestDelete(calendarId: calendar.id)) } label: {
                     Text("calendars.detail.delete", bundle: .module)
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.calendarDelete)
             }
+            Button(action: close) { Text("calendars.done", bundle: .module) }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(MacSettingsIdentifiers.calendarDone)
         }
-        .disabled(store.state.busy)
-        .padding(14)
+        .alert(
+            Text(verbatim: SettingsWords.text("calendars.delete.title", calendar.name)),
+            isPresented: Binding(
+                get: { store.state.impact != nil },
+                set: { if !$0, store.currentState.impact != nil { store.send(.cancelDelete) } }
+            ),
+            presenting: store.state.impact
+        ) { _ in
+            Button(role: .destructive) {
+                store.send(.confirmDelete)
+                close()
+            } label: {
+                Text("calendars.delete.confirm", bundle: .module)
+            }
+            Button(role: .cancel) {} label: { Text("calendars.delete.cancel", bundle: .module) }
+        } message: {
+            Text(verbatim: $0.words)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSettingsIdentifiers.calendarDetail)
     }
 
     // MARK: - Subviews
-    private var name: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if calendar.canRename {
-                CommittedTextField("calendars.detail.name", stored: calendar.name) {
-                    store.send(.change(.rename(calendarId: calendar.id, name: $0)))
-                }
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier(MacSettingsIdentifiers.calendarName)
-            } else {
-                Text(verbatim: calendar.name).font(MacTypography.bodyStrong)
+    private var title: String {
+        calendar.canRename ? String(localized: "calendars.detail.editTitle", bundle: .module) : calendar.name
+    }
+
+    @ViewBuilder private var name: some View {
+        if calendar.canRename {
+            CommittedTextField("calendars.detail.name", stored: calendar.name) {
+                change(.rename(calendarId: calendar.id, name: $0))
             }
-            if let providerName = calendar.providerName {
-                Text(verbatim: providerName).font(MacTypography.caption).foregroundStyle(.secondary)
-            }
+            .accessibilityIdentifier(MacSettingsIdentifiers.calendarName)
         }
     }
 
     private var colors: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 24), spacing: 8)], alignment: .leading, spacing: 8) {
+        HStack(spacing: 1) {
             if calendar.group == .account, let remote = calendar.remoteColor {
                 swatch(
                     remote, name: String(localized: "calendars.detail.remoteColor", bundle: .module),
                     isChosen: calendar.usesRemoteColor
                 ) {
-                    store.send(.change(.useRemoteColor(calendarId: calendar.id)))
+                    change(.useRemoteColor(calendarId: calendar.id))
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.calendarRemoteColor)
+                Divider().frame(height: 16).padding(.horizontal, 3)
             }
             ForEach(store.state.swatches) { swatch in
                 self.swatch(
                     swatch.hex, name: swatch.name,
                     isChosen: !calendar.usesRemoteColor && swatch.hex.lowercased() == calendar.color.lowercased()
                 ) {
-                    store.send(.change(.setColor(calendarId: calendar.id, color: swatch.hex)))
+                    change(.setColor(calendarId: calendar.id, color: swatch.hex))
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.calendarColorPrefix + swatch.key)
             }

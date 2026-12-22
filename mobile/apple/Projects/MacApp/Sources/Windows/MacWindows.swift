@@ -94,8 +94,9 @@ extension MacWindows {
         main.window.makeKeyAndOrderFront(nil)
     }
 
+    /// The profile is what "Settings" without a page names, which keeps the page the person was on last.
     func openSettings(_ page: MacSettingsPage) {
-        settingsSelection.page = page
+        if page != .profile { settingsSelection.page = page }
         let window = settings ?? makeSettings()
         settings = window
         window.makeKeyAndOrderFront(nil)
@@ -186,6 +187,7 @@ private extension MacWindows {
     func shellChanged(to shell: MacShellModel?) {
         guard let shell else {
             settings?.close()
+            settingsSelection.page = .profile
             for main in mains { main.content.empty() }
             defaults.removeObject(forKey: Self.key)
             return frontChanged()

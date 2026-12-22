@@ -737,6 +737,22 @@
         }
       }
     },
+    "calendars.detail.color" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barva"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Color"
+          }
+        }
+      }
+    },
     "calendars.detail.delete" : {
       "localizations" : {
         "cs" : {
@@ -749,6 +765,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete Calendar"
+          }
+        }
+      }
+    },
+    "calendars.detail.editTitle" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upravit kalendář"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Calendar"
           }
         }
       }
@@ -909,6 +941,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Called “%@” at the provider."
+          }
+        }
+      }
+    },
+    "calendars.done" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hotovo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
           }
         }
       }
