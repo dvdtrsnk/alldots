@@ -12,6 +12,8 @@ struct MiniCalendar: View {
     let selected: Set<String>
     /// The first day that can be picked.
     var earliest: String?
+    /// The day the arrow keys are on, where the owner has them.
+    var cursor: String?
     let pick: (String) -> Void
 
     // MARK: - State
@@ -19,9 +21,15 @@ struct MiniCalendar: View {
     @State private var shown: String
 
     // MARK: - Init
-    init(selected: Set<String>, earliest: String? = nil, pick: @escaping (String) -> Void) {
+    init(
+        selected: Set<String>,
+        earliest: String? = nil,
+        cursor: String? = nil,
+        pick: @escaping (String) -> Void
+    ) {
         self.selected = selected
         self.earliest = earliest
+        self.cursor = cursor
         self.pick = pick
         _shown = State(initialValue: selected.min() ?? max(IsoDay.today(), earliest ?? ""))
     }
@@ -51,6 +59,7 @@ struct MiniCalendar: View {
             // A day picked beside the calendar shows its month.
             if let day = new.subtracting(old).first, new.count == 1 { shown = day }
         }
+        .onChange(of: cursor) { _, day in if let day { shown = day } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacTasksIdentifiers.miniCalendar)
     }
@@ -103,6 +112,7 @@ private extension MiniCalendar {
             day: day,
             isSelected: selected.contains(day),
             isToday: day == IsoDay.today(),
+            isCursor: day == cursor,
             isInMonth: month.contains(day),
             isEnabled: earliest.map { day >= $0 } ?? true,
             pick: { pick(day) }
@@ -117,6 +127,7 @@ private struct MiniCalendarDay: View {
     let day: String
     let isSelected: Bool
     let isToday: Bool
+    let isCursor: Bool
     let isInMonth: Bool
     let isEnabled: Bool
     let pick: () -> Void
@@ -130,6 +141,10 @@ private struct MiniCalendarDay: View {
                 .foregroundStyle(foreground)
                 .frame(width: 26, height: 24)
                 .background(fill, in: .rect(cornerRadius: MacMetrics.Radius.small))
+                .overlay {
+                    RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
+                        .strokeBorder(Theme.Colors.selection, lineWidth: isCursor ? 1.5 : 0)
+                }
                 .frame(maxWidth: .infinity)
                 .contentShape(.rect)
         }
@@ -196,6 +211,11 @@ struct MonthGrid: Equatable {
     /// The first day of the month `months` later.
     func shifted(by months: Int) -> String {
         IsoDay.string(from: IsoDay.calendar.date(byAdding: .month, value: months, to: first) ?? first)
+    }
+
+    static func day(_ day: String, movedBy days: Int) -> String {
+        guard let date = IsoDay.date(from: day) else { return day }
+        return IsoDay.calendar.date(byAdding: .day, value: days, to: date).map(IsoDay.string(from:)) ?? day
     }
 
     static func dayNumber(_ day: String) -> Int { Int(day.suffix(2)) ?? 0 }

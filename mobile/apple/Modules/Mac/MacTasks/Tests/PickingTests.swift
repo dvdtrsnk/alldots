@@ -46,6 +46,7 @@ final class PickingTests: XCTestCase {
         XCTAssertTrue(month.contains("2026-12-31"))
         XCTAssertFalse(month.contains("2027-01-01"))
         XCTAssertEqual(month.shifted(by: 1), "2027-01-01")
+        XCTAssertEqual(MonthGrid.day("2026-12-28", movedBy: 7), "2027-01-04")
         XCTAssertEqual(
             MonthGrid.weekdayInitials(locale: Locale(identifier: "en_US")), ["M", "T", "W", "T", "F", "S", "S"]
         )

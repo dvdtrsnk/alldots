@@ -71,6 +71,8 @@ struct TaskDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
+        // The system tells of the pointer once more after the drop, when nothing is dragged any more.
+        guard !session.ids.isEmpty else { return nil }
         let found = place(info.location.y)
         if session.place != found { session.place = found }
         hover(info.location.y)

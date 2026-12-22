@@ -257,13 +257,20 @@ struct TasksKeys: ViewModifier {
                 }
                 return true
             }
-            // The keyboard can leave an open card for a button of it; the card still ends with Escape.
+            // The keyboard can leave an open card for a button of it, and a popover without a field never takes it;
+            // Escape still ends them, and no other key reaches the list under them.
             .onMacKeyDown(isEnabled: !isIdle) { press in
                 guard press.key == .escape else { return false }
-                page.commit()
+                if page.popover != nil {
+                    page.popover = nil
+                } else if page.isFiltering {
+                    page.isFiltering = false
+                } else {
+                    page.commit()
+                }
                 return true
             }
     }
 
-    private var isIdle: Bool { page.session == nil }
+    private var isIdle: Bool { page.session == nil && page.popover == nil && !page.isFiltering }
 }

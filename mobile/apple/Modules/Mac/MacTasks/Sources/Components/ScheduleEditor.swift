@@ -50,6 +50,8 @@ struct ScheduleEditor: View {
     /// The times being typed. They are applied when their field is left, with a picked day, and as the popover closes.
     @State private var typedFrom: String?
     @State private var typedTo: String?
+    /// The day the arrows are on; Return picks it.
+    @State private var cursor: String?
 
     // MARK: - Body
     var body: some View {
@@ -78,13 +80,14 @@ struct ScheduleEditor: View {
                 )
             }
             PopoverDivider()
-            MiniCalendar(selected: Set([schedule.date].compactMap { $0 })) { pick($0) }
+            MiniCalendar(selected: Set([schedule.date].compactMap { $0 }), cursor: cursor) { pick($0) }
             if hasTime, schedule.date != nil {
                 PopoverDivider()
                 timeRow
             }
         }
         .padding(8)
+        .background { PopoverKeys(handle: press).accessibilityHidden(true) }
         .onLeaving {
             let new = typed
             forgetTyped()
@@ -144,6 +147,17 @@ private extension ScheduleEditor {
         .fixedSize()
         .macHelp(Text("tasks.time.usual", bundle: .module))
         .accessibilityIdentifier(MacTasksIdentifiers.timeUsual)
+    }
+
+    func press(_ key: PopoverKeys.Key) {
+        let start = cursor ?? schedule.date ?? IsoDay.today()
+        switch key {
+        case .left: cursor = MonthGrid.day(start, movedBy: -1)
+        case .right: cursor = MonthGrid.day(start, movedBy: 1)
+        case .upward: cursor = MonthGrid.day(start, movedBy: -7)
+        case .downward: cursor = MonthGrid.day(start, movedBy: 7)
+        case .return: pick(start)
+        }
     }
 
     var typed: TaskSchedule { schedule.typing(from: typedFrom, to: typedTo) }

@@ -239,8 +239,10 @@ final class WritingTextView: NSTextView {
         if window != nil, wantsFocus { setFocus(true) }
     }
 
+    override func setAccessibilityFocused(_ focused: Bool) { setFocus(focused) }
+
     override func becomeFirstResponder() -> Bool {
-        guard super.becomeFirstResponder() else { return false }
+        guard mayTakeFocus, super.becomeFirstResponder() else { return false }
         isFocused = true
         if selectsAllOnFocus { selectAll(nil) }
         onFocus?(true)
@@ -249,10 +251,11 @@ final class WritingTextView: NSTextView {
     }
 
     override func resignFirstResponder() -> Bool {
+        // Before the field is left: afterwards the caret would show again.
+        setSelectedRange(NSRange(location: string.utf16.count, length: 0))
         guard super.resignFirstResponder() else { return false }
         isFocused = false
         wantsFocus = false
-        setSelectedRange(NSRange(location: string.utf16.count, length: 0))
         onFocus?(false)
         needsDisplay = true
         return true
@@ -287,6 +290,18 @@ private extension WritingTextView {
         ]
         if style.isStruckThrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         return attributes
+    }
+
+    /// Only a click, the keyboard moving on and the owner give the field the keyboard. A window that becomes key again,
+    /// as after a popover closed, would otherwise hand it to a field the person has left.
+    var mayTakeFocus: Bool {
+        if wantsFocus { return true }
+        guard let event = NSApp.currentEvent else { return false }
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown: return true
+        case .keyDown: return event.keyCode == 48
+        default: return false
+        }
     }
 
     func takeWantedFocus() {

@@ -39,7 +39,7 @@ extension TasksPage {
             .animation(motion, value: state.switching)
             .background { Color.clear.contentShape(.rect).onTapGesture { clickBeside() } }
             .onChange(of: cursor) { old, new in
-                if let id = new.current, id != old.current { proxy.scrollTo(id) }
+                if let id = new.current, id != old.current { proxy.scrollTo(TaskListLine.row(id)) }
                 // A row that left the list hands the cursor on by itself; the peek stays on what the person is editing.
                 if old.current.map(rowIds.contains) ?? true { showInPeek(new) }
             }
@@ -51,11 +51,12 @@ extension TasksPage {
 
     private var groupList: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(groups) { group in
-                Section {
-                    ForEach(group.rows) { rowView($0, in: group.kind) }
-                } header: {
-                    header(group)
+            // One flat list: a task that moves to another group keeps its view, which a lazy stack with a section per
+            // group would go on showing as it was.
+            ForEach(TaskListEntry.entries(of: groups)) { entry in
+                switch entry {
+                case .header(let group): header(group)
+                case .row(let row, let kind): rowView(row, in: kind)
                 }
             }
         }
@@ -93,7 +94,7 @@ extension TasksPage {
     @ViewBuilder
     private func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
         if session?.editedId == row.id {
-            card.padding(.vertical, 4).id(row.id)
+            card.padding(.vertical, 4)
         } else {
             TaskRowView(
                 row: row,
@@ -116,7 +117,6 @@ extension TasksPage {
                 drag.frames[.row(row.id)] = frame
             }
             .accessibilityAction { open(row.id) }
-            .id(row.id)
         }
     }
 
@@ -178,6 +178,24 @@ extension TasksPage {
             finish: commit,
             openDetails: openDetailsOfCard
         )
+    }
+}
+
+/// A line of the list: the title of a group or a task of it.
+private enum TaskListEntry: Identifiable {
+
+    case header(TaskGroup)
+    case row(TaskRow, TaskSectionKind)
+
+    var id: TaskListLine {
+        switch self {
+        case .header(let group): .header(group.kind)
+        case .row(let row, _): .row(row.id)
+        }
+    }
+
+    static func entries(of groups: [TaskGroup]) -> [TaskListEntry] {
+        groups.flatMap { group in [.header(group)] + group.rows.map { .row($0, group.kind) } }
     }
 }
 
