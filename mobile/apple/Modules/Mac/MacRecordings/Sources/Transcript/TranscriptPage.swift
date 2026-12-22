@@ -38,7 +38,6 @@ struct TranscriptPage: View {
             )
             .macCommands(commands)
             .macSempSubject(subject)
-            .macNotice(failureText) { store.send(.dismissFailure) }
             .onMacKeyDown(handle)
             .observing(store) { effect in
                 switch effect {
@@ -65,7 +64,9 @@ private extension TranscriptPage {
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content:
             if state.status == .done || !state.segments.isEmpty || !state.query.isEmpty {
-                finished.safeAreaInset(edge: .bottom, spacing: 0) { TranscriptPlayerBar(store: store) }
+                finished
+                    .macNotice(failureText) { store.send(.dismissFailure) }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { TranscriptPlayerBar(store: store) }
             } else {
                 unfinished
             }
