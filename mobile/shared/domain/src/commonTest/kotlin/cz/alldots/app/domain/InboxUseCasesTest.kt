@@ -29,6 +29,8 @@ private class RecordingInbox(
     override suspend fun reset(card: InboxCard) = RepositoryResult.Content(card).noted("reset")
     override suspend fun recompute(card: InboxCard) = unit.noted("recompute")
     override suspend fun confirm(card: InboxCard, credential: String?) = confirmed.noted("confirm $credential")
+    override suspend fun outcome(cardId: String): RepositoryResult<InboxOutcome?> = RepositoryResult.Content(null)
+
     override suspend fun reject(card: InboxCard) = unit.noted("reject")
     override suspend fun decideApproval(card: InboxCard, approve: Boolean) = unit.noted("approval $approve")
     override suspend fun changeType(card: InboxCard, typeId: String) = unit.noted("type $typeId")
