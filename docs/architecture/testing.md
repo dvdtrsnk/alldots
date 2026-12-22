@@ -91,6 +91,19 @@ except tenant zero, which keeps its id for the whole run.
   `testSupport/lockWaits.ts` (`waitForBackendBlockedBy` names the blocking backend); a bare
   `count(*) FROM pg_locks WHERE NOT granted` is answered by other workers' waits too.
 
+vitest reports a test that passes its limit but cannot stop its body. After a failed test, an `afterEach` of
+`testSupport/workerDatabase.ts` ends what the body still runs (`testSupport/leftoverWork.ts`) before the next
+`beforeEach` truncates the tables:
+
+- it looks at the client backends of the worker's own database that are not `idle`, cancels a running statement and
+  terminates a session that is idle in a transaction, until several looks in a row find nothing. Each ended statement is
+  printed to the console;
+- work that is still there after 10 s fails the hook with an error that names it;
+- a terminated session can add an unhandled "Connection terminated" error to the report of the failed run;
+- a session a file keeps across tests (a pool, a queue worker, a listener) must be `idle` between them. One that runs a
+  statement or holds a transaction open is ended with the leftover work of a failed test;
+- a passed test pays nothing. A body that waits for a timer or a promise holds nothing in the database and is not found.
+
 A file that changes other cluster-wide state (a role, `ALTER SYSTEM`) belongs on the exclusive
 list; scratch databases with unique names and terminating one's own backends do not.
 
