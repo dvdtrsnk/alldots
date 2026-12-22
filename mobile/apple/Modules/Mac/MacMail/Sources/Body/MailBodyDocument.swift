@@ -158,10 +158,21 @@ enum MailLink {
         ["https", "http", "mailto"].contains(url.scheme?.lowercased())
     }
 
-    /// The address a `mailto:` link writes to.
-    static func address(_ url: URL) -> String? {
+    /// The message a `mailto:` link writes. Its other headers are left out: whom it would copy in secret above all.
+    static func letter(_ url: URL) -> MailLetter? {
         guard url.scheme?.lowercased() == "mailto" else { return nil }
-        let address = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? ""
-        return address.isEmpty ? nil : address
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return MailLetter() }
+        func values(_ name: String) -> [String] {
+            (parts.queryItems ?? []).filter { $0.name.lowercased() == name }.compactMap(\.value)
+        }
+        func addresses(_ lists: [String]) -> [String] {
+            lists.flatMap { MailAddressText.recipients(in: $0) }.map(\.address)
+        }
+        return MailLetter(
+            recipients: addresses([parts.path] + values("to")),
+            copies: addresses(values("cc")),
+            subject: values("subject").first ?? "",
+            body: (values("body").first ?? "").replacing("\r\n", with: "\n")
+        )
     }
 }

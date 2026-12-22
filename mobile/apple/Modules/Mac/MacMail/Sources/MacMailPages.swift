@@ -32,8 +32,8 @@ private struct MailComposerProvider: ViewModifier {
     let models: any ScreenModelFactory
 
     func body(content: Content) -> some View {
-        content.environment(\.mailComposer, MailComposer { start, address in
-            MailComposeWindows.shared.open(start, address: address, models: models)
+        content.environment(\.mailComposer, MailComposer { start, letter in
+            MailComposeWindows.shared.open(start, letter: letter, models: models)
         })
     }
 }

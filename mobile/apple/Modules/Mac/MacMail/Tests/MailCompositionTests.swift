@@ -63,6 +63,17 @@ final class MailCompositionTests: XCTestCase {
         XCTAssertEqual(model.actions, [.addAddress("a@x.cz", field: .primary), .send(subject: "", body: "Ahoj")])
     }
 
+    func testALinkFillsTheMessageAndItsRecipientsComeWithTheAccounts() {
+        let models = ScriptedScreenModelFactory()
+        models.mailCompose = { [model] _ in model }
+        model.publish(editing)
+        let letter = MailLetter(recipients: ["a@x.cz"], copies: ["c@x.cz"], subject: "S", body: "B")
+        let composition = MailComposition(start: .new, letter: letter, models: models)
+        XCTAssertEqual([composition.subject, composition.text], ["S", "B"])
+        XCTAssertTrue(composition.losesWriting)
+        XCTAssertEqual(model.actions, [.addAddress("a@x.cz", field: .primary), .addAddress("c@x.cz", field: .copy)])
+    }
+
     func testAReplyIsWrittenBeforeItsQuoteComesAndAForwardIsNot() async {
         let reply = MailComposeStart.reply(sourceEmailId: "e1", mailboxId: "m1", mode: .replyAll)
         let composition = await composition(MailComposeState(), start: reply)
