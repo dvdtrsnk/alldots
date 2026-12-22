@@ -8,6 +8,10 @@ extension NoteEditor: NSTextStorageDelegate {
     /// blocks, which is made through the shared model, and the view is refused.
     func shouldChange(_ ranges: [NSRange], to strings: [String]?) -> Bool {
         guard !isRendering else { return true }
+        if state.working, let string = strings?.first, typedAhead != nil {
+            typedAhead? += string
+            return false
+        }
         // A change of attributes only, which the system's own formatting commands ask for.
         guard let strings, !rows.isEmpty, !state.working else { return false }
         guard ranges.count == 1, let range = ranges.first, let string = strings.first else {

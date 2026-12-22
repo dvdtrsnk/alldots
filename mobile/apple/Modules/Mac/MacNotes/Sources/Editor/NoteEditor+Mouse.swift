@@ -59,7 +59,8 @@ extension NoteEditor {
         column = nil
         let point = textView.convert(event.locationInWindow, from: nil)
         let target = target(at: point)
-        textView.window?.makeFirstResponder(textView)
+        // A tick or a fold in a note that is only read puts no caret into it.
+        if !target.isButton || isFocused { textView.window?.makeFirstResponder(textView) }
         if event.modifierFlags.contains(.shift), blockSelection != nil, let index = textView.rowIndex(atY: point.y) {
             blockSelection?.head = rows.rows[index].block.id
             return true

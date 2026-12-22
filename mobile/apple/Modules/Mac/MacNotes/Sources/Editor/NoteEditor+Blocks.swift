@@ -125,10 +125,18 @@ extension NoteEditor {
     /// Gives `ids` the type; a page is made of the first one by the server.
     func setType(_ type: NoteEditorBlockType, toggle: Bool = false, of ids: [String]) {
         if type == .page {
-            if options.offersSubpages, let id = ids.first { send(.blocks(.makeSubpage(blockId: id))) }
+            if options.offersSubpages, let id = ids.first { makeSubpage(id) }
         } else {
             send(.blocks(.setType(blockIds: ids, type: type, toggle: toggle)))
         }
+    }
+
+    /// Has the server make a subpage of a line. One made of an empty line opens with its title to be typed, and what is
+    /// typed until then is its start.
+    func makeSubpage(_ blockId: String) {
+        let isEmpty = state.blocks.first { $0.id == blockId }?.length == 0
+        typedAhead = isEmpty ? "" : nil
+        send(.blocks(.makeSubpage(blockId: blockId)))
     }
 
     func duplicate(_ ids: [String]) {

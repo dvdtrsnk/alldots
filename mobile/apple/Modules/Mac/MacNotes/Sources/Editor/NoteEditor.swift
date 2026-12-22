@@ -68,6 +68,8 @@ final class NoteEditor: NSObject, ObservableObject {
     /// A title that is typed and not sent yet, and one that is on its way to the server.
     var titleDraft: String?
     private var sentTitle: String?
+    /// What was typed while the server makes a subpage: the start of its title. nil while none is being made.
+    var typedAhead: String?
     private var observation: AnyCancellable?
     private var notifications: Set<AnyCancellable> = []
 
@@ -251,6 +253,11 @@ extension NoteEditor {
         }
         rows.replace(next)
         markerElements = []
+        // The mark under a corrected word would stay on the end of its block, across the whole line.
+        for index in start..<(start + incoming.count) {
+            let end = NSRange(location: rows.textRange(index).upperBound, length: 1)
+            textView.layoutManager?.removeTemporaryAttribute(.spellingState, forCharacterRange: end)
+        }
         restore(selection, from: old)
         contentChanged()
     }

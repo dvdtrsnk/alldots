@@ -16,6 +16,7 @@ final class NoteMarkerElement: NSAccessibilityElement {
         setAccessibilityRole(role)
         setAccessibilityIdentifier(identifier)
         setAccessibilityLabel(label)
+        setAccessibilityEnabled(true)
     }
 
     // MARK: - NSAccessibilityElement

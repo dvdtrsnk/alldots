@@ -164,11 +164,11 @@ final class NoteSlashMenu: ObservableObject {
             let joined = NoteEditorBlock(id: "", type: .text)
             editor.send(.typing(.replaceRange(start: opening.start, end: end, blocks: [joined, line])))
             if kind.type == .page, let made = editor.selectedCarets?.start.blockId {
-                editor.send(.blocks(.makeSubpage(blockId: made)))
+                editor.makeSubpage(made)
             }
         case .kind(let kind) where kind.type == .page:
             if typed > 0 { editor.send(removal) }
-            editor.send(.blocks(.makeSubpage(blockId: id)))
+            editor.makeSubpage(id)
         case .kind(let kind):
             let change = NoteEditorAction.blocks(.setType(blockIds: [id], type: kind.type, toggle: kind.toggle))
             editor.send(typed > 0 ? [removal, change] : [change])

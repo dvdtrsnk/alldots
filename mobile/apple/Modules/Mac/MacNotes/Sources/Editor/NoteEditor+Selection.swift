@@ -77,6 +77,7 @@ extension NoteEditor {
         slashMenu.close()
         formatBar.hide()
         linkEditor.close()
+        NSSpellChecker.shared.dismissCorrectionIndicator(for: textView)
     }
 
     func focusChanged(_ isFocused: Bool) {
@@ -84,6 +85,7 @@ extension NoteEditor {
         if !isFocused {
             blockSelection = nil
             slashMenu.close()
+            NSSpellChecker.shared.dismissCorrectionIndicator(for: textView)
             send(.flush)
         } else {
             keepCaretOffSubpages()

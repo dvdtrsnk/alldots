@@ -134,6 +134,8 @@ private extension NoteBody {
     func handle(_ effect: NoteEditorEffect) {
         switch effect {
         case .openPage(let pageId, _, let focusTitle):
+            if focusTitle { NoteTitleStart.typed[pageId] = editor.typedAhead }
+            editor.typedAhead = nil
             let name = configuration.title ?? editor.face.title
             navigator.follow(
                 .note(itemId: pageId, trail: configuration.trail + [name], focusTitle: focusTitle),

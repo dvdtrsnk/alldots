@@ -1,3 +1,4 @@
+import AppKit
 import CoreKit
 import DesignSystem
 import MacKit
@@ -16,7 +17,7 @@ struct MacNotePage: View {
         // Only a subpage is renamed here, which its path tells once it is read.
         let source = NoteEditorSource.page(itemId: itemId, titleEditable: true)
         NoteHost(model: { models.makeNoteEditor(source: source) }, content: { editor in
-            NotePageContent(editor: editor, source: source, focusTitle: focusTitle)
+            NotePageContent(editor: editor, itemId: itemId, source: source, focusTitle: focusTitle)
         })
     }
 }
@@ -25,6 +26,7 @@ private struct NotePageContent: View {
 
     // MARK: - Dependencies
     @ObservedObject var editor: NoteEditor
+    let itemId: String
     let source: NoteEditorSource
     let focusTitle: Bool
     @StateObject private var focus = MacNoteFocus()
@@ -35,6 +37,7 @@ private struct NotePageContent: View {
             VStack(alignment: .leading, spacing: 0) {
                 if editor.face.phase == .content {
                     NotePageHeader(
+                        itemId: itemId,
                         face: editor.face,
                         focusTitle: focusTitle,
                         focus: focus,
@@ -74,6 +77,7 @@ private struct NotePageContent: View {
 private struct NotePageHeader: View {
 
     // MARK: - Dependencies
+    let itemId: String
     let face: NoteFace
     let focusTitle: Bool
     let focus: MacNoteFocus
@@ -117,7 +121,14 @@ private struct NotePageHeader: View {
         .onAppear {
             title = face.title
             focus.onLeaveUp = { isTitleFocused = true }
-            if focusTitle, isSubpage, face.title.isEmpty { isTitleFocused = true }
+            guard focusTitle, isSubpage, face.title.isEmpty else { return }
+            title = NoteTitleStart.typed.removeValue(forKey: itemId) ?? ""
+            isTitleFocused = true
+            guard !title.isEmpty else { return }
+            // A field selects its text as it takes the focus; typing goes on behind what is there.
+            DispatchQueue.main.async {
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
+            }
         }
         .onDisappear { onLeave() }
         .onChange(of: face.title) { _, next in if !isTitleFocused { title = next } }
