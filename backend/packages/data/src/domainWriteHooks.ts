@@ -96,6 +96,12 @@ import {
   mcpServerItemTrashHook,
   mcpServerItemUpdateHook,
 } from "./mcp/mcpServerWriteHook.js";
+import {
+  spaceSettingsDeleteApprovalGuard,
+  spaceSettingsItemDeleteHook,
+  spaceSettingsItemRestorePreLockHook,
+} from "./tenancy/spaceSettingsGuard.js";
+import { SYSTEM_SETTINGS_MODULE_ID } from "./systemSettings.js";
 import { MCP_SERVERS_MODULE_ID } from "./seed/mcpModuleKeys.js";
 import { recipePhotoWriteHook } from "./recipes/recipePhotoHook.js";
 import { recipeSourceUrlWriteHook } from "./recipes/recipeSourceUrlHook.js";
@@ -381,6 +387,8 @@ const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook]
 ];
 
 const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHook])[] = [
+  // The settings item of a space is refused before the restore locks its row.
+  [SYSTEM_SETTINGS_MODULE_ID, spaceSettingsItemRestorePreLockHook],
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
   // See the update hook of the same name.
   [EVENTS_MODULE_ID, boundEventRestorePreLockHook],
@@ -501,6 +509,8 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
  * `transcriptCompanyLinkReleaseItemDeleteHook`, then `eventHostedTasksDeleteHook`) is part of the contract.
  */
 const itemDeleteHooks: readonly ItemDeleteHook[] = [
+  // The settings item of a space is never trashed.
+  spaceSettingsItemDeleteHook,
   // A space's MCP server is trashed by its owner or the system alone.
   mcpServerItemTrashHook,
   // A user's or agent's trash of an Event in a read-only account calendar is refused before any other hook runs.
@@ -700,6 +710,7 @@ registerItemUpdateCommand(TASKS_MODULE_ID, {
 // An agent run's request to trash a Mailboxes item is refused before it is queued for approval.
 registerItemDeleteApprovalGuard(MAILBOXES_MODULE_ID, mailboxDeleteApprovalGuard);
 registerItemDeleteApprovalGuard(MCP_SERVERS_MODULE_ID, mcpServerDeleteApprovalGuard);
+registerItemDeleteApprovalGuard(SYSTEM_SETTINGS_MODULE_ID, spaceSettingsDeleteApprovalGuard);
 registerItemDeleteApprovalGuard(EVENTS_MODULE_ID, accountCalendarEventDeleteApprovalGuard);
 // A recurring task's trash covers its whole series; the delete impact reader feeds the delete preview and the
 // `item.delete` approval projection.
