@@ -279,6 +279,27 @@ describe("replace a page from Markdown (issue #1765)", () => {
     expect(before?.docs).toBe(0);
   });
 
+  it("keeps a page writable whose linked item was trashed, and refuses a link to it on a page that had none", async () => {
+    const target = await makeHost();
+    const linked = `See [it](alldots://items/${target.id})`;
+    const host = await hostWithText(linked);
+    const other = await hostWithText("Text");
+    await withTransaction(pool, (client) =>
+      itemDeleteWithClient(client, target.databaseId, target.id, {
+        queueAffinity: createActionQueueAffinity(),
+        writer: USER_WRITER,
+      }),
+    );
+
+    await replace(host.id, `${linked}\n\nMore`);
+    expect(await markdownOf(host.id)).toBe(`${linked}\n\nMore`);
+
+    await expect(replace(other.id, linked)).rejects.toMatchObject({ details: { field: "markdown" } });
+    await expect(replace(host.id, `${linked} [X](alldots://items/${randomUUID()})`)).rejects.toMatchObject({
+      details: { field: "markdown" },
+    });
+  });
+
   it("authors every update it stores, the trash of a vanished page and the rename of another included, as the origin named", async () => {
     const host = await hostWithText("Intro");
     const kept = await subpageOf(host.id, "Kept");
