@@ -99,6 +99,8 @@ test("only the merge commit of the event's head is checked, and a skipped PR nee
   const refused = /The checkout is not the merge commit of this pull request/;
   const pr = event.pull_request;
   await assert.rejects(checkPullRequestCompletion(root, { pull_request: { ...pr, head: { sha: movedBase } } }), refused);
+  for (const [malformed, message] of [[undefined, /PR head: expected object/], [{}, /PR head SHA is required/], [{ sha: head.slice(0, 12) }, /PR head SHA is required/]])
+    await assert.rejects(checkPullRequestCompletion(root, { pull_request: { ...pr, head: malformed } }), message);
   git("checkout", "-q", "--detach", head);
   await assert.rejects(checkPullRequestCompletion(root, event), refused);
   assert.deepEqual(await checkPullRequestCompletion(root, {}), { skipped: true });
