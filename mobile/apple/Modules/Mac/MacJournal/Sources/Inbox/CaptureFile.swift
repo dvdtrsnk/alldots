@@ -3,6 +3,15 @@ import CoreKit
 import Foundation
 import UniformTypeIdentifiers
 
+/// Why a file cannot be attached to an Inbox item.
+enum CaptureFileProblem: Error, Equatable {
+
+    case unreadable
+    /// The server keeps no files of this type. It would refuse the whole capture, which would then wait on the device
+    /// for good.
+    case unsupported
+}
+
 /// A file the person picked, dropped or pasted, read into the form the shared ViewModel takes: its name, its media type
 /// and its bytes as Base64 text.
 struct CaptureFile: Equatable, Sendable {
@@ -13,53 +22,78 @@ struct CaptureFile: Equatable, Sendable {
     let base64: String
     let source: InboxCaptureSource
 
+    // MARK: - Types
+    /// The pictures the server keeps as they are; any other one is attached as a PNG.
+    private static let keptPictures: [UTType] = [.png, .jpeg, .heic]
+    /// What the server keeps (`fileTypeDetection.ts`).
+    static let acceptedTypes: [UTType] = [.pdf, .image, .audio] + ["docx", "xlsx"].compactMap {
+        UTType(filenameExtension: $0)
+    }
+
     // MARK: - Reading
     /// Reads the file at `url`, which may be outside the app's sandbox and then needs its security scope, away from
     /// the main thread.
     @concurrent
-    static func read(_ url: URL) async throws -> CaptureFile {
+    static func read(_ url: URL) async throws(CaptureFileProblem) -> CaptureFile {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let type = UTType(filenameExtension: url.pathExtension)
+        guard let type = UTType(filenameExtension: url.pathExtension), acceptedTypes.contains(where: type.conforms)
+        else { throw .unsupported }
+        guard let data = try? Data(contentsOf: url) else { throw .unreadable }
+        if type.conforms(to: .image) {
+            return try picture(data, type: type, named: url.deletingPathExtension().lastPathComponent, source: .files)
+        }
         return CaptureFile(
             filename: url.lastPathComponent,
-            mimeType: type?.preferredMIMEType ?? "application/octet-stream",
-            base64: try Data(contentsOf: url).base64EncodedString(),
+            mimeType: type.preferredMIMEType ?? "application/octet-stream",
+            base64: data.base64EncodedString(),
             source: .files
         )
     }
 
-    /// A picture without a file: from the photo library, dragged from a page or pasted. It is named for the moment
-    /// `time` (`HH:mm`), as the type its data has says.
-    static func picture(_ data: Data, type: UTType?, time: String, source: InboxCaptureSource) -> CaptureFile {
-        let type = type ?? .jpeg
-        let name = String(format: String(localized: "journal.capture.photoName", bundle: .module), time)
-        let suffix = type.preferredFilenameExtension.map { ".\($0)" } ?? ""
+    /// A picture's bytes under `name`, as the type its data has says.
+    static func picture(
+        _ data: Data,
+        type: UTType,
+        named name: String,
+        source: InboxCaptureSource
+    ) throws(CaptureFileProblem) -> CaptureFile {
+        guard let kept = keptPictures.first(where: type.conforms) else {
+            guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else {
+                throw .unreadable
+            }
+            return try picture(png, type: .png, named: name, source: source)
+        }
         return CaptureFile(
-            filename: name + suffix,
-            mimeType: type.preferredMIMEType ?? "image/jpeg",
+            filename: "\(name).\(kept.preferredFilenameExtension ?? "")",
+            mimeType: kept.preferredMIMEType ?? "",
             base64: data.base64EncodedString(),
             source: source
         )
+    }
+
+    /// The name of a picture without a file, for the moment it is attached: `Fotka 18:02`.
+    static var pictureName: String {
+        String(format: String(localized: "journal.capture.photoName", bundle: .module), ClockTime.string(from: .now))
     }
 }
 
 // MARK: - Drag and drop
 extension CaptureFile {
 
-    /// What a drop has to hold to be attached.
+    /// What a drop has to hold to be looked at.
     static let droppedTypes: [UTType] = [.fileURL, .image]
 
-    /// The file of a dropped item; nil when it cannot be read.
+    /// The file of a dropped item: one from the Finder, or a picture dragged from a page.
     @MainActor
-    static func read(_ provider: NSItemProvider) async -> CaptureFile? {
+    static func read(_ provider: NSItemProvider) async throws(CaptureFileProblem) -> CaptureFile {
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            guard let url = await provider.fileURL() else { return nil }
-            return try? await read(url)
+            guard let url = await provider.fileURL() else { throw .unreadable }
+            return try await read(url)
         }
-        let identifier = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
-        guard let identifier, let data = await provider.data(of: identifier) else { return nil }
-        return picture(data, type: UTType(identifier), time: ClockTime.string(from: .now), source: .files)
+        let type = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.first { $0.conforms(to: .image) }
+        guard let type, let data = await provider.data(of: type.identifier) else { throw .unreadable }
+        return try picture(data, type: type, named: pictureName, source: .files)
     }
 }
 
@@ -86,6 +120,7 @@ enum CapturePaste {
     case files([URL])
     case picture(Data, UTType)
 
+    // MARK: - Init
     /// What `pasteboard` holds to attach; nil when it holds text, which a paste writes.
     @MainActor
     init?(_ pasteboard: NSPasteboard) {

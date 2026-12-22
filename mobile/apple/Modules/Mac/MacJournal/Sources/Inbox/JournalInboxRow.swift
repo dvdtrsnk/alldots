@@ -25,7 +25,7 @@ struct JournalInboxRow: View {
     @State private var isEditing = false
     @State private var isConfirmingDelete = false
     @State private var picking: CaptureFilePicking?
-    @State private var isUnreadable = false
+    @State private var problem: CaptureFileProblem?
 
     // MARK: - Body
     var body: some View {
@@ -57,16 +57,22 @@ struct JournalInboxRow: View {
         .contextMenu { if isEditable { menu } }
         .onDrop(of: isEditable ? CaptureFile.droppedTypes : [], isTargeted: $isDropTarget) { providers in
             guard let provider = providers.first, providers.count == 1 else { return false }
-            Task { take(await CaptureFile.read(provider)) }
+            Task {
+                take(await Result.reading { () throws(CaptureFileProblem) in try await CaptureFile.read(provider) })
+            }
             return true
         }
         .captureFilePickers($picking) { take($0) }
         // The types the type menu lists, loaded once for the whole diary as soon as a row can be changed.
         .task(id: isEditable) { if isEditable { capture.send(.loadTypes) } }
-        .alert(Text("journal.inbox.changeFailed", bundle: .module), isPresented: $isUnreadable) {
+        .alert(
+            Text("journal.inbox.changeFailed", bundle: .module),
+            isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }),
+            presenting: problem
+        ) { _ in
             Button(role: .cancel) {} label: { Text("journal.problem.dismiss", bundle: .module) }
         } message: {
-            Text(verbatim: FailureKind?.some(.invalidData).macMessage)
+            Text(verbatim: $0.message)
         }
         .confirmationDialog(Text("journal.inbox.delete.title", bundle: .module), isPresented: $isConfirmingDelete) {
             Button(role: .destructive) { capture.send(.deleteItem(itemId: item.id)) } label: {
@@ -242,8 +248,11 @@ private extension JournalInboxRow {
         capture.send(.changeType(itemId: item.id, typeId: typeId))
     }
 
-    func take(_ file: CaptureFile?) {
-        if let file { capture.attach(file, to: item.id) } else { isUnreadable = true }
+    func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
+        switch result {
+        case .success(let file): capture.attach(file, to: item.id)
+        case .failure(let problem): self.problem = problem
+        }
     }
 }
 

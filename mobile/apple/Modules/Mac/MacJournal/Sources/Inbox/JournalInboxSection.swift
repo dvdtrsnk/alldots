@@ -64,12 +64,12 @@ struct JournalInboxSection: View {
     private func attach(_ providers: [NSItemProvider]) {
         isOpen = true
         guard let provider = providers.first else { return }
-        draft.notice = providers.count > 1 ? .oneFile : nil
         Task {
-            if let file = await CaptureFile.read(provider) {
+            switch await Result.reading({ () throws(CaptureFileProblem) in try await CaptureFile.read(provider) }) {
+            case .success(let file):
+                draft.notice = providers.count > 1 ? .oneFile : nil
                 capture.attach(file)
-            } else {
-                draft.notice = .unreadable
+            case .failure(let problem): draft.notice = .problem(problem)
             }
         }
     }

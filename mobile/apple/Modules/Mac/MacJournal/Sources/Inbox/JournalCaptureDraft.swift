@@ -10,8 +10,7 @@ final class JournalCaptureDraft: ObservableObject {
 
         /// Several files were dropped at once; a capture takes one.
         case oneFile
-        /// A file or a picture whose bytes could not be read.
-        case unreadable
+        case problem(CaptureFileProblem)
     }
 
     // MARK: - Published Properties

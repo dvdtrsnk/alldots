@@ -65,22 +65,6 @@
         }
       }
     },
-    "journal.capture.drop" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pusť pro přiložení"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drop to attach"
-          }
-        }
-      }
-    },
     "journal.capture.failed" : {
       "localizations" : {
         "cs" : {
@@ -237,6 +221,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Type"
+          }
+        }
+      }
+    },
+    "journal.capture.unsupported" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přiložit jde PDF, dokument Word nebo Excel, obrázek a zvuk."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can attach a PDF, a Word or Excel document, a picture or a sound."
           }
         }
       }

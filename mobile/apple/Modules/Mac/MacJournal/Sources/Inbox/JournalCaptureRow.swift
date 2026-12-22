@@ -19,6 +19,7 @@ struct JournalCaptureRow: View {
 
     // MARK: - State
     @State private var picking: CaptureFilePicking?
+    @State private var isFieldDropTarget = false
     @FocusState private var isWriting: Bool
 
     // MARK: - Body
@@ -59,16 +60,19 @@ private extension JournalCaptureRow {
         .background(Color.primary.opacity(isWriting ? 0.05 : 0.035), in: .rect(cornerRadius: MacMetrics.Radius.medium))
         .overlay {
             RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
-                .strokeBorder(border, lineWidth: isDropTarget ? 1.5 : 1)
+                .strokeBorder(border, lineWidth: isTargeted ? 1.5 : 1)
         }
         .animation(MacMetrics.animation, value: isWriting)
-        .animation(MacMetrics.animation, value: isDropTarget)
+        .animation(MacMetrics.animation, value: isTargeted)
         .contentShape(.rect)
         .onTapGesture { isWriting = true }
+        .overlay { CaptureDropCatcher(isTargeted: $isFieldDropTarget, onDrop: paste) }
     }
 
+    var isTargeted: Bool { isDropTarget || isFieldDropTarget }
+
     var border: Color {
-        if isDropTarget { return Theme.Colors.appAccent }
+        if isTargeted { return Theme.Colors.appAccent }
         return Color.primary.opacity(isWriting ? 0.16 : 0.07)
     }
 
@@ -144,11 +148,11 @@ private extension JournalCaptureRow {
     func noticeText(_ notice: JournalCaptureDraft.Notice) -> some View {
         let text = switch notice {
         case .oneFile: String(localized: "journal.capture.oneFile", bundle: .module)
-        case .unreadable: FailureKind?.some(.invalidData).macMessage
+        case .problem(let problem): problem.message
         }
         return Text(verbatim: text)
             .font(MacTypography.caption)
-            .foregroundStyle(notice == .unreadable ? Theme.Colors.destructive : Color.secondary)
+            .foregroundStyle(notice == .oneFile ? Color.secondary : Theme.Colors.destructive)
             .padding(.leading, MacMetrics.Spacing.small)
     }
 
@@ -172,22 +176,37 @@ private extension JournalCaptureRow {
         capture.send(.submit(text: draft.text, day: day, time: ClockTime.string(from: .now)))
     }
 
-    func take(_ file: CaptureFile?) {
-        draft.notice = file == nil ? .unreadable : nil
-        if let file { capture.attach(file) }
+    func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
+        switch result {
+        case .success(let file):
+            draft.notice = nil
+            capture.attach(file)
+        case .failure(let problem): draft.notice = .problem(problem)
+        }
         isWriting = true
     }
 
     func paste(_ paste: CapturePaste) {
-        switch paste {
-        case .picture(let data, let type):
-            take(CaptureFile.picture(data, type: type, time: ClockTime.string(from: .now), source: .files))
-        case .files(let urls):
-            guard let url = urls.first else { return }
-            Task {
-                take(try? await CaptureFile.read(url))
-                if urls.count > 1 { draft.notice = .oneFile }
-            }
+        Task {
+            take(await Result.reading { () throws(CaptureFileProblem) in
+                switch paste {
+                case .picture(let data, let type):
+                    try CaptureFile.picture(data, type: type, named: CaptureFile.pictureName, source: .files)
+                case .files(let urls): try await CaptureFile.read(urls[0])
+                }
+            })
+            if case .files(let urls) = paste, urls.count > 1, draft.notice == nil { draft.notice = .oneFile }
+        }
+    }
+}
+
+// MARK: - Message
+extension CaptureFileProblem {
+
+    var message: String {
+        switch self {
+        case .unreadable: FailureKind?.some(.invalidData).macMessage
+        case .unsupported: String(localized: "journal.capture.unsupported", bundle: .module)
         }
     }
 }
@@ -222,6 +241,49 @@ private final class CapturePasteView: NSView {
         guard let onPaste, flags == .command, event.charactersIgnoringModifiers == "v",
               let paste = CapturePaste(.general) else { return super.performKeyEquivalent(with: event) }
         onPaste(paste)
+        return true
+    }
+}
+
+// MARK: - Drop
+/// Takes files dropped on the capture row before the text in it does, which would write their paths. Clicks go through.
+private struct CaptureDropCatcher: NSViewRepresentable {
+
+    @Binding var isTargeted: Bool
+    let onDrop: @MainActor (CapturePaste) -> Void
+
+    func makeNSView(context: Context) -> CaptureDropView {
+        let view = CaptureDropView()
+        view.registerForDraggedTypes([.fileURL, .png, .tiff])
+        return view
+    }
+
+    func updateNSView(_ view: CaptureDropView, context: Context) {
+        view.onTarget = { isTargeted = $0 }
+        view.onDrop = onDrop
+    }
+}
+
+private final class CaptureDropView: NSView {
+
+    var onTarget: @MainActor (Bool) -> Void = { _ in }
+    var onDrop: @MainActor (CapturePaste) -> Void = { _ in }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard CapturePaste(sender.draggingPasteboard) != nil else { return [] }
+        onTarget(true)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { onTarget(false) }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) { onTarget(false) }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let dropped = CapturePaste(sender.draggingPasteboard) else { return false }
+        onDrop(dropped)
         return true
     }
 }
