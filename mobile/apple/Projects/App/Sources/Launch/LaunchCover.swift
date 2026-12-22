@@ -4,8 +4,8 @@ import SwiftUI
 /// Takes the launch screen of the system over in a new window: it covers the window with the same picture
 /// (`LaunchScreen.storyboard`, drawn from the same images at the same places), plays the launch animation on it and
 /// uncovers the app. The app is built underneath meanwhile. The finished logo waits while the content asks for it with
-/// `holdsLaunchCover(_:)`. The picture is dark in both appearances, because the system draws the launch screen before
-/// the app can say which appearance the person chose.
+/// `holdsLaunchCover(_:)`. The picture is light or dark as the device is, not as the app was set to be on this device:
+/// the system draws the launch screen in the device's appearance, and the cover must not change it.
 ///
 /// While it covers the window, the content takes no touch and is hidden from accessibility, and Semp's bubble, which is
 /// in a window of its own above this one, steps aside.
@@ -23,6 +23,8 @@ struct LaunchCover: ViewModifier {
     let dock: SempDock
     @Environment(\.accessibilityReduceMotion)
     private var reduceMotion
+    @Environment(\.colorScheme)
+    private var contentColorScheme
 
     // MARK: - State
     @State private var phase = Phase.covering
@@ -69,10 +71,22 @@ private extension LaunchCover {
             .animation(.easeInOut(duration: 0.26), value: phase)
         }
         .ignoresSafeArea()
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, launchColorScheme)
         .contentShape(Rectangle())
         .allowsHitTesting(phase == .covering)
         .accessibilityHidden(true)
+    }
+
+    /// The appearance of the device, which the launch screen was drawn in. The content's own one differs from it when
+    /// the person chose light or dark in the app. macOS has no launch screen, so there it is the content's.
+    var launchColorScheme: ColorScheme {
+        #if os(iOS)
+        let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
+        // The scene itself takes over the appearance chosen in the app; its screen keeps the device's.
+        return scene.flatMap { ColorScheme($0.screen.traitCollection.userInterfaceStyle) } ?? contentColorScheme
+        #else
+        return contentColorScheme
+        #endif
     }
 
     /// Whether the logo is at its place and size: it draws back a little as it fades, except with reduced motion.
@@ -112,7 +126,7 @@ private extension LaunchCover {
 }
 
 // MARK: - Paper
-/// The dark paper of the launch storyboard: its two images, laid out as there.
+/// The paper of the launch storyboard: its two images, laid out as there.
 private struct LaunchPaper: View {
 
     var body: some View {
