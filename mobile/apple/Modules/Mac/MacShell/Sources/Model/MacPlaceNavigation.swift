@@ -59,13 +59,17 @@ final class MacCreateNavigation: MacNavigating {
     private weak var window: MacWindowModel?
     /// Whether the panel holds something the person typed, which the panel tells.
     var hasDraft: () -> Bool = { false }
-    /// Whether closing the panel would lose that. A message keeps itself as a draft, and a recording is no text.
-    var losesDraft: Bool {
+    /// Whether it holds something else, as a file, which its content tells.
+    private var holdsMore = false
+    /// A message keeps itself as a draft, and a recording asks by itself.
+    var keepsItself: Bool {
         switch what {
-        case .mail, .recording: false
-        case .task, .event, .project, .capture: hasDraft()
+        case .mail, .recording: true
+        case .task, .event, .project, .capture: false
         }
     }
+    /// Whether closing the panel would lose what it holds.
+    var losesDraft: Bool { !keepsItself && (holdsMore || hasDraft()) }
     /// The tab the panel was opened over.
     private let tabId: UUID
 
@@ -97,6 +101,8 @@ final class MacCreateNavigation: MacNavigating {
     func create(_ what: MacQuickCreate) {
         if let window, window.isInUse(self) { window.create(what) }
     }
+
+    func holdsDraft(_ holds: Bool) { holdsMore = holds }
 
     func endCreate() { window?.endCreate(self) }
 }

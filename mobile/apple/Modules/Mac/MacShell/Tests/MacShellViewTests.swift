@@ -59,6 +59,39 @@ final class MacShellViewTests: XCTestCase {
         XCTAssertTrue(draft.window === window)
     }
 
+    func testEscapeInAQuickCreatePanelIsTheShellsAndAsksAboutTheDraft() async throws {
+        let model = try await show()
+        model.create(.project())
+        try await settle()
+        let probe = try XCTUnwrap(probe)
+        model.creating?.holdsDraft(true)
+        XCTAssertFalse(probe.takes(try key(0)))
+        XCTAssertTrue(probe.takes(try key(53)))
+        XCTAssertTrue(model.isDiscarding)
+        model.keepDraft()
+        XCTAssertNotNil(model.creating)
+        model.creating?.holdsDraft(false)
+        try await wait { window.attachedSheet == nil }
+        XCTAssertTrue(probe.takes(try key(53)))
+        XCTAssertNil(model.creating)
+    }
+
+    private var probe: MacDraftProbe.ProbeView? {
+        var views = window.contentView.map { [$0] } ?? []
+        while let view = views.popLast() {
+            if let probe = view as? MacDraftProbe.ProbeView { return probe }
+            views += view.subviews
+        }
+        return nil
+    }
+
+    private func key(_ code: UInt16) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code
+        ))
+    }
+
     // MARK: - Showing
     /// Pages with a field to write in, for Semp and for a task.
     private enum FieldPages: MacAreaPages {

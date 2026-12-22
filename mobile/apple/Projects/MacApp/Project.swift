@@ -41,7 +41,6 @@ let project = Project(
                 "LSApplicationCategoryType": "public.app-category.productivity",
                 "LSMinimumSystemVersion": "$(MACOSX_DEPLOYMENT_TARGET)",
                 "NSPrincipalClass": "NSApplication",
-                "NSCameraUsageDescription": "Alldots reads the barcodes and QR codes that stop your wake-up alarm.",
                 "NSMicrophoneUsageDescription": "Alldots records meetings and voice notes so that Semp can transcribe them.",
                 // The types a drag carries within the app and between its windows; other apps take the plain forms
                 // the same drags offer.

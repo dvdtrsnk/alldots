@@ -290,9 +290,11 @@ private extension MacPalette {
                 hint: creation.id == "task" ? "⌘N" : nil, choice: .command { window.create(creation.what) }
             )
         }
-        let page = window.frontContexts.flatMap(\.commands).filter(\.isEnabled).map { command in
+        // Two pages of one kind in front offer commands of the same ids.
+        let offered = window.frontContexts.enumerated().flatMap { index, page in page.commands.map { (index, $0) } }
+        let page = offered.filter(\.1.isEnabled).map { index, command in
             MacPaletteRow(
-                id: "command.\(command.id)", icon: MacPageIcon(symbol: command.symbol ?? "command"),
+                id: "command.\(index).\(command.id)", icon: MacPageIcon(symbol: command.symbol ?? "command"),
                 title: command.title, hint: command.shortcut?.display, choice: .command(command.action)
             )
         }

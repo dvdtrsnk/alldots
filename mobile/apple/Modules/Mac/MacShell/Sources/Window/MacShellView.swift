@@ -231,7 +231,7 @@ private extension MacShellView {
                     .environment(\.macPages, pages)
                     .environment(\.screenModels, pages.models)
                     .environment(\.macPagePlacement, .window)
-                    .background { MacDraftProbe(creation: creation).accessibilityHidden(true) }
+                    .background { MacDraftProbe(creation: creation, close: window.endCreate).accessibilityHidden(true) }
                     .id(ObjectIdentifier(creation))
             }
         } else if window.isMovingProject, let picker = projects.state.tree?.picker {
@@ -253,8 +253,9 @@ private extension MacShellView {
 // MARK: - Quick create
 private extension MacShellView {
 
+    /// The buttons answer; the alert may let go of the binding before their action runs, which is no answer.
     var isDiscarding: Binding<Bool> {
-        Binding(get: { window.isDiscarding }, set: { if !$0 { window.keepDraft() } })
+        Binding(get: { window.isDiscarding }, set: { _ in })
     }
 }
 

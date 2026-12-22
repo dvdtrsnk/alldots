@@ -31,7 +31,8 @@ final class MacAppComposition: ObservableObject {
     /// The preview backend of a preview build: its check, the fallback to production and the sign-in of its test user.
     let preview = PreviewSupport()
     let undo: MacUndo
-    private let openWork: MacOpenWork
+    /// What would be lost if the app quit or the person signed out.
+    let openWork: MacOpenWork
     let preferences: MacShellPreferences
 
     // MARK: - Published Properties

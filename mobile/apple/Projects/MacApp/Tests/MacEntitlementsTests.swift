@@ -10,7 +10,6 @@ final class MacEntitlementsTests: XCTestCase {
         "com.apple.security.app-sandbox",
         "com.apple.security.network.client",
         "com.apple.security.device.audio-input",
-        "com.apple.security.device.camera",
         "com.apple.security.files.user-selected.read-write"
     ]
 
@@ -20,6 +19,7 @@ final class MacEntitlementsTests: XCTestCase {
             for capability in Self.capabilities {
                 XCTAssertEqual(granted[capability] as? Bool, true, "\(file) \(capability)")
             }
+            XCTAssertNil(granted["com.apple.security.device.camera"], "\(file): no page of the Mac app uses a camera")
         }
     }
 
