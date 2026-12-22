@@ -23,7 +23,6 @@ private const val INVITATION_SEGMENT = 4
 private const val EVENTS_KEY = "events"
 private const val TASKS_KEY = "tasks"
 private const val STATUS_DONE = "done"
-private const val STATUS_WONT_DO = "wontDo"
 private const val STATUS_NOT_DONE = "notDone"
 
 /** The timeline and agenda fields an item change sets, by the item property that holds each. */
@@ -85,54 +84,59 @@ internal object QueuedWriteProjection {
             success == null || root == null -> base
             else -> {
                 val projected = writes.fold<PendingWrite, JsonElement>(root) { element, write ->
-                    applyOne(read, element, write, context)
+                    applyOne(read, element, write, context, writes)
                 }
                 if (projected == root) success else success.copy(body = projected.toString())
             }
         }
     }
 
-    private fun applyOne(read: ApiRequest, element: JsonElement, write: PendingWrite, context: ProjectionContext) =
-        when (write.route) {
-            QueuedRoute.PATCH_ITEM -> patched(element, write, context)
-            QueuedRoute.DELETE_ITEM -> deleted(element, write.targetId())
-            QueuedRoute.CREATE_ITEM -> created(read, element, write, context)
-            QueuedRoute.ADD_RELATION, QueuedRoute.REMOVE_RELATION, QueuedRoute.SET_RELATION ->
-                related(element, write, context)
-            QueuedRoute.OCCURRENCE -> occurrence(element, write)
-            QueuedRoute.INVITATION_ANSWER -> answered(element, write)
-            QueuedRoute.SLEEP_NIGHT -> QueuedSettingsViews.sleepNight(element, write)
-            QueuedRoute.NOTIFICATION_PREFERENCES -> QueuedSettingsViews.preferences(read, element, write)
-            QueuedRoute.OPTION_UPDATE, QueuedRoute.OPTION_REMOVE -> QueuedSettingsViews.option(element, write)
-            QueuedRoute.PROPOSAL_CONFIRM, QueuedRoute.PROPOSAL_REJECT, QueuedRoute.APPROVAL_DECISION ->
-                QueuedSettingsViews.decided(read, element, write)
-            QueuedRoute.VALUE_LINK,
-            QueuedRoute.SET_TASK_RECURRENCE,
-            QueuedRoute.CLEAR_TASK_RECURRENCE,
-            QueuedRoute.HOST_EVENT,
-            QueuedRoute.COMPLETE_IN_EVENT,
-            QueuedRoute.PULL_FROM_EVENTS,
-            QueuedRoute.TASK_DAY_TIME,
-            QueuedRoute.PERIOD_PAGE,
-            QueuedRoute.EVENT_ATTENDANCE_ANSWER,
-            QueuedRoute.EVENT_INVITEES,
-            QueuedRoute.ACCOUNT_PROFILE,
-            QueuedRoute.PAGE_TITLE,
-            QueuedRoute.PAGE_SUBPAGES,
-            QueuedRoute.PAGE_DUPLICATE,
-            QueuedRoute.TASK_SKIP,
-            QueuedRoute.SERIES_END,
-            QueuedRoute.TRANSCRIPT_SPEAKER,
-            QueuedRoute.ACTION_ITEM_STATE,
-            QueuedRoute.ACTION_ITEM_TASK,
-            QueuedRoute.ACTION_ITEM_TASK_REMOVE,
-            QueuedRoute.INBOX_ITEM_EDIT,
-            QueuedRoute.INBOX_ITEM_DELETE,
-            QueuedRoute.INBOX_ITEM_TYPE,
-            QueuedRoute.PROPOSAL_REOPEN,
-            QueuedRoute.PROPOSAL_RECOMPUTE,
-            -> element
-        }
+    private fun applyOne(
+        read: ApiRequest,
+        element: JsonElement,
+        write: PendingWrite,
+        context: ProjectionContext,
+        writes: List<PendingWrite>,
+    ) = when (write.route) {
+        QueuedRoute.PATCH_ITEM -> QueuedHabitViews.patched(patched(element, write, context), write, writes)
+        QueuedRoute.DELETE_ITEM -> deleted(element, write.targetId())
+        QueuedRoute.CREATE_ITEM -> created(read, element, write, context)
+        QueuedRoute.ADD_RELATION, QueuedRoute.REMOVE_RELATION, QueuedRoute.SET_RELATION ->
+            related(element, write, context)
+        QueuedRoute.OCCURRENCE -> occurrence(element, write)
+        QueuedRoute.INVITATION_ANSWER -> answered(element, write)
+        QueuedRoute.SLEEP_NIGHT -> QueuedSettingsViews.sleepNight(element, write)
+        QueuedRoute.NOTIFICATION_PREFERENCES -> QueuedSettingsViews.preferences(read, element, write)
+        QueuedRoute.OPTION_UPDATE, QueuedRoute.OPTION_REMOVE -> QueuedSettingsViews.option(element, write)
+        QueuedRoute.PROPOSAL_CONFIRM, QueuedRoute.PROPOSAL_REJECT, QueuedRoute.APPROVAL_DECISION ->
+            QueuedSettingsViews.decided(read, element, write)
+        QueuedRoute.VALUE_LINK,
+        QueuedRoute.SET_TASK_RECURRENCE,
+        QueuedRoute.CLEAR_TASK_RECURRENCE,
+        QueuedRoute.HOST_EVENT,
+        QueuedRoute.COMPLETE_IN_EVENT,
+        QueuedRoute.PULL_FROM_EVENTS,
+        QueuedRoute.TASK_DAY_TIME,
+        QueuedRoute.PERIOD_PAGE,
+        QueuedRoute.EVENT_ATTENDANCE_ANSWER,
+        QueuedRoute.EVENT_INVITEES,
+        QueuedRoute.ACCOUNT_PROFILE,
+        QueuedRoute.PAGE_TITLE,
+        QueuedRoute.PAGE_SUBPAGES,
+        QueuedRoute.PAGE_DUPLICATE,
+        QueuedRoute.TASK_SKIP,
+        QueuedRoute.SERIES_END,
+        QueuedRoute.TRANSCRIPT_SPEAKER,
+        QueuedRoute.ACTION_ITEM_STATE,
+        QueuedRoute.ACTION_ITEM_TASK,
+        QueuedRoute.ACTION_ITEM_TASK_REMOVE,
+        QueuedRoute.INBOX_ITEM_EDIT,
+        QueuedRoute.INBOX_ITEM_DELETE,
+        QueuedRoute.INBOX_ITEM_TYPE,
+        QueuedRoute.PROPOSAL_REOPEN,
+        QueuedRoute.PROPOSAL_RECOMPUTE,
+        -> element
+    }
 
     private fun patched(element: JsonElement, write: PendingWrite, context: ProjectionContext): JsonElement {
         val id = write.targetId()
@@ -207,18 +211,13 @@ internal object QueuedWriteProjection {
     private fun occurrence(element: JsonElement, write: PendingWrite): JsonElement {
         val series = segment(write.request.path, SERIES_SEGMENT)
         val day = segment(write.request.path, OCCURRENCE_DATE_SEGMENT)
-        val state = habitDayState(parseJsonObject(write.request.body)?.text("status"))
-        val today = (element as? JsonObject)?.text("today")
-        return element.rewritten(change = { node ->
+        val shown = QueuedHabitViews.completed(element, write)
+        val made = write.newId ?: return shown
+        return shown.rewritten(change = { node ->
             val stored = node.text("kind") != null && node.text("seriesId") == series &&
                 node.text("occurrenceDate") == day
-            val storedFields = mapOf("id" to JsonPrimitive(write.newId), "readOnly" to JsonPrimitive(false))
-            val habitDays = (node["days"] as? JsonArray)?.takeIf { node.text("seriesId") == series }
-            when {
-                stored && write.newId != null -> JsonObject(node + storedFields)
-                state != null && habitDays != null -> habitMarked(node, habitDays, day, state, today)
-                else -> node
-            }
+            val storedFields = mapOf("id" to JsonPrimitive(made), "readOnly" to JsonPrimitive(false))
+            if (stored) JsonObject(node + storedFields) else node
         })
     }
 
@@ -244,42 +243,6 @@ internal object QueuedWriteProjection {
         }
         change["date"]?.let { put("effectiveDate", it) }
     }
-}
-
-/**
- * [habit] with its [day] among [days] shown as [state], and its state of today when [day] is [today]. Streaks and
- * rates stay as the server last computed them. Only a completion written through the occurrence route with a
- * `status` shows, as the Habits screen writes it; one made from the task list or the calendar (an occurrence stored
- * without a body, then a `PATCH` of the item) shows on the habit once the queue was sent.
- */
-private fun habitMarked(
-    habit: JsonObject,
-    days: JsonArray,
-    day: String?,
-    state: String,
-    today: String?
-): JsonObject {
-    val marked = days.map { entry ->
-        if (entry is JsonObject && entry.text("date") == day) {
-            JsonObject(entry + ("state" to JsonPrimitive(state)))
-        } else {
-            entry
-        }
-    }
-    val stats = habit.objectAt("stats")
-    val shown = if (stats != null && day == today && stats.containsKey("today")) {
-        mapOf("stats" to JsonObject(stats + ("today" to JsonPrimitive(state))))
-    } else {
-        emptyMap()
-    }
-    return JsonObject(habit + ("days" to JsonArray(marked)) + shown)
-}
-
-/** The state a habit's day takes from the [status] an occurrence is written with. */
-private fun habitDayState(status: String?): String? = when (status) {
-    STATUS_DONE -> "done"
-    STATUS_WONT_DO -> "skipped"
-    else -> null
 }
 
 /** [this] tree with every object passed through [change] (its children first) and the array elements [drop] names left out. */
