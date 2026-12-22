@@ -81,6 +81,7 @@ extension SharedMailThreadScreenModel {
         switch action {
         case .retry: SharedSDK.MailThreadActionRetry.shared
         case .refresh: SharedSDK.MailThreadActionRefresh.shared
+        case .reload: SharedSDK.MailThreadActionReload.shared
         case .toggleMessage(let id): SharedSDK.MailThreadActionToggleMessage(emailId: id)
         case .loadBody(let id): SharedSDK.MailThreadActionLoadBody(emailId: id)
         case .loadRemoteImages(let id): SharedSDK.MailThreadActionLoadRemoteImages(emailId: id)

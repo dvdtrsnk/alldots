@@ -69,10 +69,10 @@ internal class MailComposeAttachFlow(
         }
     }
 
-    private fun finished(id: String, result: MailWrite<MailDraft>) {
+    private fun finished(id: String, result: MailWrite<String?>) {
         val shown = host.state.attachments.any { it.id == id }
         if (result is MailWrite.Done) {
-            result.value.attachments.map { it.fileItemId }.firstOrNull { it !in stored.values }?.let { stored[id] = it }
+            result.value?.let { stored[id] = it }
             if (!shown) detach(id, row = null)
         }
         val failed = result as? MailWrite.Failed

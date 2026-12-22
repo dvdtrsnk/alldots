@@ -139,6 +139,10 @@ sealed interface MailThreadTarget {
 sealed interface MailThreadAction {
     data object Retry : MailThreadAction
     data object Refresh : MailThreadAction
+
+    /** Reads the thread again without marking it read, for a change nobody has seen yet. */
+    data object Reload : MailThreadAction
+
     /** Opens or closes a message; opening one whose body is only at the provider fetches it. */
     data class ToggleMessage(val emailId: String) : MailThreadAction
 
@@ -169,7 +173,8 @@ sealed interface MailThreadAction {
 
     /**
      * Offers the draft [draftId] as Semp's reply, for a draft the thread does not name itself: one the mail provider has
-     * not got yet. A draft of another thread or of the person's own is not offered.
+     * not got yet, or one that changed in the editor. A draft of another thread or of the person's own is not offered,
+     * and one that is gone leaves the thread.
      */
     data class ShowDraft(val draftId: String) : Drafting
 

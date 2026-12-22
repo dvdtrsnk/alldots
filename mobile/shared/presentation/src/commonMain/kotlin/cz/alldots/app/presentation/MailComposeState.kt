@@ -71,20 +71,23 @@ data class MailComposeFile(val filename: String, val mimeType: String, val base6
 sealed interface MailComposeAction {
     data object Retry : MailComposeAction
 
+    /** What is done with the people the message goes to. */
+    sealed interface Addressing : MailComposeAction
+
     /** Looks for people whose name or address contains [text]; blank text clears the suggestions. */
-    data class SearchContacts(val text: String) : MailComposeAction
+    data class SearchContacts(val text: String) : Addressing
     data class AddRecipient(
         val name: String,
         val address: String,
         val field: MailRecipientField = MailRecipientField.TO,
-    ) : MailComposeAction
+    ) : Addressing
 
     /** A typed address; text that is no address raises [MailComposeState.invalidAddress]. */
     data class AddAddress(
         val text: String,
         val field: MailRecipientField = MailRecipientField.TO,
-    ) : MailComposeAction
-    data class RemoveRecipient(val address: String) : MailComposeAction
+    ) : Addressing
+    data class RemoveRecipient(val address: String) : Addressing
     data class SelectSender(val mailboxId: String) : MailComposeAction
     data class Send(val subject: String, val body: String) : MailComposeAction
 
@@ -97,6 +100,9 @@ sealed interface MailComposeAction {
 
     /** Saves the message as a draft that stays when the screen is left; [close] leaves once it is saved. */
     data class SaveDraft(val subject: String, val body: String, val close: Boolean) : MailComposeAction
+
+    /** Deletes the draft, also one that was there before, and leaves. */
+    data object Discard : MailComposeAction
 
     /** Leaves; a draft that was made only for this message is discarded first. */
     data object Cancel : MailComposeAction

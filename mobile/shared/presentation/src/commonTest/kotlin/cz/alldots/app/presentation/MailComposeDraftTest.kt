@@ -5,6 +5,7 @@ import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailOutcome
+import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -145,6 +146,83 @@ class MailComposeDraftTest : MainDispatcherTest() {
         assertEquals(1, drafts.attach.count)
         assertEquals(listOf("d1" to "f1"), drafts.detach.asked)
         assertTrue(vm.state.value.attachments.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `text saved while a save is under way is saved after it and that one says how it went`() =
+        runTest(dispatcher) {
+            val first = CompletableDeferred<RepositoryResult<MailOutcome<MailDraft>>>()
+            val second = CompletableDeferred<RepositoryResult<MailOutcome<MailDraft>>>()
+            val drafts = ScriptedMailDraftRepository(
+                create = MailCall({ first.await() }),
+                update = MailCall({ second.await() }),
+            )
+            val vm = viewModel(drafts)
+            runCurrent()
+            vm.onAction(MailComposeAction.SaveDraft("S", "A", close = false))
+            runCurrent()
+            vm.onAction(MailComposeAction.SaveDraft("S", "AB", close = false))
+            first.complete(RepositoryResult.Content(MailOutcome.Done(mailDraft())))
+            runCurrent()
+            assertEquals(MailDraftSavePhase.SAVING, vm.state.value.savePhase)
+            second.complete(RepositoryResult.Content(MailOutcome.Done(mailDraft(version = "v2"))))
+            runCurrent()
+            assertEquals(MailDraftSavePhase.SAVED, vm.state.value.savePhase)
+            assertEquals("AB", drafts.update.asked.single().third.body)
+            vm.close()
+        }
+
+    @Test fun `a message that is being sent or was sent is not saved again`() = runTest(dispatcher) {
+        val answer = CompletableDeferred<RepositoryResult<MailOutcome<MailSentDraft>>>()
+        val drafts = ScriptedMailDraftRepository(send = MailCall({ answer.await() }))
+        val vm = viewModel(drafts, MailComposeStart.Draft("d1"))
+        runCurrent()
+        vm.onAction(MailComposeAction.Send("S", "B"))
+        runCurrent()
+        vm.onAction(MailComposeAction.SaveDraft("S", "B", close = true))
+        answer.complete(RepositoryResult.Content(MailOutcome.Done(MailSentDraft("d1", "t1", "Gmail"))))
+        runCurrent()
+        vm.onAction(MailComposeAction.SaveDraft("S", "B", close = true))
+        runCurrent()
+        assertEquals(1, drafts.update.count)
+        assertEquals(0, drafts.create.count)
+        vm.close()
+    }
+
+    @Test fun `a draft that was there before is deleted when the person asks for it`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository(
+            discard = MailCall(mailFailure(FailureKind.UNAVAILABLE), mailContent(Unit)),
+        )
+        val vm = viewModel(drafts, MailComposeStart.Draft("d1"))
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailComposeAction.Discard)
+        runCurrent()
+        assertTrue(vm.state.value.discardFailed)
+        assertEquals(emptyList(), effects)
+        vm.onAction(MailComposeAction.Discard)
+        runCurrent()
+        assertEquals(listOf("d1", "d1"), drafts.discard.asked)
+        assertEquals(listOf<MailComposeEffect>(MailComposeEffect.Close), effects)
+        vm.close()
+    }
+
+    @Test fun `a file taken off while another is uploaded is not taken for that one`() = runTest(dispatcher) {
+        val answer = CompletableDeferred<RepositoryResult<MailOutcome<MailDraft>>>()
+        val drafts = ScriptedMailDraftRepository(
+            read = MailCall(mailContent(mailDraft(files = listOf("f1")))),
+            attach = MailCall({ answer.await() }),
+        )
+        val vm = viewModel(drafts, MailComposeStart.Draft("d1"))
+        runCurrent()
+        vm.onAction(MailComposeAction.AttachFiles(listOf(FILE), "S", "B"))
+        runCurrent()
+        vm.onAction(MailComposeAction.RemoveAttachment(vm.state.value.attachments.first().id))
+        answer.complete(RepositoryResult.Content(MailOutcome.Done(mailDraft(files = listOf("f1", "f2")))))
+        runCurrent()
+        vm.onAction(MailComposeAction.RemoveAttachment(vm.state.value.attachments.single().id))
+        runCurrent()
+        assertEquals(listOf("d1" to "f1", "d1" to "f2"), drafts.detach.asked)
         vm.close()
     }
 

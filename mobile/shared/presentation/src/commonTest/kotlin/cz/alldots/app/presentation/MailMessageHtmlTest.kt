@@ -119,6 +119,25 @@ class MailMessageHtmlTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `a reload shows what is new and leaves the thread unread`() = runTest(dispatcher) {
+        val mail = ScriptedMailRepository(
+            thread = MailCall(
+                mailContent(mailDetail(listOf(mailMessage("e1")))),
+                mailContent(mailDetail(listOf(mailMessage("e1"), mailMessage("e2")), unread = true)),
+            ),
+        )
+        val vm = viewModel(mail)
+        runCurrent()
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        assertEquals(2, vm.state.value.messages.size)
+        assertEquals(0, mail.read.count)
+        vm.onAction(MailThreadAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("t1" to true), mail.read.asked)
+        vm.close()
+    }
+
     @Test fun `marking unread writes it and closes the screen, and a refusal keeps it open`() = runTest(dispatcher) {
         val mail = ScriptedMailRepository(read = MailCall(mailDone(true)))
         val vm = viewModel(mail)

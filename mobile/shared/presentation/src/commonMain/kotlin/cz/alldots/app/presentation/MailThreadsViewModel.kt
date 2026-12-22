@@ -263,6 +263,8 @@ class MailThreadsViewModel internal constructor(
         override fun hide(threadIds: List<String>, to: MailThreadMove) {
             val shown = list ?: return
             if (!state.value.losesRowsTo(to)) return
+            // An answer under way still has the rows.
+            loadJob?.cancel()
             val (moved, kept) = shown.threads.partition { it.threadId in threadIds }
             moved.associateByTo(hidden) { it.threadId }
             show(shown.copy(threads = kept))
@@ -270,7 +272,8 @@ class MailThreadsViewModel internal constructor(
 
         override fun bringBack(threadIds: List<String>) {
             val shown = list ?: return
-            val back = threadIds.mapNotNull(hidden::remove)
+            val present = shown.threads.mapTo(HashSet()) { it.threadId }
+            val back = threadIds.mapNotNull(hidden::remove).filter { it.threadId !in present }
             if (back.isNotEmpty()) show(shown.copy(threads = (shown.threads + back).sortedBy { it.key }))
         }
 

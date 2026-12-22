@@ -43,6 +43,7 @@ final class MailMacMappingTests: XCTestCase {
             SharedMailThreadScreenModel.action(.showDraft(draftId: "d1")) as? SharedSDK.MailThreadActionShowDraft
         )
         XCTAssertEqual(draft.draftId, "d1")
+        XCTAssertTrue(SharedMailThreadScreenModel.action(.reload) is SharedSDK.MailThreadActionReload)
         XCTAssertTrue(SharedMailThreadScreenModel.action(.markUnread) is SharedSDK.MailThreadActionMarkUnread)
     }
 
@@ -160,6 +161,7 @@ final class MailMacMappingTests: XCTestCase {
         XCTAssertEqual(attach.files.first?.filename, "a.txt")
         XCTAssertEqual(attach.files.first?.mimeType, "text/plain")
         XCTAssertEqual(attach.files.first?.base64, "b2JzYWg=")
+        XCTAssertTrue(SharedMailComposeScreenModel.action(.discard) is SharedSDK.MailComposeActionDiscard)
         let remove = try XCTUnwrap(
             SharedMailComposeScreenModel.action(.removeAttachment(id: "1"))
                 as? SharedSDK.MailComposeActionRemoveAttachment

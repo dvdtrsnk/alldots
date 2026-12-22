@@ -89,6 +89,7 @@ extension SharedMailComposeScreenModel {
         case .removeAttachment(let id): SharedSDK.MailComposeActionRemoveAttachment(id: id)
         case .saveDraft(let subject, let body, let close):
             SharedSDK.MailComposeActionSaveDraft(subject: subject, body: body, close: close)
+        case .discard: SharedSDK.MailComposeActionDiscard.shared
         case .cancel: SharedSDK.MailComposeActionCancel.shared
         }
     }

@@ -19,8 +19,8 @@ private const val SUGGESTION_DELAY_MILLIS = 250L
 private val ADDRESS_PATTERN = Regex("^[^\\s@,]+@[^\\s@,]+$")
 
 /**
- * A new message, the reply to one, or a saved draft. A new message becomes a draft on the server when it is sent; a reply
- * is a draft from the start, because the server writes its recipients, subject and quote. Sending always goes through
+ * A new message, the reply to one, or a saved draft. A new message becomes a draft on the server when it is saved, gets
+ * a file or is sent; a reply is a draft from the start, because the server writes its recipients, subject and quote. Sending always goes through
  * the draft as the person: update with the text, then send. A draft that was made only for this screen is discarded when
  * the person leaves without sending it; a draft that was already there (Semp's) is left alone.
  */
@@ -31,6 +31,7 @@ class MailComposeViewModel internal constructor(
 ) : ScreenViewModel<MailComposeState, MailComposeAction, MailComposeEffect>(MailComposeState()) {
     private var loadJob: Job? = null
     private var suggestJob: Job? = null
+    private var saves = 0
     private val session = MailDraftSession(drafts)
     private val attaching = MailComposeAttachFlow(
         FlowHost(viewModelScope, { state.value }, { update(it) }, { emit(it) }),
@@ -45,24 +46,23 @@ class MailComposeViewModel internal constructor(
         if (isClosed) return
         when (action) {
             MailComposeAction.Retry -> load()
-            is MailComposeAction.SearchContacts -> searchContacts(action.text.trim())
-            is MailComposeAction.AddRecipient -> addRecipient(MailRecipient(action.name, action.address), action.field)
-            is MailComposeAction.AddAddress -> addAddress(action.text.trim(), action.field)
-            is MailComposeAction.RemoveRecipient -> update {
-                it.copy(
-                    to = it.to.filterNot { r -> r.address == action.address },
-                    cc = it.cc.filterNot { r -> r.address == action.address },
-                    bcc = it.bcc.filterNot { r -> r.address == action.address },
-                )
-            }
+            is MailComposeAction.Addressing -> address(action)
             is MailComposeAction.SelectSender -> update { it.copy(senderId = action.mailboxId) }
             is MailComposeAction.AttachFiles ->
                 state.value.fields(action.subject, action.body)?.let { attaching.attach(action.files, it) }
             is MailComposeAction.RemoveAttachment -> attaching.remove(action.id)
             is MailComposeAction.SaveDraft -> saveDraft(action)
             is MailComposeAction.Send -> send(action.subject, action.body)
+            MailComposeAction.Discard -> leaving { session.discard() }
             MailComposeAction.Cancel -> cancel()
         }
+    }
+
+    private fun address(action: MailComposeAction.Addressing) = when (action) {
+        is MailComposeAction.SearchContacts -> searchContacts(action.text.trim())
+        is MailComposeAction.AddRecipient -> addRecipient(MailRecipient(action.name, action.address), action.field)
+        is MailComposeAction.AddAddress -> addAddress(action.text.trim(), action.field)
+        is MailComposeAction.RemoveRecipient -> update { it.without(action.address) }
     }
 
     private fun load() {
@@ -133,15 +133,19 @@ class MailComposeViewModel internal constructor(
         }
     }
 
+    /** Every save is made, in order, and the last one says how it went: what was typed since is only in that one. */
     private fun saveDraft(action: MailComposeAction.SaveDraft) {
         val current = state.value
         val fields = current.fields(action.subject, action.body)
-        if (fields == null || current.savePhase == MailDraftSavePhase.SAVING) return
+        val isGone = current.sendPhase == MailSendPhase.SENDING || current.sendPhase == MailSendPhase.SENT
+        if (fields == null || isGone) return
+        saves += 1
+        val save = saves
         update { it.copy(savePhase = MailDraftSavePhase.SAVING, saveFailure = null, saveRefusal = null) }
         viewModelScope.launch {
             val saved = session.save(fields, keep = true)
             ensureActive()
-            update { it.afterSave(saved) }
+            if (save == saves) update { it.afterSave(saved) }
             if (action.close && saved is MailWrite.Done) emit(MailComposeEffect.Close)
         }
     }
@@ -154,10 +158,14 @@ class MailComposeViewModel internal constructor(
         val current = state.value
         if (!session.isTemporary || current.discardFailed || current.sendPhase == MailSendPhase.SENT) {
             emit(MailComposeEffect.Close)
-            return
+        } else {
+            leaving { if (current.sendPhase == MailSendPhase.SENDING) session.discardNow() else session.discard() }
         }
+    }
+
+    private fun leaving(discard: suspend () -> Boolean) {
         viewModelScope.launch {
-            val discarded = session.discard()
+            val discarded = discard()
             ensureActive()
             if (discarded) emit(MailComposeEffect.Close) else update { it.copy(discardFailed = true) }
         }
@@ -165,6 +173,12 @@ class MailComposeViewModel internal constructor(
 }
 
 private fun MailComposeState.recipients() = to + cc + bcc
+
+private fun MailComposeState.without(address: String) = copy(
+    to = to.filterNot { it.address == address },
+    cc = cc.filterNot { it.address == address },
+    bcc = bcc.filterNot { it.address == address },
+)
 
 private fun MailComposeState.adding(recipient: MailRecipient, field: MailRecipientField) = when (field) {
     MailRecipientField.TO -> copy(to = to + recipient)

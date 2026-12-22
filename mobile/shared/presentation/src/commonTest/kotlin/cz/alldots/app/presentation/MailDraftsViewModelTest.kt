@@ -107,6 +107,26 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an offered draft follows its editor and leaves once it is gone`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository(
+            read = MailCall(
+                mailContent(mailDraft()),
+                mailContent(mailDraft(body = "Nově", version = "v2")),
+                mailFailure(FailureKind.UNAVAILABLE),
+                mailFailure(FailureKind.NOT_FOUND),
+            ),
+        )
+        val vm = factory(drafts).threadViewModel("t1")
+        runCurrent()
+        val shown = (1..4).map {
+            vm.onAction(MailThreadAction.ShowDraft("d1"))
+            runCurrent()
+            vm.state.value.draft?.body
+        }
+        assertEquals(listOf("Dobrý den", "Nově", "Nově", null), shown)
+        vm.close()
+    }
+
     @Test fun `a draft of the person or of another thread is not offered as the reply of Semp`() = runTest(dispatcher) {
         for (other in listOf(mailDraft(agent = false), mailDraft().copy(threadId = "t2"))) {
             val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(other)))

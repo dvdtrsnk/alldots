@@ -52,11 +52,20 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
         }
     }
 
-    /** Attaches [file], to a new draft with [fields] when there is none yet. */
-    suspend fun attach(fields: MailDraftFields, file: MailDraftFile): MailWrite<MailDraft> = writes.withLock {
+    /**
+     * Attaches [file], to a new draft with [fields] when there is none yet, and answers its Files item; `null` when the
+     * draft had the file already.
+     */
+    suspend fun attach(fields: MailDraftFields, file: MailDraftFile): MailWrite<String?> = writes.withLock {
         val existing = draft
         when (val target = if (existing != null) MailWrite.Done(existing) else store(fields)) {
-            is MailWrite.Done -> changing { drafts.attach(target.value.id, file) }
+            is MailWrite.Done -> {
+                val before = target.value.fileItemIds()
+                when (val attached = changing { drafts.attach(target.value.id, file) }) {
+                    is MailWrite.Done -> MailWrite.Done(attached.value.fileItemIds().firstOrNull { it !in before })
+                    is MailWrite.Failed -> attached
+                }
+            }
             is MailWrite.Failed -> target
         }
     }
@@ -66,10 +75,13 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
         changing { drafts.detach(existing.id, fileItemId) }
     }
 
-    /** Discards the draft and answers whether it is gone. */
-    suspend fun discard(): Boolean = writes.withLock {
+    /** Discards the draft once the writes before it are done, and answers whether it is gone. */
+    suspend fun discard(): Boolean = writes.withLock { discardNow() }
+
+    /** The same without waiting, for a person who leaves while the message is being sent. */
+    suspend fun discardNow(): Boolean {
         val unsent = draft ?: return true
-        mailAttempt { drafts.discard(unsent.id) } is RepositoryResult.Content
+        return mailAttempt { drafts.discard(unsent.id) } is RepositoryResult.Content
     }
 
     /** Updates the draft, or makes one of a blank message. */
@@ -83,3 +95,5 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
         write: suspend () -> RepositoryResult<MailOutcome<MailDraft>>,
     ): MailWrite<MailDraft> = mailWrite(write).also { if (it is MailWrite.Done) draft = it.value }
 }
+
+private fun MailDraft.fileItemIds() = attachments.map { it.fileItemId }

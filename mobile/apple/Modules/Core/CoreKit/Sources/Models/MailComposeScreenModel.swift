@@ -204,6 +204,8 @@ public enum MailComposeAction: Equatable, Sendable {
     case removeAttachment(id: String)
     /// Saves the message as a draft that stays when the screen is left; `close` leaves once it is saved.
     case saveDraft(subject: String, body: String, close: Bool)
+    /// Deletes the draft, also one that was there before, and leaves.
+    case discard
     /// Leaves; a draft that was made only for this message is discarded first.
     case cancel
 }

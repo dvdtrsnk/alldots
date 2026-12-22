@@ -306,6 +306,8 @@ public enum MailThreadAction: Equatable, Sendable {
 
     case retry
     case refresh
+    /// Reads the thread again without marking it read, for a change nobody has seen yet.
+    case reload
     /// Opens or closes a message; opening one whose body is only at the mail provider fetches it.
     case toggleMessage(emailId: String)
     /// Fetches the body of a message that is only at the mail provider again, after it failed.
@@ -319,7 +321,7 @@ public enum MailThreadAction: Equatable, Sendable {
     case toggleFlag
     case move(MailThreadMove)
     /// Offers the draft as Semp's reply, for one the thread does not name itself: the mail provider has not got it yet.
-    /// A draft of another thread or of the person's own is not offered.
+    /// A draft of another thread or of the person's own is not offered, and one that is gone leaves the thread.
     case showDraft(draftId: String)
     /// Sends Semp's draft with `body` as its text; a text other than the stored one is saved first.
     case sendDraft(body: String)

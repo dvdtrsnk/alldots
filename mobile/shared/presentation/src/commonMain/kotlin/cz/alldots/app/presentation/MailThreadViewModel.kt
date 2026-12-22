@@ -56,7 +56,10 @@ class MailThreadViewModel internal constructor(
         if (isClosed) return
         when (action) {
             MailThreadAction.Retry -> load(showWait = true)
-            MailThreadAction.Refresh -> load(showWait = state.value.phase != MailThreadPhase.CONTENT)
+            MailThreadAction.Refresh, MailThreadAction.Reload -> load(
+                showWait = state.value.phase != MailThreadPhase.CONTENT,
+                marksRead = action != MailThreadAction.Reload,
+            )
             is MailThreadAction.ToggleMessage -> toggleMessage(action.emailId)
             is MailThreadAction.Fetch -> fetching.onAction(action)
             MailThreadAction.ToggleFlag -> toggleFlag()
@@ -68,7 +71,7 @@ class MailThreadViewModel internal constructor(
         }
     }
 
-    private fun load(showWait: Boolean) {
+    private fun load(showWait: Boolean, marksRead: Boolean = true) {
         loadJob?.cancel()
         update { if (showWait) MailThreadState(sentFrom = it.sentFrom) else it.copy(refreshing = true) }
         loadJob = viewModelScope.launch {
@@ -79,7 +82,7 @@ class MailThreadViewModel internal constructor(
                     val sempDraft = result.value.messages.lastOrNull { it.isDraft() }
                         ?.let { drafting.read(it.emailId) }
                     ensureActive()
-                    show(result.value, sempDraft)
+                    show(result.value, sempDraft, marksRead)
                 }
                 is RepositoryResult.Failure -> update { it.failedLoad(result.kind) }
                 null -> update { it.failedLoad(null) }
@@ -87,7 +90,7 @@ class MailThreadViewModel internal constructor(
         }
     }
 
-    private fun show(loaded: MailThreadDetail, sempDraft: MailDraft?) {
+    private fun show(loaded: MailThreadDetail, sempDraft: MailDraft?, marksRead: Boolean) {
         detail = loaded
         val shown = drafting.show(sempDraft)
         val open = expanded ?: loaded.defaultExpanded()
@@ -95,7 +98,7 @@ class MailThreadViewModel internal constructor(
         update { loaded.toState(open, fetching.fetches, shown?.toSempDraft(), it) }
         open.forEach(fetching::fetchBody)
         // Opening a thread reads it; when the server refuses, the thread stays unread, which the list shows.
-        if (loaded.unread) viewModelScope.launch { mailWrite { mail.setRead(threadId, read = true) } }
+        if (loaded.unread && marksRead) viewModelScope.launch { mailWrite { mail.setRead(threadId, read = true) } }
     }
 
     private fun open(target: MailThreadTarget) {

@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.domain.MailOutcome
+import cz.alldots.app.domain.MailThreadChanges
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -179,6 +180,25 @@ class MailBatchTest : MainDispatcherTest() {
         assertEquals(1, mail.changes.count)
         assertEquals(listOf("c", "b"), vm.ids())
         assertFalse(vm.state.value.actionFailed)
+        vm.close()
+    }
+
+    @Test fun `an answer under way does not bring a moved row back`() = runTest(dispatcher) {
+        val late = CompletableDeferred<RepositoryResult<MailThreadChanges>>()
+        val rows = listOf(mailThread("c"), mailThread("b"), mailThread("a"))
+        val mail = ScriptedMailRepository(
+            threads = MailCall(mailContent(mailPage(*rows.toTypedArray(), changesCursor = "c1"))),
+            changes = MailCall({ late.await() }, neverAnswers()),
+            moves = MailCall(mailFailure(FailureKind.UNAVAILABLE)),
+        )
+        val vm = viewModel(mail)
+        runCurrent()
+        vm.onAction(MailThreadsAction.Refresh)
+        runCurrent()
+        vm.onAction(MailThreadsAction.Move(listOf("a"), MailThreadMove.TRASH))
+        late.complete(RepositoryResult.Content(MailThreadChanges("c2", rows, emptyList(), reset = false)))
+        runCurrent()
+        assertEquals(listOf("c", "b", "a"), vm.ids())
         vm.close()
     }
 

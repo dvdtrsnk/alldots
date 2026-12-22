@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailSentDraft
@@ -44,12 +45,19 @@ internal class MailSempDraftFlow(
 
     private fun showGiven(draftId: String) {
         host.scope.launch {
-            val given = read(draftId)?.takeIf { it.threadId == threadId }
+            val answer = mailAttempt { drafts.read(draftId) }
             ensureActive()
-            if (given == null || host.state.sendPhase == MailSendPhase.SENDING) return@launch
-            draft = given
-            isGiven = true
-            host.update { it.copy(draft = given.toSempDraft()) }
+            if (host.state.sendPhase == MailSendPhase.SENDING) return@launch
+            val given = (answer as? RepositoryResult.Content)?.value
+            if (given != null && given.createdByAgent && given.threadId == threadId) {
+                draft = given
+                isGiven = true
+                host.update { it.copy(draft = given.toSempDraft()) }
+            } else if (answer.isGone() && draft?.id == draftId) {
+                draft = null
+                isGiven = false
+                host.update { it.copy(draft = null) }
+            }
         }
     }
 
@@ -106,6 +114,10 @@ internal class MailSempDraftFlow(
         it.copy(sendPhase = MailSendPhase.FAILED, sendFailure = write.failure, sendRefusal = write.refusal)
     }
 }
+
+/** Whether the server has the draft no more: it was sent or discarded elsewhere. */
+private fun RepositoryResult<MailDraft>?.isGone() =
+    this is RepositoryResult.Failure && (kind == FailureKind.NOT_FOUND || kind == FailureKind.REJECTED)
 
 /** The stored draft when [body] is its text, else the draft saved with [body] against its version. */
 private suspend fun MailDraftRepository.saveBody(current: MailDraft, body: String): MailWrite<MailDraft> =
