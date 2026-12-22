@@ -65,10 +65,7 @@ struct NoteBody: View {
         content
             .observing(editor.store, onEffect: { handle($0) })
             .onAppear { focus?.editor = editor }
-            .onDisappear {
-                editor.send(.flush)
-                handOver()
-            }
+            .onDisappear { finish() }
             .onChange(of: text) { _, text in
                 if let text { editor.send(.showText(text)) }
             }
@@ -120,17 +117,17 @@ private extension NoteBody {
         return options
     }
 
-    /// The view's own observation ends with it; the text its owner has to save last is handed over all the same.
-    func handOver() {
+    /// Writes what is still being typed. A note kept as text hands it to its owner, for which the editor is listened to
+    /// a moment longer: the observation of the view ended with the view.
+    func finish() {
+        editor.send(.flush)
         guard case .text = source else { return }
-        let observing = Task { [store = editor.store, onTextChanged] in
-            await store.observe { effect in
-                if case .textChanged(let markdown) = effect { onTextChanged(markdown) }
+        Task { [editor, onTextChanged] in
+            let listening = Task {
+                await editor.store.observe { if case .textChanged(let markdown) = $0 { onTextChanged(markdown) } }
             }
-        }
-        Task {
             try? await Task.sleep(for: .seconds(1))
-            observing.cancel()
+            listening.cancel()
         }
     }
 
@@ -165,18 +162,18 @@ struct NoteTextArea: NSViewRepresentable {
     private static let space: CGFloat = 24
 
     // MARK: - NSViewRepresentable
-    func makeNSView(context: Context) -> NoteContainerView {
+    func makeNSView(context: Context) -> NoteTextView {
         editor.apply(options, navigator: navigator)
-        return editor.container
+        return editor.textView
     }
 
-    func updateNSView(_ view: NoteContainerView, context: Context) {
+    func updateNSView(_ view: NoteTextView, context: Context) {
         editor.apply(options, navigator: navigator)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoteContainerView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoteTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > options.gutter else { return nil }
-        return CGSize(width: width, height: max(nsView.textView.height(forWidth: width) + Self.space, minHeight))
+        return CGSize(width: width, height: max(nsView.height(forWidth: width) + Self.space, minHeight))
     }
 }
 

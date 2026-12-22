@@ -15,6 +15,7 @@ struct MacTabStrip: View {
 
     // MARK: - State
     @State private var drag: TabDrag?
+    @State private var scroll = ScrollPosition()
 
     private struct TabDrag: Equatable {
 
@@ -74,19 +75,24 @@ private extension MacTabStrip {
     }
 
     func tabs(_ layout: MacTabLayout) -> some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal) {
-                ZStack(alignment: .leading) {
-                    ForEach(Array(window.tabs.enumerated()), id: \.element.id) { index, tab in
-                        item(tab, index: index, layout: layout)
-                    }
+        ScrollView(.horizontal) {
+            ZStack(alignment: .leading) {
+                ForEach(Array(window.tabs.enumerated()), id: \.element.id) { index, tab in
+                    item(tab, index: index, layout: layout)
                 }
-                .frame(width: layout.total, height: MacMetrics.tabStripHeight, alignment: .leading)
             }
-            .scrollIndicators(.never)
-            .scrollDisabled(layout.total <= layout.visible)
-            .frame(width: min(layout.total, layout.visible))
-            .onChange(of: window.activeTabId) { _, id in reader.scrollTo(id) }
+            .frame(width: layout.total, height: MacMetrics.tabStripHeight, alignment: .leading)
+        }
+        .scrollIndicators(.never)
+        .scrollDisabled(layout.total <= layout.visible)
+        .scrollPosition($scroll)
+        .frame(width: min(layout.total, layout.visible))
+        .task(id: window.activeTabId) {
+            // Once a tab that was just opened is laid out.
+            await Task.yield()
+            guard layout.total > layout.visible else { return }
+            let middle = layout.offset(of: window.activeIndex) - (layout.visible - MacTabLayout.narrowest) / 2
+            scroll.scrollTo(x: middle.clamped(to: 0...(layout.total - layout.visible)))
         }
     }
 
@@ -96,7 +102,6 @@ private extension MacTabStrip {
         return MacTabItem(tab: tab, window: window, width: layout.width(of: tab)) { phase in
             moved(tab, phase, from: place, layout: layout)
         }
-        .id(tab.id)
         .offset(x: isDragged ? drag?.edge ?? place : place)
         .zIndex(isDragged ? 1 : 0)
         .animation(isDragged ? nil : MacMetrics.animation, value: place)

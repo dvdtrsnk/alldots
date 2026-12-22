@@ -37,6 +37,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, ItemDetailsAction.Delete,
         ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
         is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
+        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         -> null
     }
 
@@ -68,6 +69,7 @@ internal object ItemDetailsChanges {
         ItemDetailsAction.SkipOccurrence, ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing,
         is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
         is ItemDetailsAction.OpenPerson, is ItemDetailsAction.SetHabit,
+        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         -> null
     }
 
@@ -93,7 +95,8 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.RemoveFile, is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
             ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance,
             is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
-            is ItemDetailsAction.SetHabit,
+            is ItemDetailsAction.SetHabit, ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask,
+            is ItemDetailsAction.ToggleSubtask,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }

@@ -11,6 +11,8 @@ struct MacSidebarProjects: View {
     @ObservedObject var window: MacWindowModel
     let shell: MacShellModel
     @ObservedObject private var store: ScreenStore<CollectionState, CollectionAction, CollectionEffect>
+    /// Holds the pinned projects, which `shell.content` reads.
+    @ObservedObject private var overview: ScreenStore<OverviewState, OverviewAction, OverviewTarget>
     @ObservedObject private var preferences: MacShellPreferences
     @State private var isHeaderTargeted = false
 
@@ -19,6 +21,7 @@ struct MacSidebarProjects: View {
         self.window = window
         self.shell = shell
         store = shell.projects
+        overview = shell.overview
         preferences = shell.preferences
     }
 
@@ -126,7 +129,7 @@ private struct MacProjectRow: View {
             .padding(.trailing, 4)
             .frame(height: MacMetrics.rowHeight)
             .macRow(isSelected: window.current.destination == destination)
-            .opacity(row.node.isDimmed ? Theme.Opacity.dimmed : 1)
+            .opacity(row.node.isQuiet ? Theme.Opacity.dimmed : 1)
         }
         .buttonStyle(.plain)
         .help(name)
@@ -175,6 +178,7 @@ private extension MacProjectRow {
             MacPageIconView(
                 MacPageIcon(symbol: "folder.fill", hex: row.node.color ?? "#8E8E93"), size: 20, style: .symbol
             )
+            .opacity(row.node.isQuiet ? Theme.Opacity.dimmed : 1)
             .allowsHitTesting(false)
         }
     }
@@ -293,6 +297,9 @@ extension MacSempDrag {
 
 // MARK: - Pinned
 private extension ProjectOutline.Node {
+
+    /// Whether the row is drawn back: the project is closed, or shown only for the ones below it.
+    var isQuiet: Bool { isDimmed || status == ProjectStatus.done.rawValue || status == ProjectStatus.archived.rawValue }
 
     init(_ project: OverviewProject) {
         self.init(

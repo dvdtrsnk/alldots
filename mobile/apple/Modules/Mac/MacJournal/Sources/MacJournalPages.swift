@@ -7,8 +7,7 @@ public enum MacJournalPages: MacAreaPages {
 
     public static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
         switch destination {
-        case .journal:
-            AnyView(MacPlaceholderPage(destination).accessibilityIdentifier(MacJournalIdentifiers.page))
+        case .journal(let ref): AnyView(JournalDiaryPage(ref: ref, models: models))
         default: nil
         }
     }

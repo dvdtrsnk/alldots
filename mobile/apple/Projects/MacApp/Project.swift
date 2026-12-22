@@ -21,6 +21,8 @@ let project = Project(
                 "CFBundleDevelopmentRegion": "en",
                 "CFBundleDisplayName": .string(app),
                 "CFBundleExecutable": "$(EXECUTABLE_NAME)",
+                "CFBundleIconFile": "AppIcon",
+                "CFBundleIconName": "AppIcon",
                 "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)",
                 "CFBundleInfoDictionaryVersion": "6.0",
                 "CFBundleLocalizations": ["en", "cs"],
@@ -101,7 +103,10 @@ let project = Project(
             // one.
             settings: .settings(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
-                    .merging(["PRODUCT_MODULE_NAME": .string(macApp)]) { _, new in new },
+                    .merging([
+                        "PRODUCT_MODULE_NAME": .string(macApp),
+                        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+                    ]) { _, new in new },
                 configurations: [
                     .debug(name: .debug, settings: ["CODE_SIGN_ENTITLEMENTS": "Entitlements/\(macApp).entitlements"]),
                     .release(

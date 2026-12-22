@@ -394,7 +394,7 @@ private extension SharedDetailsMappingTests {
             repeating: repeating,
             askingScope: askingScope,
             sentAnswer: sentAnswer,
-            canTrackHabit: true, habit: true, habitSaving: false
+            canTrackHabit: true, habit: true, habitSaving: false, parent: nil, canHaveSubtasks: false, subtasks: []
         )
     }
 }
