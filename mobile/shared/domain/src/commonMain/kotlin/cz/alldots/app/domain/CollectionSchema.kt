@@ -118,8 +118,15 @@ val CONTEXT_RELATIONS: List<String> = listOf("project", "projects", "company", "
 
 private const val MAX_EXPANDED_RELATIONS = 5
 
-/** The databases the server has, and the calendar day of the tenant (`YYYY-MM-DD`). */
-data class CollectionSchema(val today: String, val databases: List<CollectionDatabase>) {
+/**
+ * The databases the server has, the calendar day of the tenant (`YYYY-MM-DD`) and the IANA name of the tenant's zone,
+ * `null` when the server names none.
+ */
+data class CollectionSchema(
+    val today: String,
+    val databases: List<CollectionDatabase>,
+    val timezone: String? = null,
+) {
     fun database(key: String): CollectionDatabase? = databases.firstOrNull { it.key == key }
 
     fun databaseById(id: String): CollectionDatabase? = databases.firstOrNull { it.id == id }

@@ -272,6 +272,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         sharing: EventSharing? = null,
         bindings: EventBindingRepository? = null,
         merges: EventMergeRepository? = null,
+        foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
     ) = WorkViewModelFactory(
         taskRepository,
         itemRepository,
@@ -290,6 +291,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         sharing,
         bindings,
         merges,
+        foreignZone,
     )
 }
 

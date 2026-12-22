@@ -2,11 +2,13 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceTodayTasks
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
@@ -19,6 +21,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** What one space answers to the member's-day query and records of the writes made in it. */
@@ -44,9 +47,10 @@ private class FakeSpaceWork {
         override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> =
             RepositoryResult.Failure(FailureKind.NOT_FOUND)
 
+        // The repository of a space answers an item that names no space, as the HTTP one does.
         override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
             updates += item.id to change
-            return RepositoryResult.Content(item.copy(version = "next"))
+            return RepositoryResult.Content(item.copy(version = "next", tenant = Tenant.Personal))
         }
 
         override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> =
@@ -153,6 +157,59 @@ class TasksSpacesTest : MainDispatcherTest() {
         assertTrue(team.updates.isEmpty())
         assertTrue(recorded.isEmpty())
         collecting.cancel()
+    }
+
+    @Test fun `every change of a task of a space is written in its space also after a reload of the old version`() =
+        runTest(dispatcher) {
+            listOf(false, true).forEach { reloads ->
+                family.updates.clear()
+                family.today = RepositoryResult.Content(listOf(spaceTask("f1")))
+                fake.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.NOT_FOUND) }
+                val recorded = mutableListOf<UndoKind>()
+                val collecting = launch { fake.undo.recorded.collect { recorded += it } }
+                val vm = tasks()
+                runCurrent()
+
+                vm.onAction(TasksAction.ToggleDone("f1"))
+                runCurrent()
+                if (reloads) {
+                    changed.tryEmit(Unit)
+                    runCurrent()
+                }
+                vm.onAction(TasksAction.FlagTask("f1", true))
+                runCurrent()
+
+                assertEquals(
+                    listOf("f1" to ItemChange.Done(true), "f1" to ItemChange.Flagged(true)),
+                    family.updates,
+                    "reloads=$reloads",
+                )
+                assertTrue(fake.updates.isEmpty())
+                assertNull(vm.state.value.notice)
+                assertTrue(recorded.isEmpty())
+                collecting.cancel()
+                vm.close()
+            }
+        }
+
+    @Test fun `a personal task and one on the space's own tasks screen record their undo`() = runTest(dispatcher) {
+        listOf(null, SpaceAccess { SpaceRole.EDITOR }).forEach { access ->
+            fake.updates.clear()
+            fake.onTasks = { RepositoryResult.Content(listOf(aTask("a"))) }
+            val recorded = mutableListOf<UndoKind>()
+            val collecting = launch { fake.undo.recorded.collect { recorded += it } }
+            val vm = (if (access == null) fake.factory(spaces = spaceTasks()) else fake.factory(access))
+                .tasksViewModel({ WORK_TODAY }, TasksStart())
+            runCurrent()
+
+            vm.onAction(TasksAction.ToggleDone("a"))
+            runCurrent()
+
+            assertEquals(1, fake.updates.size)
+            assertEquals(1, recorded.size, "inSpace=${access != null}")
+            collecting.cancel()
+            vm.close()
+        }
     }
 
     @Test fun `the rows of a viewer do not change`() = runTest(dispatcher) {

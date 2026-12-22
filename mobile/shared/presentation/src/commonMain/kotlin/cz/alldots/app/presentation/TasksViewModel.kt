@@ -311,7 +311,7 @@ class TasksViewModel internal constructor(
                     throw cancelled
                 } catch (_: Exception) {
                     RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-                }
+                }.map { it.copy(tenant = current.tenant) } // The repository of a space does not name the space.
                 pendingWrites -= 1
                 publishSaving()
                 // The next queued write reads the version this one left, so it is taken before the lock is released;

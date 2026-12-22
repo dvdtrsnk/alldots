@@ -27,6 +27,7 @@ import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
@@ -77,6 +78,7 @@ class SpaceContentSDK internal constructor(
     calendarChanges: CalendarChanges,
     recorder: AudioRecorder,
     player: AudioPlayer,
+    zones: SpaceZones,
 ) {
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
@@ -127,6 +129,7 @@ class SpaceContentSDK internal constructor(
         access,
         directory,
         bindings = HttpEventBindingRepository(api),
+        foreignZone = { zones.foreignZoneOf(spaceId) },
     )
 
     /**

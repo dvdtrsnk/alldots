@@ -82,6 +82,11 @@ data class CalendarEntry(
     val tenant: Tenant = Tenant.Personal,
     /** The member can only read the space the entry is in: it cannot be moved, resized or edited. */
     val memberReadOnly: Boolean = false,
+    /**
+     * The schedule the entry's space holds, on the space's clock, when [schedule] is on another one. A write that keeps
+     * the schedule sends this one, because [schedule] can be cut at the end of a day.
+     */
+    val spaceSchedule: CalendarSchedule? = null,
 ) {
     /** Whether a task is done. */
     val isDone: Boolean get() = status == STATUS_DONE

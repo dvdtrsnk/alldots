@@ -79,7 +79,7 @@ extension ItemDetailsState {
         )
     }
 
-    /// An event of a space with the member's own values.
+    /// An event of a space in another time zone, with the member's own values.
     static var previewSpaceEvent: ItemDetailsState {
         var state = previewEvent
         state.inSpace = true
@@ -88,6 +88,7 @@ extension ItemDetailsState {
         state.response = .tentative
         state.privateNote = "Vzít model"
         state.inMyDay = true
+        state.timezone = "Europe/London"
         return state
     }
 }

@@ -1079,7 +1079,8 @@
         "details.binding.cancelled",
         "details.binding.readOnly",
         "details.binding.readOnlyUnnamed",
-        "details.binding.refused"
+        "details.binding.refused",
+        "details.timesInZone"
       ]
     },
     {

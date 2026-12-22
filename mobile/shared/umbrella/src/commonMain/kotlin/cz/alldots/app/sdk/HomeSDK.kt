@@ -56,6 +56,7 @@ import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.SpaceSearches
 import cz.alldots.app.domain.SpaceTodayTasks
+import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncMailThreadList
 import cz.alldots.app.domain.SyncTopic
@@ -188,6 +189,9 @@ class HomeSDK(
             ServerEnvironments(serverEnvironments, auth, previewServerUrl),
         )
     private val collectionReads = HttpCollectionReads(auth.api)
+
+    // The schema is asked for each time rather than kept for the session, so a changed zone of the person is seen.
+    private val spaceZones = SpaceZones(HttpSpacesRepository(auth.api)::spaces, collectionReads::refreshSchema)
     private val pageChanges = PageChanges(offline?.pages?.changed ?: emptyFlow())
 
     /** The sync socket of this window and the status of its changes. */
@@ -233,6 +237,7 @@ class HomeSDK(
                 calendarChanges,
                 recorder,
                 player,
+                spaceZones,
             )
             if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
                 auth.api.spaceEpoch(spaceId) == epoch
@@ -380,6 +385,7 @@ class HomeSDK(
         work.details,
         undo,
         HttpSpacesRepository(auth.api),
+        spaceZones,
         { spaceId -> space(spaceId).calendars },
         auth.api.lostSpaces,
     )

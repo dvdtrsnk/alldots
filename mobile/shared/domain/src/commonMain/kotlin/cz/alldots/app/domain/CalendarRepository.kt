@@ -172,6 +172,7 @@ interface EventTaskRepository {
 }
 
 /** The calendar timeline and the writes that move, finish, copy and remove its events and tasks. */
+@Suppress("TooManyFunctions") // The one port of the calendar: each write of an entry is a function.
 interface CalendarRepository : EventTaskRepository {
     /** Everything on the calendar from [from] to [to], both days included (at most 93 days). */
     suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow>
@@ -216,6 +217,9 @@ interface CalendarRepository : EventTaskRepository {
 
     /** Creates an event or a task; answers its id. */
     suspend fun create(draft: NewCalendarItem): RepositoryResult<String>
+
+    /** The day by which the tenant of [draft] counts its first occurrence, which in another zone can be another day. */
+    suspend fun firstOccurrenceOf(draft: NewCalendarItem): CalendarDay = draft.schedule.date
 }
 
 /**

@@ -2040,6 +2040,23 @@
         }
       }
     },
+    "details.timesInZone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Časy jsou v pásmu %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Times are in %1$@"
+          }
+        }
+      }
+    },
     "details.title" : {
       "localizations" : {
         "cs" : {

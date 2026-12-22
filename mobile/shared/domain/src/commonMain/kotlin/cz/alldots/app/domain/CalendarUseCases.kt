@@ -23,10 +23,11 @@ class LoadCalendarWindow(private val repository: CalendarRepository) {
 
 private const val SYSTEM_SLEEP = "sleep"
 private const val SYSTEM_TASKS = "tasks"
+private const val SYSTEM_BIRTHDAYS = "birthdays"
 
 /**
- * Sleep nights and the traces of carried-over tasks carry no calendar of their own: they follow the system
- * calendars Sleep and Tasks, so hiding those hides them too.
+ * Sleep nights, the traces of carried-over tasks and a space's birthdays carry no calendar of their own: those of any
+ * tenant follow the personal system calendars Sleep, Tasks and Birthdays, so hiding those hides them too.
  */
 private fun CalendarWindow.withoutHidden(): CalendarWindow {
     val hidden = calendars.filter { it.hidden }
@@ -36,7 +37,8 @@ private fun CalendarWindow.withoutHidden(): CalendarWindow {
         val byCalendar = entry.calendarId == null || (entry.tenant to entry.calendarId) !in hiddenIds
         val bySleep = entry.kind != CalendarEntryKind.SLEEP || SYSTEM_SLEEP !in hiddenKeys
         val byTasks = entry.kind != CalendarEntryKind.TRACE || SYSTEM_TASKS !in hiddenKeys
-        byCalendar && bySleep && byTasks
+        val byBirthdays = entry.kind != CalendarEntryKind.BIRTHDAY || SYSTEM_BIRTHDAYS !in hiddenKeys
+        byCalendar && bySleep && byTasks && byBirthdays
     }
     return copy(timeline = timeline.copy(entries = shown))
 }
@@ -82,11 +84,8 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
 
     /** A task dragged out of its events to [schedule]: it sits in none of them afterwards. */
     suspend fun pullOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        if (task.isEditable && task.kind == CalendarEntryKind.TASK) {
-            repository.pullTaskOutOfEvents(task, schedule)
-        } else {
-            refused(false)
-        }
+        // A task without a time gets the day the person dropped it on, also when that is the day it is shown on.
+        repository.pull(if (task.schedule.allDay) task.copy(spaceSchedule = null) else task, schedule)
 
     /**
      * Takes [task] out of the events it sits in, keeping its day and time, and puts it into [event]. When it cannot be
@@ -98,7 +97,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
         event: CalendarEntry,
         formerEvents: List<CalendarEntry>,
     ): RepositoryResult<Unit> {
-        val out = if (task.tenant == event.tenant) pullOutOfEvents(task, task.schedule) else refused(false)
+        val out = if (task.tenant == event.tenant) repository.pull(task, task.schedule) else refused(false)
         if (out is RepositoryResult.Failure) return out
         val moved = putTaskInEvent(task, event)
         // A put back that fails too leaves the failure of the move as the answer: that is what the person tried.
@@ -144,6 +143,13 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
     }
 }
 
+private suspend fun CalendarRepository.pull(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+    if (task.isEditable && task.kind == CalendarEntryKind.TASK) {
+        pullTaskOutOfEvents(task, schedule)
+    } else {
+        refused(false)
+    }
+
 /** Whether an editable task may sit in the editable [event]: both are stored in the same tenant. */
 private fun CalendarEntry.canSitIn(event: CalendarEntry): Boolean =
     isEditable && kind == CalendarEntryKind.TASK && event.isEditable && event.kind == CalendarEntryKind.EVENT &&
@@ -177,7 +183,10 @@ sealed interface NewCalendarItemOutcome {
     data object BreaksRules : NewCalendarItemOutcome
 }
 
-/** Creates a new event or task after the checks that need no server: a title and a schedule that fits its kind. */
+/**
+ * Creates a new event or task after the checks that need no server: a title and a schedule that fits its kind. The
+ * calendar is told of it at once.
+ */
 class CreateCalendarItem(
     private val repository: CalendarRepository,
     private val changes: CalendarChanges? = null,
@@ -197,7 +206,7 @@ class CreateCalendarItem(
         return when (val created = repository.create(trimmed)) {
             is RepositoryResult.Failure -> created
             is RepositoryResult.Content -> {
-                changes?.created(trimmed.asEntry(created.value))
+                changes?.created(trimmed.asEntry(created.value, repository.firstOccurrenceOf(trimmed)))
                 RepositoryResult.Content(NewCalendarItemOutcome.Created(created.value))
             }
         }
@@ -206,9 +215,10 @@ class CreateCalendarItem(
 
 /**
  * The entry the new item [id] made of this draft is, as the timeline shows it: a repeating event by its first
- * occurrence, a task open. An event without a calendar is on the default one, which the draft does not name.
+ * occurrence, which its tenant counts by the day [firstOccurrence], a task open. An event without a calendar is on the
+ * default one, which the draft does not name.
  */
-internal fun NewCalendarItem.asEntry(id: String): CalendarEntry {
+internal fun NewCalendarItem.asEntry(id: String, firstOccurrence: CalendarDay = schedule.date): CalendarEntry {
     val repeats = kind == CalendarEntryKind.EVENT && repeat != CalendarRepeat.NEVER
     return CalendarEntry(
         id = id,
@@ -227,7 +237,7 @@ internal fun NewCalendarItem.asEntry(id: String): CalendarEntry {
         version = null,
         tenant = tenant,
         seriesId = id.takeIf { repeats },
-        occurrenceDate = schedule.date.takeIf { repeats },
+        occurrenceDate = firstOccurrence.takeIf { repeats },
         alertMinutes = alertMinutes,
         travelMinutes = travelMinutes,
     )
