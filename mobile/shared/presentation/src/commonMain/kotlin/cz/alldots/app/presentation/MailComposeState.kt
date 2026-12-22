@@ -87,7 +87,9 @@ sealed interface MailComposeAction {
         val text: String,
         val field: MailRecipientField = MailRecipientField.TO,
     ) : Addressing
-    data class RemoveRecipient(val address: String) : Addressing
+
+    /** Takes [address] off [field], or off the recipients and the copies when no field is named. */
+    data class RemoveRecipient(val address: String, val field: MailRecipientField? = null) : Addressing
     data class SelectSender(val mailboxId: String) : MailComposeAction
     data class Send(val subject: String, val body: String) : MailComposeAction
 
