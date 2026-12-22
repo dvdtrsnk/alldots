@@ -6,18 +6,21 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace, type AttachEventToSpaceInput } from "../calendar/calendarBinding.js";
+import { attachEventToSpace, removePersonalItems, type AttachEventToSpaceInput } from "../calendar/calendarBinding.js";
 import { insertActiveSpaceEventBinding, listEventBindings } from "../calendar/calendarBindingStore.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { createInvitation } from "../calendar/__tests__/invitationFixtures.js";
 import { calendarEventPushJobKey } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
-import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
-import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { createDocStore } from "../docs/docStore.js";
+import { readPageMarkdown } from "../docs/pageMarkdown.js";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
@@ -35,6 +38,9 @@ import {
   runAccountSyncPass,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
+import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
+import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
+import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Attaching an Event of a member's account calendar to a space: what moves, what is refused, the retry after a failure
@@ -241,6 +247,19 @@ function attach(eventId: string, overrides: Partial<AttachEventToSpaceInput> = {
     projectId: null,
     privateDetails: false,
     ...overrides,
+  });
+}
+
+/** Links a new task to the personal Event as its action item. */
+async function linkActionItem(client: PoolClient, eventItemId: string): Promise<void> {
+  const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
+  const property = await getPropertyByKey(client, world.eventsDatabaseId, "actionItems");
+  if (!tasks || !property) throw new Error("Missing Events.actionItems");
+  const task = await createItemWithClient(client, { databaseId: tasks.id, properties: { name: "Follow up" } });
+  await createRelationWithClient(client, {
+    relationPropertyId: property.id,
+    callerItemId: eventItemId,
+    targetItemId: task.id,
   });
 }
 
@@ -587,19 +606,7 @@ describe("attaching an account calendar Event to a space", () => {
 
     it("refuses an Event with linked content", async () => {
       const id = world.events.get("linked")!;
-      await runInTenant(world.editor.tenantId, async () => {
-        const tasks = await databaseId(world.editor.tenantId, TASKS_MODULE_ID);
-        const task = await chokePoint.createItem({ databaseId: tasks, properties: { name: "Follow up" } });
-        await withTransaction(pool, async (client) => {
-          const property = await getPropertyByKey(client, world.eventsDatabaseId, "actionItems");
-          if (!property) throw new Error("Missing Events.actionItems");
-          await createRelationWithClient(client, {
-            relationPropertyId: property.id,
-            callerItemId: id,
-            targetItemId: task.id,
-          });
-        });
-      });
+      await inTenant(world.editor.tenantId, (client) => linkActionItem(client, id));
       const before = await footprint();
 
       await expect(attach(id)).rejects.toMatchObject({
@@ -607,6 +614,251 @@ describe("attaching an account calendar Event to a space", () => {
         details: { reason: "linkedContent" },
       });
       expect(await footprint()).toEqual(before);
+    });
+  });
+
+  describe("the page of the Event", () => {
+    const note = "Ask about the budget";
+
+    const personal = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.editor.tenantId, fn);
+
+    /** The personal Event a sync made of a new event of the provider. */
+    async function newEvent(remoteId: string): Promise<string> {
+      world.fake.putEvent(
+        "work",
+        remoteEvent(remoteId, { name: remoteId, date: "2026-12-10", timeFrom: "09:00", timeTo: "10:00" }),
+      );
+      await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
+      return personalEventByRemoteId(remoteId);
+    }
+
+    /** A new series with one exception. */
+    async function newSeries(remoteId: string): Promise<{ master: string; exception: string }> {
+      const at = { timeFrom: "09:00", timeTo: "09:30", timeZone: "Europe/Prague" };
+      world.fake.putEvent(
+        "work",
+        remoteEvent(remoteId, {
+          name: remoteId,
+          date: "2026-12-02",
+          ...at,
+          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+        }),
+      );
+      world.fake.putEvent(
+        "work",
+        remoteEvent(
+          `${remoteId}-1`,
+          { name: `${remoteId}-1`, date: "2026-12-10", ...at, recurrenceId: "2026-12-09T09:00" },
+          { seriesRemoteId: remoteId },
+        ),
+      );
+      await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
+      return {
+        master: await personalEventByRemoteId(remoteId),
+        exception: await personalEventByRemoteId(`${remoteId}-1`),
+      };
+    }
+
+    const inlineDatabase = (parentItemId: string) =>
+      personal(() => chokePoint.createDatabase({ name: "Budget", parentItemId }));
+
+    const markdownOf = async (itemId: string) =>
+      (await inTenant(world.editor.tenantId, (client) => readPageMarkdown(client, itemId))).markdown;
+
+    const remoteStates = (itemId: string) =>
+      count("SELECT count(*)::int AS n FROM event_remote_state WHERE event_item_id = $1", [itemId]);
+
+    it.each([
+      { what: "text", write: (id: string) => personal(() => writePageTextBlocks(pool, id, [note])) },
+      {
+        what: "a block other than text",
+        write: (id: string) =>
+          personal(() => createDocStore(pool).putBlock(id, { id: randomUUID(), flavour: "todo" }, "user")),
+      },
+      { what: "only an inline database", write: inlineDatabase },
+      {
+        what: "only a trashed inline database",
+        write: async (id: string) => {
+          const database = await inlineDatabase(id);
+          await personal(() => chokePoint.archiveDatabase(database.id));
+        },
+      },
+      {
+        what: "no block for its subpage",
+        write: (id: string) =>
+          personal(async () => {
+            const docs = createDocStore(pool);
+            const { pages } = await docs.createSubpage({ parent: { itemId: id }, title: "Minutes" }, "user");
+            for (const { blockId } of pages) await docs.deleteBlock(id, blockId, "user");
+          }),
+      },
+    ])("refuses an Event whose page holds $what, and changes nothing", async ({ what, write }) => {
+      const id = await newEvent(`holds ${what}`);
+      await write(id);
+      const before = [await footprint(), await markdownOf(id)];
+
+      await expect(attach(id)).rejects.toMatchObject({
+        status: 409,
+        code: "event_not_attachable",
+        details: { reason: "linkedContent" },
+      });
+      expect([await footprint(), await markdownOf(id)]).toEqual(before);
+    });
+
+    it("refuses a series whose exception has text on its page, and changes nothing", async () => {
+      const { master, exception } = await newSeries("noted series");
+      await personal(() => writePageTextBlocks(pool, exception, [note]));
+      const before = await footprint();
+
+      await expect(attach(master)).rejects.toMatchObject({
+        code: "event_not_attachable",
+        details: { reason: "linkedContent" },
+      });
+      expect(await footprint()).toEqual(before);
+      expect(await markdownOf(exception)).toContain(note);
+    });
+
+    it.each([
+      {
+        what: "was opened and never written to",
+        open: async (id: string) => {
+          await createDocStore(pool).ensurePage(id);
+        },
+      },
+      {
+        what: "holds one empty text placeholder",
+        open: (id: string) => writePageTextBlocks(pool, id, [""]),
+      },
+      {
+        what: "had a subpage that was trashed",
+        open: async (id: string) => {
+          const { pages } = await createDocStore(pool).createSubpage({ parent: { itemId: id } }, "user");
+          const pagesDatabase = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "pages"));
+          if (pagesDatabase === null || pages[0] === undefined) throw new Error("no subpage");
+          await chokePoint.softDeleteItem(pagesDatabase.id, pages[0].pageItemId);
+        },
+      },
+    ])("attaches an Event whose page $what", async ({ what, open }) => {
+      const id = await newEvent(`empty: ${what}`);
+      await personal(() => open(id));
+
+      const { eventId } = await attach(id);
+
+      expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [id])).toBe(0);
+      expect(
+        await count("SELECT count(*)::int AS n FROM bound_event_remote_state WHERE space_event_id = $1", [eventId]),
+      ).toBe(1);
+    });
+
+    const hasNote = async (id: string) => (await markdownOf(id)).includes(note);
+
+    /** Attaches while `work` is written but not committed, commits it once the attach waits for it, and returns the answer. */
+    async function attachDuring(id: string, work: (client: PoolClient) => Promise<unknown>): Promise<unknown> {
+      const held = await holdTransaction(personal, pool, work);
+      const attached = outcomeOf(attach(id));
+      try {
+        await waitForBackendBlockedBy(admin, held.pid);
+      } finally {
+        held.release();
+      }
+      await held.done;
+      return attached;
+    }
+
+    it.each([
+      {
+        // Holds the Event's row, so the attach waits before the check of the relations.
+        what: "a task",
+        prepare: async () => {},
+        write: async (client: PoolClient, id: string) => {
+          await client.query("SELECT id FROM items WHERE id = $1 FOR NO KEY UPDATE", [id]);
+          await linkActionItem(client, id);
+        },
+        kept: async (id: string) =>
+          (await count(
+            `SELECT count(*)::int AS n FROM item_relations r JOIN items t ON t.id IN (r.item_a, r.item_b)
+              WHERE $1 IN (r.item_a, r.item_b) AND t.properties->>'name' = 'Follow up'`,
+            [id],
+          )) === 1,
+      },
+      {
+        what: "the first note of the page",
+        prepare: async () => {},
+        write: (client: PoolClient, id: string) => writeFirstPageText(client, id, note),
+        kept: hasNote,
+      },
+      {
+        what: "a note on a page that was opened before",
+        prepare: async (id: string) => {
+          await createDocStore(pool).ensurePage(id);
+        },
+        write: (client: PoolClient, id: string) => appendPageText(client, id, note),
+        kept: hasNote,
+      },
+      {
+        what: "an inline database",
+        prepare: async () => {},
+        write: (client: PoolClient, id: string) => createDatabase(client, { name: "Budget", parentItemId: id }),
+        kept: async (id: string) =>
+          (await count("SELECT count(*)::int AS n FROM databases WHERE parent_item_id = $1", [id])) === 1,
+      },
+    ])(
+      "answers a conflict and keeps $what that commits after the plan was read",
+      async ({ what, prepare, write, kept }) => {
+        const id = await newEvent(`window: ${what}`);
+        await personal(() => prepare(id));
+
+        const answer = await attachDuring(id, (client) => write(client, id));
+
+        expect(answer).toBeInstanceOf(ConflictError);
+        expect(answer).toMatchObject({ status: 409, message: "The event changed while it was being attached" });
+        expect(await remoteStates(id)).toBe(1);
+        expect(await kept(id)).toBe(true);
+        await expect(attach(id)).rejects.toMatchObject({ details: { reason: "linkedContent" } });
+      },
+    );
+
+    it.each([
+      {
+        what: "a first note",
+        prepare: async () => {},
+        write: (id: string) => writePageTextBlocks(pool, id, [note]),
+        refused: { constraint: expect.stringMatching(/^docs_item_id/) },
+      },
+      {
+        what: "a later note",
+        prepare: async (id: string) => {
+          await createDocStore(pool).ensurePage(id);
+        },
+        write: async (id: string) => {
+          await withTransaction(pool, (client) => appendPageText(client, id, note));
+        },
+        refused: { constraint: expect.stringMatching(/^doc_updates_doc_id/) },
+      },
+      {
+        what: "an inline database",
+        prepare: async () => {},
+        write: (id: string) => chokePoint.createDatabase({ name: "Budget", parentItemId: id }),
+        refused: { code: "validation_failed", details: { field: "parentItemId" } },
+      },
+    ])("fails $what that meets the open removal of its Event", async ({ what, prepare, write, refused }) => {
+      const id = await newEvent(`removal: ${what}`);
+      await personal(() => prepare(id));
+      const held = await holdTransaction(personal, pool, (client) =>
+        removePersonalItems(client, world.eventsDatabaseId, [id], () => new ConflictError("content")),
+      );
+
+      const written = outcomeOf(personal(async () => write(id)));
+      try {
+        await waitForBackendBlockedBy(admin, held.pid);
+      } finally {
+        held.release();
+      }
+      await held.done;
+
+      expect(await written).toMatchObject(refused);
+      expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [id])).toBe(0);
+      expect(await count("SELECT count(*)::int AS n FROM databases WHERE parent_item_id = $1", [id])).toBe(0);
     });
   });
 });

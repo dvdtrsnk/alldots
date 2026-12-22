@@ -264,14 +264,31 @@ export async function insertActiveSpaceEventBinding(
 }
 
 /**
- * Whether the Event's description and link stay out of the space: the setting of its latest `sourceOfTruth` binding,
- * active or ended, so a member who pairs a copy later never writes what the attached member kept private.
+ * Orders the transactions that rely on an Event's `private_details` (`shared`) and an attach that changes it on every
+ * binding (`exclusive`), to the end of the transaction. It is no lock on the `sourceOfTruth` row, so a pairing and an
+ * ending of the source do not wait for each other.
  */
-export async function eventKeepsDetailsPrivate(
-  client: Pool | PoolClient,
+async function lockPrivateDetails(
+  client: PoolClient,
   spaceId: string,
   eventId: string,
-): Promise<boolean> {
+  mode: "shared" | "exclusive",
+): Promise<void> {
+  await client.query(
+    mode === "shared"
+      ? "SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0))"
+      : "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+    [`event-private-details:${spaceId}:${eventId}`],
+  );
+}
+
+/**
+ * Whether the Event's description and link stay out of the space: the setting of its latest `sourceOfTruth` binding,
+ * active or ended, so a member who pairs a copy later never writes what the attached member kept private. The setting
+ * does not change before the caller's transaction ends (`lockPrivateDetails`).
+ */
+export async function eventKeepsDetailsPrivate(client: PoolClient, spaceId: string, eventId: string): Promise<boolean> {
+  await lockPrivateDetails(client, spaceId, eventId, "shared");
   const { rows } = await client.query<{ private_details: boolean }>(
     `SELECT private_details FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = $2 AND role = 'sourceOfTruth'
@@ -310,7 +327,7 @@ function endingCondition(ending: Ending): { condition: string; sourceOfTruthOnly
  * `endBindingsWithHandover` and whatever promotes a successor takes these first, so for one Event the second of them
  * reads what the first committed.
  */
-async function lockSourceRows(client: PoolClient, spaceId: string, eventIds: readonly string[]): Promise<void> {
+export async function lockSourceRows(client: PoolClient, spaceId: string, eventIds: readonly string[]): Promise<void> {
   await client.query(
     `SELECT id FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = ANY($2::uuid[]) AND role = 'sourceOfTruth'
@@ -318,6 +335,35 @@ async function lockSourceRows(client: PoolClient, spaceId: string, eventIds: rea
         FOR UPDATE`,
     [spaceId, eventIds],
   );
+}
+
+/**
+ * Gives every active binding of the Event the choice of its attach whether the description and link stay out of the
+ * space. A pairing that already copied the setting (`eventKeepsDetailsPrivate`) is waited for, so its new binding is
+ * changed too, and a later one copies the new setting.
+ * Returns how many rows changed; none is valid, the Event may have no active binding.
+ */
+export async function setEventPrivateDetails(
+  client: PoolClient,
+  spaceId: string,
+  eventId: string,
+  privateDetails: boolean,
+): Promise<number> {
+  await lockPrivateDetails(client, spaceId, eventId, "exclusive");
+  await lockSourceRows(client, spaceId, [eventId]);
+  await client.query(
+    `SELECT id FROM space_event_bindings
+      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active'
+      ORDER BY id
+        FOR UPDATE`,
+    [spaceId, eventId],
+  );
+  const result = await client.query(
+    `UPDATE space_event_bindings SET private_details = $3
+      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active' AND private_details <> $3`,
+    [spaceId, eventId, privateDetails],
+  );
+  return result.rowCount ?? 0;
 }
 
 /**
