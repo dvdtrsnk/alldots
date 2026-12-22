@@ -21,9 +21,12 @@ struct MacCollectionPage: View {
     private var isActive
 
     // MARK: - State
+    @State private var attempts = 0
     @State private var cursor = TableCursor()
     @State private var collapsed: Set<String> = []
     @State private var preferences = TableColumnPreferences()
+    /// The database whose kept layout is applied; until then a layout is what the read gave, not a choice.
+    @State private var restored: String?
     @State private var panels = CollectionPanels()
     @State private var isNaming = false
     @State private var isImporting = false
@@ -50,14 +53,23 @@ struct MacCollectionPage: View {
             .macPage(title: title, icon: icon, breadcrumb: breadcrumb)
             .macCommands(commands)
             .observing(store) { route($0) }
+            .modifier(LaunchRetry(isMissing: isMissing, attempts: $attempts) { store.send(.retry) })
             .refreshesInBackground(every: nil) { store.send(.refresh) }
             .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
             .onChange(of: store.state.header) { _, header in remember(header) }
             .onChange(of: store.state.creating) { _, isCreating in uploads.follow(isCreating, send: store.send) }
             .onChange(of: preferences) { _, preferences in ColumnStorage.save(preferences, for: columnsKey) }
             .onChange(of: store.state.search) { cursor.place(at: nil) }
+            .onChange(of: store.state.layout) { _, layout in
+                if restored == columnsKey { ColumnStorage.keep(layout, for: restored) }
+            }
             .onChange(of: columnsKey, initial: true) { _, key in
-                if let key { preferences = ColumnStorage.load(for: key) }
+                guard let key else { return }
+                restored = key
+                preferences = ColumnStorage.load(for: key)
+                if let kept = ColumnStorage.layout(for: key), kept != store.state.layout {
+                    store.send(.selectLayout(kept))
+                }
             }
             .modifier(CollectionAlerts(state: store.state, deletion: $deletion, uploads: uploads, send: store.send))
             .accessibilityElement(children: .contain)
@@ -72,6 +84,7 @@ private extension MacCollectionPage {
         let state = store.state
         switch state.phase {
         case .loading: MacStatusView(.loading)
+        case .error where state.failure == .notFound && LaunchRetry.isPending(attempts): MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content, .empty:
             VStack(spacing: 0) {
@@ -185,6 +198,8 @@ private extension MacCollectionPage {
         guard let id = target.ownerItemId, let name = CollectionTitleHints.itemTitle(id: id) else { return [] }
         return [MacCrumb(name, icon: MacDestination.project(id: id).kindIcon, destination: .project(id: id))]
     }
+
+    var isMissing: Bool { store.state.phase == .error && store.state.failure == .notFound }
 
     var columnsKey: String? { store.state.header.map { $0.key ?? $0.databaseId } }
 
@@ -350,7 +365,7 @@ private extension CollectionTarget {
     }
 }
 
-/// The columns of each database as the person left them on this Mac.
+/// The columns and the layout of each database as the person left them on this Mac.
 private enum ColumnStorage {
 
     private static func key(_ database: String) -> String { "collections.columns." + database }
@@ -358,6 +373,16 @@ private enum ColumnStorage {
     static func load(for database: String) -> TableColumnPreferences {
         UserDefaults.standard.data(forKey: key(database))
             .flatMap { try? JSONDecoder().decode(TableColumnPreferences.self, from: $0) } ?? TableColumnPreferences()
+    }
+
+    static func layout(for database: String) -> CollectionLayout? {
+        let name = UserDefaults.standard.string(forKey: "collections.layout." + database)
+        return [CollectionLayout.list, .gallery, .board].first { "\($0)" == name }
+    }
+
+    static func keep(_ layout: CollectionLayout, for database: String?) {
+        guard let database else { return }
+        UserDefaults.standard.set("\(layout)", forKey: "collections.layout." + database)
     }
 
     static func save(_ preferences: TableColumnPreferences, for database: String?) {

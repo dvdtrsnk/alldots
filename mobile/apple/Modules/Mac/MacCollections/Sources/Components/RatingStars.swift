@@ -18,12 +18,14 @@ struct RatingStars: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: change == nil ? 1 : 3) {
+        HStack(spacing: 0) {
             ForEach(1...Self.maximum, id: \.self) { star in
                 let isFilled = star <= (hovered ?? rating)
                 Image(systemName: isFilled ? "star.fill" : "star")
                     .font(.system(size: size))
                     .foregroundStyle(isFilled ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tertiary))
+                    // Without a gap between two stars that a click would fall into.
+                    .padding(.horizontal, change == nil ? 0.5 : 1.5)
                     .contentShape(.rect)
                     .onTapGesture { change?(star == rating ? nil : star) }
                     .onHover { if change != nil { hovered = $0 ? star : nil } }

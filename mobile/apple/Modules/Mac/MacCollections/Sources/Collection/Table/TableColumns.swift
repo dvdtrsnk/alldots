@@ -105,7 +105,7 @@ private enum TableDefaults {
     static func width(of column: CollectionColumn) -> CGFloat {
         switch column.kind {
         case .checkbox: 84
-        case .number: 96
+        case .number: column.propertyKey == RatingStars.propertyKey ? 128 : 96
         case .time: 84
         case .date: 122
         case .select: 134

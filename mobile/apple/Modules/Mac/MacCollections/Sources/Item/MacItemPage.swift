@@ -20,6 +20,7 @@ struct MacItemPage: View {
     private var placement
 
     // MARK: - State
+    @State private var attempts = 0
     /// Where the modifier keys of the last click asked a related collection to open; its filter comes as an effect.
     @State private var requested: MacDisposition?
 
@@ -39,6 +40,7 @@ struct MacItemPage: View {
             .itemAlerts(store)
             .filePreview(store, isInline: isFile)
             .observing(store) { route($0) }
+            .modifier(LaunchRetry(isMissing: isMissing, attempts: $attempts) { store.send(.retry) })
             .refreshesInBackground { if isActive { store.send(.refresh) } }
             .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
             .onChange(of: store.state) { _, state in edits.follow(state, in: store) }
@@ -57,6 +59,7 @@ private extension MacItemPage {
         let state = store.state
         switch state.phase {
         case .loading: MacStatusView(.loading)
+        case .error where state.failure == .notFound && LaunchRetry.isPending(attempts): MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content:
             if let header = state.header {
@@ -146,6 +149,8 @@ private extension MacItemPage {
         }
         return crumbs
     }
+
+    var isMissing: Bool { store.state.phase == .error && store.state.failure == .notFound }
 
     var subject: SempTarget? {
         store.state.header.map { header in
