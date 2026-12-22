@@ -110,14 +110,12 @@ extension SceneWindow {
             let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
-            var average: UInt8 = 0
-            let context = CGContext(
-                data: &average, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )
-            try XCTUnwrap(context).draw(
-                XCTUnwrap(picture.cgImage), in: CGRect(x: 0, y: 0, width: 1, height: 1)
-            )
+            ))
+            try context.draw(XCTUnwrap(picture.cgImage), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let average = try XCTUnwrap(context.data).load(as: UInt8.self)
             return Double(average) / 255
         }
 
