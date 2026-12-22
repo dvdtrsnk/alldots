@@ -17,6 +17,8 @@ struct TasksPage: View {
     var undoManager
     @Environment(\.accessibilityReduceMotion)
     var reduceMotion
+    @Environment(\.macPageIsActive)
+    private var isActive
 
     // MARK: - State
     @State var cursor = MacListCursor<String>()
@@ -74,6 +76,8 @@ struct TasksPage: View {
                 case .openDetails(let id): navigator.open(.item(kind: .task, id: id), .peek)
                 }
             }
+            // A page behind another one stays alive for a while; what its card holds is saved as the person leaves it.
+            .onChange(of: isActive) { _, active in if !active { commit() } }
             .onLeaving {
                 following?.cancel()
                 commit()
