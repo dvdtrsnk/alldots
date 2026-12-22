@@ -1,8 +1,11 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SpaceRole
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -140,4 +143,56 @@ class MemberPickerViewModelTest : MainDispatcherTest() {
         assertEquals(before, vm.state.value)
         assertEquals(emptyList(), vm.effects.toList())
     }
+
+    private val ondra = member("u5", "Ondra", SpaceRole.EDITOR)
+
+    @Test fun `a change lists the members again in place and keeps every mark`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val vm = MemberPickerViewModel(directoryOf(spaces), listOf("u3", "u4"), changes)
+        runCurrent()
+        vm.onAction(MemberPickerAction.Toggle("u2"))
+        val phases = mutableListOf<MemberPickerPhase>()
+        backgroundScope.launch { vm.state.collect { phases += it.phase } }
+        runCurrent()
+
+        spaces.members += ondra
+        changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(setOf("u1", "u2", "u3", "u4", "u5"), vm.state.value.rows.map { it.member.userId }.toSet())
+        assertEquals(setOf("u2", "u3", "u4"), vm.marked().toSet())
+        assertEquals(setOf(MemberPickerPhase.CONTENT), phases.toSet())
+        vm.close()
+    }
+
+    @Test fun `a change while the members cannot be read leaves the list and its marks`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val vm = MemberPickerViewModel(directoryOf(spaces), listOf("u3"), changes)
+        runCurrent()
+        val before = vm.state.value
+
+        spaces.spaces = emptyList()
+        changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(before, vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `the picker of a window follows the changes the window learns of and opens from the kept members`() =
+        runTest(dispatcher) {
+            val work = FakeWork()
+            spaces.keptMembers = spaces.members
+            val vm = work.factory().memberPickerViewModel(directoryOf(spaces), listOf("u1"))
+            runCurrent()
+            assertEquals(MemberPickerPhase.CONTENT, vm.state.value.phase)
+
+            spaces.keptMembers = spaces.members + ondra
+            work.elsewhere.emit(Unit)
+            runCurrent()
+
+            assertEquals(1, vm.state.value.rows.count { it.member.userId == "u5" })
+            assertEquals(listOf("u1"), vm.marked())
+            vm.close()
+        }
 }

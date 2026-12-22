@@ -11,6 +11,7 @@ import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.EventSharingRepository
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.WorkItem
@@ -44,6 +45,9 @@ private class FakeEventSharing : EventSharingRepository {
     /** Holds the answer back until it completes. */
     var gate: CompletableDeferred<Unit>? = null
 
+    /** Told the event of each request as it arrives. */
+    var onShare: (String) -> Unit = {}
+
     override suspend fun share(
         eventId: String,
         spaceId: String,
@@ -51,6 +55,7 @@ private class FakeEventSharing : EventSharingRepository {
         privateDetails: Boolean,
     ): RepositoryResult<EventShareOutcome> {
         requests += ShareRequest(eventId, spaceId, projectId, privateDetails)
+        onShare(eventId)
         gate?.await()
         return answer
     }
@@ -315,4 +320,93 @@ class ItemDetailsShareTest : MainDispatcherTest() {
         assertEquals(1, events.requests.size)
         vm.close()
     }
+
+    /** The names of the writes and shares in the order they reached the repositories. */
+    private fun recordOrder(): MutableList<String> {
+        val order = mutableListOf<String>()
+        events.onShare = { order += "share $it" }
+        fake.onUpdate = { item, _ ->
+            order += "edit"
+            RepositoryResult.Content(item)
+        }
+        return order
+    }
+
+    private val occurrence = onAccountCalendar.copy(id = "e1@2026-12-24", series = SeriesPlace("e1", "2026-12-24"))
+
+    @Test fun `a share asked for while an edit runs goes out after it with the id the edit left`() =
+        runTest(dispatcher) {
+            val order = recordOrder()
+            val gate = CompletableDeferred<Unit>()
+            fake.onUpdate = { item, _ ->
+                gate.await()
+                order += "edit"
+                RepositoryResult.Content(item.copy(id = "stored", version = "v2"))
+            }
+            val vm = open(occurrence)
+            vm.onAction(ItemDetailsAction.SetDescription("Agenda"))
+            runCurrent()
+
+            vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
+            assertTrue(vm.state.value.sharing)
+            runCurrent()
+            assertTrue(vm.state.value.sharing)
+            assertTrue(events.requests.isEmpty())
+
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("edit", "share stored"), order)
+            assertFalse(vm.state.value.sharing)
+            vm.close()
+        }
+
+    @Test fun `a share asked for while a split of the series runs names the event the split left`() =
+        runTest(dispatcher) {
+            val order = recordOrder()
+            val gate = CompletableDeferred<Unit>()
+            fake.onUpdateFollowing = { item, _ ->
+                gate.await()
+                order += "split"
+                RepositoryResult.Content(item.copy(id = "e2@2026-12-24", series = SeriesPlace("e2", "2026-12-24")))
+            }
+            val vm = open(occurrence)
+            vm.onAction(ItemDetailsAction.SetTitle("Moved"))
+            vm.onAction(ItemDetailsAction.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
+            runCurrent()
+
+            vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
+            runCurrent()
+            assertTrue(events.requests.isEmpty())
+
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("split", "share e2@2026-12-24"), order)
+            vm.close()
+        }
+
+    @Test fun `a share asked for while an edit runs that fails is not sent and the notice of the edit stays`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            fake.onUpdate = { _, _ ->
+                gate.await()
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            val vm = open()
+            vm.onAction(ItemDetailsAction.SetDescription("Agenda"))
+            runCurrent()
+            vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
+            runCurrent()
+
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(events.requests.isEmpty())
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+            assertFalse(vm.state.value.sharing)
+
+            // The failed edit is answered: a share asked for now has no edit before it.
+            vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
+            runCurrent()
+            assertEquals(1, events.requests.size)
+            vm.close()
+        }
 }

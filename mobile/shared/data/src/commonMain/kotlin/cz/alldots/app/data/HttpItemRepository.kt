@@ -24,10 +24,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** One task or event of the generic item API, with the relations the Podrobnosti sheet shows. */
+/**
+ * One task or event of the generic item API, with the relations the Podrobnosti sheet shows. [onlyReads] tells whether
+ * the person is a member of the item's space who can only read it, and write their own values.
+ */
 internal class HttpItemRepository(
     private val items: ItemsApi,
     private val writes: ItemWrites,
+    private val onlyReads: suspend () -> Boolean = { false },
     private val today: () -> String = ::localToday,
 ) : ItemRepository {
     /**
@@ -102,14 +106,31 @@ internal class HttpItemRepository(
 
     /**
      * A change to an occurrence not stored yet stores it first, and is made to the stored row. The end of a series is
-     * written to the series itself, against the version it has now, and stores no occurrence.
+     * written to the series itself, against the version it has now, and stores no occurrence. Neither does a value of
+     * their own that a member who can only read gives such an occurrence: storing it is a write of the space, so the
+     * value goes to the item the occurrence reads its values from and covers every occurrence not stored on its own.
      */
     override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
-        if (change is ItemChange.SeriesEnd) return endSeries(item, change.date)
-        return stored(item.kind, item.id, item.version).then { (id, version) ->
-            write(item.copy(id = id, version = version), change).then { load(item.kind, id) }
+        val occurrence = SeriesOccurrence.parse(item.id)
+        val own = change.ownProperties(item.kind)
+        return when {
+            change is ItemChange.SeriesEnd -> endSeries(item, change.date)
+            occurrence != null && own != null && onlyReads() ->
+                valuesItem(item.kind, occurrence)
+                    .then { writes.setPersonal(it, own) }
+                    .then { load(item.kind, item.id) }
+            else -> stored(item.kind, item.id, item.version).then { (id, version) ->
+                write(item.copy(id = id, version = version), change).then { load(item.kind, id) }
+            }
         }
     }
+
+    /** The item that [occurrence], which is not stored, reads its values from: its event, or a row of its task series. */
+    private suspend fun valuesItem(kind: ItemKind, occurrence: SeriesOccurrence): RepositoryResult<String> =
+        when (kind) {
+            ItemKind.EVENT -> RepositoryResult.Content(occurrence.seriesId)
+            ItemKind.TASK -> taskSeriesRow(occurrence.seriesId)
+        }
 
     private suspend fun endSeries(item: WorkItem, date: String?): RepositoryResult<WorkItem> {
         val seriesId = item.seriesEventId ?: return RepositoryResult.Failure(FailureKind.REJECTED)
@@ -224,6 +245,11 @@ internal class HttpItemRepository(
 }
 
 private fun LinkedValue.key(): String = if (this == LinkedValue.PROJECT) WorkKeys.PROJECT else WorkKeys.PEOPLE
+
+/** The properties a change of a member's own values of an item of [kind] writes; `null` for a change of the item. */
+private fun ItemChange.ownProperties(kind: ItemKind): JsonObject? =
+    (this as? ItemChange.OwnValue)?.let { JsonObject(it.properties()) }
+        ?: (this as? ItemChange.Reminder)?.properties(kind)
 
 /** The properties a change of an item of [kind] writes; an end day only exists on an event. */
 private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(

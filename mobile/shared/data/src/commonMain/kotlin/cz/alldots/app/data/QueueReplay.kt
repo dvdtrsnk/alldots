@@ -3,16 +3,19 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.ChangeKind
+import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,7 +28,10 @@ import kotlin.concurrent.atomics.fetchAndIncrement
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** How long a write made while others wait, and the server can be reached, waits for its own answer. */
+/**
+ * How long a write made while others wait, and the server can be reached, waits for its own answer, and how long a
+ * request that goes out last waits for everything before it ([OfflineWrites.allSent]).
+ */
 internal val QUEUED_WRITE_WAIT: Duration = 10.seconds
 
 /** A queued write the server answers with a server error or a throttle this often is dropped. */
@@ -163,6 +169,39 @@ internal class OfflineWrites(
                 queue.waiting == 0 || offline
             }.first { it }
         }
+    }
+
+    /**
+     * Sends what [account] has waiting, for a request that goes out after all of it: the queue is replayed at once,
+     * even while a backoff runs or the process is offline, and [writeTexts] writes the note texts that wait and answers
+     * whether one still does. Answers the server's id of each id the device made once the queue as stored is empty and
+     * no such text waits. It fails as unavailable when the server cannot be reached or that takes longer than
+     * [QUEUED_WRITE_WAIT] in all, and as rejected when a write other than the text of a page was dropped meanwhile.
+     * What it started goes on when its caller goes away.
+     */
+    suspend fun allSent(account: String, writeTexts: suspend () -> Boolean): RepositoryResult<Map<String, String>> {
+        val refusedBefore = store.queue.state(account)?.refusedChanges().orEmpty()
+        return withTimeoutOrNull(QUEUED_WRITE_WAIT) {
+            scope.async { replayer.replayFromNow() }.await()
+            var answer: RepositoryResult<Map<String, String>>? = null
+            while (answer == null) {
+                val ended = replayer.ended.value
+                val textWaits = store.queue.state(account)?.writes?.isNotEmpty() == true ||
+                    scope.async { writeTexts() }.await()
+                val queue = store.queue.state(account)
+                answer = when {
+                    queue == null -> RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+                    !refusedBefore.containsAll(queue.refusedChanges()) ->
+                        RepositoryResult.Failure(FailureKind.REJECTED)
+                    queue.writes.isEmpty() && !textWaits -> RepositoryResult.Content(queue.ids)
+                    state.locked { state.connectivity.offline } -> RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                    // A write that stays is sent again by the replay's own backoff; nothing else sends a text again.
+                    queue.writes.isEmpty() -> null.also { delay(RETRY_BASE_MILLIS) }
+                    else -> null.also { replayer.ended.first { it != ended } }
+                }
+            }
+            answer
+        } ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
     /** Replays the queue now, or once more after the replay under way; [afterReplay] runs when it finished. */
@@ -327,6 +366,11 @@ internal class QueueReplayer(
 
     fun current(): QueueSender? = sender.load()
 
+    private val mutableEnded = MutableStateFlow(0)
+
+    /** How many replays ended so far, each with the queue empty or a write that stays in it. */
+    val ended: StateFlow<Int> = mutableEnded.asStateFlow()
+
     /** Runs after every [run] that replayed, once its replay finished; a [run] that found one under way leaves it. */
     var afterRun: suspend () -> Unit = {}
 
@@ -335,17 +379,37 @@ internal class QueueReplayer(
      * [afterRun]. While a replay is under way it only asks that one to run once more, and that one runs [afterRun].
      */
     suspend fun run() {
+        if (replay()) afterRun()
+    }
+
+    /**
+     * Replays as [run] does and returns once a replay that began after this call has ended, whoever ran it; it does
+     * not wait for [afterRun].
+     */
+    suspend fun replayFromNow() {
+        do {
+            if (replay()) scope.launch { afterRun() }
+            // Another caller's replay under way takes over what was asked of it; it ends with the lock.
+            running.withLock { }
+        } while (again.load())
+    }
+
+    /** Whether this call replayed; `false` when a replay under way was asked to run once more. */
+    private suspend fun replay(): Boolean {
         again.store(true)
         var replayed = false
         while (again.load() && running.tryLock()) {
             try {
-                while (again.compareAndSet(expectedValue = true, newValue = false)) replayAll()
+                while (again.compareAndSet(expectedValue = true, newValue = false)) {
+                    replayAll()
+                    mutableEnded.update { it + 1 }
+                }
                 replayed = true
             } finally {
                 running.unlock()
             }
         }
-        if (replayed) afterRun()
+        return replayed
     }
 
     private suspend fun replayAll() {
@@ -434,9 +498,9 @@ internal class QueueReplayer(
     /** Drops the write with a failure of [kind]; its caller, if it still waits, gets [response]. Always goes on. */
     private suspend fun drop(replaying: Replaying, kind: FailureKind, response: ApiResponse?): Boolean {
         val write = replaying.write
-        // A 403 of a page's text refuses the change, not the session its kind stands for.
-        val forbiddenText = write.isPageText() && (response as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
-        val reason = if (forbiddenText) FailureKind.REJECTED else kind
+        // A 403 refuses the change, not the session that UNAUTHORIZED stands for.
+        val forbidden = (response as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
+        val reason = if (forbidden && kind == FailureKind.UNAUTHORIZED) FailureKind.REJECTED else kind
         val failure = store.failureOf(replaying.account, write, reason, clock.now())
         store.queue.drop(replaying.account, write, failure)?.let(publish)
         waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
@@ -561,6 +625,10 @@ internal class QueueWaiters {
 }
 
 private fun QueueState.status() = QueueStatus(writes.size, failures)
+
+/** The refused writes other than the texts of pages, by the ids of their failures. */
+private fun QueueState.refusedChanges(): Set<String> =
+    failures.filterNot { it.write?.isPageText() == true }.map { it.id }.toSet()
 
 /** Whether [this] answer refuses a write made against a version the item no longer has. */
 private fun ApiResponse.isStaleVersion(): Boolean = this is ApiResponse.Failure && status == CONFLICT_STATUS

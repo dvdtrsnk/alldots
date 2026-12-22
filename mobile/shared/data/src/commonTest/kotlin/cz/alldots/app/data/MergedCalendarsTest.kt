@@ -103,6 +103,8 @@ private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRe
 
     override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> = unused()
 
+    override suspend fun currentMembers(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> = unused()
+
     override suspend fun invitations(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceInvitation>>> =
         unused()
 

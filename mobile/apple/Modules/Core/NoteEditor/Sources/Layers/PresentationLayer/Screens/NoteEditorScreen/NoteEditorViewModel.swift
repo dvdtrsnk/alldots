@@ -143,10 +143,17 @@ final class NoteEditorViewModel: ObservableObject {
     }
 
     // MARK: - Private
+    /// Shows `next` and moves the cursor where it asks. A state that cannot be edited ends the editing with it: the
+    /// edited block shows as text, since neither this editor nor the shared layer takes what would be typed.
     private func apply(_ next: NoteEditorState) {
         guard next != state else { return }
         let moved = next.caretRequest != state.caretRequest
         state = next
+        guard canEdit else {
+            editingBlockId = nil
+            pendingMark = nil
+            return
+        }
         guard moved else { return }
         if let caret = next.caret {
             beginEditing(caret.blockId, at: caret.offset)
@@ -160,6 +167,7 @@ final class NoteEditorViewModel: ObservableObject {
         case .openPage(let pageId, let title, let focusTitle):
             router.showPage(pageId: pageId, title: title, trail: trail + [state.title], focusTitle: focusTitle)
         case .pendingMark(let mark):
+            guard canEdit else { return }
             requests += 1
             pendingMark = (mark, requests)
         case .textChanged(let markdown):

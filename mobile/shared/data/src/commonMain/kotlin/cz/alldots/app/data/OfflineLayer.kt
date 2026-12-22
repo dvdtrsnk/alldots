@@ -5,6 +5,7 @@ import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RefusedChange
+import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CoroutineScope
@@ -226,6 +227,24 @@ class OfflineLayer internal constructor(
         request: ApiRequest,
         transmit: suspend (ApiRequest) -> ApiResponse,
     ): ApiResponse = writes.write(session, route, request, transmit)
+
+    /**
+     * Sends [request], a write outside the offline set that changes what is kept, made with [session], after every
+     * change that waits for the server: the queue and the kept note texts of the personal tenant
+     * ([OfflineWrites.allSent]). It goes out with every id the device made replaced by the server's. When not all of
+     * them reached the server it fails as `allSent` does, without having been sent.
+     */
+    internal suspend fun sendLast(
+        session: StoredSession,
+        request: ApiRequest,
+        transmit: suspend (ApiRequest) -> ApiResponse,
+    ): ApiResponse =
+        when (val sent = writes.allSent(accountKey(session)) { pages.writeWaiting(personalOnly = true) }) {
+            is RepositoryResult.Failure -> ApiResponse.Failure(sent.kind, null)
+            is RepositoryResult.Content -> transmit(request.resolved(sent.value)).also { response ->
+                if (response is ApiResponse.Success) wrote() else observed(response)
+            }
+        }
 
     /** A request outside the offline set got [response]; whether any answer came tells whether the server is reached. */
     internal suspend fun observed(response: ApiResponse) {

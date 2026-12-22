@@ -80,8 +80,11 @@ interface SpacesRepository {
     /** Owner only; the server deletes the space only when [name] is its current name. */
     suspend fun delete(spaceId: String, name: String): RepositoryResult<SpaceOutcome<Unit>>
 
-    /** Every member the space ever had, whatever their [SpaceMember.state]. */
+    /** Every member the space ever had, whatever their [SpaceMember.state], as the device may keep them. */
     suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>>
+
+    /** The same members as [members] answers, always asked of the server. */
+    suspend fun currentMembers(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>>
 
     /** Owner only. */
     suspend fun invitations(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceInvitation>>>

@@ -7,23 +7,29 @@ import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 /**
  * Picks members of a space for a member property such as the assignees of a task. It starts from the members [initial]
  * holds, lists the active members of the space, and ends with [MemberPickerEffect.Confirmed] holding exactly the
- * members that are marked. A former member who is marked can be unmarked and then is not listed again.
+ * members that are marked. A former member who is marked can be unmarked and then is not listed again. On every change
+ * the window learns of ([changes]) the list is read again in place: the marks stay, and a failed read changes nothing.
  */
 class MemberPickerViewModel internal constructor(
     private val directory: SpaceDirectory,
     initial: List<String>,
+    changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<MemberPickerState, MemberPickerAction, MemberPickerEffect>(MemberPickerState()) {
     private val chosen = LinkedHashSet(initial)
     private var members: List<SpaceMember> = emptyList()
     private var loadJob: Job? = null
+    private var rereadJob: Job? = null
 
     init {
         load()
+        reloadOnChanges(changes, ::reread)
     }
 
     override fun onAction(action: MemberPickerAction) {
@@ -39,6 +45,7 @@ class MemberPickerViewModel internal constructor(
 
     private fun load() {
         loadJob?.cancel()
+        rereadJob?.cancel()
         update { MemberPickerState() }
         loadJob = viewModelScope.launch {
             val read = directory.members()
@@ -46,10 +53,25 @@ class MemberPickerViewModel internal constructor(
             if (read == null) {
                 update { it.copy(phase = MemberPickerPhase.ERROR, failure = FailureKind.UNAVAILABLE) }
             } else {
-                members = read
-                update { it.copy(phase = MemberPickerPhase.CONTENT, failure = null, rows = rows()) }
+                show(read)
             }
         }
+    }
+
+    private fun reread() {
+        rereadJob?.cancel()
+        rereadJob = viewModelScope.launch {
+            // The read under way may have begun before the change.
+            loadJob?.join()
+            val read = directory.members()
+            ensureActive()
+            if (read != null) show(read)
+        }
+    }
+
+    private fun show(read: List<SpaceMember>) {
+        members = read
+        update { it.copy(phase = MemberPickerPhase.CONTENT, failure = null, rows = rows()) }
     }
 
     private fun toggle(userId: String) {

@@ -66,14 +66,15 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     /**
      * A write of [space] that the server refused as read-only ends what the member may do there; one refused because
-     * its event is bound to another member's calendar is counted and ends nothing. A space that was lost has no access
-     * any more, and a refusal that arrives late does not make a new one.
+     * its event is bound to another member's calendar is counted for the event the answer names, the series master of
+     * an occurrence, and ends nothing. A space that was lost has no access any more, and a refusal that arrives late
+     * does not make a new one.
      */
     fun refused(response: ApiResponse.Failure, space: String?) {
         if (space == null || response.status != FORBIDDEN_STATUS) return
         when (response.errorCode()) {
             SPACE_READ_ONLY_CODE -> accesses.load()[space]?.writeRefused()
-            BINDING_READ_ONLY_CODE -> accesses.load()[space]?.bindingRefused()
+            BINDING_READ_ONLY_CODE -> response.detailsText("eventId")?.let { accesses.load()[space]?.bindingRefused(it) }
         }
     }
 

@@ -198,6 +198,10 @@ class AuthenticatedApi(
         return response
     }
 
+    /**
+     * Sends a request and answers what came back. [goesLast] is for a write that moves an item away from the personal
+     * tenant: it goes out only after every change that waits on the device ([OfflineLayer.sendLast]).
+     */
     suspend fun send(
         method: HttpMethod,
         path: String,
@@ -206,6 +210,7 @@ class AuthenticatedApi(
         extraHeaders: List<Pair<String, String>> = emptyList(),
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
+        goesLast: Boolean = false,
     ): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
@@ -216,6 +221,7 @@ class AuthenticatedApi(
         val layer = offline
         val response = when {
             layer == null -> transmit(session, request)
+            goesLast -> layer.sendLast(session, request) { transmit(session, it) }
             OfflineRoutes.keeps(method, path) -> layer.read(session, request) { transmit(session, it) }
             queued != null -> layer.write(session, queued, request) { transmit(session, it) }
             else -> {

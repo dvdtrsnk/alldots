@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.note.NoteBlock
+import cz.alldots.app.domain.note.NotePageBlock
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NoteStructure
 import kotlinx.coroutines.Job
@@ -21,26 +22,36 @@ internal class NoteSubpageFlow(
 ) {
     private var job: Job? = null
 
+    /**
+     * Makes a subpage out of the block [blockId] and opens it when the block was empty. The server's id of the block
+     * comes from the summary of the page read after every change was written, and only when that lists the blocks
+     * shown in their order: on a page changed elsewhere meanwhile nothing is made, and the page is shown as it is now.
+     */
     fun makeSubpage(blockId: String) {
-        val index = store.blocks.indexOfFirst { it.id == blockId }
-        val block = store.blocks.getOrNull(index)?.takeIf { it.type != PageBlockType.PAGE } ?: return
+        if (store.blocks.none { it.id == blockId && it.type != PageBlockType.PAGE }) return
         working {
             val itemId = store.persisted() ?: return@working
-            val serverIds = when (val info = answer { pages.info(itemId) }) {
+            // The write may have merged blocks in around the chosen one.
+            val shown = store.blocks
+            val listed = when (val info = answer { pages.info(itemId) }) {
                 is Answer.Rejected -> return@working fail(info)
-                is Answer.Done -> info.value.blockIds
+                is Answer.Done -> info.value.blocks
             }
-            // The page was just written from these blocks, so the server's blocks are them in the same order.
-            val serverId = serverIds.takeIf { it.size == store.blocks.size }?.get(index)
-                ?: return@working fail(Answer.Rejected(null))
-            val made = answer { pages.subpageFromBlock(itemId, serverId) }
-            if (made is Answer.Rejected) return@working fail(made)
+            val index = shown.indexOfFirst { it.id == blockId && it.type != PageBlockType.PAGE }
+            val serverId = listed.takeIf { it.areShownAs(shown) }?.getOrNull(index)?.id ?: return@working reload()
+            val made = when (val answered = answer { pages.subpageFromBlock(itemId, serverId) }) {
+                is Answer.Rejected -> return@working fail(answered)
+                is Answer.Done -> answered.value
+            }
             if (!store.refresh()) return@working
-            val pageId = store.blocks.getOrNull(index)?.takeIf { it.type == PageBlockType.PAGE }?.pageId
-            if (block.plainText.isEmpty() && pageId != null) {
-                host.emit(NoteEditorEffect.OpenPage(pageId, "", focusTitle = true))
+            if (made != null && shown[index].plainText.isEmpty()) {
+                host.emit(NoteEditorEffect.OpenPage(made, "", focusTitle = true))
             }
         }
+    }
+
+    private suspend fun reload() {
+        if (store.refresh()) host.update { it.reloaded() }
     }
 
     /**
@@ -109,3 +120,7 @@ internal class NoteSubpageFlow(
 
     private fun fail(rejected: Answer.Rejected) = host.update { it.failed(rejected.kind) }
 }
+
+/** Whether these blocks of the server's summary are the blocks [shown], in their order. */
+private fun List<NotePageBlock>.areShownAs(shown: List<NoteBlock>): Boolean =
+    size == shown.size && zip(shown).all { (listed, block) -> listed.isShownAs(block) }

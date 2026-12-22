@@ -16,7 +16,7 @@ class NoteEditorUndoTest : NoteEditorTest() {
     private fun noteViewModel() = NoteEditorViewModelFactory(pages, journal, undo = undo)
         .noteEditorViewModel(NoteEditorSource.Page("p1", titleEditable = true))
 
-    @Test fun `a written pause of typing is taken back and repeated as a whole page`() = runTest(dispatcher) {
+    @Test fun `a written pause of typing is taken back and repeated`() = runTest(dispatcher) {
         val kinds = mutableListOf<UndoKind>()
         backgroundScope.launch { undo.recorded.collect { kinds += it } }
         val vm = noteViewModel().also { runCurrent() }
@@ -61,18 +61,56 @@ class NoteEditorUndoTest : NoteEditorTest() {
         assertEquals(NOTE_PAGE, pages.markdown["p1"])
     }
 
-    @Test fun `a merged write is taken back as the page it left`() = runTest(dispatcher) {
+    @Test fun `undo and redo of a write move only that change and keep what another member wrote since`() =
+        runTest(dispatcher) {
+            val vm = noteViewModel().also { runCurrent() }
+            typed(vm, 1, "First draft")
+            val mine = pages.markdown.getValue("p1")
+            val theirs = "\n\nFrom B\n\n[Trip](alldots://page/t1)"
+            pages.put("p1", "Above by B\n\n$mine$theirs")
+
+            undo.undo()
+            runCurrent()
+            assertEquals("Above by B\n\n$NOTE_PAGE$theirs", pages.markdown["p1"])
+            pages.put("p1", "${pages.markdown["p1"]}\n\nLater by B")
+            undo.redo()
+            runCurrent()
+
+            assertEquals("Above by B\n\n$mine$theirs\n\nLater by B", pages.markdown["p1"])
+            vm.close()
+        }
+
+    @Test fun `undo of a merged write keeps what the merge brought in`() = runTest(dispatcher) {
         val kinds = mutableListOf<UndoKind>()
         backgroundScope.launch { undo.recorded.collect { kinds += it } }
         val vm = noteViewModel().also { runCurrent() }
-        pages.writeAnswer = { _, markdown -> PageWrite.Merged("\"m1\"", "$markdown\n\nFrom the phone") }
+        val theirs = "\n\nFrom B\n\n[Trip](alldots://page/t1)"
+        pages.writeAnswer = { _, markdown -> PageWrite.Merged("\"v2\"", "$markdown$theirs") }
         typed(vm, 1, "First draft")
         pages.writeAnswer = null
+        val merged = pages.markdown.getValue("p1")
+
+        undo.undo()
+        runCurrent()
+        assertEquals(listOf(UndoKind.EDIT_NOTE), kinds)
+        assertEquals(NOTE_PAGE + theirs, pages.markdown["p1"])
+        undo.redo()
+        runCurrent()
+
+        assertEquals(merged, pages.markdown["p1"])
+        vm.close()
+    }
+
+    @Test fun `undo of text the page no longer holds sends nothing`() = runTest(dispatcher) {
+        val vm = noteViewModel().also { runCurrent() }
+        typed(vm, 1, "First draft")
+        val written = pages.bases.size
+        pages.put("p1", NOTE_PAGE)
 
         undo.undo()
         runCurrent()
 
-        assertEquals(listOf(UndoKind.EDIT_NOTE), kinds)
+        assertEquals(written, pages.bases.size)
         assertEquals(NOTE_PAGE, pages.markdown["p1"])
         vm.close()
     }

@@ -87,7 +87,7 @@ class WorkViewModelFactory(
 
     /** One new ViewModel per call: picks members of the space, [initial] the user ids that start marked. */
     fun memberPickerViewModel(directory: SpaceDirectory, initial: List<String>): MemberPickerViewModel =
-        MemberPickerViewModel(directory, initial)
+        MemberPickerViewModel(directory, initial, changes.events)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun itemDetailsViewModel(kind: ItemKind, itemId: String): ItemDetailsViewModel =

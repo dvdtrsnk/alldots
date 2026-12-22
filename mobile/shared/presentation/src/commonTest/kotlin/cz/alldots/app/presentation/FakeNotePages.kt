@@ -6,7 +6,9 @@ import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.note.NoteBlock
 import cz.alldots.app.domain.note.NoteDocument
+import cz.alldots.app.domain.note.NotePageBlock
 import cz.alldots.app.domain.note.NotePageInfo
 import cz.alldots.app.domain.note.NotePageRepository
 import kotlinx.coroutines.CompletableDeferred
@@ -48,6 +50,9 @@ class FakeNotePages : NotePageRepository {
      * [PageWrite.Merged] answer becomes the page, as the server then holds the merge.
      */
     var writeAnswer: ((itemId: String, markdown: String) -> PageWrite)? = null
+
+    /** Whether the answer to a made subpage names no page, as the made-up answer of a request that waits does. */
+    var subpageUnnamed = false
 
     fun put(itemId: String, page: String) {
         markdown[itemId] = page
@@ -100,14 +105,14 @@ class FakeNotePages : NotePageRepository {
 
     override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> {
         val summary = answer("info $itemId") {
-            val count = if (markdown[itemId].isNullOrBlank()) 0 else blocks(itemId).size
-            NotePageInfo("Title of $itemId", List(count) { "s$it" }, "2026-11-01T10:00:00Z")
+            val listed = if (markdown[itemId].isNullOrBlank()) emptyList() else blocks(itemId)
+            NotePageInfo("Title of $itemId", listed.mapIndexed { at, block -> block.listed(at) }, "2026-11-01T10:00:00Z")
         }
         infoGate?.await()
         return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else summary
     }
 
-    override suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<Unit> =
+    override suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<String?> =
         answer("subpage $itemId $blockId") {
             val index = blockId.removePrefix("s").toInt()
             val blocks = blocks(itemId).toMutableList()
@@ -118,6 +123,7 @@ class FakeNotePages : NotePageRepository {
                 pageId = "made-$index",
             )
             put(itemId, NoteDocument.markdown(blocks))
+            "made-$index".takeUnless { subpageUnnamed }
         }
 
     override suspend fun duplicateSubpage(pageItemId: String): RepositoryResult<Unit> =
@@ -137,4 +143,6 @@ class FakeNotePages : NotePageRepository {
         answer("rename $pageItemId $title") { }
 
     private fun blocks(itemId: String) = NoteDocument.read(markdown[itemId].orEmpty()) { "x" }
+
+    private fun NoteBlock.listed(at: Int) = NotePageBlock("s$at", type, plainText, pageId)
 }

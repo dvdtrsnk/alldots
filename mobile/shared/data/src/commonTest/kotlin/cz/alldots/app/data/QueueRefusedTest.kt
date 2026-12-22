@@ -40,6 +40,37 @@ class QueueRefusedTest : QueueReplayFixture() {
         assertEquals(3, status.failed)
     }
 
+    @Test fun `a change and a delete refused with 403 are listed as rejected and the replay goes on`() = runTest {
+        val layer = layer()
+        layer.write(patch)
+        layer.write(ApiRequest(HttpMethod.Delete, "/api/items/i9"))
+        val sender = FakeSender(account).apply { answer = { failure(403, FailureKind.UNAUTHORIZED) } }
+        layer.writes.attach(sender)
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                ChangeKind.CHANGED to FailureKind.REJECTED,
+                ChangeKind.DELETED to FailureKind.REJECTED,
+            ),
+            layer.status.first().refused.map { it.kind to it.reason },
+        )
+        assertTrue(layer.queued().writes.isEmpty())
+    }
+
+    @Test fun `an ended session stops the replay and refuses nothing`() = runTest {
+        val layer = layer()
+        layer.write(patch)
+        layer.write(create)
+        val sender = FakeSender(account).apply { answer = { failure(401, FailureKind.UNAUTHORIZED) } }
+        layer.writes.attach(sender)
+        runCurrent()
+
+        assertEquals(1, sender.sent.size)
+        assertEquals(2, layer.queued().writes.size)
+        assertTrue(layer.queued().failures.isEmpty())
+    }
+
     @Test fun `a retried change is sent once more and its failure is forgotten`() = runTest {
         val layer = layer()
         layer.write(patch)

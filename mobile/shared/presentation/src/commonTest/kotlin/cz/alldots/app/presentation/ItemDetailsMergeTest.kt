@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private val DENTIST = EventMergeProposal("m1", "s1", "Rodina", "e-s1", "Zubař")
@@ -253,6 +254,61 @@ class ItemDetailsMergeTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals(listOf<ItemDetailsEffect>(ItemDetailsEffect.SharedToSpace("s1", "e-s1")), received)
+        vm.close()
+    }
+
+    @Test fun `a merge accepted while an edit runs goes out after it and not after one that failed`() =
+        runTest(dispatcher) {
+            val outcomes = listOf<Pair<(WorkItem) -> RepositoryResult<WorkItem>, List<String>>>(
+                { item: WorkItem -> RepositoryResult.Content(item) } to listOf("m1"),
+                { _: WorkItem -> RepositoryResult.Failure(FailureKind.UNAVAILABLE) } to emptyList(),
+            )
+            outcomes.forEach { (outcome, accepted) ->
+                merges.accepted.clear()
+                val gate = CompletableDeferred<Unit>()
+                fake.onUpdate = { item, _ ->
+                    gate.await()
+                    outcome(item)
+                }
+                val vm = open()
+                vm.onAction(ItemDetailsAction.SetDescription("Agenda"))
+                runCurrent()
+
+                vm.onAction(ItemDetailsAction.AcceptMerge("m1"))
+                assertTrue(vm.state.value.merging)
+                runCurrent()
+                assertTrue(vm.state.value.merging)
+                assertTrue(merges.accepted.isEmpty())
+
+                gate.complete(Unit)
+                runCurrent()
+                assertEquals(accepted, merges.accepted)
+                if (accepted.isEmpty()) {
+                    assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+                    assertFalse(vm.state.value.merging)
+                    assertEquals(listOf(SHOWN_DENTIST, SHOWN_TRAINING), vm.state.value.mergeProposals)
+                }
+                vm.close()
+            }
+        }
+
+    @Test fun `a merge accepted while a split of the series runs goes out after it`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        fake.onUpdateFollowing = { item, _ ->
+            gate.await()
+            RepositoryResult.Content(item)
+        }
+        val vm = open(event.copy(id = "e1@2026-10-02", series = SeriesPlace("e1", "2026-10-02")))
+        vm.onAction(ItemDetailsAction.SetTitle("Moved"))
+        vm.onAction(ItemDetailsAction.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
+        runCurrent()
+        vm.onAction(ItemDetailsAction.AcceptMerge("m1"))
+        runCurrent()
+        assertTrue(merges.accepted.isEmpty())
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("m1"), merges.accepted)
         vm.close()
     }
 }

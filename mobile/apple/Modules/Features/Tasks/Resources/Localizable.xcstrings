@@ -1126,13 +1126,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost s navázanými nahrávkami, soubory nebo úkoly nelze sloučit."
+            "value" : "Událost s navázanými poznámkami, nahrávkami, soubory nebo úkoly nelze sloučit."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "An event with recordings, files or tasks tied to it cannot be merged."
+            "value" : "An event with notes, recordings, files or tasks tied to it cannot be merged."
           }
         }
       }
@@ -1517,6 +1517,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Travel time"
+          }
+        }
+      }
+    },
+    "details.own.wholeSeries" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Platí pro celou řadu kromě výskytů upravených samostatně."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies to the whole series, except occurrences changed on their own."
           }
         }
       }
@@ -4502,13 +4518,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost s navázanými nahrávkami, soubory nebo úkoly nelze sdílet."
+            "value" : "Událost s navázanými poznámkami, nahrávkami, soubory nebo úkoly nelze sdílet."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "An event with recordings, files or tasks tied to it cannot be shared."
+            "value" : "An event with notes, recordings, files or tasks tied to it cannot be shared."
           }
         }
       }

@@ -21,8 +21,9 @@ import kotlinx.serialization.json.put
 
 /**
  * The spaces of the person, `GET /api/spaces` and the routes below it, and their invitations, `GET
- * /api/space-invitations` and its answers. The three reads are kept on the device ([OfflineRoutes]); no write is
- * queued, so without a connection a write fails as unavailable.
+ * /api/space-invitations` and its answers. The three reads are kept on the device ([OfflineRoutes]); [currentMembers]
+ * reads the members past what is kept, and leaves that as it is. No write is queued, so without a connection a write
+ * fails as unavailable.
  */
 class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository {
 
@@ -48,9 +49,10 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
             .spaceOutcome { ignoreBody() }
 
     override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
-        api.send(HttpMethod.Get, "/api/spaces/$spaceId/members").spaceOutcome {
-            decode<SpaceMembersDto>().then { dto -> dto.members.mapAll { it.toMember() } }
-        }
+        api.send(HttpMethod.Get, membersPath(spaceId)).members()
+
+    override suspend fun currentMembers(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
+        api.readFromServer(membersPath(spaceId)).also { api.offline?.observed(it) }.members()
 
     override suspend fun invitations(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceInvitation>>> =
         api.send(HttpMethod.Get, "/api/spaces/$spaceId/invitations").spaceOutcome {
@@ -131,6 +133,12 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
 
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/decline").spaceOutcome { ignoreBody() }
+}
+
+private fun membersPath(spaceId: String) = "/api/spaces/$spaceId/members"
+
+private suspend fun ApiResponse.members(): RepositoryResult<SpaceOutcome<List<SpaceMember>>> = spaceOutcome {
+    decode<SpaceMembersDto>().then { dto -> dto.members.mapAll { it.toMember() } }
 }
 
 /** A route of the member's calendar in a space, which a space serves in its own form like any route of its calendar. */

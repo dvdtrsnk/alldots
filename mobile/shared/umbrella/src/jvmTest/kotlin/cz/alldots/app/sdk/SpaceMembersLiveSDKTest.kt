@@ -8,6 +8,7 @@ import cz.alldots.app.presentation.MemberPickerPhase
 import cz.alldots.app.presentation.MemberPickerRow
 import cz.alldots.app.presentation.MemberView
 import cz.alldots.app.presentation.SessionPhase
+import cz.alldots.app.presentation.SpaceSettingsPhase
 import cz.alldots.app.presentation.TasksPhase
 import cz.alldots.app.presentation.TasksStart
 import io.ktor.http.ContentType
@@ -29,6 +30,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import java.io.File
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -50,8 +52,9 @@ private const val MEMBERS = """{"members":[
 private const val SESSION = """{"user":{"id":"me-1","email":"jana@example.com","locale":"en","role":"member"}}"""
 private const val EMPTY_PAGE = """{"items":[],"nextCursor":null}"""
 
-/** The members route, the session and the databases routes of a space; the bodies of the queries are recorded. */
+/** The routes of a space its members, settings and tasks use; the bodies of the queries are recorded. */
 private class MembersServer {
+    @Volatile var members = MEMBERS
     val queries = CopyOnWriteArrayList<Pair<String, String>>()
     private val port = ServerSocket(0).use { it.localPort }
     val url = "http://127.0.0.1:$port"
@@ -62,9 +65,15 @@ private class MembersServer {
                 val space = """{"id":"$MEMBERS_SPACE","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""
                 call.respondText("""{"spaces":[$space]}""", ContentType.Application.Json)
             }
-            get("/api/spaces/{space}/members") { call.respondText(MEMBERS, ContentType.Application.Json) }
+            get("/api/spaces/{space}/members") { call.respondText(members, ContentType.Application.Json) }
             get("/api/spaces/{space}/api/databases") {
                 call.respondText(MEMBERS_DATABASES, ContentType.Application.Json)
+            }
+            get("/api/spaces/{space}/api/calendar/feed-link") {
+                call.respondText("""{"active":false}""", ContentType.Application.Json)
+            }
+            get("/api/spaces/{space}/api/calendar/write-through") {
+                call.respondText("""{"writeThrough":false}""", ContentType.Application.Json)
             }
             post("/api/spaces/{space}/api/databases/{id}/query") {
                 queries += call.request.path() to call.receiveText().filterNot { it.isWhitespace() }
@@ -82,6 +91,7 @@ class SpaceMembersLiveSDKTest {
     private val server = MembersServer()
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
     private val dataDirectory = Files.createTempDirectory("alldots-space-members-live").toFile()
+    private val relaunched = File("${dataDirectory.path}-relaunched")
     private val closers = mutableListOf<() -> Unit>()
 
     @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -91,10 +101,11 @@ class SpaceMembersLiveSDKTest {
         Dispatchers.resetMain()
         server.stop()
         dataDirectory.deleteRecursively()
+        relaunched.deleteRecursively()
     }
 
-    private suspend fun signedIn(): HomeSDK {
-        val sdk = HomeSDK(sessionStorage = storage, dataDirectory = dataDirectory.path)
+    private suspend fun signedIn(directory: File = dataDirectory): HomeSDK {
+        val sdk = HomeSDK(sessionStorage = storage, dataDirectory = directory.path)
         val session = sdk.sessionViewModel()
         closers += session::close
         withTimeout(MEMBERS_WAIT_MILLIS) { session.state.first { it.phase == SessionPhase.SIGNED_IN } }
@@ -118,6 +129,29 @@ class SpaceMembersLiveSDKTest {
         picker.onAction(MemberPickerAction.Toggle("u3"))
         assertEquals(listOf("me-1", "u2"), picker.state.value.rows.map { it.member.userId }.sorted())
     }
+
+    private suspend fun HomeSDK.namesInSettings(): List<String> {
+        val settings = spaces.spaceSettingsViewModel(MEMBERS_SPACE)
+        closers += settings::close
+        return withTimeout(MEMBERS_WAIT_MILLIS) {
+            settings.state.first { it.phase == SpaceSettingsPhase.CONTENT }.members.map { it.name }
+        }
+    }
+
+    @Test fun `the settings show the members the server has now over a fresh and a stale kept list`() =
+        runBlocking<Unit> {
+            val sdk = signedIn()
+            val picker = sdk.space(MEMBERS_SPACE).memberPickerViewModel(emptyList())
+            closers += picker::close
+            withTimeout(MEMBERS_WAIT_MILLIS) { picker.state.first { it.phase == MemberPickerPhase.CONTENT } }
+            // The layer is one per directory and process, so a relaunch is another process over a copy of what is kept:
+            // it holds the first list, which no process has read since.
+            dataDirectory.copyRecursively(relaunched)
+            server.members = MEMBERS.replace("\"left\"", "\"active\"")
+
+            assertEquals(listOf("Jana", "eva@example.com", "Karel"), sdk.namesInSettings())
+            assertEquals(listOf("Jana", "eva@example.com", "Karel"), signedIn(relaunched).namesInSettings())
+        }
 
     @Test fun `the tasks assigned to me are asked for with the signed-in member through the space route`() =
         runBlocking<Unit> {

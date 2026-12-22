@@ -80,6 +80,9 @@ struct NoteEditorScreen: View {
                 // Selecting blocks ends typing: the note is either written in or worked on as blocks.
                 if selecting { viewModel.endEditing() }
             }
+            .onChange(of: viewModel.canEdit) { _, canEdit in
+                if !canEdit { stopWorking() }
+            }
             .onChange(of: selectionKey, initial: true) { focus.selection = selectionActions }
             .onDisappear { focus.selection = nil; focus.formatting = nil }
             .onChange(of: formattable) { _, selection in
@@ -310,7 +313,17 @@ private extension NoteEditorScreen {
 // MARK: - Private
 private extension NoteEditorScreen {
 
+    /// The note can only be read from now on: nothing that would change it stays open.
+    func stopWorking() {
+        interaction.cancelled()
+        interaction.closeMenu()
+        interaction.stopSelecting()
+        styledIds = nil
+        link = nil
+    }
+
     func edit(_ edit: NoteEditorBlockEdit) {
+        guard viewModel.canEdit else { return }
         if case .makeSubpage = edit, !viewModel.variant.offersSubpages { return }
         if case .toggleDone(let blockId) = edit, state.blocks.first(where: { $0.id == blockId })?.done == false {
             confirmations += 1

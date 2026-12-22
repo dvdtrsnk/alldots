@@ -1,7 +1,10 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.note.NoteDocument
+import cz.alldots.app.domain.note.NotePageBlock
 import cz.alldots.app.domain.note.NotePageInfo
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -9,26 +12,80 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 private const val SUMMARY = """{"docId":"d1","kind":"page","title":"Notes","blocks":[
     {"id":"b1","type":"h1","indent":0,"done":false,"text":"Plan"},
-    {"id":"b2","type":"page","indent":0,"done":false,"text":"Trip","pageId":"p9"}],
+    {"id":"b2","type":"page","indent":0,"done":false,"text":"Trip","pageId":"p9"},
+    {"id":"b3","type":"quote","indent":0,"done":false,"text":"**bold**<br>and \\*plain\\*&#x20;"},
+    {"id":"b4","type":"divider","indent":0,"done":false,"text":"[site](https://alldots.cz)"}],
     "headings":[],"lastEditedAt":"2026-11-19T08:00:00.000Z","lastEditedBy":null}"""
+
+/** One page as the server serves it both ways: its Markdown and, block by block, the `(type, text, pageId)` listed. */
+private const val FORMATTED_PAGE = """<!-- alldots:block id=b0 type=h2 indent=0 toggle=true -->
+## **Plan** _and_ `code`
+
+one<br><u>two</u> ~~three~~
+
+> > quoted &#x20;
+
+<!-- alldots:block id=b3 type=callout indent=0 -->
+\# not a heading
+
+1\. not a list
+
+[Tr\*ip](alldots://page/p9)
+
+- [x] [link](https://alldots.cz)
+  - snake_case \[x\]
+
+<!-- alldots:block id=b8 type=toggle indent=0 -->
+
+Orphan"""
+private val FORMATTED_BLOCKS = listOf(
+    Triple("h2", "**Plan** _and_ `code`", null),
+    Triple("text", "one<br><u>two</u> ~~three~~", null),
+    Triple("quote", "> quoted &#x20;", null),
+    Triple("callout", "# not a heading", null),
+    Triple("text", "1. not a list", null),
+    Triple("page", "Tr\\*ip", "p9"),
+    Triple("todo", "[link](https://alldots.cz)", null),
+    Triple("bullet", "snake_case \\[x\\]", null),
+    Triple("toggle", "", null),
+    Triple("page", "Orphan", null),
+)
 
 class HttpNotePageRepositoryTest {
     private fun repository(recorder: Recorder) =
         HttpNotePageRepository(recorder.api, HttpJournalRepository(recorder.api))
 
     @Test
-    fun theSummaryGivesTheTitleTheServerBlockIdsInOrderAndTheLastEdit() = runTest {
+    fun theSummaryGivesTheTitleTheServerBlocksInOrderAndTheLastEdit() = runTest {
         val recorder = Recorder { json(SUMMARY) }
 
         val info = repository(recorder).info("i1")
 
         assertEquals(
-            RepositoryResult.Content(NotePageInfo("Notes", listOf("b1", "b2"), "2026-11-19T08:00:00.000Z")),
+            RepositoryResult.Content(
+                NotePageInfo(
+                    "Notes",
+                    listOf(
+                        NotePageBlock("b1", PageBlockType.H1, "Plan"),
+                        NotePageBlock("b2", PageBlockType.PAGE, "Trip", "p9"),
+                        NotePageBlock("b3", PageBlockType.QUOTE, "bold\nand *plain* "),
+                        NotePageBlock("b4", PageBlockType.TEXT, "site"),
+                    ),
+                    "2026-11-19T08:00:00.000Z",
+                ),
+            ),
             info,
         )
         assertEquals(HttpMethod.Get, recorder.requests.single().method)
@@ -36,12 +93,41 @@ class HttpNotePageRepositoryTest {
     }
 
     @Test
+    fun theSummaryOfAnUnchangedPageListsTheBlocksTheEditorShows() = runTest {
+        val summary = buildJsonObject {
+            putJsonArray("blocks") {
+                FORMATTED_BLOCKS.forEachIndexed { index, (type, text, pageId) ->
+                    addJsonObject {
+                        put("id", "b$index")
+                        put("type", type)
+                        put("text", text)
+                        if (pageId != null) put("pageId", pageId)
+                    }
+                }
+            }
+        }
+        val listed = repository(Recorder { json(summary.toString()) })
+            .info("i1")
+            .let { assertIs<RepositoryResult.Content<NotePageInfo>>(it).value.blocks }
+        var next = 0
+        val shown = NoteDocument.read(FORMATTED_PAGE) { "n${next++}" }
+
+        assertEquals(shown.size, listed.size)
+        listed.zip(shown).forEach { (block, editor) -> assertTrue(block.isShownAs(editor), "$block is not $editor") }
+        assertFalse(listed[1].isShownAs(shown[1].copy(type = PageBlockType.QUOTE)))
+        assertFalse(listed[1].isShownAs(shown[1].copy(runs = emptyList())))
+        assertFalse(listed[5].isShownAs(shown[5].copy(pageId = "p8")))
+    }
+
+    @Test
     fun aSubpageIsMadeFromTheNamedBlockOfItsParent() = runTest {
-        val recorder = Recorder { json("{}", HttpStatusCode.Created) }
+        val recorder = Recorder {
+            json("""{"pages":[{"pageItemId":"p10","docId":"d10","blockId":"b2"}]}""", HttpStatusCode.Created)
+        }
 
         val made = repository(recorder).subpageFromBlock("i1", "b2")
 
-        assertEquals(RepositoryResult.Content(Unit), made)
+        assertEquals(RepositoryResult.Content("p10"), made)
         assertEquals(HttpMethod.Post, recorder.requests.single().method)
         assertEquals("/api/items/i1/page/subpages", recorder.requests.single().url.encodedPath)
         assertEquals(JsonObject(mapOf("fromBlockIds" to JsonArray(listOf(JsonPrimitive("b2"))))), recorder.bodyJson())

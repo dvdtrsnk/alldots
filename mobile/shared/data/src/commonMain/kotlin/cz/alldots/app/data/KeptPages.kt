@@ -271,17 +271,29 @@ class OfflinePages internal constructor(
         return writes.firstOrNull { it.path == "$periodPath/doc" && it.newId != null }?.newId
     }
 
-    /** Writes every page with a local text whose item the server knows, telling the windows of each merge. */
-    internal suspend fun writeWaiting() = lock.withLock {
+    /**
+     * Writes every page with a local text whose item the server knows, with [personalOnly] only those of the personal
+     * tenant, telling the windows of each merge. Answers whether a text of them still waits for the server; one the
+     * server refused does not.
+     */
+    internal suspend fun writeWaiting(personalOnly: Boolean = false): Boolean = lock.withLock {
         val sender = sender()
-        val account = sender?.account() ?: return@withLock
-        store.pages.waiting(account).forEach { (page, text) ->
-            val queued = store.queue.state(account)
-            val target = queued.serverIdOf(page.itemId)
-            if (queued.waitsFor(target)) return@forEach
-            val moved = moved(account, page, target)
-            told(page.itemId, target, sync.push(PageWriting(account, sender, text), moved, text))
-        }
+        val account = sender?.account() ?: return@withLock false
+        store.pages.waiting(account)
+            .filterNot { (page, _) -> personalOnly && page.space != null }
+            .map { (page, text) -> waitsAfterWriting(PageWriting(account, sender, text), page) }
+            .any { it }
+    }
+
+    /** Writes the local text of [page] when the server knows its item; whether it still waits for the server. */
+    private suspend fun waitsAfterWriting(writing: PageWriting, page: KeptPage): Boolean {
+        val queued = store.queue.state(writing.account)
+        val target = queued.serverIdOf(page.itemId)
+        if (queued.waitsFor(target)) return true
+        val written = sync.push(writing, moved(writing.account, page, target), writing.sent)
+        told(page.itemId, target, written)
+        val refused = written is RepositoryResult.Failure && written.kind != FailureKind.UNAVAILABLE
+        return !refused && store.pages.page(writing.account, target, page.space)?.local != null
     }
 
     /** [page] kept under [target], the server's id of its item, in place of the id the device made for it. */

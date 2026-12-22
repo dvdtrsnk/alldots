@@ -136,7 +136,10 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var cancelled = false
     /// The event's content is the synced calendar's member's to change; the member's own values stay editable.
     public var bindingReadOnly = false
-    /// The server refused the last change because the event is synced with another member's calendar.
+    /// The member's own values cover the whole series but the occurrences changed on their own.
+    public var ownValuesOfSeries = false
+    /// The server refused a change of the event because it is synced with another member's calendar: the last one, or
+    /// one made before that waited for the server.
     public var bindingRefused = false
     /// The IANA name of the space's time zone, which the sheet's days and times are in; `nil` in the personal tenant
     /// and when the person's zone is known to be the same.

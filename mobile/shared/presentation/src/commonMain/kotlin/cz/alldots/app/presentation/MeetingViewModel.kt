@@ -41,9 +41,10 @@ private class MeetingData(
  * The page of the event the calendar names [eventId]. Its first read asks the server for the event the page is
  * (`MeetingRepository.page`), and every read, task and note after it uses that event, which stays the same when the
  * calendar event moves or changes. A change is a request and the page is read again after it, so what is shown is
- * what the server holds. While a recording of the event is being processed the page reads again on its own. A newer
- * read supersedes the one before it. In a shared space ([access]) the page is the space's, Transcripts is on, and a
- * member who can only read adds and finishes nothing; a page the server refuses them stays refused.
+ * what the server holds. A change reported while one is under way waits until that ended, and the page is then read once
+ * more. While a recording of the event is being processed the page reads again on its own. A newer read supersedes the
+ * one before it. In a shared space ([access]) the page is the space's, Transcripts is on, and a member who can only
+ * read adds and finishes nothing; a page the server refuses them stays refused.
  */
 class MeetingViewModel internal constructor(
     private val eventId: String,
@@ -65,6 +66,9 @@ class MeetingViewModel internal constructor(
     private var loadJob: Job? = null
     private var pollJob: Job? = null
 
+    /** A [MeetingAction.Refresh] came while a change was under way, which its read would cancel. */
+    private var refreshAsked = false
+
     /** The event that is the page, once the server named it. */
     private var pageId: String? = null
 
@@ -85,10 +89,7 @@ class MeetingViewModel internal constructor(
         if (action.ignoredBy(this, readOnly)) return
         when (action) {
             MeetingAction.Retry -> read(showWait = true)
-            MeetingAction.Refresh -> {
-                val showWait = state.value.phase != MeetingPhase.CONTENT
-                read(showWait = showWait, refreshing = !showWait)
-            }
+            MeetingAction.Refresh -> refresh()
             is MeetingAction.ToggleTask -> toggle(action.taskId)
             is MeetingAction.AddTask -> addTask(action.title.trim())
             is MeetingAction.AddSuggestion -> addSuggestion(action)
@@ -97,6 +98,15 @@ class MeetingViewModel internal constructor(
             MeetingAction.OpenNotes -> pageId?.let { emit(MeetingEffect.ShowNotes(it)) }
             MeetingAction.OpenDetails -> emit(MeetingEffect.ShowDetails(eventId))
             MeetingAction.DismissFailure -> update { it.copy(writeFailure = null) }
+        }
+    }
+
+    private fun refresh() {
+        if (state.value.working) {
+            refreshAsked = true
+        } else {
+            val showWait = state.value.phase != MeetingPhase.CONTENT
+            read(showWait = showWait, refreshing = !showWait)
         }
     }
 
@@ -240,7 +250,12 @@ class MeetingViewModel internal constructor(
                     else -> idle
                 }
             }
-            if (state.value.recordings.any { it.processing }) schedulePoll()
+            if (refreshAsked) {
+                refreshAsked = false
+                refresh()
+            } else if (state.value.recordings.any { it.processing }) {
+                schedulePoll()
+            }
         }
     }
 }
