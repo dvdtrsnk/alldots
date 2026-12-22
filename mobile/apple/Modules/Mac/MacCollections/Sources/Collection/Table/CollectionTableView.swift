@@ -31,6 +31,7 @@ struct CollectionTableView: View {
     @State private var width: CGFloat = 0
     @State var position = ScrollPosition()
     @State var viewport = TableViewport()
+    @State var keyboard = TableKeyboard()
 
     // MARK: - Body
     var body: some View {
@@ -44,6 +45,7 @@ struct CollectionTableView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onMacKeyDown(isEnabled: editing == nil) { press in key(press, rows: rows, columns: columns) }
+        .background { TableKeyboardView(keyboard: keyboard) }
         .onChange(of: rows.map(\.ref)) { old, new in
             cursor.follow(from: old, to: new)
             // An edit that moves the item to another section goes on there.
@@ -107,6 +109,7 @@ extension CollectionTableView {
         .onScrollGeometryChange(for: CGFloat.self) { max($0.contentOffset.x + $0.contentInsets.leading, 0) }
             action: { _, offset in scrolledX = offset }
         .onTapGesture {
+            keyboard.take()
             cursor.place(at: nil)
             cursor.clearSelection()
         }

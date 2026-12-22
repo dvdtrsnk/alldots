@@ -10,6 +10,7 @@ extension CollectionTableView {
             open: { row, disposition in open(row, disposition, rows: rows) },
             click: { row, column in click(row, column, rows: rows) },
             toggleSelection: { row in
+                keyboard.take()
                 if NSEvent.modifierFlags.contains(.shift) {
                     cursor.select(to: row.ref, in: rows.map(\.ref))
                 } else {
@@ -27,11 +28,13 @@ extension CollectionTableView {
         if NSEvent.modifierFlags.contains(.shift), !NSEvent.modifierFlags.contains(.command) {
             return cursor.select(to: row.ref, in: rows.map(\.ref))
         }
+        keyboard.take()
         cursor.place(at: TableCursor.Cell(row: row.ref, column: TableCursor.title))
         page.open(row.row, disposition)
     }
 
     func click(_ row: TableRow, _ column: String, rows: [TableRow]) {
+        keyboard.take()
         let flags = NSEvent.modifierFlags
         if flags.contains(.command) { return cursor.toggle(row.ref) }
         if flags.contains(.shift) { return cursor.select(to: row.ref, in: rows.map(\.ref)) }

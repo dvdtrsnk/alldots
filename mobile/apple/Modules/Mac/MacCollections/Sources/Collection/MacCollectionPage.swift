@@ -52,6 +52,7 @@ struct MacCollectionPage: View {
             .onChange(of: store.state.creating) { _, isCreating in uploads.follow(isCreating, send: store.send) }
             .onChange(of: store.state.table?.cells.count) { placeCreated() }
             .onChange(of: preferences) { _, preferences in ColumnStorage.save(preferences, for: columnsKey) }
+            .onChange(of: store.state.search) { cursor.place(at: nil) }
             .onChange(of: columnsKey, initial: true) { _, key in
                 if let key { preferences = ColumnStorage.load(for: key) }
             }
