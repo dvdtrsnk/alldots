@@ -132,7 +132,8 @@ extension MailComposeWindows: MacWorkKeeping {
         alert.messageText = mailText("mail.compose.quit.title")
         alert.informativeText = mailText(signsOut ? "mail.compose.signOut.message" : "mail.compose.quit.message")
         alert.addButton(withTitle: mailText("mail.compose.quit.stay"))
-        alert.addButton(withTitle: mailText(signsOut ? "mail.compose.signOut.leave" : "mail.compose.quit.leave")).hasDestructiveAction = true
+        let leave = mailText(signsOut ? "mail.compose.signOut.leave" : "mail.compose.quit.leave")
+        alert.addButton(withTitle: leave).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
     }
 }
