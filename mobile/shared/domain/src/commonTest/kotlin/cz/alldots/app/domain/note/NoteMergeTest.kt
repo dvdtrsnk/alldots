@@ -1,5 +1,6 @@
 package cz.alldots.app.domain.note
 
+import cz.alldots.app.domain.InlineRun
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -7,6 +8,8 @@ import kotlin.test.assertNotEquals
 private const val TEAL = "Mind the <span data-color=\"teal\">teal</span> note"
 
 private fun note(vararg blocks: String) = blocks.joinToString("\n\n")
+
+private const val EMPTY_LINE = "<!-- alldots:block id=e1 type=text indent=0 -->"
 
 class NoteMergeTest {
     @Test fun `blocks only one side changed take that side`() {
@@ -52,12 +55,46 @@ class NoteMergeTest {
         assertEquals("Call JimKay", NoteMerge.merge("Call Bob", "Call Jim", "Call Kay"))
     }
 
+    @Test fun `the rest of a line one side moved to a new one is not doubled by what the other wrote behind it`() {
+        assertEquals(note("four B1", "B0"), NoteMerge.merge("four B0", note("four", "B0"), "four B0 B1"))
+        assertEquals(
+            note("oneKRTL1 B1", "B0 KRTL2"),
+            NoteMerge.merge("one B0", note("oneKRTL1", "B0 KRTL2"), "one B0 B1").replace("&#x20;", ""),
+        )
+        assertEquals("four K B1", NoteMerge.merge("four B0", "four K", "four B0 B1"))
+    }
+
+    @Test fun `a text written in place of one the other side took away stays whole`() {
+        assertEquals("a0ax", NoteMerge.merge("row0", "a0ax", EMPTY_LINE))
+        assertEquals("a0ax", NoteMerge.merge("row0", EMPTY_LINE, "a0ax"))
+    }
+
+    @Test fun `lines each side wrote around a changed one keep their words whole`() {
+        val base = note("row0", "row1")
+        assertEquals(
+            note("KRTL", "row0 B1", "row1"),
+            NoteMerge.merge(base, note("KRTL", "row0", "row1"), note("row0 B1", "row1")),
+        )
+        assertEquals(
+            note("row0 K1", "KRTL", "row1 B1"),
+            NoteMerge.merge(base, note("row0 K1", "KRTL", "row1"), note("row0", "row1 B1")),
+        )
+    }
+
+    @Test fun `typing an editor held back is kept beside what reached its line meanwhile`() {
+        fun runs(text: String) = listOf(InlineRun(text)).filter { text.isNotEmpty() }
+        assertEquals(runs("two K B"), NoteMerge.runs(runs("two"), runs("two K"), runs("two B")))
+        assertEquals(runs("two K"), NoteMerge.runs(runs("two"), runs("two K"), runs("two")))
+        assertEquals(runs("K"), NoteMerge.runs(emptyList(), runs("K"), emptyList()))
+    }
+
     @Test fun `characters keep their inline style`() {
         assertEquals("Hi **world**", NoteMerge.merge("Hello world", "Hello **world**", "Hi world"))
     }
 
     @Test fun `a character outside the basic plane stays whole`() {
-        assertEquals("😁😀!", NoteMerge.merge("😀", "😁", "😀!"))
+        assertEquals("😁!", NoteMerge.merge("😀", "😁", "😀!"))
+        assertEquals("Hi 😁😂", NoteMerge.merge("Hi 😀", "Hi 😁", "Hi 😂"))
     }
 
     @Test fun `a block deleted on one side and changed on the other keeps the change`() {
@@ -126,13 +163,15 @@ class NoteMergeTest {
     }
 
     @Test fun `a text too long to compare takes the local side`() {
-        val local = "b".repeat(2001)
-        assertEquals(local, NoteMerge.merge("a".repeat(2001), local, "c".repeat(2001)))
+        val start = "s".repeat(4000)
+        val local = start + "b".repeat(2001)
+        assertEquals(local, NoteMerge.merge(start + "a".repeat(2001), local, start + "c".repeat(2001)))
     }
 
     @Test fun `a text just short enough to compare is merged`() {
+        val start = "s".repeat(4000)
         val (base, local, remote) = listOf("a", "b", "c").map { it.repeat(1999) }
-        assertEquals(local + remote, NoteMerge.merge(base, local, remote))
+        assertEquals(start + local + remote, NoteMerge.merge(start + base, start + local, start + remote))
     }
 
     @Test fun `adopting keeps the ids of the blocks held unchanged and the lines they are written with`() {
@@ -153,7 +192,14 @@ class NoteMergeTest {
         assertEquals(note(TEAL, "B changed", "C", "D changed"), NoteDocument.markdown(adopted.blocks, adopted.source))
     }
 
-    @Test fun `changed blocks of unequal stretches are not paired`() {
+    @Test fun `a block typed in keeps its id beside a line added elsewhere`() {
+        val previous = NoteDocument.parse(note("A", "B0"), TestIds().newId).blocks
+        var next = 0
+        val read = NoteDocument.parse(note("A", "New", "B0 more", "Last")) { "m${++next}" }
+        assertEquals(listOf("n1", "m2", "n2", "m4"), NoteMerge.adopt(previous, read).blocks.map { it.id })
+    }
+
+    @Test fun `unlike blocks of unequal stretches are not paired`() {
         val previous = NoteDocument.parse(note(TEAL, "B", "C"), TestIds().newId).blocks
         var next = 0
         val read = NoteDocument.parse(note(TEAL, "X", "Y", "C", "D")) { "m${++next}" }
