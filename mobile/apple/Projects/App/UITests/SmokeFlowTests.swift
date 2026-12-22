@@ -82,7 +82,8 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     /// The profile sheet's debug menu offers the deployments the app signs in to, the choice the sign-in form's hidden
-    /// menu offers too. It needs a signed-in session, so it is skipped on a fresh simulator.
+    /// menu offers too: production, development and, in a build made for a thread's preview, that preview, exactly one
+    /// of them chosen. It needs a signed-in session, so it is skipped on a fresh simulator.
     @MainActor
     func testTheDebugMenuOfTheProfileSheetOffersTheDeployments() throws {
         let app = XCUIApplication()
@@ -100,10 +101,9 @@ final class SmokeFlowTests: XCTestCase {
         let development = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentDevelopment].firstMatch
         XCTAssertTrue(production.waitForExistence(timeout: 10), "The debug menu must offer production")
         XCTAssertTrue(development.exists, "The debug menu must offer development")
-        XCTAssertTrue(
-            production.isSelected || development.isSelected,
-            "One of the deployments must be the chosen one"
-        )
+        let preview = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentPreview].firstMatch
+        let chosen = [production, development, preview].filter { $0.exists && $0.isSelected }
+        XCTAssertEqual(chosen.count, 1, "Exactly one of the deployments must be the chosen one")
     }
 
     /// Semp's button sits apart from the tabs at the trailing end of the tab bar, with the bubble docked over it: a
