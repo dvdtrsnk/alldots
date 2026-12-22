@@ -107,6 +107,33 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a decision the device took is shown at once and an answer older than it is passed over`() =
+        runTest(dispatcher) {
+            val fake = FakeSempApprovalRepository()
+            fake.decideAnswer = RepositoryResult.Content(null)
+            fake.getAnswers += RepositoryResult.Content(sempApproval())
+            fake.getAnswers += RepositoryResult.Content(approved(done))
+            val vm = approvals(fake)
+            runCurrent()
+
+            vm.onAction(SempApprovalsAction.Decide("ap1", approve = true))
+            runCurrent()
+            assertEquals(SempDecisionState.QUEUED, vm.state.value.items.single().decision)
+            advanceTimeBy(1_600)
+            assertEquals(SempDecisionState.QUEUED, vm.state.value.items.single().decision)
+            advanceTimeBy(1_600)
+            assertEquals(SempDecisionState.EXECUTED, vm.state.value.items.single().decision)
+            vm.close()
+
+            val other = approvals(fake)
+            runCurrent()
+            other.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+            runCurrent()
+            assertEquals(SempDecisionState.REJECTED, other.state.value.items.single().decision)
+            assertFalse(other.state.value.items.single().decisionFailed)
+            other.close()
+        }
+
     @Test fun `a request that conflicted when it was carried out says so`() = runTest(dispatcher) {
         val fake = FakeSempApprovalRepository()
         fake.getAnswers += RepositoryResult.Content(

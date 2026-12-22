@@ -13,6 +13,9 @@ internal sealed interface SempApprovalUpdate {
     /** The decision is on its way. */
     data class Deciding(val approve: Boolean) : SempApprovalUpdate
 
+    /** The device has taken the decision and sends it to the server behind. */
+    data class Taken(val approve: Boolean) : SempApprovalUpdate
+
     /** The server answered with the request as it stands. */
     data class Answered(val item: SempApprovalItem) : SempApprovalUpdate
 
@@ -26,7 +29,7 @@ private const val SETTLE_MAX_POLLS = 20
 /**
  * Decides one request and then watches it until it was carried out: an approved request is queued first, and the
  * server runs it a moment later, so the answer is read again until it is no longer queued (or a bounded number of
- * times). Every step is reported to [publish], so the screen shows "deciding", "carrying out" and the result.
+ * times). An answer that still says "pending" is older than the decision and is passed over. Every step is reported to [publish], so the screen shows "deciding", "carrying out" and the result.
  */
 internal class SempApprovalFlow(private val decide: DecideSempApproval, private val get: GetSempApproval) {
 
@@ -34,21 +37,22 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
         publish(SempApprovalUpdate.Deciding(approve))
         val answer = guarded { decide(approvalId, approve) }
         currentCoroutineContext().ensureActive()
-        var item = when (val result = answer) {
-            is RepositoryResult.Content -> result.value.toItem()
+        val item = when (val result = answer) {
+            is RepositoryResult.Content -> result.value?.toItem()
             is RepositoryResult.Failure -> return publish(SempApprovalUpdate.Failed(result.kind))
             null -> return publish(SempApprovalUpdate.Failed(null))
         }
-        publish(SempApprovalUpdate.Answered(item))
+        publish(item?.let(SempApprovalUpdate::Answered) ?: SempApprovalUpdate.Taken(approve))
+        var decision = item?.decision ?: if (approve) SempDecisionState.QUEUED else SempDecisionState.REJECTED
         var polls = 0
-        while (item.decision == SempDecisionState.QUEUED && polls < SETTLE_MAX_POLLS) {
+        while (decision == SempDecisionState.QUEUED && polls < SETTLE_MAX_POLLS) {
             delay(SETTLE_POLL_MILLIS)
             polls++
             val next = (guarded { get(approvalId) } as? RepositoryResult.Content)?.value?.toItem()
             currentCoroutineContext().ensureActive()
-            if (next != null) {
-                item = next
-                publish(SempApprovalUpdate.Answered(item))
+            if (next != null && next.decision != SempDecisionState.PENDING) {
+                decision = next.decision
+                publish(SempApprovalUpdate.Answered(next))
             }
         }
     }
@@ -60,6 +64,9 @@ internal fun SempApprovalItem.after(update: SempApprovalUpdate): SempApprovalIte
         decision = if (update.approve) SempDecisionState.APPROVING else SempDecisionState.REJECTING,
         decisionFailed = false,
         decisionFailure = null,
+    )
+    is SempApprovalUpdate.Taken -> copy(
+        decision = if (update.approve) SempDecisionState.QUEUED else SempDecisionState.REJECTED,
     )
     is SempApprovalUpdate.Answered -> update.item
     is SempApprovalUpdate.Failed -> copy(

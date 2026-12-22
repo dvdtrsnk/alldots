@@ -96,10 +96,14 @@ class HttpSempApprovalRepository(private val api: AuthenticatedApi) : SempApprov
                 ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
         }
 
-    override suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval> {
+    override suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval?> {
         val body = ApiJson.encodeToString(SempDecisionBody(if (approve) "approved" else "rejected"))
-        return api.send(HttpMethod.Patch, "$APPROVALS_PATH/$approvalId", body = body)
-            .decode<SempApprovalDto>()
+        val answer = api.send(HttpMethod.Patch, "$APPROVALS_PATH/$approvalId", body = body)
+        // The device answers a queued decision itself, with an empty object.
+        if (answer is ApiResponse.Success && parseJsonObject(answer.body)?.isEmpty() == true) {
+            return RepositoryResult.Content(null)
+        }
+        return answer.decode<SempApprovalDto>()
             .then { dto ->
                 dto.toDomain()?.let { RepositoryResult.Content(it) }
                     ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)

@@ -71,7 +71,7 @@ class CountSempApprovals(private val repository: SempApprovalRepository) {
 }
 
 class DecideSempApproval(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(approvalId: String, approve: Boolean): RepositoryResult<SempApproval> =
+    suspend operator fun invoke(approvalId: String, approve: Boolean): RepositoryResult<SempApproval?> =
         repository.decide(approvalId, approve)
 }
 
