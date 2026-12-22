@@ -401,6 +401,24 @@ class QueuedWriteProjectionTest {
         assertEquals("pending", habit.getValue("stats").jsonObject.text("today"))
     }
 
+    @Test fun `a queued notDone occurrence write shows a day the server had as done as pending again`() {
+        val answer = okAnswer(
+            """{"today":"2026-11-24","habits":[
+               {"seriesId":"s1","stats":{"today":"done"},"days":[{"date":"2026-11-24","state":"done"}]}]}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/habits", query = listOf("days" to "365"))
+        val write = pending(
+            QueuedRoute.OCCURRENCE,
+            HttpMethod.Post,
+            "/api/tasks/series/s1/occurrences/2026-11-24",
+            """{"status":"notDone"}""",
+        )
+        val habit = project(read, answer, write).json().getValue("habits").jsonArray.single().jsonObject
+
+        assertEquals(listOf("pending"), habit.getValue("days").jsonArray.map { it.jsonObject.text("state") })
+        assertEquals("pending", habit.getValue("stats").jsonObject.text("today"))
+    }
+
     @Test fun `a status patch of an occurrence the queue stored or of the open one shows on the habit`() {
         val answer = okAnswer(
             """{"today":"2026-11-24","habits":[

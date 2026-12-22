@@ -21,7 +21,7 @@ private const val DAY_PENDING = "pending"
 internal object QueuedHabitViews {
     /** [element] with the occurrence a queued write stores, when it carries a `status`, shown on the habit of its series. */
     fun completed(element: JsonElement, write: PendingWrite): JsonElement {
-        val state = dayState(parseJsonObject(write.request.body)?.text("status"))
+        val state = statusState(parseJsonObject(write.request.body)?.text("status"))
         val series = segment(write.request.path, SERIES_SEGMENT)
         val day = segment(write.request.path, OCCURRENCE_DATE_SEGMENT)
         val today = (element as? JsonObject)?.text("today")
@@ -43,7 +43,7 @@ internal object QueuedHabitViews {
      */
     fun patched(element: JsonElement, write: PendingWrite, writes: List<PendingWrite>): JsonElement {
         val status = statusOf(write)
-        val state = if (status == STATUS_NOT_DONE) DAY_PENDING else dayState(status)
+        val state = statusState(status)
         val id = segment(write.request.path, ITEM_SEGMENT)
         val latest = writes.lastOrNull { statusOf(it) != null && segment(it.request.path, ITEM_SEGMENT) == id }
         val stored = writes.firstOrNull { it.route == QueuedRoute.OCCURRENCE && it.newId == id }
@@ -95,7 +95,10 @@ internal object QueuedHabitViews {
     private fun openDay(days: JsonArray): String? =
         days.filterIsInstance<JsonObject>().lastOrNull { it.text("state") == DAY_PENDING }?.text("date")
 
-    /** The state a habit's day takes from the [status] an occurrence is written with. */
+    /** The state a habit's day takes from the [status] an occurrence is written with; `notDone` reopens it. */
+    private fun statusState(status: String?): String? = if (status == STATUS_NOT_DONE) DAY_PENDING else dayState(status)
+
+    /** The state a habit's day takes from a `done` or `wontDo` [status]. */
     private fun dayState(status: String?): String? = when (status) {
         STATUS_DONE -> "done"
         STATUS_WONT_DO -> "skipped"
