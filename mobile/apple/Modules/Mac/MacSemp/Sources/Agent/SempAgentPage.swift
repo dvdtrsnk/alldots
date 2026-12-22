@@ -37,6 +37,8 @@ struct SempAgentPage: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSempIdentifiers.projectAgent)
+            // The fields save what was written last as they go.
+            .onDisappear { SempFarewell.keep(store, for: .seconds(10)) }
     }
 }
 

@@ -12,6 +12,8 @@ struct SempTextView: NSViewRepresentable {
     var openLink: @MainActor (URL) -> Void = { _ in }
     /// What the context menu offers above the system's own items.
     var actions: [SempTextAction] = []
+    /// What the context menu shares: the whole message, whatever is selected.
+    var shared: String?
 
     // MARK: - NSViewRepresentable
     func makeNSView(context: Context) -> SempReadingTextView { SempReadingTextView() }
@@ -19,6 +21,7 @@ struct SempTextView: NSViewRepresentable {
     func updateNSView(_ view: SempReadingTextView, context: Context) {
         view.openLink = openLink
         view.actions = actions
+        view.shared = shared
         view.show(text)
     }
 
@@ -45,6 +48,7 @@ final class SempReadingTextView: NSTextView, NSTextViewDelegate {
     // MARK: - Properties
     var openLink: @MainActor (URL) -> Void = { _ in }
     var actions: [SempTextAction] = []
+    var shared: String?
     /// The size of the text in every width it was asked for.
     private var measured: [CGFloat: CGSize] = [:]
     private let copyButton = SempCopyCodeButton()
@@ -106,13 +110,23 @@ final class SempReadingTextView: NSTextView, NSTextViewDelegate {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let menu = super.menu(for: event) else { return nil }
         menu.items.filter(\.editsText).forEach(menu.removeItem)
+        var actions = actions
+        if let (block, _) = code(at: convert(event.locationInWindow, from: nil)) {
+            let title = String(localized: "semp.code.copy", bundle: .module)
+            actions.insert(SempTextAction(title: title) { SempPasteboard.copy(block.code) }, at: 0)
+        }
         for (index, action) in actions.enumerated() {
             let item = NSMenuItem(title: action.title, action: #selector(runAction), keyEquivalent: "")
             item.target = self
             item.representedObject = SempMenuAction(action)
             menu.insertItem(item, at: index)
         }
-        if !actions.isEmpty { menu.insertItem(.separator(), at: actions.count) }
+        if let shared {
+            menu.insertItem(NSSharingServicePicker(items: [shared]).standardShareMenuItem, at: actions.count)
+            menu.insertItem(.separator(), at: actions.count + 1)
+        } else if !actions.isEmpty {
+            menu.insertItem(.separator(), at: actions.count)
+        }
         return menu
     }
 

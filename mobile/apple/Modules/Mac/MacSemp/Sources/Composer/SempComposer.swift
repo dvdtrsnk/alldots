@@ -18,12 +18,14 @@ struct SempComposer: View {
     let attach: (SempTarget) -> Void
     @Environment(\.macSempObjects)
     private var objects
+    @Environment(\.macTextScale)
+    private var scale
 
     // MARK: - Properties
     @State private var recall = SempRecall()
     @State private var recalled: String?
     @State private var isFocused = false
-    @State private var dictationFocus = 0
+    @State private var dictation = 0
 
     // MARK: - Body
     var body: some View {
@@ -31,7 +33,7 @@ struct SempComposer: View {
             if !state.attachments.isEmpty { attachments }
             SempField(
                 text: $draft, placeholder: placeholder, identifier: MacSempIdentifiers.composerField,
-                fontSize: SempStyle.textSize, focus: focus + dictationFocus, onKey: take
+                fontSize: SempStyle.textSize * scale, focus: focus, dictation: dictation, onKey: take
             ) { isFocused = $0 }
                 .padding(.horizontal, 4)
             tools
@@ -72,7 +74,7 @@ private extension SempComposer {
                 SempSubjectButton(objects: objects, attached: state.attachments, attach: attach)
             }
             Spacer(minLength: 4)
-            Button(action: dictate) { Image(systemName: "mic") }
+            Button { dictation += 1 } label: { Image(systemName: "mic") }
                 .buttonStyle(.macIcon)
                 .macHelp(Text("semp.composer.dictate", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.dictate)
@@ -146,12 +148,6 @@ private extension SempComposer {
         guard let text else { return }
         recalled = text
         draft = text
-    }
-
-    /// Starts the dictation of the system in the field, as Edit > Start Dictation does.
-    func dictate() {
-        dictationFocus += 1
-        Task { @MainActor in NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil) }
     }
 }
 

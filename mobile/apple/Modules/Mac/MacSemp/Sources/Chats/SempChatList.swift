@@ -55,15 +55,18 @@ struct SempChatList: View {
             if case .openThread(let row) = effect { follow(row) } else { route(effect) }
         }
         .onChange(of: query) { _, text in store.send(.setQuery(text)) }
-        .onChange(of: revision) { store.send(.retry) }
+        .onChange(of: revision) { store.send(.refresh) }
         .onChange(of: searchFocus) { isSearching = true }
         .onChange(of: isActive) { _, active in
-            if active { store.send(.retry) }
+            if active { store.send(.refresh) }
         }
         .onChange(of: selected, initial: true) { _, id in cursor.select(id) }
         .macListKeys($cursor, ids: state.rows.map(\.id), onOpen: { store.send(.openThread(threadId: $0)) })
-        // A list that changed marks the open chat again, or nothing while it is filtered out.
-        .onChange(of: state.rows.map(\.id)) { _, ids in cursor.select(ids.first { $0 == selected }) }
+        // The mark of the open chat leaves with its row and comes back with it, and goes to no other row.
+        .onChange(of: state.rows.map(\.id)) { old, new in
+            guard let selected, old.contains(selected) != new.contains(selected) else { return }
+            cursor.select(new.contains(selected) ? selected : nil)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSempIdentifiers.chats)
     }
@@ -151,7 +154,7 @@ private extension SempChatList {
 
     var empty: some View {
         MacStatusView(.empty(
-            title: Text("semp.chats.empty", bundle: .module),
+            title: Text(state.query.isEmpty ? "semp.chats.none" : "semp.chats.empty", bundle: .module),
             message: Text(state.query.isEmpty ? "semp.chats.none.hint" : "semp.chats.empty.hint", bundle: .module),
             symbol: "bubble.left.and.bubble.right"
         ))

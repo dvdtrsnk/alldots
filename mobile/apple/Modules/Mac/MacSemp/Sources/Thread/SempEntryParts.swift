@@ -239,7 +239,7 @@ struct SempRowFill: ViewModifier {
     }
 }
 
-/// "Open", "Open in new tab" and "Open in the side panel" of a context menu.
+/// "Open", "Open in a new tab" and "Open in a new window" of a context menu.
 struct SempOpenMenu: View {
 
     // MARK: - Dependencies

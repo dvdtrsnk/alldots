@@ -26,18 +26,31 @@ private struct SempPlacePage: View {
 
     // MARK: - Body
     var body: some View {
+        if let conversation {
+            SempThreadPage(place: conversation, models: models, showsChats: hasRoom)
+        } else {
+            page.modifier(SempObjectsForwarding())
+        }
+    }
+
+    // MARK: - Subviews
+    /// The conversation the place starts with: in a tab the chats are the list beside the latest one.
+    private var conversation: MacSempPlace? {
         switch place {
-        case .thread: SempThreadPage(place: place, models: models, showsChats: hasRoom)
-        case .chats:
-            if hasRoom {
-                SempThreadPage(place: .latest, models: models, showsChats: true)
-            } else {
-                SempChatsPage(models: models).modifier(SempObjectsForwarding())
-            }
-        case .approvals: SempApprovalsPage(models: models).modifier(SempObjectsForwarding())
-        case .status: SempStatusPage(models: models).modifier(SempObjectsForwarding())
+        case .thread: place
+        case .chats: hasRoom ? .latest : nil
+        case .approvals, .status, .run: nil
+        }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch place {
+        case .thread: EmptyView()
+        case .chats: SempChatsPage(models: models)
+        case .approvals: SempApprovalsPage(models: models)
+        case .status: SempStatusPage(models: models)
         case .run(let id, let messageId):
-            SempRunPage(runId: id, messageId: messageId, models: models).modifier(SempObjectsForwarding())
+            SempRunPage(runId: id, messageId: messageId, models: models)
         }
     }
 

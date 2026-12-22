@@ -11,6 +11,8 @@ struct SempThreadFace: Equatable {
     var title: String?
     /// Changes when the list of chats has something new to show of this one.
     var revision = 0
+    /// Whether something in it would be lost with it: a draft, a message on its way or one that failed.
+    var hasUnsent = false
 }
 
 /// A conversation with Semp: the latest chat, a new one, a thread of the history, the thread of an Inbox item or the
@@ -20,7 +22,6 @@ struct SempConversation: View {
 
     // MARK: - Dependencies
     @StateObject private var store: ScreenStore<SempThreadState, SempThreadAction, SempThreadEffect>
-    @Binding private var draft: String
     private let focus: Int
     private let toast: SempBubbleToast?
     private let attach: (SempTarget) -> Void
@@ -30,6 +31,9 @@ struct SempConversation: View {
     private var isActive
 
     // MARK: - Properties
+    @State private var draft = ""
+    /// The requests for the focus the composer has heard; one that came while the page was not in front is dropped.
+    @State private var composerFocus = 0
     @State private var isAtEnd = true
     /// The entry that was first when older ones were asked for; it keeps its place once they are there.
     @State private var firstBeforeOlder: String?
@@ -37,7 +41,6 @@ struct SempConversation: View {
     // MARK: - Init
     init(
         makeModel: @escaping @MainActor () -> any SempThreadScreenModel,
-        draft: Binding<String>,
         focus: Int,
         toast: SempBubbleToast?,
         attach: @escaping (SempTarget) -> Void,
@@ -45,7 +48,6 @@ struct SempConversation: View {
         route: @escaping @MainActor @Sendable (SempThreadEffect) -> Void
     ) {
         _store = StateObject(wrappedValue: ScreenStore(makeModel()))
-        _draft = draft
         self.focus = focus
         self.toast = toast
         self.attach = attach
@@ -61,6 +63,17 @@ struct SempConversation: View {
             .onChange(of: face, initial: true) { describe(face) }
             .onChange(of: isActive) { _, active in
                 if active { store.send(.refresh) }
+            }
+            .onChange(of: focus, initial: true) {
+                if isActive { composerFocus += 1 }
+            }
+            .onChange(of: isActive) { _, active in
+                // Whoever took the keyboard while the conversation was being read keeps it.
+                if !active { composerFocus = 0 }
+            }
+            .onDisappear {
+                // Closing the page does not call back a message that is on its way.
+                if store.state.sending { SempFarewell.keep(store, for: .seconds(30)) }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 if isActive { store.send(.refresh) }
@@ -78,13 +91,14 @@ private extension SempConversation {
     var face: SempThreadFace {
         SempThreadFace(
             type: state.type, threadId: state.threadId, title: title,
-            revision: state.entries.count { $0.delivery == nil && $0.replyPhase != .working }
+            revision: state.entries.count { $0.delivery == nil && $0.replyPhase != .working },
+            hasUnsent: !draft.isEmpty || state.entries.contains { $0.delivery != nil }
         )
     }
 
     /// Nil until the conversation is read, when the page goes by the name it was opened with.
     var title: String? {
-        guard state.phase != .loading else { return nil }
+        guard state.phase == .ready else { return nil }
         return switch state.type {
         case .chat:
             state.title ?? (state.entries.isEmpty
@@ -121,7 +135,7 @@ private extension SempConversation {
                 timeline
                 VStack(spacing: 8) {
                     if let failure = state.actionFailure { actionFailure(failure) }
-                    SempComposer(state: state, draft: $draft, focus: focus, send: store.send, attach: attach)
+                    SempComposer(state: state, draft: $draft, focus: composerFocus, send: store.send, attach: attach)
                         .overlay(alignment: .top) { SempToast(toast: toast).offset(y: -42) }
                 }
                 .frame(maxWidth: SempStyle.conversationWidth)
@@ -156,6 +170,8 @@ private extension SempConversation {
                 if isAtEnd { proxy.scrollTo(Self.end, anchor: .bottom) }
             }
             .onChange(of: state.entries.last?.id) {
+                // Somebody who reads further up is not moved by an answer, only by a message of their own.
+                guard isAtEnd || state.entries.last?.delivery != nil else { return }
                 withAnimation(MacMetrics.animation) { proxy.scrollTo(Self.end, anchor: .bottom) }
             }
             .onChange(of: state.entries.last?.replyPhase) { _, phase in

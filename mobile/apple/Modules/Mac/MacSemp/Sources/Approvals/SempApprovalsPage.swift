@@ -43,6 +43,9 @@ struct SempApprovalsPage: View {
                 )
             }
         }
+        .onChange(of: isActive) { _, active in
+            if active { store.send(.refresh) }
+        }
         .macListKeys(
             $cursor, ids: state.items.map(\.id),
             onOpen: { store.send(.toggleDetails(approvalId: $0)) },

@@ -138,7 +138,7 @@ struct SempTickHeader: View {
                     SempProblemLabel(String(localized: "semp.tick.triggerFailed", bundle: .module))
                 }
             }
-        } trailing: {
+        } footer: {
             if tick.canTrigger {
                 Button { send(.runAgain) } label: {
                     HStack(spacing: 6) {
@@ -168,7 +168,7 @@ struct SempTickHeader: View {
 }
 
 /// The card at the top of a conversation about one thing.
-private struct SempHeaderCard<Title: View, Caption: View, Content: View, Trailing: View>: View {
+private struct SempHeaderCard<Title: View, Caption: View, Content: View, Footer: View>: View {
 
     // MARK: - Dependencies
     let symbol: String
@@ -176,7 +176,7 @@ private struct SempHeaderCard<Title: View, Caption: View, Content: View, Trailin
     @ViewBuilder let title: Title
     @ViewBuilder let caption: Caption
     @ViewBuilder let content: Content
-    @ViewBuilder let trailing: Trailing
+    @ViewBuilder let footer: Footer
 
     // MARK: - Body
     var body: some View {
@@ -191,13 +191,13 @@ private struct SempHeaderCard<Title: View, Caption: View, Content: View, Trailin
                     title.font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                     caption.font(MacTypography.caption).foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 8)
-                trailing
+                Spacer(minLength: 0)
             }
             content
                 .font(MacTypography.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            footer
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -206,7 +206,7 @@ private struct SempHeaderCard<Title: View, Caption: View, Content: View, Trailin
 }
 
 // MARK: - Without a button
-private extension SempHeaderCard where Trailing == EmptyView {
+private extension SempHeaderCard where Footer == EmptyView {
 
     init(
         symbol: String,

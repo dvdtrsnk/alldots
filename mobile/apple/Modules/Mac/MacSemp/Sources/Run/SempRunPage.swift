@@ -44,9 +44,8 @@ private extension SempRunPage {
 
     var state: SempRunState { store.state }
 
-    /// Beside its conversation, in the peek or the panel, a run does not lead back to it.
     @ViewBuilder var threadButton: some View {
-        if state.run?.threadId != nil, placement == .tab {
+        if state.run?.threadId != nil {
             Button { store.send(.openThread) } label: { Image(systemName: "bubble.left") }
                 .macHelp(Text("semp.approvals.thread", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.runThread)

@@ -21,7 +21,10 @@ struct SempMessageText: View {
 
     // MARK: - Body
     var body: some View {
-        SempTextView(text: rendered, fillsWidth: isMarkdown, openLink: open, actions: actions)
+        SempTextView(
+            text: rendered, fillsWidth: isMarkdown, openLink: open, actions: actions,
+            shared: isMarkdown ? text : nil
+        )
     }
 
     // MARK: - Private
@@ -33,7 +36,8 @@ struct SempMessageText: View {
     private func open(_ url: URL) {
         if let link = SempLink(url) {
             navigator.follow(.item(id: link.itemId, databaseKey: databaseKeys[link.itemId]))
-        } else {
+        } else if ["https", "http", "mailto", "tel"].contains(url.scheme?.lowercased()) {
+            // An answer can quote a mail or a page of anybody, so no other scheme opens an app or a file.
             openURL(url)
         }
     }

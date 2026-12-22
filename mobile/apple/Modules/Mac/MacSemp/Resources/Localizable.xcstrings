@@ -1969,6 +1969,22 @@
         }
       }
     },
+    "semp.chats.none" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatím žádné chaty"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No chats yet"
+          }
+        }
+      }
+    },
     "semp.chats.none.hint" : {
       "localizations" : {
         "cs" : {

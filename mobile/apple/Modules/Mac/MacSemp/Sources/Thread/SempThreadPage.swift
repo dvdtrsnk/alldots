@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -17,33 +18,25 @@ struct SempThreadPage: View {
     private var placement
     @Environment(\.macPageIsActive)
     private var isActive
+    @Environment(\.macPageContext)
+    private var context
 
     // MARK: - Properties
     @AppStorage("macSempChatsShown")
     private var isListShown = true
-    @State private var shown: Shown
-    @State private var face = SempThreadFace()
-    /// What is being written in each conversation this page showed.
-    @State private var drafts: [Shown: String] = [:]
+    @State private var open: SempOpenChats
     @State private var width: CGFloat = 0
     @State private var focus = 0
     @State private var searchFocus = 0
     @State private var isPickingChat = false
-
-    // MARK: - Shown
-    /// The conversation on the page. `turn` tells one new chat from the next.
-    private struct Shown: Hashable {
-
-        var place: MacSempPlace
-        var turn = 0
-    }
+    @State private var isTargeted = false
 
     // MARK: - Init
     init(place: MacSempPlace, models: any ScreenModelFactory, showsChats: Bool) {
         self.models = models
         self.showsChats = showsChats
         _bubble = StateObject(wrappedValue: ScreenStore(models.makeSempBubble()))
-        _shown = State(initialValue: Shown(place: place))
+        _open = State(initialValue: SempOpenChats(place))
     }
 
     // MARK: - Body
@@ -53,12 +46,19 @@ struct SempThreadPage: View {
                 chatList.frame(width: SempStyle.listWidth)
                 Divider().opacity(0.6)
             }
-            conversation
+            conversations
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .dropDestination(for: MacSempDrag.self) { drags, _ in
             drags.forEach { attach($0.target) }
             return !drags.isEmpty
+        } isTargeted: { isTargeted = $0 }
+        .overlay {
+            RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+                .strokeBorder(Theme.Colors.appAccent, lineWidth: 2)
+                .padding(4)
+                .opacity(isTargeted ? 1 : 0)
+                .allowsHitTesting(false)
         }
         .observing(bubble) { effect in
             switch effect {
@@ -72,7 +72,8 @@ struct SempThreadPage: View {
             focus += 1
             bubble.send(.refresh)
         }
-        .macPage(title: face.title, actions: { actions }, menu: { menu })
+        .onChange(of: open.front.currentPlace) { _, place in context?.move(to: .semp(place)) }
+        .macPage(title: open.front.face.title, actions: { actions }, menu: { menu })
         .macCommands(commands)
     }
 }
@@ -83,30 +84,43 @@ private extension SempThreadPage {
     /// Whether the page is wide enough for the list beside the conversation.
     var isSplit: Bool { showsChats && (width == 0 || width >= SempStyle.splitWidth) }
 
-    @ViewBuilder var conversation: some View {
-        if case .thread(let start, let threadId, let inboxItemId, let title, let meta) = shown.place {
+    var conversations: some View {
+        ZStack {
+            // In a fixed order, so that bringing one to the front does not move the others.
+            ForEach(open.chats.sorted { $0.id < $1.id }) { chat in
+                let isFront = chat.id == open.front.id
+                conversation(chat)
+                    .environment(\.macPageIsActive, isActive && isFront)
+                    .opacity(isFront ? 1 : 0)
+                    .allowsHitTesting(isFront)
+                    .accessibilityHidden(!isFront)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func conversation(_ chat: SempOpenChats.Chat) -> some View {
+        if case .thread(let start, let threadId, let inboxItemId, let title, let meta) = chat.place {
             SempConversation(
                 makeModel: { [models] in
                     models.makeSempThread(
                         start: start, threadId: threadId, inboxItemId: inboxItemId, title: title, meta: meta
                     )
                 },
-                draft: Binding(get: { drafts[shown] ?? "" }, set: { drafts[shown] = $0 }),
                 focus: focus,
                 toast: bubble.state.toast,
                 attach: attach,
-                describe: { face = $0 },
+                describe: { open.describe(chat.id, $0) },
                 route: { route($0) }
             )
-            .id(shown)
         }
     }
 
     var chatList: some View {
         SempChatList(
             makeModel: { [models] in models.makeSempChats() },
-            selected: face.threadId,
-            revision: face.revision,
+            selected: open.front.face.threadId,
+            revision: open.front.face.revision,
             searchFocus: searchFocus,
             open: { show(.thread(id: $0.id, title: $0.title)) },
             route: { effect in
@@ -125,7 +139,9 @@ private extension SempThreadPage {
         }
         .macHelp(Text("semp.history.open", bundle: .module))
         .accessibilityIdentifier(MacSempIdentifiers.history)
-        .popover(isPresented: $isPickingChat, arrowEdge: .bottom) { chatList.frame(width: 320, height: 460) }
+        .popover(isPresented: $isPickingChat, arrowEdge: .bottom) {
+            chatList.frame(width: 320, height: 460).presentationBackground(MacColors.floating)
+        }
         Button(action: showNewChat) { Image(systemName: "square.and.pencil") }
             .macHelp(Text("semp.newChat.open", bundle: .module))
             .accessibilityIdentifier(MacSempIdentifiers.newChat)
@@ -182,17 +198,11 @@ private extension SempThreadPage {
 
     func show(_ place: MacSempPlace) {
         isPickingChat = false
+        open.show(place)
         focus += 1
-        guard place != shown.place else { return }
-        shown = Shown(place: place, turn: shown.turn + 1)
     }
 
-    func showNewChat() {
-        focus += 1
-        // An empty chat is a new one already.
-        guard face.threadId != nil || shown.place != .new else { return }
-        shown = Shown(place: .new, turn: shown.turn + 1)
-    }
+    func showNewChat() { show(.new) }
 
     func toggleChats() {
         if !showsChats {
@@ -205,15 +215,21 @@ private extension SempThreadPage {
     }
 
     func searchChats() {
-        if isSplit { isListShown = true } else { isPickingChat = true }
-        // The field has to be there before it can take the focus.
-        Task { @MainActor in searchFocus += 1 }
+        // The search is the first field of the popover, which gets the focus by itself.
+        guard isSplit else { return isPickingChat = true }
+        guard !isListShown else { return searchFocus += 1 }
+        isListShown = true
+        Task {
+            // A field takes the focus only once it is in the window.
+            try? await Task.sleep(for: .milliseconds(120))
+            searchFocus += 1
+        }
     }
 
     /// Gives `target` to the next message. Only a chat takes objects, so an item's or a task's thread makes room for
     /// the latest chat; an Inbox item answers with an effect that opens a thread of its own.
     func attach(_ target: SempTarget) {
-        if face.type != .chat, target.kind != .inbox { show(.latest) }
+        if open.front.face.type != .chat, target.kind != .inbox { show(.latest) }
         bubble.send(.drop(target))
         focus += 1
     }

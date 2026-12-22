@@ -5,7 +5,7 @@ import SwiftUI
 
 /// One part of the project's instructions. The text is edited here and sent to Kotlin when the person leaves the field
 /// or stops writing for a while, since a click elsewhere in a window does not always take the focus from a text; a text
-/// the server changed meanwhile replaces the draft.
+/// the server changed meanwhile replaces the draft, unless it is being written.
 struct SempSectionEditor: View {
 
     // MARK: - Dependencies
@@ -13,6 +13,8 @@ struct SempSectionEditor: View {
     /// The text last read from the server; it only seeds and refreshes the draft, Kotlin decides whether a save is due.
     let text: String
     let save: (String) -> Void
+    @Environment(\.macTextScale)
+    private var scale
 
     // MARK: - Properties
     @State private var draft: String
@@ -36,7 +38,7 @@ struct SempSectionEditor: View {
             }
             SempField(
                 text: $draft, placeholder: placeholder, identifier: MacSempIdentifiers.sectionPrefix + name,
-                fontSize: 13, minHeight: 36, maxHeight: 360, focus: focus, onKey: leave
+                fontSize: 13 * scale, minHeight: 36, maxHeight: 360, focus: focus, onKey: leave
             ) { isFocused = $0 }
         }
         .padding(.horizontal, 14)
@@ -56,7 +58,7 @@ struct SempSectionEditor: View {
             if !isFocused { draft = newText }
         }
         .task(id: draft) {
-            guard draft != text, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
             save(draft)
         }
         .onDisappear { save(draft) }

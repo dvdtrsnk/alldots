@@ -23,8 +23,10 @@ struct SempField: NSViewRepresentable {
     var fontSize: CGFloat = 14
     var minHeight: CGFloat = 0
     var maxHeight: CGFloat = 200
-    /// Asks for the focus whenever it changes.
+    /// Asks for the focus whenever it changes to another number than 0.
     var focus = 0
+    /// Takes the focus and starts the dictation of the system whenever it changes.
+    var dictation = 0
     var onKey: (@MainActor (Key) -> Bool)?
     var onFocusChange: @MainActor (Bool) -> Void = { _ in }
 
@@ -48,11 +50,21 @@ struct SempField: NSViewRepresentable {
         field.apply(size: fontSize)
         field.onFocusChange = onFocusChange
         field.onEscape = { _ = onKey?(.escape) }
-        if field.string != text, !field.hasMarkedText() { field.replaceText(with: text) }
-        if coordinator.focus != focus {
-            coordinator.focus = focus
-            // Not within the update: the focus changes the state of the views that gain and lose it.
-            Task { field.takeFocus() }
+        if field.string != text, !field.hasMarkedText() {
+            coordinator.isReplacing = true
+            field.replaceText(with: text)
+            coordinator.isReplacing = false
+        }
+        let wantsFocus = coordinator.focus != focus && focus != 0
+        let wantsDictation = coordinator.dictation != dictation
+        coordinator.focus = focus
+        coordinator.dictation = dictation
+        guard wantsFocus || wantsDictation else { return }
+        // Not within the update: the focus changes the state of the views that gain and lose it.
+        Task {
+            field.takeFocus()
+            // What Edit > Start Dictation sends.
+            if wantsDictation { NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil) }
         }
     }
 
@@ -68,13 +80,16 @@ struct SempField: NSViewRepresentable {
 
         var parent: SempField
         var focus = 0
+        var dictation = 0
+        /// While the text is replaced from outside, which knows it already.
+        var isReplacing = false
 
         init(_ parent: SempField) {
             self.parent = parent
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let field = notification.object as? NSTextView else { return }
+            guard !isReplacing, let field = notification.object as? NSTextView else { return }
             parent.text = field.string
         }
 
@@ -220,6 +235,10 @@ final class SempFieldTextView: NSTextView {
     }
 
     // MARK: - NSView
+    /// The field takes no drops, not even of text: an object of the app dropped on it goes to the page under it, which
+    /// attaches it, and would otherwise arrive as its title.
+    override func updateDragTypeRegistration() { unregisterDraggedTypes() }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard wantsFocus, window != nil else { return }
