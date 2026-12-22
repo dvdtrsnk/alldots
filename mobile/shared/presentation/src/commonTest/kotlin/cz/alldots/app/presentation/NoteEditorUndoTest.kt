@@ -76,6 +76,23 @@ class NoteEditorUndoTest : NoteEditorTest() {
         assertEquals(NOTE_PAGE, pages.markdown["p1"])
     }
 
+    @Test fun `an edit whose write failed first is taken back once a later write succeeds`() = runTest(dispatcher) {
+        val vm = noteViewModel().also { runCurrent() }
+        pages.failing = "replace"
+        typed(vm, 1, "First draft")
+        assertEquals(NOTE_PAGE, pages.markdown["p1"])
+        pages.failing = null
+        vm.onAction(NoteEditorAction.Flush)
+        runCurrent()
+        assertEquals(NOTE_PAGE.replace("First idea", "First draft"), pages.markdown["p1"])
+
+        undo.undo()
+        runCurrent()
+
+        assertEquals(NOTE_PAGE, pages.markdown["p1"])
+        vm.close()
+    }
+
     @Test fun `a merged write is taken back as the page it left`() = runTest(dispatcher) {
         val kinds = mutableListOf<UndoKind>()
         backgroundScope.launch { undo.recorded.collect { kinds += it } }

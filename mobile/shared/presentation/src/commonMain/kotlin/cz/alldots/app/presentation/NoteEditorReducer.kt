@@ -79,6 +79,12 @@ internal object NoteEditorReducer {
             is NoteEditorAction.ShiftIndent ->
                 NoteReduction(NoteStructure.shiftIndent(blocks, action.blockIds.toSet(), action.delta))
             is NoteEditorAction.ToggleDone -> NoteReduction(NoteStructure.toggleDone(blocks, action.blockId))
+            else -> arrangement(blocks, action, newId)
+        }
+
+    /** The actions that add, move and remove blocks. */
+    private fun arrangement(blocks: List<NoteBlock>, action: NoteEditorAction, newId: () -> String): NoteReduction? =
+        when (action) {
             is NoteEditorAction.Move ->
                 NoteReduction(
                     NoteStructure.move(blocks, action.blockIds.toSet(), action.targetIndex, action.indentDelta),

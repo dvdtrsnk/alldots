@@ -228,17 +228,20 @@ internal class NotePageStore(
         val token = etag
         val before = saved
         if (id == null || token == null) return false
-        val center = undo.takeIf { edited }
+        val hadEdits = edited
+        val center = undo.takeIf { hadEdits }
         edited = false
         // What the server, or the device until the server can be reached, holds now; `null` when nothing was written.
         val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, saved) }) {
             is Answer.Rejected -> {
                 host.update { it.failed(answered.kind) }
+                // The change stays in the editor, so the write that succeeds later is the one to store for undo.
+                edited = edited || hadEdits
                 null
             }
             is Answer.Done -> when (val written = answered.value) {
                 PageWrite.Conflict -> {
-                    if (refresh()) host.update { it.reloaded() }
+                    if (refresh()) host.update { it.reloaded() } else edited = edited || hadEdits
                     null
                 }
                 is PageWrite.Saved -> markdown.also {

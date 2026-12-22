@@ -27,8 +27,8 @@ object NoteRanges {
     ): NoteChange {
         val from = blocks.indexOfFirst { it.id == start.blockId }
         val to = blocks.indexOfFirst { it.id == end.blockId }
-        val isStretch = from >= 0 && (to > from || (to == from && end.offset >= start.offset))
-        if (!isStretch) return NoteChange(blocks, start)
+        val runsForward = to > from || (to == from && end.offset >= start.offset)
+        if (from < 0 || !runsForward) return NoteChange(blocks, start)
         val (before, head) = blocks[from].cutAt(start.offset, keepsPage = start.offset > 0) { it.first }
         val keepsLastPage = end.offset == 0 && (to > from || before == null)
         val (after, tail) = blocks[to].cutAt(end.offset, keepsPage = keepsLastPage) { it.second }
