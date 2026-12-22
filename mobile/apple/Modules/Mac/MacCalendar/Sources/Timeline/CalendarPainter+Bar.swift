@@ -11,7 +11,7 @@ extension CalendarPainter {
         let tint = CalendarPalette.tint(item.color)
         let isFull = look.isSelected || look.isCarried
         let isFilled = item.allDay && !item.isTask
-        if isFull || isFilled || item.isGhost {
+        if isFull || isFilled || item.isGhost || item.isTask {
             shape(bar, tint: tint, isFull: isFull, frame: frame)
         }
         let strong: NSColor = if isFull {
@@ -21,7 +21,7 @@ extension CalendarPainter {
         } else {
             item.isClosed ? .secondaryLabelColor : .labelColor
         }
-        var room = frame.insetBy(dx: 5, dy: 0)
+        var room = frame.insetBy(dx: isFilled ? 8 : 5, dy: 0)
         if let mark = checkFrame(item, in: frame) {
             check(
                 done: item.done, skipped: item.skipped, missed: item.missed, color: isFull ? .white : tint, in: mark
@@ -45,7 +45,7 @@ extension CalendarPainter {
     }
 
     private static func shape(_ bar: CalendarBar, tint: NSColor, isFull: Bool, frame: CGRect) {
-        let radius: CGFloat = 4.5
+        let radius = frame.height / 2
         var frame = frame
         // The end that goes on runs past the edge of its week, where it is cut off.
         if bar.continuesBefore {
@@ -54,7 +54,10 @@ extension CalendarPainter {
         }
         if bar.continuesAfter { frame.size.width += 8 }
         let path = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
-        (isFull ? tint : CalendarPalette.fill(tint, strength: bar.item.isGhost ? 0.08 : 0.24)).setFill()
+        let quiet: NSColor = bar.item.isTask && !bar.item.isGhost
+            ? .labelColor.withAlphaComponent(0.035)
+            : CalendarPalette.fill(tint, strength: bar.item.isGhost ? 0.08 : 0.2)
+        (isFull ? tint : quiet).setFill()
         path.fill()
         if bar.item.isGhost, !isFull {
             let inner = NSBezierPath(

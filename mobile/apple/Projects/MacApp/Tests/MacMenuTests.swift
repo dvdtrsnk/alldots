@@ -1,5 +1,5 @@
-import AppKit
 @testable import AlldotsMac
+import AppKit
 import MacKit
 import XCTest
 

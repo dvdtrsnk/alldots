@@ -26,6 +26,9 @@ enum CalendarFormats {
     /// `Monday, December 21, 2026`.
     static func fullDay(_ day: CalDay) -> String { format(day, template: "EEEEdMMMMy") }
 
+    /// `Dec 21, 2026`.
+    static func dayOfYear(_ day: CalDay) -> String { format(day, template: "dMMMy") }
+
     /// `Mon 12/21`, a day beside other words.
     static func shortDay(_ day: CalDay) -> String { formatter("EEEdM").string(from: date(day)) }
 

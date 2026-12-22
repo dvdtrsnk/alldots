@@ -77,7 +77,9 @@ private extension MacMainMenu {
         menus.append(goMenu)
         let windowMenu = windowMenu
         let help = submenu(String(localized: "menu.help"), [
-            item("menu.help.shortcuts", MacShortcut("/", [.command, .shift])) { [weak self] _ in self?.showShortcuts() }
+            item("menu.help.shortcuts", MacShortcut("/", [.command, .shift])) { [weak self] _ in
+                self?.showShortcuts()
+            }
         ])
         menus += [windowMenu, help]
         menu.items = menus.map { submenu in
@@ -289,7 +291,7 @@ private extension MacMainMenu {
         isOn isAvailable: Bool = true,
         action: @escaping @MainActor (MacWindowModel) -> Void
     ) -> NSMenuItem {
-        own(String(localized: title), shortcut, isOn: isAvailable, action: action)
+        item(title, shortcut, isOn: isAvailable && window != nil) { $0.active.map(action) }
     }
 
     /// An item that needs someone signed in; without a main window in front it brings one there.
@@ -300,18 +302,6 @@ private extension MacMainMenu {
     ) -> NSMenuItem {
         let item = MacActionMenuItem(title: title) { [windows] in windows.inFront(action) }
         item.isAvailable = isSignedIn
-        if let shortcut, !taken.contains(shortcut) { item.set(shortcut) }
-        return item
-    }
-
-    func own(
-        _ title: String,
-        _ shortcut: MacShortcut?,
-        isOn isAvailable: Bool = true,
-        action: @escaping @MainActor (MacWindowModel) -> Void
-    ) -> NSMenuItem {
-        let item = MacActionMenuItem(title: title) { [windows] in windows.active.map(action) }
-        item.isAvailable = isAvailable && window != nil
         if let shortcut, !taken.contains(shortcut) { item.set(shortcut) }
         return item
     }

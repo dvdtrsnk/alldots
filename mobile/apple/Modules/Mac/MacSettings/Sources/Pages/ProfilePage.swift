@@ -23,7 +23,7 @@ struct ProfilePage: View {
         .confirmationDialog(
             Text("profile.signOut.confirm", bundle: .module), isPresented: $confirmsSignOut, titleVisibility: .visible
         ) {
-            Button(role: .destructive) { store.send(.signOut) } label: { Text("profile.signOut", bundle: .module) }
+            Button(role: .destructive) { signOut() } label: { Text("profile.signOut", bundle: .module) }
         } message: {
             if state.unsentChanges > 0 {
                 Text(verbatim: SettingsWords.text("profile.signOut.unsent", state.unsentChanges))
@@ -38,6 +38,11 @@ struct ProfilePage: View {
 private extension ProfilePage {
 
     var state: ProfileState { store.state }
+
+    /// What is open outside the pages is saved first, or the person decides to stay.
+    func signOut() {
+        Task { if await MacOpenWork.shared.finish() { store.send(.signOut) } }
+    }
 
     var identity: some View {
         Section {

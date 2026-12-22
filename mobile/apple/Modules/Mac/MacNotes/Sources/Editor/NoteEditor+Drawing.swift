@@ -35,7 +35,7 @@ extension NoteEditor {
         let bottom = textView.rowRect(indices.upperBound)
         let left = textView.gutter - 4
         let rect = NSRect(x: left, y: top.minY, width: textView.bounds.width - left, height: bottom.maxY - top.minY)
-        accent.withAlphaComponent(0.16).setFill()
+        NSColor.selectedTextBackgroundColor.withAlphaComponent(0.55).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
     }
 
@@ -48,33 +48,33 @@ extension NoteEditor {
         let block = rows.rows[index].block
         let baseline = textView.baseline(index)
         let width = style.markerWidth(block)
-        let x = markerX(block)
+        let left = markerX(block)
         // The middle of the small letters of the first line.
         let middle = baseline - style.font(block.type).xHeight / 2
         if NoteOutline.folds(block) {
             let isOpen = !isFolded(block.id)
-            draw(symbol: isOpen ? "chevron.down" : "chevron.right", size: 10.5, weight: .bold, color: .secondaryLabelColor,
-                 center: NSPoint(x: x + width / 2 - 3 * style.scale, y: middle))
+            draw(symbol: isOpen ? "chevron.down" : "chevron.right", size: 10.5, weight: .bold,
+                 center: NSPoint(x: left + width / 2 - 3 * style.scale, y: middle))
             return
         }
         switch block.type {
-        case .todo: drawBox(isDone: block.done, center: NSPoint(x: x + width / 2 - 3 * style.scale, y: middle))
+        case .todo: drawBox(isDone: block.done, center: NSPoint(x: left + width / 2 - 3 * style.scale, y: middle))
         case .page:
-            draw(symbol: "doc.text", size: 14, weight: .regular, color: .secondaryLabelColor,
-                 center: NSPoint(x: x + width / 2 - 3 * style.scale, y: baseline - style.font(.text).capHeight / 2))
-        case .quote: drawQuoteBar(index, x: x)
+            draw(symbol: "doc.text", size: 14, weight: .regular,
+                 center: NSPoint(x: left + width / 2 - 3 * style.scale, y: baseline - style.font(.text).capHeight / 2))
+        case .quote: drawQuoteBar(index, left: left)
         case .bullet, .number, .text, .heading1, .heading2, .heading3, .toggle:
-            drawListMarker(block, x: x, width: width, baseline: baseline, middle: middle)
+            drawListMarker(block, left: left, width: width, baseline: baseline, middle: middle)
         }
     }
 
     private func drawListMarker(
-        _ block: NoteEditorBlock, x: CGFloat, width: CGFloat, baseline: CGFloat, middle: CGFloat
+        _ block: NoteEditorBlock, left: CGFloat, width: CGFloat, baseline: CGFloat, middle: CGFloat
     ) {
         switch block.marker {
         case .bullet(let level):
             let size = (level == 2 ? 5 : 5.5) * style.scale
-            let center = x + width / 2 - 3 * style.scale
+            let center = left + width / 2 - 3 * style.scale
             let rect = NSRect(x: center - size / 2, y: middle - size / 2, width: size, height: size)
             NSColor.labelColor.set()
             switch level {
@@ -90,7 +90,7 @@ extension NoteEditor {
                 string: label, attributes: [.font: style.markerFont, .foregroundColor: NSColor.labelColor]
             )
             let size = text.size()
-            text.draw(with: NSRect(x: x + width - size.width - 7 * style.scale, y: baseline, width: 0, height: 0))
+            text.draw(with: NSRect(x: left + width - size.width - 7 * style.scale, y: baseline, width: 0, height: 0))
         case nil: break
         }
     }
@@ -118,20 +118,20 @@ extension NoteEditor {
         check.stroke()
     }
 
-    private func drawQuoteBar(_ index: Int, x: CGFloat) {
+    private func drawQuoteBar(_ index: Int, left: CGFloat) {
         let rect = textView.rowRect(index)
         let font = style.font(.quote)
         let top = textView.baseline(index) - font.ascender
         let bottom = rect.maxY - 4 * style.scale
         NSColor.secondaryLabelColor.withAlphaComponent(0.45).setFill()
         NSBezierPath(
-            roundedRect: NSRect(x: x + 1, y: top, width: 3, height: max(bottom - top, 0)), xRadius: 1.5, yRadius: 1.5
+            roundedRect: NSRect(x: left + 1, y: top, width: 3, height: max(bottom - top, 0)), xRadius: 1.5, yRadius: 1.5
         ).fill()
     }
 
-    private func draw(symbol: String, size: CGFloat, weight: NSFont.Weight, color: NSColor, center: NSPoint) {
+    private func draw(symbol: String, size: CGFloat, weight: NSFont.Weight, center: NSPoint) {
         let configuration = NSImage.SymbolConfiguration(pointSize: size * style.scale, weight: weight)
-            .applying(.init(hierarchicalColor: color))
+            .applying(.init(hierarchicalColor: .secondaryLabelColor))
         guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(configuration) else { return }
         let rect = NSRect(
@@ -141,32 +141,43 @@ extension NoteEditor {
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
-    /// The colours behind highlighted text and code, as high as the letters and not as the line.
+    /// The colours behind highlighted text and code, as high as the letters and not as the line; a block that is all
+    /// code stands on a panel.
     private func drawBackgrounds(_ index: Int) {
-        guard let storage = textView.textStorage, let layout = textView.layoutManager,
-              let container = textView.textContainer else { return }
+        guard let storage = textView.textStorage,
+              let layout = textView.layoutManager as? NoteLayoutManager else { return }
         let block = rows.rows[index].block
         guard block.runs.contains(where: { $0.code || $0.highlight != nil }) else { return }
+        let codeColor = NSColor.labelColor.withAlphaComponent(0.06)
+        let isPanel = block.isCodePanel
+        if isPanel { drawPanel(index, codeColor) }
         storage.enumerateAttribute(.noteFormat, in: rows.textRange(index)) { value, range, _ in
-            guard let run = (value as? NoteFormat)?.run, run.code || run.highlight != nil else { return }
-            let font = style.font(block.type, run)
-            (run.highlight?.highlight ?? NSColor.labelColor.withAlphaComponent(0.07)).setFill()
-            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            let none = NSRange(location: NSNotFound, length: 0)
-            layout.enumerateEnclosingRects(
-                forGlyphRange: glyphs, withinSelectedGlyphRange: none, in: container
-            ) { [textView] rect, _ in
-                let glyph = layout.glyphIndex(for: NSPoint(x: rect.minX + 1, y: rect.midY), in: container)
-                let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-                let baseline = line.minY + layout.location(forGlyphAt: glyph).y
-                let padding: CGFloat = run.code ? 2 : 1
+            guard let run = (value as? NoteFormat)?.run, run.highlight != nil || (run.code && !isPanel) else { return }
+            (run.highlight?.highlight ?? codeColor).setFill()
+            let padding: CGFloat = run.code ? 2 : 1
+            for part in layout.parts(of: range) where part.letters.width > 0 {
                 let area = NSRect(
-                    x: rect.minX + textView.gutter - padding, y: baseline - font.ascender - 0.5,
-                    width: rect.width + padding * 2, height: font.ascender - font.descender + 1
+                    x: part.letters.minX + textView.gutter - padding,
+                    y: part.baseline - part.font.ascender - 0.5,
+                    width: part.letters.width + padding * 2,
+                    height: part.font.ascender - part.font.descender + 1
                 )
                 NSBezierPath(roundedRect: area, xRadius: 3, yRadius: 3).fill()
             }
         }
+    }
+
+    private func drawPanel(_ index: Int, _ color: NSColor) {
+        let block = rows.rows[index].block
+        let rect = textView.rowRect(index)
+        let left = textView.gutter + style.textIndent(block) - style.panelInset
+        let top = textView.baseline(index) - style.font(.text).ascender - 6 * style.scale
+        color.setFill()
+        NSBezierPath(
+            roundedRect: NSRect(x: left, y: top, width: textView.bounds.width - left, height: rect.maxY - top - 2),
+            xRadius: 6, yRadius: 6
+        )
+        .fill()
     }
 
     // MARK: - Placeholders
@@ -174,7 +185,7 @@ extension NoteEditor {
         let block = rows.rows[index].block
         guard block.length == 0, !textView.hasMarkedText(), let text = placeholder(index) else { return }
         let string = NSAttributedString(string: text, attributes: [
-            .font: style.font(block.type), .foregroundColor: NSColor.placeholderTextColor,
+            .font: style.font(block.type), .foregroundColor: NSColor.placeholderTextColor
         ])
         string.draw(with: NSRect(
             x: textView.gutter + style.textIndent(block), y: textView.baseline(index), width: 0, height: 0
@@ -199,7 +210,7 @@ extension NoteEditor {
     private func drawEmptyHint(_ index: Int) {
         let rect = textView.rowRect(index)
         let string = NSAttributedString(string: String(localized: "notes.toggle.empty", bundle: .module), attributes: [
-            .font: style.hintFont, .foregroundColor: NSColor.tertiaryLabelColor,
+            .font: style.hintFont, .foregroundColor: NSColor.tertiaryLabelColor
         ])
         let size = string.size()
         string.draw(at: NSPoint(
@@ -210,12 +221,14 @@ extension NoteEditor {
 
     // MARK: - Drop
     private func drawDrop(_ drop: NoteDrop) {
-        let y = drop.target < rows.count
+        let top = drop.target < rows.count
             ? textView.rowRect(drop.target).minY
             : textView.rowRect(rows.count - 1).maxY
-        let x = textView.gutter + CGFloat(drop.indent) * style.step
+        let left = textView.gutter + CGFloat(drop.indent) * style.step
         accent.setFill()
-        let line = NSRect(x: x, y: min(max(y - 1.5, 0), textView.bounds.maxY - 3), width: textView.bounds.width - x, height: 3)
+        let line = NSRect(
+            x: left, y: min(max(top - 1.5, 0), textView.bounds.maxY - 3), width: textView.bounds.width - left, height: 3
+        )
         NSBezierPath(roundedRect: line, xRadius: 1.5, yRadius: 1.5).fill()
     }
 }

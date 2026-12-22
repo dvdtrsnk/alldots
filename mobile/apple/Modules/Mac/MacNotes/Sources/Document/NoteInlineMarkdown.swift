@@ -24,7 +24,7 @@ enum NoteInlineMarkdown {
         Rule(open: "~~", close: "~~", mark: .strike),
         Rule(open: "`", close: "`", mark: .code),
         Rule(open: "*", close: "*", mark: .italic),
-        Rule(open: "_", close: "_", mark: .italic),
+        Rule(open: "_", close: "_", mark: .italic)
     ]
 
     /// The runs of `block` with the stretch that ends at `caret` formatted and its marks taken out, if `typed`, the
@@ -32,7 +32,7 @@ enum NoteInlineMarkdown {
     static func apply(to block: NoteEditorBlock, caret: Int, typed: String) -> Result? {
         guard ["*", "_", "~", "`", ")"].contains(typed) else { return nil }
         let text = block.text as NSString
-        guard caret <= text.length else { return nil }
+        guard caret <= text.length, !block.isCodePanel else { return nil }
         let head = text.substring(to: caret) as NSString
         if typed == ")" { return link(block, head) }
         guard let rule = rules.first(where: { head.hasSuffix($0.close) }) else { return nil }

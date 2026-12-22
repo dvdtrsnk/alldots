@@ -13,6 +13,8 @@ final class NoteSlashMenu: ObservableObject {
     enum Entry: Hashable {
 
         case kind(NoteBlockKind)
+        /// A block that is all code.
+        case code
         case duplicate
         case delete
     }
@@ -30,9 +32,13 @@ final class NoteSlashMenu: ObservableObject {
 
     // MARK: - State
     private unowned let editor: NoteEditor
-    private lazy var panel = NoteFloatingPanel(NoteSlashMenuView(menu: self))
-    /// Where the typed name starts, and how much in front of it opened the menu: 1 for the slash, 0 for the plus button.
-    private var opening: (start: NoteEditorCaret, lead: Int)?
+    /// Made when it shows and let go when it hides: its view holds this object.
+    private var panel: NoteFloatingPanel?
+    /// Where the typed name starts, and how much in front of it opened the menu: 1 for the slash, 0 for the plus.
+    private var opening: (start: NoteEditorCaret, lead: Int)? {
+        // The bubble of a correction would cover the menu and take its Escape.
+        didSet { editor.updateCorrecting() }
+    }
 
     var isOpen: Bool { opening != nil }
     var entries: [Entry] { sections.flatMap(\.entries) }
@@ -52,7 +58,8 @@ final class NoteSlashMenu: ObservableObject {
 
     /// `inserted` was typed: a slash at the start of a word opens the menu.
     func textChanged(inserted: String) {
-        if !isOpen, inserted == "/", let caret = editor.selectedCarets?.start, caret.offset > 0,
+        if !isOpen, inserted == "/", !editor.typingFormat.run.code,
+           let caret = editor.selectedCarets?.start, caret.offset > 0,
            let block = editor.rows.rows.first(where: { $0.block.id == caret.blockId })?.block {
             let before = (block.text as NSString).substring(to: caret.offset - 1)
             guard before.last?.isWhitespace ?? true else { return }
@@ -69,7 +76,8 @@ final class NoteSlashMenu: ObservableObject {
     func close() {
         guard isOpen else { return }
         opening = nil
-        panel.hide()
+        panel?.hide()
+        panel = nil
     }
 
     // MARK: - Query
@@ -78,7 +86,8 @@ final class NoteSlashMenu: ObservableObject {
         guard let opening, let carets = editor.selectedCarets, carets.start == carets.end,
               carets.start.blockId == opening.start.blockId,
               carets.start.offset >= opening.start.offset + opening.lead,
-              let block = editor.rows.rows.first(where: { $0.block.id == opening.start.blockId })?.block else { return nil }
+              let block = editor.rows.rows.first(where: { $0.block.id == opening.start.blockId })?.block
+        else { return nil }
         let start = opening.start.offset + opening.lead
         return (block.text as NSString)
             .substring(with: NSRange(location: start, length: carets.start.offset - start))
@@ -98,6 +107,8 @@ final class NoteSlashMenu: ObservableObject {
 
     private func show() {
         guard let opening, let location = editor.rows.location(of: opening.start) else { return }
+        let panel = panel ?? NoteFloatingPanel(NoteSlashMenuView(menu: self))
+        self.panel = panel
         panel.show(beside: editor.textView.caretRect(at: location), of: editor.textView, prefersAbove: false)
     }
 
@@ -111,11 +122,15 @@ final class NoteSlashMenu: ObservableObject {
                     .map(Entry.kind)
             )
         }
+        let code = Section(
+            title: String(localized: "notes.style.code", bundle: .module),
+            entries: [Entry.code].filter { NoteSearch.matches(words, [$0.title, $0.hint ?? "", "code"]) }
+        )
         let actions = Section(
             title: String(localized: "notes.slash.actions", bundle: .module),
             entries: [Entry.duplicate, .delete].filter { NoteSearch.matches(words, [$0.title]) }
         )
-        return (kinds + [actions]).filter { !$0.entries.isEmpty }
+        return (kinds + [code, actions]).filter { !$0.entries.isEmpty }
     }
 
     // MARK: - Keys
@@ -149,14 +164,25 @@ final class NoteSlashMenu: ObservableObject {
             let joined = NoteEditorBlock(id: "", type: .text)
             editor.send(.typing(.replaceRange(start: opening.start, end: end, blocks: [joined, line])))
             if kind.type == .page, let made = editor.selectedCarets?.start.blockId {
-                editor.send(.blocks(.makeSubpage(blockId: made)))
+                editor.makeSubpage(made)
             }
         case .kind(let kind) where kind.type == .page:
             if typed > 0 { editor.send(removal) }
-            editor.send(.blocks(.makeSubpage(blockId: id)))
+            editor.makeSubpage(id)
         case .kind(let kind):
             let change = NoteEditorAction.blocks(.setType(blockIds: [id], type: kind.type, toggle: kind.toggle))
             editor.send(typed > 0 ? [removal, change] : [change])
+        case .code:
+            if block.length > typed {
+                let lines = [NoteFragment.block(.text, []), NoteFragment.block(.text, [])]
+                editor.send(.typing(.replaceRange(start: opening.start, end: end, blocks: lines)))
+            } else if typed > 0 {
+                editor.send(removal)
+            }
+            if let caret = editor.selectedCarets?.start,
+               let line = editor.rows.rows.first(where: { $0.block.id == caret.blockId })?.block {
+                editor.startCode(line)
+            }
         case .duplicate:
             if typed > 0 { editor.send(removal) }
             editor.duplicate(editor.chosenBlockIds)
@@ -171,6 +197,7 @@ extension NoteSlashMenu.Entry {
     var title: String {
         switch self {
         case .kind(let kind): kind.title
+        case .code: String(localized: "notes.format.code", bundle: .module)
         case .duplicate: String(localized: "notes.menu.duplicate", bundle: .module)
         case .delete: String(localized: "notes.menu.delete", bundle: .module)
         }
@@ -179,14 +206,18 @@ extension NoteSlashMenu.Entry {
     var symbol: String {
         switch self {
         case .kind(let kind): kind.symbol
+        case .code: "chevron.left.forwardslash.chevron.right"
         case .duplicate: "plus.square.on.square"
         case .delete: "trash"
         }
     }
 
     var hint: String? {
-        guard case .kind(let kind) = self else { return nil }
-        return kind.hint
+        switch self {
+        case .kind(let kind): return kind.hint
+        case .code: return "```"
+        case .duplicate, .delete: return nil
+        }
     }
 }
 

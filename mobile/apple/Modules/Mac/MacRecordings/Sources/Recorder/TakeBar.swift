@@ -93,9 +93,11 @@ private extension TakeBar {
                 subtitle.font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        TakeWaveform(levels: state.levels, isPaused: isPaused, count: style == .page ? 40 : 12)
-            .frame(width: style == .page ? 158 : 46, height: 26)
+        .layoutPriority(1)
+        Spacer(minLength: 0)
+        TakeWaveform(levels: state.levels, isPaused: isPaused)
+            .frame(minWidth: 42, maxWidth: style == .page ? 158 : 46)
+            .frame(height: 26)
         Text(verbatim: RecordingFormatting.clock(state.elapsedSeconds))
             .font(.system(size: 17, weight: .regular).monospacedDigit())
             .accessibilityIdentifier(MacRecordingsIdentifiers.clock)
@@ -209,20 +211,22 @@ private extension RecorderState {
 }
 
 // MARK: - Waveform
-/// The last loudness readings as bars, newest on the right; a paused take shows them flat.
+/// The last loudness readings as bars, as many as there is room for, newest on the right; a paused take shows them
+/// flat.
 struct TakeWaveform: View {
 
     let levels: [Float]
     let isPaused: Bool
-    let count: Int
+    private static let step: CGFloat = 4
 
     var body: some View {
         GeometryReader { proxy in
+            let count = max(Int(proxy.size.width / Self.step), 1)
             HStack(spacing: 2) {
                 ForEach(0..<count, id: \.self) { index in
                     Capsule()
                         .fill(Theme.Colors.destructive.opacity(isPaused ? 0.35 : 0.9))
-                        .frame(width: 2, height: max(2, proxy.size.height * level(at: index)))
+                        .frame(width: 2, height: max(2, proxy.size.height * level(at: index, of: count)))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -230,7 +234,7 @@ struct TakeWaveform: View {
         .accessibilityHidden(true)
     }
 
-    private func level(at index: Int) -> CGFloat {
+    private func level(at index: Int, of count: Int) -> CGFloat {
         let recent = levels.suffix(count)
         let offset = count - recent.count
         guard !isPaused, index >= offset else { return 0.08 }

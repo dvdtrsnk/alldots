@@ -49,7 +49,10 @@ internal class NotePageStore(
     var itemId: String? = null
         private set
     private var etag: String? = null
-    private var saved = ""
+
+    /** The Markdown the page was read or written with last. */
+    var saved = ""
+        private set
     private var origin = NoteSource.NONE
 
     /** Whether the server holds no block of the page yet: it shows its blocks only once a write put them there. */
@@ -62,6 +65,9 @@ internal class NotePageStore(
     private var edited = false
     private val writes = Mutex()
     private val writer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** The writes beside those of the blocks, such as the title. */
+    val otherWrites = NoteOtherWrites(writer)
     private var loadJob: Job? = null
     private var waitJob: Job? = null
 
@@ -125,7 +131,7 @@ internal class NotePageStore(
             // The version this device holds already (most often the echo of its own write) is not applied again:
             // applying it in place would race with typing the editor has not reported yet.
             val news = (answered as? Answer.Done)?.value
-                ?.takeIf { it.etag != etag || it.title != host.state.title }
+                ?.takeIf { it.etag != etag || it.title != host.state.title || it.path.toPath() != host.state.path }
                 ?.takeIf { current }
             if (news != null) apply(news, inPlace = true)
         }
@@ -165,10 +171,13 @@ internal class NotePageStore(
         return if (writer.async { persist(ensurePage = true) }.await()) itemId else null
     }
 
-    /** Reads the page again after the server changed it; `false` when that failed. */
-    suspend fun refresh(): Boolean = when (val answered = reads.fetch()) {
+    /**
+     * Reads the page again after the server changed it; `false` when that failed. [inPlace] keeps the ids of the blocks
+     * that did not change, and the caret with them.
+     */
+    suspend fun refresh(inPlace: Boolean = false): Boolean = when (val answered = reads.fetch()) {
         is Answer.Done -> {
-            apply(answered.value)
+            apply(answered.value, inPlace)
             true
         }
         is Answer.Rejected -> {
@@ -193,6 +202,7 @@ internal class NotePageStore(
                 phase = NoteEditorPhase.CONTENT,
                 failure = null,
                 title = snapshot.title,
+                path = snapshot.path.toPath(),
                 blocks = blocks.toEditor(),
                 wordCount = NoteDocument.wordCount(blocks),
                 lastEditedAt = snapshot.lastEditedAt,
@@ -207,6 +217,7 @@ internal class NotePageStore(
             source is NoteEditorSource.Text -> {
                 if (markdown != saved) host.emit(NoteEditorEffect.TextChanged(markdown))
                 saved = markdown
+                host.update { it.copy(saving = false) }
                 true
             }
             // A page nobody wrote on shows one empty block the server does not hold; a subpage operation needs it there.
@@ -220,7 +231,8 @@ internal class NotePageStore(
         val token = etag
         val before = saved
         if (id == null || token == null) return false
-        val center = undo.takeIf { edited }
+        val hadEdits = edited
+        val center = undo.takeIf { hadEdits }
         edited = false
         // What the server, or the device until the server can be reached, holds now; `null` when nothing was written.
         val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, saved) }) {
@@ -249,7 +261,10 @@ internal class NotePageStore(
                 }
             }
         }
-        if (holds != null) {
+        if (holds == null) {
+            // A change not written stays in the editor, so the write that succeeds later is the one undo takes back.
+            edited = edited or (hadEdits and (NoteDocument.markdown(blocks, origin) != saved))
+        } else {
             generation++
             saved = holds
             serverBlank = holds.isBlank()

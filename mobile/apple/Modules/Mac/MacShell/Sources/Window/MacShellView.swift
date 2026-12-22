@@ -40,7 +40,8 @@ public struct MacShellView: View {
                 if !preferences.isSidebarHidden {
                     sidebar.frame(width: preferences.sidebarWidth)
                     MacResizeHandle(
-                        title: "resize.sidebar", width: $preferences.sidebarWidth, range: MacShellPreferences.sidebarWidths,
+                        title: "resize.sidebar", width: $preferences.sidebarWidth,
+                        range: MacShellPreferences.sidebarWidths,
                         standard: MacShellPreferences.sidebarDefault, identifier: MacShellIdentifiers.sidebarEdge
                     )
                     .zIndex(1)
@@ -150,12 +151,14 @@ private extension MacShellView {
 private extension MacShellView {
 
     /// The page with the peek and the Semp panel at its trailing side. Each of the three keeps its place in the view
-    /// whether it is open, closed, beside the page or over it: a place made anew would lose the drafts and the scroll of
-    /// its pages.
+    /// whether it is open, closed, beside the page or over it: a place made anew would lose the drafts and the scroll
+    /// of its pages.
     func content(_ layout: Layout) -> some View {
         let showsPeek = window.activeTab.peek != nil && (layout.panelIsInline || !window.isSempOpen)
-        let beside = window.isSempOpen && layout.panelIsInline ? layout.panel : 0
-        let covered = beside + (showsPeek && layout.peekIsInline ? layout.peek : 0)
+        let panelSqueezes = window.isSempOpen && layout.panelIsInline
+        let peekSqueezes = showsPeek && layout.peekIsInline
+        let beside = panelSqueezes ? layout.panel : 0
+        let covered = beside + (peekSqueezes ? layout.peek : 0)
         return ZStack(alignment: .trailing) {
             MacPagesHost(entry: window.current, keep: window.mounted, swipe: swipe(window.current)) { place($0) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

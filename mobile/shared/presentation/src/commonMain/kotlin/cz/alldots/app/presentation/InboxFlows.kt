@@ -34,7 +34,7 @@ internal class InboxFlowContext(
             it.copy(
                 cards = model.cardStates(),
                 picker = model.pickerState(),
-                canUndo = model.decisions.isNotEmpty(),
+                canUndo = model.canUndo,
                 handled = model.handled,
                 dropped = model.dropped,
             ),

@@ -18,13 +18,14 @@ struct MacFullScreenReader: NSViewRepresentable {
 
         // MARK: - Properties
         var changed: (Bool) -> Void = { _ in }
+        private weak var followed: NSWindow?
 
         // MARK: - NSView
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            guard let window, window !== followed else { return }
             let center = NotificationCenter.default
-            center.removeObserver(self)
-            guard let window else { return }
+            followed = window
             center.addObserver(
                 self, selector: #selector(entered), name: NSWindow.didEnterFullScreenNotification, object: window
             )

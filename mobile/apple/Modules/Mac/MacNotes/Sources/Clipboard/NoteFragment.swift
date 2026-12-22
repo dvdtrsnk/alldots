@@ -119,7 +119,11 @@ struct NoteClip: Codable {
         self.noteId = noteId
         self.blocks = blocks.map { block in
             Block(
-                type: "\(block.type)", indent: block.indent, done: block.done, toggle: block.toggle, pageId: block.pageId,
+                type: "\(block.type)",
+                indent: block.indent,
+                done: block.done,
+                toggle: block.toggle,
+                pageId: block.pageId,
                 runs: block.runs.map { run in
                     Run(
                         text: run.text,

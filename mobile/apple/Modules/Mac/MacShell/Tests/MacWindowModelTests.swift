@@ -29,6 +29,29 @@ final class MacWindowModelTests: XCTestCase {
         XCTAssertEqual(history(window), [.start])
     }
 
+    func testAPageBehindLeavesOnItsOwnAndThePagesInFrontStay() throws {
+        let window = window(.inbox)
+        window.open(.recordings)
+        let list = window.current
+        window.open(.transcript(recordingId: "r"))
+        let transcript = window.current
+        window.newTab(.habits)
+        let habits = window.current
+        window.newTab(.trash)
+        window.open(.item(kind: .task, id: "t"), .peek)
+        let peek = try XCTUnwrap(window.activeTab.peek?.current)
+        window.navigation(of: list).leave()
+        XCTAssertEqual(window.tabs[0].pages.entries.map(\.destination), [.inbox, .transcript(recordingId: "r")])
+        XCTAssertEqual(window.tabs[0].pages.current.destination, .transcript(recordingId: "r"))
+        window.navigation(of: transcript).leave()
+        window.navigation(of: habits).leave()
+        XCTAssertEqual(pages(window), [.inbox, .start, .trash])
+        XCTAssertNotNil(window.activeTab.peek)
+        window.navigation(of: peek).leave()
+        XCTAssertNil(window.activeTab.peek)
+        XCTAssertEqual(window.current.destination, .trash)
+    }
+
     func testAPageGoneBackToIsTheSamePageAndNotANewOne() {
         let window = window(.inbox)
         let first = window.current.id

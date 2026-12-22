@@ -52,7 +52,9 @@ enum NoteHTMLWriter {
     static func inline(_ runs: [NoteEditorRun]) -> String {
         runs.map { run in
             var text = escaped(run.text).replacingOccurrences(of: "\n", with: "<br>")
-            let marks = [("code", run.code), ("strong", run.bold), ("em", run.italic), ("s", run.strike), ("u", run.underline)]
+            let marks = [
+                ("code", run.code), ("strong", run.bold), ("em", run.italic), ("s", run.strike), ("u", run.underline)
+            ]
             for (tag, isOn) in marks where isOn { text = "<\(tag)>\(text)</\(tag)>" }
             if let link = run.link { text = "<a href=\"\(escaped(link))\">\(text)</a>" }
             return text

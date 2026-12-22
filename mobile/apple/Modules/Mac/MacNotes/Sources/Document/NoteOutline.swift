@@ -49,6 +49,38 @@ enum NoteOutline {
         return result
     }
 
+    /// The blocks of `ids` that can go one level up, each with what is under it: a block goes only when the one it is
+    /// under among `ids` goes, if there is one, and not from the first level.
+    static func outdentable(_ ids: Set<String>, in blocks: [NoteEditorBlock]) -> [String] {
+        var roots: Set<String> = []
+        var level: Int?
+        for block in blocks {
+            if let current = level, block.indent > current { continue }
+            let isChosen = ids.contains(block.id)
+            level = isChosen ? block.indent : nil
+            if isChosen, block.indent > 0 { roots.insert(block.id) }
+        }
+        return withSubtrees(roots, in: blocks)
+    }
+
+    /// The new id of each block of `old` in `blocks`, by the runs of equal blocks from the start and from the end and,
+    /// between them, by the place.
+    static func renamed(from old: [NoteEditorBlock], to blocks: [NoteEditorBlock]) -> [String: String] {
+        let isSame = { (first: NoteEditorBlock, second: NoteEditorBlock) in
+            first.id == second.id || (first.type == second.type && first.runs == second.runs)
+        }
+        let head = zip(old, blocks).prefix { isSame($0, $1) }.count
+        let shortest = min(old.count, blocks.count) - head
+        let tail = zip(old.reversed(), blocks.reversed()).prefix(shortest).prefix { isSame($0, $1) }.count
+        var ids: [String: String] = [:]
+        for index in 0..<head { ids[old[index].id] = blocks[index].id }
+        for index in 0..<tail { ids[old[old.count - 1 - index].id] = blocks[blocks.count - 1 - index].id }
+        if old.count == blocks.count {
+            for index in head..<(old.count - tail) { ids[old[index].id] = blocks[index].id }
+        }
+        return ids
+    }
+
     /// `folded` with every toggle that hides `blockId` opened.
     static func revealing(_ blockId: String, in blocks: [NoteEditorBlock], folded: Set<String>) -> Set<String> {
         guard let index = blocks.firstIndex(where: { $0.id == blockId }) else { return folded }
@@ -70,7 +102,9 @@ enum NoteOutline {
     /// The levels blocks dropped before the row `target` can take: as deep as the row above and one more, no shallower
     /// than the row below, so that a block stays where the children of a toggle are, and inside an open toggle right
     /// under it. `moving` are the blocks being dropped.
-    static func levels(before target: Int, in rows: [NoteRow], moving: Set<String>, maxIndent: Int) -> ClosedRange<Int> {
+    static func levels(
+        before target: Int, in rows: [NoteRow], moving: Set<String>, maxIndent: Int
+    ) -> ClosedRange<Int> {
         guard let aboveIndex = rows[..<min(target, rows.count)].lastIndex(where: { !moving.contains($0.block.id) })
         else { return 0...0 }
         let above = rows[aboveIndex].block

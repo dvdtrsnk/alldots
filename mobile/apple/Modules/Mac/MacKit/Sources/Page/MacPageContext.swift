@@ -40,8 +40,8 @@ public final class MacPageContext: ObservableObject {
     @Published public private(set) var order: [MacDestination] = []
     /// The steps to the next (1) and the previous (-1) thing of `order` the page in the peek can take.
     @Published public var steps: Set<Int> = []
-    /// Whether a panel of the shell (the search, the quick create panel) floats over the page: its keys and its commands
-    /// rest meanwhile.
+    /// Whether a panel of the shell (the search, the quick create panel) floats over the page: its keys and its
+    /// commands rest meanwhile.
     @Published public var isCovered = false
     @Published public private(set) var commands: [MacCommand] = []
     /// The view the commands act on.

@@ -8,6 +8,10 @@ extension NoteEditor: NSTextStorageDelegate {
     /// blocks, which is made through the shared model, and the view is refused.
     func shouldChange(_ ranges: [NSRange], to strings: [String]?) -> Bool {
         guard !isRendering else { return true }
+        if state.working, let string = strings?.first, typedAhead != nil {
+            typedAhead? += string
+            return false
+        }
         // A change of attributes only, which the system's own formatting commands ask for.
         guard let strings, !rows.isEmpty, !state.working else { return false }
         guard ranges.count == 1, let range = ranges.first, let string = strings.first else {
@@ -58,28 +62,59 @@ extension NoteEditor: NSTextStorageDelegate {
     func textChanged() {
         guard !isRendering, !textView.hasMarkedText() else { return }
         guard !typedRows.isEmpty else { return showAgain() }
+        let composed = composedBlock != nil
         let caret = textView.selectedRange().location
         let index = rows.index(at: caret)
         let offset = caret - rows.starts[index]
         let height = textView.rowRect(index).height
-        if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
-            sendTyped(appliesPrefix: true)
-        } else if let marked = NoteInlineMarkdown.apply(to: rows.rows[index].block, caret: offset, typed: insertedText) {
+        if rows.rows[index].block.isCodePanel || typingFormat.run.code, insertedText != "`" {
             sendTyped()
-            send(.batch([.typing(.setRunsVerbatim(blockId: rows.rows[index].block.id, runs: marked.runs))]))
-            select(NSRange(location: rows.starts[index] + marked.caret, length: 0))
+        } else if insertedText == "`", rows.rows[index].block.text == "```", rows.rows[index].block.type == .text {
+            startCode(rows.rows[index].block)
+        } else if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
+            sendTyped(appliesPrefix: true)
+        } else if let marked = NoteInlineMarkdown.apply(
+            to: rows.rows[index].block, caret: offset, typed: insertedText
+        ) {
+            let id = rows.rows[index].block.id
+            sendTyped()
+            send(.batch([.typing(.setRunsVerbatim(blockId: id, runs: marked.runs))]))
+            if let place = rows.location(of: NoteEditorCaret(blockId: id, offset: marked.caret)) {
+                select(NSRange(location: place, length: 0))
+            }
             stopFormat()
         } else {
             sendTyped()
         }
+        // What came from elsewhere while the input method composed was not shown.
+        if composed { showAgain() }
+        relayIfReshaped(rows.index(at: textView.selectedRange().location))
         slashMenu.textChanged(inserted: insertedText)
+        handle.rest()
         insertedText = ""
         if height != textView.rowRect(rows.index(at: textView.selectedRange().location)).height {
             contentChanged()
         } else {
-            typingRedrawn(index)
+            typingRedrawn(min(index, rows.count - 1))
         }
         revealCaret()
+    }
+
+    /// Typing can give a block another place on the page: a line of code moves onto its panel with its first letter.
+    private func relayIfReshaped(_ index: Int) {
+        guard let storage = textView.textStorage else { return }
+        let paragraph = style.paragraph(rows.rows[index])
+        let shown = storage.attribute(.paragraphStyle, at: rows.starts[index], effectiveRange: nil) as? NSParagraphStyle
+        guard shown?.headIndent != paragraph.headIndent else { return }
+        editText { $0.addAttribute(.paragraphStyle, value: paragraph, range: rows.fullRange(index)) }
+        updateTypingAttributes()
+        contentChanged()
+    }
+
+    /// Three back quotes at the start of a line make it code: they go, and what is typed next is code.
+    func startCode(_ block: NoteEditorBlock) {
+        send(.batch([.typing(.setRunsVerbatim(blockId: block.id, runs: []))]))
+        setTypingFormat(NoteFormat.plain.setting(.code, true))
     }
 
     /// The marks around the text of a row, such as its placeholder, are drawn again.
@@ -105,12 +140,34 @@ extension NoteEditor: NSTextStorageDelegate {
         guard !typedRows.isEmpty, !textView.hasMarkedText() else { return }
         let ids = typedRows
         typedRows = []
+        let composed = composedBlock
+        composedBlock = nil
         for row in rows.rows where ids.contains(row.block.id) {
             let (id, runs) = (row.block.id, row.block.runs)
+            if let composed, composed.id == id, let now = state.blocks.first(where: { $0.id == id }),
+               now.runs != composed.runs {
+                store.sendNow(.typing(Self.replay(from: composed, to: row.block, on: now)))
+                continue
+            }
             store.sendNow(.typing(
                 appliesPrefix ? .setRuns(blockId: id, runs: runs) : .setRunsVerbatim(blockId: id, runs: runs)
             ))
         }
+    }
+
+    /// What an input method made of `before` done to `now`, the same block changed elsewhere while it composed.
+    private static func replay(
+        from before: NoteEditorBlock, to after: NoteEditorBlock, on now: NoteEditorBlock
+    ) -> NoteEditorTyping {
+        let (head, tail) = NoteText.shared(before.text, after.text)
+        let inserted = NoteText.slice(after.runs, head..<(after.length - tail))
+        let start = NoteText.map(head, from: before.text, to: now.text)
+        let end = NoteText.map(before.length - tail, from: before.text, to: now.text)
+        return .replaceRange(
+            start: NoteEditorCaret(blockId: now.id, offset: min(start, end)),
+            end: NoteEditorCaret(blockId: now.id, offset: max(start, end)),
+            blocks: [NoteFragment.block(.text, inserted)]
+        )
     }
 
     /// Before an input method composes: a selection across blocks is deleted, so that it composes inside one block.
@@ -121,12 +178,21 @@ extension NoteEditor: NSTextStorageDelegate {
         if range.upperBound > rows.textRange(rows.index(at: range.location)).upperBound {
             replace([(range, [])])
         }
-        return rows.rows[rows.index(at: textView.selectedRange().location)].block.type != .page
+        let block = rows.rows[rows.index(at: textView.selectedRange().location)].block
+        composedBlock = block
+        return block.type != .page
     }
 }
 
 // MARK: - Typing attributes
 extension NoteEditor {
+
+    func isSpelled(_ range: NSRange) -> Bool {
+        guard !rows.isEmpty, range.location < rows.length else { return false }
+        let format = textView.textStorage?.attribute(.noteFormat, at: range.location, effectiveRange: nil)
+        let isCode = (format as? NoteFormat)?.run.code == true
+        return rows.rows[rows.index(at: range.location)].block.type != .page && !isCode
+    }
 
     /// The format of the text before `location` in its block, or behind it at the start of the block. A link ends where
     /// its text ends.
@@ -154,6 +220,11 @@ extension NoteEditor {
     func setTypingFormat(_ format: NoteFormat) {
         let index = rows.index(at: textView.selectedRange().location)
         textView.typingAttributes = style.attributes(rows.rows[index], format)
+        updateCorrecting()
+    }
+
+    func updateCorrecting() {
+        textView.corrects = !slashMenu.isOpen && !typingFormat.run.code
     }
 
     /// The format typed text gets now.

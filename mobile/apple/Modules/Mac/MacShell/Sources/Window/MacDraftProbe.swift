@@ -18,14 +18,15 @@ struct MacDraftProbe: NSViewRepresentable {
     final class ProbeView: NSView {
 
         // MARK: - Properties
+        private var isWatching = false
         private var wasTyped = false
         var hasDraft: Bool { wasTyped && holdsText }
 
         // MARK: - NSView
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            NotificationCenter.default.removeObserver(self)
-            guard window != nil else { return }
+            guard window != nil, !isWatching else { return }
+            isWatching = true
             for name in [NSControl.textDidChangeNotification, NSText.didChangeNotification] {
                 NotificationCenter.default.addObserver(self, selector: #selector(typed), name: name, object: nil)
             }
