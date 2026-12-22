@@ -13,6 +13,8 @@ final class InboxWork {
     /// How long the editor of page content may take to hand its text over after its page closed.
     private static let handover: Duration = .milliseconds(1_100)
     private var desks: [ObjectIdentifier: InboxDesk] = [:]
+    /// The end of each page that closed; cancelled when its desk is opened again or its session ends.
+    private var closings: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// What pages that closed left unsent, the last one at the end.
     private var left: [InboxWriting] = []
     /// Asks whether to quit without what is not saved.
@@ -24,32 +26,39 @@ final class InboxWork {
 
     func open(_ desk: InboxDesk) {
         MacOpenWork.shared.register(self)
+        closings.removeValue(forKey: ObjectIdentifier(desk))?.cancel()
         desks[ObjectIdentifier(desk)] = desk
         left.removeAll { $0 === desk.writing }
     }
 
-    /// The page of `desk` is gone. The desk stays until everything typed in it is written.
+    /// The page of `desk` is gone. The desk stays until everything typed in it is written. Signing out drops the desks
+    /// before their pages go; nothing of such a desk is kept, as the next Inbox may be another person's.
     func close(_ desk: InboxDesk) {
+        let id = ObjectIdentifier(desk)
+        guard desks[id] != nil else { return }
         desk.drafts.commit()
         let writing = desk.writing
         let isSending = writing.capture.currentState.sending
         if !isSending, !writing.isEmpty { left.append(writing) }
-        Task {
+        closings[id]?.cancel()
+        closings[id] = Task {
             try? await Task.sleep(for: Self.handover)
             await settle(desk)
+            guard !Task.isCancelled else { return }
             // Nobody observes the page any more, so the end of a capture under way is noticed here.
             if isSending, !writing.capture.currentState.sending {
                 if writing.capture.currentState.failure == nil { writing.draft.captured() }
                 if !writing.isEmpty { left.append(writing) }
             }
-            desks[ObjectIdentifier(desk)] = nil
+            desks[id] = nil
+            closings[id] = nil
         }
     }
 
     // MARK: - Private
     private func settle(_ desk: InboxDesk) async {
         let deadline = ContinuousClock.now + Self.patience
-        while desk.isSaving, ContinuousClock.now < deadline {
+        while desk.isSaving, !Task.isCancelled, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -79,6 +88,8 @@ extension InboxWork: MacWorkKeeping {
     }
 
     func sessionEnded() {
+        closings.values.forEach { $0.cancel() }
+        closings = [:]
         desks = [:]
         left = []
     }
