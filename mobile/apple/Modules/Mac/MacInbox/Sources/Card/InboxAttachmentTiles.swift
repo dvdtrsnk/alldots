@@ -60,7 +60,7 @@ struct InboxAttachmentTiles: View {
         }
         if let remove {
             Button(role: .destructive) { remove(attachment) } label: {
-                Label(inboxText("inbox.item.removeAttachment", attachment.title), systemImage: "minus.circle")
+                Label(inboxText("inbox.item.removeAttachment"), systemImage: "minus.circle")
             }
         }
     }

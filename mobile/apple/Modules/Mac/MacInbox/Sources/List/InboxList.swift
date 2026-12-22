@@ -120,6 +120,11 @@ private extension InboxList {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 24)
                 .animation(reduceMotion ? nil : MacMetrics.animation, value: desk.sections.flatMap(\.rows).map(\.id))
+                .id(Self.top)
+            }
+            // A new capture goes to the top, over the rows the list was scrolled to.
+            .onChange(of: newCapture) { _, new in
+                if new != nil { proxy.scrollTo(Self.top, anchor: .top) }
             }
             .onChange(of: selectedPlace) { _, place in
                 guard let id = place?.id else { return }
@@ -131,6 +136,14 @@ private extension InboxList {
                 proxy.scrollTo(id)
             }
         }
+    }
+
+    static var top: String { "top" }
+
+    /// The newest captured item while the list says that a capture is kept, whichever of the two comes first.
+    var newCapture: InboxRowID? {
+        guard draft.notice == .captured else { return nil }
+        return desk.captured.last.map { .item($0.id) }
     }
 
     /// The selected row and its section: a captured item that is changed leaves for another one, and stays in view.

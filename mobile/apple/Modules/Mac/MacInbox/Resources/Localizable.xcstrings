@@ -982,13 +982,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odebrat %@"
+            "value" : "Odebrat přílohu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remove %@"
+            "value" : "Remove attachment"
           }
         }
       }

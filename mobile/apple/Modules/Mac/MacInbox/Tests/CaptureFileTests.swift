@@ -2,6 +2,7 @@ import AppKit
 import CoreKit
 import ImageIO
 @testable import MacInbox
+import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 
@@ -34,6 +35,19 @@ final class CaptureFileTests: XCTestCase {
         XCTAssertEqual(file.filename, "mapa.png")
         XCTAssertEqual(file.mimeType, "image/png")
         XCTAssertEqual(Data(base64Encoded: file.base64)?.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
+    }
+
+    func testAPictureOfThePhotoLibraryIsReadByTheTypeOfAPicture() async throws {
+        let bytes = try XCTUnwrap(makeBitmap().representation(using: .png, properties: [:]))
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(for: .png, visibility: .all) { completion in
+            completion(bytes, nil)
+            return nil
+        }
+        let picture = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadTransferable(type: PickedPicture.self) { continuation.resume(with: $0) }
+        }
+        XCTAssertEqual(picture.data, bytes)
     }
 
     func testAPhotoOfTheIPhoneBecomesAJPEG() throws {
