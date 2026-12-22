@@ -240,6 +240,28 @@ class OfflineLayerTest {
         assertEquals(1, sent)
     }
 
+    @Test fun `a change while an answer is read again is read too and the windows are told of it`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val server = ScriptedServer(answered("before"), answered("after"))
+        val layer = layer()
+        val told = emissions(layer)
+        layer.read(SESSION, overview) { answered("before") }
+        layer.frameArrived()
+        suspend fun read() = layer.read(SESSION, overview) {
+            // The server answers as it was when the request arrived, and the answer takes a while.
+            server.transmit().also { release.await() }
+        }
+        read()
+        runCurrent()
+        layer.frameArrived()
+        assertEquals(answered("before"), read())
+        release.complete(Unit)
+        settleBackground()
+        assertEquals(1, told())
+        assertEquals(answered("after"), read())
+        assertEquals(2, server.sent)
+    }
+
     @Test fun `an answer read again that is gone is forgotten and the windows are told`() = runTest {
         val server = ScriptedServer(answered("a"))
         val layer = layer()
