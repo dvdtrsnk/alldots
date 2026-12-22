@@ -9,7 +9,7 @@ struct CalendarDetailSheet: View {
     // MARK: - Dependencies
     let calendar: CalendarRow
     @ObservedObject var store: CalendarListStore
-    let change: (CalendarListChange) -> Void
+    let send: (CalendarListAction) -> Void
     let close: () -> Void
 
     // MARK: - Body
@@ -36,7 +36,7 @@ struct CalendarDetailSheet: View {
             }
         } buttons: {
             if calendar.canDelete {
-                Button(role: .destructive) { store.send(.requestDelete(calendarId: calendar.id)) } label: {
+                Button(role: .destructive) { send(.requestDelete(calendarId: calendar.id)) } label: {
                     Text("calendars.detail.delete", bundle: .module)
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.calendarDelete)
@@ -63,9 +63,13 @@ struct CalendarDetailSheet: View {
         } message: {
             Text(verbatim: $0.words)
         }
+        // The page cannot show it under this sheet.
+        .settingsFailure("profile.failed.title", store.state.failedChange) { store.send(.dismissProblem) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSettingsIdentifiers.calendarDetail)
     }
+
+    private func change(_ change: CalendarListChange) { send(.change(change)) }
 
     // MARK: - Subviews
     private var title: String {

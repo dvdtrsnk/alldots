@@ -76,6 +76,24 @@ final class SettingsPagesLogicTests: XCTestCase {
     }
 
     // MARK: - Writes
+    func testCalendarChangesWaitForTheOneBeforeAndForARefusalToBeSeen() {
+        let model = ScriptedCalendarListScreenModel(state: CalendarListState(phase: .content, busy: true))
+        let store = ScreenStore(model)
+        let writes = CalendarWrites()
+        writes.send(.change(.rename(calendarId: "temporary", name: "Work")), to: store)
+        writes.send(.requestDelete(calendarId: "temporary"), to: store)
+        XCTAssertEqual(model.actions, [])
+        model.publish(CalendarListState(phase: .content, problem: true))
+        writes.next(in: store)
+        XCTAssertEqual(model.actions, [])
+        writes.replaced("temporary", with: "lasting")
+        model.publish(CalendarListState(phase: .content))
+        writes.next(in: store)
+        XCTAssertEqual(model.actions, [
+            .change(.rename(calendarId: "lasting", name: "Work")), .requestDelete(calendarId: "lasting")
+        ])
+    }
+
     func testAWriteOutlivesThePageThatMadeIt() async {
         var model: ScriptedDevicesScreenModel? = ScriptedDevicesScreenModel(state: DevicesState())
         weak var held = model

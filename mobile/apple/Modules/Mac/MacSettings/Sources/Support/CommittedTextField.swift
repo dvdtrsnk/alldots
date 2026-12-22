@@ -26,7 +26,7 @@ struct CommittedTextField: View {
     var body: some View {
         TextField(text: $text) { Text(title, bundle: .module) }
             .focused($isFocused)
-            .onSubmit(finish)
+            .onSubmit(submit)
             .onChange(of: isFocused) { _, isFocused in if !isFocused { finish() } }
             .onChange(of: stored) { _, new in
                 written = nil
@@ -36,6 +36,12 @@ struct CommittedTextField: View {
     }
 
     // MARK: - Private
+    /// Return writes the text again although it was written before, which may have been refused.
+    private func submit() {
+        written = nil
+        finish()
+    }
+
     private func finish() {
         switch Self.change(typed: text, stored: written ?? stored) {
         case .restore: text = written ?? stored

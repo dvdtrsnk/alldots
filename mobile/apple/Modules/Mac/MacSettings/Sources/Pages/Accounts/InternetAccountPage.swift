@@ -261,7 +261,7 @@ private extension InternetAccountPage {
         signIn.show { [store] in
             let outcome = await system.openBrowser(url)
             guard !Task.isCancelled else { return }
-            store.send(.signIn(InternetAccountSignIn(outcome)))
+            store.write(.signIn(InternetAccountSignIn(outcome)))
         }
     }
 

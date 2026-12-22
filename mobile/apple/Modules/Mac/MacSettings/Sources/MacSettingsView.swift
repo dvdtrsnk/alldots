@@ -16,6 +16,9 @@ public struct MacSettingsView: View {
     @StateObject private var modules: ScreenStore<
         AppModulesSettingsState, AppModulesSettingsAction, AppModulesSettingsEffect
     >
+    /// The internet accounts, kept while the window is open: the older mail of an account just added is indexed from
+    /// here for as long as the model lives.
+    @StateObject private var accounts: InternetAccountsStore
     @State private var moduleFailure: Failed?
     @State private var trashHasSelection = false
 
@@ -24,6 +27,7 @@ public struct MacSettingsView: View {
         _selection = selection
         self.models = models
         _profile = StateObject(wrappedValue: ScreenStore(models.makeProfile()))
+        _accounts = StateObject(wrappedValue: ScreenStore(models.makeInternetAccounts()))
         _modules = StateObject(wrappedValue: ScreenStore(models.makeAppModulesSettings()))
     }
 
@@ -54,11 +58,6 @@ public struct MacSettingsView: View {
         }
         .settingsFailure("profile.failed.title", moduleFailure) { moduleFailure = nil }
         .settingsFailure("profile.failed.title", profile.state.writeFailure) { profile.send(.dismissFailure) }
-        .onMacKeyDown { press in
-            guard press.isCommand, press.key == .character("["), selection.row != selection else { return false }
-            selection = selection.row
-            return true
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSettingsIdentifiers.window)
     }
@@ -76,6 +75,7 @@ private extension MacSettingsView {
             if selection.row != selection {
                 Button { selection = selection.row } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.macIcon)
+                    .keyboardShortcut("[")
                     .macHelp(Text("settings.back", bundle: .module))
                     .accessibilityIdentifier(MacSettingsIdentifiers.back)
             }
@@ -102,7 +102,7 @@ private extension MacSettingsView {
     @ViewBuilder var page: some View {
         switch selection {
         case .profile: ProfilePage(store: profile) { selection = $0 }
-        case .internetAccounts: InternetAccountsPage(models: models) { selection = $0 }
+        case .internetAccounts: InternetAccountsPage(store: accounts) { selection = $0 }
         case .internetAccount(let id): InternetAccountPage(accountId: id, models: models) { selection = $0 }
         case .calendars: CalendarsPage(models: models)
         case .notifications: NotificationsPage(models: models)

@@ -13,8 +13,7 @@ struct CalendarsPage: View {
     @StateObject private var store: CalendarListStore
     @Environment(\.macNavigator)
     private var navigator
-    /// The changes made while another one is being written, which the shared model takes one at a time.
-    @State private var waiting: [CalendarListChange] = []
+    @StateObject private var writes = CalendarWrites()
     /// The calendar whose settings are open, as the list last had it. Only the person closes them: the shared model
     /// forgets a new calendar once the server gives it an id of its own.
     @State private var detail: CalendarRow?
@@ -34,21 +33,24 @@ struct CalendarsPage: View {
                 case .openSleep: navigator.open(.sleep())
                 }
             }
-            .onChange(of: store.state.busy) { _, isBusy in
-                if !isBusy, !waiting.isEmpty { store.write(.change(waiting.removeFirst())) }
+            .onChange(of: store.state.busy) { writes.next(in: store) }
+            .onChange(of: store.state.problem) { writes.next(in: store) }
+            .onChange(of: opened, initial: true) { _, opened in
+                guard let opened else { return }
+                if let detail { writes.replaced(detail.id, with: opened.id) }
+                detail = opened
             }
-            .onChange(of: opened, initial: true) { _, opened in if let opened { detail = opened } }
             .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { closeDetail() } })) {
                 if let detail {
-                    CalendarDetailSheet(calendar: detail, store: store, change: change, close: closeDetail)
+                    CalendarDetailSheet(calendar: detail, store: store, send: send, close: closeDetail)
                 }
             }
             .settingsFailure(
-                "profile.failed.title", store.state.problem ? Failed(kind: store.state.problemFailure) : nil
+                "profile.failed.title", detail == nil ? store.state.failedChange : nil
             ) {
                 store.send(.dismissProblem)
             }
-            .onDisappear(perform: writeRest)
+            .onDisappear { writes.finish(in: store) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSettingsIdentifiers.calendars)
     }
@@ -94,7 +96,7 @@ private extension CalendarsPage {
     func group(_ rows: [CalendarRow], @ViewBuilder title: () -> some View) -> some View {
         if !rows.isEmpty {
             Section {
-                ForEach(rows) { CalendarSettingsRow(calendar: $0, store: store, change: change) }
+                ForEach(rows) { CalendarSettingsRow(calendar: $0, store: store) { send(.change($0)) } }
             } header: {
                 title()
             }
@@ -103,7 +105,7 @@ private extension CalendarsPage {
 
     var toggleAll: some View {
         let anyShown = store.state.calendars.contains { !$0.hidden }
-        return Button { store.write(.setAllHidden(anyShown)) } label: {
+        return Button { send(.setAllHidden(anyShown)) } label: {
             Text(anyShown ? "calendars.hideAll" : "calendars.showAll", bundle: .module)
         }
         .disabled(store.state.busy || store.state.calendars.isEmpty)
@@ -118,27 +120,13 @@ private extension CalendarsPage {
         store.write(.add(name: String(localized: "calendars.add.defaultName", bundle: .module)))
     }
 
-    /// Writes the changes that still wait when the page goes, each once the model is done with the one before.
-    func writeRest() {
-        let rest = waiting
-        guard !rest.isEmpty else { return }
-        Task { [store] in
-            for change in rest {
-                for _ in 0..<100 where store.currentState.busy { try? await Task.sleep(for: .milliseconds(50)) }
-                store.write(.change(change))
-            }
-        }
-    }
-
     func closeDetail() {
         detail = nil
         beforeAdding = nil
         store.send(.closeDetail)
     }
 
-    func change(_ change: CalendarListChange) {
-        if store.currentState.busy { waiting.append(change) } else { store.write(.change(change)) }
-    }
+    func send(_ action: CalendarListAction) { writes.send(action, to: store) }
 
     /// The row whose settings to show; nil while the list lacks it.
     var opened: CalendarRow? {

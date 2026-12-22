@@ -13,6 +13,13 @@ extension CalendarRow {
     }
 }
 
+// MARK: - Failure
+extension CalendarListState {
+
+    /// The change that did not go through, until the person dismissed it.
+    var failedChange: Failed? { problem ? Failed(kind: problemFailure) : nil }
+}
+
 // MARK: - Copy
 extension CalendarRow {
 

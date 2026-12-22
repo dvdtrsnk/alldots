@@ -14,20 +14,14 @@ typealias InternetAccountsStore = ScreenStore<
 struct InternetAccountsPage: View {
 
     // MARK: - Dependencies
-    @StateObject private var store: InternetAccountsStore
+    @ObservedObject var store: InternetAccountsStore
+    let open: (MacSettingsPage) -> Void
     @StateObject private var signIn = ShownSignIn()
-    private let open: (MacSettingsPage) -> Void
     @Environment(\.webAuthenticationSession)
     private var webAuthenticationSession
     @Environment(\.authorizationController)
     private var authorizationController
     @State private var isAdding = false
-
-    // MARK: - Init
-    init(models: any ScreenModelFactory, open: @escaping (MacSettingsPage) -> Void) {
-        _store = StateObject(wrappedValue: ScreenStore(models.makeInternetAccounts()))
-        self.open = open
-    }
 
     // MARK: - Body
     var body: some View {
@@ -42,7 +36,8 @@ struct InternetAccountsPage: View {
                 }
             }
             .task {
-                // A name written as the page of an account was left reaches the server after this list was read.
+                if store.currentState.phase == .content { store.send(.refresh) }
+                // A name written as the page of an account was left may reach the server after that.
                 guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
                 store.send(.refresh)
             }
@@ -50,11 +45,6 @@ struct InternetAccountsPage: View {
             .passwordSignIn(store.state.passwordSignIn) { store.send(.passwordSignIn($0)) }
             .settingsFailure("profile.failed.title", message: store.state.signInFailure?.message) {
                 store.send(.dismissSignInFailure)
-            }
-            .onMacKeyDown { press in
-                guard press.isCommand, press.key == .character("r") else { return false }
-                store.send(.refresh)
-                return true
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSettingsIdentifiers.accounts)
@@ -66,7 +56,7 @@ struct InternetAccountsPage: View {
         signIn.show { [store] in
             let outcome = await system.openBrowser(url)
             guard !Task.isCancelled else { return }
-            store.send(InternetAccountsAction(outcome))
+            store.write(InternetAccountsAction(outcome))
         }
     }
 }
@@ -94,6 +84,7 @@ private extension InternetAccountsPage {
                     SettingsFooter("internetAccounts.footer")
                     HStack {
                         Button { store.send(.refresh) } label: { Text("internetAccounts.refresh", bundle: .module) }
+                            .keyboardShortcut("r")
                             .disabled(store.state.refreshing)
                             .help("⌘R")
                             .accessibilityIdentifier(MacSettingsIdentifiers.accountsRefresh)
@@ -195,24 +186,21 @@ extension InternetAccountsAction {
 
 // MARK: - Preview
 #Preview {
-    let models = ScriptedScreenModelFactory()
-    models.internetAccounts = {
-        ScriptedInternetAccountsScreenModel(state: InternetAccountsState(
-            phase: .content,
-            accounts: [
-                InternetAccountItem(
-                    id: "a1", name: "iCloud", address: "adam@icloud.com", provider: "icloud", mail: .syncing,
-                    calendars: .pending
-                ),
-                InternetAccountItem(
-                    id: "a2", name: "Work", address: "adam@firma.cz", provider: "generic",
-                    mail: .needsReauthorization, calendars: .off, canSignInAgain: true
-                )
-            ],
-            historyIndexing: InternetHistoryIndexing(
-                accountId: "a1", foldersDone: 2, foldersTotal: 5, messagesUploaded: 1_840
+    let model = ScriptedInternetAccountsScreenModel(state: InternetAccountsState(
+        phase: .content,
+        accounts: [
+            InternetAccountItem(
+                id: "a1", name: "iCloud", address: "adam@icloud.com", provider: "icloud", mail: .syncing,
+                calendars: .pending
+            ),
+            InternetAccountItem(
+                id: "a2", name: "Work", address: "adam@firma.cz", provider: "generic",
+                mail: .needsReauthorization, calendars: .off, canSignInAgain: true
             )
-        ))
-    }
-    return InternetAccountsPage(models: models) { _ in }.frame(width: 600, height: 420)
+        ],
+        historyIndexing: InternetHistoryIndexing(
+            accountId: "a1", foldersDone: 2, foldersTotal: 5, messagesUploaded: 1_840
+        )
+    ))
+    return InternetAccountsPage(store: ScreenStore(model)) { _ in }.frame(width: 600, height: 420)
 }

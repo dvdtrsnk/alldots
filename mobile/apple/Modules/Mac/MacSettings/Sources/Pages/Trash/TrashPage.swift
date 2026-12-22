@@ -101,6 +101,8 @@ private extension TrashList {
 
     func restore(_ ids: [String]) {
         TrashRestore.actions(ids, in: store.currentState).forEach(store.write)
+        // The list would select the row that takes their place, and a second Return would restore that too.
+        if ids == selection { cursor.clear() }
     }
 }
 

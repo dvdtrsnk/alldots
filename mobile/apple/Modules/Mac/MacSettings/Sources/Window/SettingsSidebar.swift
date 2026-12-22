@@ -1,3 +1,4 @@
+import AppKit
 import CoreKit
 import DesignSystem
 import MacKit
@@ -35,7 +36,8 @@ struct SettingsSidebar: View {
         .frame(width: Self.width)
         .background(MacColors.sidebar)
         .onMacKeyDown(isEnabled: takesArrows) { press in
-            guard press.isPlain else { return false }
+            // A stepper or a radio button that has the keyboard takes the arrows itself.
+            guard press.isPlain, !(NSApp.keyWindow?.firstResponder is NSControl) else { return false }
             switch press.key {
             case .upArrow: move(-1)
             case .downArrow: move(1)
