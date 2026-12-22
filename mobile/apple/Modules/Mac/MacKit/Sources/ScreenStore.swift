@@ -71,7 +71,19 @@ extension View {
         _ store: ScreenStore<State, Action, Effect>,
         onEffect: @escaping @MainActor @Sendable (Effect) -> Void = { _ in }
     ) -> some View {
-        task(id: ObjectIdentifier(store)) { await store.observe(onEffect: onEffect) }
+        modifier(StoreObservation(store: store, onEffect: onEffect))
+    }
+}
+
+/// A type of its own, not `.task` in the function above: an optimized build looks through the function from the modules
+/// that call it, and the result of `.task` has no symbol there to link.
+private struct StoreObservation<State: Equatable & Sendable, Action: Sendable, Effect: Sendable>: ViewModifier {
+
+    let store: ScreenStore<State, Action, Effect>
+    let onEffect: @MainActor @Sendable (Effect) -> Void
+
+    func body(content: Content) -> some View {
+        content.task(id: ObjectIdentifier(store)) { await store.observe(onEffect: onEffect) }
     }
 }
 
