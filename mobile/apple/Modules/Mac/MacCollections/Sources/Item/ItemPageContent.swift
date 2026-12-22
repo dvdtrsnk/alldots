@@ -249,7 +249,7 @@ private struct RelatedButton: View {
             }
         }
         .buttonStyle(RelatedButtonStyle(isQuiet: isEmpty))
-        .accessibilityValue(Text(verbatim: String(collection.count)))
+        .accessibilityValue(Text(verbatim: isCounted ? String(collection.count) : ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.relatedPrefix + (collection.databaseKey ?? collection.id))
     }
 

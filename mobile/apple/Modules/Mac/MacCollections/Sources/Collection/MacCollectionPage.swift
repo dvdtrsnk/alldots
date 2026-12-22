@@ -20,6 +20,9 @@ struct MacCollectionPage: View {
     @Environment(\.macPageIsActive)
     private var isActive
 
+    /// The path names the project a restored collection belongs to as soon as the shell has read the projects.
+    @ObservedObject private var projects = MacProjectColors.shared
+
     // MARK: - State
     @State private var attempts = 0
     @State private var cursor = TableCursor()
@@ -177,7 +180,7 @@ private extension MacCollectionPage {
     }
 
     func enterItems() {
-        let first = store.state.sections.lines(collapsed: collapsed).lazy.compactMap(\.row).first
+        let first = store.state.sections.lines(collapsed: collapsed).lazy.compactMap(\.row).first { !$0.isDimmed }
         cursor.place(at: first.map { .init(row: $0.ref, column: TableCursor.title) })
     }
 
@@ -369,31 +372,5 @@ private extension CollectionTarget {
         case .ofItem(_, _, let itemId, _): itemId
         case .matching(_, _, _, let subtreeOf): subtreeOf
         }
-    }
-}
-
-/// The columns and the layout of each database as the person left them on this Mac.
-private enum ColumnStorage {
-
-    private static func key(_ database: String) -> String { "collections.columns." + database }
-
-    static func load(for database: String) -> TableColumnPreferences {
-        UserDefaults.standard.data(forKey: key(database))
-            .flatMap { try? JSONDecoder().decode(TableColumnPreferences.self, from: $0) } ?? TableColumnPreferences()
-    }
-
-    static func layout(for database: String) -> CollectionLayout? {
-        let name = UserDefaults.standard.string(forKey: "collections.layout." + database)
-        return [CollectionLayout.list, .gallery, .board].first { "\($0)" == name }
-    }
-
-    static func keep(_ layout: CollectionLayout, for database: String?) {
-        guard let database else { return }
-        UserDefaults.standard.set("\(layout)", forKey: "collections.layout." + database)
-    }
-
-    static func save(_ preferences: TableColumnPreferences, for database: String?) {
-        guard let database, let data = try? JSONEncoder().encode(preferences) else { return }
-        UserDefaults.standard.set(data, forKey: key(database))
     }
 }

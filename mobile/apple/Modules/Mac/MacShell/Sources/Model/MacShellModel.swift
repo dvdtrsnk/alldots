@@ -52,7 +52,10 @@ public final class MacShellModel: ObservableObject {
         colors = overview.$state.combineLatest(projects.$state)
             .receive(on: DispatchQueue.main)
             .sink { overview, projects in
-                MainActor.assumeIsolated { MacProjectColors.shared.remember(Self.colors(overview, projects)) }
+                MainActor.assumeIsolated {
+                    Self.rememberTitles(overview, projects)
+                    MacProjectColors.shared.remember(Self.colors(overview, projects))
+                }
             }
         refusals = projects.$state
             .map(Self.refusal)
@@ -128,6 +131,15 @@ public final class MacShellModel: ObservableObject {
 
 // MARK: - Colors
 private extension MacShellModel {
+
+    /// The names of the projects, for the path above a page restored before the page of its project was seen.
+    static func rememberTitles(_ overview: OverviewState, _ projects: CollectionState) {
+        if case .content(let content) = overview {
+            for project in content.projects { CollectionTitleHints.rememberItem(id: project.id, title: project.name) }
+        }
+        let rows = projects.sections.flatMap { $0.tree.isEmpty ? $0.rows : $0.tree.map(\.row) }
+        for row in rows { CollectionTitleHints.rememberItem(id: row.id, title: row.title) }
+    }
 
     /// The colors of the pinned projects and of those in the tree.
     static func colors(_ overview: OverviewState, _ projects: CollectionState) -> [String: String?] {
