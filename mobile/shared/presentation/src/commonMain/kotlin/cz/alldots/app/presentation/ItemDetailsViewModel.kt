@@ -176,6 +176,8 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
+            is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
+            is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
             -> edit(action)
         }
     }
@@ -456,11 +458,13 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Flagged -> copy(flagged = change.flagged)
     is ItemChange.Reminder -> copy(reminder = change.reminder)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
+    is ItemChange.OfEvent -> withEventChange(change)
     is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     ItemChange.SkipOccurrence,
     is ItemChange.Arrange,
     is ItemChange.Project,
+    is ItemChange.Calendar,
     is ItemChange.Parent,
     is ItemChange.AddPerson,
     is ItemChange.RemovePerson,
@@ -494,6 +498,8 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,
     ItemChange.SkipOccurrence,
+    is ItemChange.OfEvent,
+    is ItemChange.Calendar,
     is ItemChange.Project,
     is ItemChange.Parent,
     is ItemChange.AddPerson,
@@ -567,5 +573,9 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         company = company,
         projectLink = projectLink,
         peopleLink = peopleLink,
+        calendar = calendar,
+        alertMinutes = alertMinutes,
+        travelMinutes = travelMinutes,
+        url = url,
     )
 }

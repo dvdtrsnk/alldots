@@ -78,6 +78,27 @@ sealed interface ItemDetailsAction {
     /** Makes the project or the people follow their source again. */
     data class Relink(val value: LinkedValue) : ItemDetailsAction
 
+    /**
+     * A new start of an event on [date], at [time] (`HH:mm`) unless it is `null`; the event lasts as long as it did,
+     * past midnight and over days too.
+     */
+    data class SetStart(val date: String, val time: String?) : ItemDetailsAction
+
+    /** A new end of an event on [date], at [time] unless it is `null`; it stays after the start. */
+    data class SetEnd(val date: String, val time: String?) : ItemDetailsAction
+
+    /** How many minutes before its start an event alerts; `null` is no alert. */
+    data class SetAlert(val minutes: Int?) : ItemDetailsAction
+
+    /** The minutes of travel before an event; `null` is none. */
+    data class SetTravel(val minutes: Int?) : ItemDetailsAction
+
+    /** The link of an event; empty is none. */
+    data class SetUrl(val url: String) : ItemDetailsAction
+
+    /** Puts an event on the calendar [calendarId]. */
+    data class SelectCalendar(val calendarId: String) : ItemDetailsAction
+
     /** Moves the item to the trash. */
     data object Delete : ItemDetailsAction
 

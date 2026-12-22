@@ -93,4 +93,12 @@ data class ItemDetailsState(
     val canHaveSubtasks: Boolean = false,
     /** The tasks below the task, each under its parent; empty until [ItemDetailsAction.LoadSubtasks] asked for them. */
     val subtasks: List<SubtaskRow> = emptyList(),
+    /** The calendar of an event. */
+    val calendar: EntityRef? = null,
+    /** Minutes before the start an event alerts, `null` for no alert. */
+    val alertMinutes: Int? = null,
+    /** Minutes of travel before an event, `null` for none. */
+    val travelMinutes: Int? = null,
+    /** The link of an event. */
+    val url: String = "",
 )
