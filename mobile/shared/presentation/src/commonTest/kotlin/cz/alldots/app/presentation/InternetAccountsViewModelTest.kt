@@ -16,6 +16,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -139,6 +140,21 @@ class InternetAccountsViewModelTest : MainDispatcherTest() {
         sync.raise(setOf(SyncTopic.MAIL_ACCOUNTS))
         runCurrent()
         assertEquals(3, boxes.list.count)
+    }
+
+    @Test fun `the list the server answered behind a kept one is shown once the window is told`() = runTest(dispatcher) {
+        val renamed = internetAccount("a").let { it.copy(mailbox = it.mailbox.copy(name = "Private")) }
+        val boxes = ScriptedInternetAccountRepository(
+            list = MailCall(mailContent(listOf(internetAccount("a"))), mailContent(listOf(renamed))),
+        )
+        val told = MutableSharedFlow<Unit>()
+        val vm = InternetAccountViewModelFactory(boxes, ScriptedMailboxRepository(), indexHistory(), sync, told)
+            .accountsViewModel()
+        runCurrent()
+        told.emit(Unit)
+        runCurrent()
+        assertEquals("Private", vm.state.value.accounts.single().name)
+        vm.close()
     }
 
     @Test fun `failures are an error and retry recovers and a failed refresh keeps the list`() = runTest(dispatcher) {
