@@ -137,6 +137,13 @@ class FakeNotePages : NotePageRepository {
             put(itemId, NoteDocument.markdown(blocks))
         }
 
+    /** Puts the blocks of the pages at the end of `p1`, as the server puts them back into the page above. */
+    override suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit> =
+        answer("restore ${pageItemIds.joinToString()}") {
+            val links = pageItemIds.joinToString("\n\n") { "[Restored](alldots://page/$it)" }
+            put("p1", "${markdown["p1"]}\n\n$links")
+        }
+
     override suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit> =
         answer("rename $pageItemId $title") { }
 

@@ -52,6 +52,18 @@ class NoteEditorUndoTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `an undo keeps what the page got since the change, such as a subpage`() = runTest(dispatcher) {
+        val vm = noteViewModel().also { runCurrent() }
+        typed(vm, 1, "First draft")
+        pages.put("p1", "${pages.markdown["p1"]}\n\n[Trip](alldots://page/t1)")
+
+        undo.undo()
+        runCurrent()
+
+        assertEquals("$NOTE_PAGE\n\n[Trip](alldots://page/t1)", pages.markdown["p1"])
+        vm.close()
+    }
+
     @Test fun `the undo still works once the editor is closed`() = runTest(dispatcher) {
         val vm = noteViewModel().also { runCurrent() }
         typed(vm, 1, "First draft")

@@ -49,7 +49,10 @@ internal class NotePageStore(
     var itemId: String? = null
         private set
     private var etag: String? = null
-    private var saved = ""
+
+    /** The Markdown the page was read or written with last. */
+    var saved = ""
+        private set
     private var origin = NoteSource.NONE
 
     /** Whether the server holds no block of the page yet: it shows its blocks only once a write put them there. */

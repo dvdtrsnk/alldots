@@ -87,6 +87,19 @@ class HttpNotePageRepositoryTest {
     }
 
     @Test
+    fun subpagesAreTakenOutOfTheTrashAndOneThatIsNotRestoredIsRefused() = runTest {
+        val recorder = Recorder { json("""{"results":[{"id":"p9","status":"restored"}]}""") }
+
+        assertEquals(RepositoryResult.Content(Unit), repository(recorder).restoreSubpages(listOf("p9")))
+        assertEquals("/api/trash/restore", recorder.requests.single().url.encodedPath)
+        assertEquals(JsonObject(mapOf("itemIds" to JsonArray(listOf(JsonPrimitive("p9"))))), recorder.bodyJson())
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.REJECTED),
+            repository(recorder).restoreSubpages(listOf("p9", "p8")),
+        )
+    }
+
+    @Test
     fun aRefusedOperationIsAFailureWithItsKind() = runTest {
         val recorder = Recorder { json("""{"error":"not found"}""", HttpStatusCode.NotFound) }
 

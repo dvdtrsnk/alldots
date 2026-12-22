@@ -103,6 +103,26 @@ class NoteEditorHistoryTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `undo of a deleted subpage takes it out of the trash once the deletion was written`() =
+        runTest(dispatcher) {
+            pages.put("p1", "One\n\n[Trip](alldots://page/t1)")
+            val vm = editor()
+            vm.onAction(NoteEditorAction.Delete(listOf(vm.block(1).id)))
+            vm.onAction(NoteEditorAction.Undo)
+            assertEquals(NoteEditorBlockType.PAGE, vm.block(1).type)
+            vm.onAction(NoteEditorAction.Delete(listOf(vm.block(1).id)))
+            settle()
+            assertEquals("One", pages.markdown["p1"])
+
+            vm.onAction(NoteEditorAction.Undo)
+            runCurrent()
+
+            assertEquals(listOf("restore t1"), pages.calls.filter { it.startsWith("restore") })
+            assertEquals("t1", vm.block(1).pageId)
+            assertEquals(false, vm.state.value.working)
+            vm.close()
+        }
+
     @Test fun `a new edit ends the redo`() = runTest(dispatcher) {
         val vm = editor()
         vm.type(1, "Other")

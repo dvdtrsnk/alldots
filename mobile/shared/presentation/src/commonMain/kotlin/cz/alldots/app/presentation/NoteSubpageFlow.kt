@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.note.NoteBlock
+import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NoteStructure
 import kotlinx.coroutines.Job
@@ -64,6 +65,19 @@ internal class NoteSubpageFlow(
                 }
             }
             if (store.refresh()) placeCopies(before, last + 1 + local.size - before.size)
+        }
+    }
+
+    /** The subpages of [next] that the page does not hold any more: their blocks were deleted and written since. */
+    fun trashedIn(next: List<NoteBlock>): List<String> =
+        (next.mapNotNull { it.pageId }.toSet() - NoteDocument.pageIds(store.saved)).toList()
+
+    /** Takes [pageIds] out of the trash, whose blocks the server puts back into the page. */
+    fun restore(pageIds: List<String>) = working {
+        store.persisted() ?: return@working
+        when (val restored = answer { pages.restoreSubpages(pageIds) }) {
+            is Answer.Rejected -> fail(restored)
+            is Answer.Done -> store.refresh()
         }
     }
 

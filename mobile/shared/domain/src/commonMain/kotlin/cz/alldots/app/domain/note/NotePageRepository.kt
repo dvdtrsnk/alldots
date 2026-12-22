@@ -50,5 +50,11 @@ interface NotePageRepository {
     /** Copies the subpage [pageItemId] with every page under it; the copy's block goes right after the original. */
     suspend fun duplicateSubpage(pageItemId: String): RepositoryResult<Unit>
 
+    /**
+     * Takes the subpages [pageItemIds] out of the trash; the server puts their blocks back where they were in the page
+     * above. Refused when one of them is not in the trash.
+     */
+    suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit>
+
     suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit>
 }

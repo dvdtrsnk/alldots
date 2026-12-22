@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.JournalRepository
@@ -81,6 +82,22 @@ class HttpNotePageRepository(
 
     override suspend fun duplicateSubpage(pageItemId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Post, "/api/items/$pageItemId/page/duplicate", body = "{}").ignoreBody()
+
+    override suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit> {
+        val body = buildJsonObject { put("itemIds", JsonArray(pageItemIds.map(::JsonPrimitive))) }
+        val sent = api.send(HttpMethod.Post, "/api/trash/restore", body = body.toString())
+        return when (val answer = sent.decode<AccountRestoreDto>()) {
+            is RepositoryResult.Failure -> answer
+            is RepositoryResult.Content -> {
+                val restored = answer.value.results.filter { it.status == "restored" }.map { it.id }
+                if (restored.containsAll(pageItemIds)) {
+                    RepositoryResult.Content(Unit)
+                } else {
+                    RepositoryResult.Failure(FailureKind.REJECTED)
+                }
+            }
+        }
+    }
 
     override suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit> =
         api.send(
