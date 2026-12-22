@@ -242,15 +242,13 @@ private extension SharedCollectionMappingTests {
             search: "web",
             quickFilters: [SharedSDK.QuickFilterChip(key: "active", label: "Active")],
             selectedQuickFilter: "active",
-            sorts: [SharedSDK.SortChoice(axis: .date, name: "Date")],
-            selectedSort: .date,
-            descending: true,
+            sorts: [SharedSDK.SortChoice(axis: .date, name: "Date")], selectedSort: .date, descending: true,
             layouts: [.list, .board],
             layout: .board,
             sections: [
                 SharedSDK.CollectionSection(
-                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row], icon: nil,
-                    tree: []
+                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row],
+                    icon: nil, tree: []
                 )
             ],
             filterSheet: sheet(),
