@@ -3,8 +3,8 @@
 The native Alldots apps. Kotlin Multiplatform shares everything from the screen
 ViewModels down (presentation, domain, data and core), and each platform renders
 those ViewModels with its own UI toolkit: Jetpack Compose on Android, and SwiftUI on
-Apple, where one codebase builds both the iOS/iPadOS app and a native macOS app (not
-Mac Catalyst) from the same targets.
+Apple, where the iOS/iPadOS app and the native macOS app (not Mac Catalyst) are two
+targets with user interfaces of their own and one bundle identifier.
 
 The apps hold placeholder screens only. The Home tab lists the five items of
 `InMemoryPlaceholderRepository` and opens an item's detail; the Settings tab has an
