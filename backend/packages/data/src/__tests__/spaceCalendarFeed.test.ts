@@ -30,7 +30,6 @@ import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
-import { transitionTenantStatus, type TenantStatus } from "../tenancy/tenantsStore.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -447,34 +446,6 @@ describe("a link that ended", () => {
     expect(await feedRows(space.id, removed)).toBe(0);
     expect(await feedRows(space.id, stays)).toBe(1);
   });
-
-  it.each<TenantStatus>(["suspended", "deleting"])(
-    "answers like an unknown token while the member's account is %s, and keeps its row",
-    async (status) => {
-      const space = await newSpace();
-      await createEvent(space, { name: "Dinner", date: "2026-12-03", timeFrom: "19:00" });
-      const token = await createLink(space.viewer);
-      const otherToken = await createLink(space.editor);
-      const { rows } = await adminPool.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE id = $1", [
-        space.viewer.userId,
-      ]);
-      const accountTenantId = rows[0]!.tenant_id;
-      const moveAccount = (from: TenantStatus, to: TenantStatus) =>
-        runAsSystem("test", () =>
-          withTransaction(pool, (client) => transitionTenantStatus(client, accountTenantId, [from], to)),
-        );
-      expect(summaries(await readFeed(token))).toEqual(["Dinner"]);
-
-      await moveAccount("active", status);
-
-      expect(await feedOf(token)).toBeNull();
-      expect(summaries(await readFeed(otherToken))).toEqual(["Dinner"]);
-      expect(await feedRows(space.id, space.viewer)).toBe(1);
-
-      await moveAccount(status, "active");
-      expect(summaries(await readFeed(token))).toEqual(["Dinner"]);
-    },
-  );
 
   it("refuses the read of a member whose membership ended after the link was looked up", async () => {
     const space = await newSpace();

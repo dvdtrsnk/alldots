@@ -908,8 +908,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 - The reminders feed (`GET /api/calendar/reminders`, `calendar/remindersFeedRouteHandler.ts`) lists stored rows and
   the occurrences of raw-rule series; the virtual occurrences of a `recurrence` series are not listed. Its candidate
   read reaches past the requested window by the longest alert plus travel time the Events write rules allow, so an
-  Event that far after the window still reminds within it. An Event whose `cancelled` is set is not listed, nor is any
-  occurrence of a cancelled series.
+  Event that far after the window still reminds within it. An Event whose `cancelled` is set is not listed, nor is a
+  virtual occurrence of such a series; a stored occurrence follows its own `cancelled`.
 - Reminders hooks fire on a value change of `date`, `endDate`, `timeFrom`, `alertMinutes`, `travelMinutes`,
   `notifications`, `alarm`, `status`, `timeZone`, `recurrenceRule`, `exceptionDates`, `cancelled` on Events/Tasks (judged against the hook context's `previous`), on calendar `notify`, on
   tenant `timezone`, and on trash/restore. Defaults and transform-set `null`s on create are not changes.
