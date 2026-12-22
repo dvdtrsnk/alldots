@@ -7,7 +7,8 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
 
     // MARK: - Windows
     /// The same screen models over the same data for one of several windows of an app that shares one factory: the
-    /// objects given to Semp in one of them are not in the others.
+    /// objects given to Semp in one of them are not in the others. Such a window shows the overview all the time, so its
+    /// overview follows the mail on the server too.
     func forWindow() -> any ScreenModelFactory
 
     // MARK: - Live updates

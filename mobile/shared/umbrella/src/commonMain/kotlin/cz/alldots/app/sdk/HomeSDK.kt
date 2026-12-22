@@ -217,6 +217,7 @@ class HomeSDK(
         auth,
         auth.api.changes.events,
         auth.api.enabledAppModules,
+        syncChanges.changes(SyncTopic.MAIL_THREADS),
     )
 
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
@@ -254,6 +255,9 @@ class HomeSDK(
     fun homeViewModel(): HomeViewModel = viewModels.homeViewModel()
 
     fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
+
+    /** The overview for a window that shows it all the time; its unread mail follows the server too. */
+    fun lastingOverviewViewModel(): OverviewViewModel = overviewViewModels.lastingOverviewViewModel()
 
     fun searchViewModel(): SearchViewModel = overviewViewModels.searchViewModel()
 
