@@ -1,0 +1,226 @@
+import Combine
+import CoreKit
+import MacKit
+import SwiftUI
+
+typealias MailThreadsStore = ScreenStore<MailThreadsState, MailThreadsAction, MailThreadsEffect>
+typealias MailThreadStore = ScreenStore<MailThreadState, MailThreadAction, MailThreadEffect>
+typealias MailDraftsStore = ScreenStore<MailDraftsState, MailDraftsAction, Never>
+typealias MailFoldersStore = ScreenStore<MailFoldersState, MailFoldersAction, MailFoldersEffect>
+
+/// A list of threads and its name, nil for the mail as a whole, or the unsent drafts of every mailbox.
+struct MailPlace: Hashable {
+
+    /// `start` is then that of no list the page shows.
+    static var drafts: MailPlace { MailPlace(title: mailText("mail.drafts.title"), isDrafts: true) }
+
+    var start = MailListStart()
+    var title: String?
+    var isDrafts = false
+}
+
+/// The conversation that is open beside the list.
+struct MailOpenThread {
+
+    let id: String
+    let store: MailThreadStore
+}
+
+/// What the three columns of the mail share: the list that is shown, the threads selected in it and the conversation
+/// that is open. It decides only what is on screen; what a thread is and what happens to it is the shared layer's.
+@MainActor
+final class MailWorkspace: ObservableObject {
+
+    // MARK: - Dependencies
+    private let models: any ScreenModelFactory
+    /// How long the arrow keys rest on a thread before it opens, because opening marks it read.
+    private let openingDelay: Duration
+
+    // MARK: - Published Properties
+    @Published private(set) var place: MailPlace
+    @Published private(set) var threads: MailThreadsStore
+    @Published private(set) var open: MailOpenThread?
+    @Published var cursor = MacListCursor<String>()
+
+    // MARK: - Properties
+    /// The row of the open thread as the list last had it. Reading a thread takes it out of a list of unread ones, and
+    /// the row must not vanish from under the person who reads it.
+    private var openRow: OpenRow?
+    /// The threads this page moved, whose place the next one takes.
+    private var leaving: Set<String> = []
+    private var opening: Task<Void, Never>?
+    /// The page reads the stores through the workspace, so a change of theirs is one of the workspace.
+    private var threadsChanges: AnyCancellable?
+    private var openChanges: AnyCancellable?
+
+    private struct OpenRow {
+
+        let thread: MailThreadItem
+        let index: Int
+        let view: [String?]
+    }
+
+    // MARK: - Init
+    init(place: MailPlace, models: any ScreenModelFactory, openingDelay: Duration = .milliseconds(220)) {
+        self.models = models
+        self.place = place
+        self.openingDelay = openingDelay
+        threads = ScreenStore(models.makeMailThreads(start: place.start))
+        followThreads()
+    }
+
+    // MARK: - Reading
+    /// The rows of the list, with the open thread in its place also when the list lost it.
+    var rows: [MailThreadItem] {
+        var rows = threads.state.threads
+        guard let openRow, openRow.view == threads.state.view, !leaving.contains(openRow.thread.id),
+            !rows.contains(where: { $0.id == openRow.thread.id })
+        else { return rows }
+        rows.insert(openRow.thread.read(), at: min(openRow.index, rows.count))
+        return rows
+    }
+
+    /// The threads a command is for: the selected ones, or the open one.
+    var targets: [String] {
+        let selected = cursor.selection(in: rows.map(\.id))
+        return selected.isEmpty ? (open.map { [$0.id] } ?? []) : selected
+    }
+
+    // MARK: - Places
+    func show(_ place: MailPlace) {
+        guard place != self.place else { return }
+        self.place = place
+        threads = ScreenStore(models.makeMailThreads(start: place.start))
+        followThreads()
+        cursor.clear()
+        close()
+    }
+
+    // MARK: - Selecting
+    func click(_ id: String, modifiers: NSEvent.ModifierFlags) {
+        cursor.click(id, in: rows.map(\.id), modifiers: modifiers)
+        follow(after: .zero)
+    }
+
+    /// The keyboard moved the cursor.
+    func moved() { follow(after: openingDelay) }
+
+    func clearSelection() {
+        cursor.clear()
+        close()
+    }
+
+    /// Opens the thread `id` at once, selected alone.
+    func select(_ id: String?) {
+        cursor.select(id)
+        follow(after: .zero)
+    }
+
+    /// The conversation follows a single selection; of several threads the page shows how many there are.
+    private func follow(after delay: Duration) {
+        opening?.cancel()
+        guard cursor.selected.count == 1, let id = cursor.selected.first else { return }
+        guard id != open?.id else { return }
+        guard delay > .zero else { return show(thread: id) }
+        opening = Task { [weak self] in
+            guard (try? await Task.sleep(for: delay)) != nil else { return }
+            self?.show(thread: id)
+        }
+    }
+
+    private func show(thread id: String) {
+        openRow = nil
+        remember(id, in: threads.state.threads)
+        let store = ScreenStore(models.makeMailThread(threadId: id))
+        openChanges = store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        open = MailOpenThread(id: id, store: store)
+    }
+
+    private func followThreads() {
+        threadsChanges = threads.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+    }
+
+    private func close() {
+        opening?.cancel()
+        openChanges = nil
+        openRow = nil
+        open = nil
+    }
+
+    private func remember(_ id: String, in rows: [MailThreadItem]) {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        openRow = OpenRow(thread: rows[index], index: index, view: threads.state.view)
+    }
+
+    // MARK: - List
+    /// The rows of the list changed from `old`, by a command of this page, by the person elsewhere or by new mail.
+    func rowsChanged(from old: [MailThreadItem], to new: [MailThreadItem]) {
+        let ids = new.map(\.id)
+        if let open {
+            if let row = new.first(where: { $0.id == open.id }) {
+                if let openRow, openRow.thread.conversation != row.conversation { open.store.send(.refresh) }
+                remember(open.id, in: new)
+            } else if leaving.contains(open.id) {
+                cursor.follow(from: old.map(\.id), to: ids)
+                close()
+                if let next = cursor.current { select(next) }
+            }
+        }
+        leaving.formIntersection(ids)
+        cursor.follow(from: old.map(\.id), to: rows.map(\.id))
+        // A search or a filter that holds the open thread too shows which one it is.
+        if cursor.selected.isEmpty, let open, ids.contains(open.id) { cursor.select(open.id) }
+    }
+
+    /// A change of the list did not go through, so the threads it was for stay.
+    func refused() { leaving = [] }
+
+    // MARK: - Commands
+    func move(_ ids: [String], _ move: MailThreadMove) {
+        guard !ids.isEmpty else { return }
+        let old = rows
+        leaving.formUnion(ids)
+        // The list has no row left that could go when it had lost the open thread before.
+        if old != rows { rowsChanged(from: old, to: rows) }
+        threads.send(.move(threadIds: ids, move))
+    }
+
+    func setRead(_ ids: [String], _ read: Bool) { threads.send(.setRead(threadIds: ids, read)) }
+
+    func setFlagged(_ ids: [String], _ flagged: Bool) { threads.send(.setFlagged(threadIds: ids, flagged)) }
+}
+
+// MARK: - View
+extension MailThreadsState {
+
+    /// What the list shows, by its search and filters; nothing while another view of it loads.
+    fileprivate var view: [String?] {
+        guard phase == .content else { return ["loading"] }
+        return ["\(filter)", search, mailboxId, projectId, String(includeSubprojects)]
+    }
+}
+
+// MARK: - Rows
+extension MailThreadItem {
+
+    /// What a new message or a draft changes, and reading, flagging or filing does not.
+    fileprivate var conversation: [String] { [lastMessageAt, String(messageCount), String(hasSempDraft)] }
+
+    fileprivate func read() -> MailThreadItem {
+        MailThreadItem(
+            threadId: threadId, subject: subject, lastMessageAt: lastMessageAt, senderName: senderName,
+            senderAddress: senderAddress, senderRelationship: senderRelationship, messageCount: messageCount,
+            preview: preview, hasAttachment: hasAttachment, unread: false, flagged: flagged,
+            mailboxNames: mailboxNames, projectName: projectName, companyName: companyName,
+            hasSempDraft: hasSempDraft, fromSubproject: fromSubproject
+        )
+    }
+
+    /// The name the row says, the address of a sender without one.
+    var sender: String { senderName.isEmpty ? senderAddress : senderName }
+
+    /// The thread for Semp.
+    var sempTarget: SempTarget {
+        SempTarget(kind: .mail, title: subject, meta: senderName, mailThreadId: threadId)
+    }
+}
