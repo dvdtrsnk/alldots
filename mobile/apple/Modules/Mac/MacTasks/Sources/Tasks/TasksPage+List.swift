@@ -43,7 +43,6 @@ extension TasksPage {
                 // A row that left the list hands the cursor on by itself; the peek stays on what the person is editing.
                 if old.current.map(rowIds.contains) ?? true { showInPeek(new) }
             }
-            .onChange(of: state.tab) { _, _ in pendingTab = nil }
             .onChange(of: state.groups) { _, groups in showArrivals(in: groups) }
             .modifier(TasksKeys(page: self))
         }

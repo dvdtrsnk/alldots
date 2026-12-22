@@ -73,7 +73,9 @@ struct WritingField: NSViewRepresentable {
         view.isEditable = context.environment.isEnabled
         // Replacing the text would end what an input method is composing.
         if view.string != text, !view.hasMarkedText() { view.replaceText(text) }
-        if isFocused != view.isFocused { view.setFocus(isFocused) }
+        if let focused = context.coordinator.focus.order(owner: isFocused, field: view.isFocused) {
+            view.setFocus(focused)
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: WritingTextView, context: Context) -> CGSize? {
@@ -84,6 +86,27 @@ struct WritingField: NSViewRepresentable {
     }
 }
 
+// MARK: - Focus
+/// Who moves the keyboard when a field and its owner say different things. Each hears of the other a moment later, so
+/// only a wish that is new counts. What the owner still says after the field lost the keyboard by itself, as when its
+/// page goes behind another one, is no wish: answering it would take the keyboard back, and the two would go on
+/// correcting each other without end.
+struct FocusAgreement {
+
+    /// What the owner last asked for or was told.
+    private var known = false
+
+    /// What the field is to do about the keyboard, nil for nothing.
+    mutating func order(owner: Bool, field: Bool) -> Bool? {
+        guard owner != known else { return nil }
+        known = owner
+        return owner == field ? nil : owner
+    }
+
+    /// The owner was told what became of the keyboard.
+    mutating func told(_ focused: Bool) { known = focused }
+}
+
 // MARK: - Coordinator
 extension WritingField {
 
@@ -92,6 +115,7 @@ extension WritingField {
 
         // MARK: - Properties
         var parent: WritingField
+        var focus = FocusAgreement()
         /// The typing of a field is undone in the field; the changes it makes are the app's to undo.
         private let undo = UndoManager()
 
@@ -104,7 +128,10 @@ extension WritingField {
         func focusChanged(to focused: Bool) {
             guard parent.isFocused != focused else { return }
             // The keyboard also moves while SwiftUI updates, when no state may change.
-            Task { @MainActor in self.parent.isFocused = focused }
+            Task { @MainActor in
+                focus.told(focused)
+                parent.isFocused = focused
+            }
         }
 
         func commandReturn() -> Bool {

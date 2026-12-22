@@ -17,6 +17,8 @@ struct TasksPage: View {
     var undoManager
     @Environment(\.accessibilityReduceMotion)
     var reduceMotion
+    @Environment(\.macPageIsActive)
+    private var isActive
 
     // MARK: - State
     @State var cursor = MacListCursor<String>()
@@ -74,6 +76,8 @@ struct TasksPage: View {
                 case .openDetails(let id): navigator.open(.item(kind: .task, id: id), .peek)
                 }
             }
+            // A page behind another one stays alive for a while; what its card holds is saved as the person leaves it.
+            .onChange(of: isActive) { _, active in if !active { commit() } }
             .onLeaving {
                 following?.cancel()
                 commit()
@@ -89,15 +93,20 @@ struct TasksPage: View {
 private extension TasksPage {
 
     @ViewBuilder var content: some View {
-        switch state.phase {
-        case .loading: MacStatusView(.loading)
-        case .failure(let failure): MacStatusView(.failure(failure) { store.send(.retry) })
-        case .content:
+        if case .loading = state.phase {
+            MacStatusView(.loading)
+        } else {
             VStack(spacing: 0) {
+                // A list that did not load leaves the way to the other ones.
                 toolbar
-                list
+                if case .failure(let failure) = state.phase {
+                    MacStatusView(.failure(failure) { store.send(.retry) })
+                } else {
+                    list
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onChange(of: state.tab) { _, _ in pendingTab = nil }
         }
     }
 
