@@ -23,6 +23,8 @@ final class TimelineDayView: NSView {
     private let isInWeek: Bool
     /// The blocks from the lowest to the topmost, as they are drawn.
     private var layouts: [(layout: CalendarBlockLayout, range: ClosedRange<Int>)] = []
+    /// Kept while the content stays: an element nobody holds is gone before it is asked anything.
+    private var elements: [CalendarElement]?
     var open: (@MainActor (CalendarItem) -> Void)?
 
     // MARK: - Init
@@ -57,14 +59,16 @@ final class TimelineDayView: NSView {
     }
 
     private func layOut() {
+        elements = nil
         layouts = content.items
-            .filter { !$0.allDay && $0.startMinutes != nil }
+            .filter { !$0.allDay }
             .sorted { ($0.depth, $0.startMinutes ?? 0, $0.key) < ($1.depth, $1.startMinutes ?? 0, $1.key) }
-            .map { item in
-                let start = item.startMinutes ?? 0
-                let end = max(item.endMinutes ?? start, start)
-                let frame = metrics.frame(of: item, start: start, end: end, width: bounds.width)
-                return (CalendarBlockLayout(item: item, frame: frame), start...end)
+            .compactMap { item in
+                guard let range = item.drawnRange else { return nil }
+                let frame = metrics.frame(
+                    of: item, start: range.lowerBound, end: range.upperBound, width: bounds.width
+                )
+                return (CalendarBlockLayout(item: item, frame: frame), range)
             }
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
@@ -182,6 +186,14 @@ final class TimelineDayView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     override func accessibilityChildren() -> [Any]? {
+        if isAccessibilityHidden() { return [] }
+        if let elements { return elements }
+        let made = makeElements()
+        elements = made
+        return made
+    }
+
+    private func makeElements() -> [CalendarElement] {
         layouts.map { layout, _ in
             let item = layout.item
             return CalendarElement(

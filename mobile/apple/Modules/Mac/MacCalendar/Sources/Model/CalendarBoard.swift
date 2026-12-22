@@ -167,6 +167,7 @@ extension CalendarBoard {
             let first = item.allDay ? max(item.firstDay ?? day, min(day, item.lastDay ?? day)) : item.firstDay ?? day
             let moved = Selection(key: item.key, id: item.id, day: day == selection.day ? day : first)
             if moved != selection { self.selection = moved }
+            if isOpen, moved.day != selection.day { reveal(moved.day) }
             return
         }
         // Gone from a day that is known: deleted, or on a calendar that is hidden now.

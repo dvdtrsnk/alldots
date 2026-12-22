@@ -11,6 +11,9 @@ struct TimelineScrollGesture {
     }
 
     var axis: Axis?
+    /// The events before the axis was known. The scroll view takes a whole movement for itself once it hears of its
+    /// beginning, so it hears of it only when the hours are what moves.
+    var held: [NSEvent] = []
     var travel = CGSize.zero
     /// The run of days it began on.
     var origin: CalDay?
@@ -90,10 +93,11 @@ extension CalendarTimelineView {
         switch gesture.axis {
         case .days: scrollDays(event)
         case .strip: scrollStrip(by: event.scrollingDeltaY)
-        case .hours: scroll.scrollWheel(with: event)
-        case nil:
-            // The scroll view hears of a movement from its beginning, or it would not carry it on.
-            if event.phase.contains(.began) || event.phase.contains(.mayBegin) { scroll.scrollWheel(with: event) }
+        case .hours:
+            let held = gesture.held
+            gesture.held = []
+            (held + [event]).forEach(scroll.scrollWheel)
+        case nil: gesture.held.append(event)
         }
     }
 

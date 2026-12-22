@@ -37,4 +37,15 @@ final class CalendarDraftTests: XCTestCase {
         XCTAssertEqual(metrics.minutes(at: 9_999), CalendarFormats.minutesPerDay)
         XCTAssertEqual(TimelineMetrics.snapped(608), 615)
     }
+
+    func testAMovedEventIsDrawnToItsOwnEndAndNotToTheOneWorkedOutBefore() {
+        let item = { (endDate: String?) in
+            CalendarItem(
+                id: "a", kind: .event, title: "a", color: "", date: self.day.key, endDate: endDate, allDay: false,
+                startMinutes: 1065, endMinutes: 1080, hasEnd: true, timeFrom: 1065, timeTo: 1170
+            )
+        }
+        XCTAssertEqual(item(nil).drawnRange, 1065...1170)
+        XCTAssertEqual(item((day + 1).key).drawnRange, 1065...1080)
+    }
 }

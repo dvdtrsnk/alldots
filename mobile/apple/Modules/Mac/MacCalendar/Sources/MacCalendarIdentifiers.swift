@@ -20,6 +20,7 @@ enum MacCalendarIdentifiers {
 
     // MARK: - Grids
     static let grid = "calendar.grid"
+    static let hook = "calendar.popover"
     static let year = "calendar.year"
     static let miniMonth = "calendar.miniMonth"
     static let side = "calendar.side"

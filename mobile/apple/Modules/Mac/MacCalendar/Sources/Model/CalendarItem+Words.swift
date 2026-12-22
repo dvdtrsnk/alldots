@@ -26,6 +26,14 @@ extension CalendarItem {
     /// The last day the item is on.
     var lastDay: CalDay? { endDate.flatMap(CalDay.init(key:)) ?? firstDay }
 
+    /// The minutes of its day the item is drawn over. Its own end goes before the one the server works out, which stays
+    /// the old one for a moment after the event was moved.
+    var drawnRange: ClosedRange<Int>? {
+        guard let startMinutes else { return nil }
+        let own = hasEnd && endDate == nil ? timeTo : nil
+        return startMinutes...max(own ?? endMinutes ?? startMinutes, startMinutes)
+    }
+
     /// The title on one line.
     var shownTitle: String {
         let line = title.split(whereSeparator: \.isNewline).joined(separator: " ")

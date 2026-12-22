@@ -40,6 +40,8 @@ final class CalendarMonthWeekView: NSView {
     private(set) var content: Content
     private var shown: [CalendarBar] = []
     private var left: [Int] = []
+    /// Kept while the content stays: an element nobody holds is gone before it is asked anything.
+    private var elements: [CalendarElement]?
     var open: (@MainActor (CalendarItem, CalDay) -> Void)?
     var openDay: (@MainActor (CalDay) -> Void)?
 
@@ -64,6 +66,7 @@ final class CalendarMonthWeekView: NSView {
     }
 
     private func fit() {
+        elements = nil
         (shown, left) = content.lanes.fitted(lines: lines, columns: 7)
         needsDisplay = true
     }
@@ -235,6 +238,13 @@ final class CalendarMonthWeekView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     override func accessibilityChildren() -> [Any]? {
+        if let elements { return elements }
+        let made = makeElements()
+        elements = made
+        return made
+    }
+
+    private func makeElements() -> [CalendarElement] {
         let numbers = (0..<7).map { column in
             let day = content.monday + column
             return CalendarElement(

@@ -92,8 +92,12 @@ extension CalendarBoard {
 
     private func escape() -> Bool {
         if timeline?.cancelDrag() == true || month?.cancelDrag() == true { return true }
-        guard selection != nil || draft != nil else { return false }
-        closeAll()
+        // First what stands beside the item closes, then the item is let go of.
+        if isOpen || draft != nil || listedDay != nil {
+            closeAll()
+            return true
+        }
+        guard selection != nil else { return false }
         selection = nil
         return true
     }

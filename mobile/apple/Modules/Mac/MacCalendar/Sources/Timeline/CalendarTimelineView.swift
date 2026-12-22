@@ -29,7 +29,7 @@ final class CalendarTimelineView: NSView {
     let span: Int
 
     // MARK: - Views
-    let scroll = NSScrollView()
+    let scroll = TimelineHoursScroll()
     let document = CalendarFlippedView()
     let grid = TimelineGridView()
     let nowLine = TimelineNowLine()
@@ -111,6 +111,10 @@ final class CalendarTimelineView: NSView {
         refresh()
         // The hours are placed once today is known, on what the calendar opens at.
         if !hasPlacedHours, bounds.height > 0 { placeHours() }
+        // An edit beside the item moved it out of the visible hours: they follow it, and what stands beside it stays.
+        if new.isAnchored, new.version != old.version, let key = new.selectedKey, let day = new.selectedDay {
+            reveal(key, on: day)
+        }
         tellAnchor()
     }
 
@@ -222,7 +226,11 @@ final class CalendarTimelineView: NSView {
         let width = dayWidth
         let place = { (day: CalDay) in ((CGFloat(day.number) - self.position) * width).rounded() }
         let height = metrics.height
+        let shown = shownDays
         for (day, view) in days {
+            // The runs made ahead beside the one in view are nobody's to read yet.
+            view.setAccessibilityHidden(!shown.contains(day))
+            headers[day]?.setAccessibilityHidden(!shown.contains(day))
             let leading = place(day)
             view.frame = CGRect(x: leading, y: 0, width: place(day + 1) - leading, height: height)
             headers[day]?.frame = CGRect(
@@ -230,6 +238,7 @@ final class CalendarTimelineView: NSView {
             )
         }
         for (first, strip) in strips {
+            strip.setAccessibilityHidden(!shown.overlaps(first...(first + (span - 1))))
             let leading = place(first)
             let needed = CGFloat(strip.laneCount) * TimelineMetrics.barPitch + 3
             strip.frame = CGRect(
@@ -240,7 +249,7 @@ final class CalendarTimelineView: NSView {
         nowLine.frame = CGRect(
             x: 0, y: metrics.y(input.now) - 5, width: columnsClip.bounds.width, height: 10
         )
-        let isTodayShown = shownDays.contains(input.today)
+        let isTodayShown = shown.contains(input.today)
         nowLine.isHidden = !isTodayShown
         nowLine.today = isTodayShown ? place(input.today)...place(input.today + 1) : nil
     }
@@ -268,6 +277,13 @@ final class CalendarTimelineView: NSView {
         grid.frame = document.bounds
         columnsClip.frame = CGRect(x: gutter, y: 0, width: width, height: metrics.height)
     }
+}
+
+/// The scroll of the hours. It handles each event as it comes: the scroll view's own way takes the events after the
+/// first out of the queue, and with them a movement across that follows, which is the timeline's.
+final class TimelineHoursScroll: NSScrollView {
+
+    override static var isCompatibleWithResponsiveScrolling: Bool { false }
 }
 
 /// A view that measures from its top.

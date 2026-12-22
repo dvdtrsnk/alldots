@@ -26,6 +26,7 @@ final class CalendarElement: NSAccessibilityElement {
         }
         super.init()
         setAccessibilityRole(.button)
+        setAccessibilityEnabled(true)
         setAccessibilityIdentifier(identifier)
         setAccessibilityLabel(label)
         setAccessibilityValue(value)

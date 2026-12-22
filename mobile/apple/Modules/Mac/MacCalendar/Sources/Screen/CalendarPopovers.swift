@@ -26,13 +26,17 @@ struct CalendarPopovers: View {
             .frame(width: max(anchor.width, 1), height: max(anchor.height, 1))
             .padding(.leading, max(anchor.minX, 0))
             .padding(.top, max(anchor.minY, 0))
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
         }
     }
 
+    /// What a popover hangs on. The content of a popover belongs to the element it hangs on, so without one VoiceOver
+    /// would not find it.
+    private var hook: some View {
+        Color.clear.accessibilityElement().accessibilityIdentifier(MacCalendarIdentifiers.hook)
+    }
+
     private var details: some View {
-        Color.clear.macPopover(
+        hook.macPopover(
             isPresented: Binding(
                 get: { showsDetails && board.isOpen && board.selectedItem != nil && board.mode != .year },
                 set: { if !$0 { board.isOpen = false } }
@@ -55,7 +59,7 @@ struct CalendarPopovers: View {
     }
 
     private var form: some View {
-        Color.clear.macPopover(
+        hook.macPopover(
             isPresented: Binding(get: { board.isDraftOpen }, set: { if !$0 { board.leaveNewItem() } }),
             edge: .trailing,
             width: Self.width
@@ -66,7 +70,7 @@ struct CalendarPopovers: View {
 
     @ViewBuilder private var list: some View {
         if let day = board.listedDay, board.mode == .month {
-            Color.clear.macPopover(
+            hook.macPopover(
                 isPresented: Binding(get: { board.listedDay != nil }, set: { if !$0 { board.listedDay = nil } }),
                 edge: .trailing,
                 width: 280

@@ -9,6 +9,8 @@ final class TimelineHeaderDayView: NSView {
     var isToday = false { didSet { if isToday != oldValue { needsDisplay = true } } }
     /// A single day is named in full.
     private let isAlone: Bool
+    /// Kept while the content stays: an element nobody holds is gone before it is asked anything.
+    private var elements: [CalendarElement]?
     var open: (@MainActor () -> Void)?
 
     // MARK: - Init
@@ -28,7 +30,10 @@ final class TimelineHeaderDayView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func setFrameSize(_ newSize: NSSize) {
-        if newSize != frame.size { needsDisplay = true }
+        if newSize != frame.size {
+            elements = nil
+            needsDisplay = true
+        }
         super.setFrameSize(newSize)
     }
 
@@ -62,6 +67,14 @@ final class TimelineHeaderDayView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     override func accessibilityChildren() -> [Any]? {
+        if isAccessibilityHidden() { return [] }
+        if let elements { return elements }
+        let made = makeElements()
+        elements = made
+        return made
+    }
+
+    private func makeElements() -> [CalendarElement] {
         [CalendarElement(
             MacCalendarIdentifiers.header(day.key), label: CalendarFormats.fullDay(day), frame: bounds, in: self
         ) { [weak self] in self?.open?() }]
@@ -93,6 +106,8 @@ final class TimelineStripView: NSView {
 
     // MARK: - Properties
     private(set) var content: Content
+    /// Kept while the content stays: an element nobody holds is gone before it is asked anything.
+    private var elements: [CalendarElement]?
     var open: (@MainActor (CalendarItem) -> Void)?
     private var columnWidth: CGFloat { bounds.width / CGFloat(content.columns) }
 
@@ -111,6 +126,7 @@ final class TimelineStripView: NSView {
     func show(_ content: Content) {
         guard content != self.content else { return }
         self.content = content
+        elements = nil
         needsDisplay = true
     }
 
@@ -122,7 +138,10 @@ final class TimelineStripView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func setFrameSize(_ newSize: NSSize) {
-        if newSize != frame.size { needsDisplay = true }
+        if newSize != frame.size {
+            elements = nil
+            needsDisplay = true
+        }
         super.setFrameSize(newSize)
     }
 
@@ -195,6 +214,14 @@ final class TimelineStripView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     override func accessibilityChildren() -> [Any]? {
+        if isAccessibilityHidden() { return [] }
+        if let elements { return elements }
+        let made = makeElements()
+        elements = made
+        return made
+    }
+
+    private func makeElements() -> [CalendarElement] {
         content.lanes.bars.map { bar in
             CalendarElement(
                 MacCalendarIdentifiers.item(bar.item.id), label: bar.item.spoken, frame: frame(of: bar), in: self

@@ -28,6 +28,8 @@ final class CalendarEditor: ObservableObject, Identifiable {
     // MARK: - Published Properties
     @Published private var typed: [Field: String] = [:]
     @Published private(set) var isClosed = false
+    /// The texts on their way to the shared details.
+    private var sent: [Field: String] = [:]
     private var waiting: [ItemDetailsAction] = []
     private var following: AnyCancellable?
 
@@ -36,8 +38,9 @@ final class CalendarEditor: ObservableObject, Identifiable {
         self.kind = kind
         self.key = key
         store = Store(model)
-        following = store.$state.map(\.askingScope).removeDuplicates().sink { [weak self] isAsking in
-            if !isAsking { self?.sendWaiting() }
+        following = store.$state.sink { [weak self] state in
+            self?.settle(state)
+            if !state.askingScope { self?.sendWaiting() }
         }
     }
 
@@ -45,29 +48,45 @@ final class CalendarEditor: ObservableObject, Identifiable {
     func text(_ field: Field) -> String { typed[field] ?? stored(field) }
 
     func binding(_ field: Field) -> Binding<String> {
-        Binding(get: { self.text(field) }, set: { self.typed[field] = $0 })
+        Binding(get: { self.text(field) }, set: { if $0 != self.text(field) { self.typed[field] = $0 } })
     }
 
-    private func stored(_ field: Field) -> String {
+    private func stored(_ field: Field) -> String { stored(field, in: store.state) }
+
+    private func stored(_ field: Field, in state: ItemDetailsState) -> String {
         switch field {
-        case .title: store.state.title
-        case .place: store.state.place
-        case .url: store.state.url
-        case .notes: store.state.description
+        case .title: state.title
+        case .place: state.place
+        case .url: state.url
+        case .notes: state.description
         }
     }
 
-    /// Writes what was typed into `field`; an emptied title is no title, so the stored one comes back.
+    /// Writes what was typed into `field`; an emptied title is no title, so the stored one comes back. The text stays
+    /// in the field until the shared details have it: with their old text back for a moment, the field would take that
+    /// for typed and write it over the new one.
     func commit(_ field: Field) {
         guard let text = typed[field] else { return }
-        typed[field] = nil
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != stored(field) else { return }
+        let isEmptied = field == .title && trimmed.isEmpty
+        guard !isEmptied, trimmed != sent[field] ?? stored(field) else {
+            if sent[field] == nil { typed[field] = nil }
+            return
+        }
+        sent[field] = trimmed
         switch field {
-        case .title: if !trimmed.isEmpty { enqueue(.setTitle(trimmed)) }
+        case .title: enqueue(.setTitle(trimmed))
         case .place: enqueue(.setPlace(trimmed))
         case .url: enqueue(.setUrl(trimmed))
         case .notes: enqueue(.setDescription(trimmed))
+        }
+    }
+
+    /// Lets go of a text the details now hold, and of every sent one when a change was refused.
+    private func settle(_ state: ItemDetailsState) {
+        for (field, text) in sent where state.notice != nil || stored(field, in: state) == text {
+            sent[field] = nil
+            if typed[field]?.trimmingCharacters(in: .whitespacesAndNewlines) == text { typed[field] = nil }
         }
     }
 
