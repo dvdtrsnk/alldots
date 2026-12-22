@@ -7,14 +7,14 @@ public protocol MacWorkKeeping: AnyObject {
 
     /// Whether something would be lost if the app ended now.
     var hasWork: Bool { get }
-    /// Saves it before the app ends; false when the person decided to stay.
+    /// Saves it before the app or the session ends; false when the person decided to stay.
     func finish() async -> Bool
-    /// The person signed out: what is theirs leaves the screen.
+    /// The session is over: what is of the person leaves the screen, and nothing of it may come back.
     func sessionEnded()
 }
 
-/// The work of every area that is open outside the pages. The app asks it before it quits and tells it when the session
-/// ends.
+/// The work of every area that is open outside the pages. The app asks it before it quits or signs the person out,
+/// and tells it when the session ended.
 @MainActor
 public final class MacOpenWork {
 
@@ -38,6 +38,12 @@ public final class MacOpenWork {
             guard await keeper.finish() else { return false }
         }
         return true
+    }
+
+    /// Runs `end`, which quits or signs the person out, once the work is saved; not when the person decided to stay.
+    @discardableResult
+    public func finish(then end: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { if await finish() { end() } }
     }
 
     public func sessionEnded() { keepers.forEach { $0.sessionEnded() } }

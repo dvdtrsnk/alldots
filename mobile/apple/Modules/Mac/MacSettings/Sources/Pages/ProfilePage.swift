@@ -23,7 +23,9 @@ struct ProfilePage: View {
         .confirmationDialog(
             Text("profile.signOut.confirm", bundle: .module), isPresented: $confirmsSignOut, titleVisibility: .visible
         ) {
-            Button(role: .destructive) { store.send(.signOut) } label: { Text("profile.signOut", bundle: .module) }
+            Button(role: .destructive) { MacOpenWork.shared.finish { store.send(.signOut) } } label: {
+                Text("profile.signOut", bundle: .module)
+            }
         } message: {
             if state.unsentChanges > 0 {
                 Text(verbatim: SettingsWords.text("profile.signOut.unsent", state.unsentChanges))

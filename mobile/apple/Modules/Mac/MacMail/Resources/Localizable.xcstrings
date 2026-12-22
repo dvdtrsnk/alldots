@@ -406,13 +406,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Přesto ukončit"
+            "value" : "Odejít bez uložení"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quit Anyway"
+            "value" : "Leave Without Saving"
           }
         }
       }
@@ -422,13 +422,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V konceptech není. Když teď aplikaci ukončíš, přijdeš o to, co máš napsané."
+            "value" : "V konceptech není. Když teď odejdeš, přijdeš o to, co máš napsané."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It is not in the drafts. If you quit now, what you wrote is lost."
+            "value" : "It is not in the drafts. If you leave now, what you wrote is lost."
           }
         }
       }

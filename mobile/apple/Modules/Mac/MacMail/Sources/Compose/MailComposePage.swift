@@ -14,7 +14,9 @@ struct MailComposePage: View {
     // MARK: - Init
     init(start: MailComposeStart, models: any ScreenModelFactory, close: @escaping () -> Void) {
         self.close = close
-        _composition = StateObject(wrappedValue: MailComposition(start: start, models: models))
+        _composition = StateObject(
+            wrappedValue: MailComposeWindows.shared.following(MailComposition(start: start, models: models))
+        )
     }
 
     // MARK: - Body

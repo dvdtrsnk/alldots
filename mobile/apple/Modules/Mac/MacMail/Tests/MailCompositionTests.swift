@@ -93,6 +93,51 @@ final class MailCompositionTests: XCTestCase {
         XCTAssertEqual(composition.typed[.blindCopy], "c@")
     }
 
+    // MARK: - The end of the app or the session
+    func testAMessageInAPageIsSavedBeforeTheEnd() async {
+        let work = MacOpenWork()
+        let windows = MailComposeWindows(openWork: work)
+        var state = editing
+        state.savePhase = .saved
+        let composition = windows.following(await composition(state, start: .draft(draftId: "d1")))
+        XCTAssertFalse(work.hasWork)
+        composition.text = "Ahoj"
+        XCTAssertTrue(work.hasWork)
+        let isSaved = await work.finish()
+        XCTAssertTrue(isSaved)
+        XCTAssertEqual(model.actions, [.saveDraft(subject: "Re: Nabídka", body: "Ahoj", close: false)])
+    }
+
+    func testAMessageOnItsWayOutIsWaitedForBeforeTheEnd() async {
+        var state = editing
+        state.sendPhase = .sending
+        let composition = await composition(state, start: .draft(draftId: "d1"))
+        composition.text = "Ahoj"
+        let saving = Task { await composition.saveToDrafts() }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.actions, [])
+        state.sendPhase = .sent
+        model.publish(state)
+        let isSaved = await saving.value
+        XCTAssertTrue(isSaved)
+        XCTAssertEqual(model.actions, [])
+    }
+
+    func testAMessageDoesNotComeBackAfterTheSession() async {
+        let work = MacOpenWork()
+        let windows = MailComposeWindows(openWork: work)
+        let composition = windows.following(await composition(editing, start: .draft(draftId: "d1")))
+        composition.text = "Ahoj"
+        work.sessionEnded()
+        // Its page goes away only after the session ended.
+        windows.keep(composition)
+        XCTAssertFalse(work.hasWork)
+        XCTAssertTrue(composition.isFinished)
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.actions, [])
+        XCTAssertFalse(NSApp.windows.contains { $0.delegate === windows })
+    }
+
     // MARK: - Keeping
     private func keeping(_ composition: MailComposition, then act: () async -> Void) async -> Bool {
         let kept = Task { await composition.keep() }
