@@ -107,11 +107,12 @@ class DetailRepositories(val attendance: EventAttendanceRepository, val habits: 
  * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
  * the server holds, unless another write is under way, which brings the item itself. Moving a personal event into a
  * space and accepting its merge wait for the edits before them and are not sent after one that failed
- * ([ItemDetailsWrites]). Text typed into a field arrives only when it is committed. A change of the title, the place or
- * the time of an occurrence of a repeating event first asks whether it is for this occurrence alone or for the later
- * ones too, and is written once it is answered; for the later ones, the series is split at the occurrence. A change of
- * the title, the place or the time is told to the calendar ([CalendarChanges.edits]) as it is made and again when its
- * write ended or failed, so the calendar shows it as the sheet does.
+ * ([ItemDetailsWrites]); until they end no edit is taken, and a notice says so. Text typed into a field arrives only
+ * when it is committed. A change of the title, the place or the time of an occurrence of a repeating event first asks
+ * whether it is for this occurrence alone or for the later ones too, and is written once it is answered; for the later
+ * ones, the series is split at the occurrence. A change of the title, the place or the time is told to the calendar
+ * ([CalendarChanges.edits]) as it is made and again when its write ended or failed, so the calendar shows it as the
+ * sheet does.
  *
  * The item is read again whenever the server reports a change of the calendar or the invitations, or the window
  * learns of a change made outside it ([ItemChanges.elsewhere]; the window's own writes, this sheet's included, are not
@@ -271,10 +272,12 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.Retry -> load(silent = false)
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null, bindingRefused = false) }
             ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
-            ItemDetailsAction.Delete -> delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
-            ItemDetailsAction.DeleteFollowing -> delete(undoable = false) { dependencies.items.deleteFollowing(it) }
+            ItemDetailsAction.Delete ->
+                if (staying()) delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
+            ItemDetailsAction.DeleteFollowing ->
+                if (staying()) delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             // The change was asked for while the person could still make it: a locked sheet only ends the question.
-            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeUnless { locked })
+            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeUnless { locked || !staying() })
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
@@ -298,8 +301,19 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse,
             is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
-            -> edit(action)
+            -> if (staying()) edit(action)
         }
+    }
+
+    /**
+     * Whether the event stays where it is. While a share or an accepted merge takes it out of the personal calendar, or
+     * once one did, a change could only wait for it and then find the event gone, so the person is told that it was not
+     * made.
+     */
+    private fun staying(): Boolean {
+        val leaving = share?.leaving == true || merge?.merging == true
+        if (leaving) update { it.copy(notice = FailureKind.REJECTED) }
+        return !leaving
     }
 
     private fun edit(action: ItemDetailsAction) {

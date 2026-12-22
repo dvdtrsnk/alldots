@@ -983,9 +983,9 @@ calendar that takes changes and `shareSpaces` lists the spaces the person owns o
 of the sheet before it and names the event they left, then goes out last (above); after an edit that failed it is not
 sent and the notice of that edit stays. A refusal (`EventShareRefusal`) is in `shareRefusal` and leaves the event as it
 was; success emits `SharedToSpace`, which the app routes to the event sheet of the space event. While a share runs and
-after it succeeded, a read that no longer finds the personal event does not close the sheet; when the share ends in a
-refusal or a failure, the sheet makes such a read again, so an event that is gone closes it. The Apple sheet asks before
-it moves the event.
+after it succeeded, an edit or a delete asked for in the sheet is not made and shows the `REJECTED` notice, and a read
+that no longer finds the personal event does not close the sheet; when the share ends in a refusal or a failure, the
+sheet makes such a read again, so an event that is gone closes it. The Apple sheet asks before it moves the event.
 
 A personal event that looks like an event of one of the person's spaces has a merge proposal, which the Podrobnosti
 sheet offers; nothing merges until the person accepts it. The sheet of a personal event reads
@@ -996,8 +996,9 @@ item, and `ItemDetailsState.mergeProposals` names the space and its event for ea
 `spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept or a dismissal while
 one runs is dropped. While an accept runs, a read that no longer finds the personal event does not close the sheet.
 `DismissMerge` calls `.../dismiss`, where a `404` counts as dismissed, and removes the proposal. Neither write is
-queued; an accept waits for the edits of the sheet and goes out last, as sharing does. The Apple sheet shows "This looks
-like <event> in <space>" with "Merge", which asks first, and "Keep apart".
+queued; an accept waits for the edits of the sheet and goes out last, as sharing does, and the sheet takes no edit
+meanwhile either. The Apple sheet shows "This looks like <event> in <space>" with "Merge", which asks first, and "Keep
+apart".
 
 The settings of a space list its members as the server has them (`SpacesRepository.currentMembers`, past the kept
 answer), while names and the member picker read the kept list (`members`). A `404` to an action on a member or an

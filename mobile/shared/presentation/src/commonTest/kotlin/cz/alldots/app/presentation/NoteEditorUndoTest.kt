@@ -8,6 +8,128 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+private const val TRIP = "[Trip](alldots://page/t1)"
+
+/**
+ * A step from [before] to [sent] on a page another member wrote in since: [page], which its undo turns into [undone]
+ * and its redo back.
+ */
+private class BesideCase(
+    val name: String,
+    val before: String,
+    val sent: String,
+    val page: String,
+    val undone: String,
+)
+
+private val BESIDE = listOf(
+    BesideCase(
+        "a subpage above a changed block",
+        before = "Intro\n\nPlan",
+        sent = "Intro\n\n# Plan",
+        page = "Intro\n\n$TRIP\n\n# Plan",
+        undone = "Intro\n\n$TRIP\n\nPlan",
+    ),
+    BesideCase(
+        "a subpage above a longer text",
+        before = "Intro\n\nPlan",
+        sent = "Intro\n\nPlan the trip",
+        page = "Intro\n\n$TRIP\n\nPlan the trip",
+        undone = "Intro\n\n$TRIP\n\nPlan",
+    ),
+    BesideCase(
+        "a text above another one",
+        before = "Intro\n\nPlan",
+        sent = "Intro\n\nBuy milk",
+        page = "Intro\n\nFrom B\n\nBuy milk",
+        undone = "Intro\n\nFrom B\n\nPlan",
+    ),
+    BesideCase(
+        "blocks around an added one",
+        before = "Intro\n\nEnd",
+        sent = "Intro\n\nMine\n\nEnd",
+        page = "Intro\n\nAbove by B\n\nMine\n\n$TRIP\n\nEnd",
+        undone = "Intro\n\nAbove by B\n\n$TRIP\n\nEnd",
+    ),
+    BesideCase(
+        "a block where one was deleted",
+        before = "Intro\n\nMine\n\nEnd",
+        sent = "Intro\n\nEnd",
+        page = "Intro\n\nFrom B\n\nEnd",
+        undone = "Intro\n\nMine\n\nFrom B\n\nEnd",
+    ),
+    BesideCase(
+        "one of two changed blocks moved apart",
+        before = "One\n\nTwo",
+        sent = "First\n\nSecond",
+        page = "First\n\nFrom B\n\nSecond",
+        undone = "One\n\nFrom B\n\nTwo",
+    ),
+    BesideCase(
+        "a line continued after a word completed",
+        before = "Mi",
+        sent = "Milk",
+        page = "Milk and eggs",
+        undone = "Mi and eggs",
+    ),
+    BesideCase(
+        "a line continued after a word replaced",
+        before = "First idea",
+        sent = "First draft",
+        page = "First draft and more by B",
+        undone = "First idea and more by B",
+    ),
+    BesideCase(
+        "an added line continued",
+        before = "Intro",
+        sent = "Intro\n\nMilk",
+        page = "Intro\n\nMilk and eggs",
+        undone = "Intro\n\nand eggs",
+    ),
+    BesideCase(
+        "a line with a changed emoji and format continued",
+        before = "Trip 😀 with Eva",
+        sent = "Trip 😁 with **Eva**",
+        page = "Trip 😁 with **Eva** and Jan",
+        undone = "Trip 😀 with Eva and Jan",
+    ),
+    BesideCase(
+        "a changed block made a heading",
+        before = "Plan",
+        sent = "Plan the trip",
+        page = "# Plan the trip",
+        undone = "# Plan",
+    ),
+    BesideCase(
+        "a changed list item ticked",
+        before = "- [ ] Milk\n- [ ] Eggs",
+        sent = "- [ ] Oat milk\n- [ ] Eggs",
+        page = "- [x] Oat milk\n- [ ] Eggs",
+        undone = "- [x] Milk\n- [ ] Eggs",
+    ),
+    BesideCase(
+        "a changed line rewritten",
+        before = "First idea",
+        sent = "First draft",
+        page = "Something else by B",
+        undone = "Something else by B",
+    ),
+    BesideCase(
+        "a changed word rewritten",
+        before = "The first idea",
+        sent = "The first draft",
+        page = "The first version",
+        undone = "The first version",
+    ),
+    BesideCase(
+        "an added line made a subpage",
+        before = "Intro",
+        sent = "Intro\n\nIdea",
+        page = "Intro\n\n[Idea](alldots://page/t2)",
+        undone = "Intro\n\n[Idea](alldots://page/t2)",
+    ),
+)
+
 /** What the writes of the note editor leave in the undo center. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteEditorUndoTest : NoteEditorTest() {
@@ -79,6 +201,22 @@ class NoteEditorUndoTest : NoteEditorTest() {
             assertEquals("Above by B\n\n$mine$theirs\n\nLater by B", pages.markdown["p1"])
             vm.close()
         }
+
+    @Test fun `undo and redo change only this person's blocks beside another member's`() = runTest(dispatcher) {
+        BESIDE.forEach { case ->
+            pages.put("p1", case.page)
+            val step = UndoCenter()
+            NoteUndo(pages, step).written("p1", case.before, case.sent)
+
+            step.undo()
+            runCurrent()
+            assertEquals(case.undone, pages.markdown["p1"], "undo: ${case.name}")
+            step.redo()
+            runCurrent()
+
+            assertEquals(case.page, pages.markdown["p1"], "redo: ${case.name}")
+        }
+    }
 
     @Test fun `undo of a merged write keeps what the merge brought in`() = runTest(dispatcher) {
         val kinds = mutableListOf<UndoKind>()

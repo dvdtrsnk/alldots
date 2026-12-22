@@ -334,6 +334,24 @@ class ItemDetailsShareTest : MainDispatcherTest() {
 
     private val occurrence = onAccountCalendar.copy(id = "e1@2026-12-24", series = SeriesPlace("e1", "2026-12-24"))
 
+    @Test fun `a change asked for while a share runs is not made and says so`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        events.gate = gate
+        val vm = open()
+        vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
+        runCurrent()
+        val sharing = vm.state.value
+
+        vm.onAction(ItemDetailsAction.SetDescription("Agenda"))
+        runCurrent()
+        assertEquals(sharing.copy(notice = FailureKind.REJECTED), vm.state.value)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(fake.updates.isEmpty())
+        vm.close()
+    }
+
     @Test fun `a share asked for while an edit runs goes out after it with the id the edit left`() =
         runTest(dispatcher) {
             val order = recordOrder()

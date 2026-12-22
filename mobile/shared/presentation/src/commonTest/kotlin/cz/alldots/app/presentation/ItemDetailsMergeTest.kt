@@ -292,6 +292,73 @@ class ItemDetailsMergeTest : MainDispatcherTest() {
             }
         }
 
+    @Test fun `a change asked for while an accepted merge runs is not made and says so`() = runTest(dispatcher) {
+        val actions = listOf(
+            ItemDetailsAction.SetTitle("Moved"),
+            ItemDetailsAction.SetDescription("Agenda"),
+            ItemDetailsAction.Delete,
+            ItemDetailsAction.DeleteFollowing,
+        )
+        actions.forEach { action ->
+            val answer = CompletableDeferred<Unit>()
+            merges.onAccept = {
+                answer.await()
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            val vm = open()
+            vm.onAction(ItemDetailsAction.AcceptMerge("m1"))
+            runCurrent()
+            val merging = vm.state.value
+
+            vm.onAction(action)
+            runCurrent()
+            assertEquals(merging.copy(notice = FailureKind.REJECTED), vm.state.value, "$action")
+
+            answer.complete(Unit)
+            runCurrent()
+            assertTrue(fake.updates.isEmpty(), "$action")
+            assertTrue(fake.deleted.isEmpty() && fake.deletedFollowing.isEmpty(), "$action")
+            vm.close()
+        }
+    }
+
+    @Test fun `a change can be made again once the merge did not happen`() = runTest(dispatcher) {
+        merges.onAccept = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        val vm = open()
+        vm.onAction(ItemDetailsAction.AcceptMerge("m1"))
+        runCurrent()
+
+        vm.onAction(ItemDetailsAction.SetTitle("Moved"))
+        runCurrent()
+
+        assertEquals(1, fake.updates.size)
+        assertEquals("Moved", vm.state.value.title)
+        vm.close()
+    }
+
+    @Test fun `a question open when a merge is accepted ends without a change`() = runTest(dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        merges.onAccept = {
+            answer.await()
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        }
+        val vm = open(event.copy(id = "e1@2026-10-02", series = SeriesPlace("e1", "2026-10-02")))
+        val title = vm.state.value.title
+        vm.onAction(ItemDetailsAction.SetTitle("Moved"))
+        assertTrue(vm.state.value.askingScope)
+        vm.onAction(ItemDetailsAction.AcceptMerge("m1"))
+        runCurrent()
+
+        vm.onAction(ItemDetailsAction.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
+        answer.complete(Unit)
+        runCurrent()
+
+        assertFalse(vm.state.value.askingScope)
+        assertEquals(title, vm.state.value.title)
+        assertTrue(fake.updates.isEmpty() && fake.updatesFollowing.isEmpty())
+        vm.close()
+    }
+
     @Test fun `a merge accepted while a split of the series runs goes out after it`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         fake.onUpdateFollowing = { item, _ ->
