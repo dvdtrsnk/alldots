@@ -8,10 +8,7 @@ import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
-import {
-  createEndEventSeriesRouteHandler,
-  createSplitEventSeriesRouteHandler,
-} from "../calendar/eventSeriesRouteHandlers.js";
+import { createSplitEventSeriesRouteHandler } from "../calendar/eventSeriesRouteHandlers.js";
 import { serveSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import { createCalendarFeedLinkReplaceRouteHandler } from "../calendar/spaceCalendarFeedLinkRouteHandlers.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
@@ -356,15 +353,6 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
       );
       await acceptMergeProposal(pool, person.userId, idRow.parse(rows[0]).id);
     },
-
-    end: (world: BoundWorld, person: Person, seriesId: string, from: string) =>
-      as(world, person, () =>
-        createEndEventSeriesRouteHandler(pool)({
-          params: { seriesId },
-          body: { from },
-          identity: { user: { id: person.userId } },
-        }),
-      ),
 
     split: (world: BoundWorld, person: Person, seriesId: string, body: { from: string; to?: string }) =>
       as(world, person, () =>

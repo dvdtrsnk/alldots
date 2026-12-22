@@ -192,18 +192,17 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   a lock, since they hold the series row and the bound sync locks the binding first.
   - `POST /api/events/series/:seriesId/end` `{ from }` (`200 { ended: true }`): a `from` on or before the first day
     trashes the series row as a delete of it does; otherwise the series' `recurrenceEnd` becomes the day before `from`
-    (an earlier end stays) and its live occurrence items for `from` and later are trashed, each by its `occurrenceDate`
-    or, when it has none, as a provider's exception, the day of its `recurrenceId`. A repeated call, also for a series
-    already trashed, changes nothing and answers the same.
+    (an earlier end stays) and its live occurrence items with `occurrenceDate >= from` are trashed. A repeated call,
+    also for a series already trashed, changes nothing and answers the same.
   - `POST /api/events/series/:seriesId/split` `{ from, to? }`: a `from` on or before the first day with `to` absent or
     equal answers `200` with the series row, which the client then edits. Otherwise it answers `201` with a new series
     starting on `to` (`from` when absent): the series' user fields (as materialization copies them, `endDate` keeping
     the length), edges without invitations and, in a space, each member's own values, the rule moved by `to - from` days
     (each weekday by that many days modulo 7, month dates clamped to 1..31) and `recurrenceEnd` moved alike. The live
-    occurrence items for `from` and later, chosen as above, move to it, their `occurrenceDate`, `date`, `endDate` and
-    the day of a `recurrenceId` they kept from an ended binding by as many days, and the old series ends the day before
-    `from`, or is trashed when the new one replaces all of it. The `nextOccurrenceDate` of the new series and of a kept
-    old one is recomputed. A `from` after the series' `recurrenceEnd` is `400` on `from`.
+    occurrence items with `occurrenceDate >= from` move to it, their `occurrenceDate`, `date`, `endDate` and the day of
+    a `recurrenceId` they kept from an ended binding by as many days, and the old series ends the day before `from`, or
+    is trashed when the new one replaces all of it. The `nextOccurrenceDate` of the new series and of a kept old one is
+    recomputed. A `from` after the series' `recurrenceEnd` is `400` on `from`.
 - A synced series may carry a raw `recurrenceRule` (RRULE text) and its `exceptionDates` instead of `recurrence`.
   It is expanded by `expandRecurringSeries` (`calendar/recurrenceExpansion.ts`, shared with subscribed events) in
   the series' zone, without the starts `exceptionDates` names; a rule outside the supported subset, or a zone that
@@ -587,13 +586,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     and clears its `cancelled` and `occurrenceDate`: the provider wins over a local edit, `alertMinutes` and private
     details stay unwritten as above, and the item keeps its id, page and edges.
   - A deletion of a bound remote event (a provider deletion, a full fetch that no longer lists it, or a cancellation the
-    adapter reports as a deletion) seen through the `sourceOfTruth` binding sets `cancelled` on its space Event and, for
-    a series master or a single Event, on the exceptions of its series too, ends every binding of the Event (`state`
-    `ended`) and deletes the states of the series. The
-    Event is not trashed, keeps its edges, and no `calendar_event_cancelled` notice is written. The Event entry of the
-    timeline then has the status `cancelled` and the feed writes `STATUS:CANCELLED`. A deleted exception is marked and
-    its own state deleted; the bindings stay. An exception deleted together with its series cancels nothing by itself:
-    the series' step decides, and deletes the exceptions' states also when the binding had ended meanwhile.
+    adapter reports as a deletion) seen through the `sourceOfTruth` binding, unless it is a move of a series master or
+    single Event (*A move between the source member's own calendars*), sets `cancelled` on its space Event and, for a
+    series master or a single Event, on the exceptions of its series too, ends every binding of the Event (`state`
+    `ended`) and deletes the states of the series. The Event is not trashed, keeps its edges, and no
+    `calendar_event_cancelled` notice is written. The Event entry of the timeline then has the status `cancelled` and
+    the feed writes `STATUS:CANCELLED`. A deleted exception is marked and its own state deleted; the bindings stay. An
+    exception deleted together with its series cancels nothing by itself: the series' step decides, and deletes the
+    exceptions' states also when the binding had ended meanwhile.
   - The deletion of a series master or single Event holds the Event's `sourceOfTruth` rows, ended ones included, `FOR
     UPDATE` after the membership (`lockSourceRows`). A cancellation then locks the Event's other active bindings in id
     order (`lockActiveEventBindings`) before it writes an item, because a member's sync holds its binding while it waits

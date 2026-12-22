@@ -445,49 +445,6 @@ describe("the page of an occurrence of a bound series", () => {
   });
 });
 
-describe("a provider's exception once no calendar is its series' source", () => {
-  /** The provider moved `DAY`, which a member had opened, and the next week's untouched day; then the binding ended. */
-  async function endedSeries() {
-    const world = await worlds.newWorld();
-    const { seriesId, remoteId } = await worlds.attachOwnRecurrence(world, world.a);
-    await worlds.openOccurrence(world, world.b, seriesId, DAY);
-    for (const day of [DAY, "2026-12-16"]) world.a.fake.putEvent("work", exceptionOf(remoteId, day));
-    await worlds.pass(world.a);
-    const exceptions = (await worlds.occurrencesOf(seriesId)).map((item) => item.id);
-    expect(exceptions).toHaveLength(2);
-    world.a.fake.removeCalendar("work");
-    await worlds.pass(world.a);
-    return { world, seriesId, exceptions };
-  }
-
-  it.each([
-    { title: "on the same days", to: undefined, days: [DAY, "2026-12-16"] },
-    { title: "to other days", to: "2026-12-10", days: ["2026-12-10", "2026-12-17"] },
-  ])("moves with a split of the series $title", async ({ to, days }) => {
-    const { world, seriesId, exceptions } = await endedSeries();
-
-    const { item: later } = await worlds.split(world, world.b, seriesId, { from: DAY, ...(to && { to }) });
-
-    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
-    const moved = await worlds.occurrencesOf(later.id);
-    expect(moved.map((item) => item.id)).toEqual(exceptions);
-    expect(moved.map((item) => item.properties.date).sort()).toEqual(days);
-    expect(moved.map((item) => item.properties.recurrenceId).sort()).toEqual(days.map((day) => `${day}T09:00`));
-    expect(await shown(world)).toEqual(["2026-12-02 09:00", ...days.map((day) => `${day} 10:00`)]);
-  });
-
-  it("goes with the days an end of the series removes", async () => {
-    const { world, seriesId, exceptions } = await endedSeries();
-
-    await worlds.end(world, world.b, seriesId, "2026-12-16");
-
-    const left = await onlyOccurrence(seriesId);
-    expect(exceptions).toContain(left.id);
-    expect(left.properties.recurrenceId).toBe(`${DAY}T09:00`);
-    expect(await shown(world)).toEqual(["2026-12-02 09:00", `${DAY} 10:00`]);
-  });
-});
-
 describe("the provider moves a bound series to another zone", () => {
   it("and a stored occurrence that followed it shows at the instant of the other days", async () => {
     const world = await worlds.newWorld();
