@@ -30,12 +30,22 @@ internal class MailSempDraftFlow(
         is MailThreadAction.EditDraft -> edit(action.body)
     }
 
-    /** The draft [emailId] if an agent made it; the person's own drafts are not offered as a reply. */
-    suspend fun read(emailId: String): MailDraft? =
-        (mailAttempt { drafts.read(emailId) } as? RepositoryResult.Content)?.value?.takeIf { it.isOfferable() }
+    /**
+     * The draft [emailId] of the thread if an agent made it; the person's own drafts are not offered as a reply. One
+     * that could not be read is the draft that is shown already, over which the person may be typing.
+     */
+    suspend fun read(emailId: String): MailDraft? {
+        val answer = mailAttempt { drafts.read(emailId) }
+        return when {
+            answer is RepositoryResult.Content -> answer.value.takeIf { it.isOfferable() }
+            answer.isGone() -> null
+            else -> draft
+        }
+    }
 
     /** Takes the draft a load of the thread found and answers the one to show. */
     fun show(loaded: MailDraft?): MailDraft? {
+        if (loaded == draft) return loaded
         if (loaded != null || !isGiven) {
             draft = loaded
             isGiven = false

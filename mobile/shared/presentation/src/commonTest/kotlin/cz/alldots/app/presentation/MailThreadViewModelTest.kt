@@ -38,6 +38,27 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         ),
     )
 
+    @Test fun `a reload keeps the draft of Semp that it could not read and drops one that is gone`() =
+        runTest(dispatcher) {
+            val drafts = ScriptedMailDraftRepository(
+                read = MailCall(
+                    mailContent(mailDraft()),
+                    mailFailure(FailureKind.UNAVAILABLE),
+                    crashes(),
+                    mailFailure(FailureKind.NOT_FOUND),
+                ),
+            )
+            val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts)
+            runCurrent()
+            val shown = (1..3).map {
+                vm.onAction(MailThreadAction.Reload)
+                runCurrent()
+                vm.state.value.draft?.id
+            }
+            assertEquals(listOf("d1", "d1", null), shown)
+            vm.close()
+        }
+
     @Test fun `a thread that stays open follows its changes without marking itself read`() = runTest(dispatcher) {
         for ((follows, reads) in listOf(true to 2, false to 1)) {
             val sync = SyncChanges()
