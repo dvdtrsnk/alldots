@@ -212,11 +212,11 @@ function toReminder(
   notifyByCalendar: ReadonlyMap<string, boolean>,
   clock: CalendarClock,
 ): { entry: UpcomingReminder; fireMillis: number } | null {
-  // Trashed rows are not selected; a cancelled occurrence is a trashed occurrence item, so neither flag is ever set.
+  // Trashed rows are not selected. An Event its provider cancelled stays live and carries the status.
   const state = {
     calendarNotify: item.calendarId === null ? true : (notifyByCalendar.get(item.calendarId) ?? true),
     trashed: false,
-    cancelled: false,
+    cancelled: item.kind === "event" && item.status === "cancelled",
   };
   const input: ReminderInput =
     item.kind === "event"

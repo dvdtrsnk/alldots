@@ -24,9 +24,10 @@ function sendNotFound(res: ServerResponse): void {
 
 /**
  * `GET /api/calendar/feeds/:token`, unauthenticated by design: the token in the path is the credential of a member's
- * link to a space's calendar, compared by its hash. A token that is no link's, a malformed one and a link whose member
- * is no longer an active member of the space answer the same 404. Every well-formed token counts under `calendarFeed`
- * per hash of the token before anything is read; over the limit it answers 429 with `Retry-After`.
+ * link to a space's calendar, compared by its hash. A token that is no link's, a malformed one, a link whose member's
+ * account is not `active` and one whose member is no longer an active member of the space answer the same 404. Every
+ * well-formed token counts under `calendarFeed` per hash of the token before anything is read; over the limit it
+ * answers 429 with `Retry-After`.
  */
 export function createCalendarFeedRequestListener(pool: Pool, options: CalendarFeedRequestListenerOptions = {}) {
   const throttle = options.clientIpThrottle ?? createClientIpThrottle();

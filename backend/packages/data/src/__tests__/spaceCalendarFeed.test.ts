@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import ICAL from "ical.js";
 import { DateTime } from "luxon";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
@@ -11,15 +11,19 @@ import { hashToken } from "../auth/token.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { CALENDAR_SYNC_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
+import { logger } from "../calendar/logger.js";
 import { readSpaceCalendarFeed, serveSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import {
   createCalendarFeedLinkReplaceRouteHandler,
   createCalendarFeedLinkRevokeRouteHandler,
   createCalendarFeedLinkStatusRouteHandler,
 } from "../calendar/spaceCalendarFeedLinkRouteHandlers.js";
+import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { createSpace } from "../tenancy/createSpace.js";
@@ -36,6 +40,8 @@ pinServerDay("2026-12-01");
 
 /** The request time, which the feed counts its 30 days back and 365 days ahead from. */
 const AT = new Date("2026-12-01T08:00:00Z");
+
+const EVERY_DAY = { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] };
 
 interface Caller {
   tenantId: string;
@@ -134,6 +140,16 @@ async function readFeed(token: string): Promise<ICAL.Component[]> {
 
 const summaries = (events: ICAL.Component[]): string[] =>
   events.map((event) => z.string().parse(event.getFirstPropertyValue("summary")));
+
+/** The days from `from` to `to`, both included, that fall on one of the ISO weekdays (Monday is 1). */
+function daysBetween(from: string, to: string, weekdays: number[]): string[] {
+  const days: string[] = [];
+  const last = DateTime.fromISO(to, { zone: "utc" });
+  for (let day = DateTime.fromISO(from, { zone: "utc" }); day <= last; day = day.plus({ days: 1 })) {
+    if (weekdays.includes(day.weekday)) days.push(day.toFormat("yyyy-MM-dd"));
+  }
+  return days;
+}
 
 const feedRows = async (spaceId: string, caller?: Caller): Promise<number> =>
   Number(
@@ -265,7 +281,7 @@ describe("the feed", () => {
     const seriesUid = (
       await adminPool.query<{ uid: string }>("SELECT properties->>'icalUid' AS uid FROM items WHERE id = $1", [series])
     ).rows[0]!.uid;
-    expect(standups).toHaveLength(100);
+    expect(standups).toHaveLength(261);
     for (const standup of standups) expect(standup.getFirstPropertyValue("uid")).toBe(seriesUid);
     const originalOf = (event: ICAL.Component): string =>
       z.string().parse(event.getFirstProperty("recurrence-id")?.toICALString());
@@ -333,6 +349,62 @@ describe("the feed", () => {
     const token = await createLink(space.owner);
 
     expect(summaries(await readFeed(token))).toEqual(["Earliest", "Latest"]);
+  });
+
+  it.each([
+    { rule: { recurrence: EVERY_DAY }, weekdays: [1, 2, 3, 4, 5, 6, 7], count: 396 },
+    { rule: { recurrenceRule: "FREQ=DAILY" }, weekdays: [1, 2, 3, 4, 5, 6, 7], count: 396 },
+    {
+      rule: { recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] } },
+      weekdays: [1, 2, 3, 4, 5],
+      count: 283,
+    },
+    { rule: { recurrence: { kind: "weekdays", days: ["tue", "thu"] } }, weekdays: [2, 4], count: 113 },
+  ])("holds every occurrence of an open-ended series with $rule in the window", async ({ rule, weekdays, count }) => {
+    const space = await newSpace();
+    const properties = { name: "Repeats", date: "2026-10-05", timeFrom: "09:00", timeTo: "09:30", ...rule };
+    // Only the calendar sync writes a raw rule.
+    await inSpace(space.owner, () =>
+      withTransaction(pool, (client) =>
+        createItemWithClient(
+          client,
+          { databaseId: space.eventsDatabaseId, properties },
+          { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: ["recurrenceRule"] },
+        ),
+      ),
+    );
+
+    const events = await readFeed(await createLink(space.editor));
+
+    const shown = events.map((event) => String(event.getFirstPropertyValue("dtstart")).slice(0, 10));
+    expect(shown).toHaveLength(count);
+    expect(shown).toEqual(daysBetween("2026-11-01", "2027-12-01", weekdays));
+    const timeline = await inSpace(space.editor, () =>
+      withTransaction(pool, (client) =>
+        readCalendarTimeline(client, { from: "2026-11-01", to: "2027-12-01", shape: "full", includeSleep: false }),
+      ),
+    );
+    expect(timeline.items.filter((item) => item.kind === "event")).toHaveLength(100);
+  });
+
+  it("stops at 1000 entries of one series and logs the series without its content", async () => {
+    const space = await newSpace();
+    // Each occurrence lasts three years, so far more than a thousand of them overlap the window.
+    const series = await createEvent(space, {
+      name: "Endless retreat",
+      date: "2024-01-01",
+      endDate: "2026-12-31",
+      recurrence: EVERY_DAY,
+    });
+    const token = await createLink(space.editor);
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      expect(await readFeed(token)).toHaveLength(1000);
+      expect(warn.mock.calls.map(([fields]) => fields)).toEqual([{ seriesId: series, maxEntries: 1000 }]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("Endless retreat");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("leaves out an event the member hid, for that member only, and reads each member's own day", async () => {

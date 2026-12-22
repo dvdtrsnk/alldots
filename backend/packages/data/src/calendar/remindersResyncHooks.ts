@@ -15,6 +15,7 @@ import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
 import { enqueueRemindersResync } from "./remindersResync.js";
 import {
+  EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   EVENT_TIME_ZONE_PROPERTY_KEY,
@@ -23,8 +24,8 @@ import {
 const REMINDER_ITEM_MODULE_IDS: readonly (string | null)[] = [EVENTS_MODULE_ID, TASKS_MODULE_ID];
 
 /**
- * The inputs of `reminderFireTime.ts`, the synced Event fields that move or add a reminder in the feed, and a Task's
- * `alarm`, which changes how the phone rings its reminder.
+ * The inputs of `reminderFireTime.ts`, the synced Event fields that move, add or end a reminder in the feed, and a
+ * Task's `alarm`, which changes how the phone rings its reminder.
  */
 const FIRE_TIME_KEYS: readonly string[] = [
   "date",
@@ -38,6 +39,7 @@ const FIRE_TIME_KEYS: readonly string[] = [
   EVENT_TIME_ZONE_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  EVENT_CANCELLED_PROPERTY_KEY,
 ];
 
 const CALENDAR_NOTIFY_KEY = "notify";

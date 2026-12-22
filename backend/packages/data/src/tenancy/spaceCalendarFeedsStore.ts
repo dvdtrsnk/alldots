@@ -55,13 +55,20 @@ export async function deleteSpaceCalendarFeeds(client: PoolClient, spaceId: stri
   return result.rowCount ?? 0;
 }
 
-/** Whose link the token is; `null` for a hash no link has. */
+/**
+ * Whose link the token is; `null` for a hash no link has and while the member's own account (the tenant of their
+ * `users` row) is not `active`. The link's row stays, so it answers again once the account is `active` again.
+ */
 export async function findCalendarFeedOwner(
   client: Pool | PoolClient,
   tokenHash: string,
 ): Promise<CalendarFeedOwner | null> {
   const { rows } = await client.query<{ tenant_id: string; user_id: string }>(
-    "SELECT tenant_id, user_id FROM space_calendar_feeds WHERE token_hash = $1",
+    `SELECT f.tenant_id, f.user_id
+       FROM space_calendar_feeds f
+       JOIN users u ON u.id = f.user_id
+       JOIN tenants account ON account.id = u.tenant_id
+      WHERE f.token_hash = $1 AND account.status = 'active'`,
     [tokenHash],
   );
   const row = rows[0];
