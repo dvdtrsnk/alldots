@@ -98,10 +98,13 @@ import { createSyncUpgradeHandler } from "../syncHandler.js";
  * Two-tenant proof of the realtime surface (`WS /api/sync`) over the composition `serve.ts` builds, on
  * runtime-role pools with strict tenant-scope enforcement.
  *
- * Absence is proven without sleeping: a sentinel event is published in the checked socket's own tenant, and
- * NOTIFYs arrive over the single LISTEN connection in commit order, so anything a NOTIFY caused arrives first.
- * The doc invalidation is the exception (sent after the server re-reads the doc, up to a second late), so
- * consumers set aside such a frame of the socket's own tenant (`nextSettingAsideOwnDocEcho`).
+ * Absence is proven without sleeping: a sentinel event is published in the checked socket's own tenant once no query of
+ * the pool is outstanding, so that the publications of earlier writes, which nobody awaits, are committed before it.
+ * NOTIFYs arrive over the single LISTEN connection in commit order, so the invalidations they cause arrive before the
+ * sentinel, unless the server holds an item's frame back for a socket that is behind. A socket with no open document
+ * and no watched run can get two kinds of frame after it: a notification, sent after a read that `settleDeliveries`
+ * waits for before new sockets open, and a doc invalidation (throttled, up to a second late), which consumers set aside
+ * for the socket's own tenant (`nextSettingAsideOwnDocEcho`).
  *
  * Frames a socket sends are not ordered against that connection: the foreign frame is sent before an own
  * request whose reply is awaited, so a leaked reply is produced first. `docSync.handleBinaryFrame` checks
@@ -168,6 +171,35 @@ function parseFrame(data: RawData, isBinary: boolean): Frame {
 
 const ownedSockets = new Set<TestSocket>();
 
+/** The queries of `pool` that have not settled yet. */
+const outstandingQueries = new Set<Promise<unknown>>();
+
+/** `query`, with every promise it returns held in `outstandingQueries` until it settles. */
+function trackQueries(query: Pool["query"]): Pool["query"] {
+  return new Proxy(query, {
+    apply(target, receiver, args: unknown[]) {
+      const result: unknown = Reflect.apply(target, receiver, args);
+      if (result instanceof Promise) {
+        outstandingQueries.add(result);
+        const forget = () => outstandingQueries.delete(result);
+        void result.then(forget, forget);
+      }
+      return result;
+    },
+  });
+}
+
+/**
+ * Resolves once no query of `pool` is outstanding. It looks again after the event loop turned, so that what a settled
+ * query starts next, such as the publication of a run's following event, is waited for too.
+ */
+async function queriesSettled(): Promise<void> {
+  do {
+    await Promise.allSettled([...outstandingQueries]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  } while (outstandingQueries.size > 0);
+}
+
 class TestSocket {
   private readonly queue: Frame[] = [];
   private wake: (() => void) | null = null;
@@ -177,8 +209,6 @@ class TestSocket {
   };
   readonly closed: Promise<number>;
   ownTenantId: string | undefined;
-  /** The notification the fixture of the socket's tenant wrote, whose announcement can still be on its way. */
-  ownFixtureNotificationId: string | undefined;
 
   private constructor(private readonly ws: WebSocket) {
     ws.on("error", this.onError);
@@ -273,11 +303,9 @@ class TestSocket {
   }
 
   /**
-   * The writer announces a doc update after commit without being awaited, so an earlier case's echo is not
-   * ordered against a sentinel or reply. It is dropped only after the admin pool confirms the item belongs to
-   * the socket's tenant; another tenant's doc invalidation is returned like every other frame. The announcement of
-   * the notification the tenant's fixture wrote is set aside too: the server forwards it after reading it, which
-   * can finish after the socket of the first case connected.
+   * The server sends a doc invalidation after a throttled read of its own, so an earlier case's echo is not ordered
+   * against a sentinel, a reply or the opening of a socket. It is dropped only after the admin pool confirms the item
+   * belongs to the socket's tenant; another tenant's doc invalidation is returned like every other frame.
    */
   async nextSettingAsideOwnDocEcho(): Promise<Frame> {
     for (;;) {
@@ -289,14 +317,11 @@ class TestSocket {
       ) {
         continue;
       }
-      if (this.ownFixtureNotificationId !== undefined && announcesCreationOf(this.ownFixtureNotificationId)(frame)) {
-        continue;
-      }
       return frame;
     }
   }
 
-  /** Returns the frames before the first match; own-tenant doc echoes and the fixture's notification are set aside. */
+  /** Returns the frames before the first match; own-tenant doc echoes are set aside. */
   async drainUntil(predicate: (frame: Frame) => boolean): Promise<Frame[]> {
     const before: Frame[] = [];
     for (;;) {
@@ -333,16 +358,6 @@ function isNotification(notificationId?: string): (frame: Frame) => boolean {
     frame.type === "notification" &&
     (notificationId === undefined ||
       (isRecord(frame.body.notification) && frame.body.notification.id === notificationId));
-}
-
-/** The frame that announces a notification as just created: not yet read nor resolved. */
-function announcesCreationOf(notificationId: string): (frame: Frame) => boolean {
-  return (frame) =>
-    isNotification(notificationId)(frame) &&
-    frame.kind === "text" &&
-    isRecord(frame.body.notification) &&
-    frame.body.notification.readAt === null &&
-    frame.body.notification.resolvedAt === null;
 }
 
 /** Read by the admin pool, which no tenant scope narrows. */
@@ -388,6 +403,7 @@ interface TenantFixture {
 
 let adminPool: Pool;
 let pool: Pool;
+let untrackedQuery: Pool["query"];
 let chokePoint: ChokePoint;
 let docStore: DocStore;
 let server: Server;
@@ -478,7 +494,6 @@ async function openSession(fixture: TenantFixture): Promise<{ cookie: string; se
 async function connect(cookie: string, fixture: TenantFixture): Promise<TestSocket> {
   const socket = await TestSocket.connect(wsUrl, { Cookie: cookie, Origin: baseUrl });
   socket.ownTenantId = fixture.tenantId;
-  socket.ownFixtureNotificationId = fixture.notificationId;
   return socket;
 }
 
@@ -525,6 +540,31 @@ async function drainA(): Promise<void> {
   await Promise.all([a1, a2].map((socket) => socket.drainUntil(isSentinel(sentinel))));
 }
 
+/** The session of each tenant's sockets in `settleDeliveries`. */
+const barrierCookies = new Map<string, string>();
+
+/**
+ * Returns once no invalidation or notification that an earlier write announced to the users of `fixtures` can reach a
+ * socket opened afterwards, except a doc invalidation the server's throttle holds. Per tenant, a socket of no case reads
+ * up to a sentinel, by which the server has heard every earlier publication. It picks the sockets of an invalidation
+ * when it hears it; a notification is sent after a read, a query of the pool, which is waited for last.
+ */
+async function settleDeliveries(fixtures: readonly TenantFixture[]): Promise<void> {
+  await settleAll(
+    fixtures.map(async (fixture) => {
+      const cookie = barrierCookies.get(fixture.tenantId) ?? (await openSession(fixture)).cookie;
+      barrierCookies.set(fixture.tenantId, cookie);
+      const socket = await connect(cookie, fixture);
+      const sentinel = await publishSentinel(fixture.tenantId);
+      await socket.nextMatching(isSentinel(sentinel));
+      ownedSockets.delete(socket);
+      await socket.dispose();
+    }),
+  );
+  await queriesSettled();
+}
+
+/** New sessions and sockets for A1, A2 and B1; the sockets open behind `settleDeliveries` of A and B. */
 async function reconnectAll(): Promise<void> {
   await disposeSockets();
   const [sessionA1, sessionA2, sessionB1] = await settleAll([
@@ -535,6 +575,7 @@ async function reconnectAll(): Promise<void> {
   if (!sessionA1 || !sessionA2 || !sessionB1) throw new Error("Missing session");
   a1Cookie = sessionA1.cookie;
   a2SessionId = sessionA2.sessionId;
+  await settleDeliveries([tenantA, tenantB]);
   const sockets = await settleAll([
     connect(sessionA1.cookie, tenantA),
     connect(sessionA2.cookie, tenantA),
@@ -651,8 +692,9 @@ async function ingestMessageIn(tenantId: string): Promise<string> {
   });
 }
 
-/** A schema invalidation that reaches all of the tenant's sockets. */
+/** A schema invalidation that reaches all of the tenant's sockets, published after what was written before it. */
 async function publishSentinel(tenantId: string): Promise<string> {
+  await queriesSettled();
   const databaseId = randomUUID();
   await runInTenant(tenantId, () =>
     publishRealtimeMessage(pool, { type: "invalidation", scope: "schema", databaseId }),
@@ -763,8 +805,7 @@ function observedTypes(frames: readonly Frame[]): Observed[] {
 /**
  * The first frame of `socket` that matches `predicate`. With `alsoSends`, it returns once a frame that matches it has
  * arrived too, in whichever order the two did: a write that is announced twice, as an invalidation and as a
- * notification, reaches the socket through two reads that finish in no fixed order, and a frame left unread would be
- * taken for one of the next case.
+ * notification, reaches the socket through two reads that finish in no fixed order.
  */
 async function nextWith(
   socket: TestSocket,
@@ -874,9 +915,19 @@ async function expectRequestAndThreadInvalidations(
   );
 }
 
+/** The message a query of `pool` publishes on `alldots_events`, or `undefined` for any other query. */
+function publicationOf([sql, values]: unknown[]): Record<string, unknown> | undefined {
+  if (typeof sql !== "string" || !sql.includes("pg_notify") || !Array.isArray(values)) return undefined;
+  const [channel, payload]: unknown[] = values;
+  if (channel !== "alldots_events" || typeof payload !== "string") return undefined;
+  const message: unknown = JSON.parse(payload);
+  if (!isRecord(message)) throw new Error("Invalid realtime publication");
+  return message;
+}
+
 /**
  * Records the `alldots_events` publications made through the runtime pool. The realtime hooks publish from the
- * after-commit callback without awaiting, so `settle` awaits them before a sentinel is ordered after them.
+ * after-commit callback without awaiting, so `settle` awaits them before they are read.
  */
 function recordPublications() {
   // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -885,15 +936,8 @@ function recordPublications() {
   pool.query = new Proxy(original, {
     apply(target, receiver, args: unknown[]) {
       const result: unknown = Reflect.apply(target, receiver, args);
-      const [sql, values] = args;
-      if (typeof sql === "string" && sql.includes("pg_notify") && Array.isArray(values)) {
-        const [channel, payload]: unknown[] = values;
-        if (channel === "alldots_events" && typeof payload === "string") {
-          const message: unknown = JSON.parse(payload);
-          if (!isRecord(message)) throw new Error("Invalid realtime publication");
-          recorded.push({ message, done: result });
-        }
-      }
+      const message = publicationOf(args);
+      if (message !== undefined) recorded.push({ message, done: result });
       return result;
     },
   });
@@ -1453,6 +1497,10 @@ describe("realtime isolation across two tenants", () => {
     adminPool = getTestPool();
     await resetDatabase(adminPool);
     pool = await createRuntimeRolePool(adminPool, "alldots_data");
+    // Before anything uses the pool, so that no query of it goes untracked.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    untrackedQuery = pool.query;
+    pool.query = trackQueries(untrackedQuery);
     chokePoint = createChokePoint(pool);
     docStore = createDocStore(pool);
     wireRealtimeHooks(pool);
@@ -1918,6 +1966,57 @@ describe("realtime isolation across two tenants", () => {
     }
   });
 
+  describe("the harness itself", () => {
+    it("opens new sockets only once the late publication of an earlier write has been forwarded", async () => {
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let held = 0;
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const tracked = pool.query;
+      // Under the tracker, so the held publication is an outstanding query.
+      pool.query = trackQueries(
+        new Proxy(untrackedQuery, {
+          apply(target, receiver, args: unknown[]) {
+            if (publicationOf(args)?.databaseId !== tenantB.databaseId) return Reflect.apply(target, receiver, args);
+            held += 1;
+            return released.then((): unknown => Reflect.apply(target, receiver, args));
+          },
+        }),
+      );
+      try {
+        await runInTenant(tenantB.tenantId, () =>
+          chokePoint.createItem({ databaseId: tenantB.databaseId, properties: {} }),
+        );
+        expect(held).toBe(1);
+        const deadline = setTimeout(release, 500);
+        try {
+          await reconnectAll();
+        } finally {
+          clearTimeout(deadline);
+          release();
+        }
+        await expectNothingReceived(b1, tenantB);
+      } finally {
+        release();
+        pool.query = tracked;
+      }
+    });
+
+    it("fails the check of silence on an unexpected frame, whichever tenant's id it names", async () => {
+      // An envelope of B naming an id of A, in a scope the closed database gate does not decide.
+      const message: RealtimeMessage = { type: "invalidation", scope: "sempThread", threadId: tenantA.itemId };
+      await adminPool.query("SELECT pg_notify('alldots_events', $1)", [
+        JSON.stringify({ tenantId: tenantB.tenantId, message }),
+      ]);
+
+      await expect(expectNothingReceived(b1, tenantB)).rejects.toMatchObject({
+        actual: [{ kind: "text", body: { scope: "sempThread", threadId: tenantA.itemId } }],
+      });
+    });
+  });
+
   describe("NOTIFY messages on alldots_events", () => {
     it.each(scenariosOf(notifyCases))("%s: %s", async (_caseName, _scenarioName, run) => {
       await run();
@@ -2022,7 +2121,7 @@ describe("realtime isolation across two tenants", () => {
       return { fixture, cookie, socket: await connect(cookie, fixture) };
     }
 
-    /** Waits for the notification the invitation writes after its commit, so no socket opened later is told of it. */
+    /** Waits for the notification the invitation writes after its commit, so a later `settleDeliveries` covers it. */
     async function waitForInvitationNotification(spaceId: string, userId: string, resolved: boolean): Promise<void> {
       await waitUntil(
         async () =>
@@ -2078,8 +2177,9 @@ describe("realtime isolation across two tenants", () => {
       const otherSpaceId = await createSpace(pool, { ownerUserId: tenantE.userId, name: "Another space" });
       await join(spaceId, tenantEd, "editor");
       await join(spaceId, tenantV, "viewer");
-      // The sockets of the members and strangers open after their invitations were written and resolved, so they are
+      // The sockets of the members and strangers open once what their invitations announced is forwarded, so they are
       // told of nothing but what the tests cause. The owner's was open before the space existed.
+      await settleDeliveries([tenantEd, tenantV, tenantD, tenantE]);
       const [editor, viewer, outsider, other] = await settleAll([
         memberOf(tenantEd),
         memberOf(tenantV),
