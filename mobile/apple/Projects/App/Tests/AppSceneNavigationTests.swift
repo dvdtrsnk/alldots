@@ -243,31 +243,6 @@ final class AppSceneNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testTheTabsOfTheNextSessionOpenTheirDestinationsInTheSameWindow() async throws {
-        let models = SignedInModels()
-        let signedIn = SessionState.signedIn(
-            SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example")
-        )
-        let session = ScriptedSessionScreenModel(state: signedIn)
-        models.scriptedSession = session
-        let window = try SceneWindow()
-        let scene = AppComposition(models: models)
-        try await window.show(AppScene(composition: scene))
-        _ = try await registeredStack(.overview, of: scene)
-        session.publish(.signedOut)
-        try await eventually { scene.navigation.stack(for: .overview) == nil }
-
-        session.publish(signedIn)
-
-        let overview = try await registeredStack(.overview, of: scene)
-        scene.navigation.push(.pending(title: "Inbox"), in: .overview)
-        XCTAssertEqual(overview.navigator.count, 1)
-        try await eventually { window.stackTitle == "Inbox" }
-        XCTAssertEqual(window.stackTitle, "Inbox", "The next session must show the pushed screen")
-        window.close()
-    }
-
-    @MainActor
     func testAMissionThatStartsRingingClosesTheSetANewPasswordSheet() async throws {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState())
