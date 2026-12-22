@@ -2,7 +2,7 @@
 // provider's version the last sync or push left in `base_snapshot`.
 import { isDeepStrictEqual } from "node:util";
 import type { RemoteEventFields } from "./adapter.js";
-import { REMOTE_EVENT_FIELD_KEYS } from "./remoteEventPatch.js";
+import { movedSchedule, REMOTE_EVENT_FIELD_KEYS, SCHEDULE_GROUP_KEYS, withoutDerivedEnd } from "./remoteEventPatch.js";
 
 export type RemoteEventFieldKey = (typeof REMOTE_EVENT_FIELD_KEYS)[number];
 
@@ -45,6 +45,30 @@ export function mergeEventFields(
     }
   }
   return { fields, overwritten };
+}
+
+/**
+ * `mergeEventFields` of a bound space Event, whose schedule is merged as one value: when the provider moved the Event
+ * (`movedSchedule`), its four values stand, with its zone when it names one, and what the local side changed among them
+ * is overwritten. A local end that the Event rules derived from the start is no change, and neither is another local
+ * zone, which no member can set.
+ */
+export function mergeBoundEventFields(
+  base: Readonly<Record<string, unknown>>,
+  local: RemoteEventFields,
+  remote: RemoteEventFields,
+): EventMerge {
+  const merge = mergeEventFields(base, local, remote);
+  if (!movedSchedule(remote, base)) return merge;
+  const compared = withoutDerivedEnd(local, remote);
+  const lost: RemoteEventFieldKey[] = SCHEDULE_GROUP_KEYS.filter(
+    (key) => !isDeepStrictEqual(local[key], base[key] ?? null) && !isDeepStrictEqual(compared[key], remote[key]),
+  );
+  for (const key of SCHEDULE_GROUP_KEYS) assignField(merge.fields, key, remote[key]);
+  if (remote.timeZone !== null) merge.fields.timeZone = remote.timeZone;
+  const isSchedule = (key: RemoteEventFieldKey): boolean =>
+    key === "timeZone" || SCHEDULE_GROUP_KEYS.some((scheduled) => scheduled === key);
+  return { fields: merge.fields, overwritten: [...merge.overwritten.filter((key) => !isSchedule(key)), ...lost] };
 }
 
 function assignField<K extends RemoteEventFieldKey>(fields: RemoteEventFields, key: K, value: RemoteEventFields[K]) {

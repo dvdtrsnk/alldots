@@ -26,40 +26,18 @@ import {
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "../syncedEventFields.js";
-import type { ItemRow } from "../../types.js";
-import {
-  accountOwnAddresses,
-  invitationOf,
-  reconcileSyncedInvitations,
-  type RestatedEvent,
-} from "./syncedInvitations.js";
+import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } from "./syncedInvitations.js";
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
-import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
+import { setMemberBindingsWritable } from "../calendarBindingStore.js";
+import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
+import type { CalendarSyncWindow, RemoteEvent } from "./adapter.js";
 import {
-  eventKeepsDetailsPrivate,
-  insertActiveSpaceEventBinding,
-  setMemberBindingsWritable,
-} from "../calendarBindingStore.js";
-import {
-  findSpaceEventsByUid,
-  isOlderSequence,
-  pairableEvents,
-  uidOf,
-  type PairableEvent,
-  type SpaceEventMatch,
-  type UidLookup,
-} from "./boundEventPairing.js";
-import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent } from "./adapter.js";
-import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
-import {
-  applyBoundChangeInSpace,
   boundCancellations,
   classifyBoundEvents,
   endBoundEventBindings,
   seriesRemoteIdOf,
   type BoundChange,
-  type LiveBoundEvent,
 } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import {
@@ -73,43 +51,46 @@ import {
   enqueueCalendarEventPush,
   enqueueCalendarMergeProposals,
 } from "./calendarAccountSyncEnqueue.js";
-import { createProperties, providerChanges, snapshotFields } from "./remoteEventPatch.js";
+import {
+  applyBoundOperation,
+  boundOrder,
+  boundSincePrepared,
+  boundStateKey,
+  deleteSettledBoundStates,
+  pairRemoteEvents,
+  restoredEvent,
+  resumeWaitingBoundPushes,
+} from "./boundEventPass.js";
+import {
+  enterClaimedStep,
+  refusedField,
+  type BoundOperation,
+  type CalendarSyncApplyInput,
+  type EventOperation,
+  type PassEnd,
+  type PassTarget,
+  type PreparedPass,
+  type TrackedCalendarsSnapshot,
+} from "./calendarSyncPass.js";
+import { createProperties, providerChanges, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 import {
   claimCalendarSyncPass,
   deleteCalendarRemoteStates,
-  deleteBoundEventRemoteStates,
-  deleteBoundEventRemoteStatesOfSeries,
   deleteEventRemoteStates,
   getCalendarAccountSyncState,
-  getCalendarSyncPassClaim,
   getEventPushState,
-  insertBoundEventRemoteState,
   listBoundEventRemoteStates,
   listEventRemoteStates,
   listEventRemoteStatesByRemoteIds,
   listAccountWaitingEventPushes,
   listSyncedAccountCalendars,
   recordCalendarSyncSuccess,
-  updateBoundEventRemoteState,
   upsertCalendarRemoteState,
   upsertEventRemoteState,
-  type BoundRemoteEvent,
   type CalendarSyncIds,
   type StoredAccountCalendar,
   type StoredRemoteEvent,
 } from "./calendarSyncStore.js";
-
-export interface FetchedCalendar {
-  calendar: RemoteCalendar;
-  changes: CalendarChanges;
-  /** The remote ids of the calendar's stored Events the fetch was made against; a full fetch cannot have listed others. */
-  knownRemoteIds: ReadonlySet<string>;
-}
-
-/** What the pass read before fetching; the apply goes ahead only while the tracked calendars still match it. */
-export type TrackedCalendarsSnapshot = ReadonlyArray<
-  Pick<StoredAccountCalendar, "calendarItemId" | "remoteId" | "syncToken" | "ctag">
->;
 
 export function trackedCalendarsSnapshot(calendars: readonly StoredAccountCalendar[]): TrackedCalendarsSnapshot {
   return calendars.map(({ calendarItemId, remoteId, syncToken, ctag }) => ({
@@ -130,8 +111,8 @@ export interface SyncedEventChange {
  * The outcome of an apply. `applied` lists the Events the pass created (`added`), changed (`changed`) and trashed
  * because the provider deleted them (`cancelled`); `initialSync` is `true` for the account's first completed pass,
  * whose Events are not news. `skipped`: the account is gone or has Calendars off. `superseded`: another pass or a
- * switch changed the tracked calendars since the fetch, or a newer pass claimed the account, and the rest of this
- * pass's fetch is discarded.
+ * switch changed the tracked calendars since the fetch, a newer pass claimed the account, or an event of the pass was
+ * bound to a space Event meanwhile, and the rest of this pass's fetch is discarded.
  */
 export type CalendarSyncApplyResult =
   | {
@@ -140,59 +121,14 @@ export type CalendarSyncApplyResult =
       added: SyncedEventChange[];
       changed: SyncedEventChange[];
       cancelled: SyncedEventChange[];
-      /** Fetched Events not stored: refused by an Event rule, an override of an unknown series, or trashed here. */
+      /** Changes not applied: refused by an Event rule, an override of an unknown series, or an Event trashed here. */
       skippedEvents: number;
     }
   | { kind: "skipped" }
   | { kind: "superseded" };
 
-export interface CalendarSyncApplyInput {
-  accountItemId: string;
-  ids: CalendarSyncIds;
-  tracked: TrackedCalendarsSnapshot;
-  fetched: readonly FetchedCalendar[];
-  /** The window the fetches covered; a full fetch deletes only stored Events it could have listed. */
-  window: CalendarSyncWindow;
-  /** How long each step waits for the account's guard before the pass is skipped. */
-  guardWaitMs: number;
-  /** Event operations per batch, `CALENDAR_SYNC_BATCH_EVENTS` by default. */
-  batchEvents?: number;
-  /** Called after each committed batch with its number from 1; tests end a pass between batches through it. */
-  afterBatch?: (batch: number) => Promise<void> | void;
-}
-
 const REMOTE_CALENDAR_KEYS = ["remoteName", "remoteColor", "readOnly"] as const;
 const SYNC_EVENT_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
-
-/**
- * What `base_snapshot` stores: the provider's fields and participants as last applied, with the invitation identity
- * (`icalUid`, `sequence`, `selfStatus`) and whether guests may invite others (`guestsCanInviteOthers`) the provider
- * reported, so a change of the account's own answer alone is a change too.
- */
-export function snapshotOf(
-  event: Pick<
-    RemoteEvent,
-    | "fields"
-    | "seriesRemoteId"
-    | "organizer"
-    | "attendees"
-    | "icalUid"
-    | "sequence"
-    | "selfStatus"
-    | "guestsCanInviteOthers"
-  >,
-) {
-  return {
-    fields: event.fields,
-    seriesRemoteId: event.seriesRemoteId,
-    organizer: event.organizer,
-    attendees: event.attendees,
-    ...(event.icalUid === undefined ? {} : { icalUid: event.icalUid }),
-    ...(event.sequence === undefined ? {} : { sequence: event.sequence }),
-    ...(event.selfStatus === undefined ? {} : { selfStatus: event.selfStatus }),
-    ...(event.guestsCanInviteOthers === undefined ? {} : { guestsCanInviteOthers: event.guestsCanInviteOthers }),
-  };
-}
 
 /**
  * Whether a full fetch of `window` would have listed the stored Event: a series always (it may recur into the
@@ -216,52 +152,12 @@ function textProperty(properties: Record<string, unknown>, key: string): string 
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-function refusedField(error: ValidationError): string | null {
-  const details: unknown = error.details;
-  if (typeof details !== "object" || details === null || !("field" in details)) return null;
-  return typeof details.field === "string" ? details.field : null;
-}
-
 /**
  * The Event operations a pass applies in one batch transaction at most, which bounds how long a batch holds the
  * account's guard, its calendars' share locks and a pooled connection: an Event created through the choke point costs
  * about 30 ms on a developer machine, several times that on a small host.
  */
 export const CALENDAR_SYNC_BATCH_EVENTS = 25;
-
-interface PassTarget extends FetchedCalendar {
-  calendarItemId: string;
-  notify: boolean;
-}
-
-type EventOperation =
-  { kind: "delete"; target: PassTarget; remoteId: string } | { kind: "upsert"; target: PassTarget; event: RemoteEvent };
-
-/** A change of a space Event bound to a remote event of `target`'s calendar. */
-interface BoundOperation {
-  target: PassTarget;
-  change: BoundChange;
-}
-
-type PassEnd = { kind: "skipped" } | { kind: "superseded" };
-
-interface PreparedPass {
-  initialSync: boolean;
-  targets: PassTarget[];
-  notifiedCalendars: NotifiedCalendar[];
-  /** Per calendar: deletions, then masters, then overrides, so an override finds the item of its series. */
-  operations: EventOperation[];
-  /** Per calendar, the item of each remote id the pass may resolve a series by. */
-  itemIds: Map<string, Map<string, string>>;
-  /** The changes of bound space Events, applied before the Event operations: cancellations, then the rest. */
-  boundOperations: BoundOperation[];
-  /** The remote events the pass may pair with a space Event instead of creating a personal Event of them. */
-  pairable: PairableEvent<PassTarget>[];
-  /** The account's addresses and the tenant's user; set when `pairable` is not empty. */
-  pairing: { ownAddresses: ReadonlySet<string>; userId: string } | null;
-  /** The tenant's user, whose spaces a created Event may be proposed to merge into. */
-  memberUserId: string | null;
-}
 
 interface BatchOutcome {
   added: SyncedEventChange[];
@@ -293,23 +189,31 @@ interface BatchOutcome {
  *
  * A remote event bound to a space Event (`bound_event_remote_state`) never becomes a personal Event: the prepare step
  * sets its changes, new exceptions and deletions apart (`boundEventSync.ts`), and each is applied to the space Event
- * and then stored in the member's tenant, in two transactions, before the Event batches. A state whose binding ended
- * is deleted and its remote event is applied as one the pass does not know.
+ * and then stored in the member's tenant, in two transactions, before the Event batches. A change an Event rule
+ * refuses is skipped with its stored state unchanged. The remote event of a state whose binding ended is applied as one
+ * the pass does not know, from the provider's answer or else the stored snapshot; the batch that handles it deletes the
+ * state, so a pass that ends before leaves it to the next one. A binding found ended by a change releases its whole
+ * series that way (`releaseSeries`).
+ *
+ * After them, the pushes of bound space Events that waited for the account to work again are queued
+ * (`resumeWaitingBoundPushes`), and the final step queues those of personal Events.
  *
  * A batch that creates personal Events queues `calendarMergeProposals` for them in its transaction; that job proposes
  * their merges with lookalike space Events (`eventMergeProposals.ts`). Before the batches, a space Event without a
  * source of truth that a writable observer binding of the member waits on gets its successor
  * (`calendarSourceTakeover.ts`).
  *
- * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, and
- * re-reads the remote state of its Events. An Event whose snapshot equals the fetched one writes nothing; one whose
+ * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, re-reads
+ * the remote state of its Events and locks their series' rows. When an attach or a pairing bound one of them, or the series of one, to a
+ * space Event since the pass was prepared, the batch writes nothing and the pass is `superseded`: the next pass applies
+ * the same change to the space Event. An Event whose snapshot equals the fetched one writes nothing; one whose
  * address alone changed updates only its remote state. Each Event is written in a savepoint: an Event rule refusing
  * a value (`ValidationError`) skips that Event, which keeps no remote state and is offered again by a later full
  * fetch. An Event with a pending push is left to its push, which is re-queued. After its Event writes, the Events
  * that invite the account (`syncedInvitations.ts`) get or update their Invitations row, and an Event the provider
  * deleted cancels its invitation.
  *
- * The final step stores the cursors, re-queues the pushes that waited for the account to work again, writes the
+ * The final step stores the cursors, except of a calendar whose changes the next pass has to see again, re-queues the pushes that waited for the account to work again, writes the
  * change notifications collected over the batches, records `ok` and resolves the account's problem. Except in the
  * account's initial sync, the Events added, cancelled, or changed in title, time or place in a calendar that was
  * tracked before this pass and has `notify` on are notified; a change that leaves those fields as the Event already
@@ -324,8 +228,8 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
   const unpaired = await pairRemoteEvents(pool, input, passId, prepared);
   if (unpaired !== null) return unpaired;
   for (const operation of prepared.boundOperations) {
-    const ended = await applyBoundOperation(pool, input, passId, prepared, operation);
-    if (ended !== null) return ended;
+    const passEnd = await applyBoundOperation(pool, input, passId, prepared, operation);
+    if (passEnd !== null) return passEnd;
   }
   // After the pairing and the calendars' `writable` flags committed, and after the bound changes, so a copy deleted
   // in this pass does not take over first. It runs on every pass, so a takeover a failed pass missed is made then.
@@ -336,7 +240,7 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
     cancelled: [],
     notices: [],
     invited: new Set(),
-    skippedEvents: 0,
+    skippedEvents: prepared.refusedBoundChanges,
     created: [],
   };
   const batchEvents = input.batchEvents ?? CALENDAR_SYNC_BATCH_EVENTS;
@@ -355,20 +259,8 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
     }
     await input.afterBatch?.(batch);
   }
+  await resumeWaitingBoundPushes(pool, prepared);
   return withTransaction(pool, (client) => finishPass(client, input, passId, prepared, collected));
-}
-
-/** The guard, then the account and this pass's claim; the account when the step may go ahead. */
-async function enterClaimedStep(
-  client: PoolClient,
-  input: CalendarSyncApplyInput,
-  passId: string,
-): Promise<{ account: ItemRow } | PassEnd> {
-  await lockCalendarAccountSync(client, input.accountItemId, { maxWaitMs: input.guardWaitMs });
-  const account = await getItemById(client, input.ids.mailboxesDatabaseId, input.accountItemId);
-  if (!account || account.deletedAt || !areCalendarsEnabled(account.properties)) return { kind: "skipped" };
-  if ((await getCalendarSyncPassClaim(client, input.accountItemId)) !== passId) return { kind: "superseded" };
-  return { account };
 }
 
 async function preparePass(
@@ -477,19 +369,14 @@ async function preparePass(
   const boundOperations: BoundOperation[] = [];
   const pairable: PairableEvent<PassTarget>[] = [];
   const itemIds = new Map<string, Map<string, string>>();
+  const knownBoundStates = new Set<string>();
   for (const target of targets) {
     const storedEvents = await listEventRemoteStates(client, target.calendarItemId);
-    const { live, ended } = await classifyBoundEvents(
-      client,
-      await listBoundEventRemoteStates(client, [target.calendarItemId]),
-    );
+    const boundRows = await listBoundEventRemoteStates(client, [target.calendarItemId]);
+    for (const row of boundRows) knownBoundStates.add(boundStateKey(row));
     // A binding that ended elsewhere (the member left, was removed or became a viewer) leaves the remote event to the
-    // personal sync, which treats it as one it does not know.
-    await deleteBoundEventRemoteStates(
-      client,
-      target.calendarItemId,
-      ended.map((row) => row.remoteId),
-    );
+    // personal sync, which treats it as one it does not know. Its state stays until the batch that handles it.
+    const { live, ended } = await classifyBoundEvents(client, boundRows);
     const fetchedUpserts = target.changes.upserts;
     const fetched = new Set(fetchedUpserts.map((event) => event.remoteId));
     const bound = [...live.map((entry) => entry.row), ...ended];
@@ -553,183 +440,36 @@ async function preparePass(
     userId === null
       ? null
       : { userId, ownAddresses: new Set(await accountOwnAddresses(client, accountItemId, account.properties)) };
-  const prepared = { initialSync, targets, notifiedCalendars, operations, itemIds, boundOperations, pairable };
-  return { ...prepared, pairing, memberUserId };
+  return {
+    initialSync,
+    targets,
+    notifiedCalendars,
+    operations,
+    itemIds,
+    boundOperations,
+    knownBoundStates,
+    releasedSeries: new Set(),
+    heldCalendars: new Set(),
+    refusedBoundChanges: 0,
+    pairable,
+    pairing,
+    memberUserId,
+  };
 }
 
-/**
- * Pairs the pass's remote events that are copies of a space Event of the member's: the UID is looked up in the member's
- * spaces with no transaction open, then each match is written in one transaction of the member's tenant, which reads
- * the membership `FOR SHARE` and writes nothing for one that is no longer active. A paired event has a binding of the
- * member for the calendar (`attendee` when the account is an attendee of an event someone else organizes, `observer`
- * otherwise) and its remote state, and is no personal Event; an override of it is a state of the series' occurrence
- * item of the same `recurrenceId`, or a new exception when there is none.
- */
-async function pairRemoteEvents(
-  pool: Pool,
-  input: CalendarSyncApplyInput,
-  passId: string,
-  pass: PreparedPass,
-): Promise<PassEnd | null> {
-  const { pairing } = pass;
-  if (pairing === null) return null;
-  const lookups = new Map<string, Set<string>>();
-  for (const { event, overrides } of pass.pairable) {
-    const uid = uidOf(event);
-    if (uid === null) continue;
-    const recurrenceIds = lookups.get(uid) ?? new Set<string>();
-    for (const override of overrides) {
-      if (override.fields.recurrenceId !== null) recurrenceIds.add(override.fields.recurrenceId);
-    }
-    lookups.set(uid, recurrenceIds);
-  }
-  const requested: UidLookup[] = [...lookups].map(([uid, recurrenceIds]) => ({
-    uid,
-    recurrenceIds: [...recurrenceIds],
-  }));
-  const matches = await findSpaceEventsByUid(pool, pairing.userId, requested);
-  const paired = new Set<RemoteEvent>();
-  for (const candidate of pass.pairable) {
-    const match = matches.get(uidOf(candidate.event) ?? "");
-    if (match === undefined) continue;
-    const outcome = await pairOne(pool, input, passId, pairing, candidate, match);
-    if ("kind" in outcome) return outcome;
-    if (outcome.paired === null) continue;
-    paired.add(candidate.event);
-    for (const override of candidate.overrides) paired.add(override);
-    for (const override of candidate.overrides) {
-      const recurrenceId = override.fields.recurrenceId;
-      if (recurrenceId === null || match.occurrences.has(recurrenceId)) continue;
-      pass.boundOperations.push({
-        target: candidate.target,
-        change: { kind: "create", live: outcome.paired, event: override },
-      });
-    }
-  }
-  pass.operations = pass.operations.filter((operation) => operation.kind !== "upsert" || !paired.has(operation.event));
-  pass.boundOperations.sort((a, b) => boundOrder(a.change) - boundOrder(b.change));
-  return null;
-}
-
-async function pairOne(
-  pool: Pool,
-  input: CalendarSyncApplyInput,
-  passId: string,
-  pairing: { ownAddresses: ReadonlySet<string>; userId: string },
-  { target, event, overrides }: PairableEvent<PassTarget>,
-  match: SpaceEventMatch,
-): Promise<PassEnd | { paired: LiveBoundEvent | null }> {
-  return withTransaction(pool, async (client) => {
-    const entered = await enterClaimedStep(client, input, passId);
-    if ("kind" in entered) return entered;
-    await lockItemForShare(client, input.ids.calendarsDatabaseId, target.calendarItemId);
-    const { userId } = pairing;
-    if ((await getActiveSpaceMembership(client, match.spaceId, userId, { lock: "share" })) === null) {
-      return { paired: null };
-    }
-    const binding = await insertActiveSpaceEventBinding(client, {
-      spaceId: match.spaceId,
-      eventId: match.eventId,
-      userId,
-      role: invitationOf(event, pairing.ownAddresses) === null ? "observer" : "attendee",
-      calendarItemId: target.calendarItemId,
-      writable: !target.calendar.readOnly,
-      privateDetails: await eventKeepsDetailsPrivate(client, match.spaceId, match.eventId),
-    });
-    const stateOf = (remote: RemoteEvent, spaceEventId: string): BoundRemoteEvent => ({
-      calendarItemId: target.calendarItemId,
-      remoteId: remote.remoteId,
-      href: remote.href,
-      etag: remote.etag,
-      baseSnapshot: snapshotOf(remote),
-      spaceTenantId: match.spaceId,
-      spaceEventId,
-    });
-    const master = stateOf(event, match.eventId);
-    await insertBoundEventRemoteState(client, master);
-    for (const override of overrides) {
-      const occurrenceId = match.occurrences.get(override.fields.recurrenceId ?? "");
-      if (occurrenceId !== undefined) await insertBoundEventRemoteState(client, stateOf(override, occurrenceId));
-    }
-    return {
-      paired: {
-        row: master,
-        binding: {
-          bindingId: binding.id,
-          role: binding.role,
-          spaceId: match.spaceId,
-          userId,
-          privateDetails: binding.privateDetails,
-          masterEventId: match.eventId,
-          masterUid: uidOf(event),
-        },
-      },
-    };
-  });
-}
-
-/** A bound remote event whose binding ended comes back from its stored snapshot when the provider sent nothing newer. */
-function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
-  const snapshot = baseSnapshotSchema.safeParse(row.baseSnapshot);
-  return snapshot.success ? [{ ...snapshot.data, remoteId: row.remoteId, href: row.href, etag: row.etag }] : [];
-}
-
-/** Exceptions are cancelled before their series and created or changed after it. */
-function boundOrder(change: BoundChange): number {
-  const exception = seriesRemoteIdOf(change.live.row) !== null;
-  if (change.kind === "cancel") return exception ? 0 : 1;
-  return exception || change.kind === "create" ? 3 : 2;
-}
-
-/**
- * One change of a bound space Event: the space transaction first, then, in the member's tenant under the account's
- * guard, the provider's answer stored with the remote state. A pass repeated after a failure in between writes the
- * same values to the space Event once, because the space step writes only what differs. A change whose binding ended
- * since the pass was prepared, or whose state is gone by the time the answer is stored, leaves no state, and a changed
- * remote event is applied as the personal Event it now is.
- */
-async function applyBoundOperation(
-  pool: Pool,
-  input: CalendarSyncApplyInput,
-  passId: string,
-  pass: PreparedPass,
-  { target, change }: BoundOperation,
-): Promise<PassEnd | null> {
-  const { row } = change.live;
-  const sameSnapshot = change.kind === "update" && isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
-  if (sameSnapshot && row.href === change.event.href && row.etag === change.event.etag) return null;
-  const outcome = sameSnapshot
-    ? { kind: "applied" as const, spaceEventId: row.spaceEventId }
-    : await applyBoundChangeInSpace(pool, change);
-  return withTransaction(pool, async (client) => {
-    const entered = await enterClaimedStep(client, input, passId);
-    if ("kind" in entered) return entered;
-    await lockItemForShare(client, input.ids.calendarsDatabaseId, target.calendarItemId);
-    const { calendarItemId } = target;
-    if (change.kind === "cancel") {
-      await deleteBoundEventRemoteStatesOfSeries(client, calendarItemId, row.remoteId);
-      return null;
-    }
-    if (outcome.kind === "ended") {
-      await deleteBoundEventRemoteStates(client, calendarItemId, [row.remoteId]);
-      if (change.kind === "update") pass.operations.push({ kind: "upsert", target, event: change.event });
-      return null;
-    }
-    const { event } = change;
-    const answer = { calendarItemId, remoteId: event.remoteId, href: event.href, etag: event.etag };
-    if (change.kind === "update") {
-      const stored = await updateBoundEventRemoteState(client, { ...answer, baseSnapshot: snapshotOf(event) });
-      if (stored === 0) pass.operations.push({ kind: "upsert", target, event });
-    } else if (outcome.spaceEventId !== null) {
-      await insertBoundEventRemoteState(client, {
-        ...answer,
-        baseSnapshot: snapshotOf(event),
-        spaceTenantId: change.live.binding.spaceId,
-        spaceEventId: outcome.spaceEventId,
-      });
-    }
-    return null;
-  });
+/** The items, in id order, of the series and single Events among `states` and of the series of the exceptions there. */
+async function seriesItemIdsOf(
+  client: PoolClient,
+  calendarItemId: string,
+  states: ReadonlyMap<string, StoredRemoteEvent>,
+): Promise<string[]> {
+  const seriesOf = ({ baseSnapshot }: StoredRemoteEvent) => textProperty(baseSnapshot, "seriesRemoteId");
+  const named = [...states.values()].flatMap((state) => seriesOf(state) ?? []).filter((id) => !states.has(id));
+  const others = await listEventRemoteStatesByRemoteIds(client, calendarItemId, [...new Set(named)]);
+  return [...states.values(), ...others.values()]
+    .filter((state) => seriesOf(state) === null)
+    .map((state) => state.eventItemId)
+    .sort();
 }
 
 async function applyBatch(
@@ -743,7 +483,13 @@ async function applyBatch(
   const entered = await enterClaimedStep(client, input, passId);
   if ("kind" in entered) return entered;
   const remoteIdsByCalendar = new Map<string, string[]>();
+  const seriesIdsByCalendar = new Map<string, string[]>();
   for (const operation of operations) {
+    if (operation.kind === "upsert" && operation.event.seriesRemoteId !== null) {
+      const seriesIds = seriesIdsByCalendar.get(operation.target.calendarItemId) ?? [];
+      seriesIds.push(operation.event.seriesRemoteId);
+      seriesIdsByCalendar.set(operation.target.calendarItemId, seriesIds);
+    }
     const remoteId = operation.kind === "delete" ? operation.remoteId : operation.event.remoteId;
     const remoteIds = remoteIdsByCalendar.get(operation.target.calendarItemId) ?? [];
     remoteIds.push(remoteId);
@@ -753,7 +499,18 @@ async function applyBatch(
   for (const [calendarItemId, remoteIds] of remoteIdsByCalendar) {
     // Lock order: the calendar before its Events' rows, as an Event write takes them.
     await lockItemForShare(client, ids.calendarsDatabaseId, calendarItemId);
-    statesByCalendar.set(calendarItemId, await listEventRemoteStatesByRemoteIds(client, calendarItemId, remoteIds));
+    const named = [...remoteIds, ...(seriesIdsByCalendar.get(calendarItemId) ?? [])];
+    const states = await listEventRemoteStatesByRemoteIds(client, calendarItemId, named);
+    statesByCalendar.set(calendarItemId, states);
+    // An attach or a pairing holds these rows while it moves a series with its exceptions, so it is over by the check
+    // below, or it waits for the batch and finds the exceptions the batch creates.
+    for (const seriesItemId of await seriesItemIdsOf(client, calendarItemId, states)) {
+      await lockItemById(client, ids.eventsDatabaseId, seriesItemId);
+    }
+    if (await boundSincePrepared(client, pass, calendarItemId, named)) return { kind: "superseded" };
+  }
+  for (const [calendarItemId, remoteIds] of remoteIdsByCalendar) {
+    await deleteSettledBoundStates(client, pass, calendarItemId, remoteIds);
   }
 
   const outcome: BatchOutcome = {
@@ -866,6 +623,7 @@ async function finishPass(
   const entered = await enterClaimedStep(client, input, passId);
   if ("kind" in entered) return entered;
   for (const { calendar, changes, calendarItemId } of pass.targets) {
+    if (pass.heldCalendars.has(calendarItemId)) continue;
     await upsertCalendarRemoteState(client, {
       calendarItemId,
       remoteId: calendar.remoteId,

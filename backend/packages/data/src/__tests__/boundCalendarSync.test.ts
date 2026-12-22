@@ -9,6 +9,7 @@ import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { readSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccountCleanupJob.js";
+import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -563,6 +564,93 @@ describe("the member's calendar sync applied to a bound space Event", () => {
 
     expect(await spaceItem(shared, eventId)).toEqual(afterFailure);
     expect((await boundRows(shared, "retry"))[0]?.etag).toBe('"retry-2"');
+  });
+});
+
+describe("a provider's change of when a bound Event is", () => {
+  const openEnd = (timeFrom: string, revision: number) =>
+    remoteEvent(
+      "open-end",
+      { name: "Open end", date: "2026-12-10", timeFrom, timeTo: null },
+      { etag: `"open-end-${revision}"` },
+    );
+  const news = () => remoteEvent("news", { name: "News", date: "2026-12-21" });
+
+  const syncStatus = async (world: World) => {
+    const { rows } = await admin.query("SELECT status FROM calendar_account_sync_state WHERE account_item_id = $1", [
+      world.accountId,
+    ]);
+    return z.object({ status: z.string() }).parse(rows[0]).status;
+  };
+
+  it.each([
+    { from: "14:00", to: "15:00" },
+    { from: "10:00", to: "11:00" },
+  ])("moves an event without an end to $from-$to and goes on with the pass", async ({ from, to }) => {
+    const world = await newWorld([openEnd("12:00", 1)]);
+    const eventId = await attach(world, "open-end");
+    expect((await spaceItem(world, eventId)).properties).toMatchObject({ timeFrom: "12:00", timeTo: "13:00" });
+    world.fake.putEvent("work", openEnd(from, 2));
+    world.fake.putEvent("other", news());
+
+    await pass(world);
+
+    const moved = await spaceItem(world, eventId);
+    expect(moved.properties).toMatchObject({ date: "2026-12-10", timeFrom: from, timeTo: to });
+    expect(await personalName(world, "news")).toBe("News");
+    expect(await syncStatus(world)).toBe("ok");
+    await pass(world);
+    await forgetCursors(world);
+    await pass(world);
+    expect((await spaceItem(world, eventId)).version).toBe(moved.version);
+  });
+
+  it("writes a derived end once when the pass stops between the two scopes", async () => {
+    const world = await newWorld([openEnd("12:00", 1)]);
+    const eventId = await attach(world, "open-end");
+    world.fake.putEvent("work", openEnd("14:00", 2));
+    mocks.failNextAnswerStore = true;
+    await expect(pass(world)).rejects.toThrow("injected failure");
+    const moved = await spaceItem(world, eventId);
+    expect(moved.properties).toMatchObject({ timeFrom: "14:00", timeTo: "15:00" });
+
+    await pass(world);
+
+    expect(await spaceItem(world, eventId)).toEqual(moved);
+    expect((await boundRows(world, "open-end"))[0]?.etag).toBe('"open-end-2"');
+  });
+
+  it("skips a change an Event rule refuses, keeps its stored version and applies the rest", async () => {
+    const world = await newWorld([lunch()]);
+    const eventId = await attach(world, "lunch");
+    const before = { event: await spaceItem(world, eventId), states: await boundRows(world) };
+    // No Event ends before it starts on one day.
+    world.fake.putEvent("work", lunch({ name: "Refused", timeFrom: "14:00", timeTo: "13:00" }, { etag: '"lunch-2"' }));
+    world.fake.putEvent("other", news());
+
+    const result = await runInTenant(world.member.tenantId, () =>
+      handleCalendarAccountSyncTask(pool, { accountItemId: world.accountId }, { adapters: world.fake.registry() }),
+    );
+
+    expect(result).toMatchObject({ kind: "applied", skippedEvents: 1 });
+    expect({ event: await spaceItem(world, eventId), states: await boundRows(world) }).toEqual(before);
+    expect(await personalName(world, "news")).toBe("News");
+    expect(await syncStatus(world)).toBe("ok");
+  });
+
+  it("fails the pass when the space step fails for another reason", async () => {
+    const world = await newWorld([lunch()]);
+    const eventId = await attach(world, "lunch");
+    const before = await spaceItem(world, eventId);
+    world.fake.putEvent("work", lunch({ name: "Lunch (moved)" }, { etag: '"lunch-2"' }));
+    mocks.afterMembershipRead = () => Promise.reject(new Error("injected failure of the space step"));
+
+    await expect(pass(world)).rejects.toThrow("injected failure of the space step");
+
+    expect(await spaceItem(world, eventId)).toEqual(before);
+    expect(await syncStatus(world)).toBe("error");
+    await pass(world);
+    expect((await spaceItem(world, eventId)).properties.name).toBe("Lunch (moved)");
   });
 });
 

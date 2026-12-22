@@ -4,12 +4,14 @@
 // only as the `sourceOfTruth` of an owner or editor, or as their `observer` in a calendar that accepts writes when the
 // copy has the space Event's own UID. A read-only copy may be the space's own feed, which is late and in UTC, and a
 // merged copy with another UID is another event. Every other binding, an `attendee` one and a viewer's included, stores
-// its state and writes nothing. The space side runs in the space's scope, one transaction per change;
-// the member's tenant side (the stored snapshot) is the apply's own transaction.
+// its state and writes nothing. A provider's change never writes over a member's change that waits for its push to the
+// Event's source of truth: the push brings both sides together. The space side runs in the space's scope, one
+// transaction per change; the member's tenant side (the stored snapshot) is the apply's own transaction.
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
+import { runItemUpdatePreLockHooks } from "../../chokePoint/hooks.js";
 import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { createItemReportingReplay, updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
@@ -17,9 +19,10 @@ import { createRelationIfAbsentWithClient } from "../../chokePoint/relationOps.j
 import { getRelationDefinitionByPropertyId, listRelationsForItems } from "../../chokePoint/relationsStore.js";
 import { CALENDAR_SYNC_WRITER } from "../../chokePoint/writerKind.js";
 import { getTenantUserId } from "../../auth/usersStore.js";
-import { withTransaction } from "../../db/pool.js";
+import { retryingTransientConflicts, withTransaction } from "../../db/pool.js";
+import { NotFoundError } from "../../errors.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
-import type { ItemRow } from "../../types.js";
+import type { DatabaseRow, ItemRow } from "../../types.js";
 import { getActiveSpaceMembership, getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
 import { copyItemMemberValues, lockMembersWithValues } from "../../personalValues/memberPropertyValuesStore.js";
 import {
@@ -37,18 +40,33 @@ import {
   type MemberBindingKey,
   type SpaceEventBinding,
 } from "../calendarBindingStore.js";
+import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
   EVENT_CANCELLED_PROPERTY_KEY,
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   readEventTimeZone,
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "../syncedEventFields.js";
 import { TIMELINE_VISIBILITY_KEY } from "../timelineVisibilityKeys.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
+import {
+  getPendingBoundEventPush,
+  recordBoundEventPushIntent,
+  type PendingBoundEventPush,
+} from "./boundEventPushStore.js";
+import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
-import { createProperties, providerChanges, snapshotFields } from "./remoteEventPatch.js";
+import {
+  boundProviderChanges,
+  createProperties,
+  REMOTE_EVENT_FIELD_KEYS,
+  snapshotFields,
+  withoutDerivedEnd,
+} from "./remoteEventPatch.js";
 
 /** What the sync of a bound Event needs of its binding: the space, the member, its role and what the member shares. */
 export interface BoundBinding {
@@ -181,15 +199,33 @@ export function boundCancellations(
 
 /**
  * `ended`: the binding is not active any more, or its member is no member of the space, so nothing was written.
- * `applied`: the space holds what the change asks; `spaceEventId` is the space Event of a created exception, `null`
- * when nothing was created because the series is gone from the space.
+ * `pendingPush`: a member's change of the Event waits for its push to the calendar the provider's change came from, so
+ * nothing was written; the stored state must stay, for the push to meet the provider's version and merge.
+ * `applied`: the provider's answer may be stored; `spaceEventId` is the space Event of a created exception, `null`
+ * when nothing was created because the series is gone from the space. With `resumePush` the exception met an occurrence
+ * that has a push waiting: `resumeExceptionPush` follows once the exception's state is stored. `mergeBase` is what the
+ * occurrence was before the member's change that push carries; the state is stored with it instead of the exception's
+ * fields and without an ETag, so that the push reads the exception and merges it with the change.
  */
-export type BoundSpaceOutcome = { kind: "ended" } | { kind: "applied"; spaceEventId: string | null };
+export type BoundSpaceOutcome =
+  | { kind: "ended" }
+  | { kind: "pendingPush" }
+  | { kind: "applied"; spaceEventId: string | null; resumePush?: true; mergeBase?: RemoteEventFields };
 
 const BOUND_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
 
 /** What the source's exception clears on an item it takes: the item's own day and an earlier cancellation. */
 const CLEARED_BY_EXCEPTION_KEYS = [EVENT_CANCELLED_PROPERTY_KEY, EVENT_OCCURRENCE_DATE_PROPERTY_KEY] as const;
+
+/** Every key a sync's write of a stored Event may name, for the hooks that lock by the keys of a patch. */
+const ANY_CONTENT_PATCH: Readonly<Record<string, unknown>> = Object.fromEntries(
+  [
+    ...REMOTE_EVENT_FIELD_KEYS,
+    ...CLEARED_BY_EXCEPTION_KEYS,
+    EVENT_RECURRENCE_PROPERTY_KEY,
+    EVENT_RECURRENCE_END_PROPERTY_KEY,
+  ].map((key) => [key, null]),
+);
 
 /** The member's own values, which are personal in a space, and what a private binding never reads. */
 const PERSONAL_FIELD_KEYS = ["alertMinutes"] as const;
@@ -204,13 +240,20 @@ function dropUnshared(properties: Record<string, unknown>, privateDetails: boole
   if (privateDetails) for (const key of PRIVATE_DETAIL_KEYS) delete properties[key];
 }
 
-/** The fields to write to the space Event: what the provider changed, that the Event does not hold already. */
+/**
+ * What to write to the space Event: what the provider changed, its schedule whole, that the Event does not hold
+ * already.
+ */
 function spacePatch(
   change: Extract<BoundChange, { kind: "update" }>,
   current: Record<string, unknown>,
 ): Record<string, unknown> {
   const { row, binding } = change.live;
-  const patch = providerChanges(change.event.fields, snapshotFields(row.baseSnapshot), seriesRemoteIdOf(row) !== null);
+  const patch = boundProviderChanges(
+    change.event.fields,
+    snapshotFields(row.baseSnapshot),
+    seriesRemoteIdOf(row) !== null,
+  );
   dropUnshared(patch, binding.privateDetails);
   if (Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY)) {
     Object.assign(patch, clearsRecurrenceReplacedByProviderRule(current));
@@ -240,7 +283,7 @@ function exceptionPatch(
   current: Record<string, unknown>,
   privateDetails: boolean,
 ): Record<string, unknown> {
-  const patch: Record<string, unknown> = providerChanges(fields, current, true);
+  const patch = boundProviderChanges(fields, current, true);
   dropUnshared(patch, privateDetails);
   for (const key of CLEARED_BY_EXCEPTION_KEYS) patch[key] = null;
   dropHeld(patch, current);
@@ -250,6 +293,29 @@ function exceptionPatch(
 async function liveItem(client: PoolClient, eventsDatabaseId: string, itemId: string): Promise<ItemRow | null> {
   const item = await getItemById(client, eventsDatabaseId, itemId);
   return item === null || item.deletedAt !== null ? null : item;
+}
+
+/**
+ * The live Event as it is while the caller's transaction holds its row; `null` when it is gone or trashed. The locks an
+ * update of it takes before the row come first, so the write that may follow keeps their order.
+ */
+async function lockLiveItem(client: PoolClient, events: DatabaseRow, itemId: string): Promise<ItemRow | null> {
+  await runItemUpdatePreLockHooks(EVENTS_MODULE_ID, { client, database: events, itemId, patch: ANY_CONTENT_PATCH });
+  const item = await lockItemById(client, events.id, itemId);
+  return item === null || item.deletedAt !== null ? null : item;
+}
+
+/**
+ * The change of the Event that waits for its push to `source`, the Event's active source of truth; the caller holds the
+ * Event's row. A change made under an earlier source reaches no calendar any more, so it keeps nothing out.
+ */
+async function pendingPushTo(
+  client: PoolClient,
+  source: SpaceEventBinding | null,
+  itemId: string,
+): Promise<PendingBoundEventPush | null> {
+  const pending = source === null ? null : await getPendingBoundEventPush(client, itemId);
+  return pending?.sourceBindingId === source?.id ? pending : null;
 }
 
 async function seriesItemIds(client: PoolClient, eventsDatabaseId: string, masterId: string): Promise<string[]> {
@@ -284,36 +350,138 @@ async function findOccurrenceItemId(
   return rows[0]?.id ?? null;
 }
 
+/** The content of an occurrence item that its push sends or, for `cancelled`, that a provider's exception clears. */
+const OCCURRENCE_CONTENT_KEYS = [
+  "name",
+  "date",
+  "endDate",
+  "timeFrom",
+  "timeTo",
+  "timeZone",
+  "place",
+  "description",
+  "url",
+  EVENT_CANCELLED_PROPERTY_KEY,
+] as const;
+
 /**
- * The occurrence item of a bound series for a new exception of the provider: the one the space holds for the day, which
- * the `sourceOfTruth` makes the provider's exception and any other binding leaves as it is; else, when the binding may
- * write, a new one that keeps the provider's UID and sequence and gets every member's own values of the series, except
- * `timelineVisibility`, which a read takes from the series. The series row is locked first, so two members' syncs that
- * meet the same exception, or a sync and a member who opens the occurrence, make one item.
+ * Whether an occurrence item no provider holds has only what its series gives that day. Such an item follows a change
+ * of the series, which records a push for it too, but holds no member's change that push would have to carry.
+ */
+function hasOnlySeriesContent(
+  occurrence: Record<string, unknown>,
+  series: Record<string, unknown>,
+  privateDetails: boolean,
+): boolean {
+  const day = occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
+  if (typeof day !== "string") return false;
+  const given: Record<string, unknown> = { ...series, date: day, endDate: copiedEndDate(series, day, undefined) };
+  const own: Record<string, unknown> = {};
+  for (const key of OCCURRENCE_CONTENT_KEYS) own[key] = occurrence[key] ?? null;
+  dropUnshared(own, privateDetails);
+  dropHeld(own, given);
+  return Object.keys(own).length === 0;
+}
+
+/**
+ * What an occurrence of the series is on `day` before any change of its own, in the shape of the provider's exception
+ * with `fields`. What the space does not hold of it is the exception's, which makes it no change.
+ */
+function seriesFieldsOn(
+  day: string,
+  series: Record<string, unknown>,
+  fields: RemoteEventFields,
+  privateDetails: boolean,
+): RemoteEventFields {
+  const given: RemoteEventFields = {
+    ...fields,
+    name: text(series.name),
+    date: day,
+    endDate: copiedEndDate(series, day, undefined) ?? null,
+    timeFrom: text(series.timeFrom),
+    timeTo: text(series.timeTo),
+    timeZone: readEventTimeZone(series) ?? fields.timeZone,
+    place: text(series.place),
+    ...(privateDetails ? {} : { description: text(series.description), url: text(series.url) }),
+  };
+  return withoutDerivedEnd(given, fields);
+}
+
+/**
+ * What the write of an exception does for its binding: whether it may write, and the Event's active source of truth.
+ */
+interface ExceptionWriter {
+  mayWrite: boolean;
+  isSource: boolean;
+  source: SpaceEventBinding | null;
+}
+
+/**
+ * Makes `itemId`, the occurrence item the space holds for the day of a new exception, the exception of the source's
+ * provider. Any other binding leaves the item as it is. While a member's change of the item waits for its push, the
+ * item keeps its content, for the push to merge with the exception, and gets only what marks it as one the provider
+ * holds. A push that waits although the item only follows its series is queued again, for one that runs now may have
+ * read the item before.
+ */
+async function takeException(
+  client: PoolClient,
+  events: DatabaseRow,
+  binding: BoundBinding,
+  fields: RemoteEventFields,
+  { itemId, recurrenceId }: { itemId: string; recurrenceId: string },
+  series: Record<string, unknown>,
+  { mayWrite, isSource, source }: ExceptionWriter,
+): Promise<BoundSpaceOutcome> {
+  const applied = { kind: "applied", spaceEventId: itemId } as const;
+  const item = mayWrite ? await lockLiveItem(client, events, itemId) : null;
+  if (item === null) return applied;
+  const pending = await pendingPushTo(client, source, item.id);
+  if (!isSource) {
+    if (pending !== null) await enqueueCalendarBoundEventPush(client, item.id);
+    return applied;
+  }
+  if (pending === null || hasOnlySeriesContent(item.properties, series, binding.privateDetails)) {
+    const patch = exceptionPatch(fields, item.properties, binding.privateDetails);
+    await writeBoundItem(client, events.id, item.id, patch, binding.userId);
+    return pending === null ? applied : { ...applied, resumePush: true };
+  }
+  const marks: Record<string, unknown> = {
+    [EVENT_RECURRENCE_ID_PROPERTY_KEY]: recurrenceId,
+    [EVENT_OCCURRENCE_DATE_PROPERTY_KEY]: null,
+  };
+  dropHeld(marks, item.properties);
+  await writeBoundItem(client, events.id, item.id, marks, binding.userId);
+  const mergeBase = seriesFieldsOn(recurrenceId.slice(0, 10), series, fields, binding.privateDetails);
+  return { ...applied, resumePush: true, mergeBase };
+}
+
+/**
+ * The occurrence item of a bound series for a new exception of the provider: the one the space holds for the day
+ * (`takeException`); else, when the binding may write, a new one that keeps the provider's UID and sequence and gets
+ * every member's own values of the series, except `timelineVisibility`, which a read takes from the series. The series
+ * row is locked first, so two members' syncs that meet the same exception, or a sync and a member who opens the
+ * occurrence, make one item.
  */
 async function createException(
   client: PoolClient,
-  eventsDatabaseId: string,
+  events: DatabaseRow,
   change: Extract<BoundChange, { kind: "create" }>,
-  { mayWrite, isSource }: { mayWrite: boolean; isSource: boolean },
-): Promise<string | null> {
+  writer: ExceptionWriter,
+): Promise<BoundSpaceOutcome> {
   const { row, binding } = change.live;
+  const eventsDatabaseId = events.id;
   const master = await lockItemById(client, eventsDatabaseId, binding.masterEventId);
-  if (master === null || master.deletedAt !== null) return null;
+  if (master === null || master.deletedAt !== null) return { kind: "applied", spaceEventId: null };
   const { event } = change;
   const fields = inSeriesZone(event.fields, master.properties);
   const recurrenceId = fields.recurrenceId;
-  const existing =
-    recurrenceId === null ? null : await findOccurrenceItemId(client, eventsDatabaseId, master.id, recurrenceId);
-  if (existing !== null) {
-    const item = mayWrite && isSource ? await liveItem(client, eventsDatabaseId, existing) : null;
-    if (item !== null) {
-      const patch = exceptionPatch(fields, item.properties, binding.privateDetails);
-      await writeBoundItem(client, eventsDatabaseId, item.id, patch, binding.userId);
+  if (recurrenceId !== null) {
+    const itemId = await findOccurrenceItemId(client, eventsDatabaseId, master.id, recurrenceId);
+    if (itemId !== null) {
+      return takeException(client, events, binding, fields, { itemId, recurrenceId }, master.properties, writer);
     }
-    return existing;
   }
-  if (!mayWrite) return null;
+  if (!writer.mayWrite) return { kind: "applied", spaceEventId: null };
   const properties = createProperties(fields, binding.masterEventId);
   dropUnshared(properties, binding.privateDetails);
   const icalUid = text(event.icalUid) ?? text(master.properties.icalUid);
@@ -359,7 +527,7 @@ async function createException(
       );
     }
   }
-  return item.id;
+  return { kind: "applied", spaceEventId: item.id };
 }
 
 /**
@@ -415,8 +583,8 @@ async function writeBoundItem(
  * copy's binding becomes the source. Another member's copy never takes over here, as that would hide a cancellation.
  * Seen through any other binding, only that binding ends.
  *
- * The caller holds the member's membership. The Event's `sourceOfTruth` rows come next, then for a cancellation its
- * other active bindings, before any item: a member's sync holds its binding while it waits for the item.
+ * The caller holds the memberships and the Event's `sourceOfTruth` rows (`lockEventSource`). For a cancellation the
+ * other active bindings come next, before any item: a member's sync holds its binding while it waits for the item.
  */
 async function applyMasterDeletion(
   client: PoolClient,
@@ -425,7 +593,6 @@ async function applyMasterDeletion(
 ): Promise<BoundSpaceOutcome> {
   const { binding, row } = change.live;
   const { spaceId, masterEventId } = binding;
-  await lockSourceRows(client, spaceId, [masterEventId]);
   const current = await getSpaceEventBindingById(client, spaceId, binding.bindingId);
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
   if (current.role !== "sourceOfTruth") {
@@ -437,19 +604,28 @@ async function applyMasterDeletion(
   return { kind: "applied", spaceEventId: row.spaceEventId };
 }
 
+/** The Event's source of truth went to another member between its read and its lock; the transaction starts over. */
+class EventSourceMovedError extends Error {}
+
 /**
- * Holds what the write of an Event's content relies on besides the member's own binding: the membership of the member
- * whose calendar is the Event's source, then the source binding, the order `boundEventWriteGuard.ts` takes them in
- * before the write locks the item. They come before the member's own binding, as a cancellation holds the source row
- * when it asks for the others.
+ * Holds what a sync's write of an Event relies on besides the member's own membership, which the caller holds, and
+ * binding, and answers the Event's active source of truth: the membership of the source's member, then the Event's
+ * `sourceOfTruth` rows, ended ones included. An ending holds the same two when it waits for its successor, which may be
+ * the member's own binding, so that binding is locked only after them.
  */
-async function lockSourceForContent(client: PoolClient, binding: BoundBinding): Promise<void> {
-  const source = await getSourceOfTruthBinding(client, binding.spaceId, binding.masterEventId);
-  if (source === null) return;
-  if (source.userId !== null && source.userId !== binding.userId) {
-    await getCalendarWriteThrough(client, binding.spaceId, source.userId, { lock: "share" });
+async function lockEventSource(
+  client: PoolClient,
+  { spaceId, masterEventId, userId }: BoundBinding,
+  mode: "share" | "update",
+): Promise<SpaceEventBinding | null> {
+  const read = await getSourceOfTruthBinding(client, spaceId, masterEventId);
+  if (read !== null && read.userId !== null && read.userId !== userId) {
+    await getCalendarWriteThrough(client, spaceId, read.userId, { lock: "share" });
   }
-  await getSourceOfTruthBinding(client, binding.spaceId, binding.masterEventId, { lock: "share" });
+  await lockSourceRows(client, spaceId, [masterEventId], mode);
+  const source = await getSourceOfTruthBinding(client, spaceId, masterEventId);
+  if (source !== null && source.userId !== read?.userId) throw new EventSourceMovedError();
+  return source;
 }
 
 /** Whether the copy an `observer` binding follows is the space Event itself: it has the UID of the Event's master. */
@@ -459,23 +635,28 @@ async function isSameEvent(client: PoolClient, eventsDatabaseId: string, binding
   return master?.properties.icalUid === binding.masterUid;
 }
 
-async function writeInSpace(client: PoolClient, change: BoundChange): Promise<BoundSpaceOutcome> {
+async function writeInSpace(
+  client: PoolClient,
+  change: BoundChange,
+  options: BoundChangeOptions,
+): Promise<BoundSpaceOutcome> {
   const { binding, row } = change.live;
   const membership = await getActiveSpaceMembership(client, binding.spaceId, binding.userId, { lock: "share" });
   if (membership === null) return { kind: "ended" };
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   if (events === null) throw new Error("The space has no Events database");
+  if (change.kind === "create") await lockMembersWithValues(client, binding.masterEventId);
+  const source = await lockEventSource(client, binding, change.kind === "cancel" ? "update" : "share");
   if (change.kind === "cancel" && seriesRemoteIdOf(row) === null) {
     return applyMasterDeletion(client, events.id, change);
   }
-  if (change.kind === "create") await lockMembersWithValues(client, binding.masterEventId);
-  if (change.kind !== "cancel") await lockSourceForContent(client, binding);
   const current = await getSpaceEventBindingById(client, binding.spaceId, binding.bindingId, { lock: "share" });
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
   const isSource = current.role === "sourceOfTruth";
+  const applied = { kind: "applied", spaceEventId: row.spaceEventId } as const;
   if (change.kind === "cancel") {
     if (isSource) await cancelEvent(client, events.id, change);
-    return { kind: "applied", spaceEventId: row.spaceEventId };
+    return applied;
   }
   const mayWrite =
     membership.role !== "viewer" &&
@@ -483,35 +664,93 @@ async function writeInSpace(client: PoolClient, change: BoundChange): Promise<Bo
   // The choice of the binding as it is held here, which a repeated attach may have changed since the pass read it.
   const live = { row, binding: { ...binding, privateDetails: current.privateDetails } };
   if (change.kind === "create") {
-    return {
-      kind: "applied",
-      spaceEventId: await createException(client, events.id, { ...change, live }, { mayWrite, isSource }),
-    };
+    return createException(client, events, { ...change, live }, { mayWrite, isSource, source });
   }
-  const item = mayWrite ? await liveItem(client, events.id, row.spaceEventId) : null;
-  if (item !== null) {
-    const patch = spacePatch({ ...change, live }, item.properties);
-    await writeBoundItem(client, events.id, item.id, patch, binding.userId);
+  const item = mayWrite ? await lockLiveItem(client, events, row.spaceEventId) : null;
+  if (item === null) return applied;
+  const pending = await pendingPushTo(client, source, item.id);
+  if (pending !== null && pending.desiredRevision !== options.mergeOfRevision) {
+    // A change made since the push read the Event is merged by its own push.
+    if (options.mergeOfRevision !== undefined) return { kind: "pendingPush" };
+    // As a new revision, so that a push that is settling now does not end the wait for this change. One that has failed
+    // keeps its count of attempts: every pass comes here until it settles.
+    if (isSource && !pending.hasFailed)
+      await recordBoundEventPushIntent(client, item.id, pending.operation, pending.sourceBindingId);
+    await enqueueCalendarBoundEventPush(client, item.id);
+    return isSource ? { kind: "pendingPush" } : applied;
   }
-  return { kind: "applied", spaceEventId: row.spaceEventId };
+  const patch = spacePatch({ ...change, live }, item.properties);
+  await writeBoundItem(client, events.id, item.id, patch, binding.userId);
+  return applied;
+}
+
+/**
+ * Runs `work` in one transaction of the space as the binding's member, again from the start when the Event's source
+ * moved under it or a deadlock ended it; `null` when the user is no active member. The role that opens the scope is read
+ * first, and the scope refuses to open when the membership ended since.
+ */
+async function inSpaceOfBinding<T>(
+  pool: Pool,
+  binding: BoundBinding,
+  work: (client: PoolClient) => Promise<T>,
+): Promise<T | null> {
+  const readMembership = () =>
+    runDetachedAsSystem("calendar-bound-sync", () => getActiveSpaceMembership(pool, binding.spaceId, binding.userId));
+  for (;;) {
+    const membership = await readMembership();
+    if (membership === null) return null;
+    try {
+      return await runDetachedAsSystem("calendar-bound-sync", () =>
+        runInSpace(binding.spaceId, { userId: binding.userId, role: membership.role }, () =>
+          retryingTransientConflicts(() => withTransaction(pool, work)),
+        ),
+      );
+    } catch (error) {
+      if (error instanceof EventSourceMovedError) continue;
+      if (error instanceof NotFoundError && (await readMembership()) === null) return null;
+      throw error;
+    }
+  }
+}
+
+interface BoundChangeOptions {
+  /**
+   * The provider's version the push of this revision merged: it is written although that change is still pending,
+   * unless a newer one is.
+   */
+  mergeOfRevision?: number;
 }
 
 /**
  * Applies one change to the space Event as the binding's member and the calendar sync, in one transaction of the
- * space under a share lock on the member's membership and then on the binding, in the order a membership change
- * takes them, so a membership change waits for the write or finds nothing to write. The deletion of a series master or
- * single Event holds the Event's `sourceOfTruth` rows `FOR UPDATE` instead. The role that opens the scope
- * is read first; the write re-reads it under the lock. Call it with no transaction open.
+ * space. It holds, in this order: the member's membership, for a new exception also the memberships of the members with
+ * values of the series, and that of the Event's source, `FOR SHARE`, so a membership change waits for the write or finds
+ * nothing to write; the Event's `sourceOfTruth` rows, `FOR SHARE` or for a deletion
+ * `FOR UPDATE`; the member's own binding; then the items. The write re-reads the membership and the binding under these
+ * locks. A value the Event rules refuse is a `ValidationError` that writes nothing. Call it with no transaction open.
  */
-export async function applyBoundChangeInSpace(pool: Pool, change: BoundChange): Promise<BoundSpaceOutcome> {
-  const { binding } = change.live;
-  const membership = await runDetachedAsSystem("calendar-bound-sync", () =>
-    getActiveSpaceMembership(pool, binding.spaceId, binding.userId),
-  );
-  if (membership === null) return { kind: "ended" };
-  return runDetachedAsSystem("calendar-bound-sync", () =>
-    runInSpace(binding.spaceId, { userId: binding.userId, role: membership.role }, () =>
-      withTransaction(pool, (client) => writeInSpace(client, change)),
-    ),
-  );
+export async function applyBoundChangeInSpace(
+  pool: Pool,
+  change: BoundChange,
+  options: BoundChangeOptions = {},
+): Promise<BoundSpaceOutcome> {
+  const outcome = await inSpaceOfBinding(pool, change.live.binding, (client) => writeInSpace(client, change, options));
+  return outcome ?? { kind: "ended" };
+}
+
+/**
+ * Queues the waiting change of an occurrence item again, as a new revision, once the member's tenant holds the state of
+ * the provider's exception for it: a push that ran before found no remote event to send it to. Nothing when the
+ * binding is no longer the Event's source or the item is gone.
+ */
+export async function resumeExceptionPush(pool: Pool, binding: BoundBinding, spaceEventId: string): Promise<void> {
+  await inSpaceOfBinding(pool, binding, async (client) => {
+    const membership = await getActiveSpaceMembership(client, binding.spaceId, binding.userId, { lock: "share" });
+    const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+    if (membership === null || events === null) return;
+    const source = await lockEventSource(client, binding, "share");
+    if (source?.id !== binding.bindingId || (await lockLiveItem(client, events, spaceEventId)) === null) return;
+    await recordBoundEventPushIntent(client, spaceEventId, "update", source.id);
+    await enqueueCalendarBoundEventPush(client, spaceEventId);
+  });
 }

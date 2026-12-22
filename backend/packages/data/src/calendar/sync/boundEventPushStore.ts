@@ -2,15 +2,19 @@
 // provider still needs, as `calendar_event_push_state` is for an Event of the personal tenant. This module is its only
 // writer. The lease and the revision work as they do there: one push job runs for an Event at a time, and its result
 // settles only the revision it was made for.
+import { z } from "zod";
 import type { Queryable } from "../../db/pool.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { ACCOUNT_PUSH_ERROR_CODES } from "./calendarSyncStore.js";
 
-export type BoundEventPushOperation = "update" | "delete";
+const BOUND_EVENT_PUSH_OPERATIONS = ["update", "delete"] as const;
+export type BoundEventPushOperation = (typeof BOUND_EVENT_PUSH_OPERATIONS)[number];
 
 /**
  * Records a change for the member's provider: a new row, or the next revision of an existing one, `pending` with no
  * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding the write is admitted under, `null` for a trash
- * that no source admits; it replaces the binding of an earlier change. Runs in the Event write's transaction. Returns
- * the new revision.
+ * that no source admits; it replaces the binding of an earlier change. Runs in the transaction of the Event's write, or
+ * in that of a sync which leaves a waiting change to its push. Returns the new revision.
  */
 export async function recordBoundEventPushIntent(
   client: Queryable,
@@ -30,6 +34,80 @@ export async function recordBoundEventPushIntent(
   const revision = rows[0]?.desired_revision;
   if (revision === undefined) throw new Error("The bound event push upsert returned no row");
   return Number(revision);
+}
+
+/** A change of the Event that waits for its push. */
+export interface PendingBoundEventPush {
+  operation: BoundEventPushOperation;
+  /** The binding the change was made under. */
+  sourceBindingId: string | null;
+  desiredRevision: number;
+  /** Whether an attempt of this revision has failed, so that its attempts are being counted. */
+  hasFailed: boolean;
+}
+
+const pendingPushRow = z.object({
+  operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
+  source_binding_id: z.uuid().nullable(),
+  desired_revision: z.coerce.number().int(),
+  last_error_code: z.string().nullable(),
+});
+
+/**
+ * `null` when nothing waits. A write of the Event records its change while it holds the Event's row, so read this with
+ * that row locked.
+ */
+export async function getPendingBoundEventPush(
+  client: Queryable,
+  eventItemId: string,
+): Promise<PendingBoundEventPush | null> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT operation, source_binding_id, desired_revision, last_error_code FROM bound_event_push_state
+      WHERE event_item_id = $1 AND status = 'pending'`,
+    [eventItemId],
+  );
+  if (rows[0] === undefined) return null;
+  const row = pendingPushRow.parse(rows[0]);
+  return {
+    operation: row.operation,
+    sourceBindingId: row.source_binding_id,
+    desiredRevision: row.desired_revision,
+    hasFailed: row.last_error_code !== null,
+  };
+}
+
+const eventItemIdRow = z.object({ event_item_id: z.uuid() });
+
+/**
+ * The Events of the space in scope whose pending push last failed with an account error (`ACCOUNT_PUSH_ERROR_CODES`)
+ * and is the member's to resume, in id order: the Event, or the series of an occurrence item, has its active
+ * `sourceOfTruth` binding in one of the member's `calendarItemIds`. The waiting trash of an Event that has lost its
+ * source is every bound member's to resume: its push reaches no provider any more, but it ends the bindings that keep
+ * the meeting out of their own calendars.
+ */
+export async function listAccountWaitingBoundEventPushes(
+  client: Queryable,
+  spaceId: string,
+  userId: string,
+  calendarItemIds: readonly string[],
+): Promise<string[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT p.event_item_id
+       FROM bound_event_push_state p
+       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+      WHERE p.status = 'pending' AND p.last_error_code = ANY($4::text[])
+        AND EXISTS (SELECT 1 FROM space_event_bindings b
+                     WHERE b.tenant_id = $1 AND b.event_id::text = COALESCE(i.properties->>$5, i.id::text)
+                       AND b.user_id = $2 AND b.calendar_item_id = ANY($3::uuid[]) AND b.state = 'active'
+                       AND (b.role = 'sourceOfTruth'
+                            OR p.operation = 'delete'
+                               AND NOT EXISTS (SELECT 1 FROM space_event_bindings s
+                                                WHERE s.tenant_id = b.tenant_id AND s.event_id = b.event_id
+                                                  AND s.state = 'active' AND s.role = 'sourceOfTruth')))
+      ORDER BY p.event_item_id`,
+    [spaceId, userId, calendarItemIds, ACCOUNT_PUSH_ERROR_CODES, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return rows.map((raw) => eventItemIdRow.parse(raw).event_item_id);
 }
 
 export type BoundEventPushClaim =

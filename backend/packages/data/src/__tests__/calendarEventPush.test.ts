@@ -13,10 +13,11 @@ import {
   type CalendarSyncAdapter,
   type PutRemoteEventInput,
   type RemoteEvent,
+  type RemoteEventFields,
 } from "../calendar/sync/adapter.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { resolveCalendarSyncIds, type CalendarSyncIds } from "../calendar/sync/calendarSyncStore.js";
-import { mergeEventFields } from "../calendar/sync/eventMerge.js";
+import { mergeBoundEventFields, mergeEventFields, type EventMerge } from "../calendar/sync/eventMerge.js";
 import { handleCalendarEventPushTask, MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
@@ -922,6 +923,86 @@ describe("the per-field merge", () => {
   ])("%s", (_case, local, remote, merged, overwritten) => {
     const result = mergeEventFields({ ...base }, { ...base, ...local }, { ...base, ...remote });
     expect(result).toEqual({ fields: { ...base, ...merged }, overwritten });
+  });
+});
+
+describe("the merge of an Event the provider moved", () => {
+  const base = remoteFields({
+    name: "Dinner",
+    date: "2026-11-27",
+    timeFrom: "12:00",
+    timeTo: "13:00",
+    timeZone: "Europe/Prague",
+  });
+  const evening = { timeFrom: "18:00", timeTo: "19:00" };
+
+  /** What the merge gives the Event and calls overwritten, on top of the fields no side changed. */
+  type Expected = { fields: Partial<RemoteEventFields>; overwritten: EventMerge["overwritten"] };
+
+  it.each<{
+    what: string;
+    base?: Partial<RemoteEventFields>;
+    local: Partial<RemoteEventFields>;
+    remote: Partial<RemoteEventFields>;
+    personal: Expected;
+    bound: Expected;
+  }>([
+    {
+      what: "only its end, while both times changed here",
+      local: evening,
+      remote: { timeTo: "14:00" },
+      personal: { fields: { timeFrom: "18:00", timeTo: "14:00" }, overwritten: ["timeTo"] },
+      bound: { fields: { timeTo: "14:00" }, overwritten: ["timeFrom", "timeTo"] },
+    },
+    {
+      what: "only to another zone",
+      local: evening,
+      remote: { timeZone: "America/New_York" },
+      personal: { fields: { ...evening, timeZone: "America/New_York" }, overwritten: [] },
+      bound: { fields: { timeZone: "America/New_York" }, overwritten: ["timeFrom", "timeTo"] },
+    },
+    {
+      what: "not, but only dropped its zone",
+      local: evening,
+      remote: { timeZone: null },
+      personal: { fields: { ...evening, timeZone: null }, overwritten: [] },
+      bound: { fields: { ...evening, timeZone: null }, overwritten: [] },
+    },
+    {
+      what: "not, but changed its place",
+      local: evening,
+      remote: { place: "Garden" },
+      personal: { fields: { ...evening, place: "Garden" }, overwritten: [] },
+      bound: { fields: { ...evening, place: "Garden" }, overwritten: [] },
+    },
+    {
+      what: "to the times it has here",
+      local: evening,
+      remote: evening,
+      personal: { fields: evening, overwritten: [] },
+      bound: { fields: evening, overwritten: [] },
+    },
+    {
+      what: "to the start it has here with an end that is only derived here",
+      base: { timeTo: null },
+      local: evening,
+      remote: { timeFrom: "18:00", timeTo: null },
+      personal: { fields: evening, overwritten: [] },
+      bound: { fields: { timeFrom: "18:00", timeTo: null }, overwritten: [] },
+    },
+    {
+      what: "and changed its name, which changed here too",
+      local: { name: "Supper" },
+      remote: { name: "Feast", date: "2026-11-28" },
+      personal: { fields: { name: "Feast", date: "2026-11-28" }, overwritten: ["name"] },
+      bound: { fields: { name: "Feast", date: "2026-11-28" }, overwritten: ["name"] },
+    },
+  ])("$what", ({ base: changedBase, local, remote, personal, bound }) => {
+    const from = { ...base, ...changedBase };
+    const sides = [{ ...from }, { ...from, ...local }, { ...from, ...remote }] as const;
+
+    expect(mergeEventFields(...sides)).toEqual({ ...personal, fields: { ...from, ...personal.fields } });
+    expect(mergeBoundEventFields(...sides)).toEqual({ ...bound, fields: { ...from, ...bound.fields } });
   });
 });
 

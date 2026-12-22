@@ -561,6 +561,94 @@ describe("a bound space Event's changes written through the member's calendar", 
   });
 });
 
+describe("a push that meets another version at the provider", () => {
+  const noon = { timeFrom: "12:00", timeTo: "13:00" };
+  const evening = { timeFrom: "18:00", timeTo: "19:00" };
+
+  /** A new event of the member's calendar, attached, which the member then moves to the evening in the space. */
+  async function movedToEvening(remoteId: string): Promise<string> {
+    world.fake.putEvent("work", timed(remoteId, remoteId));
+    await runAccountSyncPass(pool, world.member.tenantId, world.accountId, world.fake);
+    const eventId = await attach(remoteId);
+    await update(world.member, "editor", eventId, evening);
+    return eventId;
+  }
+
+  const overwrittenNotices = (eventId: string) =>
+    count(
+      "SELECT count(*)::int AS n FROM notifications WHERE kind = 'calendar_change_overwritten' AND source_id = $1",
+      [eventId],
+    );
+
+  it.each([
+    {
+      what: "takes the provider's schedule when it changed only the end",
+      remoteId: "ends-later",
+      provider: { timeTo: "14:00" },
+      both: { timeFrom: "12:00", timeTo: "14:00" },
+      overwritten: ["timeFrom", "timeTo"],
+    },
+    {
+      what: "takes the provider's schedule when it changed only the zone",
+      remoteId: "other-zone",
+      provider: { timeZone: "America/New_York" },
+      both: { ...noon, timeZone: "America/New_York" },
+      overwritten: ["timeFrom", "timeTo"],
+    },
+    {
+      what: "keeps the member's times when the provider changed only the place",
+      remoteId: "other-place",
+      provider: { place: "Roof" },
+      both: { ...evening, place: "Roof" },
+      overwritten: [],
+    },
+  ])("$what", async ({ remoteId, provider: changed, both, overwritten }) => {
+    const eventId = await movedToEvening(remoteId);
+    world.fake.putEvent("work", timed(remoteId, remoteId, changed, `"${remoteId}-2"`));
+
+    expect(await push(eventId)).toEqual({ kind: "merged", overwritten });
+
+    expect((await spaceItem(eventId)).properties).toMatchObject(both);
+    expect(world.fake.event("work", remoteId).fields).toMatchObject(both);
+    expect(await overwrittenNotices(eventId)).toBe(overwritten.length === 0 ? 0 : 1);
+    expect(await pushState(eventId)).toMatchObject({ status: "sent" });
+  });
+
+  it("does not give an event without an end the end the space derived for it", async () => {
+    world.fake.putEvent("work", timed("open-end", "Open end", { timeTo: null }));
+    await runAccountSyncPass(pool, world.member.tenantId, world.accountId, world.fake);
+    const eventId = await attach("open-end");
+    expect((await spaceItem(eventId)).properties).toMatchObject(noon);
+    await update(world.member, "editor", eventId, { name: "Renamed" });
+
+    expect(await push(eventId)).toEqual({ kind: "sent", operation: "update" });
+
+    expect(world.fake.event("work", "open-end").fields).toMatchObject({
+      name: "Renamed",
+      timeFrom: "12:00",
+      timeTo: null,
+    });
+    expect((await spaceItem(eventId)).properties).toMatchObject({ name: "Renamed", ...noon });
+    expect(await overwrittenNotices(eventId)).toBe(0);
+  });
+
+  it("fails at once and writes nothing when an Event rule refuses the provider's version", async () => {
+    const eventId = await movedToEvening("backwards");
+    // No Event ends before it starts on one day.
+    world.fake.putEvent("work", timed("backwards", "Backwards", { timeTo: "11:00" }, '"backwards-2"'));
+    const states = await boundRows("backwards");
+    const puts = putsOf();
+
+    expect(await push(eventId)).toEqual({ kind: "failed", code: "invalidEvent" });
+
+    expect(await pushState(eventId)).toMatchObject({ status: "failed" });
+    expect((await spaceItem(eventId)).properties).toMatchObject({ name: "backwards", ...evening });
+    expect(await boundRows("backwards")).toEqual(states);
+    expect(putsOf()).toBe(puts);
+    expect(await overwrittenNotices(eventId)).toBe(0);
+  });
+});
+
 describe.each([
   {
     provider: "graph" as const,

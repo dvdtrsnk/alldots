@@ -151,7 +151,12 @@ Reference implementation: project agent guidance drift
   transaction and queues `calendarBoundEventPush` (`data/calendar/sync/boundEventPushHooks.ts`). The job runs in the
   space, calls the provider with no transaction open, and stores the result in the binding member's tenant and then
   the status in the space, one transaction per scope in sequence, so a retry after a failure between them finishes the
-  bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`).
+  bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`). A sync pass of a bound member
+  does not write over a pending intent of the Event's active source binding (checked under the Event's row lock): the
+  source's pass records the intent as a new revision and queues the push, which merges the provider's change in, an
+  observer's pass stores its state and queues it. The push writes its own merge only while its revision is current.
+  Every applied pass queues again the intents that waited for the member's account
+  (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
 
 ## Exactly-once approved operations
 
