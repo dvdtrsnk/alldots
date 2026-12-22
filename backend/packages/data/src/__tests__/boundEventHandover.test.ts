@@ -7,6 +7,7 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { takeOverEndedSource } from "../calendar/calendarBindingStore.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccountCleanupJob.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
@@ -23,6 +24,7 @@ import {
   lockSpaceForMembershipChange,
   lockSpaceMemberships,
   setCalendarWriteThrough,
+  setMembershipRole,
   type MembershipRole,
 } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
@@ -645,6 +647,36 @@ describe("taking the source of truth over later", () => {
     await joinPairing(world, world.b);
 
     expect(await rolesOf(world, event.id)).toEqual([B_OBSERVER]);
+  });
+});
+
+describe("an ending and a takeover that overlap", () => {
+  it("ends the source a takeover was making of a member who becomes a viewer meanwhile", async () => {
+    const world = await newWorld({ b: "viewer" });
+    const eventId = await attachedLunch(world, []);
+    await pairB(world);
+    await leave(world, world.a);
+    // An editor whose takeover has not run yet.
+    await asSystem(() =>
+      withTransaction(pool, (client) => setMembershipRole(client, world.space, world.b.userId, "editor")),
+    );
+    const takeover = await holdTransaction(
+      (fn) => runInTenant(world.space, fn),
+      pool,
+      (client) => takeOverEndedSource(client, world.space, eventId),
+    );
+
+    const demoting = demote(world, world.b.userId);
+    try {
+      // `b` holds only an observer binding in what is committed, and the role change still waits.
+      await waitForBackendBlockedBy(admin, takeover.pid);
+    } finally {
+      takeover.release();
+    }
+    await takeover.done;
+    await demoting;
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, { ...B_SOURCE, state: "ended" }]);
   });
 });
 

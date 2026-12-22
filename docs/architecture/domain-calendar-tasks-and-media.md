@@ -344,16 +344,18 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth` with the `private_details` of the latest
     ended one. An Event that was never attached gets none. It runs in a transaction of the space after the pairing job
-    or an accepted merge proposal paired a copy, after a member became an `editor` or the owner, and at each pass of a
-    member's sync for the Events their writable `observer` bindings wait on, which covers the pairing at the sync, a
-    calendar that became writable and a takeover an earlier run failed to make. After a request (an accept, a role
-    change, an ownership transfer) a failed takeover is logged and left to that pass.
+    handled a member, whether or not it paired a copy (so the retry of a failed run makes it), after an accepted merge
+    proposal, after a member became an `editor` or the owner, and at each pass of a member's sync for the Events their
+    writable `observer` bindings wait on, which covers the pairing at the sync, a calendar that became writable and a
+    takeover an earlier run failed to make. After a request (an accept, a role change, an ownership transfer) a failed
+    takeover is logged and left to that pass.
   - **One Event at a time.** An ending with its handover and a takeover each hold the Event's `sourceOfTruth` rows,
-    ended ones included, `FOR UPDATE` until they commit; an ending holds them for every Event it ends a binding of,
-    whatever its role, before it changes a row. So the second of two sees what the first committed, and the successor's
-    membership is read without a lock: a change of that membership that ends bindings waits for the same rows. The
-    lookup of waiting Events holds those rows `FOR SHARE` first, so an ending that is still open is not read as
-    an active source. A takeover holds the Event's item `FOR SHARE` before the rows.
+    ended ones included, `FOR UPDATE` until they commit, so the second of two sees what the first committed. Before it
+    changes a row, an ending holds them for every Event with an active binding of the member (or of the lost calendar),
+    whatever its role: a change of role to `viewer` ends no `observer` binding, but a takeover may be making one the
+    source and is waited for. The successor's membership is therefore read without a lock. The lookup of waiting Events
+    holds those rows `FOR SHARE` first, so an ending that is still open is not read as an active source. A takeover
+    holds the Event's item `FOR SHARE` before the rows.
   - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
     id) answers every binding of the Event (the series master for an occurrence), active and ended, as
     `{ bindings: [{ id, role, state, userId }], privateDetails, writeThrough }` to any member. `privateDetails` and

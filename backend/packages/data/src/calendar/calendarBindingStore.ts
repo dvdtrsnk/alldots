@@ -365,9 +365,10 @@ const eventIdRow = z.object({ event_id: z.uuid() });
 /**
  * Ends the active bindings that `ending` selects. Where that ends an Event's `sourceOfTruth` binding, the Event's
  * successor takes over (`promoteSuccessor`); an `attendee` binding never does, and with no successor the Event keeps
- * no source. The `sourceOfTruth` rows of every Event that loses a binding, whatever its role, are held first, so a
- * successor chosen by another transaction meanwhile is seen here as the source it became. Returns how many bindings
- * ended. Call it inside the transaction of the change that causes the ending.
+ * no source. First the `sourceOfTruth` rows are held of every Event with an active binding of the member (or of the
+ * keys), whatever its role, so also where an ending of sources only ends nothing: a takeover may be making such an
+ * observer the source, and is waited for, so the source it made is ended here. Returns how many bindings ended. Call
+ * it inside the transaction of the change that causes the ending.
  */
 async function endBindingsWithHandover(client: PoolClient, spaceId: string, ending: Ending): Promise<number> {
   const { condition, sourceOfTruthOnly, params } = endingCondition(ending);
