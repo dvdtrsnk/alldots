@@ -12,10 +12,31 @@ struct CalendarTitleBar: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 12) {
-            title.frame(maxWidth: .infinity, alignment: .leading)
-            modes
-            turning.frame(maxWidth: .infinity, alignment: .trailing)
+        // The views stand in the middle while there is room beside them; a narrow window has them in a menu.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                title(titleParts, size: 22).frame(maxWidth: .infinity, alignment: .leading)
+                modes.pickerStyle(.segmented)
+                turning.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            HStack(spacing: 10) {
+                title(titleParts, size: 18)
+                Spacer(minLength: 0)
+                modes.pickerStyle(.segmented)
+                turning
+            }
+            HStack(spacing: 8) {
+                title(titleParts, size: 18)
+                Spacer(minLength: 0)
+                modes.pickerStyle(.menu)
+                turning
+            }
+            HStack(spacing: 6) {
+                title((CalendarFormats.shortMonth(board.day), " \(board.day.parts.year)"), size: 16)
+                Spacer(minLength: 0)
+                modes.pickerStyle(.menu)
+                turning
+            }
         }
         .padding(.leading, 16)
         .padding(.trailing, 14)
@@ -23,13 +44,11 @@ struct CalendarTitleBar: View {
     }
 
     // MARK: - Title
-    private var title: some View {
-        let parts = titleParts
-        return (Text(verbatim: parts.strong).fontWeight(.semibold) + Text(verbatim: parts.light))
-            .font(.system(size: 22))
+    private func title(_ parts: (strong: String, light: String), size: CGFloat) -> some View {
+        (Text(verbatim: parts.strong).fontWeight(.semibold) + Text(verbatim: parts.light))
+            .font(.system(size: size))
             .lineLimit(1)
-            .minimumScaleFactor(0.6)
-            .contentTransition(.identity)
+            .fixedSize()
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier(MacCalendarIdentifiers.title)
     }
@@ -65,7 +84,6 @@ struct CalendarTitleBar: View {
         } label: {
             Text("calendar.view", bundle: .module)
         }
-        .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
         .accessibilityIdentifier(MacCalendarIdentifiers.modes)
@@ -87,6 +105,7 @@ struct CalendarTitleBar: View {
                 .macHelp(Text("calendar.next", bundle: .module))
                 .accessibilityIdentifier(MacCalendarIdentifiers.next)
         }
+        .fixedSize()
     }
 }
 

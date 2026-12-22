@@ -78,6 +78,9 @@ final class CalendarBoard: ObservableObject {
     private var refreshAhead: Task<Void, Never>?
     /// A move of the days while something is dragged, told to the shared calendar once it is let go.
     private var isBehind = false
+    /// A drag was given up. The shared calendar does not hear of changes elsewhere while something is dragged; a drag
+    /// that is written reads the days again, and one that is not leaves that to the page.
+    private var wasDropped = false
 
     // MARK: - Init
     init(
@@ -111,7 +114,14 @@ final class CalendarBoard: ObservableObject {
 // MARK: - State
 extension CalendarBoard {
 
-    func send(_ action: CalendarAction) { store.send(action) }
+    func send(_ action: CalendarAction) {
+        switch action {
+        case .gesture(.endDrag(commit: false)), .gesture(.cancelScope), .gesture(.endSleepDrag(commit: false)):
+            wasDropped = true
+        default: break
+        }
+        store.send(action)
+    }
 
     func take(_ new: CalendarState) {
         let old = state
@@ -130,6 +140,10 @@ extension CalendarBoard {
         }
         showWanted()
         if isBehind, new.isAtRest { tellDay() }
+        if wasDropped, new.isAtRest {
+            wasDropped = false
+            send(.navigation(.refresh))
+        }
     }
 
     private func takeAhead(_ states: [CalendarDayState]) {

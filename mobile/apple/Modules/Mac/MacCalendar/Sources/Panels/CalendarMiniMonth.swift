@@ -74,9 +74,20 @@ struct CalendarMonthGrid: View {
                     hovered = if case .active(let place) = phase { day(at: place, in: proxy.size) } else { nil }
                 }
                 .accessibilityChildren {
-                    ForEach(days, id: \.number) { day in
-                        Button(CalendarFormats.fullDay(day)) { click(day, 1) }
-                            .accessibilityIdentifier(MacCalendarIdentifiers.gridDay(day.key))
+                    ZStack(alignment: .topLeading) {
+                        ForEach(days, id: \.number) { day in
+                            let index = day - month.monday
+                            let cell = CGSize(
+                                width: proxy.size.width / 7, height: proxy.size.height / CGFloat(Self.rows)
+                            )
+                            Button(CalendarFormats.fullDay(day)) { click(day, 1) }
+                                .accessibilityIdentifier(MacCalendarIdentifiers.gridDay(day.key))
+                                .frame(width: cell.width, height: cell.height)
+                                .position(
+                                    x: (CGFloat(index % 7) + 0.5) * cell.width,
+                                    y: (CGFloat(index / 7) + 1.5) * cell.height
+                                )
+                        }
                     }
                 }
         }

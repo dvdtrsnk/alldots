@@ -13,7 +13,11 @@ final class TimelineChromeView: NSView {
     /// Where the arrow is, while there is one.
     var arrow: CGRect? {
         guard hidesItems || isExpanded else { return nil }
-        return CGRect(x: 4, y: TimelineMetrics.headerHeight + 2, width: 14, height: TimelineMetrics.barHeight)
+        // Under the words, which some languages need the whole width for.
+        return CGRect(
+            x: TimelineMetrics.gutter - 21, y: TimelineMetrics.headerHeight + TimelineMetrics.barPitch + 1, width: 14,
+            height: TimelineMetrics.barHeight
+        )
     }
 
     override var isFlipped: Bool { true }

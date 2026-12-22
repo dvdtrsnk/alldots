@@ -75,7 +75,7 @@ final class CalendarNewItem: ObservableObject, Identifiable {
             hasEnd: hasEnd,
             endMinutes: draft.end,
             place: isEvent ? place : "",
-            calendarId: isEvent ? calendarId : "",
+            calendarId: isEvent ? calendar?.id ?? "" : "",
             endDay: isEvent ? endDay : "",
             notes: notes,
             url: isEvent ? url : "",

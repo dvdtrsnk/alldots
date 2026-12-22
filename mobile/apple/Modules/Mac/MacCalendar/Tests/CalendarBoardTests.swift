@@ -75,6 +75,16 @@ final class CalendarBoardTests: XCTestCase {
         XCTAssertEqual(model.actions, [.navigation(.show(zoom: .day, day: (today + 7).key))])
     }
 
+    func testADragThatIsGivenUpReadsTheDaysAgainBecauseChangesMeanwhileWereNotHeardOf() {
+        let (board, model) = board(state(items: [item("a")]))
+        board.endDrag(commit: true)
+        board.take(state(items: [item("a")]))
+        XCTAssertEqual(model.actions, [.gesture(.endDrag(commit: true))])
+        board.endDrag(commit: false)
+        board.take(state(items: [item("a")]))
+        XCTAssertEqual(model.actions.suffix(2), [.gesture(.endDrag(commit: false)), .navigation(.refresh)])
+    }
+
     func testARepeatingEventAsksBeforeItIsDeletedAndAnyOtherDoesNot() {
         let (board, model) = board(state())
         board.delete(item("once"))
