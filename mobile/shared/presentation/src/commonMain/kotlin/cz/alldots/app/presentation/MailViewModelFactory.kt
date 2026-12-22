@@ -76,5 +76,5 @@ class MailViewModelFactory(
         MailDraftsViewModel(drafts, merge(changes, sync.changes(SyncTopic.MAIL_ACCOUNTS)))
 
     fun foldersViewModel(): MailFoldersViewModel =
-        MailFoldersViewModel(mail, mailboxes, sync.changes(SyncTopic.MAIL_ACCOUNTS))
+        MailFoldersViewModel(mail, mailboxes, merge(changes, sync.changes(SyncTopic.MAIL_ACCOUNTS)))
 }

@@ -6,6 +6,7 @@ import cz.alldots.app.domain.MailSyncStatus
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -21,10 +22,16 @@ class MailFoldersViewModelTest : MainDispatcherTest() {
     private fun viewModel(
         mail: ScriptedMailRepository = ScriptedMailRepository(),
         mailboxes: ScriptedMailboxRepository = ScriptedMailboxRepository(),
-    ) = MailViewModelFactory(mail, mail, ScriptedMailDraftRepository(), mailboxes, mail, mail, sync = sync)
-        .foldersViewModel()
+    ): MailFoldersViewModel {
+        val drafts = ScriptedMailDraftRepository()
+        return MailViewModelFactory(mail, mail, drafts, mailboxes, mail, mail, changes = told, sync = sync)
+            .foldersViewModel()
+    }
 
     private val sync = SyncChanges()
+
+    /** The window's word that something it shows has a newer answer. */
+    private val told = MutableSharedFlow<Unit>()
 
     @Test fun `shows the smart boxes and every account with its folders`() = runTest(dispatcher) {
         val vm = viewModel()
@@ -41,6 +48,20 @@ class MailFoldersViewModelTest : MainDispatcherTest() {
         assertFalse(account.foldersFailed)
         vm.close()
     }
+
+    @Test fun `the accounts the server answered behind a kept list are shown once the window is told`() =
+        runTest(dispatcher) {
+            val mailboxes = ScriptedMailboxRepository(
+                list = MailCall(mailContent(listOf(mailAccount("a"))), mailContent(listOf(mailAccount("b")))),
+            )
+            val vm = viewModel(mailboxes = mailboxes)
+            runCurrent()
+            assertEquals("a", vm.state.value.accounts.single().id)
+            told.emit(Unit)
+            runCurrent()
+            assertEquals("b", vm.state.value.accounts.single().id)
+            vm.close()
+        }
 
     @Test fun `the status of an account says what its sync is doing`() = runTest(dispatcher) {
         val accounts = listOf(
