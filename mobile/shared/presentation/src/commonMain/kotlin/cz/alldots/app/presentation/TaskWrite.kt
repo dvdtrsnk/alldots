@@ -36,6 +36,7 @@ internal fun TasksAction.taskWrites(
     today: IsoDate?,
 ): List<TaskWrite> = when {
     this is TasksAction.MoveTask -> today?.let { writes(loaded, groups, it) }.orEmpty()
+    this is TasksAction.MoveTasks -> today?.let { writes(loaded, groups, it) }.orEmpty()
     this is TasksAction.Batch -> actions.flatMap { it.taskWrites(loaded, projects, groups, today) }
     else -> listOfNotNull(taskWrite(loaded, projects, groups))
 }
@@ -60,7 +61,8 @@ internal fun TasksAction.taskWrite(
         ?.rows?.indentTarget(taskId)
         ?.let { target -> loaded.named(taskId)?.parentWrite(EntityRef(target.id, target.title)) }
     is TasksAction.OutdentTask -> loaded.named(taskId)?.outdentWrite(loaded)
-    is TasksAction.MoveTask, is TasksAction.DeleteTask, is TasksAction.Batch,
+    is TasksAction.MoveTask, is TasksAction.MoveTasks, is TasksAction.DeleteTask, is TasksAction.DeleteTasks,
+    is TasksAction.Batch,
     is TasksAction.SelectTab, TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
     is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry,
     TasksAction.Refresh,

@@ -43,13 +43,14 @@ import kotlin.native.HiddenFromObjC
  */
 internal class ItemDetailsDependencies(
     val catalog: CatalogRepository,
-    val changes: ItemChanges,
+    val work: SheetWork,
     details: DetailRepositories,
     val reloads: Flow<Unit>,
     val calendar: CalendarChanges,
-    val undo: ItemUndo,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
+    val changes: ItemChanges get() = work.changes
+    val undo: ItemUndo get() = work.undo
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
     val habits: HabitsRepository = details.habits
@@ -120,6 +121,18 @@ class ItemDetailsViewModel internal constructor(
         null
     }
 
+    private val subtasks: ItemSubtasksFlow? = if (kind == ItemKind.TASK) {
+        ItemSubtasksFlow(
+            dependencies.work,
+            viewModelScope,
+            task = { item },
+            changed = { publish() },
+            failed = { failure -> update { it.copy(notice = failure) } },
+        )
+    } else {
+        null
+    }
+
     /** Whether the Habits app module is on; the habit switch is offered only then. */
     private var habitsEnabled = false
 
@@ -145,8 +158,12 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DeleteFollowing -> delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
             ItemDetailsAction.CancelScope -> answerScope(null)
-            is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
+            is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
+            ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
+            -> {
                 meeting?.handle(action)
+                subtasks?.handle(action)
+            }
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
             is ItemDetailsAction.SetHabit ->
                 if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
@@ -217,6 +234,7 @@ class ItemDetailsViewModel internal constructor(
                     publish()
                     meeting?.load()
                     habit?.refresh()
+                    subtasks?.refresh()
                 }
             }
         }
@@ -400,6 +418,9 @@ class ItemDetailsViewModel internal constructor(
                 habit = habitsEnabled && habit?.tracked == true,
                 habitSaving = habit?.saving ?: false,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
+                parent = current.parent,
+                canHaveSubtasks = current.kind == ItemKind.TASK && current.canJoinTaskTree,
+                subtasks = subtasks?.shown.orEmpty(),
             )
         }
     }

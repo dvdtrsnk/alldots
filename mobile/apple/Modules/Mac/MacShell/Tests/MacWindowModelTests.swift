@@ -131,6 +131,15 @@ final class MacWindowModelTests: XCTestCase {
     }
 
     // MARK: - Panels
+    func testAPeekThatIsOpenedAsAPageGoesIntoTheTabUnderIt() {
+        let window = window(.tasks())
+        window.open(.item(kind: .task, id: "t1"), .peek)
+        window.peekNavigation.closePeek()
+        window.peekNavigation.open(.item(kind: .task, id: "t1"), .current)
+        XCTAssertNil(window.activeTab.peek)
+        XCTAssertEqual(window.current.destination, .item(kind: .task, id: "t1"))
+    }
+
     func testALinkInThePeekStaysInThePeekAndALinkOutOfTheSempPanelOpensBesideIt() {
         let window = window(.tasks())
         window.open(.item(kind: .task, id: "t1"), .peek)
