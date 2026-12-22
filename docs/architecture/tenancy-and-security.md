@@ -589,8 +589,10 @@ decides what is pushed is always their own, read in their personal tenant.
   `requestPasswordReset`, `resetPassword`, `changePassword`, `createSpace`, `acceptSpaceInvitation`) re-reads the
   status with `lockUserTenantBinding` in the transaction of the write, never from an earlier unlocked read.
 - Lock order is user row, then tenant row, then session rows, then push subscription rows. An account
-  deletion locks the rows of the user's spaces between the user row and the tenant row, so a path that also locks a
-  space takes the user row first.
+  deletion locks the rows of the user's spaces between the user row and the tenant row, so
+  `acceptSpaceInvitation` takes the user row before the space row. `transferSpaceOwnership` and `inviteToSpace` lock a
+  user row through a foreign key while they hold the space row, so they can deadlock with that user's account
+  deletion; Postgres then ends one of the two.
   Inserting a session or token takes `FOR KEY SHARE` on the user row through its foreign key, so
   locking the tenant row first would deadlock against a suspension.
 
@@ -1109,7 +1111,8 @@ decides what is pushed is always their own, read in their personal tenant.
   `refused` as `unexpectedStatus`. For a personal tenant it also ends the user's `active` memberships in other
   spaces the way the account deletion does. An owner's membership is left to the space's own ledger entry: the
   personal tenant is `refused` as `spaceOwned` while the user still owns an `active` or `provisioning` space, and
-  replaying the space first lets the rerun mark it; the purge of the personal tenant waits for the space.
+  replaying the space first lets the rerun mark it. A refused tenant is left unchanged, its user's memberships
+  included. The purge of the personal tenant waits for the space.
 
 ### Backup restore
 

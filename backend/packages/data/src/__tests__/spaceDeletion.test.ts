@@ -1039,6 +1039,8 @@ describe("deleting spaces and the accounts of their members", () => {
     it("marks a provisioning space, and its owner's account only after it", async () => {
       const owner = await newMember();
       const spaceId = await unfinishedSpace(owner, "seed");
+      const joinedId = await newSpace(await newMember(), "Joined");
+      await join_(joinedId, owner);
 
       const refused = await replayTenantDeletions(pool, [owner.tenantId]);
 
@@ -1046,10 +1048,12 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(refused.marked).toEqual([]);
       expect(await statusOf(owner.tenantId)).toBe("active");
       expect(await statusOf(spaceId)).toBe("provisioning");
+      expect(await membershipOf(joinedId, owner)).toEqual({ role: "editor", state: "active" });
 
       const replayed = await replayTenantDeletions(pool, [spaceId, owner.tenantId]);
 
       expect(replayed).toEqual({ marked: [spaceId, owner.tenantId], alreadyDeleting: [], absent: [], refused: [] });
+      expect(await membershipOf(joinedId, owner)).toEqual({ role: "editor", state: "removed" });
       await purge();
       expect(await userExists(owner)).toBe(false);
     });

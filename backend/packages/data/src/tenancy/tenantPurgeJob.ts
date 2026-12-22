@@ -11,7 +11,7 @@ import { normalizeEmail } from "../auth/emailNormalization.js";
 import { requireAffectedRows, requireSingleRow, withTransaction } from "../db/pool.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { assertAnotherActiveAdminRemains, LastAdminError, lockAdminMembership } from "./accountsAdminStore.js";
-import { beginTenantDeletion } from "./deleteAccount.js";
+import { beginTenantDeletion, SpaceOwnershipPendingError } from "./deleteAccount.js";
 import { logger } from "./logger.js";
 import {
   countMembershipsBlockingPurge,
@@ -462,9 +462,22 @@ export interface TenantDeletionReplayResult {
 
 type ReplayOutcome = "marked" | "alreadyDeleting" | "absent" | "lastAdmin" | "unexpectedStatus" | "spaceOwned";
 
-/** Decides, and for an `active`/`suspended` tenant or a `provisioning` space starts, one tenant's deletion in its scope. */
+/**
+ * Decides, and for an `active`/`suspended` tenant or a `provisioning` space starts, one tenant's deletion in its scope.
+ * A refused tenant is left unchanged.
+ */
 async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutcome> {
-  return withTransaction(pool, async (client): Promise<ReplayOutcome> => {
+  try {
+    return await replayInTransaction(pool, tenantId);
+  } catch (err) {
+    if (err instanceof SpaceOwnershipPendingError) return "spaceOwned";
+    throw err;
+  }
+}
+
+/** Throws `SpaceOwnershipPendingError`, which rolls back the memberships ended so far, for a user who owns a space. */
+async function replayInTransaction(pool: Pool, tenantId: string): Promise<Exclude<ReplayOutcome, "spaceOwned">> {
+  return withTransaction(pool, async (client): Promise<Exclude<ReplayOutcome, "spaceOwned">> => {
     // Same order as the account-deletion routes: the membership lock first, then the tenant row.
     await lockAdminMembership(client);
     const { rows } = await client.query<{ kind: string; status: string }>(
@@ -500,11 +513,10 @@ async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutc
       "SELECT id FROM users WHERE tenant_id = $1 ORDER BY id",
       [tenantId],
     );
-    let ownsSpace = false;
     for (const user of users) {
-      if ((await removeUserFromSpaces(client, user.id)).length > 0) ownsSpace = true;
+      const stillOwned = await removeUserFromSpaces(client, user.id);
+      if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
     }
-    if (ownsSpace) return "spaceOwned";
     await beginTenantDeletion(client, tenantId);
     return "marked";
   });
