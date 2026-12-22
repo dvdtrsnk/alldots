@@ -8,7 +8,7 @@ package cz.alldots.app.domain
 object ScheduleRules {
     private const val MINUTES_PER_HOUR = 60
     private const val LAST_MINUTE = 23 * MINUTES_PER_HOUR + 55
-    private const val MINIMUM_LENGTH = 5
+    internal const val MINIMUM_LENGTH = 5
     private const val DEFAULT_LENGTH = 30
     private const val DEFAULT_START = 9 * MINUTES_PER_HOUR
     private const val EVENT_DEFAULT_LENGTH = 60

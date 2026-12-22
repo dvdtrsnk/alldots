@@ -294,6 +294,26 @@ extension SharedDetailsMappingTests {
 extension SharedDetailsMappingTests {
 
     @MainActor
+    func testDetailsMapWhatOnlyAnEventHas() throws {
+        let state = Details.state(detailsState(.content, kind: .event))
+        XCTAssertEqual(state.calendar, CoreKit.EntityRef(id: "k1", title: "Práce", color: "#007AFF"))
+        XCTAssertEqual([state.alertMinutes, state.travelMinutes], [15, 30])
+        XCTAssertEqual(state.url, "https://example.test")
+        let start = Details.action(.setStart(date: "2026-10-16", time: "10:00")) as? SharedSDK.ItemDetailsActionSetStart
+        XCTAssertEqual([start?.date, start?.time], ["2026-10-16", "10:00"])
+        let end = Details.action(.setEnd(date: "2026-10-17", time: nil)) as? SharedSDK.ItemDetailsActionSetEnd
+        XCTAssertEqual([end?.date, end?.time], ["2026-10-17", nil])
+        XCTAssertEqual((Details.action(.setAlert(5)) as? SharedSDK.ItemDetailsActionSetAlert)?.minutes, 5)
+        XCTAssertNil(try XCTUnwrap(Details.action(.setAlert(nil)) as? SharedSDK.ItemDetailsActionSetAlert).minutes)
+        XCTAssertEqual((Details.action(.setTravel(60)) as? SharedSDK.ItemDetailsActionSetTravel)?.minutes, 60)
+        XCTAssertNil(try XCTUnwrap(Details.action(.setTravel(nil)) as? SharedSDK.ItemDetailsActionSetTravel).minutes)
+        XCTAssertEqual((Details.action(.setUrl("u")) as? SharedSDK.ItemDetailsActionSetUrl)?.url, "u")
+        XCTAssertEqual(
+            (Details.action(.selectCalendar("k2")) as? SharedSDK.ItemDetailsActionSelectCalendar)?.calendarId, "k2"
+        )
+    }
+
+    @MainActor
     func testDetailsMapTheSeriesEndAndTheScopeQuestion() throws {
         let asked = Details.state(detailsState(.content, kind: .event, seriesEnd: "2026-12-16", askingScope: true))
         XCTAssertEqual(asked.seriesEnd, "2026-12-16")
@@ -312,89 +332,5 @@ extension SharedDetailsMappingTests {
         let this = try XCTUnwrap(Details.action(.applyScope(.thisEvent)) as? SharedSDK.ItemDetailsActionApplyScope)
         XCTAssertEqual(this.scope, .thisEvent)
         XCTAssertTrue(Details.action(.cancelScope) is SharedSDK.ItemDetailsActionCancelScope)
-    }
-}
-
-// MARK: - Builders
-private extension SharedDetailsMappingTests {
-
-    func detailsState(
-        _ phase: SharedSDK.ItemDetailsPhase,
-        failure: SharedSDK.FailureKind? = nil,
-        kind: SharedSDK.ItemKind = .task,
-        title: String = "",
-        description: String = "",
-        place: String = "",
-        flagged: Bool = false,
-        reminder: SharedSDK.TaskReminder = .off,
-        date: String? = nil,
-        endDate: String? = nil,
-        timeFrom: String? = nil,
-        timeTo: String? = nil,
-        allDay: Bool = false,
-        lengthMinutes: Int32? = nil,
-        repeat repeats: SharedSDK.TaskRepeat = .none,
-        project: SharedSDK.ProjectRef? = nil,
-        people: [SharedSDK.EntityRef] = [],
-        files: [SharedSDK.EntityRef] = [],
-        hostEvents: [SharedSDK.EntityRef] = [],
-        company: SharedSDK.EntityRef? = nil,
-        projectLink: SharedSDK.ValueLink? = nil,
-        peopleLink: SharedSDK.ValueLink? = nil,
-        skipped: Bool = false,
-        missed: Bool = false,
-        history: [SharedSDK.ItemHistoryEntry] = [],
-        choices: SharedSDK.ChoicesPhase = .idle,
-        projectChoices: [SharedSDK.ProjectRef] = [],
-        projectSearch: String = "",
-        personChoices: [SharedSDK.EntityRef] = [],
-        notice: SharedSDK.FailureKind? = nil,
-        attendance: SharedSDK.ItemAttendance? = nil,
-        sentAnswer: SharedSDK.AttendanceReply? = nil,
-        repeating: Bool = false,
-        seriesEnd: String? = nil,
-        askingScope: Bool = false
-    ) -> SharedSDK.ItemDetailsState {
-        SharedSDK.ItemDetailsState(
-            phase: phase,
-            failure: failure,
-            kind: kind,
-            title: title,
-            done: false,
-            skipped: skipped,
-            missed: missed,
-            history: history,
-            description: description,
-            place: place,
-            flagged: flagged,
-            reminder: reminder,
-            date: date,
-            endDate: endDate,
-            timeFrom: timeFrom,
-            timeTo: timeTo,
-            allDay: allDay,
-            lengthMinutes: lengthMinutes.map { KotlinInt(int: $0) },
-            repeat: repeats,
-            repeatRule: nil,
-            seriesEnd: seriesEnd,
-            canSkipOccurrence: false,
-            project: project,
-            people: people,
-            files: files,
-            hostEvents: hostEvents,
-            company: company,
-            projectLink: projectLink,
-            peopleLink: peopleLink,
-            choices: choices,
-            projectChoices: projectChoices,
-            projectSearch: projectSearch,
-            personChoices: personChoices,
-            notice: notice,
-            attendance: attendance,
-            repeating: repeating,
-            askingScope: askingScope,
-            sentAnswer: sentAnswer,
-            canTrackHabit: true, habit: true, habitSaving: false, parent: nil, canHaveSubtasks: false, subtasks: []
-        )
     }
 }
