@@ -563,9 +563,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - A conflict (the provider's etag moved) merges as a personal Event does (`mergeEventFields` against the base
     snapshot): the remote's changes the space Event does not hold are written to it as `CALENDAR_SYNC_WRITER` acting
     for the member, the merged result is pushed when it still differs from the remote, and the member gets a
-    `calendar_change_overwritten` notification in their personal tenant. A remote that was deleted meanwhile cancels the
-    space Event as the sync does and ends the binding. The member's notification can be lost when the job fails between
-    the space write and the member's transaction; the retry does not repeat it.
+    `calendar_change_overwritten` notification in their personal tenant. A remote that was deleted meanwhile is taken as
+    the sync takes a deletion seen through the `sourceOfTruth` binding: the space Event is cancelled and, for a series
+    master or a single Event, every binding of it ends. The member's notification can be lost when the job fails
+    between the space write and the member's transaction; the retry does not repeat it.
   - Trashing the bound Event (a series master or a single Event) deletes the source member's remote event and the states
     of the series, and then ends every active binding of the Event, whoever's and whatever its role, in the transaction
     that settles the intent. This holds for every outcome: sent, given up after `MAX_EVENT_PUSH_ATTEMPTS` or as
@@ -724,9 +725,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `insufficient_scope` challenge; any other 403 (one shared calendar or Event) is `GraphCalendarRequestError`
   (`unexpected`). Writes: `PATCH /me/events/{id}` with `If-Match` (412, 404 and 410 are
   `CalendarSyncEventConflictError`), `POST /me/calendars/{id}/events` with a `transactionId` derived from calendar,
-  local Event and fields; an Event without its own zone is
-  written in the tenant's; RRULEs no Graph pattern expresses and a new override are refused
-  (`GraphCalendarWriteUnsupportedError`).
+  local Event and fields; a new override is a `PATCH` of the series' occurrence at its original start, with the
+  occurrence's own ETag. An Event without its own zone is written in the tenant's. An RRULE no Graph pattern expresses
+  and a new override of a start the series has no occurrence at are refused (`GraphCalendarWriteUnsupportedError`).
 - **Pass** (`calendarAccountSyncJob.ts`, task `calendarAccountSync`, key `calendar-account-sync:<accountId>`, 3
   attempts, `api`). A short read transaction reads the account, its sync mode and grant, the tracked calendars (those
   with a `calendar_remote_state` row) and the window; an account that is gone, trashed, has Calendars off or whose
@@ -778,7 +779,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   no transaction open calls the adapter, and stores each result in its own transaction under the account's guard and
   the Event's locks, setting the status only while its revision is current. A created provider Event that a pass
   gave an Event of its own between the write and the store trashes that one only when it has no push state (nothing
-  here changed it); otherwise the push is `conflict` and both stay. What it sends: the Event's fields, a
+  here changed it); otherwise the push is `conflict` and both stay. What it sends: the Event's fields, of
+  an Event the provider has already only the changed ones (*Partial writes*), a
   timed Event without a zone in the tenant's, a `recurrence` rule as its RRULE; a new override as a change of its
   series' occurrence (`seriesRef`); a cancelled occurrence the provider never had as an override as an exception date
   of its series. After a push the sent fields are the new `base_snapshot`, so the next fetch of them is no change. A
