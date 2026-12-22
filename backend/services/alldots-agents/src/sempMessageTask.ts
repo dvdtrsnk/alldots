@@ -40,7 +40,7 @@ import { closeTurnReadAllowances, openTurnReadAllowances } from "./sempTurnReadA
 
 /**
  * The stored `task` of a run woken by an approval outcome. Every member of a space reads a run's `task`, while the
- * request, its decision and its result are the owner's, so the text names none of them.
+ * request and its result are the owner's, so the text names neither them nor the kind of the outcome.
  */
 const APPROVAL_CONTINUATION_RUN_TASK = "Automatic follow-up";
 

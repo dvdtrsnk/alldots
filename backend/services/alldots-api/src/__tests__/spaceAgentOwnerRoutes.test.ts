@@ -267,7 +267,10 @@ async function execute(spaceId: string, requestId: string): Promise<void> {
   });
 }
 
-/** The run that answers the outcome posted to the thread, stored as the message job of `alldots-agents` stores it. */
+/**
+ * The rows the message job of `alldots-agents`, which this service cannot run, leaves of an answered outcome: the run
+ * stays open with its session. That the job stores this `task` is tested by its own `spaceAgentRun.test.ts`.
+ */
 async function answerOutcome(
   spaceId: string,
   projectItemId: string,
@@ -297,7 +300,6 @@ async function answerOutcome(
       const last = await insertAgentRunEvent(client, run.id, "message", answer);
       const outcome = { status: "done", text: "Noted", lastEventId: last.id } as const;
       expect(await finishSempMessageTurn(client, messageId, outcome)).toBe(true);
-      expect(await finishAgentRun(client, run.id, "done", null)).toBe(true);
       return run.id;
     }),
   );
@@ -412,7 +414,7 @@ describe("the agents of a space, its owner and its members", () => {
     expect((await call(space, space.owner, "POST", "/agent-runs/mcp-credentials", {})).status).toBe(404);
   });
 
-  it("tells the members how the run after an approval ended and nothing of the request or its result", async () => {
+  it("adds nothing of the request or its result to the stored task and the reply title it serves the members", async () => {
     const projectItemId = await createProject(space.id);
     const { requestId, itemId, run } = await requestDelete(space.id, projectItemId);
     await ok(space, space.owner, "PATCH", `/approval-requests/${requestId}`, { decision: "approved" });
@@ -422,12 +424,12 @@ describe("the agents of a space, its owner and its members", () => {
 
     for (const member of [space.editor, space.viewer]) {
       const answers = [];
-      for (const [path, title] of [
-        [`/agent-runs/${runId}`, "Automatic follow-up"],
-        [`/agent-runs/${runId}?messageId=${messageId}`, "Approved action carried out"],
+      for (const [path, title, displayStatus] of [
+        [`/agent-runs/${runId}`, "Automatic follow-up", "running"],
+        [`/agent-runs/${runId}?messageId=${messageId}`, "Approved action carried out", "done"],
       ] as const) {
         const detail = await ok(space, member, "GET", path);
-        expect(detail).toMatchObject({ id: runId, title, task: "Automatic follow-up", displayStatus: "done" });
+        expect(detail).toMatchObject({ id: runId, title, task: "Automatic follow-up", displayStatus });
         answers.push(detail);
       }
       const list = await ok(space, member, "GET", `/agent-runs?projectItemId=${projectItemId}`);

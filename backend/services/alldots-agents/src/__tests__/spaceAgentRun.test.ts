@@ -459,7 +459,7 @@ describe("what the members read of the run that continues after an approval outc
   interface Asked {
     project: string;
     itemId: string;
-    /** Part of the item's name, so it is in the request's stored result and in no other text of the space. */
+    /** Part of the item's name, which the result of the approved deletion holds. */
     marker: string;
     threadId: string;
     requestId: string;
