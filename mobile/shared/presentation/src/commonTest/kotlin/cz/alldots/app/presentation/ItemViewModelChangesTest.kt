@@ -1,13 +1,16 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.PageContent
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -95,6 +98,38 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
             assertEquals(PageView(PageStatus.READY, "Edited elsewhere", null), vm.state.value.page)
             vm.close()
         }
+
+    @Test fun `a change during the first read of an item still loads its page`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val vm = itemReadWhileAChangeArrives(changes) { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+        assertEquals(PageView(PageStatus.READY, "First", null), vm.state.value.page)
+        vm.close()
+    }
+
+    @Test fun `a change during the first read of an item shows the failure of the read after it`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val vm = itemReadWhileAChangeArrives(changes) { failure(FailureKind.UNAVAILABLE) }
+            assertEquals(ItemPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.failure)
+            vm.close()
+        }
+
+    /** An item whose first read is still out when [changes] reports a change; the read after it gets [second]. */
+    private suspend fun TestScope.itemReadWhileAChangeArrives(
+        changes: MutableSharedFlow<Unit>,
+        second: () -> RepositoryResult<CollectionItem>,
+    ): ItemViewModel {
+        fake.itemAnswer = { awaitCancellation() }
+        fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }
+        val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
+        runCurrent()
+        assertEquals(ItemPhase.LOADING, vm.state.value.phase)
+        fake.itemAnswer = { second() }
+        changes.emit(Unit)
+        runCurrent()
+        return vm
+    }
 
     @Test fun `a page reread that fails keeps the page shown`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
