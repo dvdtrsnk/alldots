@@ -129,12 +129,15 @@ private extension FilePanel {
 }
 
 /// The system's preview of a file inside the page.
-private struct QuickLookView: NSViewRepresentable {
+struct QuickLookView: NSViewRepresentable {
 
     let url: URL
 
-    func makeNSView(context: Context) -> QLPreviewView {
+    func makeNSView(context: Context) -> QLPreviewView { Self.make(url) }
+
+    static func make(_ url: URL) -> QLPreviewView {
         let view = QLPreviewView(frame: .zero, style: .compact) ?? QLPreviewView()
+        view.shouldCloseWithWindow = false
         view.autostarts = false
         view.previewItem = url as NSURL
         return view
@@ -144,5 +147,11 @@ private struct QuickLookView: NSViewRepresentable {
         if (view.previewItem as? NSURL) != url as NSURL { view.previewItem = url as NSURL }
     }
 
-    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.close() }
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { end(view) }
+
+    /// Quick Look ends the app when a preview is closed after it left its window, which has stopped it already. SwiftUI
+    /// may let go of the view that late, as when a share menu still holds the page.
+    static func end(_ view: QLPreviewView) {
+        if view.window != nil { view.close() }
+    }
 }
