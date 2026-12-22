@@ -27,6 +27,7 @@ struct MacSettingsHost: View {
             .environment(\.screenModels, pages.models)
             .environment(\.macPagePlacement, .window)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(MacColors.page)
             .tint(Theme.Colors.appAccent)
     }
 }
