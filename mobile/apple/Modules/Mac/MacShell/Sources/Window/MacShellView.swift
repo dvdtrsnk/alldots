@@ -186,8 +186,9 @@ private extension MacShellView {
         .modifier(MacSidePlace(isShown: entry != nil, floats: !layout.peekIsInline))
     }
 
-    /// The Semp panel stays mounted while it is closed, so an answer goes on arriving and a draft is kept. Its page then
-    /// goes behind as that of a tab does, which takes the keyboard from it: keys must not write into a hidden field.
+    /// The Semp panel stays mounted while it is closed, so an answer goes on arriving and a draft is kept. Its page
+    /// then goes behind as that of a tab does, which takes the keyboard from it: keys must not write into a hidden
+    /// field.
     @ViewBuilder
     func panel(_ layout: Layout) -> some View {
         if let panel = window.panel {
