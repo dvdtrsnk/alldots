@@ -124,6 +124,9 @@ class ItemDetailsViewModel internal constructor(
         null
     }
 
+    /** A read found the event gone while a share was removing it, so the sheet did not close for that read. */
+    private var goneWhileSharing = false
+
     // Only a personal event moves into a space.
     private val share: ItemShareFlow? =
         dependencies.sharing?.takeIf { kind == ItemKind.EVENT && dependencies.access == null }?.let { sharing ->
@@ -132,8 +135,16 @@ class ItemDetailsViewModel internal constructor(
                 viewModelScope,
                 eventId = { item?.id ?: itemId },
                 changed = { publish() },
-                // A read that found the event gone while a share that did not succeed ran was ignored: read it again.
-                answered = { event -> if (event != null) leaveFor(event) else reread() },
+                answered = { event ->
+                    when {
+                        event != null -> leaveFor(event)
+                        // The share did not remove the event after all: the read that was ignored is made again.
+                        goneWhileSharing -> {
+                            goneWhileSharing = false
+                            reread()
+                        }
+                    }
+                },
                 failed = { failure -> update { it.copy(notice = failure) } },
             )
         }
@@ -335,7 +346,10 @@ class ItemDetailsViewModel internal constructor(
                 }
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
                     // A merge or a share removes the personal event: the sheet then leaves for the space event instead.
-                    if (merge?.merging != true && share?.leaving != true) emit(ItemDetailsEffect.Deleted)
+                    when {
+                        share?.leaving == true -> goneWhileSharing = true
+                        merge?.merging != true -> emit(ItemDetailsEffect.Deleted)
+                    }
                 else -> meeting?.load()
             }
         }
