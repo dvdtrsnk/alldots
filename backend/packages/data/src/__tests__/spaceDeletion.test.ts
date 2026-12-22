@@ -15,16 +15,17 @@ import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesSt
 import { raiseProblem } from "../semp/sempProblemsStore.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
+import { runSeed } from "../db/runSeed.js";
 import { mutateDocWithClient } from "../docs/docPersistence.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
 import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
 import { patchNotificationPreferences } from "../notifications/notificationPreferencesStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { claimPushDeliveryTargets } from "../push/pushDeliveriesStore.js";
 import { registerPushSubscription } from "../push/pushSubscriptionActions.js";
-import { LastAdminError } from "../tenancy/accountsAdminStore.js";
+import { LastAdminError, suspendAccount } from "../tenancy/accountsAdminStore.js";
 import {
   deleteAccountAsAdmin,
   deleteOwnAccount,
@@ -39,15 +40,24 @@ import {
 import { createSpace } from "../tenancy/createSpace.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { replaceMemberCalendarFeed } from "../tenancy/spaceCalendarFeedsStore.js";
-import { inviteToSpace } from "../tenancy/spaceInvitations.js";
-import { transferSpaceOwnership } from "../tenancy/spaceMembers.js";
+import {
+  acceptSpaceInvitation,
+  declineSpaceInvitation,
+  inviteToSpace,
+  listPendingSpaceInvitations,
+} from "../tenancy/spaceInvitations.js";
+import { leaveSpace, removeSpaceMember, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { handleTenantPurgeTask, replayTenantDeletions, type TenantPurgeDirs } from "../tenancy/tenantPurgeJob.js";
+import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 const PASSWORD = "s3cret-password";
 const IP = "10.1.2.3";
 const countSchema = z.object({ n: z.coerce.number() });
+
+/** For work that finishes in the background: as long as the lock helpers wait. */
+const BACKGROUND_WAIT = { timeout: 20_000 };
 
 interface Member {
   userId: string;
@@ -166,6 +176,137 @@ async function createSpaceItem(spaceId: string): Promise<void> {
       await createItemWithClient(client, { databaseId: database.id, properties: {} });
     }),
   );
+}
+
+/** Records an invitation as the owner's route does and waits for the notification an address with an account gets. */
+async function invite(spaceId: string, owner: Member, email: string): Promise<string> {
+  await asSystem(() =>
+    inviteToSpace(pool, {
+      spaceId,
+      inviterUserId: owner.userId,
+      email,
+      role: "editor",
+      appBaseUrl: "https://alldots.example.test",
+      mailer: null,
+    }),
+  );
+  const { rows } = await adminPool.query<{ id: string }>(
+    `SELECT id FROM space_invitations
+      WHERE tenant_id = $1 AND email = $2 AND accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL`,
+    [spaceId, email],
+  );
+  const invitationId = rows[0]?.id;
+  if (invitationId === undefined) throw new Error("the invitation was not recorded");
+  if ((await scalar("SELECT count(*) AS n FROM users WHERE email = $1", [email])) > 0) {
+    await expect
+      .poll(
+        () => scalar("SELECT count(*) AS n FROM notifications WHERE source_id = $1", [invitationId]),
+        BACKGROUND_WAIT,
+      )
+      .toBe(1);
+  }
+  return invitationId;
+}
+
+const accept = (invitationId: string, member: Member): Promise<void> =>
+  asSystem(() => acceptSpaceInvitation(pool, invitationId, member.userId));
+
+const isAccepted = async (invitationId: string): Promise<boolean> =>
+  (await scalar("SELECT count(*) AS n FROM space_invitations WHERE id = $1 AND accepted_at IS NOT NULL", [
+    invitationId,
+  ])) === 1;
+
+/** The ids of the spaces the user owns, in any status. */
+async function ownedSpaceIds(owner: Member): Promise<string[]> {
+  const { rows } = await adminPool.query<{ id: string }>(
+    `SELECT t.id FROM tenant_memberships m JOIN tenants t ON t.id = m.tenant_id
+      WHERE m.user_id = $1 AND t.kind = 'space' AND m.role = 'owner' AND m.state = 'active'`,
+    [owner.userId],
+  );
+  return rows.map((row) => row.id);
+}
+
+/** Runs `during` with the pid of a backend whose open transaction holds the lock that `sql` takes. */
+async function whileHolding(
+  sql: string,
+  params: readonly unknown[],
+  during: (holderPid: number) => Promise<void>,
+): Promise<void> {
+  const holder = await adminPool.connect();
+  try {
+    await holder.query("BEGIN");
+    await holder.query(sql, [...params]);
+    await during(await backendPid(holder));
+  } finally {
+    await holder.query("ROLLBACK");
+    holder.release();
+  }
+}
+
+const HOLD_SPACE = "SELECT 1 FROM tenants WHERE id = $1 FOR NO KEY UPDATE";
+
+/** The steps of `createSpace` a test stops it in, by the table whose writes it then waits for. */
+const CREATION_STEPS = {
+  profile: "LOCK TABLE space_profiles IN EXCLUSIVE MODE",
+  seed: "LOCK TABLE databases IN EXCLUSIVE MODE",
+};
+
+/** Runs `createSpace`, stops it in `step` while `during` runs, and returns how the creation ended. */
+async function whileCreating(
+  owner: Member,
+  step: keyof typeof CREATION_STEPS,
+  during: (creationPid: number) => Promise<void>,
+): Promise<PromiseSettledResult<string>> {
+  let creation: Promise<PromiseSettledResult<string>[]> | undefined;
+  try {
+    await whileHolding(CREATION_STEPS[step], [], async (holderPid) => {
+      creation = Promise.allSettled([newSpace(owner, "Family")]);
+      await during(await waitForBackendBlockedBy(adminPool, holderPid));
+    });
+  } finally {
+    await creation;
+  }
+  const [result] = (await creation) ?? [];
+  if (result === undefined) throw new Error("the creation did not start");
+  return result;
+}
+
+/** A space whose `createSpace` failed in `step`: the statement that waits there is cancelled. */
+async function unfinishedSpace(owner: Member, step: keyof typeof CREATION_STEPS): Promise<string> {
+  const result = await whileCreating(owner, step, async (creationPid) => {
+    await adminPool.query("SELECT pg_cancel_backend($1)", [creationPid]);
+    // The holder keeps the lock until the cancelled statement is gone, so it cannot succeed instead.
+    await expect
+      .poll(
+        () =>
+          scalar("SELECT count(*) AS n FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [
+            creationPid,
+          ]),
+        BACKGROUND_WAIT,
+      )
+      .toBe(0);
+  });
+  expect(result.status).toBe("rejected");
+  const [spaceId, ...others] = await ownedSpaceIds(owner);
+  if (spaceId === undefined || others.length > 0) throw new Error("expected one space left behind");
+  expect(await statusOf(spaceId)).toBe("provisioning");
+  return spaceId;
+}
+
+/** The public tables with a row that contains the text, whoever owns the row. */
+async function tablesContaining(text: string): Promise<string[]> {
+  const { rows: tables } = await adminPool.query<{ relname: string }>(
+    `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1`,
+  );
+  const containing: string[] = [];
+  for (const { relname } of tables) {
+    const n = await scalar(`SELECT count(*) AS n FROM ${escapeIdentifier(relname)} t WHERE strpos(t::text, $1) > 0`, [
+      text,
+    ]);
+    if (n > 0) containing.push(relname);
+  }
+  return containing;
 }
 
 const spaceItemCount = (spaceId: string): Promise<number> =>
@@ -363,6 +504,299 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(await statusOf(spaceId)).toBe("active");
       expect(await membershipOf(spaceId, owner)).toEqual({ role: "editor", state: "removed" });
       expect(await membershipOf(spaceId, other)).toEqual({ role: "owner", state: "active" });
+    });
+  });
+
+  describe("account deletion of an owner whose space is still provisioning", () => {
+    const byUser = (owner: Member): Promise<unknown> => deleteWithPassword(owner);
+    const byAdmin = async (owner: Member): Promise<unknown> => {
+      const admin = await newMember("admin");
+      return asSystem(() => deleteAccountAsAdmin(pool, { actorUserId: admin.userId, targetUserId: owner.userId }));
+    };
+
+    it.each([
+      ["with its profile, by the user", "seed", byUser],
+      ["with its profile, by an admin", "seed", byAdmin],
+      ["without a profile, by the user", "profile", byUser],
+      ["without a profile, by an admin", "profile", byAdmin],
+    ] as const)("deletes a space a failed creation left %s", async (_label, step, deleteAccount) => {
+      const owner = await newMember();
+      const spaceId = await unfinishedSpace(owner, step);
+      expect(await scalar("SELECT count(*) AS n FROM space_profiles WHERE tenant_id = $1", [spaceId])).toBe(
+        step === "seed" ? 1 : 0,
+      );
+
+      await deleteAccount(owner);
+
+      expect(await statusOf(spaceId)).toBe("deleting");
+      expect(await statusOf(owner.tenantId)).toBe("deleting");
+
+      await purge();
+
+      expect(await userExists(owner)).toBe(false);
+      expect(await scalar("SELECT count(*) AS n FROM tenant_memberships WHERE user_id = $1", [owner.userId])).toBe(0);
+      for (const tenantId of [spaceId, owner.tenantId]) {
+        expect(await statusOf(tenantId)).toBeUndefined();
+        expect(await tombstoned(tenantId)).toBe(true);
+      }
+    });
+
+    it.each([
+      // The seed's transaction holds the space's row, so the deletion of the space waits for it.
+      ["seeds the space", "seed", true],
+      ["is about to write the profile", "profile", false],
+    ] as const)("fails a creation that %s when the account is deleted", async (_label, step, deletionWaits) => {
+      const owner = await newMember();
+      let deletion: Promise<void> | undefined;
+
+      let creation: PromiseSettledResult<string>;
+      try {
+        creation = await whileCreating(owner, step, async (creationPid) => {
+          deletion = deleteWithPassword(owner);
+          if (deletionWaits) await waitForBackendBlockedBy(adminPool, creationPid);
+          else await deletion;
+        });
+      } finally {
+        await Promise.allSettled([deletion]);
+      }
+      await deletion;
+
+      expect(creation.status).toBe("rejected");
+      const [spaceId, ...others] = await ownedSpaceIds(owner);
+      expect(others).toEqual([]);
+      if (spaceId === undefined) throw new Error("expected the row of the space");
+      expect(await statusOf(spaceId)).toBe("deleting");
+      expect(await statusOf(owner.tenantId)).toBe("deleting");
+
+      const seeded = await runSeed(pool);
+
+      expect(seeded.map((result) => result.tenantId)).not.toContain(spaceId);
+      expect(await statusOf(spaceId)).toBe("deleting");
+      await purge();
+      expect(await statusOf(spaceId)).toBeUndefined();
+      expect(await userExists(owner)).toBe(false);
+    });
+  });
+
+  describe("a membership that begins while the account ends", () => {
+    /** The invitation of `member` to `spaceId`, where they have no row, or left or were removed before. */
+    async function inviteWithHistory(
+      spaceId: string,
+      owner: Member,
+      member: Member,
+      history: "none" | "left" | "removed",
+    ): Promise<string> {
+      if (history !== "none") await join_(spaceId, member);
+      if (history === "left") await asSystem(() => leaveSpace(pool, spaceId, member.userId));
+      if (history === "removed") {
+        await asSystem(() =>
+          removeSpaceMember(pool, { spaceId, actorUserId: owner.userId, memberUserId: member.userId }),
+        );
+      }
+      return invite(spaceId, owner, member.email);
+    }
+
+    /**
+     * The deletion of the account of `member`, an active member of `heldSpaceId`, stops at that space's row with the
+     * user row locked. `overlapping` starts then and has to wait for the deletion; its outcome is returned.
+     */
+    async function duringDeletion<T>(
+      member: Member,
+      heldSpaceId: string,
+      overlapping: () => Promise<T>,
+    ): Promise<PromiseSettledResult<T>> {
+      let deletion: Promise<void> | undefined;
+      let overlapped: Promise<PromiseSettledResult<T>[]> | undefined;
+      try {
+        await whileHolding(HOLD_SPACE, [heldSpaceId], async (holderPid) => {
+          deletion = deleteWithPassword(member);
+          const deletionPid = await waitForBackendBlockedBy(adminPool, holderPid);
+          overlapped = Promise.allSettled([overlapping()]);
+          await waitForBackendBlockedBy(adminPool, deletionPid);
+        });
+      } finally {
+        await Promise.allSettled([deletion, overlapped]);
+      }
+      await deletion;
+      const [result] = (await overlapped) ?? [];
+      if (result === undefined) throw new Error("the overlapping action did not start");
+      return result;
+    }
+
+    /** The accept stops at the invitation row, its other locks taken; the deletion starts then and waits for it. */
+    async function deleteDuringAccept(invitationId: string, member: Member): Promise<void> {
+      let accepting: Promise<void> | undefined;
+      let deletion: Promise<void> | undefined;
+      try {
+        await whileHolding(
+          "SELECT 1 FROM space_invitations WHERE id = $1 FOR UPDATE",
+          [invitationId],
+          async (holderPid) => {
+            accepting = accept(invitationId, member);
+            const acceptPid = await waitForBackendBlockedBy(adminPool, holderPid);
+            deletion = deleteWithPassword(member);
+            await waitForBackendBlockedBy(adminPool, acceptPid);
+          },
+        );
+      } finally {
+        await Promise.allSettled([accepting, deletion]);
+      }
+      await accepting;
+      await deletion;
+    }
+
+    it.each(["none", "left", "removed"] as const)(
+      "refuses an accept that waited for the deletion (earlier membership: %s)",
+      async (history) => {
+        const owner = await newMember();
+        const member = await newMember();
+        const joinedId = await newSpace(owner, "Joined");
+        const invitedId = await newSpace(owner, "Invited");
+        await join_(joinedId, member);
+        const invitationId = await inviteWithHistory(invitedId, owner, member, history);
+
+        const result = await duringDeletion(member, joinedId, () => accept(invitationId, member));
+
+        expect(result).toMatchObject({ status: "rejected", reason: { status: 401 } });
+        expect(await statusOf(member.tenantId)).toBe("deleting");
+        expect((await membershipOf(invitedId, member))?.state).toBe(history === "none" ? undefined : history);
+        expect(await isAccepted(invitationId)).toBe(false);
+        await purge();
+        expect(await userExists(member)).toBe(false);
+      },
+    );
+
+    it("refuses a creation that waited for the deletion and writes nothing", async () => {
+      const owner = await newMember();
+      const member = await newMember();
+      const joinedId = await newSpace(owner, "Joined");
+      await join_(joinedId, member);
+      const tenants = await scalar("SELECT count(*) AS n FROM tenants", []);
+
+      const result = await duringDeletion(member, joinedId, () => newSpace(member, "Late"));
+
+      expect(result).toMatchObject({ status: "rejected", reason: { status: 401 } });
+      expect(await scalar("SELECT count(*) AS n FROM tenants", [])).toBe(tenants);
+      expect(await ownedSpaceIds(member)).toEqual([]);
+      await purge();
+      expect(await userExists(member)).toBe(false);
+    });
+
+    it("ends the membership of an accept that took its locks first", async () => {
+      const owner = await newMember();
+      const member = await newMember();
+      const spaceId = await newSpace(owner);
+      const invitationId = await invite(spaceId, owner, member.email);
+
+      await deleteDuringAccept(invitationId, member);
+
+      expect(await isAccepted(invitationId)).toBe(true);
+      expect(await membershipOf(spaceId, member)).toEqual({ role: "editor", state: "removed" });
+      await purge();
+      expect(await userExists(member)).toBe(false);
+    });
+
+    it.each(["the accept", "the deletion"])(
+      "finishes both for a user who already is an active member when %s locks first",
+      async (first) => {
+        const owner = await newMember();
+        const member = await newMember();
+        // The deletion locks the spaces by id. It stops at the first one, so an accept that held the second one while
+        // it waits for the deletion would deadlock with it.
+        const [heldId, spaceId] = [await newSpace(owner, "One"), await newSpace(owner, "Two")].sort();
+        if (heldId === undefined || spaceId === undefined) throw new Error("expected two spaces");
+        const invitationId = await invite(spaceId, owner, member.email);
+        await join_(heldId, member);
+        await join_(spaceId, member);
+
+        if (first === "the accept") {
+          await deleteDuringAccept(invitationId, member);
+        } else {
+          const result = await duringDeletion(member, heldId, () => accept(invitationId, member));
+          expect(result).toMatchObject({ status: "rejected", reason: { status: 401 } });
+        }
+
+        expect(await isAccepted(invitationId)).toBe(first === "the accept");
+        expect(await membershipOf(spaceId, member)).toEqual({ role: "editor", state: "removed" });
+        expect(await statusOf(member.tenantId)).toBe("deleting");
+      },
+    );
+
+    it.each(["suspended", "deleting"])("refuses an accept and a creation of a %s account", async (status) => {
+      const owner = await newMember();
+      const member = await newMember();
+      const admin = await newMember("admin");
+      const spaceId = await newSpace(owner);
+      const invitationId = await invite(spaceId, owner, member.email);
+      if (status === "deleting") await deleteWithPassword(member);
+      else {
+        await asSystem(() =>
+          withTransaction(pool, (client) =>
+            suspendAccount(client, { actorUserId: admin.userId, targetUserId: member.userId }),
+          ),
+        );
+      }
+      expect(await statusOf(member.tenantId)).toBe(status);
+      const tenants = await scalar("SELECT count(*) AS n FROM tenants", []);
+
+      await expect(accept(invitationId, member)).rejects.toBeInstanceOf(UnauthorizedError);
+      await expect(newSpace(member, "Late")).rejects.toBeInstanceOf(UnauthorizedError);
+
+      expect(await isAccepted(invitationId)).toBe(false);
+      expect(await membershipOf(spaceId, member)).toBeUndefined();
+      expect(await scalar("SELECT count(*) AS n FROM tenants", [])).toBe(tenants);
+      expect(await ownedSpaceIds(member)).toEqual([]);
+    });
+  });
+
+  describe("invitations to the address of a purged account", () => {
+    it.each([
+      ["accepted", accept],
+      [
+        "declined",
+        (invitationId: string, member: Member) =>
+          asSystem(() => declineSpaceInvitation(pool, invitationId, member.userId)),
+      ],
+      ["never answered", async () => {}],
+    ] as const)("leaves the address nowhere after an invitation it %s", async (_label, answer) => {
+      const owner = await newMember();
+      const member = await newMember();
+      const spaceId = await newSpace(owner);
+      await answer(await invite(spaceId, owner, member.email), member);
+      expect(await tablesContaining(member.email)).toContain("space_invitations");
+
+      await deleteWithPassword(member);
+      await purge();
+
+      expect(await userExists(member)).toBe(false);
+      expect(await tombstoned(member.tenantId)).toBe(true);
+      expect(await tablesContaining(member.email)).toEqual([]);
+      expect(await asSystem(() => listPendingSpaceInvitations(pool, spaceId, owner.userId))).toEqual([]);
+    });
+
+    it("keeps the invitations of other addresses, with those the user sent named after the space's owner", async () => {
+      const owner = await newMember();
+      const member = await newMember();
+      const spaceId = await newSpace(owner);
+      const handOver = (from: Member, to: Member): Promise<void> =>
+        asSystem(() => transferSpaceOwnership(pool, { spaceId, actorUserId: from.userId, newOwnerUserId: to.userId }));
+      const invitationRow = async (id: string): Promise<Record<string, unknown> | undefined> =>
+        (await adminPool.query<Record<string, unknown>>("SELECT * FROM space_invitations WHERE id = $1", [id])).rows[0];
+      await accept(await invite(spaceId, owner, member.email), member);
+      const byOwner = await invite(spaceId, owner, `${randomUUID()}@example.test`);
+      await handOver(owner, member);
+      const byMember = await invite(spaceId, member, `${randomUUID()}@example.test`);
+      await handOver(member, owner);
+      const ownerRow = await invitationRow(byOwner);
+      const memberRow = await invitationRow(byMember);
+      expect(memberRow).toMatchObject({ invited_by: member.userId });
+
+      await deleteWithPassword(member);
+      await purge();
+
+      expect(await userExists(member)).toBe(false);
+      expect(await invitationRow(byOwner)).toEqual(ownerRow);
+      expect(await invitationRow(byMember)).toEqual({ ...memberRow, invited_by: owner.userId });
     });
   });
 
@@ -600,6 +1034,28 @@ describe("deleting spaces and the accounts of their members", () => {
       const replayed = await replayTenantDeletions(pool, [spaceId, owner.tenantId]);
 
       expect(replayed).toEqual({ marked: [spaceId, owner.tenantId], alreadyDeleting: [], absent: [], refused: [] });
+    });
+
+    it("marks a provisioning space, and its owner's account only after it", async () => {
+      const owner = await newMember();
+      const spaceId = await unfinishedSpace(owner, "seed");
+      const joinedId = await newSpace(await newMember(), "Joined");
+      await join_(joinedId, owner);
+
+      const refused = await replayTenantDeletions(pool, [owner.tenantId]);
+
+      expect(refused.refused).toEqual([{ tenantId: owner.tenantId, reason: "spaceOwned" }]);
+      expect(refused.marked).toEqual([]);
+      expect(await statusOf(owner.tenantId)).toBe("active");
+      expect(await statusOf(spaceId)).toBe("provisioning");
+      expect(await membershipOf(joinedId, owner)).toEqual({ role: "editor", state: "active" });
+
+      const replayed = await replayTenantDeletions(pool, [spaceId, owner.tenantId]);
+
+      expect(replayed).toEqual({ marked: [spaceId, owner.tenantId], alreadyDeleting: [], absent: [], refused: [] });
+      expect(await membershipOf(joinedId, owner)).toEqual({ role: "editor", state: "removed" });
+      await purge();
+      expect(await userExists(owner)).toBe(false);
     });
 
     it("ends the memberships of a replayed member of a space that stays", async () => {

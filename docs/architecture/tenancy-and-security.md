@@ -90,7 +90,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   `expires_at`, `accepted_at`, `declined_at`, `revoked_at`). `email` is normalized as `users.email` is, `role` is
   `editor` or `viewer`, and a partial unique index allows one invitation per `(tenant_id, email)` that is neither
   accepted, declined nor revoked. An invitation is open for 14 days. A new invitation of an address renews the
-  one it had, expired or not, with the new role and a new term. Only `alldots_data` holds a privilege on the table.
+  one it had, expired or not, with the new role and a new term. The purge of an account deletes every row addressed to
+  its user, in any state and any space. Only `alldots_data` holds a privilege on the table.
 - `space_calendar_feeds` is a global table (`tenant_id`, `user_id`, `token_hash`, `created_at`) with the primary key
   `(tenant_id, user_id)`, so a member has at most one calendar feed link per space, a unique `token_hash` and a key to
   the member's row of `tenant_memberships`. It holds the hash of the link's token and no content. Only `alldots_data`
@@ -155,8 +156,10 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   the membership changes of a space without waiting for the foreign-key checks of rows that requests write in the
   space, which a `FOR UPDATE` would; a request holds its own membership `FOR SHARE` from its first statement, so a
   `FOR UPDATE` on `tenants` could deadlock with it. A request's transaction and a change of the same member's
-  membership wait for each other on that row. A writer that names the space's owner in what a transfer moves
-  (`holdSpaceOwner`) holds every active membership row `FOR SHARE`, in `user_id` order.
+  membership wait for each other on that row. Accepting an invitation takes one lock before these: the user's account
+  through `lockUserTenantBinding`, since an account deletion locks the user first and the spaces after it. A writer
+  that names the space's owner in what a transfer moves (`holdSpaceOwner`) holds every active membership row
+  `FOR SHARE`, in `user_id` order.
 - A space has no single tenant user: no row of `users` is bound to it, and its members are only
   memberships. Code that asks for "the user of this tenant" belongs to one of four classes, each with its own
   lookup in `backend/packages/data/src/auth/usersStore.ts`:
@@ -196,17 +199,20 @@ Recipes, Sleep, Journal or Health records. `seedSystem` chooses between this see
 
 `createSpace(pool, { ownerUserId, name })` (`tenancy/createSpace.ts`) creates a space in this order:
 
-1. The name is validated (non-blank, at most 120 characters, trimmed); a refused name writes nothing.
+1. The name is validated (non-blank, no U+0000, which Postgres cannot store, at most 120 characters, trimmed); a
+   refused name writes nothing.
 2. In the owner's personal tenant scope it reads the owner's `locale` and the System settings time zone.
-3. One system-scope transaction inserts the tenant (`space`, `provisioning`) and the owner's `owner`/`active`
-   membership.
+3. One system-scope transaction locks the owner's account with `lockUserTenantBinding`, refuses one that is not
+   `active` with 401, and inserts the tenant (`space`, `provisioning`) and the owner's `owner`/`active` membership.
 4. In the space's scope one transaction writes the `space_profiles` row (the name and the owner's locale); then
    `provisionTenant` seeds the space with that time zone and moves it to `active`.
 
 A failure after step 3 leaves a `provisioning` space. `listActiveSpaceMemberships` lists only `active` spaces, so
 nobody sees it, and the deploy seed completes it, with the profile written in step 4 and the default time zone
 (the one the failed call read is not stored anywhere). A space whose profile was never written is refused by
-the seed with an error that names no content, and stays `provisioning`.
+the seed with an error that names no content, and stays `provisioning`. The deletion of the owner's account deletes a
+`provisioning` space, with or without a profile. It waits for the transaction of a running seed, and a creation or
+deploy seed that then finds the space `deleting` fails and does not activate it.
 
 `POST /api/spaces` and `GET /api/spaces` are mounted with `crossTenant: true`: the handler runs in system scope
 for any signed-in caller, takes the user from the session only and enters one space's scope at a time, so no
@@ -580,9 +586,13 @@ decides what is pushed is always their own, read in their personal tenant.
 ### Credentials issued on tenant status
 
 - A path that issues credentials or tenant-bound state because the tenant is active (`login`,
-  `requestPasswordReset`, `resetPassword`, `changePassword`) re-reads the status with
-  `lockUserTenantBinding` in the transaction of the write, never from an earlier unlocked read.
-- Lock order is user row, then tenant row, then session rows, then push subscription rows.
+  `requestPasswordReset`, `resetPassword`, `changePassword`, `createSpace`, `acceptSpaceInvitation`) re-reads the
+  status with `lockUserTenantBinding` in the transaction of the write, never from an earlier unlocked read.
+- Lock order is user row, then tenant row, then session rows, then push subscription rows. An account
+  deletion locks the rows of the user's spaces between the user row and the tenant row, so
+  `acceptSpaceInvitation` takes the user row before the space row. `transferSpaceOwnership` and `inviteToSpace` lock a
+  user row through a foreign key while they hold the space row, so they can deadlock with that user's account
+  deletion; Postgres then ends one of the two.
   Inserting a session or token takes `FOR KEY SHARE` on the user row through its foreign key, so
   locking the tenant row first would deadlock against a suspension.
 
@@ -988,7 +998,8 @@ decides what is pushed is always their own, read in their personal tenant.
 
 ### Account deletion and purge
 
-- `beginTenantDeletion` moves the tenant to `deleting`, revokes its sessions and push subscriptions,
+- `beginTenantDeletion` moves the tenant to `deleting` (from `active` or `suspended`, and a space from `provisioning`
+  too; a `provisioning` personal tenant is 409 `invalid_account_status`), revokes its sessions and push subscriptions,
   deletes its `tenant_keys` row and publishes deactivation. A tenant whose users' identities hold an
   Apple refresh token keeps its key until the purge has revoked them (below); the check runs after
   the status change, which waits for a link holding the tenant row `FOR SHARE`. A space has no users, so it
@@ -1002,20 +1013,22 @@ decides what is pushed is always their own, read in their personal tenant.
 - Account deletion (`deleteOwnAccount`, `deleteAccountAsAdmin`; the account route is `crossTenant` and the admin
   route runs in system scope, since a space is entered from no tenant scope) first runs one transaction in the
   personal tenant's scope that takes the admin membership lock and the user row `FOR UPDATE`, then refuses in
-  turn the last active admin, a stale password hash or missing re-authentication, and an owner of an `active`
+  turn the last active admin, a stale password hash or missing re-authentication, and an owner of a
   space with another `active` member (409 `space_ownership_pending`, `details.spaceIds` listing those spaces).
   Nothing is begun while any of these refuses.
-  - A user who owns spaces alone (no other `active` member; members that left or were removed do not count)
-    leaves that transaction with the spaces' ids and nothing changed. Each such space then begins its deletion in
-    its own transaction in its scope, one after another: the space row `FOR NO KEY UPDATE`, every membership row
-    `FOR UPDATE`, a re-check that the user is still the owner and still alone (a member who joined meanwhile is
-    409 `space_ownership_pending`), then `beginTenantDeletion`. A space that is no longer `active` is skipped, so
-    every step may be repeated.
+  - A user who owns spaces alone (no other `active` member; members that left or were removed do not count), a space
+    that is still `provisioning` included, leaves that transaction with the spaces' ids and nothing changed. Each
+    such space then begins its deletion in its own transaction in its scope, one after another: the space row
+    `FOR NO KEY UPDATE`, every membership row `FOR UPDATE`, a re-check that the user is still the owner and still alone
+    (a member who joined meanwhile is 409 `space_ownership_pending`), then `beginTenantDeletion`. A running seed
+    holds the space row `FOR SHARE`, so this transaction, which does not hold the user row, waits for it. A space
+    that is already `deleting` is skipped, so every step may be repeated.
   - A second transaction in the personal tenant's scope repeats the refusals, sets the user's `active`
-    memberships in the other `active` spaces to `removed` (taking each space row and membership row in the order of
-    the membership changes) and begins the deletion of the personal tenant. A user who is still an owner of an
-    `active` space at that point is 409 `space_ownership_pending`, so the personal tenant is never begun while a
-    space would lose its owner. Without spaces owned alone, the first transaction does this itself.
+    memberships in the other spaces to `removed` (taking each space row and membership row in the order of
+    the membership changes; a `deleting` space is skipped) and begins the deletion of the personal tenant. A user who
+    is still an owner of an `active` or `provisioning` space at that point is 409 `space_ownership_pending`, so the
+    personal tenant is never begun while a space would lose its owner. Without spaces owned alone, the first
+    transaction does this itself.
   - The membership rows stay in state `removed` until the purge, so a reference from the space's content to the
     member stays valid and the content stays in the space.
 - Apple refresh tokens defer the shred. Apple requires an app that offers Sign in with Apple and
@@ -1078,8 +1091,10 @@ decides what is pushed is always their own, read in their personal tenant.
     1. assert that no tenant row remains;
     2. refuse to go on while one of the users has an `active` membership, or any membership in a space that is
        `deleting` (the purge of that space deletes its rows); the failure is logged and retried;
-    3. delete the tenant's `space_invitations` rows, then its `tenant_memberships` rows;
-    4. delete the user's memberships in other tenants, the user and its identity rows;
+    3. delete the `space_invitations` rows of the tenant itself, which only a space has, then its
+       `tenant_memberships` rows;
+    4. delete the user's identity rows, their memberships in other tenants, then the invitations addressed to them in
+       every space and in any state, then the user;
     5. insert the tombstone `tenant_deletions(tenant_id, requested_at, completed_at)`, which holds no
        email or user id;
     6. delete the `tenants` row;
@@ -1092,10 +1107,12 @@ decides what is pushed is always their own, read in their personal tenant.
     others and rethrows the failures together.
 
 - `replayTenantDeletions` (backup restore, below) treats a space like any tenant: it has no user, so no admin
-  guard applies. For a personal tenant it also ends the user's `active` memberships in other spaces the way the
-  account deletion does. An owner's membership is left to the space's own ledger entry: the personal tenant is
-  `refused` as `spaceOwned` while the user still owns an active space, and replaying the space first lets the
-  rerun mark it; the purge of the personal tenant waits for the space.
+  guard applies, and one the backup holds as `provisioning` is marked too, while a `provisioning` personal tenant is
+  `refused` as `unexpectedStatus`. For a personal tenant it also ends the user's `active` memberships in other
+  spaces the way the account deletion does. An owner's membership is left to the space's own ledger entry: the
+  personal tenant is `refused` as `spaceOwned` while the user still owns an `active` or `provisioning` space, and
+  replaying the space first lets the rerun mark it. A refused tenant is left unchanged, its user's memberships
+  included. The purge of the personal tenant waits for the space.
 
 ### Backup restore
 

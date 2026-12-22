@@ -4,7 +4,7 @@ import { isStorableEmail } from "../auth/authActions.js";
 import { normalizeEmail } from "../auth/emailNormalization.js";
 import { requireAffectedRows, requireSingleRow, runAfterCommit, withTransaction } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
-import { NotFoundError, ValidationError } from "../errors.js";
+import { NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
 import { enqueueCalendarSpaceEventPairing } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { describeMailFailure } from "../mail/describeMailFailure.js";
 import { logger } from "./logger.js";
@@ -23,6 +23,7 @@ import {
 import { buildSpaceInvitationsUrl, type SpaceInvitationMailer } from "./spaceInvitationMail.js";
 import { GRANTABLE_SPACE_ROLES, parseGrantableSpaceRole, type GrantableSpaceRole } from "./spaceMembers.js";
 import { getSpaceProfile } from "./spaceProfilesStore.js";
+import { lockUserTenantBinding } from "./tenantsStore.js";
 
 /** A space invitation is open for 14 days. */
 export const SPACE_INVITATION_TTL_DAYS = 14;
@@ -297,9 +298,15 @@ async function lockInvitationOfUser(
   return { tenantId: row.tenant_id, role: assertKnownValue(GRANTABLE_SPACE_ROLES, row.role, "space_invitations.role") };
 }
 
-/** Makes the user an `active` member with the invitation's role, or reactivates the row of a former member. */
+/**
+ * Makes the user an `active` member with the invitation's role, or reactivates the row of a former member. The user's
+ * account is locked before the space, the order of an account deletion, and one that is not `active` is refused with
+ * `UnauthorizedError`.
+ */
 export async function acceptSpaceInvitation(pool: Pool, invitationId: string, userId: string): Promise<void> {
   await withTransaction(pool, async (client) => {
+    const binding = await lockUserTenantBinding(client, userId);
+    if (binding?.status !== "active") throw new UnauthorizedError();
     const { rows } = await client.query<{ tenant_id: string }>(
       "SELECT tenant_id FROM space_invitations WHERE id = $1",
       [invitationId],
@@ -335,6 +342,16 @@ export async function declineSpaceInvitation(pool: Pool, invitationId: string, u
 /** Erases every invitation of the space in any state; the purge calls it before it deletes the space's memberships. */
 export async function deleteSpaceInvitations(client: PoolClient, spaceId: string): Promise<number> {
   const result = await client.query("DELETE FROM space_invitations WHERE tenant_id = $1", [spaceId]);
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Erases every invitation of the address, in any state and any space. `email` is normalized as `users.email` is. The
+ * purge of the account with that address calls it after it deletes the user's memberships, since the invitation
+ * actions lock a membership before an invitation.
+ */
+export async function deleteInvitationsToAddress(client: PoolClient, email: string): Promise<number> {
+  const result = await client.query("DELETE FROM space_invitations WHERE email = $1", [email]);
   return result.rowCount ?? 0;
 }
 

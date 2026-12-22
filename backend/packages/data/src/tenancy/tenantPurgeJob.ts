@@ -11,7 +11,7 @@ import { normalizeEmail } from "../auth/emailNormalization.js";
 import { requireAffectedRows, requireSingleRow, withTransaction } from "../db/pool.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { assertAnotherActiveAdminRemains, LastAdminError, lockAdminMembership } from "./accountsAdminStore.js";
-import { beginTenantDeletion } from "./deleteAccount.js";
+import { beginTenantDeletion, SpaceOwnershipPendingError } from "./deleteAccount.js";
 import { logger } from "./logger.js";
 import {
   countMembershipsBlockingPurge,
@@ -22,7 +22,7 @@ import {
 import { detachUsersFromSpaces } from "./spaceMemberErasure.js";
 import { deleteSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import { deleteSpaceCalendarFeeds } from "./spaceCalendarFeedsStore.js";
-import { deleteSpaceInvitations } from "./spaceInvitations.js";
+import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvitations.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
 
 /** Erases `deleting` tenants outside the choke point: bytes before rows, under per-tenant try-locks. */
@@ -306,6 +306,9 @@ async function finalise(ctx: PurgeContext): Promise<void> {
         [email],
       );
       const { rowCount: invites } = await client.query("DELETE FROM invites WHERE email = $1", [email]);
+      await deleteUserMemberships(client, user.id);
+      // After the memberships: accepting or sending an invitation locks the membership first.
+      const spaceInvitations = await deleteInvitationsToAddress(client, email);
       logger.info(
         {
           tenantId: ctx.tenantId,
@@ -322,11 +325,11 @@ async function finalise(ctx: PurgeContext): Promise<void> {
             emailChangeTokens: emailChangeTokens ?? 0,
             loginAttempts: loginAttempts ?? 0,
             invites: invites ?? 0,
+            spaceInvitations,
           },
         },
         "tenant_purge_step",
       );
-      await deleteUserMemberships(client, user.id);
       requireAffectedRows(await client.query("DELETE FROM users WHERE id = $1", [user.id]), "users delete");
     }
     requireAffectedRows(
@@ -459,18 +462,34 @@ export interface TenantDeletionReplayResult {
 
 type ReplayOutcome = "marked" | "alreadyDeleting" | "absent" | "lastAdmin" | "unexpectedStatus" | "spaceOwned";
 
-/** Decides, and for an `active`/`suspended` tenant starts, one tenant's deletion in its scope. */
+/**
+ * Decides, and for an `active`/`suspended` tenant or a `provisioning` space starts, one tenant's deletion in its scope.
+ * A refused tenant is left unchanged.
+ */
 async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutcome> {
-  return withTransaction(pool, async (client): Promise<ReplayOutcome> => {
+  try {
+    return await replayInTransaction(pool, tenantId);
+  } catch (err) {
+    if (err instanceof SpaceOwnershipPendingError) return "spaceOwned";
+    throw err;
+  }
+}
+
+/** Throws `SpaceOwnershipPendingError`, which rolls back the memberships ended so far, for a user who owns a space. */
+async function replayInTransaction(pool: Pool, tenantId: string): Promise<Exclude<ReplayOutcome, "spaceOwned">> {
+  return withTransaction(pool, async (client): Promise<Exclude<ReplayOutcome, "spaceOwned">> => {
     // Same order as the account-deletion routes: the membership lock first, then the tenant row.
     await lockAdminMembership(client);
-    const { rows } = await client.query<{ status: string }>("SELECT status FROM tenants WHERE id = $1 FOR UPDATE", [
-      tenantId,
-    ]);
-    const status = rows[0]?.status;
-    if (status === undefined) return "absent";
+    const { rows } = await client.query<{ kind: string; status: string }>(
+      "SELECT kind, status FROM tenants WHERE id = $1 FOR UPDATE",
+      [tenantId],
+    );
+    const tenant = rows[0];
+    if (tenant === undefined) return "absent";
+    const { kind, status } = tenant;
     if (status === "deleting") return "alreadyDeleting";
-    if (status !== "active" && status !== "suspended") return "unexpectedStatus";
+    const unfinishedSpace = kind === "space" && status === "provisioning";
+    if (status !== "active" && status !== "suspended" && !unfinishedSpace) return "unexpectedStatus";
 
     // Only an admin of an active tenant counts towards the guard. A personal tenant has one user, so excluding that
     // user excludes the tenant; a space has none.
@@ -494,11 +513,10 @@ async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutc
       "SELECT id FROM users WHERE tenant_id = $1 ORDER BY id",
       [tenantId],
     );
-    let ownsActiveSpace = false;
     for (const user of users) {
-      if ((await removeUserFromSpaces(client, user.id)).length > 0) ownsActiveSpace = true;
+      const stillOwned = await removeUserFromSpaces(client, user.id);
+      if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
     }
-    if (ownsActiveSpace) return "spaceOwned";
     await beginTenantDeletion(client, tenantId);
     return "marked";
   });
@@ -506,7 +524,8 @@ async function replayOneTenant(pool: Pool, tenantId: string): Promise<ReplayOutc
 
 /**
  * Re-applies a backup ledger's deletions to a restored database, one transaction per tenant, in order.
- * `deleting`/absent tenants are left alone; the last active admin's tenant, other statuses and a tenant whose user still owns an active space are `refused`.
+ * `deleting`/absent tenants are left alone. `refused` are the last active admin's tenant, a personal tenant in
+ * `provisioning` and a tenant whose user still owns a space that is not being deleted.
  * Other failures stop the loop; a rerun skips marked tenants. A refusal needs an operator.
  */
 export async function replayTenantDeletions(

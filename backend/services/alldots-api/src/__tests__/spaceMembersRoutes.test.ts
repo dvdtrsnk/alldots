@@ -1376,6 +1376,7 @@ describe("space membership routes", () => {
       ["an empty update", {}],
       ["an unknown field", { role: "owner" }],
       ["a blank name", { name: " " }],
+      ["a name with a NUL character", { name: "a\u0000b" }],
       ["an unknown locale", { locale: "de" }],
       ["a color that is no hex color", { color: "red" }],
       ["an icon that is no icon key", { icon: "Not An Icon" }],

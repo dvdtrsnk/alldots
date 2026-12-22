@@ -96,8 +96,10 @@ export async function getUserByEmailWithTenantStatus(
 
 /**
  * `getUserTenantBinding` for a caller about to write on its answer (a session, reset token, password
- * hash). Locks the user `FOR KEY SHARE` then the tenant `FOR SHARE`, the admin mutations' order, so a
- * concurrent `suspendAccount` either commits first and is seen, or waits and then revokes what was written.
+ * hash, a membership of a space). Locks the user `FOR KEY SHARE` then the tenant `FOR SHARE`, the admin mutations'
+ * order, so a concurrent `suspendAccount` or account deletion either commits first and is seen, or waits and then
+ * revokes the credentials that were written; a deletion ends a new membership too. A caller that also locks a space
+ * calls this first, since an account deletion locks the user before the spaces.
  */
 export async function lockUserTenantBinding(
   client: PoolClient,
