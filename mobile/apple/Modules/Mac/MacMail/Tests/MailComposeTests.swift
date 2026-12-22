@@ -1,6 +1,7 @@
 import AppKit
 import CoreKit
 @testable import MacMail
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -82,6 +83,33 @@ final class MailComposeTests: XCTestCase {
     }
 
     // MARK: - Text
+    func testTheQuoteThatComesWhileACharacterIsComposedIsKept() {
+        for inserts in [true, false] {
+            var text = "Dobr"
+            let binding = Binding { text } set: { text = $0 }
+            let editor = MailTextEditor(text: binding, focusRequests: 0, onEscape: nil, onFiles: { _ in })
+            let coordinator = editor.makeCoordinator()
+            let view = MailComposeTextView(usingTextLayoutManager: true)
+            view.delegate = coordinator
+            coordinator.show(text, in: view)
+            view.setSelectedRange(NSRange(location: 4, length: 0))
+            let end = NSRange(location: NSNotFound, length: 0)
+            view.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: end)
+            XCTAssertTrue(view.hasMarkedText())
+
+            text += "\n\n> citace"
+            coordinator.show(text, in: view)
+            XCTAssertTrue(view.hasMarkedText())
+            if inserts { view.insertText("ý", replacementRange: end) } else { view.unmarkText() }
+            coordinator.composed(in: view)
+            coordinator.show(text, in: view)
+            let written = inserts ? "Dobrý" : "Dobr´"
+            XCTAssertEqual(text, written + "\n\n> citace")
+            XCTAssertEqual(view.string, text)
+            XCTAssertEqual(view.selectedRange(), NSRange(location: 5, length: 0))
+        }
+    }
+
     func testAReplyIsWrittenOverItsQuietQuote() {
         let view = MailComposeTextView(usingTextLayoutManager: true)
         view.write("Ahoj\n> citace")

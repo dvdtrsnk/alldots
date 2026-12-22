@@ -19,6 +19,9 @@ struct MailTextEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let view = MailComposeTextView(usingTextLayoutManager: true)
         view.delegate = context.coordinator
+        view.onComposed = { [weak coordinator = context.coordinator, weak view] in
+            if let view { coordinator?.composed(in: view) }
+        }
         view.isRichText = false
         view.allowsUndo = true
         view.isContinuousSpellCheckingEnabled = true
@@ -44,10 +47,7 @@ struct MailTextEditor: NSViewRepresentable {
         view.onFiles = onFiles
         view.onEscape = onEscape
         view.isEditable = context.environment.isEnabled
-        // The text of the view is the newer one while an input method composes a character in it.
-        if view.string != text && !view.hasMarkedText() {
-            view.write(text)
-        }
+        context.coordinator.show(text, in: view)
         if context.coordinator.answeredRequests != focusRequests {
             context.coordinator.answeredRequests = focusRequests
             view.takeFocus()
@@ -60,14 +60,40 @@ struct MailTextEditor: NSViewRepresentable {
 
         var parent: MailTextEditor
         var answeredRequests = 0
+        /// The text of the view as the message knows it.
+        private var known = ""
+        /// What the message got under that text, the quote of a reply, while an input method composed a character.
+        private var held = ""
 
         init(_ parent: MailTextEditor) {
             self.parent = parent
         }
 
+        /// Shows `text`. While an input method composes a character the text of the view is the newer one, and writing
+        /// into it would end the composition, so what was added below waits for its end.
+        func show(_ text: String, in view: MailComposeTextView) {
+            guard view.string != text else { return known = text }
+            if view.hasMarkedText() {
+                if text.hasPrefix(known) { held = String(text.dropFirst(known.count)) }
+            } else {
+                view.write(text)
+                known = text
+                held = ""
+            }
+        }
+
+        /// The composition ended, also when it changed no text any more.
+        func composed(in view: MailComposeTextView) {
+            guard !held.isEmpty, !view.hasMarkedText() else { return }
+            let text = view.string + held
+            parent.text = text
+            show(text, in: view)
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? MailComposeTextView else { return }
-            parent.text = view.string
+            known = view.string
+            parent.text = known + held
             if !view.hasMarkedText() { view.quietQuotes(around: view.selectedRange()) }
         }
     }
@@ -79,6 +105,8 @@ final class MailComposeTextView: NSTextView {
     // MARK: - Properties
     var onFiles: ([MailComposeFile]) -> Void = { _ in }
     var onEscape: (() -> Void)?
+    /// An input method stopped composing a character.
+    var onComposed: () -> Void = {}
 
     private var awaitsWindow = false
 
@@ -100,6 +128,12 @@ final class MailComposeTextView: NSTextView {
     // MARK: - NSTextView
     override func cancelOperation(_ sender: Any?) {
         if let onEscape { onEscape() } else { super.cancelOperation(sender) }
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        // The input method may still be inserting what it composed.
+        DispatchQueue.main.async { [weak self] in self?.onComposed() }
     }
 
     override func paste(_ sender: Any?) {
