@@ -426,12 +426,16 @@ class QueuedWriteProjectionTest {
                 listOf("missed", "pending") to "pending",
                 listOf("missed", "skipped") to "skipped",
                 listOf("missed", "pending") to "pending",
+                listOf("missed", "pending") to "pending",
+                listOf("missed", "skipped") to "skipped",
             ),
             listOf(
                 shown(stored, patchOf("n7", """{"status":"done"}""")),
                 shown(stored, patchOf("n7", """{"status":"done"}"""), patchOf("n7", """{"status":"notDone"}""")),
                 shown(patchOf("i-open", """{"status":"wontDo"}""")),
                 shown(patchOf("i-open", """{"status":"notDone"}""")),
+                shown(patchOf("i-open", """{"status":"done"}"""), patchOf("i-open", """{"status":"notDone"}""")),
+                shown(patchOf("i-open", """{"status":"done"}"""), patchOf("i-open", """{"status":"wontDo"}""")),
             ),
         )
     }

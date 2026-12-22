@@ -38,12 +38,14 @@ internal object QueuedHabitViews {
     /**
      * [element] with the status a queued `PATCH` of an item gives a habit's day. The item is the occurrence a queued
      * write stored (found by the id the device made up for it), or the open occurrence of the habit
-     * (`currentItemId`), which only a `done` or `wontDo` can mark, as its day is the last pending one.
+     * (`currentItemId`): of the statuses queued for that one only the last counts, and only a `done` or `wontDo`
+     * marks it, on the last pending day.
      */
     fun patched(element: JsonElement, write: PendingWrite, writes: List<PendingWrite>): JsonElement {
-        val status = parseJsonObject(write.request.body)?.objectAt("properties")?.text("status")
+        val status = statusOf(write)
         val state = if (status == STATUS_NOT_DONE) DAY_PENDING else dayState(status)
         val id = segment(write.request.path, ITEM_SEGMENT)
+        val latest = writes.lastOrNull { statusOf(it) != null && segment(it.request.path, ITEM_SEGMENT) == id }
         val stored = writes.firstOrNull { it.route == QueuedRoute.OCCURRENCE && it.newId == id }
         val series = stored?.let { segment(it.request.path, SERIES_SEGMENT) }
         val today = (element as? JsonObject)?.text("today")
@@ -56,13 +58,21 @@ internal object QueuedHabitViews {
                     days == null -> node
                     stored != null && node.text("seriesId") == series ->
                         marked(node, days, segment(stored.request.path, OCCURRENCE_DATE_SEGMENT), state, today)
-                    stored == null && state != DAY_PENDING && node.text("currentItemId") == id ->
+                    stored == null && write === latest && state != DAY_PENDING && node.text("currentItemId") == id ->
                         marked(node, days, openDay(days), state, today)
                     else -> node
                 }
             })
         }
     }
+
+    /** The `status` a queued `PATCH` of an item sets, or `null` for any other write. */
+    private fun statusOf(write: PendingWrite): String? =
+        if (write.route == QueuedRoute.PATCH_ITEM) {
+            parseJsonObject(write.request.body)?.objectAt("properties")?.text("status")
+        } else {
+            null
+        }
 
     private fun marked(habit: JsonObject, days: JsonArray, day: String?, state: String, today: String?): JsonObject {
         val shown = days.map { entry ->
