@@ -58,7 +58,8 @@ final class MailComposition: ObservableObject {
     }
 
     var canSend: Bool {
-        state.phase == .editing && !(state.toRecipients.isEmpty && (typed[.primary] ?? "").isEmpty) && state.sendPhase != .sending
+        state.phase == .editing && state.sendPhase != .sending
+            && !(state.toRecipients.isEmpty && (typed[.primary] ?? "").isEmpty)
             && state.attachments.allSatisfy { $0.phase == .ready }
     }
 

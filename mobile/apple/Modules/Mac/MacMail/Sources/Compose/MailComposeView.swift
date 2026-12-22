@@ -94,8 +94,6 @@ private extension MailComposeView {
 
     @ViewBuilder var content: some View {
         switch state.phase {
-        case .loading where composition.isSeeded: editor
-        case .loading: MacStatusView(.loading)
         case .failure(let failure):
             if let refusal = state.refusal {
                 MacStatusView(.empty(
@@ -106,8 +104,9 @@ private extension MailComposeView {
             } else {
                 MacStatusView(.failure(failure) { store.send(.retry) })
             }
-        case .editing where composition.isSeeded: editor
-        case .editing: MacStatusView(.loading)
+        case .loading, .editing:
+            // One view for both, or the fields would lose the keyboard when the accounts are there.
+            if composition.isSeeded { editor } else { MacStatusView(.loading) }
         }
     }
 
