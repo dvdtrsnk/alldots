@@ -188,19 +188,15 @@ extension CalendarEditor {
     /// The app is about to quit: no question goes to a sheet any more, whose answer nobody would wait for.
     func stopAsking() { isAsking = true }
 
-    /// Writes everything before the app quits, with the questions asked one after another on the spot. Answers
-    /// whether something was asked and answered.
-    func finishNow() -> Bool {
+    /// Writes everything before the app quits, with the questions asked one after another on the spot.
+    func finishNow() {
         stopAsking()
         close()
-        var isAnswered = false
         while store.currentState.askingScope {
             let scope = asker.askScopeNow()
             store.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
-            if scope != nil { isAnswered = true }
             sendWaiting()
         }
-        return isAnswered
     }
 
     private func handle(_ effect: ItemDetailsEffect) {

@@ -229,7 +229,7 @@ final class CalendarMonthWeekView: NSView {
         let isFaint = isOver && !isSelected
         context.setAlpha(isLeft ? 0.35 : isFaint ? 0.55 : 1)
         context.beginTransparencyLayer(in: frame.insetBy(dx: -10, dy: -2), auxiliaryInfo: nil)
-        CalendarPainter.bar(bar, in: frame, look: .init(isSelected: isSelected, isCarried: isCarried))
+        CalendarPainter.bar(bar, in: frame, look: .init(isSelected: isSelected, isCarried: isCarried), isInMonth: true)
         context.endTransparencyLayer()
         context.restoreGState()
     }

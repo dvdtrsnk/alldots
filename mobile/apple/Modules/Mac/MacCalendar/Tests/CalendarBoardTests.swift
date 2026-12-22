@@ -49,6 +49,41 @@ final class CalendarBoardTests: XCTestCase {
         XCTAssertEqual(CalendarBoard(place: MacCalendarPlace(), model: model, defaults: defaults).mode, .month)
     }
 
+    func testAnEventJustMadeIsSelectedBeforeItsDayHoldsIt() {
+        let (board, _) = board(state())
+        let form = CalendarNewItem(
+            model: ScriptedNewItemScreenModel(state: NewItemState(phase: .editing, defaultDay: today.key))
+        )
+        form.title = "Lunch"
+        board.create(on: today, minutes: 600)
+        board.newItem = form
+        board.submitNewItem()
+        board.created("made", by: form)
+        board.take(state(items: [item("other")]))
+        XCTAssertEqual(board.selection?.id, "made")
+        board.take(state(items: [item("made")]))
+        XCTAssertEqual(board.selectedItem?.id, "made")
+        board.take(state())
+        XCTAssertNil(board.selection)
+    }
+
+    func testTheDayViewLetsGoOfAnItemOfAnotherDayAndKeepsOneThatGoesOn() {
+        var trip = item("trip", day: today)
+        var next = item("trip", day: today + 1)
+        trip.endDate = (today + 1).key
+        next.endDate = trip.endDate
+        let (board, _) = board(state(items: [trip, next, item("lunch", day: today + 1)]))
+        board.show(.day, day: today)
+        board.select(trip, on: today, opens: true)
+        board.move(to: today + 1)
+        XCTAssertEqual(board.selection?.day, today + 1)
+        XCTAssertTrue(board.isOpen)
+        board.select(item("lunch", day: today + 1), on: today + 1, opens: true)
+        board.reveal(today + 3)
+        XCTAssertNil(board.selection)
+        XCTAssertFalse(board.isOpen)
+    }
+
     func testTheSelectedEventStaysSelectedWhenAWriteMovesItAndGivesItAnotherId() {
         let (board, _) = board(state(items: [item("s@1", key: "k")]))
         board.select(item("s@1", key: "k"), on: today, opens: true)

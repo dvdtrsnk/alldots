@@ -40,7 +40,8 @@ final class TimelineGridView: NSView {
             if metrics.hourHeight >= 84, hour < 24 { halfHour(at: metrics.y(hour * 60 + 30)) }
             if !isCovered(hour * 60) { label(CalendarFormats.hour(hour), at: offset, color: .secondaryLabelColor) }
         }
-        if let carriedStart, carriedStart % 60 != 0 || !isShown(carriedStart) {
+        // Beside the present time there is no room for it; the block says its start too.
+        if let carriedStart, !isBesideNow(carriedStart), carriedStart % 60 != 0 || !isShown(carriedStart) {
             label(CalendarFormats.clock(carriedStart), at: metrics.y(carriedStart), color: .labelColor)
         }
         if let now {
@@ -57,11 +58,15 @@ final class TimelineGridView: NSView {
 
     /// Whether the present time or the start of the carried block stands where the label of this hour would.
     private func isCovered(_ minutes: Int) -> Bool {
-        let reach = 15 / metrics.hourHeight * 60
-        let covers = { (other: Int) in abs(CGFloat(other - minutes)) < reach }
-        if let now, covers(now) { return true }
+        if isBesideNow(minutes) { return true }
         guard let carriedStart, carriedStart != minutes else { return false }
-        return covers(carriedStart)
+        return isClose(carriedStart, to: minutes)
+    }
+
+    private func isBesideNow(_ minutes: Int) -> Bool { now.map { isClose($0, to: minutes) } ?? false }
+
+    private func isClose(_ minutes: Int, to other: Int) -> Bool {
+        abs(CGFloat(minutes - other)) < 15 / metrics.hourHeight * 60
     }
 
     /// The present time, white on a red capsule.

@@ -71,6 +71,8 @@ final class CalendarBoard: ObservableObject {
     @Published var newItem: CalendarNewItem?
     /// Forms that were left and wait for the server.
     @Published var sentItems: [CalendarNewItem] = []
+    /// The selection of an item just made, which its day does not hold yet.
+    var awaited: Selection?
     /// An item that is to be shown on its day once the day is read.
     var wanted: CalendarWanted?
     var lastToggle: (id: String, time: TimeInterval)?
@@ -181,6 +183,7 @@ extension CalendarBoard {
         let around = [selection.day] + (-40...40).map { selection.day + $0 }
         for day in around {
             guard let item = days[day]?.items.first(where: selection.matches) else { continue }
+            awaited = nil
             let first = item.allDay ? max(item.firstDay ?? day, min(day, item.lastDay ?? day)) : item.firstDay ?? day
             let moved = Selection(key: item.key, id: item.id, day: day == selection.day ? day : first)
             if moved != selection { self.selection = moved }
@@ -188,7 +191,7 @@ extension CalendarBoard {
             return
         }
         // Gone from a day that is known: deleted, or on a calendar that is hidden now.
-        if days.isLoaded(selection.day), state.drag == nil {
+        if days.isLoaded(selection.day), state.drag == nil, selection != awaited {
             self.selection = nil
             isOpen = false
         }
@@ -214,6 +217,7 @@ extension CalendarBoard {
             defaults.set(mode.rawValue, forKey: Keys.mode)
         }
         self.day = target
+        leaveOtherDays()
         tellDay()
         readAhead()
     }
@@ -235,6 +239,7 @@ extension CalendarBoard {
     /// Brings `day` into view in the present mode.
     func reveal(_ day: CalDay, animated: Bool = true, atPresent: Bool = false) {
         self.day = day
+        leaveOtherDays()
         switch mode {
         case .day, .week:
             timeline?.go(to: mode == .day ? day : day.monday, animated: animated)
@@ -250,9 +255,22 @@ extension CalendarBoard {
         guard day != self.day else { return }
         let hasNewMonth = !day.isSameMonth(as: self.day)
         self.day = day
+        leaveOtherDays()
         tellDay()
         if hasNewMonth, mode != .year { readAhead() }
         if mode == .year { readAhead() }
+    }
+
+    /// Beside a single day stand the details of what is on it: an item of another day is let go of, and one that goes
+    /// on over this day stays selected on it.
+    private func leaveOtherDays() {
+        guard mode == .day, let selection, selection.day != day else { return }
+        if let item = selectedItem, days[day]?.items.contains(where: { $0.key == item.key }) == true {
+            self.selection = Selection(key: selection.key, id: selection.id, day: day)
+        } else {
+            self.selection = nil
+            isOpen = false
+        }
     }
 
     /// Tells the shared calendar the day, so that it holds the days around it. While something is dragged it keeps the

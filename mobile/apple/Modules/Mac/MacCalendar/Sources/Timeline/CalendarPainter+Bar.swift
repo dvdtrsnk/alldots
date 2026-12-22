@@ -5,13 +5,14 @@ import CoreKit
 extension CalendarPainter {
 
     /// A bar of the all-day row or of the month: an all-day item filled with its colour, and square where it goes on
-    /// beyond the run of days; a task with its check mark; an item with a time as a dot, its title and its start.
-    static func bar(_ bar: CalendarBar, in frame: CGRect, look: Look) {
+    /// beyond the run of days; a task with its check mark; an item with a time as a small upright bar of its colour,
+    /// its title and its start. In the cells of the month only what lasts all day has a fill, and its words are light.
+    static func bar(_ bar: CalendarBar, in frame: CGRect, look: Look, isInMonth: Bool = false) {
         let item = bar.item
         let tint = CalendarPalette.tint(item.color)
         let isFull = look.isSelected || look.isCarried
         let isFilled = item.allDay && !item.isTask
-        if isFull || isFilled || item.isGhost || item.isTask {
+        if isFull || isFilled || item.isGhost || (item.isTask && !isInMonth) {
             shape(bar, tint: tint, isFull: isFull, frame: frame)
         }
         let strong: NSColor = if isFull {
@@ -27,15 +28,30 @@ extension CalendarPainter {
                 done: item.done, skipped: item.skipped, missed: item.missed, color: isFull ? .white : tint, in: mark
             )
             room = room.divided(atDistance: 15, from: .minXEdge).remainder
-        } else if item.kind == .birthday, let gift = symbol("gift.fill", color: isFull ? .white : tint, size: 9.5) {
-            gift.drawUpright(in: CGRect(x: room.minX, y: frame.midY - 5.5, width: 11, height: 11))
-            room = room.divided(atDistance: 15, from: .minXEdge).remainder
+        } else if let name = sign(of: item) {
+            let side = frame.height - 4
+            let disc = CGRect(x: frame.minX + 2, y: frame.minY + 2, width: side, height: side)
+            (isFull ? NSColor.white : tint).setFill()
+            NSBezierPath(ovalIn: disc).fill()
+            symbol(name, color: isFull ? tint : .white, size: side * 0.55)?
+                .drawUpright(in: disc.insetBy(dx: side * 0.22, dy: side * 0.22))
+            room = CGRect(x: disc.maxX + 4, y: frame.minY, width: frame.maxX - disc.maxX - 9, height: frame.height)
         } else if !item.allDay {
             (isFull ? NSColor.white : tint).setFill()
-            NSBezierPath(ovalIn: CGRect(x: room.minX, y: frame.midY - 3.5, width: 7, height: 7)).fill()
-            room = room.divided(atDistance: 12, from: .minXEdge).remainder
+            let mark = CGRect(x: room.minX, y: frame.midY - 6, width: 3.5, height: 12)
+            NSBezierPath(roundedRect: mark, xRadius: 1.75, yRadius: 1.75).fill()
+            room = room.divided(atDistance: 8, from: .minXEdge).remainder
         }
-        words(item, strong: strong, isFull: isFull, isFilled: isFilled, in: room)
+        words(item, strong: strong, isFull: isFull, isBold: isFilled && !isInMonth, in: room)
+    }
+
+    /// What stands on the disc in front of a day everybody has: a gift or a star.
+    private static func sign(of item: CalendarItem) -> String? {
+        switch item.kind {
+        case .birthday: "gift.fill"
+        case .holiday: "star.fill"
+        case .event, .task, .sleep, .trace: nil
+        }
     }
 
     /// Where the check mark of a task lies in its bar; nil for what has none.
@@ -70,9 +86,9 @@ extension CalendarPainter {
     }
 
     /// The title, then at the trailing edge the start or the note, when the title stays readable beside it.
-    private static func words(_ item: CalendarItem, strong: NSColor, isFull: Bool, isFilled: Bool, in room: CGRect) {
+    private static func words(_ item: CalendarItem, strong: NSColor, isFull: Bool, isBold: Bool, in room: CGRect) {
         let title = text(
-            item.shownTitle, font: isFilled ? titleFont : lineFont, color: strong, struck: item.isClosed
+            item.shownTitle, font: isBold ? titleFont : lineFont, color: strong, struck: item.isClosed
         )
         let soft = isFull ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor
         let warns = item.noteWarns && !isFull

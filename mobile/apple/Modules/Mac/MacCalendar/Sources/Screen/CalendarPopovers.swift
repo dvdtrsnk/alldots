@@ -147,7 +147,9 @@ extension CalendarBoard {
         let isShown = newItem === form || (newItem == nil && !isDraftOpen)
         guard isShown, let day = form.draft?.day else { return }
         dropNewItem()
-        selection = Selection(key: id, id: id, day: day)
+        let made = Selection(key: id, id: id, day: day)
+        awaited = made
+        selection = made
     }
 
     /// A form that was left and refused opens again with the reason, after the one that is open now.
