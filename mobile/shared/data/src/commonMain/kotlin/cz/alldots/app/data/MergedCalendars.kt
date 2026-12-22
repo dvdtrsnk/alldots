@@ -151,7 +151,7 @@ class MergedCalendarRepository(
     }
 
     override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        scheduling(entry.tenant) { clock -> reschedule(clock.stored(entry), clock.stored(schedule, entry.kind)) }
+        scheduling(entry.tenant) { clock -> reschedule(clock.stored(entry), clock.stored(schedule, entry)) }
 
     override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> =
         writer(entry).setTaskDone(entry, done)
@@ -162,7 +162,7 @@ class MergedCalendarRepository(
     override suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
         scheduling(trace.tenant) { clock ->
             val stored = clock.stored(trace)
-            val target = clock.stored(schedule, trace.kind)
+            val target = clock.stored(schedule, trace)
             if (target.allDay || target.date == stored.date) {
                 setTraceDayTime(stored, target.copy(date = stored.date))
             } else {
@@ -171,7 +171,7 @@ class MergedCalendarRepository(
         }
 
     override suspend fun duplicate(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
-        scheduling(entry.tenant) { clock -> duplicate(clock.stored(entry), clock.stored(schedule, entry.kind)) }
+        scheduling(entry.tenant) { clock -> duplicate(clock.stored(entry), clock.stored(schedule, entry)) }
 
     override suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit> = writer(entry).delete(entry)
 
@@ -182,7 +182,7 @@ class MergedCalendarRepository(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
     ): RepositoryResult<String> = scheduling(entry.tenant) { clock ->
-        rescheduleFollowing(clock.stored(entry), clock.stored(schedule, entry.kind))
+        rescheduleFollowing(clock.stored(entry), clock.stored(schedule, entry))
     }
 
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
@@ -195,13 +195,18 @@ class MergedCalendarRepository(
         writer(task).skipTaskInEvent(task, event)
 
     override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        scheduling(task.tenant) { clock -> pullTaskOutOfEvents(clock.stored(task), clock.stored(schedule, task.kind)) }
+        scheduling(task.tenant) { clock -> pullTaskOutOfEvents(clock.stored(task), clock.stored(schedule, task)) }
 
     /** A draft whose repetition the space has no rule for on its own days is refused. */
     override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> =
         scheduling(draft.tenant) { clock ->
             clock.stored(draft)?.let { create(it) } ?: RepositoryResult.Failure(FailureKind.REJECTED)
         }
+
+    override suspend fun firstOccurrenceOf(draft: NewCalendarItem): CalendarDay {
+        val day = scheduling(draft.tenant) { RepositoryResult.Content(it.stored(draft.schedule, draft.kind).date) }
+        return (day as? RepositoryResult.Content)?.value ?: draft.schedule.date
+    }
 }
 
 /**

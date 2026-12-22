@@ -61,14 +61,20 @@ class SpaceClock private constructor(private val zones: Pair<TimeZone, TimeZone>
 
     /**
      * [entry] of the space on the person's clock. Its identities (the id, the series and the occurrence's day in it)
-     * stay the space's.
+     * stay the space's, and [CalendarEntry.spaceSchedule] keeps the schedule it has there.
      */
-    fun shown(entry: CalendarEntry): CalendarEntry =
-        zones?.let { (space, person) -> entry.at(entry.schedule.inZone(entry.kind, space, person)) } ?: entry
+    fun shown(entry: CalendarEntry): CalendarEntry = zones?.let { (space, person) ->
+        entry.at(entry.schedule.inZone(entry.kind, space, person)).copy(spaceSchedule = entry.schedule)
+    } ?: entry
 
     /** [entry] of the person's calendar with the days and times the space holds. */
-    fun stored(entry: CalendarEntry): CalendarEntry =
-        zones?.let { entry.at(stored(entry.schedule, entry.kind)) } ?: entry
+    fun stored(entry: CalendarEntry): CalendarEntry = zones?.let {
+        entry.at(entry.spaceSchedule ?: stored(entry.schedule, entry.kind)).copy(spaceSchedule = null)
+    } ?: entry
+
+    /** [schedule], which a write gives [entry], as the space stores it; the entry's own stays what the space holds. */
+    fun stored(schedule: CalendarSchedule, entry: CalendarEntry): CalendarSchedule =
+        if (schedule == entry.schedule) stored(entry).schedule else stored(schedule, entry.kind)
 
     /** [schedule] of the person's calendar, for an entry of [kind], as the space stores it. */
     fun stored(schedule: CalendarSchedule, kind: CalendarEntryKind): CalendarSchedule =
@@ -77,7 +83,8 @@ class SpaceClock private constructor(private val zones: Pair<TimeZone, TimeZone>
     /**
      * [draft] as the space stores it, its last repetition moved by as many days as its start, or `null` when the space
      * starts it on another day and has no rule for the days the person chose: Monday to Friday there are other days
-     * here, and so is a day of the month that a month lacks or that lies in the month before or after.
+     * here, and so is a day of the month that a month lacks or that lies in the month before or after. Yearly, only the
+     * days around the leap day are others.
      */
     fun stored(draft: NewCalendarItem): NewCalendarItem? {
         val schedule = stored(draft.schedule, draft.kind)
@@ -87,7 +94,8 @@ class SpaceClock private constructor(private val zones: Pair<TimeZone, TimeZone>
             CalendarRepeat.WEEKDAYS -> false
             CalendarRepeat.MONTHLY ->
                 chosen.month == schedule.date.month && maxOf(chosen.day, schedule.date.day) <= DAYS_OF_EVERY_MONTH
-            CalendarRepeat.NEVER, CalendarRepeat.DAILY, CalendarRepeat.WEEKLY, CalendarRepeat.YEARLY -> true
+            CalendarRepeat.YEARLY -> !meetsLeapDay(chosen, schedule.date)
+            CalendarRepeat.NEVER, CalendarRepeat.DAILY, CalendarRepeat.WEEKLY -> true
         }
         return if (repeats) {
             draft.copy(schedule = schedule, repeatEnd = draft.repeatEnd?.plusDays(moved))
@@ -99,6 +107,13 @@ class SpaceClock private constructor(private val zones: Pair<TimeZone, TimeZone>
     companion object {
         /** The clock of an item that needs no conversion, a personal one among them. */
         val Same = SpaceClock(null)
+
+        /** Whether [chosen] or [stored], a day apart, is the leap day, or a leap year has its day between them. */
+        private fun meetsLeapDay(chosen: CalendarDay, stored: CalendarDay): Boolean =
+            listOf(chosen, stored).any { it.month == FEBRUARY && it.day > DAYS_OF_EVERY_MONTH } ||
+                setOf(chosen.month, stored.month) == setOf(FEBRUARY, FEBRUARY + 1)
+
+        private const val FEBRUARY = 2
 
         /** How many days every month has. */
         private const val DAYS_OF_EVERY_MONTH = 28

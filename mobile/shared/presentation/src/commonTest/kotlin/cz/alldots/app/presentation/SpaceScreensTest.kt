@@ -233,6 +233,28 @@ class SpaceScreensTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a sheet reads its zone again after a change elsewhere and survives a read that throws`() =
+        runTest(dispatcher) {
+            work.onLoad = { _, _ -> RepositoryResult.Content(aTask("t1")) }
+            var zone: () -> RepositoryResult<String?> = { RepositoryResult.Content("Europe/London") }
+            val vm = work.factory(accessOf(SpaceRole.EDITOR), foreignZone = { zone() })
+                .itemDetailsViewModel(ItemKind.TASK, "t1")
+            runCurrent()
+
+            listOf<Pair<() -> RepositoryResult<String?>, String?>>(
+                { RepositoryResult.Content("Asia/Tokyo") } to "Asia/Tokyo",
+                { error("broken") } to "Asia/Tokyo",
+                { RepositoryResult.Content(null) } to null,
+            ).forEach { (read, shown) ->
+                zone = read
+                work.serverChanges.emit(Unit)
+                runCurrent()
+                assertEquals(shown, vm.state.value.timezone)
+                assertEquals(ItemDetailsPhase.CONTENT, vm.state.value.phase)
+            }
+            vm.close()
+        }
+
     @Test fun `a viewer reads a page and writes none`() = runTest(dispatcher) {
         val pages = FakeNotePages().apply { put("p1", NOTE_PAGE) }
         val vm = NoteEditorViewModel(

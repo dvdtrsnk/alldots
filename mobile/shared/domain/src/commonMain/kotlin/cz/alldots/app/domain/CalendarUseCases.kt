@@ -84,11 +84,8 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
 
     /** A task dragged out of its events to [schedule]: it sits in none of them afterwards. */
     suspend fun pullOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        if (task.isEditable && task.kind == CalendarEntryKind.TASK) {
-            repository.pullTaskOutOfEvents(task, schedule)
-        } else {
-            refused(false)
-        }
+        // The day is the one the person dropped it on, also when that is the day it is shown on.
+        repository.pull(task.copy(spaceSchedule = null), schedule)
 
     /**
      * Takes [task] out of the events it sits in, keeping its day and time, and puts it into [event]. When it cannot be
@@ -100,7 +97,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
         event: CalendarEntry,
         formerEvents: List<CalendarEntry>,
     ): RepositoryResult<Unit> {
-        val out = if (task.tenant == event.tenant) pullOutOfEvents(task, task.schedule) else refused(false)
+        val out = if (task.tenant == event.tenant) repository.pull(task, task.schedule) else refused(false)
         if (out is RepositoryResult.Failure) return out
         val moved = putTaskInEvent(task, event)
         // A put back that fails too leaves the failure of the move as the answer: that is what the person tried.
@@ -146,6 +143,13 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
     }
 }
 
+private suspend fun CalendarRepository.pull(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+    if (task.isEditable && task.kind == CalendarEntryKind.TASK) {
+        pullTaskOutOfEvents(task, schedule)
+    } else {
+        refused(false)
+    }
+
 /** Whether an editable task may sit in the editable [event]: both are stored in the same tenant. */
 private fun CalendarEntry.canSitIn(event: CalendarEntry): Boolean =
     isEditable && kind == CalendarEntryKind.TASK && event.isEditable && event.kind == CalendarEntryKind.EVENT &&
@@ -181,8 +185,7 @@ sealed interface NewCalendarItemOutcome {
 
 /**
  * Creates a new event or task after the checks that need no server: a title and a schedule that fits its kind. The
- * calendar is told of it at once, except of a repeating event of a space: the space may count its occurrences by other
- * days than the person's, so the one told here could be shown beside the one read. The read after the write shows it.
+ * calendar is told of it at once.
  */
 class CreateCalendarItem(
     private val repository: CalendarRepository,
@@ -203,8 +206,7 @@ class CreateCalendarItem(
         return when (val created = repository.create(trimmed)) {
             is RepositoryResult.Failure -> created
             is RepositoryResult.Content -> {
-                val entry = trimmed.asEntry(created.value)
-                if (entry.seriesId == null || entry.tenant == Tenant.Personal) changes?.created(entry)
+                changes?.created(trimmed.asEntry(created.value, repository.firstOccurrenceOf(trimmed)))
                 RepositoryResult.Content(NewCalendarItemOutcome.Created(created.value))
             }
         }
@@ -213,9 +215,10 @@ class CreateCalendarItem(
 
 /**
  * The entry the new item [id] made of this draft is, as the timeline shows it: a repeating event by its first
- * occurrence, a task open. An event without a calendar is on the default one, which the draft does not name.
+ * occurrence, which its tenant counts by the day [firstOccurrence], a task open. An event without a calendar is on the
+ * default one, which the draft does not name.
  */
-internal fun NewCalendarItem.asEntry(id: String): CalendarEntry {
+internal fun NewCalendarItem.asEntry(id: String, firstOccurrence: CalendarDay = schedule.date): CalendarEntry {
     val repeats = kind == CalendarEntryKind.EVENT && repeat != CalendarRepeat.NEVER
     return CalendarEntry(
         id = id,
@@ -234,7 +237,7 @@ internal fun NewCalendarItem.asEntry(id: String): CalendarEntry {
         version = null,
         tenant = tenant,
         seriesId = id.takeIf { repeats },
-        occurrenceDate = schedule.date.takeIf { repeats },
+        occurrenceDate = firstOccurrence.takeIf { repeats },
         alertMinutes = alertMinutes,
         travelMinutes = travelMinutes,
     )

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
+import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.EventTaskEntry
 import cz.alldots.app.domain.EventTaskState
 
@@ -38,5 +39,6 @@ private fun EventTaskEntry.toEntry(event: CalendarEntry): CalendarEntry {
         version = null,
         tenant = event.tenant,
         memberReadOnly = event.memberReadOnly,
+        spaceSchedule = event.spaceSchedule?.let { CalendarSchedule(it.date, null, null, null) },
     )
 }

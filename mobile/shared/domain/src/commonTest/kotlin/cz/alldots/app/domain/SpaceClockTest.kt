@@ -175,6 +175,11 @@ class SpaceClockTest {
             Triple("2026-12-29", CalendarRepeat.MONTHLY, false),
             Triple("2027-03-01", CalendarRepeat.MONTHLY, false),
             Triple("2026-12-28", CalendarRepeat.MONTHLY, true),
+            Triple("2027-03-01", CalendarRepeat.YEARLY, false),
+            Triple("2028-03-01", CalendarRepeat.YEARLY, false),
+            Triple("2028-02-29", CalendarRepeat.YEARLY, false),
+            Triple("2027-02-28", CalendarRepeat.YEARLY, true),
+            Triple("2027-02-01", CalendarRepeat.YEARLY, true),
             Triple("2026-12-22", CalendarRepeat.DAILY, true),
             Triple("2026-12-22", CalendarRepeat.NEVER, true),
         ).forEach { (chosen, repeat, atNight) ->

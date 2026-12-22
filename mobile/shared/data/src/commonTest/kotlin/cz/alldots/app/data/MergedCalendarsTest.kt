@@ -21,6 +21,7 @@ import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.CreateCalendarItem
+import cz.alldots.app.domain.EditCalendarEntry
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
@@ -690,27 +691,33 @@ class MergedCalendarZonesTest {
         val told = mutableListOf<CalendarEntry>()
         val collecting = launch(start = CoroutineStart.UNDISPATCHED) { changes.created.collect { told += it } }
 
-        CreateCalendarItem(calendar, changes)(draftAt(times("15:00", "16:00")))
+        val chosen = listOf(times("15:00", "16:00"), times("00:30", "00:45", LATER))
+        CreateCalendarItem(calendar, changes)(draftAt(chosen[0]))
+        CreateCalendarItem(calendar, changes)(draftAt(chosen[1], CalendarRepeat.WEEKLY))
         testScheduler.advanceUntilIdle()
 
-        assertEquals(times("14:00", "15:00"), london.drafts.single().schedule)
-        assertEquals(listOf(times("15:00", "16:00")), told.map { it.schedule })
+        assertEquals(listOf(times("14:00", "15:00"), times("23:30", "23:45")), london.drafts.map { it.schedule })
+        assertEquals(chosen, told.map { it.schedule })
+        assertEquals(listOf(null, DAY), told.map { it.occurrenceDate })
         collecting.cancel()
     }
 
-    @Test fun `the calendar is told of a new series only when it is the person's own`() = runTest {
-        val changes = CalendarChanges()
-        val told = mutableListOf<Tenant>()
-        val collecting = launch(start = CoroutineStart.UNDISPATCHED) { changes.created.collect { told += it.tenant } }
-        val weekly = draftAt(times("00:30", "00:45", LATER), CalendarRepeat.WEEKLY)
+    @Test fun `a task cut at the end of the day keeps its stored end in a write that keeps its times`() = runTest {
+        val stored = timed("task", "22:30", "23:30", kind = CalendarEntryKind.TASK)
+        london.window = windowOf(stored, zone = LONDON)
+        val shown = read().timeline.entries.single()
+        assertEquals(times("23:30", "24:00"), shown.schedule)
+        val party = timed("party", "20:00", "21:00").copy(tenant = inLondon)
 
-        CreateCalendarItem(calendar, changes)(weekly)
-        CreateCalendarItem(calendar, changes)(weekly.copy(tenant = Tenant.Personal))
-        testScheduler.advanceUntilIdle()
+        EditCalendarEntry(calendar).moveToEvent(shown, party, emptyList())
+        EditCalendarEntry(calendar).duplicate(shown, shown.schedule)
+        EditCalendarEntry(calendar).reschedule(shown, times("10:00", "10:30"))
 
-        assertEquals(1, london.drafts.size)
-        assertEquals(listOf<Tenant>(Tenant.Personal), told)
-        collecting.cancel()
+        assertEquals(List(3) { stored.schedule }, london.scheduled.map { it.first.schedule })
+        assertEquals(
+            listOf(stored.schedule, stored.schedule, times("09:00", "09:30")),
+            london.scheduled.map { it.second },
+        )
     }
 
     @Test fun `a repetition the space cannot name the days of is refused and sends nothing`() = runTest {

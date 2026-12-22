@@ -7,6 +7,7 @@ import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
+import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.EventTaskEntry
 import cz.alldots.app.domain.EventTaskState
 import cz.alldots.app.domain.RepositoryResult
@@ -275,6 +276,24 @@ class CalendarSpacesTest : MainDispatcherTest() {
                 )
             }
         }
+
+    @Test fun `a task row keeps its event's day in the space unless it is dropped on a day`() = runTest(dispatcher) {
+        val dayBefore = CalendarDay(2026, 10, 15)
+        val hosts = hosting(IN_FAMILY).map { it.copy(spaceSchedule = schedule("23:30", "23:45", dayBefore)) }
+        val allDay = CalendarSchedule(dayBefore, null, null, null)
+        mapOf(
+            CalendarAction.Gesture.MoveToEvent("open", "party") to allDay,
+            CalendarAction.Gesture.PullFromEvent("open", "2026-10-16", 0, overAllDayRow = true) to null,
+        ).forEach { (gesture, kept) ->
+            serve(*hosts.toTypedArray())
+            repository.taskWrites.clear()
+            val vm = loaded()
+            act(vm, gesture)
+            val pulled = repository.taskWrites.single { (write, _) -> write == "pull" }.second
+            assertEquals(kept, pulled.spaceSchedule, "$gesture")
+            vm.close()
+        }
+    }
 
     @Test fun `a viewer writes nothing on the task rows of a space's event`() = runTest(dispatcher) {
         serve(*hosting(IN_TEAM, memberReadOnly = true))
