@@ -31,7 +31,8 @@ would send the old text to everyone without anyone asking for it.
   its page was listed is not recorded.
 - An editor that stays open over the refusal goes on from a text the page does not hold any more. The refused text is
   recorded with the server's text it was written against, and the next save of such an editor is merged against that
-  one, so nothing typed before the refusal is taken for deleted.
+  one, so nothing typed before the refusal is taken for deleted. That ends when a later text of the page is saved: a
+  writer then goes on from the saved text.
 - The person sends it again or discards it. Sent again, it goes through the queue with the `If-Match` it was written
   against and is not merged, so it never overwrites a newer text; refused again, it is recorded again. A save of a page
   is still not a queued write otherwise: only a refused text that is sent again waits in the queue.

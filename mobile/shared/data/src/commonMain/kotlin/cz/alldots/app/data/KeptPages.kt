@@ -76,14 +76,16 @@ internal class KeptPages(private val store: OfflineStore) {
 
     /**
      * Keeps [page] in place of the page kept for the item [from], which is its item, or the id the device made for it.
-     * Nothing is kept when that page is not kept any more, as when its space was lost since it was read.
+     * Nothing is kept when that page is not kept any more, as when its space was lost since it was read. Otherwise
+     * [then] runs under the same hold of the store's lock.
      */
-    suspend fun replace(account: String, page: KeptPage, from: String = page.itemId) {
+    suspend fun replace(account: String, page: KeptPage, from: String = page.itemId, then: () -> Unit = {}) {
         store.using(account, keeping = true) {
             val name = keptFileName(page.space, from)
             if (read(account, name) == null) return@using
             write(account, page)
             if (from != page.itemId) deleteCachePath(store.pageFile(account, name))
+            then()
         }
     }
 
@@ -427,7 +429,9 @@ private class PageSync(
         etag: String,
         sentAt: FreshnessStamp,
     ): Attempt {
-        store.pages.replace(account, page.copy(base = text, etag = etag, local = null))
+        store.pages.replace(account, page.copy(base = text, etag = etag, local = null)) {
+            store.queue.textSaved(account, readOf(page.itemId, page.space).path, page.space)
+        }
         state.locked {
             val unchanged = state.freshness.signal == sentAt
             state.freshness.wrote()

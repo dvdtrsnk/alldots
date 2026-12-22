@@ -612,6 +612,36 @@ class SpacePageRefusedTest : QueueReplayFixture() {
         assertEquals(listOf<String?>("Plan newer"), layer.queued().failures.map { it.write?.body })
     }
 
+    @Test fun `what an open editor deletes stays deleted after a later text of a refused page was saved`() = runTest {
+        listOf("listed", "sent again meanwhile").forEach { refused ->
+            server.put(SPACE_A, "p1", "Plan\n")
+            val layer = layer()
+            val page = opened(layer)
+            answerSaves(READ_ONLY)
+            layer.save("Plan\n\nEggs\n", page)
+            val answer = CompletableDeferred<Unit>()
+            if (refused != "listed") {
+                server.instead = { request -> answer.await().let { READ_ONLY.takeIf { request.body != null } } }
+                layer.retry(layer.refused().single().id)
+                runCurrent()
+            }
+            val milk = "Plan\n\nMilk\n"
+            answerSaves(failure(503, FailureKind.UNAVAILABLE))
+            assertEquals(PageWrite.Kept, layer.save(milk, page).content(), refused)
+            answerSaves(null)
+            layer.pages.writeWaiting()
+            assertEquals(milk, server.pages[SPACE_A to "p1"], refused)
+            answer.complete(Unit)
+            runCurrent()
+            assertEquals(1, layer.refused().size, refused)
+
+            layer.save("Plan\n", page.copy(markdown = milk))
+
+            assertEquals("Plan", server.pages[SPACE_A to "p1"]?.trim(), refused)
+            layer.forgetSpaces(account, setOf(SPACE_A))
+        }
+    }
+
     @Test fun `a text typed while the answers are cleared stays on the device`() = runTest {
         repeat(ARRIVAL_STEPS) { step ->
             val layer = layer()

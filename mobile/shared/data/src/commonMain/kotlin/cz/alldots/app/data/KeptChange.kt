@@ -18,8 +18,9 @@ internal sealed interface KeptChange {
     data class Naming(val ids: Set<String>) : KeptChange
 
     /**
-     * [change] as it concerns the shared space [spaceId]: it affects the answers kept for that space only, and
-     * [Everything] in it every one of them. A [Naming] without it concerns the answers of the personal tenant only.
+     * [change] as it concerns the shared space [spaceId]: it affects the answers kept for that space only
+     * ([keptSpaceOf]), and [Everything] in it every one of them. A [Naming] without it concerns the answers the personal
+     * tenant gave only.
      */
     data class InSpace(val spaceId: String, val change: KeptChange) : KeptChange
 }
@@ -42,7 +43,7 @@ internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?
     val path = requestPathOf(key) ?: return true
     return when (this) {
         KeptChange.Everything -> true
-        is KeptChange.InSpace -> requestSpaceOf(key) == spaceId && change.affectsInTenant(key, path, body)
+        is KeptChange.InSpace -> keptSpaceOf(key) == spaceId && change.affectsInTenant(key, path, body)
         is KeptChange.Naming -> requestSpaceOf(key) == null && namedAffects(key, path, body)
     }
 }

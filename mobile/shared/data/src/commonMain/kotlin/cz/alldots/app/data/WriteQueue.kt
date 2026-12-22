@@ -73,7 +73,8 @@ internal data class QueuedWrite(
 
 /**
  * What a refused text of a page keeps besides its request: the server's text it was written against ([base]), and its
- * place in the order the texts were refused in ([order]), which sending it again does not change.
+ * place in the order the texts were refused in ([order]), which sending it again does not change. [base] is `null` once
+ * a later text of the page was saved: a writer that goes on from that one merges against it.
  */
 @Serializable
 internal data class RefusedText(val base: String?, val order: Long)
@@ -199,11 +200,36 @@ internal class KeptQueue(private val store: OfflineStore) {
      */
     suspend fun drop(account: String, write: QueuedWrite, failure: QueuedWriteFailure): QueueState? =
         change(account) {
-            val lost = write.isPageText() && it.writes.none { queued -> queued.id == write.id }
+            val current = it.writes.firstOrNull { queued -> queued.id == write.id }
+            val lost = write.isPageText() && current == null
             val dropped = if (write.newId != null) it.dropped + (write.newId to failure.kind) else it.dropped
             val next = it.copy(writes = it.writes.filterNot { queued -> queued.id == write.id }, dropped = dropped)
-            if (lost) next else next.recording(failure)
+            // The text may have been overtaken while it was sent ([textSaved]), which only the queued write knows.
+            val refused = failure.write?.copy(refusedText = current?.refusedText)
+            if (lost) next else next.recording(failure.copy(write = refused))
         }
+
+    /**
+     * A later text of the page at [path] in [space] was saved, so no refused text of it tells what a writer goes on from
+     * ([QueueState.textRefusedAgainst]). The refused texts stay as they are listed or wait. Called with the store's lock
+     * held.
+     */
+    fun textSaved(account: String, path: String, space: String?) {
+        fun overtaken(write: QueuedWrite) =
+            write.isPageText() && write.path == path && write.space == space && write.refusedText?.base != null
+
+        fun withoutBase(write: QueuedWrite) =
+            if (overtaken(write)) write.copy(refusedText = write.refusedText?.copy(base = null)) else write
+
+        val state = load(account)
+        if ((state.writes + state.failures.mapNotNull { it.write }).none(::overtaken)) return
+        edited(account) {
+            it.copy(
+                writes = it.writes.map(::withoutBase),
+                failures = it.failures.map { failure -> failure.copy(write = failure.write?.let(::withoutBase)) },
+            )
+        }
+    }
 
     /**
      * Records [failure], the text of the page of [itemId] in [space] that the server refused against its text [base],

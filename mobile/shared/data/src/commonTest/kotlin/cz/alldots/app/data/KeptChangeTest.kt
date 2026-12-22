@@ -136,6 +136,15 @@ class SpaceKeptChangeTest {
         }
     }
 
+    @Test fun `a change of a space reaches its members list, which is asked of the personal tenant`() = runTest {
+        val members = ApiRequest(HttpMethod.Get, "/api/spaces/$SPACE_A/members").key()
+        listOf(KeptChange.Everything, KeptChange.Naming(setOf("t1")), KeptChange.Naming(emptySet())).forEach { change ->
+            assertTrue(change.inSpace(SPACE_A).affects(members, noBody), "$change")
+            assertFalse(change.inSpace(SPACE_B).affects(members, noBody), "$change of another space")
+            assertTrue(change.affects(members, noBody), "a personal $change")
+        }
+    }
+
     @Test fun `a change of a space that names a database reaches its queries of that space`() = runTest {
         val change = KeptChange.InSpace(SPACE_A, KeptChange.Naming(setOf("db")))
         assertTrue(change.affects(query.copy(space = SPACE_A).key(), noBody))

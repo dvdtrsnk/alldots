@@ -937,8 +937,8 @@ list that cannot be read, or a `404` for a space the list still has, deletes not
 A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
 which shows the server's text again, and is listed among the refused changes, one per page, to be sent again against the
 version it was written for or discarded. The newest refused text of a page is the listed one, and it keeps the server's
-text it was written against for the merge of an editor still open on it. Every other refusal but
-a `404`, which forgets the page, keeps the text in the page
+text it was written against for the merge of an editor still open on it, until a later text of the page is saved. Every
+other refusal but a `404`, which forgets the page, keeps the text in the page
 (`docs/adr/2026-12-22-mobile-a-text-refused-for-a-viewer-leaves-the-page.md`).
 
 A space's recordings, recorder and transcripts are served from the space
