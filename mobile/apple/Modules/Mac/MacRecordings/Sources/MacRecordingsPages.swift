@@ -7,9 +7,15 @@ public enum MacRecordingsPages: MacAreaPages {
 
     public static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
         switch destination {
-        case .recordings, .transcript, .meeting:
-            AnyView(MacPlaceholderPage(destination).accessibilityIdentifier(MacRecordingsIdentifiers.page))
+        case .recordings: AnyView(RecordingsPage(models: models))
+        case .transcript(let id): AnyView(TranscriptPage(recordingId: id, models: models))
+        case .meeting(let eventId): AnyView(MeetingPage(eventId: eventId, models: models))
         default: nil
         }
+    }
+
+    public static func quickCreate(_ what: MacQuickCreate, models: any ScreenModelFactory) -> AnyView? {
+        guard case .recording(let eventId) = what else { return nil }
+        return AnyView(NewRecordingPanel(eventId: eventId, models: models))
     }
 }

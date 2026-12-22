@@ -8,6 +8,8 @@ import cz.alldots.app.domain.WakeCodes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -46,14 +48,22 @@ enum class WakeSettingsFailure {
     DEVICE_FAILED,
 }
 
+/** [loaded] is whether [WakeSettingsAction.Load] read the settings from the server since this screen opened. */
 data class WakeSettingsState(
     val requiresCode: Boolean = false,
     val codes: List<String> = emptyList(),
     val mode: WakeMode = WakeMode.OFF,
     val failure: WakeSettingsFailure? = null,
+    val loaded: Boolean = false,
 )
 
 sealed interface WakeSettingsAction {
+    /**
+     * Reads the settings from the server, for a device that no sync of the alarms keeps in step. Until it answered,
+     * this device's copy can be anything, and a change would write it over the server's.
+     */
+    data object Load : WakeSettingsAction
+
     data class SetRequiresCode(val required: Boolean) : WakeSettingsAction
     data class AddCode(val code: String) : WakeSettingsAction
     data class RemoveCode(val code: String) : WakeSettingsAction
@@ -73,6 +83,7 @@ class WakeSettingsViewModel internal constructor(
     private val wake: WakeMissions,
     private val sleepAlarms: SleepAlarmSync,
     private val editWake: EditWakeSettings,
+    private val changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<WakeSettingsState, WakeSettingsAction, Nothing>(stateOf(wake.settings.value, null)) {
     /** What the person wants the server to hold, while a change is waiting for its write or being written. */
     private var wanted: WakeSettings? = null
@@ -80,14 +91,23 @@ class WakeSettingsViewModel internal constructor(
     /** What the server held before the first change that is waiting or being written, which a refused write restores. */
     private var held: WakeSettings? = null
     private var writing: Job? = null
+    private var loading: Job? = null
+    private var follows = false
+
+    /** Whether a read was asked for while a change was written; it runs after the write. */
+    private var loadWaits = false
 
     init {
-        wake.settings.onEach { settings -> update { stateOf(settings, it.failure) } }.launchIn(viewModelScope)
+        wake.settings.onEach { settings -> update { stateOf(settings, it.failure, it.loaded) } }.launchIn(viewModelScope)
     }
 
     override fun onAction(action: WakeSettingsAction) {
         if (isClosed) return
         when (action) {
+            WakeSettingsAction.Load -> {
+                followChanges()
+                load()
+            }
             is WakeSettingsAction.SetRequiresCode -> change { it.copy(requiresCode = action.required) }
             is WakeSettingsAction.AddCode -> add(action.code)
             is WakeSettingsAction.RemoveCode -> {
@@ -95,6 +115,37 @@ class WakeSettingsViewModel internal constructor(
                 change { settings -> settings.copy(codes = settings.codes.filter { it != code }) }
             }
             WakeSettingsAction.DismissFailure -> update { it.copy(failure = null) }
+        }
+    }
+
+    /**
+     * The first answer of a read can be the one the device kept, and what the server holds is told by an event of
+     * [changes] behind it, so a screen that reads the settings goes on following them.
+     */
+    private fun followChanges() {
+        if (follows) return
+        follows = true
+        reloadOnChanges(changes) { load() }
+    }
+
+    private fun load() {
+        if (writing?.isActive == true) {
+            loadWaits = true
+            return
+        }
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            val read = sleepAlarms.readWakeSettings()
+            ensureActive()
+            update {
+                when {
+                    !read && it.loaded -> it
+                    !read -> it.copy(failure = WakeSettingsFailure.READ_FAILED)
+                    // A refused change still has to be told.
+                    it.failure == WakeSettingsFailure.READ_FAILED -> it.copy(failure = null, loaded = true)
+                    else -> it.copy(loaded = true)
+                }
+            }
         }
     }
 
@@ -108,12 +159,23 @@ class WakeSettingsViewModel internal constructor(
     }
 
     private fun change(transform: (WakeSettings) -> WakeSettings) {
+        // A read that began before the change would bring back what was before it.
+        loading?.cancel()
         if (wanted == null) held = wake.settings.value
         val next = transform(wanted ?: wake.settings.value)
         wanted = next
         wake.changeSettings { next }
-        update { stateOf(next, null) }
-        if (writing?.isActive != true) writing = viewModelScope.launch { writeAndSync() }
+        update { stateOf(next, null, it.loaded) }
+        if (writing?.isActive != true) {
+            writing = viewModelScope.launch {
+                writeAndSync()
+                writing = null
+                if (loadWaits) {
+                    loadWaits = false
+                    load()
+                }
+            }
+        }
     }
 
     /**
@@ -139,7 +201,7 @@ class WakeSettingsViewModel internal constructor(
                 return
             }
             wake.changeSettings { pending }
-            update { stateOf(pending, null) }
+            update { stateOf(pending, null, it.loaded) }
         }
     }
 
@@ -171,7 +233,11 @@ class WakeSettingsViewModel internal constructor(
     }
 }
 
-private fun stateOf(settings: WakeSettings, failure: WakeSettingsFailure?): WakeSettingsState = WakeSettingsState(
+private fun stateOf(
+    settings: WakeSettings,
+    failure: WakeSettingsFailure?,
+    loaded: Boolean = false,
+): WakeSettingsState = WakeSettingsState(
     requiresCode = settings.requiresCode,
     codes = settings.codes,
     mode = when {
@@ -180,4 +246,5 @@ private fun stateOf(settings: WakeSettings, failure: WakeSettingsFailure?): Wake
         else -> WakeMode.ACTIVE
     },
     failure = failure,
+    loaded = loaded,
 )
