@@ -30,8 +30,21 @@ extension MacDisposition {
         }
     }
 
-    /// What the modifier keys held now ask for.
+    /// What the modifier keys of the click or key being handled ask for.
     @MainActor public static var requested: MacDisposition? {
-        MacDisposition(modifiers: NSApp?.currentEvent?.modifierFlags ?? NSEvent.modifierFlags)
+        MacDisposition(modifiers: modifiers(
+            of: NSApp?.currentEvent, at: ProcessInfo.processInfo.systemUptime, held: NSEvent.modifierFlags
+        ))
+    }
+
+    /// The modifiers of `event`, or the ones `held` when it is over: a press of VoiceOver comes without an event, and
+    /// AppKit then still names the one before, which can be a shortcut with ⌘.
+    static func modifiers(
+        of event: NSEvent?,
+        at now: TimeInterval,
+        held: NSEvent.ModifierFlags
+    ) -> NSEvent.ModifierFlags {
+        guard let event, now - event.timestamp < 0.5 else { return held }
+        return event.modifierFlags
     }
 }

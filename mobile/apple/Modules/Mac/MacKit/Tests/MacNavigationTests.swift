@@ -6,6 +6,17 @@ import XCTest
 @MainActor
 final class MacNavigationTests: XCTestCase {
 
+    func testAPressWithoutAnEventOfItsOwnDoesNotTakeTheKeysOfTheOneBefore() throws {
+        let shortcut = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 100, windowNumber: 0, context: nil,
+            characters: "[", charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33
+        ))
+        XCTAssertEqual(MacDisposition.modifiers(of: shortcut, at: 100.05, held: []), .command)
+        XCTAssertEqual(MacDisposition.modifiers(of: shortcut, at: 102, held: []), [])
+        XCTAssertEqual(MacDisposition.modifiers(of: shortcut, at: 102, held: .option), .option)
+        XCTAssertEqual(MacDisposition.modifiers(of: nil, at: 102, held: .command), .command)
+    }
+
     func testEveryPageComesBackFromWhatATabStores() throws {
         let pages: [MacDestination] = [
             .start, .inbox, .journal(), .journal(JournalPageRef(kind: .week, period: "2026-W42")),
