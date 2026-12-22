@@ -273,6 +273,14 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setTimeTo(String)
     /// The all-day switch of an event.
     case setAllDay(Bool)
+    /// Moves an event with its last day, on a screen that shows both; a task ignores this and the three below.
+    case setEventDay(String)
+    /// The day an event ends; `nil` is the day it starts.
+    case setEventLastDay(String?)
+    /// A new start of an event, which keeps its length even past midnight.
+    case setEventStart(String)
+    /// A new end of an event; a time of day before the start is on the following day.
+    case setEventEnd(String)
     /// A preset; `custom` is set with `setRepeatRule`.
     case setRepeat(TaskRepeat)
     /// A rule the person composed in the custom repeat editor.

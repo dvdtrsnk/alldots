@@ -230,6 +230,47 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an event runs past midnight and shows its whole length`() = runTest(dispatcher) {
+        task(meeting.copy(schedule = Schedule("2026-12-22", "19:00", "20:00")))
+        val vm = sheet(ItemKind.EVENT, "e1")
+        runCurrent()
+
+        for (action in listOf(
+            ItemDetailsAction.SetEventEnd("01:30"),
+            ItemDetailsAction.SetEventDay("2026-12-30"),
+            ItemDetailsAction.SetEventStart("20:00"),
+            ItemDetailsAction.SetEventLastDay(null),
+        )) {
+            vm.onAction(action)
+            runCurrent()
+            if (action is ItemDetailsAction.SetEventEnd) assertEquals(390, vm.state.value.lengthMinutes)
+        }
+
+        assertEquals(
+            listOf(
+                Schedule("2026-12-22", "19:00", "01:30", endDate = "2026-12-23"),
+                Schedule("2026-12-30", "19:00", "01:30", endDate = "2026-12-31"),
+                Schedule("2026-12-30", "20:00", "02:30", endDate = "2026-12-31"),
+                Schedule("2026-12-30", "20:00", "21:00"),
+            ),
+            fake.updates.map { (it.second as ItemChange.Reschedule).schedule },
+        )
+        vm.close()
+    }
+
+    @Test fun `a task ignores the edits of an event's span`() = runTest(dispatcher) {
+        task()
+        val vm = sheet()
+        runCurrent()
+
+        vm.onAction(ItemDetailsAction.SetEventEnd("01:30"))
+        vm.onAction(ItemDetailsAction.SetEventLastDay("2027-01-01"))
+        runCurrent()
+
+        assertTrue(fake.updates.isEmpty())
+        vm.close()
+    }
+
     @Test fun `text and flag edits are written as they are`() = runTest(dispatcher) {
         task(meeting)
         val vm = sheet(ItemKind.EVENT, "e1")

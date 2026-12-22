@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.EventSpanRules
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
@@ -32,7 +33,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SearchProjects,
         is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetDate, is ItemDetailsAction.SetTimed,
         is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom, is ItemDetailsAction.SetTimeTo,
-        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
+        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.EventSpan, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
         is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
         is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, ItemDetailsAction.Delete,
         ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
@@ -64,7 +65,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetDescription, is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged,
         is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetDate, is ItemDetailsAction.SetTimed,
         is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom, is ItemDetailsAction.SetTimeTo,
-        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat, is ItemDetailsAction.SetRepeatRule,
+        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.EventSpan, is ItemDetailsAction.SetRepeat, is ItemDetailsAction.SetRepeatRule,
         is ItemDetailsAction.SetSeriesEnd, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
         ItemDetailsAction.SkipOccurrence, ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing,
         is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
@@ -85,6 +86,7 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetTimeTo -> ScheduleRules.withTimeTo(current, action.time)
             is ItemDetailsAction.SetAllDay ->
                 ScheduleRules.withAllDay(current, action.allDay).takeIf { item.kind == ItemKind.EVENT }
+            is ItemDetailsAction.EventSpan -> span(action, current).takeIf { item.kind == ItemKind.EVENT }
             ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
             is ItemDetailsAction.SearchProjects,
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -100,6 +102,13 @@ internal object ItemDetailsChanges {
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }
+    }
+
+    private fun span(action: ItemDetailsAction.EventSpan, current: Schedule): Schedule = when (action) {
+        is ItemDetailsAction.SetEventDay -> EventSpanRules.withDay(current, action.date)
+        is ItemDetailsAction.SetEventLastDay -> EventSpanRules.withLastDay(current, action.date)
+        is ItemDetailsAction.SetEventStart -> EventSpanRules.withStart(current, action.time)
+        is ItemDetailsAction.SetEventEnd -> EventSpanRules.withEnd(current, action.time)
     }
 
     /** A series ends no earlier than the occurrence shown, which would otherwise be gone. */

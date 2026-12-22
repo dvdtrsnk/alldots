@@ -156,6 +156,10 @@ extension ItemDetailsAction {
         case .setTimeFrom(let time): SharedSDK.ItemDetailsActionSetTimeFrom(time: time)
         case .setTimeTo(let time): SharedSDK.ItemDetailsActionSetTimeTo(time: time)
         case .setAllDay(let allDay): SharedSDK.ItemDetailsActionSetAllDay(allDay: allDay)
+        case .setEventDay(let date): SharedSDK.ItemDetailsActionSetEventDay(date: date)
+        case .setEventLastDay(let date): SharedSDK.ItemDetailsActionSetEventLastDay(date: date)
+        case .setEventStart(let time): SharedSDK.ItemDetailsActionSetEventStart(time: time)
+        case .setEventEnd(let time): SharedSDK.ItemDetailsActionSetEventEnd(time: time)
         case .setRepeat(let repeats): SharedSDK.ItemDetailsActionSetRepeat(repeat: repeats.shared)
         case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
         case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared

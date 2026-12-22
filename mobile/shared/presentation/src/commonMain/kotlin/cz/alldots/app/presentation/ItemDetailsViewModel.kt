@@ -17,6 +17,7 @@ import cz.alldots.app.domain.Choices
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.HabitsRepository
+import cz.alldots.app.domain.EventSpanRules
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -172,7 +173,8 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
             is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
-            is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
+            is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.EventSpan,
+            is ItemDetailsAction.SetRepeat,
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
@@ -555,7 +557,11 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         timeFrom = schedule.timeFrom,
         timeTo = schedule.timeTo,
         allDay = kind == ItemKind.EVENT && schedule.timeFrom == null,
-        lengthMinutes = ScheduleRules.lengthMinutes(schedule),
+        lengthMinutes = if (kind == ItemKind.EVENT) {
+            EventSpanRules.lengthMinutes(schedule)
+        } else {
+            ScheduleRules.lengthMinutes(schedule)
+        },
         repeat = repeat,
         repeatRule = repeatRule,
         seriesEnd = seriesEnd,

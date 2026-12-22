@@ -40,6 +40,21 @@ sealed interface ItemDetailsAction {
 
     /** The all-day switch of an event. */
     data class SetAllDay(val allDay: Boolean) : ItemDetailsAction
+
+    /**
+     * An edit of an event on a screen that shows its last day too, so that the event may run past midnight; it follows
+     * `EventSpanRules`. A task ignores it.
+     */
+    sealed interface EventSpan : ItemDetailsAction
+
+    /** Moves the event to [date] with its last day. */
+    data class SetEventDay(val date: String) : EventSpan
+
+    /** The day the event ends; `null` is the day it starts. */
+    data class SetEventLastDay(val date: String?) : EventSpan
+    data class SetEventStart(val time: String) : EventSpan
+    data class SetEventEnd(val time: String) : EventSpan
+
     /** A preset; [TaskRepeat.CUSTOM] is set with [SetRepeatRule]. */
     data class SetRepeat(val repeat: TaskRepeat) : ItemDetailsAction
 
