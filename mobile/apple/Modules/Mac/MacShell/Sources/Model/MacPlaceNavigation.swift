@@ -37,6 +37,8 @@ final class MacPlaceNavigation: MacNavigating {
 
     func closePeek() { page.map { window?.closePeek(of: $0) } }
 
+    var peeked: MacDestination? { page.flatMap { window?.peeked(beside: $0) } }
+
     func showSemp(_ place: MacSempPlace?, about objects: [SempTarget]) { window?.showSemp(place, about: objects) }
 
     func toggleSemp() { window?.toggleSemp() }

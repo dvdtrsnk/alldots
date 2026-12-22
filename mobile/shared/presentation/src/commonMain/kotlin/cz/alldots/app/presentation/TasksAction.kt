@@ -37,6 +37,9 @@ sealed interface TasksAction {
     /** Moves the task, with every task below it, to the trash; it is offered back for a moment. */
     data class DeleteTask(val taskId: String) : TasksAction
 
+    /** Moves the tasks, each with every task below it, to the trash as one gesture: one undo brings them all back. */
+    data class DeleteTasks(val taskIds: List<String>) : TasksAction
+
     /**
      * The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back. Only the
      * actions that write a task count.
@@ -69,6 +72,18 @@ sealed interface TasksAction {
      */
     data class MoveTask(
         val taskId: String,
+        val section: TaskSectionKind,
+        val afterTaskId: String?,
+        val beforeTaskId: String?,
+        val ontoTaskId: String?,
+    ) : TasksAction
+
+    /**
+     * The tasks dragged together, in the order they are shown, to one place as [MoveTask] says: they follow each other
+     * there, and a task below another of them stays below it. One undo takes the whole move back.
+     */
+    data class MoveTasks(
+        val taskIds: List<String>,
         val section: TaskSectionKind,
         val afterTaskId: String?,
         val beforeTaskId: String?,

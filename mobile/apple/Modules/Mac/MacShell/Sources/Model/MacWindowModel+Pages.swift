@@ -131,6 +131,15 @@ extension MacWindowModel {
     }
 
     // MARK: - Panels
+    /// The page in the peek of the tab `page` is in, of the one in front for a page of the Semp panel.
+    func peeked(beside page: MacPageEntry) -> MacDestination? {
+        switch place(of: page) {
+        case .tab(let tab), .peek(let tab): tab.peek?.current.destination
+        case .panel: activeTab.peek?.current.destination
+        case nil: nil
+        }
+    }
+
     func closePeek(of page: MacPageEntry) {
         switch placeShowing(page) {
         case .tab(let tab), .peek(let tab): change(tab.id) { $0.peek = nil }

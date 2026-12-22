@@ -175,6 +175,10 @@ private fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
     is ItemChange.Flagged -> ItemChange.Flagged(flagged)
     is ItemChange.Reminder -> ItemChange.Reminder(reminder)
     is ItemChange.Reschedule -> ItemChange.Reschedule(schedule)
+    is ItemChange.Alert -> ItemChange.Alert(alertMinutes)
+    is ItemChange.Travel -> ItemChange.Travel(travelMinutes)
+    is ItemChange.Url -> ItemChange.Url(url)
+    is ItemChange.Calendar -> calendar?.let { ItemChange.Calendar(it.id) }
     ItemChange.WontDo,
     is ItemChange.Arrange,
     is ItemChange.Repeat,

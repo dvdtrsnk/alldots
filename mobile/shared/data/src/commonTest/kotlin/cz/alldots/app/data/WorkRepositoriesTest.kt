@@ -185,7 +185,9 @@ class WorkRepositoriesTest {
     @Test
     fun anEventIsMappedWithItsPlaceCompanyAndAllDayShape() = runTest {
         val event = """{"id":"e","databaseId":"d","version":"2","properties":{"name":"Zubar","date":"2026-10-15",
-            "endDate":"2026-10-16","place":"Praha"},"relations":{"company":[{"id":"c","title":"Firma"}]}}"""
+            "endDate":"2026-10-16","place":"Praha","alertMinutes":15,"travelMinutes":30,"url":"https://zubar.test"},
+            "relations":{"company":[{"id":"c","title":"Firma"}],
+            "calendar":[{"id":"k","title":"Zdraví","color":"#FF2D55"}]}}"""
         val data = work { json(event) }
 
         val item = assertIs<RepositoryResult.Content<WorkItem>>(data.details.load(ItemKind.EVENT, "e")).value
@@ -193,10 +195,14 @@ class WorkRepositoriesTest {
         assertEquals(ItemKind.EVENT, item.kind)
         assertEquals("Praha", item.place)
         assertEquals("Firma", item.company?.title)
+        assertEquals(EntityRef("k", "Zdraví", "#FF2D55"), item.calendar)
+        assertEquals(15 to 30, item.alertMinutes to item.travelMinutes)
+        assertEquals("https://zubar.test", item.url)
         assertEquals(Schedule("2026-10-15", null, null, "2026-10-16"), item.schedule)
         assertEquals("", requests.single().url.parameters["relations.company"])
         val relations = requests.single().url.parameters.names().filter { it.startsWith("relations.") }.toSet()
-        assertEquals(setOf("relations.project", "relations.people", "relations.files", "relations.company"), relations)
+        val expected = listOf("project", "people", "files", "company", "calendar").map { "relations.$it" }.toSet()
+        assertEquals(expected, relations)
     }
 
     @Test
@@ -228,6 +234,18 @@ class WorkRepositoriesTest {
         val relation = sent.getValue("relations").jsonArray.single().jsonObject
         assertEquals("project", relation.getValue("propertyKey").jsonPrimitive.content)
         assertEquals("GET", requests.last().method.value)
+    }
+
+    @Test
+    fun createPutsASubtaskUnderItsParent() = runTest {
+        val data = work { standard(it) }
+
+        data.tasks.create(NewTask("Nova", null, "p1", parentId = "t9"))
+
+        val sent = Json.parseToJsonElement(bodies.first { it.contains("\"properties\"") }).jsonObject
+        val keys = sent.getValue("relations").jsonArray
+            .map { it.jsonObject.getValue("propertyKey").jsonPrimitive.content }
+        assertEquals(listOf("project", "parent"), keys)
     }
 
     @Test
