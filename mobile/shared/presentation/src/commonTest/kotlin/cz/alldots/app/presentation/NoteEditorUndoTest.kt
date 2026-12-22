@@ -212,6 +212,48 @@ private val BESIDE = listOf(
         page = "Milk\n\nEggs\n\nPlan the trip",
         undone = "Milk\n\nEggs\n\nPlan",
     ),
+    BesideCase(
+        "an added subpage renamed above a changed line",
+        before = "Intro\n\nPack bags\n\nEnd",
+        sent = "Intro\n\n$TRIP\n\nPack two bags\n\nEnd",
+        page = "Intro\n\n[Journey](alldots://page/t1)\n\nPack two bags\n\nEnd",
+        undone = "Intro\n\n[Journey](alldots://page/t1)\n\nPack bags\n\nEnd",
+    ),
+    BesideCase(
+        "a line turned into a subpage that was renamed",
+        before = "Intro\n\nPlan",
+        sent = "Intro\n\n$TRIP",
+        page = "Intro\n\n[Journey](alldots://page/t1)",
+        undone = "Intro\n\n[Journey](alldots://page/t1)\n\nPlan",
+    ),
+    BesideCase(
+        "a changed list item ticked under an added line",
+        before = "- [ ] Milk",
+        sent = "Shopping\n\n- [ ] Milk and eggs",
+        page = "Shopping\n\n- [x] Milk and eggs",
+        undone = "- [x] Milk",
+    ),
+    BesideCase(
+        "a word put before a replaced one",
+        before = "Buy milk today",
+        sent = "Buy bread today",
+        page = "Buy fresh bread today",
+        undone = "Buy fresh milk today",
+    ),
+    BesideCase(
+        "a replaced subpage put back elsewhere",
+        before = "Intro\n\n$TRIP",
+        sent = "Intro\n\nNotes",
+        page = "Intro\n\nNotes\n\n[Journey](alldots://page/t1)",
+        undone = "Intro\n\n[Journey](alldots://page/t1)",
+    ),
+    BesideCase(
+        "a subpage moved and renamed and renamed again",
+        before = "Eggs\n\n$TRIP",
+        sent = "[Trip plan](alldots://page/t1)\n\nEggs",
+        page = "[Journey](alldots://page/t1)\n\nEggs",
+        undone = "Eggs\n\n[Journey](alldots://page/t1)",
+    ),
 )
 
 /** What the writes of the note editor leave in the undo center. */

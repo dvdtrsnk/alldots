@@ -82,7 +82,7 @@ internal class NoteUndo(private val pages: NotePageRepository, private val cente
  * - A block is found by its content, a subpage by its page, wherever it stands; one that others changed is found among
  *   the new blocks at its place by most of its words. In a found block the change is made word by word, and what others
  *   changed of it stays.
- * - A block the change only moved is moved as it is now.
+ * - A block the change moved is moved as it is now.
  * - Where the note no longer holds what the change replaces, a block or a word, nothing is done there. Several blocks
  *   replaced together, as when a line is split or joined, are changed all together or not at all.
  * - A block that others put back already is not added once more, and neither is a subpage the note links elsewhere.
@@ -123,60 +123,95 @@ private object NoteStep {
     ) {
         private val edit = Edit(now)
 
-        /** The blocks of [new] the change only moved, each with its place in [old]. */
+        /** The blocks of [new] the change moved, each with its place in [old]. */
         private val moved: Map<Int, Int> =
-            same(new, new.indices - kept.pairs.values.toSet(), old, old.indices - kept.pairs.keys) { it.content }
+            same(new, new.indices - kept.pairs.values.toSet(), old, old.indices - kept.pairs.keys) { it.identity }
 
         /** The blocks others wrote in the note, less each one that stood in for a block the change adds. */
         private val others = (now.indices - found.pairs.values.toSet()).map { now[it] }.toMutableList()
 
         fun made(): List<Written> {
             kept.stretches(old.size, new.size).forEach { (olds, news) ->
+                val rows = rows(olds - moved.values.toSet(), news - moved.keys)
+                val single = rows.size == 1 || rows.all { it.second == null } || rows.all { it.first == null }
+                val makes = single || rows.mapNotNull { it.first }.all(::holds)
+                val added = if (makes) rows.filterNot(::replace) else emptyList()
                 val place = found.placeAfter(olds.last, now.size)
-                val gone = olds - moved.values.toSet()
-                val given = news - moved.keys
-                val added = when {
-                    given.isEmpty() || gone.size == 1 && given.size == 1 -> inPlace(gone, given)
-                    gone.isEmpty() || gone.indices.all { holds(gone[it], given.getOrNull(it)) } ->
-                        inPlace(gone, given.take(gone.size)) + given.drop(gone.size)
-                    else -> emptyList()
-                }
-                (added + news.filter { it in moved }).sorted().forEach { add(it, place) }
+                (added.mapNotNull { it.second } + news.filter { it in moved }).sorted().forEach { add(it, place) }
             }
             moved.values.forEach { index -> found.pairs[index]?.let { edit.replace(it, null) } }
             return edit.result()
         }
 
         /**
-         * Changes each block of [gone] into the one of [given] at the same position, or takes it away without one, and
-         * answers the ones of [given] to add instead: the text of an empty line that is gone, or that others wrote in,
-         * comes back as a line of its own.
+         * Which of [olds] became which of [news], in order: the ones that share most of their words, and between two
+         * such pairs the others at the same position. A block without a counterpart was taken away, or added.
          */
-        private fun inPlace(gone: List<Int>, given: List<Int>): List<Int> = gone.mapIndexedNotNull { position, index ->
-            val place = found.pairs[index]
-            val after = given.getOrNull(position)
-            if (place != null) edit.replace(place, rewritten(old[index], after?.let(new::get), now[place]))
-            after?.takeIf { place == null && old[index].words.isEmpty() }
+        private fun rows(olds: List<Int>, news: List<Int>): List<Pair<Int?, Int?>> {
+            val rows = mutableListOf<Pair<Int?, Int?>>()
+            var (oldRest, newRest) = olds to news
+            (alike(old, olds, new, news).toList() + (null to null)).forEach { (one, other) ->
+                val oldPart = oldRest.takeWhile { it != one }
+                val newPart = newRest.takeWhile { it != other }
+                for (position in 0 until maxOf(oldPart.size, newPart.size)) {
+                    rows += oldPart.getOrNull(position) to newPart.getOrNull(position)
+                }
+                if (one != null) rows += one to other
+                oldRest = oldRest.drop(oldPart.size + 1)
+                newRest = newRest.drop(newPart.size + 1)
+            }
+            return rows
         }
 
-        /** Whether the note still holds all that the change of the block [index] of [old] into [after] replaces. */
-        private fun holds(index: Int, after: Int?): Boolean {
-            val place = found.pairs[index] ?: return false
-            val runs = after?.let { new[it].block.runs }.orEmpty()
-            return now[place].content == old[index].content ||
-                Rewording(old[index].block.runs, runs, now[place].block.runs).whole
+        /**
+         * Whether the note still holds every word of the block [index] of [old], or it is a subpage, whose caption
+         * says nothing about the lines around it.
+         */
+        private fun holds(index: Int): Boolean {
+            val before = old[index].block
+            val place = found.pairs[index]
+            return before.pageId != null ||
+                place != null && Rewording(before.runs, emptyList(), now[place].block.runs).whole
         }
+
+        /**
+         * Changes the first block of [row] into the second where it stands, or takes it away without one. Answers
+         * whether that was all; if not, the second block is still to be added: the change adds it, the first is an
+         * empty line that is gone or that others wrote in, or it is a subpage others renamed, which stays.
+         */
+        private fun replace(row: Pair<Int?, Int?>): Boolean {
+            val before = row.first?.let(old::get)
+            val after = row.second?.let(new::get)
+            val place = found.pairs[row.first]
+            return when {
+                before == null -> false
+                place == null -> before.words.isNotEmpty()
+                staysFor(before, after, now[place]) -> false
+                else -> {
+                    edit.replace(place, rewritten(before, after.takeUnless(::isLinked), now[place]))
+                    true
+                }
+            }
+        }
+
+        /** Whether [now] is the subpage [before] that others renamed and [after] is not it. */
+        private fun staysFor(before: Written, after: Written?, now: Written): Boolean =
+            now.block.pageId != null && now.content != before.content && now.block.pageId != after?.block?.pageId
+
+        /** Whether [block] is a subpage that others linked in the note already. */
+        private fun isLinked(block: Written?): Boolean =
+            others.any { it.block.pageId != null && it.block.pageId == block?.block?.pageId }
 
         private fun add(index: Int, place: Int) {
-            val value = new[index]
             val from = moved[index]
+            val same = others.indexOfFirst { it.content == new[index].content }
             when {
-                from != null -> found.pairs[from]?.let { edit.add(place, now[it]) }
-                others.any { it.block.pageId != null && it.block.pageId == value.block.pageId } -> Unit
-                else -> {
-                    val same = others.indexOfFirst { it.content == value.content }
-                    if (same < 0) edit.add(place, value) else others.removeAt(same)
+                from != null -> found.pairs[from]?.let { at ->
+                    rewritten(old[from], new[index], now[at])?.let { edit.add(place, it) }
                 }
+                isLinked(new[index]) -> Unit
+                same >= 0 -> others.removeAt(same)
+                else -> edit.add(place, new[index])
             }
         }
     }
@@ -184,7 +219,7 @@ private object NoteStep {
     /** [now], the block [before] became, with the change from [before] to [after] made in it; `null` when it goes. */
     private fun rewritten(before: Written, after: Written?, now: Written): Written? = when {
         now.content == before.content -> after
-        now.block.pageId != null && now.block.pageId != after?.block?.pageId -> now
+        after?.content == before.content -> now
         after == null -> leftOf(now.block, Rewording(before.block.runs, emptyList(), now.block.runs).made())
         else -> Written(rewrittenBlock(before.block, after.block, now.block))
     }
@@ -219,7 +254,10 @@ private object NoteStep {
             now,
             now.indices - unchanged.pairs.values.toSet(),
         ) { it.identity }
-        return unchanged.with(moved + changedByOthers(old, now, unchanged, moved))
+        val changed = unchanged.stretches(old.size, now.size).map { (olds, news) ->
+            alike(old, olds - moved.keys, now, news - moved.values.toSet())
+        }
+        return unchanged.with(changed.fold(moved) { pairs, more -> pairs + more })
     }
 
     /** The places [firsts] of [first] paired with the ones of [seconds] whose block of [second] has the same [key]. */
@@ -241,35 +279,31 @@ private object NoteStep {
     }
 
     /**
-     * The blocks of [old] that others changed, neither [unchanged] nor [moved] in [now], paired with what they became:
-     * of the new blocks between the same unchanged ones, the one that shares the most words, and more than half of the
-     * shorter's.
+     * The places [olds] of [old] paired with the ones of [news] whose block of [new] it became, in the same order in
+     * both: the one that shares the most words, and more than half of the shorter's.
      */
-    private fun changedByOthers(
-        old: List<Written>,
-        now: List<Written>,
-        unchanged: Pairing,
-        moved: Map<Int, Int>,
-    ): Map<Int, Int> {
-        val changed = mutableMapOf<Int, Int>()
-        unchanged.stretches(old.size, now.size).forEach { (olds, news) ->
-            var free = news - moved.values.toSet()
-            (olds - moved.keys).forEach { index ->
-                val best = free.maxByOrNull { shared(old[index], now[it]) }
-                if (best != null && shared(old[index], now[best]) > 0) {
-                    changed[index] = best
-                    free = free.filter { it > best }
-                }
+    private fun alike(old: List<Written>, olds: List<Int>, new: List<Written>, news: List<Int>): Map<Int, Int> {
+        var free = news
+        val pairs = mutableMapOf<Int, Int>()
+        olds.forEach { index ->
+            val best = free.maxByOrNull { shared(old[index], new[it]) }
+            if (best != null && shared(old[index], new[best]) > 0) {
+                pairs[index] = best
+                free = free.filter { it > best }
             }
         }
-        return changed
+        return pairs
     }
 
-    /** How many words [now] has of [old], or 0 when it is not what [old] became. */
-    private fun shared(old: Written, now: Written): Int {
-        if (old.block.pageId != now.block.pageId) return 0
-        val common = Pairing.of(old.words, now.words)?.pairs?.size ?: 0
-        return if (common * 2 > minOf(old.words.size, now.words.size)) common else 0
+    /** How many words [new] has of [old], or 0 when it is not what [old] became; a subpage stays one by its page. */
+    private fun shared(old: Written, new: Written): Int {
+        val common = Pairing.of(old.words, new.words)?.pairs?.size ?: 0
+        return when {
+            old.block.pageId != new.block.pageId -> 0
+            old.block.pageId != null -> common + 1
+            common * 2 > minOf(old.words.size, new.words.size) -> common
+            else -> 0
+        }
     }
 
     private fun blocksOf(markdown: String): List<Written> {
@@ -306,7 +340,7 @@ private class Rewording(from: List<InlineRun>, to: List<InlineRun>, private val 
         stretches.forEach { (olds, news) ->
             val places = olds.mapNotNull { found.pairs[it] }
             if (places.size < olds.count()) return@forEach
-            edit.add(found.placeAfter(olds.first - 1, now.size), new.slice(news).flatten())
+            edit.add(places.firstOrNull() ?: found.placeAfter(olds.last, now.size), new.slice(news).flatten())
             // Around what others wrote between the words that go, the spaces stay.
             val together = places.isEmpty() || places.last() - places.first() == places.size - 1
             places.filter { together || !isBlank(now[it]) }.forEach { edit.replace(it, null) }
