@@ -14,11 +14,12 @@ import {
   listMergeProposals,
 } from "../calendar/eventMergeProposals.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
-import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
+import { readPageMarkdown } from "../docs/pageMarkdown.js";
 import { ConflictError, NotFoundError } from "../errors.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -36,6 +37,7 @@ import {
 } from "../testSupport/accountCalendarFixture.js";
 import { holdTransaction } from "../testSupport/heldTransaction.js";
 import { countBackendsWaitingForLock } from "../testSupport/lockWaits.js";
+import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Merge proposals: a personal Event that looks like a space Event but has another UID gets an open proposal, which the
@@ -128,13 +130,13 @@ async function personalEventId(person: Person, remoteId: string): Promise<string
   return idRow.parse(rows[0]).id;
 }
 
-async function attach(world: World, remoteId = "lunch"): Promise<string> {
+async function attach(world: World, remoteId = "lunch", privateDetails = false): Promise<string> {
   const result = await attachEventToSpace(pool, {
     userId: world.a.userId,
     eventId: await personalEventId(world.a, remoteId),
     spaceId: world.space,
     projectId: null,
-    privateDetails: false,
+    privateDetails,
   });
   return result.eventId;
 }
@@ -451,9 +453,9 @@ describe("proposing a merge at the pairing job", () => {
 
 describe("listing, accepting and dismissing a proposal", () => {
   /** `b` has the personal event `forwarded` with an open proposal for the space event of `a`'s `lunch`. */
-  async function worldWithProposal() {
+  async function worldWithProposal(options: { privateDetails?: boolean } = {}) {
     const world = await newWorld();
-    const eventId = await attach(world);
+    const eventId = await attach(world, "lunch", options.privateDetails);
     world.b.fake.putEvent("work", meeting("forwarded"));
     await pass(world.b);
     const [proposal] = await proposalsOf(world.b);
@@ -569,6 +571,55 @@ describe("listing, accepting and dismissing a proposal", () => {
     expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
     expect((await mergeNotificationsOf(world.b)).map((row) => row.resolved)).toEqual([false]);
   });
+
+  it.each([
+    {
+      what: "text on its page",
+      write: (tenantId: string, itemId: string) =>
+        runInTenant(tenantId, () => writePageTextBlocks(pool, itemId, ["Ask about the budget"])),
+    },
+    {
+      what: "an inline database on its page",
+      write: (tenantId: string, itemId: string) =>
+        inTenant(tenantId, (client) => createDatabase(client, { name: "Budget", parentItemId: itemId })),
+    },
+  ])("refuses to accept a copy with $what, and changes nothing", async ({ write }) => {
+    const { world, eventId, proposal, personalId } = await worldWithProposal();
+    await write(world.b.tenantId, personalId);
+    const page = () => inTenant(world.b.tenantId, (client) => readPageMarkdown(client, personalId));
+    const before = await page();
+
+    await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toMatchObject({
+      status: 409,
+      code: "event_not_mergeable",
+      details: { reason: "linkedContent" },
+    });
+
+    expect(await page()).toEqual(before);
+    expect(await bindingsOf(world, eventId)).toHaveLength(1);
+    expect(await boundRemoteIds(world.b)).toEqual([]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+    expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
+    expect((await mergeNotificationsOf(world.b)).map((row) => row.resolved)).toEqual([false]);
+  });
+
+  it.each([{ privateDetails: true }, { privateDetails: false }])(
+    "accepts with the private details of the space event's source of truth: $privateDetails",
+    async ({ privateDetails }) => {
+      const { world, eventId, proposal } = await worldWithProposal({ privateDetails });
+
+      await acceptMergeProposal(pool, world.b.userId, proposal.id);
+
+      const { rows } = await admin.query<{ role: string; private_details: boolean }>(
+        "SELECT role, private_details FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2 ORDER BY created_at, id",
+        [world.space, eventId],
+      );
+      expect(rows).toEqual([
+        { role: "sourceOfTruth", private_details: privateDetails },
+        { role: "observer", private_details: privateDetails },
+      ]);
+    },
+  );
 
   it.each([
     { what: "cancelled", change: (eventId: string) => setSpaceEvent(eventId, { cancelled: true }) },

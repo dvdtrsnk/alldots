@@ -283,10 +283,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   into a space they write in: body `{ spaceId, projectId, privateDetails }`, answer `{ spaceId, eventId }`. `:id` is an
   Event, or an occurrence or exception id of a series, which attaches the whole series. The user is the session's; the
   space must be one where they are an `active` `owner` or `editor` (404 for a non-member, `403 space_read_only` for a
-  viewer). The Event must have an `event_remote_state` in a calendar of `kind` `account` that is not `readOnly`, no
-  `Invitations.event` edge and no `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge;
-  otherwise the answer is `409 event_not_attachable` with `details.reason` `notAccountCalendar`, `readOnlyCalendar`,
-  `invitation` or `linkedContent`. `projectId` is `null` or a live Projects item of the space (`400
+  viewer). The Event and each live exception of its series must have an `event_remote_state` in one calendar of `kind`
+  `account` that is not `readOnly`, no `Invitations.event` edge, no `transcript`, `actionItems`, `hostedTasks`,
+  `completedTasks` or `files` edge and no content on its page; otherwise the answer is `409 event_not_attachable` with
+  `details.reason` `notAccountCalendar`, `readOnlyCalendar`, `invitation` or `linkedContent`. A page has content
+  (`docs/pageContent.ts`) when it holds a block other than an empty text one, or an inline database (a trashed one
+  included, because the removal would delete it or be refused) or a live subpage hangs under the item (one trashed
+  earlier does not count, because it stays in the trash); a page that was opened and left empty has
+  none. `projectId` is `null` or a live Projects item of the space (`400
   validation_failed`, `field: projectId`).
 - The attach is three transactions, one per scope, in sequence: it reads and checks the plan in the member's personal
   tenant; creates the space Events, their `project` edge and the binding in the space as the member; then, in the
@@ -296,14 +300,25 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `travelMinutes` as personal values. With `privateDetails`, `description` and `url` are not copied and become the
   member's `privateNote` instead.
 - The space Events are created under the idempotency key `calendarBinding:<personal Event id>`, so a retry after a
-  failure between the scopes finds them, refreshes their content and finishes the move; the binding insert and the
-  project edge are no-ops the second time. The personal transaction share-locks the calendar and locks the Events,
-  and refuses with `409` when an Event's version or provider snapshot, or the set of live exceptions of the series,
-  differs from the plan: the Event is not removed unless it is as the plan read it.
+  failure between the scopes finds them, refreshes their content and finishes the move; the project edge and the
+  binding insert, which never changes an existing binding, are no-ops the second time. The choice of the repeat applies:
+  when the Event's `sourceOfTruth` binding has another `private_details` than the request, the space transaction first
+  locks the Event's active bindings, the observers' included, and gives them the request's value
+  (`setEventPrivateDetails`), and only then refreshes the content, the order in which a sync takes its binding and the
+  item. A repeat that makes the details private also clears `description` and `url` of the live occurrence items of the
+  series that it does not write (an exception removed at the provider since, or made by an observer's sync). An attach
+  whose choice is no longer the Event's, because a concurrent attach of the same Event set the other one, answers `409`.
+  The personal transaction share-locks the calendar and locks the Events, and refuses with `409` when an Event's version or
+  provider snapshot, or the set of live exceptions of the series, differs from the plan, or when one has linked content
+  by then: the Event is not removed unless it is as the plan read it.
 - The move: each remote state leaves `event_remote_state` for `bound_event_remote_state` (`remote_id`, `remote_href`,
   `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
   plus `space_tenant_id` and `space_event_id`; a tenant table), and the personal
-  Event is deleted and purged at once, exceptions before their series, so the trash holds nothing to restore. The
+  Event is deleted and purged at once, exceptions before their series, so the trash holds nothing to restore. The page
+  goes with the item, so between the delete and the purge of each item its page is checked again
+  (`removePersonalItems`), with the item held `FOR UPDATE` and the document's stored rows locked: a first page write, a
+  later one and a new inline database (`createDatabase` holds its parent item `FOR KEY SHARE`) either committed before
+  and roll the transaction back with a `409`, or wait and fail because the item is gone. The
   sync does not write a personal Event for a remote event that has a bound state, on an incremental or a full pass;
   it applies the remote event to the space Event instead (below). A change of the space Event goes back to the
   provider only through *Writing a bound Event through* below.
@@ -322,7 +337,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - An `observer` binding is a member's calendar copy of the same event whose changes apply to the space Event; an
     `attendee` binding is such a copy of an event someone else organizes (the account is an attendee). An `observer`
     takes its `private_details` from the latest `sourceOfTruth` binding of the Event, so what the attached member keeps
-    private stays out of the space whoever's sync sees it.
+    private stays out of the space whoever's sync sees it. The pairing holds the advisory lock
+    `event-private-details:<space id>:<Event id>` shared from that read until it commits and a repeated attach that
+    changes the choice holds it exclusively, so the new binding gets the changed choice whichever of them is first.
   - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
     transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
@@ -357,7 +374,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     whatever its role: a change of role to `viewer` ends no `observer` binding, but a takeover may be making one the
     source and is waited for. The successor's membership is therefore read without a lock. The lookup of waiting Events
     holds those rows `FOR SHARE` first, so an ending that is still open is not read as an active source. A takeover
-    holds the Event's item `FOR SHARE` before the rows.
+    then holds the Event's item `FOR SHARE`: the bindings come before the item, as in the sync, the write guard and a
+    repeated attach.
   - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
     id) answers every binding of the Event (the series master for an occurrence), active and ended, as
     `{ bindings: [{ id, role, state, userId }], privateDetails, writeThrough }` to any member. `privateDetails` and
@@ -400,8 +418,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     occurrence item of the space series that replaces the same start. A retry, or a second job, finds no copy left, and
     one after a failure between the space and the personal step writes the same `response` and pairs once.
   - A copy stays a personal Event, with its remote state and no binding, when it cannot pair as a whole: the Event or an
-    exception has a `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge, or an exception has no
-    state in the same calendar or no occurrence item of the same `recurrenceId` in the space series.
+    exception has a `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge or content on its page
+    (as for the attach), the Invitations item linked to the Event has content on its page, or an exception has no state
+    in the same calendar or no occurrence item of the same `recurrenceId` in the space series. Content that commits
+    after the plan was read fails the job like any other changed plan, and its retry leaves the copy personal.
   - An Invitations item linked to the paired Event is deleted and purged with it, and its notifications are resolved.
     Its `status` `accepted`, `tentative` or `declined` becomes the member's `response` on the space Event, written
     before the personal step by the system writer in a space transaction of the member; `pending`, `acknowledged` and
@@ -430,14 +450,16 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     pair read the proposal again after the personal copy, so it answers 404 when the proposal is not open, whatever
     became of the Event, or the member is no longer active in the space; a personal tenant without calendar databases is
     an unexpected error. It answers 409 `event_not_mergeable` with `details.reason` `spaceEventGone`,
-    `linkedContent` (the Event or an exception has a transcript, task or file edge) or `notPairable` (an exception
+    `linkedContent` (the Event or an exception has a transcript, task or file edge or content on its page, or its
+    invitation has content on its page) or `notPairable` (an exception
     without a state of the same calendar or an occurrence item of the space series with its `recurrenceId`, an Event
     that is no longer an account calendar's), changing nothing. `POST /api/calendar/merge-proposals/:id/dismiss` marks
     an open proposal `dismissed` and resolves its notification. All three exist in the personal form only.
 - **What each binding applies.** The classification of a member's bound states treats a state as live when the
   tenant's user has an `active` binding of its space Event and calendar. The change of a live state runs as below
   for a `sourceOfTruth` or `observer` binding of an `owner` or `editor`; an `attendee` binding and every binding of a
-  viewer write no content to the space Event and store only their state. A remote event whose SEQUENCE is lower than
+  viewer write no content to the space Event and store only their state. `private_details` is read from the binding row
+  as the space transaction locks it, not as the pass classified it. A remote event whose SEQUENCE is lower than
   the SEQUENCE in the binding's stored snapshot is ignored, so the same change arriving through several members' syncs
   writes the space Event once (a value it already holds is not written again) and a stale one writes nothing. A new
   exception of a bound series pairs with the series' occurrence item of the same `recurrenceId` when the space has

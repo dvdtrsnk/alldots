@@ -327,12 +327,17 @@ async function writeInSpace(client: PoolClient, change: BoundChange): Promise<Bo
     }
     return { kind: "applied", spaceEventId: row.spaceEventId };
   }
+  // The choice of the binding as it is held here, which a repeated attach may have changed since the pass read it.
+  const live = { row, binding: { ...binding, privateDetails: current.privateDetails } };
   if (change.kind === "create") {
-    return { kind: "applied", spaceEventId: await createException(client, events.id, change, mayWrite) };
+    return {
+      kind: "applied",
+      spaceEventId: await createException(client, events.id, { ...change, live }, mayWrite),
+    };
   }
   const item = mayWrite ? await liveItem(client, events.id, row.spaceEventId) : null;
   if (item !== null) {
-    const patch = spacePatch(change, item.properties);
+    const patch = spacePatch({ ...change, live }, item.properties);
     if (Object.keys(patch).length > 0) {
       await updateItemWithClient(
         client,

@@ -6,12 +6,18 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById, lockItemForShare } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { listEventsAwaitingSource, takeOverEndedSource, type AwaitingSourceFilter } from "./calendarBindingStore.js";
+import {
+  listEventsAwaitingSource,
+  lockSourceRows,
+  takeOverEndedSource,
+  type AwaitingSourceFilter,
+} from "./calendarBindingStore.js";
 import { logger } from "./logger.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "./syncedEventKeys.js";
 
 /**
- * In one transaction of the space, with the Event's row held: a live, not cancelled Event that lost its source of
+ * In one transaction of the space, with the Event's `sourceOfTruth` rows and then its own row held, the order a sync and
+ * a repeated attach take a binding and the item in: a live, not cancelled Event that lost its source of
  * truth gets the successor that qualifies (`takeOverEndedSource`); anything else is left as it is. Call it from any
  * scope with no transaction open.
  */
@@ -21,6 +27,7 @@ export function takeOverSpaceEventSource(pool: Pool, spaceId: string, eventId: s
       withTransaction(pool, async (client) => {
         const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
         if (events === null) return;
+        await lockSourceRows(client, spaceId, [eventId]);
         await lockItemForShare(client, events.id, eventId);
         const event = await getItemById(client, events.id, eventId);
         if (event === null || event.deletedAt !== null || event.properties[EVENT_CANCELLED_PROPERTY_KEY] === true)

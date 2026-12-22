@@ -8,15 +8,21 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { insertActiveSpaceEventBinding, setEventPrivateDetails } from "../calendar/calendarBindingStore.js";
+import { takeOverSpaceEventSource } from "../calendar/calendarSourceTakeover.js";
+import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { calendarSpaceEventPairingJobKey } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
-import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { createDatabase, getDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { getItemById } from "../chokePoint/itemsStore.js";
+import { createItemReportingReplay, createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
+import { createDocStore } from "../docs/docStore.js";
+import { readPageMarkdown } from "../docs/pageMarkdown.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID, FILES_MODULE_ID, TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
@@ -30,6 +36,9 @@ import {
   runAccountSyncPass,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
+import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
+import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
+import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // The pairing of the personal copies members had before a space Event was attached or before they joined the space:
@@ -492,6 +501,555 @@ describe("pairing the personal copies of a space Event", () => {
     expect(await bindingsOf(world, cancelledId)).toHaveLength(1);
     expect(await personalEventCount(world.b, "Lunch")).toBe(1);
     expect(await boundRows(world.b)).toEqual([]);
+  });
+});
+
+describe("the page of a personal copy", () => {
+  const note = "Ask about the budget";
+
+  const markdownOf = async (person: Person, itemId: string) =>
+    (await inTenant(person.tenantId, (client) => readPageMarkdown(client, itemId))).markdown;
+
+  /** `b` has the copy `lunch-b` of `a`'s `lunch`, which is attached. */
+  async function worldWithCopy(options: { bMember?: boolean } = {}) {
+    const world = await newWorld(options);
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    await pass(world.b);
+    return { world, copyId: await personalEventId(world.b, "lunch-b") };
+  }
+
+  async function expectPersonal(world: World, eventId: string): Promise<void> {
+    expect((await bindingsOf(world, eventId)).map((binding) => binding.who)).toEqual(["a"]);
+    expect(await boundRows(world.b)).toEqual([]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+    expect(await storedStateCount(world.b, "lunch-b")).toBe(1);
+  }
+
+  it("keeps the copy personal, with its text, when another member attaches the meeting", async () => {
+    const { world, copyId } = await worldWithCopy();
+    await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, copyId, [note]));
+    const before = await markdownOf(world.b, copyId);
+    const eventId = await attach(world);
+
+    await runPairing(world, { eventId });
+
+    await expectPersonal(world, eventId);
+    expect(before).toContain(note);
+    expect(await markdownOf(world.b, copyId)).toBe(before);
+  });
+
+  it("keeps the copy personal, with its text, when its member joins the space", async () => {
+    const { world, copyId } = await worldWithCopy({ bMember: false });
+    await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, copyId, [note]));
+    const eventId = await attach(world);
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => activateMembership(client, world.space, world.b.userId, "editor")),
+    );
+
+    await runPairing(world, { userId: world.b.userId });
+
+    await expectPersonal(world, eventId);
+    expect(await markdownOf(world.b, copyId)).toContain(note);
+  });
+
+  it("keeps a whole series personal for the text on one exception", async () => {
+    const world = await newWorld({
+      aEvents: [weekly("weekly"), exception("weekly-1", "weekly", "2026-12-09T09:00", "2026-12-09")],
+    });
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    world.b.fake.putEvent("work", exception("weekly-b-1", "weekly-b", "2026-12-09T09:00", "2026-12-09"));
+    await pass(world.b);
+    const exceptionId = await personalEventId(world.b, "weekly-b-1");
+    await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, exceptionId, [note]));
+    const masterId = await attach(world, "weekly");
+
+    await runPairing(world, { eventId: masterId });
+
+    expect(await bindingsOf(world, masterId)).toHaveLength(1);
+    expect(await boundRows(world.b)).toEqual([]);
+    expect(await storedStateCount(world.b, "weekly-b")).toBe(1);
+    expect(await storedStateCount(world.b, "weekly-b-1")).toBe(1);
+    expect(await markdownOf(world.b, exceptionId)).toContain(note);
+  });
+
+  it("keeps a copy personal whose page holds only an inline database", async () => {
+    const { world, copyId } = await worldWithCopy();
+    const database = await inTenant(world.b.tenantId, (client) =>
+      createDatabase(client, { name: "Budget", parentItemId: copyId }),
+    );
+    const eventId = await attach(world);
+
+    await runPairing(world, { eventId });
+
+    await expectPersonal(world, eventId);
+    expect(await inTenant(world.b.tenantId, (client) => getDatabase(client, database.id))).toMatchObject({
+      parentItemId: copyId,
+    });
+  });
+
+  it("pairs a copy whose page was opened and left empty", async () => {
+    const { world, copyId } = await worldWithCopy();
+    await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, copyId, [""]));
+    const eventId = await attach(world);
+
+    await runPairing(world, { eventId });
+
+    expect((await bindingsOf(world, eventId)).map((binding) => binding.who)).toEqual(["a", "b"]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(0);
+  });
+
+  it("keeps the copy of an invitation personal when the invitation's page has text", async () => {
+    const world = await newWorld();
+    await bInvitedAnswering(world, "accepted");
+    const { rows } = await admin.query(
+      `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id
+        WHERE i.tenant_id = $1 AND d.owner_module_id = $2`,
+      [world.b.tenantId, INVITATIONS_MODULE_ID],
+    );
+    const invitationId = idRow.parse(rows[0]).id;
+    await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, invitationId, [note]));
+    const eventId = await attach(world);
+
+    await runPairing(world, { eventId });
+
+    await expectPersonal(world, eventId);
+    expect(await invitationCount(world.b)).toBe(1);
+    expect(await markdownOf(world.b, invitationId)).toContain(note);
+  });
+
+  it.each([
+    {
+      what: "the first text of the page",
+      prepare: async () => {},
+      write: (client: PoolClient, id: string) => writeFirstPageText(client, id, note),
+    },
+    {
+      what: "a text on a page that was opened before",
+      prepare: async (id: string) => {
+        await createDocStore(pool).ensurePage(id);
+      },
+      write: (client: PoolClient, id: string) => appendPageText(client, id, note),
+    },
+  ])("pairs nothing and keeps $what that commits after the plan was read", async ({ prepare, write }) => {
+    const { world, copyId } = await worldWithCopy();
+    await runInTenant(world.b.tenantId, () => prepare(copyId));
+    const eventId = await attach(world);
+    const held = await holdTransaction(
+      (fn) => runInTenant(world.b.tenantId, fn),
+      pool,
+      (client) => write(client, copyId),
+    );
+
+    const job = outcomeOf(runPairing(world, { eventId }));
+    try {
+      await waitForBackendBlockedBy(admin, held.pid);
+    } finally {
+      held.release();
+    }
+    await held.done;
+
+    // The queue runs the job again after a conflict.
+    expect(await job).toMatchObject({ status: 409, message: "A calendar copy changed while it was being paired" });
+    await expectPersonal(world, eventId);
+    await runPairing(world, { eventId });
+    await expectPersonal(world, eventId);
+    expect(await markdownOf(world.b, copyId)).toContain(note);
+  });
+});
+
+describe("the private details of an attach", () => {
+  const details = { description: "Agenda", url: "https://example.test/call" };
+  const secret = { description: "Access code 4711", url: "https://example.test/new-call" };
+  const hidden = { description: null, url: null };
+
+  /** `a`'s `lunch` has a description and a link; so has the copy `lunch-b` of `b`. */
+  async function worldWithDetails(): Promise<World> {
+    const world = await newWorld({ aEvents: [lunchWith("lunch", details)] });
+    world.b.fake.putEvent("work", lunchWith("lunch-b", details));
+    await pass(world.b);
+    return world;
+  }
+
+  const lunchWith = (remoteId: string, fields: { description: string; url: string }, extra = {}) =>
+    remoteEvent(
+      remoteId,
+      { name: "Lunch", date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00", ...fields },
+      { icalUid: UID, ...extra },
+    );
+
+  const attachWith = async (world: World, privateDetails: boolean, remoteId = "lunch") =>
+    attachEventToSpace(pool, {
+      userId: world.a.userId,
+      eventId: await personalEventId(world.a, remoteId),
+      spaceId: world.space,
+      projectId: null,
+      privateDetails,
+    });
+
+  /** An attach whose space transaction commits and whose personal one is refused, for an edit that commits in between. */
+  async function refusedAttach(world: World, privateDetails: boolean, remoteId = "lunch"): Promise<string> {
+    const itemId = await personalEventId(world.a, remoteId);
+    const held = await holdTransaction(
+      (fn) => runInTenant(world.a.tenantId, fn),
+      pool,
+      async (client) => {
+        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+        if (events === null) throw new Error("no events database");
+        await updateItemWithClient(
+          client,
+          { databaseId: events.id, itemId, propertiesPatch: { travelMinutes: 20 } },
+          { writer: { writerKind: "user" }, actingUserId: world.a.userId },
+        );
+      },
+    );
+    const attempt = outcomeOf(attachWith(world, privateDetails, remoteId));
+    try {
+      await waitForBackendBlockedBy(admin, held.pid);
+    } finally {
+      held.release();
+    }
+    await held.done;
+    expect(await attempt).toMatchObject({ status: 409, message: "The event changed while it was being attached" });
+    const { rows } = await admin.query("SELECT event_id AS id FROM space_event_bindings WHERE tenant_id = $1", [
+      world.space,
+    ]);
+    expect(rows).toHaveLength(1);
+    return idRow.parse(rows[0]).id;
+  }
+
+  const privacyRow = z.object({ user_id: z.uuid(), role: z.string(), state: z.string(), private_details: z.boolean() });
+
+  async function privacyOf(world: World, eventId: string) {
+    const { rows } = await admin.query(
+      `SELECT user_id, role, state, private_details FROM space_event_bindings
+        WHERE tenant_id = $1 AND event_id = $2 ORDER BY created_at, id`,
+      [world.space, eventId],
+    );
+    return z
+      .array(privacyRow)
+      .parse(rows)
+      .map((row) => ({
+        who: row.user_id === world.a.userId ? "a" : "b",
+        role: row.role,
+        state: row.state,
+        privateDetails: row.private_details,
+      }));
+  }
+
+  const source = (privateDetails: boolean) => ({ who: "a", role: "sourceOfTruth", state: "active", privateDetails });
+  const observer = (privateDetails: boolean) => ({ who: "b", role: "observer", state: "active", privateDetails });
+
+  /** The space Event as `b` reads it. */
+  async function readAsB(world: World, eventId: string) {
+    const item = await runInSpace(world.space, { userId: world.b.userId, role: "editor" }, () =>
+      withTransaction(pool, async (client) => {
+        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+        return events === null ? null : getItemById(client, events.id, eventId);
+      }),
+    );
+    if (item === null) throw new Error("b reads no space event");
+    return item;
+  }
+
+  async function detailsAsB(world: World, eventId: string) {
+    const { properties } = await readAsB(world, eventId);
+    return { description: properties.description ?? null, url: properties.url ?? null };
+  }
+
+  it("are private after a public attach that failed halfway is repeated privately, for the sync and the push", async () => {
+    const world = await worldWithDetails();
+    const eventId = await refusedAttach(world, false);
+    expect(await privacyOf(world, eventId)).toEqual([source(false)]);
+
+    expect(await attachWith(world, true)).toEqual({ spaceId: world.space, eventId });
+
+    expect(await privacyOf(world, eventId)).toEqual([source(true)]);
+    expect(await detailsAsB(world, eventId)).toEqual(hidden);
+    world.a.fake.putEvent("work", lunchWith("lunch", secret, { etag: '"lunch-2"' }));
+    await pass(world.a);
+    expect(await detailsAsB(world, eventId)).toEqual(hidden);
+
+    await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, () =>
+      withTransaction(pool, async (client) => {
+        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+        await updateItemWithClient(
+          client,
+          { databaseId: events?.id ?? "", itemId: eventId, propertiesPatch: { name: "Team lunch" } },
+          { writer: { writerKind: "user" }, actingUserId: world.a.userId },
+        );
+      }),
+    );
+    expect(
+      await runInTenant(world.space, () =>
+        handleCalendarBoundEventPushTask(pool, { eventItemId: eventId }, { adapters: world.a.fake.registry() }),
+      ),
+    ).toEqual({ kind: "sent", operation: "update" });
+    expect(world.a.fake.event("work", "lunch").fields).toMatchObject({ name: "Team lunch", ...secret });
+  });
+
+  it.each([
+    { first: false, repeat: true, after: hidden },
+    { first: true, repeat: false, after: secret },
+  ])(
+    "of an observer bound between a $first attach and its $repeat repeat are the repeat's",
+    async ({ first, repeat, after }) => {
+      const world = await worldWithDetails();
+      const eventId = await refusedAttach(world, first);
+      await runPairing(world, { eventId });
+      expect(await privacyOf(world, eventId)).toEqual([source(first), observer(first)]);
+
+      await attachWith(world, repeat);
+
+      expect(await privacyOf(world, eventId)).toEqual([source(repeat), observer(repeat)]);
+      expect(await detailsAsB(world, eventId)).toEqual(repeat ? hidden : details);
+      world.b.fake.putEvent("work", lunchWith("lunch-b", secret, { etag: '"lunch-b-2"' }));
+      await pass(world.b);
+      expect(await detailsAsB(world, eventId)).toEqual(after);
+    },
+  );
+
+  it("are cleared from the exceptions of the series that a private repeat does not write", async () => {
+    const moved = (remoteId: string, series: string, date: string) => {
+      const event = exception(remoteId, series, `${date}T09:00`, date);
+      return { ...event, fields: { ...event.fields, ...details } };
+    };
+    const world = await newWorld({ aEvents: [weekly("weekly"), moved("weekly-1", "weekly", "2026-12-09")] });
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    await pass(world.b);
+    const seriesId = await refusedAttach(world, false, "weekly");
+    await runPairing(world, { eventId: seriesId });
+    world.b.fake.putEvent("work", moved("weekly-b-2", "weekly-b", "2026-12-16"));
+    await pass(world.b);
+    world.a.fake.deleteEvent("work", "weekly-1");
+    await pass(world.a);
+    const exceptions = async () => {
+      const { rows } = await admin.query(
+        `SELECT properties->>'recurrenceId' AS id, properties->>'description' AS description, properties->>'url' AS url
+           FROM items WHERE tenant_id = $1 AND properties->>'seriesId' = $2 ORDER BY 1`,
+        [world.space, seriesId],
+      );
+      return z.array(z.object({ id: z.string(), description: z.unknown(), url: z.unknown() })).parse(rows);
+    };
+    const ids = ["2026-12-09T09:00", "2026-12-16T09:00"];
+    expect(await exceptions()).toEqual(ids.map((id) => ({ id, ...details })));
+
+    await attachWith(world, true, "weekly");
+
+    expect(await exceptions()).toEqual(ids.map((id) => ({ id, ...hidden })));
+  });
+
+  it("answer a conflict to an attach whose choice another one changes before it moves the event", async () => {
+    const world = await worldWithDetails();
+    const eventId = await refusedAttach(world, false);
+    const itemId = await personalEventId(world.a, "lunch");
+    const held = await holdTransaction(
+      (fn) => runInTenant(world.a.tenantId, fn),
+      pool,
+      (client) => client.query("SELECT id FROM items WHERE id = $1 FOR NO KEY UPDATE", [itemId]),
+    );
+    const privately = outcomeOf(attachWith(world, true));
+    let publicly: Promise<unknown>;
+    try {
+      const waitingPid = await waitForBackendBlockedBy(admin, held.pid);
+      expect(await privacyOf(world, eventId)).toEqual([source(true)]);
+      publicly = outcomeOf(attachWith(world, false));
+      // Its space transaction committed when it waits for the event, behind the first attach.
+      await waitForBackendBlockedBy(admin, waitingPid);
+      expect(await privacyOf(world, eventId)).toEqual([source(false)]);
+    } finally {
+      held.release();
+    }
+    await held.done;
+
+    expect(await privately).toMatchObject({ status: 409, message: "The event changed while it was being attached" });
+    expect(await publicly).toBe("committed");
+    expect(await privacyOf(world, eventId)).toEqual([source(false)]);
+  });
+
+  it.each([{ choice: true }, { choice: false }])(
+    "stay as they are when an attach with $choice is repeated with the same choice",
+    async ({ choice }) => {
+      const world = await worldWithDetails();
+      const eventId = await refusedAttach(world, choice);
+      await runPairing(world, { eventId });
+      const before = [await privacyOf(world, eventId), await readAsB(world, eventId)];
+
+      await attachWith(world, choice);
+
+      expect([await privacyOf(world, eventId), await readAsB(world, eventId)]).toEqual(before);
+    },
+  );
+
+  it.each([{ choice: true }, { choice: false }])(
+    "pass from an attach with $choice to the copies the job pairs",
+    async ({ choice }) => {
+      const world = await worldWithDetails();
+      const { eventId } = await attachWith(world, choice);
+
+      await runPairing(world, { eventId });
+
+      expect(await privacyOf(world, eventId)).toEqual([source(choice), observer(choice)]);
+    },
+  );
+
+  it("reach an observer whose pairing is open while the attach is repeated", async () => {
+    const world = await worldWithDetails();
+    const eventId = await refusedAttach(world, false);
+    const copyId = await personalEventId(world.b, "lunch-b");
+    // The pairing has read the setting and written its binding when it waits for this lock to remove the copy.
+    const held = await holdTransaction(
+      (fn) => runInTenant(world.b.tenantId, fn),
+      pool,
+      (client) => client.query("SELECT id FROM items WHERE id = $1 FOR KEY SHARE", [copyId]),
+    );
+    const pairing = outcomeOf(runPairing(world, { eventId }));
+    let repeated: Promise<unknown>;
+    try {
+      const pairingPid = await waitForBackendBlockedBy(admin, held.pid);
+      repeated = outcomeOf(attachWith(world, true));
+      await waitForBackendBlockedBy(admin, pairingPid);
+    } finally {
+      held.release();
+    }
+    await held.done;
+
+    expect(await pairing).toBe("committed");
+    expect(await repeated).toBe("committed");
+    expect(await privacyOf(world, eventId)).toEqual([source(true), observer(true)]);
+  });
+
+  it("let a takeover wait for a change of them that then writes the event", async () => {
+    const world = await worldWithDetails();
+    const { eventId } = await attachWith(world, false);
+    let takeover: Promise<unknown> | undefined;
+
+    // What a private repeat does: the bindings first, then the item, with the takeover started in between.
+    await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, () =>
+      withTransaction(pool, async (client) => {
+        await setEventPrivateDetails(client, world.space, eventId, true);
+        takeover = outcomeOf(takeOverSpaceEventSource(pool, world.space, eventId));
+        await waitForBackendBlockedBy(admin, await backendPid(client));
+        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+        await updateItemWithClient(
+          client,
+          { databaseId: events?.id ?? "", itemId: eventId, propertiesPatch: hidden },
+          { writer: CALENDAR_BINDING_WRITER, actingUserId: world.a.userId },
+        );
+      }),
+    );
+
+    expect(await takeover).toBe("committed");
+    expect(await privacyOf(world, eventId)).toEqual([source(true)]);
+    expect(await detailsAsB(world, eventId)).toEqual(hidden);
+  });
+
+  it("refuse an attach that meets the open first attach with the other choice, and are its own on the repeat", async () => {
+    const world = await worldWithDetails();
+    const personalId = await personalEventId(world.a, "lunch");
+    // What the space transaction of the first attach writes, not committed yet.
+    const held = await holdTransaction(
+      (fn) => runInSpace(world.space, { userId: world.a.userId, role: "editor" }, fn),
+      pool,
+      async (client) => {
+        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+        const { item } = await createItemReportingReplay(
+          client,
+          {
+            databaseId: events?.id ?? "",
+            properties: { name: "Lunch", date: "2026-12-10", ...details },
+            idempotencyKey: `calendarBinding:${personalId}`,
+          },
+          { writer: CALENDAR_BINDING_WRITER, actingUserId: world.a.userId },
+        );
+        await insertActiveSpaceEventBinding(client, {
+          spaceId: world.space,
+          eventId: item.id,
+          userId: world.a.userId,
+          role: "sourceOfTruth",
+          calendarItemId: await workCalendarId(world.a),
+          writable: true,
+          privateDetails: false,
+        });
+      },
+    );
+
+    const answer = outcomeOf(attachWith(world, true));
+    try {
+      await waitForBackendBlockedBy(admin, held.pid);
+    } finally {
+      held.release();
+    }
+    await held.done;
+
+    expect(await answer).toMatchObject({ status: 409, message: "The event changed while it was being attached" });
+    const { eventId } = await attachWith(world, true);
+    expect(await privacyOf(world, eventId)).toEqual([source(true)]);
+    expect(await detailsAsB(world, eventId)).toEqual(hidden);
+  });
+
+  async function workCalendarId(person: Person): Promise<string> {
+    const { rows } = await admin.query(
+      "SELECT calendar_item_id AS id FROM event_remote_state WHERE tenant_id = $1 LIMIT 1",
+      [person.tenantId],
+    );
+    return idRow.parse(rows[0]).id;
+  }
+
+  it.each([
+    {
+      what: "a change of the Event",
+      event: () => {
+        const event = lunchWith("lunch-b", secret, { etag: '"lunch-b-2"' });
+        return { ...event, fields: { ...event.fields, name: "Lunch (renamed)" } };
+      },
+      written: "Lunch (renamed)",
+    },
+    {
+      what: "a new exception",
+      event: () =>
+        remoteEvent(
+          "lunch-b-1",
+          {
+            name: "Lunch (moved)",
+            date: "2026-12-17",
+            timeFrom: "14:00",
+            timeTo: "15:00",
+            recurrenceId: "2026-12-17T12:00",
+            ...secret,
+          },
+          { seriesRemoteId: "lunch-b", icalUid: UID },
+        ),
+      written: "Lunch (moved)",
+    },
+  ])("become private for $what that a sync applies after it read the binding as public", async ({ event, written }) => {
+    const world = await worldWithDetails();
+    const { eventId } = await attachWith(world, false);
+    await runPairing(world, { eventId });
+    const held = await holdTransaction(
+      (fn) => runInSpace(world.space, { userId: world.a.userId, role: "editor" }, fn),
+      pool,
+      (client) => setEventPrivateDetails(client, world.space, eventId, true),
+    );
+    world.b.fake.putEvent("work", event());
+
+    const syncing = outcomeOf(pass(world.b));
+    try {
+      await waitForBackendBlockedBy(admin, held.pid);
+    } finally {
+      held.release();
+    }
+    await held.done;
+    expect(await syncing).toBe("committed");
+
+    const { rows } = await admin.query(
+      `SELECT i.properties->>'name' AS name, i.properties->>'description' AS description, i.properties->>'url' AS url
+         FROM items i WHERE i.tenant_id = $1 AND i.properties->>'name' = $2`,
+      [world.space, written],
+    );
+    expect(rows).toHaveLength(1);
+    const row = z.object({ description: z.string().nullable(), url: z.string().nullable() }).parse(rows[0]);
+    expect(row.description).not.toBe(secret.description);
+    expect(row.url).not.toBe(secret.url);
   });
 });
 
