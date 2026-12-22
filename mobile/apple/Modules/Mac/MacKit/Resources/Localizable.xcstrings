@@ -145,6 +145,23 @@
         }
       }
     },
+    "header.next" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Další v seznamu (⌃⌘↓)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next in the list (⌃⌘↓)"
+          }
+        }
+      }
+    },
     "header.openAsPage" : {
       "localizations" : {
         "cs" : {
@@ -157,6 +174,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open as page"
+          }
+        }
+      }
+    },
+    "header.previous" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Předchozí v seznamu (⌃⌘↑)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous in the list (⌃⌘↑)"
           }
         }
       }

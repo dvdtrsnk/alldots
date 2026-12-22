@@ -13,6 +13,10 @@ public struct MacShellView: View {
     @ObservedObject private var projects: ScreenStore<CollectionState, CollectionAction, CollectionEffect>
     private let shell: MacShellModel
 
+    // MARK: - Properties
+    /// The pages with what this window keeps for itself.
+    private var pages: MacPageFactory { window.pages ?? shell.pages }
+
     // MARK: - State
     /// Whether the hidden sidebar slid in over the page.
     @State private var isSidebarOver = false
@@ -36,7 +40,8 @@ public struct MacShellView: View {
                 if !preferences.isSidebarHidden {
                     sidebar.frame(width: preferences.sidebarWidth)
                     MacResizeHandle(
-                        width: $preferences.sidebarWidth, range: MacShellPreferences.sidebarWidths,
+                        title: "resize.sidebar", width: $preferences.sidebarWidth,
+                        range: MacShellPreferences.sidebarWidths,
                         standard: MacShellPreferences.sidebarDefault, identifier: MacShellIdentifiers.sidebarEdge
                     )
                     .zIndex(1)
@@ -50,6 +55,12 @@ public struct MacShellView: View {
             .overlay(alignment: .leading) { if preferences.isSidebarHidden { slidingSidebar } }
         }
         .overlay { floating }
+        .alert(Text("create.discard.title", bundle: .module), isPresented: isDiscarding) {
+            Button(role: .destructive, action: window.discardDraft) {
+                Text("create.discard.confirm", bundle: .module)
+            }
+            Button(role: .cancel, action: window.keepDraft) { Text("create.discard.keep", bundle: .module) }
+        }
         // The rows and buttons of the shell have their keys in the menu bar; a focus ring on one of them after a click
         // would only be noise. The pages keep theirs.
         .focusEffectDisabled()
@@ -57,12 +68,7 @@ public struct MacShellView: View {
         .background(MacColors.page)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacShellIdentifiers.shell)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
-            isFullScreen = NSApp.keyWindow?.styleMask.contains(.fullScreen) ?? false
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
-            isFullScreen = false
-        }
+        .background { MacFullScreenReader(isFullScreen: $isFullScreen).accessibilityHidden(true) }
     }
 }
 
@@ -144,36 +150,40 @@ private extension MacShellView {
 // MARK: - Pages
 private extension MacShellView {
 
+    /// The page with the peek and the Semp panel at its trailing side. Each of the three keeps its place in the view
+    /// whether it is open, closed, beside the page or over it: a place made anew would lose the drafts and the scroll
+    /// of its pages.
     func content(_ layout: Layout) -> some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                MacPagesHost(entry: window.current, keep: window.mounted) { place($0, window.tabNavigation) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if layout.peekIsInline { peek(layout) }
-            }
-            .overlay(alignment: .trailing) { if !layout.peekIsInline { floats { peek(layout) } } }
-            if layout.panelIsInline { panel(layout) }
+        let showsPeek = window.activeTab.peek != nil && (layout.panelIsInline || !window.isSempOpen)
+        let panelSqueezes = window.isSempOpen && layout.panelIsInline
+        let peekSqueezes = showsPeek && layout.peekIsInline
+        let beside = panelSqueezes ? layout.panel : 0
+        let covered = beside + (peekSqueezes ? layout.peek : 0)
+        return ZStack(alignment: .trailing) {
+            MacPagesHost(entry: window.current, keep: window.mounted, swipe: swipe(window.current)) { place($0) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.trailing, covered)
+            peek(showsPeek ? window.activeTab.peek?.current : nil, layout).padding(.trailing, beside)
+            panel(layout)
         }
-        .overlay(alignment: .trailing) { if !layout.panelIsInline { floats { panel(layout) } } }
         .clipped()
         .onChange(of: layout.panelIsInline, initial: true) { _, isInline in window.showsOnePanel = !isInline }
     }
 
-    @ViewBuilder
-    func peek(_ layout: Layout) -> some View {
-        if let peek = window.activeTab.peek, layout.panelIsInline || !window.isSempOpen {
-            HStack(spacing: 0) {
-                MacResizeHandle(
-                    width: $preferences.peekWidth, range: MacShellPreferences.peekWidths,
-                    standard: MacShellPreferences.peekDefault, sizesTrailing: true,
-                    identifier: MacShellIdentifiers.peekEdge
-                )
-                .zIndex(1)
-                MacPagesHost(entry: peek.current, keep: window.mounted) { place($0, window.peekNavigation) }
-                    .frame(width: layout.peek)
-            }
-            .background(MacColors.page)
+    func peek(_ entry: MacPageEntry?, _ layout: Layout) -> some View {
+        HStack(spacing: 0) {
+            MacResizeHandle(
+                title: "resize.peek", width: $preferences.peekWidth, range: MacShellPreferences.peekWidths,
+                standard: MacShellPreferences.peekDefault, sizesTrailing: true,
+                identifier: MacShellIdentifiers.peekEdge
+            )
+            .zIndex(1)
+            MacPagesHost(entry: entry, keep: window.mounted, swipe: { [window] direction in
+                entry.flatMap { window.swipeAction(direction, on: $0) }
+            }, page: { place($0) })
+            .frame(width: max(layout.peek, 0))
         }
+        .modifier(MacSidePlace(isShown: entry != nil, floats: !layout.peekIsInline))
     }
 
     /// The Semp panel stays mounted while it is closed, so an answer goes on arriving and a draft is kept.
@@ -182,31 +192,29 @@ private extension MacShellView {
         if let panel = window.panel {
             HStack(spacing: 0) {
                 MacResizeHandle(
-                    width: $preferences.panelWidth, range: MacShellPreferences.panelWidths,
+                    title: "resize.semp", width: $preferences.panelWidth, range: MacShellPreferences.panelWidths,
                     standard: MacShellPreferences.panelDefault, sizesTrailing: true,
                     identifier: MacShellIdentifiers.panelEdge
                 )
                 .zIndex(1)
-                MacPagesHost(entry: panel.current, keep: Set(panel.entries.suffix(4).map(\.id))) {
-                    place($0, window.panelNavigation)
+                MacPagesHost(
+                    entry: panel.current, keep: Set(panel.entries.suffix(4).map(\.id)), swipe: swipe(panel.current)
+                ) {
+                    place($0)
                 }
-                .frame(width: layout.panel)
+                .frame(width: max(layout.panel, 0))
                 .modifier(MacSempDrop(objects: window.sempObjects))
             }
-            .background(MacColors.page)
-            .frame(width: window.isSempOpen ? nil : 0, alignment: .leading)
-            .opacity(window.isSempOpen ? 1 : 0)
-            .allowsHitTesting(window.isSempOpen)
-            .accessibilityHidden(!window.isSempOpen)
+            .modifier(MacSidePlace(isShown: window.isSempOpen, floats: !layout.panelIsInline))
         }
     }
 
-    func floats(@ViewBuilder _ content: () -> some View) -> some View {
-        content().compositingGroup().shadow(color: .black.opacity(0.2), radius: 16, x: -3)
+    func swipe(_ entry: MacPageEntry) -> (MacSwipe.Direction) -> (() -> Void)? {
+        { [window] direction in window.swipeAction(direction, on: entry) }
     }
 
-    func place(_ entry: MacPageEntry, _ navigation: MacPlaceNavigation) -> some View {
-        MacPlaceView(entry: entry, navigation: navigation, window: window, shell: shell)
+    func place(_ entry: MacPageEntry) -> some View {
+        MacPlaceView(entry: entry, pages: pages, window: window, shell: shell)
     }
 }
 
@@ -216,14 +224,15 @@ private extension MacShellView {
     @ViewBuilder var floating: some View {
         if window.isSearching {
             MacFloatingPanel(width: 720, close: window.endSearch) { MacPalette(window: window, shell: shell) }
-        } else if let what = window.creating {
+        } else if let creation = window.creating {
             MacFloatingPanel(width: 560, close: window.endCreate) {
-                MacQuickCreateView(what: what, pages: shell.pages)
-                    .environment(\.macNavigator, MacNavigator(window.tabNavigation))
-                    .environment(\.macPages, shell.pages)
-                    .environment(\.screenModels, shell.pages.models)
+                MacQuickCreateView(what: creation.what, pages: pages)
+                    .environment(\.macNavigator, MacNavigator(creation))
+                    .environment(\.macPages, pages)
+                    .environment(\.screenModels, pages.models)
                     .environment(\.macPagePlacement, .window)
-                    .id(what)
+                    .background { MacDraftProbe(creation: creation).accessibilityHidden(true) }
+                    .id(ObjectIdentifier(creation))
             }
         } else if window.isMovingProject, let picker = projects.state.tree?.picker {
             MacFloatingPanel(width: 520, close: endMove) {
@@ -241,6 +250,14 @@ private extension MacShellView {
     }
 }
 
+// MARK: - Quick create
+private extension MacShellView {
+
+    var isDiscarding: Binding<Bool> {
+        Binding(get: { window.isDiscarding }, set: { if !$0 { window.keepDraft() } })
+    }
+}
+
 // MARK: - Moving a project
 private extension MacShellView {
 
@@ -250,21 +267,37 @@ private extension MacShellView {
     }
 }
 
+/// A place at the trailing side of the page, which hides without going away. Over the page it throws a shadow on it.
+private struct MacSidePlace: ViewModifier {
+
+    let isShown: Bool
+    let floats: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background { MacColors.page.shadow(color: .black.opacity(floats ? 0.2 : 0), radius: 16, x: -3) }
+            .frame(width: isShown ? nil : 0, alignment: .leading)
+            .opacity(isShown ? 1 : 0)
+            .allowsHitTesting(isShown)
+            .accessibilityHidden(!isShown)
+    }
+}
+
 /// One page in its place, with the environment a page reads.
 struct MacPlaceView: View {
 
     // MARK: - Dependencies
     let entry: MacPageEntry
-    let navigation: MacPlaceNavigation
+    let pages: MacPageFactory
     let window: MacWindowModel
     let shell: MacShellModel
     @ObservedObject private var context: MacPageContext
     @ObservedObject private var preferences: MacShellPreferences
 
     // MARK: - Init
-    init(entry: MacPageEntry, navigation: MacPlaceNavigation, window: MacWindowModel, shell: MacShellModel) {
+    init(entry: MacPageEntry, pages: MacPageFactory, window: MacWindowModel, shell: MacShellModel) {
         self.entry = entry
-        self.navigation = navigation
+        self.pages = pages
         self.window = window
         self.shell = shell
         context = entry.context
@@ -279,9 +312,10 @@ struct MacPlaceView: View {
             .environment(\.macPageContext, context)
             .environment(\.macPagePlacement, context.placement)
             .environment(\.macPageIsActive, context.isActive)
-            .environment(\.macNavigator, MacNavigator(navigation, page: context))
-            .environment(\.macPages, shell.pages)
-            .environment(\.screenModels, shell.pages.models)
+            .environment(\.macPageIsCovered, context.isCovered)
+            .environment(\.macNavigator, MacNavigator(window.navigation(of: entry)))
+            .environment(\.macPages, pages)
+            .environment(\.screenModels, pages.models)
             .environment(\.macSempObjects, window.sempObjects)
             .environment(\.macTextScale, preferences.textScale)
             .tint(Theme.Colors.appAccent)
@@ -290,7 +324,7 @@ struct MacPlaceView: View {
     @ViewBuilder private var page: some View {
         switch context.destination {
         case .start: MacStartPage(window: window, shell: shell)
-        default: shell.pages.view(for: context.destination) ?? AnyView(MacPlaceholderPage(context.destination))
+        default: pages.view(for: context.destination) ?? AnyView(MacPlaceholderPage(context.destination))
         }
     }
 }

@@ -16,6 +16,8 @@ public final class MacShellModel: ObservableObject {
     let overview: ScreenStore<OverviewState, OverviewAction, OverviewTarget>
     let projects: ScreenStore<CollectionState, CollectionAction, CollectionEffect>
     let sync: ScreenStore<SyncStatusState, SyncStatusAction, Never>
+    /// How many requests of Semp wait for a decision.
+    let bubble: ScreenStore<SempBubbleState, SempBubbleAction, SempBubbleEffect>
     let projectEdits: MacProjectEdits
     /// Ends the session of this Mac.
     let signOut: @MainActor () -> Void
@@ -36,14 +38,18 @@ public final class MacShellModel: ObservableObject {
         self.preferences = preferences
         self.signOut = signOut
         recents = MacRecents(defaults: defaults)
-        overview = ScreenStore(pages.models.makeOverview())
+        // The sidebar shows the counts for as long as the app runs.
+        let models = pages.models.forWindow()
+        overview = ScreenStore(models.makeOverview())
         projects = ScreenStore(pages.models.makeCollection(target: .whole(databaseKey: "projects", databaseId: nil)))
         sync = ScreenStore(pages.models.makeSyncStatus())
+        bubble = ScreenStore(models.makeSempBubble())
         projectEdits = MacProjectEdits(models: pages.models)
         observations = [
             Task { [overview] in await overview.observe() },
             Task { [projects] in await projects.observe() },
-            Task { [sync] in await sync.observe() }
+            Task { [sync] in await sync.observe() },
+            Task { [bubble] in await bubble.observe() }
         ]
     }
 
@@ -87,6 +93,7 @@ public final class MacShellModel: ObservableObject {
     public func becameActive() {
         overview.send(.refresh)
         projects.send(.refresh)
+        bubble.send(.refresh)
     }
 
     /// Sends when the places of the app may be others: an app module was switched, a first habit was made.

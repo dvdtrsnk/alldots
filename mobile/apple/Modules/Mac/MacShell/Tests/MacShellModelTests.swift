@@ -38,6 +38,12 @@ final class MacShellModelTests: XCTestCase {
         XCTAssertEqual(MacRecents(defaults: defaults).pages, [])
     }
 
+    func testNothingOfThePersonIsLeftWhenTheSessionEndedWithoutAShell() {
+        MacWindowModel(shell: shell(), destination: .inbox).open(.project(id: "p"))
+        MacRecents.forget(in: defaults)
+        XCTAssertEqual(MacRecents(defaults: defaults).pages, [])
+    }
+
     func testTheArrangementIsKeptAndStaysInItsBounds() {
         let preferences = MacShellPreferences(defaults: defaults)
         preferences.sidebarWidth = 300

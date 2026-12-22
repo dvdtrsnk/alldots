@@ -35,6 +35,9 @@ public struct MacPageFactory {
     }
 
     // MARK: - Methods
+    /// The same pages for one window, which has what it gives to Semp for itself.
+    public func forWindow() -> MacPageFactory { MacPageFactory(models: models.forWindow(), areas: areas) }
+
     public func view(for destination: MacDestination) -> AnyView? {
         for area in areas {
             if let page = area.view(for: destination, models: models) { return page }

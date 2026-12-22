@@ -13,10 +13,12 @@ public final class MacWindowModel: ObservableObject {
     @Published private(set) var activeTabId: UUID
     @Published private(set) var panel: MacPageStack?
     @Published private(set) var isPanelOpen = false
-    @Published private(set) var creating: MacQuickCreate?
-    @Published private(set) var isSearching = false
+    @Published var creating: MacCreateNavigation? { didSet { tellCovered() } }
+    @Published var isSearching = false { didSet { tellCovered() } }
     /// Whether the choice of the project another one goes under is open.
-    @Published var isMovingProject = false
+    @Published var isMovingProject = false { didSet { tellCovered() } }
+    /// Whether the person is asked if what they typed into the quick create panel may go.
+    @Published var isDiscarding = false
 
     // MARK: - Properties
     let sempObjects = MacSempObjects()
@@ -36,10 +38,15 @@ public final class MacWindowModel: ObservableObject {
     /// The pages shown lately, the last one at the end: they stay mounted, so that going back to one is instant and
     /// finds it as it was left.
     private var shownLately: [UUID] = []
-    private(set) lazy var tabNavigation = MacPlaceNavigation(window: self, place: .tab)
-    private(set) lazy var peekNavigation = MacPlaceNavigation(window: self, place: .peek)
-    private(set) lazy var panelNavigation = MacPlaceNavigation(window: self, place: .panel)
+    /// Follows the list beside the peek, for the steps the peek can take.
+    private var order: AnyCancellable?
+    /// What closed the quick create panel, to go on with once the person let its draft go.
+    var afterDiscarding: () -> Void = {}
+    /// The quick create panel that closed itself last; what it made may still be opened.
+    var finished: MacCreateNavigation?
     private let shell: MacShellModel?
+    /// The pages of the app with what this window keeps for itself.
+    private(set) lazy var pages = shell?.pages.forWindow()
 
     // MARK: - Constants
     private static let mountedLimit = 12
@@ -95,81 +102,43 @@ extension MacWindowModel {
 
     /// Opens `destination` as a link in the active tab does.
     public func open(_ destination: MacDestination, _ disposition: MacDisposition = .current) {
+        open(destination, disposition, in: activeTabId)
+    }
+
+    /// Opens `destination` as a link in the tab `tabId` does.
+    func open(_ destination: MacDestination, _ disposition: MacDisposition, in tabId: UUID) {
         if case .settings(let page) = destination { return openSettings(page) }
+        let tab = tabs.first { $0.id == tabId }
         switch disposition {
         case .current:
             // A second click that arrives with the first opens the page once.
-            guard current.destination != destination else { return }
+            guard tab?.pages.current.destination != destination else { return }
             let entry = entry(destination, .tab)
-            update { $0.pages.push(entry) }
+            change(tabId) { $0.pages.push(entry) }
         case .newTab: newTab(destination)
         case .backgroundTab: newTab(destination, isBehind: true)
         case .peek:
-            if showsOnePanel { isPanelOpen = false }
-            guard activeTab.peek?.current.destination != destination else { return }
+            if showsOnePanel, tabId == activeTabId { isPanelOpen = false }
+            guard tab?.peek?.current.destination != destination else { return }
             let entry = entry(destination, .peek)
-            update { $0.peek = MacPageStack(entry) }
+            change(tabId) { $0.peek = MacPageStack(entry) }
         case .newWindow: openWindow(MacWindowModel(shell: shell, destination: destination))
         }
     }
 
-    public func goBack() { update { $0.pages.goBack() } }
+    public func goBack() { change(activeTabId) { $0.pages.goBack() } }
 
-    public func goForward() { update { $0.pages.goForward() } }
+    public func goForward() { change(activeTabId) { $0.pages.goForward() } }
 
-    func leave() {
-        if canGoBack { return update { $0.pages.leave() } }
-        // The first page of a tab has nothing before it.
-        let start = entry(.start, .tab)
-        update { $0.pages = MacPageStack(start) }
-    }
-
-    /// Takes `page` away wherever it is: in front, behind another page or in a tab behind.
-    func leave(_ page: MacPageContext) {
-        for index in tabs.indices {
-            if !tabs[index].pages.leave(page) { tabs[index].pages = MacPageStack(entry(.start, .tab)) }
-            if tabs[index].peek?.leave(page) == false { tabs[index].peek = nil }
-        }
-        if panel?.leave(page) == false { panel = MacPageStack(entry(.semp(.new), .panel)) }
+    /// Changes the tab `id`, if it is still there.
+    func change(_ id: UUID, _ change: (inout MacTab) -> Void) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        change(&tabs[index])
         settle()
     }
 
-    /// Changes the active tab.
-    private func update(_ change: (inout MacTab) -> Void) {
-        change(&tabs[activeIndex])
-        settle()
-    }
-
-    private func entry(_ destination: MacDestination, _ placement: MacPagePlacement) -> MacPageEntry {
+    func entry(_ destination: MacDestination, _ placement: MacPagePlacement) -> MacPageEntry {
         MacPageEntry(destination, placement: placement, hint: shell?.hint(for: destination))
-    }
-}
-
-// MARK: - Peek
-extension MacWindowModel {
-
-    /// The page in the peek of the tab in front.
-    var peeked: MacDestination? { activeTab.peek?.current.destination }
-
-    /// Opens `destination` from a page in the peek, over the page before it.
-    func openInPeek(_ destination: MacDestination) {
-        guard activeTab.peek?.current.destination != destination else { return }
-        let entry = entry(destination, .peek)
-        update { tab in
-            if tab.peek == nil { tab.peek = MacPageStack(entry) } else { tab.peek?.push(entry) }
-        }
-    }
-
-    func goBackInPeek() { update { $0.peek?.goBack() } }
-
-    func leavePeekPage() {
-        guard activeTab.peek?.canGoBack == true else { return closePeek() }
-        update { $0.peek?.leave() }
-    }
-
-    public func closePeek() {
-        guard activeTab.peek != nil else { return }
-        update { $0.peek = nil }
     }
 }
 
@@ -207,6 +176,11 @@ extension MacWindowModel {
     }
 
     public func closeActiveTab() { close(activeTabId) }
+
+    /// What ⌘W closes: the panel over the page, and the tab when there is none.
+    public func closeFront() {
+        if isCovered { _ = escape() } else { closeActiveTab() }
+    }
 
     func close(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
@@ -328,31 +302,16 @@ extension MacWindowModel {
         settle()
     }
 
-    func goBackInPanel() {
-        panel?.goBack()
+    func changePanel(_ change: (inout MacPageStack?) -> Void) {
+        change(&panel)
         settle()
     }
-
-    func leavePanelPage() {
-        if panel?.canGoBack == true { panel?.leave() } else { panel = MacPageStack(entry(.semp(.new), .panel)) }
-        settle()
-    }
-
-    public func create(_ what: MacQuickCreate) {
-        isSearching = false
-        creating = what
-    }
-
-    public func endCreate() { creating = nil }
 
     public func toggleSearch() {
         if isSearching { endSearch() } else { showSearch() }
     }
 
-    func showSearch() {
-        creating = nil
-        isSearching = true
-    }
+    func showSearch() { leaveCreate { [weak self] in self?.isSearching = true } }
 
     func endSearch() { isSearching = false }
 
@@ -360,6 +319,7 @@ extension MacWindowModel {
     public func escape() -> Bool {
         if isSearching { endSearch(); return true }
         if creating != nil { endCreate(); return true }
+        if isMovingProject { isMovingProject = false; return true }
         if activeTab.peek != nil { closePeek(); return true }
         return false
     }
@@ -376,7 +336,7 @@ private extension MacWindowModel {
             let isActive = front.contains(entry.id)
             if entry.context.isActive != isActive { entry.context.isActive = isActive }
         }
-        for stack in tabs.compactMap(\.peek) + [panel].compactMap({ $0 }) {
+        for stack in tabs.flatMap(\.pages.entries).compactMap(\.peek) + [panel].compactMap({ $0 }) {
             let context = stack.current.context
             if context.canGoBack != stack.canGoBack { context.canGoBack = stack.canGoBack }
         }
@@ -386,6 +346,26 @@ private extension MacWindowModel {
         let before = shownLately.filter { known.contains($0) && !shown.contains($0) }
         shownLately = (before + shown).suffix(Self.mountedLimit)
         sempObjects.follow(current.context)
+        followOrder(peek)
+        tellCovered()
+    }
+
+    func tellCovered() {
+        for context in frontContexts where context.isCovered != isCovered { context.isCovered = isCovered }
+    }
+
+    func followOrder(_ peek: MacPageEntry?) {
+        order = peek.map { peek in
+            current.context.$order.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.findSteps(peek) }
+            }
+        }
+        peek.map(findSteps)
+    }
+
+    func findSteps(_ peek: MacPageEntry) {
+        let steps = Set([-1, 1].filter { neighbour(of: peek, beside: current, steps: $0) != nil })
+        if peek.context.steps != steps { peek.context.steps = steps }
     }
 
     func visited() {

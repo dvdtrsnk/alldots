@@ -1,61 +1,43 @@
 import CoreKit
+import Foundation
 import MacKit
 
-/// The shell of one place a page can be in: a tab, the peek or the Semp panel of a window.
+/// The shell of one page. It acts on the place the page is in, whatever is in front meanwhile: a page that leaves when
+/// the server answers does not close the one the person went on to. A page its place no longer shows opens no link and
+/// goes nowhere; it can only leave.
 @MainActor
 final class MacPlaceNavigation: MacNavigating {
 
     // MARK: - Dependencies
-    private weak var window: MacWindowModel?
-    private let place: MacPagePlacement
+    private(set) weak var window: MacWindowModel?
+    private weak var page: MacPageEntry?
 
     // MARK: - Init
-    init(window: MacWindowModel, place: MacPagePlacement) {
+    init(window: MacWindowModel, page: MacPageEntry) {
         self.window = window
-        self.place = place
+        self.page = page
     }
 
     // MARK: - MacNavigating
     func open(_ destination: MacDestination, _ disposition: MacDisposition) {
-        switch (place, disposition, destination) {
-        // A link between Semp's own places stays in the panel.
-        case (.panel, .current, .semp(let sempPlace)): window?.showSemp(sempPlace)
-        case (.panel, .current, _): window?.open(destination, destination.naturalDisposition)
-        case (.peek, .current, .settings), (.peek, .peek, .settings): window?.open(destination)
-        // "Open as page" closed the peek first: its page goes into the tab under it.
-        case (.peek, .current, _) where window?.peeked == nil: window?.open(destination)
-        case (.peek, .current, _), (.peek, .peek, _): window?.openInPeek(destination)
-        default: window?.open(destination, disposition)
-        }
+        page.map { window?.open(destination, disposition, from: $0) }
     }
 
-    func goBack() {
-        switch place {
-        case .peek: window?.goBackInPeek()
-        case .panel: window?.goBackInPanel()
-        case .tab, .embedded, .window: window?.goBack()
-        }
+    func openAsPage(_ destination: MacDestination, _ disposition: MacDisposition?) {
+        page.map { window?.openAsPage(destination, disposition, from: $0) }
     }
 
-    func goForward() {
-        if place == .tab { window?.goForward() }
-    }
+    func goBack() { page.map { window?.goBack(from: $0) } }
 
-    func leave() {
-        switch place {
-        case .peek: window?.leavePeekPage()
-        case .panel: window?.leavePanelPage()
-        case .tab, .embedded, .window: window?.leave()
-        }
-    }
+    func goForward() { page.map { window?.goForward(from: $0) } }
 
-    func leave(_ page: MacPageContext) { window?.leave(page) }
+    func step(_ steps: Int) { page.map { window?.step(steps, from: $0) } }
 
-    func closePeek() {
-        if place == .panel { window?.closePanel() } else { window?.closePeek() }
-    }
+    func leave() { page.map { window?.leave($0) } }
 
-    var peeked: MacDestination? { window?.peeked }
+    func closePeek() { page.map { window?.closePeek(of: $0) } }
+
+    var peeked: MacDestination? { page.flatMap { window?.peeked(beside: $0) } }
 
     func showSemp(_ place: MacSempPlace?, about objects: [SempTarget]) { window?.showSemp(place, about: objects) }
 
@@ -63,5 +45,58 @@ final class MacPlaceNavigation: MacNavigating {
 
     func create(_ what: MacQuickCreate) { window?.create(what) }
 
-    func endCreate() { window?.endCreate() }
+    /// The quick create panel is closed by what is in it.
+    func endCreate() {}
+}
+
+/// The shell of the content of one quick create panel. Once the person closed the panel, its content does nothing: it
+/// neither closes the next panel nor opens what it made.
+@MainActor
+final class MacCreateNavigation: MacNavigating {
+
+    // MARK: - Properties
+    let what: MacQuickCreate
+    private weak var window: MacWindowModel?
+    /// Whether the panel holds something the person typed, which the panel tells.
+    var hasDraft: () -> Bool = { false }
+    /// Whether closing the panel would lose that. A message keeps itself as a draft, and a recording is no text.
+    var losesDraft: Bool {
+        switch what {
+        case .mail, .recording: false
+        case .task, .event, .project, .capture: hasDraft()
+        }
+    }
+    /// The tab the panel was opened over.
+    private let tabId: UUID
+
+    // MARK: - Init
+    init(_ what: MacQuickCreate, window: MacWindowModel) {
+        self.what = what
+        self.window = window
+        tabId = window.activeTabId
+    }
+
+    // MARK: - MacNavigating
+    func open(_ destination: MacDestination, _ disposition: MacDisposition) {
+        guard let window, window.isInUse(self) else { return }
+        window.open(destination, disposition, in: tabId)
+    }
+
+    func goBack() {}
+
+    func goForward() {}
+
+    func leave() { endCreate() }
+
+    func closePeek() {}
+
+    func showSemp(_ place: MacSempPlace?, about objects: [SempTarget]) { window?.showSemp(place, about: objects) }
+
+    func toggleSemp() { window?.toggleSemp() }
+
+    func create(_ what: MacQuickCreate) {
+        if let window, window.isInUse(self) { window.create(what) }
+    }
+
+    func endCreate() { window?.endCreate(self) }
 }

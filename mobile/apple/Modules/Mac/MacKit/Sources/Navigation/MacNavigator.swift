@@ -8,13 +8,17 @@ import SwiftUI
 public protocol MacNavigating: AnyObject {
 
     func open(_ destination: MacDestination, _ disposition: MacDisposition)
+    /// Opens what a panel at the side shows as a page and closes the panel: in the tab under the peek, in a new one
+    /// from the Semp panel, or where `disposition` says when it is given.
+    func openAsPage(_ destination: MacDestination, _ disposition: MacDisposition?)
     func goBack()
     func goForward()
+    /// Shows the thing `steps` after the page's own in the list of the page beside the peek, before it for a negative
+    /// number.
+    func step(_ steps: Int)
     /// The page no longer has anything to show (its item was deleted, its app module was switched off): the place goes
     /// back to the page before it, or closes.
     func leave()
-    /// The same for `page`, which can also be behind another one or in a tab behind: only that page goes.
-    func leave(_ page: MacPageContext)
     /// Closes the panel at the side the page is in; from a tab, the peek, if one is open.
     func closePeek()
     /// Opens the Semp panel on `place` (nil keeps what it shows) with `objects` attached to the next message.
@@ -23,7 +27,7 @@ public protocol MacNavigating: AnyObject {
     func toggleSemp()
     /// Opens the panel that creates `what`.
     func create(_ what: MacQuickCreate)
-    /// Closes the quick create panel.
+    /// Closes the quick create panel, for its content; a page has none to close.
     func endCreate()
     /// The page in the peek of the window, nil while it is closed. A list shows the row it moves to there as well.
     var peeked: MacDestination? { get }
@@ -32,11 +36,16 @@ public protocol MacNavigating: AnyObject {
 // MARK: - Defaults
 extension MacNavigating {
 
+    public func openAsPage(_ destination: MacDestination, _ disposition: MacDisposition?) {
+        closePeek()
+        open(destination, disposition ?? .current)
+    }
+
+    public func step(_ steps: Int) {}
+
     public var peeked: MacDestination? { nil }
 
     public func toggleSemp() { showSemp(nil, about: []) }
-
-    public func leave(_ page: MacPageContext) { leave() }
 }
 
 /// How a page reaches the shell: `@Environment(\.macNavigator) private var navigator`. Without a shell (a preview, a
@@ -46,16 +55,13 @@ public struct MacNavigator {
 
     // MARK: - Properties
     private weak var target: (any MacNavigating)?
-    private weak var page: MacPageContext?
 
     // MARK: - Init
     /// A navigator that does nothing.
     public nonisolated init() {}
 
-    /// `page` is the page that has the navigator, the one `leave()` is about.
-    public init(_ target: any MacNavigating, page: MacPageContext? = nil) {
+    public init(_ target: any MacNavigating) {
         self.target = target
-        self.page = page
     }
 
     /// Whether the place it leads to still exists; its window can have been closed.
@@ -73,15 +79,20 @@ public struct MacNavigator {
         open(destination, MacDisposition.requested ?? plain ?? destination.naturalDisposition)
     }
 
+    /// See `MacNavigating.openAsPage(_:_:)`.
+    func openAsPage(_ destination: MacDestination, _ disposition: MacDisposition?) {
+        target?.openAsPage(destination, disposition)
+    }
+
     // MARK: - History
     public func goBack() { target?.goBack() }
 
     public func goForward() { target?.goForward() }
 
+    func step(_ steps: Int) { target?.step(steps) }
+
     /// See `MacNavigating.leave()`.
-    public func leave() {
-        if let page { target?.leave(page) } else { target?.leave() }
-    }
+    public func leave() { target?.leave() }
 
     public func closePeek() { target?.closePeek() }
 

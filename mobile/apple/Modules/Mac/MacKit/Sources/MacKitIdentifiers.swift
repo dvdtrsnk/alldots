@@ -5,6 +5,8 @@ public enum MacKitIdentifiers {
     public static let pageMenu = "page.menu"
     public static let semp = "page.semp"
     public static let peekClose = "peek.close"
+    public static let peekNext = "peek.next"
+    public static let peekPrevious = "peek.previous"
     public static let peekExpand = "peek.expand"
     public static let panelBack = "panel.back"
     public static let placeholder = "page.placeholder"

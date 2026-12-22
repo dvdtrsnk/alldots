@@ -284,6 +284,9 @@ system dialog, and two kinds of dialog hold the Apple tests until someone does.
   frameworks from the app bundle for the same reason. Run the Mac app's tests with it, after
   `tuist generate`: `mobile/scripts/mac-tests [--derived-data <directory>] [<TestBundle>]...`.
 
+`verify apple` builds the Mac app in Debug and Release without signing. How to run the app,
+a Release build included, is in the README (The Mac app).
+
 Driving the Mac app by hand or from a script has a trap of its own: a keyboard utility with an
 event tap (a vim mode for every app, a shortcut remapper) sees the keys before the app does.
 Where one runs, Escape never reaches the app and letters typed into a field become commands,

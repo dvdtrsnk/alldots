@@ -105,9 +105,13 @@ private struct MacCommandsModifier: ViewModifier {
     let commands: [MacCommand]
     @Environment(\.macPageContext)
     private var context
+    @State private var owner = UUID()
 
     func body(content: Content) -> some View {
-        content.onChange(of: commands.map(\.face), initial: true) { context?.setCommands(commands) }
+        content
+            .onChange(of: commands.map(\.face)) { context?.setCommands(commands, owner: owner) }
+            .onAppear { context?.setCommands(commands, owner: owner) }
+            .onDisappear { context?.removeCommands(owner: owner) }
     }
 }
 

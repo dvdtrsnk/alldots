@@ -217,6 +217,7 @@ class HomeSDK(
         auth,
         auth.api.changes.events,
         auth.api.enabledAppModules,
+        syncChanges.changes(SyncTopic.MAIL_THREADS),
     )
 
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
@@ -253,7 +254,9 @@ class HomeSDK(
 
     fun homeViewModel(): HomeViewModel = viewModels.homeViewModel()
 
-    fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
+    /** The overview; the [lasting] one of a window that shows it all the time follows the unread mail on the server too. */
+    fun overviewViewModel(lasting: Boolean = false): OverviewViewModel =
+        if (lasting) overviewViewModels.lastingOverviewViewModel() else overviewViewModels.overviewViewModel()
 
     fun searchViewModel(): SearchViewModel = overviewViewModels.searchViewModel()
 
@@ -296,7 +299,7 @@ class HomeSDK(
     val calendar: CalendarSDK = CalendarSDK(auth.api, syncChanges, calendarChanges, work.details, undo)
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
-    val semp: SempSDK = SempSDK(auth.api)
+    val semp: SempSDK = SempSDK(auth.api, syncChanges)
 
     /** The habits: the series the person tracks, with their streaks and days. */
     val habits: HabitsSDK = HabitsSDK(auth.api)

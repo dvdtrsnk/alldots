@@ -21,6 +21,10 @@ public final class SharedScreenModelFactory {
 
     // MARK: - Dependencies
     let sdk: SharedSDK.HomeSDK
+    /// Semp with what this window keeps for itself.
+    let semp: SharedSDK.SempSDK
+    /// Whether this is the factory of one window that shows the overview all the time.
+    private let isOfWindow: Bool
     private let undo: SharedUndoModel
 
     // MARK: - Init
@@ -69,12 +73,25 @@ public final class SharedScreenModelFactory {
             serverEnvironments: environments,
             previewServerUrl: previewServerUrl
         )
+        semp = sdk.semp
+        isOfWindow = false
         undo = SharedUndoModel(sdk.undo)
+    }
+
+    private init(windowOf other: SharedScreenModelFactory) {
+        sdk = other.sdk
+        semp = other.sdk.semp.forWindow()
+        isOfWindow = true
+        undo = other.undo
     }
 }
 
 // MARK: - Protocol conformance
 extension SharedScreenModelFactory: ScreenModelFactory {
+
+    public func forWindow() -> any ScreenModelFactory {
+        SharedScreenModelFactory(windowOf: self)
+    }
 
     public func startLiveUpdates() {
         sdk.sync.start()
@@ -109,7 +126,7 @@ extension SharedScreenModelFactory: ScreenModelFactory {
     }
 
     public func makeOverview() -> any OverviewScreenModel {
-        SharedOverviewScreenModel(sdk.overviewViewModel())
+        SharedOverviewScreenModel(sdk.overviewViewModel(lasting: isOfWindow))
     }
 
     public func makeSearch() -> any SearchScreenModel {

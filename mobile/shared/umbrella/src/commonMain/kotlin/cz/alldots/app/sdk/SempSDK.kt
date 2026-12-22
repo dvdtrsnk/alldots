@@ -6,6 +6,8 @@ import cz.alldots.app.data.HttpSempProjectAgentRepository
 import cz.alldots.app.data.HttpSempRepository
 import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempStatusRepository
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.presentation.SempApprovalsViewModel
 import cz.alldots.app.presentation.SempBubbleViewModel
 import cz.alldots.app.presentation.SempChatsViewModel
@@ -16,13 +18,19 @@ import cz.alldots.app.presentation.SempStatusViewModel
 import cz.alldots.app.presentation.SempThreadStart
 import cz.alldots.app.presentation.SempThreadViewModel
 import cz.alldots.app.presentation.SempViewModelFactory
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.merge
 
 /**
  * The Semp part of [HomeSDK]: the chat, its history, the status of Semp, the runs of the agent, the approval requests,
  * the agent of a project and the bubble. Its session (what is staged on the bubble, which notices were closed) lives
  * as long as the SDK, that is, as long as the window. Every call creates a new ViewModel that the caller owns.
  */
-class SempSDK internal constructor(api: AuthenticatedApi) {
+class SempSDK internal constructor(
+    private val api: AuthenticatedApi,
+    private val sync: SyncChanges,
+    followsApprovals: Boolean = false,
+) {
     private val viewModels = SempViewModelFactory(
         HttpSempRepository(api),
         HttpSempStatusRepository(api),
@@ -32,7 +40,15 @@ class SempSDK internal constructor(api: AuthenticatedApi) {
         SempSession(),
         api.enabledAppModules,
         api.changes.events,
+        // The count is first answered with the kept one, and a new one behind it is told as a change of the window.
+        if (followsApprovals) merge(sync.changes(SyncTopic.APPROVALS), api.changes.events) else emptyFlow(),
     )
+
+    /**
+     * The same Semp with a session of its own, for one of several windows over one [HomeSDK]. Its bubble also counts
+     * the waiting requests again when the server reports a change of one, as such a window shows the count all the time.
+     */
+    fun forWindow(): SempSDK = SempSDK(api, sync, followsApprovals = true)
 
     /**
      * A conversation. [threadId] names the thread of [SempThreadStart.EXISTING]; [inboxItemId] the Inbox item of

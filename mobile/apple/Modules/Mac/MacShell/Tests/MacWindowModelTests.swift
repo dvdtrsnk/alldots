@@ -23,31 +23,31 @@ final class MacWindowModelTests: XCTestCase {
     func testAPageThatLeavesIsNotGoneBackToAndTheFirstOneLeavesTheStartPage() {
         let window = window(.inbox)
         window.open(.project(id: "p"))
-        window.tabNavigation.leave()
+        window.navigation(of: window.current).leave()
         XCTAssertEqual(history(window), [.inbox])
-        window.tabNavigation.leave()
+        window.navigation(of: window.current).leave()
         XCTAssertEqual(history(window), [.start])
     }
 
     func testAPageBehindLeavesOnItsOwnAndThePagesInFrontStay() throws {
         let window = window(.inbox)
         window.open(.recordings)
-        let list = window.current.context
+        let list = window.current
         window.open(.transcript(recordingId: "r"))
-        let transcript = window.current.context
+        let transcript = window.current
         window.newTab(.habits)
-        let habits = window.current.context
+        let habits = window.current
         window.newTab(.trash)
         window.open(.item(kind: .task, id: "t"), .peek)
-        let peek = try XCTUnwrap(window.activeTab.peek?.current.context)
-        MacNavigator(window.tabNavigation, page: list).leave()
+        let peek = try XCTUnwrap(window.activeTab.peek?.current)
+        window.navigation(of: list).leave()
         XCTAssertEqual(window.tabs[0].pages.entries.map(\.destination), [.inbox, .transcript(recordingId: "r")])
         XCTAssertEqual(window.tabs[0].pages.current.destination, .transcript(recordingId: "r"))
-        MacNavigator(window.tabNavigation, page: transcript).leave()
-        MacNavigator(window.tabNavigation, page: habits).leave()
+        window.navigation(of: transcript).leave()
+        window.navigation(of: habits).leave()
         XCTAssertEqual(pages(window), [.inbox, .start, .trash])
         XCTAssertNotNil(window.activeTab.peek)
-        MacNavigator(window.peekNavigation, page: peek).leave()
+        window.navigation(of: peek).leave()
         XCTAssertNil(window.activeTab.peek)
         XCTAssertEqual(window.current.destination, .trash)
     }
@@ -154,29 +154,25 @@ final class MacWindowModelTests: XCTestCase {
     }
 
     // MARK: - Panels
-    func testAPeekThatIsOpenedAsAPageGoesIntoTheTabUnderIt() {
+    func testALinkInThePeekStaysInThePeekAndALinkOutOfTheSempPanelOpensBesideIt() throws {
         let window = window(.tasks())
         window.open(.item(kind: .task, id: "t1"), .peek)
-        window.peekNavigation.closePeek()
-        window.peekNavigation.open(.item(kind: .task, id: "t1"), .current)
-        XCTAssertNil(window.activeTab.peek)
-        XCTAssertEqual(window.current.destination, .item(kind: .task, id: "t1"))
-    }
-
-    func testALinkInThePeekStaysInThePeekAndALinkOutOfTheSempPanelOpensBesideIt() {
-        let window = window(.tasks())
-        window.open(.item(kind: .task, id: "t1"), .peek)
-        window.peekNavigation.open(.item(kind: .event, id: "e1"), .current)
+        let task = try peekPage(window)
+        window.navigation(of: task).open(.item(kind: .event, id: "e1"), .current)
         XCTAssertEqual(window.activeTab.peek?.entries.map(\.destination), [
             .item(kind: .task, id: "t1"), .item(kind: .event, id: "e1")
         ])
         XCTAssertEqual(window.activeTab.peek?.current.context.canGoBack, true)
-        window.panelNavigation.open(.project(id: "p1"), .current)
+        window.showSemp()
+        let chat = try XCTUnwrap(window.panel?.current)
+        window.navigation(of: chat).open(.project(id: "p1"), .current)
         XCTAssertEqual(window.current.destination, .project(id: "p1"))
-        window.panelNavigation.open(.semp(.chats), .current)
+        window.navigation(of: chat).open(.semp(.chats), .current)
         XCTAssertEqual(window.panel?.current.destination, .semp(.chats))
-        window.peekNavigation.leave()
-        window.peekNavigation.leave()
+        window.goBack()
+        window.navigation(of: try peekPage(window)).leave()
+        XCTAssertEqual(window.activeTab.peek?.current === task, true)
+        window.navigation(of: task).leave()
         XCTAssertNil(window.activeTab.peek)
     }
 
@@ -186,7 +182,7 @@ final class MacWindowModelTests: XCTestCase {
         let chat = window.panel?.current.id
         window.toggleSemp()
         XCTAssertFalse(window.isSempOpen)
-        window.tabNavigation.showSemp(nil, about: [SempTarget(kind: .task, title: "Call")])
+        window.navigation(of: window.current).showSemp(nil, about: [SempTarget(kind: .task, title: "Call")])
         XCTAssertEqual(window.panel?.current.id, chat)
         XCTAssertEqual(window.sempObjects.take().map(\.title), ["Call"])
     }
@@ -243,11 +239,11 @@ final class MacWindowModelTests: XCTestCase {
         let window = window(.inbox)
         window.open(.project(id: "p"))
         window.current.context.describe(title: "Alldots", icon: MacPageIcon(symbol: "star"))
-        window.open(.item(kind: .task, id: "t"), .peek)
         window.newTab(.trash)
         window.togglePin(window.activeTabId)
         window.selectTab(number: 2)
         window.goBack()
+        window.open(.item(kind: .task, id: "t"), .peek)
         let stored = try JSONEncoder().encode(window.snapshot)
         let back = MacWindowModel(shell: nil, snapshot: try JSONDecoder().decode(MacWindowSnapshot.self, from: stored))
         XCTAssertEqual(pages(back), [.trash, .inbox])
@@ -256,6 +252,18 @@ final class MacWindowModelTests: XCTestCase {
         XCTAssertEqual(back.activeTab.peek?.current.destination, .item(kind: .task, id: "t"))
         back.goForward()
         XCTAssertEqual(back.current.context.displayTitle, "Alldots")
+    }
+
+    func testAWindowAndAPeekThisBuildCannotReadCostNothingElse() throws {
+        let json = #"""
+        [{"tabs":"?"},{"tabs":[{"pages":[{"destination":{"inbox":{}}}],"index":0,"peek":{"madeUp":{}},
+        "isPinned":false}],"active":0,"isSempOpen":false}]
+        """#
+        let windows = MacWindowSnapshot.windows(from: Data(json.utf8)).map { MacWindowModel(shell: nil, snapshot: $0) }
+        XCTAssertEqual(windows.map(pages), [[.inbox]])
+        XCTAssertNil(windows.first?.activeTab.peek)
+        let stored = try XCTUnwrap(MacWindowSnapshot.data(of: windows.map(\.snapshot)))
+        XCTAssertEqual(MacWindowSnapshot.windows(from: stored).count, 1)
     }
 
     func testAPageThisBuildCannotReadIsLeftOutOfARestoredTab() throws {
@@ -270,6 +278,8 @@ final class MacWindowModelTests: XCTestCase {
 
 // MARK: - Reading
 private extension MacWindowModelTests {
+
+    func peekPage(_ window: MacWindowModel) throws -> MacPageEntry { try XCTUnwrap(window.activeTab.peek?.current) }
 
     func window(_ destination: MacDestination) -> MacWindowModel {
         MacWindowModel(shell: nil, destination: destination)

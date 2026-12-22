@@ -9,6 +9,8 @@ struct MacSyncStatusRow: View {
     // MARK: - Dependencies
     @ObservedObject var store: ScreenStore<SyncStatusState, SyncStatusAction, Never>
     @State private var showsRefused = false
+    /// Whether changes wait longer than the moment every change takes.
+    @State private var showsWaiting = false
 
     // MARK: - Body
     var body: some View {
@@ -16,6 +18,10 @@ struct MacSyncStatusRow: View {
             if store.state.offline {
                 line("wifi.slash", offline).foregroundStyle(.secondary)
                     .accessibilityIdentifier(MacShellIdentifiers.syncOffline)
+            } else if showsWaiting {
+                line("arrow.up.circle", String(localized: "sync.waiting \(store.state.waiting)", bundle: .module))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(MacShellIdentifiers.syncWaiting)
             }
             if store.state.failed > 0 {
                 Button { showsRefused = true } label: {
@@ -27,6 +33,11 @@ struct MacSyncStatusRow: View {
             }
         }
         .animation(MacMetrics.animation, value: store.state)
+        .task(id: store.state.waiting > 0) {
+            showsWaiting = false
+            guard store.state.waiting > 0, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            showsWaiting = true
+        }
         .onChange(of: store.state.failed) { _, failed in if failed == 0 { showsRefused = false } }
     }
 }

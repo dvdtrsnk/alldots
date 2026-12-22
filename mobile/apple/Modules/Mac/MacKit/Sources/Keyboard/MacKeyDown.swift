@@ -76,7 +76,7 @@ extension View {
 
     /// Hands the keys pressed while this page is in front to `handle`, which answers whether it used the key. Nothing
     /// has to have the focus. Keys typed into a text (a `MacReadOnlyText` takes only those with ⌘), and keys pressed
-    /// while a sheet, a popover or the command palette is open or the page is behind another tab, never arrive.
+    /// while a sheet, a popover or a panel of the shell is open or the page is behind another tab, never arrive.
     /// `isEnabled` is for a page with several lists, of which one takes the keys.
     public func onMacKeyDown(
         isEnabled: Bool = true,
@@ -90,11 +90,14 @@ private struct MacKeyDownReader: NSViewRepresentable {
 
     let isEnabled: Bool
     let handle: @MainActor (MacKeyPress) -> Bool
+    @Environment(\.macPageIsCovered)
+    private var isCovered
 
     func makeNSView(context: Context) -> MacKeyDownView { MacKeyDownView() }
 
     func updateNSView(_ view: MacKeyDownView, context: Context) {
-        view.handle = isEnabled ? handle : nil
+        let isListening = isEnabled && !isCovered
+        view.handle = isListening ? handle : nil
     }
 }
 

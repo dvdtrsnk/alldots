@@ -137,8 +137,11 @@ iPhone and iPad app; the Mac app differs in this:
 - A page holds its shared screen model in a `ScreenStore`
   (`@StateObject(wrappedValue: ScreenStore(models.makeHabits()))`), follows it with
   `.observing(store) { effect in … }` and maps effects to the environment's
-  `MacNavigator`. The shell implements the navigator once per place (tab, peek,
-  Semp panel), so `.current` is the place the page is in. A click goes through
+  `MacNavigator`. The shell implements the navigator once per page
+  (`MacPlaceNavigation`), so `.current` is the place the page is in, and a page that
+  leaves when the server answers takes itself out of its tab, also when the person is
+  in another one by then. A link of a page its place no longer shows opens nothing.
+  A quick create panel has a navigator of its own (`MacCreateNavigation`). A click goes through
   `navigator.follow(_:)`, which reads the modifier keys: ⌘ a tab behind, ⌘⇧ a tab
   in front, ⌥ the peek.
 - `MacShellModel` is what the windows of the signed-in person share (the overview's
@@ -147,14 +150,25 @@ iPhone and iPad app; the Mac app differs in this:
   peek of a tab and the Semp panel. `MacPagesHost` keeps the pages shown last
   mounted, each in a hidden hosting view, so a tab comes back with its scroll and
   drafts; a page behind another one keeps observing and has
-  `macPageIsActive == false`. `MacWindows` stores the windows
+  `macPageIsActive == false`. The screen models a window hands its pages come from
+  `ScreenModelFactory.forWindow()`: the same data, but the objects given to Semp stay in
+  that window, and its overview, which the sidebar shows all the time, follows the unread
+  mail on the server (`HomeSDK.overviewViewModel(lasting)`). The peek belongs to the page it
+  was opened from: it goes behind with that page and comes back with it. The three places
+  of a window (page, peek, Semp panel) are always in the view and only hide, so no draft
+  goes when the window gets narrow. `MacWindows` stores the windows
   (`MacWindowSnapshot`) and opens them again after a relaunch.
 - A command of the page in front wins over an item of the menu bar with the same
-  keys. Focus a field that shows in a panel with `.macInitialFocus`.
+  keys. The commands of a page go with its view (`MacPageContext.removeCommands`), and they
+  rest while a panel of the shell, a sheet or another window is in front; ⌘⌫ and ⌘ with an
+  arrow are the text's while the person writes in one (`MacTextKeys`). Focus a field that shows in a panel with `.macInitialFocus`.
 - `.macPage(title:icon:breadcrumb:actions:menu:)` tells the tab its title and draws
   the page header, `.macCommands(_:)` puts the page's commands into the menu bar,
   `.onMacKeyDown` and `.macListKeys` take single keys, and `.macSempSubject(_:)`
-  says what "Ask about this page" is about. `MacStatusView` shows loading, empty and
+  says what "Ask about this page" is about, and `.macPageOrder(_:)` lists what the page
+  shows, so that the peek beside it can go to the next and the previous one (⌃⌘↓, ⌃⌘↑).
+  Two fingers to the side go back and forward (`MacSwipe`) where nothing under the
+  pointer scrolls to the side itself. `MacStatusView` shows loading, empty and
   failed, `MacReadingPage` a page to read and write on.
 - Tests script single models in `ScriptedScreenModelFactory` and record navigation
   with `RecordingMacNavigator`.
@@ -481,7 +495,8 @@ jittered) and raises every topic once after each successful connect. `item` and
 `relation` frames raise the `SyncTopic` of their database's canonical key (from
 `GET /api/schema`, read on each connect): `calendars`, `events` and `tasks` raise
 `CALENDAR`, `invitations` raises `INVITATIONS`, `mailboxes`, `folders` and `emails`
-raise `MAIL_ACCOUNTS`; `mailThread` invalidation frames raise `MAIL_THREADS`. An `item` or `relation` frame of any
+raise `MAIL_ACCOUNTS`; `mailThread` invalidation frames raise `MAIL_THREADS` and
+`approvalRequest` ones `APPROVALS`, which the Semp badge of the Mac app's sidebar follows (`SempSDK.forWindow`). An `item` or `relation` frame of any
 database but `mailboxes`, `folders`, `emails` and `threads`, and the invalidation frames of scope `doc`, `inboxCards`,
 `overview` and `badgeCounts`, raise `ITEMS`, which `HomeSDK` merges into the window's `ItemChanges` as its `elsewhere`
 flow: every screen that reloads after a write of its window reloads after such a change too, an open item reads its
@@ -907,7 +922,8 @@ The shared layer keeps the answers of the offline set, the pages and the write q
 read them again behind, answer the writes they show from the queue at once (with or without a connection) and send
 them in order behind, list the writes the server refused for the person to send again or discard, and keep the text of
 note pages; a read outside the offline set waits until the queue is sent, and a frame of the sync socket ends the
-offline state
+offline state. A read that asks for an answer while it is being read again behind has the request sent once more when a
+change overtook it, so the windows learn of the change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 

@@ -11,6 +11,10 @@ public final class MacPageEntry: Identifiable {
     public let id = UUID()
     public let context: MacPageContext
     public var destination: MacDestination { context.destination }
+    /// The pages in the peek that was opened from this page. It goes behind with its page and comes back with it.
+    var peek: MacPageStack?
+    /// The shell of the page, kept here because the page itself holds it weakly.
+    var navigation: MacPlaceNavigation?
 
     // MARK: - Init
     init(context: MacPageContext) {
@@ -65,6 +69,9 @@ struct MacPageStack {
         index = entries.count - 1
     }
 
+    /// Shows `entry` in the place of the current page.
+    mutating func replace(with entry: MacPageEntry) { entries[index] = entry }
+
     mutating func goBack() {
         if canGoBack { index -= 1 }
     }
@@ -73,19 +80,15 @@ struct MacPageStack {
         if canGoForward { index += 1 }
     }
 
-    /// Goes back from a page that has nothing to show any more, which leaves the history.
-    mutating func leave() {
-        guard canGoBack else { return }
-        entries.remove(at: index)
-        index -= 1
-    }
+    func contains(_ entry: MacPageEntry) -> Bool { entries.contains { $0 === entry } }
 
-    /// Takes the page of `context` out of the history. False when it is the one that shows and none is before it.
-    mutating func leave(_ context: MacPageContext) -> Bool {
-        guard let position = entries.firstIndex(where: { $0.context === context }) else { return true }
-        guard position != index || canGoBack else { return false }
-        entries.remove(at: position)
-        if position <= index { index -= 1 }
+    /// Takes `entry`, which has nothing to show any more, out of the history, going back when it is the current page.
+    /// False when there is nothing before it to go back to.
+    mutating func remove(_ entry: MacPageEntry) -> Bool {
+        guard let place = entries.firstIndex(where: { $0 === entry }) else { return true }
+        guard place != index || canGoBack else { return false }
+        entries.remove(at: place)
+        if place <= index { index -= 1 }
         return true
     }
 }
@@ -96,7 +99,11 @@ struct MacTab: Identifiable {
 
     let id: UUID
     var pages: MacPageStack
-    var peek: MacPageStack?
+    /// The peek beside the page the tab shows.
+    var peek: MacPageStack? {
+        get { pages.current.peek }
+        set { pages.current.peek = newValue }
+    }
     var isPinned: Bool
     /// The tab this one was opened from, which comes to the front when this one is closed right away.
     var opener: UUID?
@@ -104,9 +111,10 @@ struct MacTab: Identifiable {
     init(id: UUID = UUID(), pages: MacPageStack, peek: MacPageStack? = nil, isPinned: Bool = false) {
         self.id = id
         self.pages = pages
-        self.peek = peek
         self.isPinned = isPinned
+        if let peek { pages.current.peek = peek }
     }
 
-    var entries: [MacPageEntry] { pages.entries + (peek?.entries ?? []) }
+    /// The pages of the history, each with those of its peek.
+    var entries: [MacPageEntry] { pages.entries.flatMap { [$0] + ($0.peek?.entries ?? []) } }
 }

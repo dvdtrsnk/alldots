@@ -48,7 +48,7 @@ private fun namesWhatItShows(key: String): Boolean {
 
 /** The change a frame announces; a frame this client does not read may have changed anything. */
 internal fun SyncFrame?.keptChange(): KeptChange = when (this) {
-    null, SyncFrame.AppModulesChanged -> KeptChange.Everything
+    null, SyncFrame.AppModulesChanged, SyncFrame.ApprovalsChanged -> KeptChange.Everything
     is SyncFrame.DatabaseChanged -> itemId?.let { KeptChange.Naming(setOf(databaseId, it)) } ?: KeptChange.Everything
     is SyncFrame.PageChanged -> KeptChange.Naming(setOf(itemId))
     is SyncFrame.MailThreadChanged -> KeptChange.Naming(setOf(threadId))

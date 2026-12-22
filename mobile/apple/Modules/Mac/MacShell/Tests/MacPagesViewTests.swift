@@ -58,7 +58,7 @@ final class MacPagesViewTests: XCTestCase {
         weak var released: MacWindowModel?
         do {
             let model = MacWindowModel(shell: nil, destination: .inbox)
-            model.tabNavigation.open(.habits, .newTab)
+            model.open(.habits, .newTab)
             model.showSemp()
             released = model
         }

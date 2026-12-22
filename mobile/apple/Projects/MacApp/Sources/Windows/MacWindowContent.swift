@@ -8,6 +8,8 @@ final class MacWindowContent: ObservableObject {
 
     // MARK: - Published Properties
     @Published var model: MacWindowModel?
+    /// The password-reset link whose form shows over this window.
+    @Published var passwordReset: PasswordResetLink?
 
     // MARK: - Properties
     /// What to do once the window has its tabs: open the page of a clicked notification.

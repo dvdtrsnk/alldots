@@ -1,5 +1,6 @@
 import CoreKit
 @testable import MacKit
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -28,11 +29,66 @@ final class MacPageContextTests: XCTestCase {
         let watching = context.$commands.dropFirst().sink { _ in changes += 1 }
         defer { watching.cancel() }
         let command = { (title: String) in MacCommand("today", title: title, shortcut: MacShortcut("t")) {} }
-        context.setCommands([command("Today")])
-        context.setCommands([command("Today")])
+        let view = UUID()
+        context.setCommands([command("Today")], owner: view)
+        context.setCommands([command("Today")], owner: view)
         XCTAssertEqual(changes, 1)
-        context.setCommands([command("Tomorrow")])
+        context.setCommands([command("Tomorrow")], owner: view)
         XCTAssertEqual(changes, 2)
+    }
+
+    func testAPageMadeAnewReplacesTheCommandsOfTheOneBeforeAndTheOldViewTakesNoneOfThemAway() {
+        let context = MacPageContext(destination: .habits, placement: .tab)
+        let (old, new) = (UUID(), UUID())
+        var ran: [String] = []
+        let command = { (view: String) in MacCommand("today", title: "Today") { ran.append(view) } }
+        context.setCommands([command("old")], owner: old)
+        context.setCommands([command("new")], owner: new)
+        context.commands.first?.action()
+        XCTAssertEqual(ran, ["new"])
+        context.removeCommands(owner: old)
+        XCTAssertEqual(context.commands.count, 1)
+        context.removeCommands(owner: new)
+        XCTAssertTrue(context.commands.isEmpty)
+    }
+
+    func testAPageThatLeavesTheWindowTakesItsCommandsWithItAndIsLetGo() async throws {
+        let context = MacPageContext(destination: .habits, placement: .tab)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        weak var model: Model?
+        try await { @MainActor in
+            let made = Model()
+            model = made
+            let page = CommandPage(model: made).environment(\.macPageContext, context)
+            window.contentView = NSHostingView(rootView: page)
+            window.orderFrontRegardless()
+            try await self.wait { !context.commands.isEmpty }
+        }()
+        window.contentView = nil
+        try await wait { context.commands.isEmpty && model == nil }
+        window.close()
+    }
+
+    private func wait(_ holds: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !holds() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(holds())
+    }
+
+    private final class Model: ObservableObject {}
+
+    private struct CommandPage: View {
+
+        @StateObject var model: Model
+        @Environment(\.macPageContext)
+        private var context
+
+        init(model: Model) { _model = StateObject(wrappedValue: model) }
+
+        var body: some View {
+            Color.clear.macCommands([MacCommand("today", title: "Today") { _ = (model, context) }])
+        }
     }
 
     func testOneConversationTakesTheObjectsThatWaitAndAnObjectWaitsOnce() {

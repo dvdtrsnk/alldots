@@ -37,7 +37,7 @@ final class MacAppComposition: ObservableObject {
     // MARK: - Published Properties
     /// What the windows of the person signed in share; nil while nobody is.
     @Published private(set) var shell: MacShellModel?
-    /// The password-reset link whose form shows over the key window.
+    /// The password-reset link whose form waits for a window to show over.
     @Published var passwordReset: PasswordResetLink?
 
     // MARK: - Properties
@@ -129,6 +129,8 @@ private extension MacAppComposition {
             undo.manager.removeAllActions()
             openWork.sessionEnded()
             shell?.forgetPerson()
+            // Also when the session ended while the app was not running and no shell was made.
+            MacRecents.forget(in: defaults)
             shell = nil
             person = nil
             await notifications.signedOut()

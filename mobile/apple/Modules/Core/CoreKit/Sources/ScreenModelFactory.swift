@@ -5,6 +5,12 @@ import Foundation
 @MainActor
 public protocol ScreenModelFactory: AnyObject, Sendable {
 
+    // MARK: - Windows
+    /// The same screen models over the same data for one of several windows of an app that shares one factory: the
+    /// objects given to Semp in one of them are not in the others. Such a window shows the overview all the time, so
+    /// its overview follows the mail on the server too.
+    func forWindow() -> any ScreenModelFactory
+
     // MARK: - Live updates
     /// Connects the scene's sync socket with the signed-in session and keeps it connected, so the calendar, the
     /// invitations and the mailboxes show what the server changed; signed out, it does nothing. Calling it while the
@@ -116,4 +122,10 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     func makeRecorder(eventId: String?) -> any RecorderScreenModel
     func makeTranscript(transcriptId: String) -> any TranscriptScreenModel
     func makeMeeting(eventId: String) -> any MeetingScreenModel
+}
+
+// MARK: - Defaults
+extension ScreenModelFactory {
+
+    public func forWindow() -> any ScreenModelFactory { self }
 }

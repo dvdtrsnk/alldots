@@ -29,6 +29,9 @@ internal sealed interface SyncFrame {
     /** An `invalidate` frame of scope `inboxCards`, `overview` or `badgeCounts`: a summary of items changed. */
     data object SummaryChanged : SyncFrame
 
+    /** An `invalidate` frame of scope `approvalRequest`: a request of Semp was made or decided. */
+    data object ApprovalsChanged : SyncFrame
+
     /** An `invalidate` frame of scope `appModules`: an app module was switched on or off, by any device. */
     data object AppModulesChanged : SyncFrame
 }
@@ -75,6 +78,7 @@ internal fun SyncFrame.topics(databaseKeys: Map<String, String>?): Set<SyncTopic
     is SyncFrame.Notified -> TOPICS_BY_NOTIFICATION_KIND[kind].orEmpty()
     is SyncFrame.MailThreadChanged -> setOf(SyncTopic.MAIL_THREADS)
     is SyncFrame.PageChanged, SyncFrame.SummaryChanged -> setOf(SyncTopic.ITEMS)
+    SyncFrame.ApprovalsChanged -> setOf(SyncTopic.APPROVALS)
     SyncFrame.AppModulesChanged -> SyncTopic.entries.toSet()
 }
 
@@ -105,6 +109,7 @@ private fun frameOf(root: JsonObject): SyncFrame? =
             "mailThread" -> root.text("threadId")?.let(SyncFrame::MailThreadChanged)
             "doc" -> docFrame(root)
             "inboxCards", "overview", "badgeCounts" -> SyncFrame.SummaryChanged
+            "approvalRequest" -> SyncFrame.ApprovalsChanged
             "appModules" -> SyncFrame.AppModulesChanged
             else -> null
         }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -255,6 +256,22 @@ class OverviewViewModelTest : MainDispatcherTest() {
         assertEquals(7, vm.state.value.mailUnread)
         vm.close()
     }
+
+    @Test fun `the overview of a lasting window follows the mail once a burst of its changes is over`() =
+        runTest(dispatcher) {
+            val mail = MutableSharedFlow<Unit>(extraBufferCapacity = 5)
+            val repository = ScriptedOverviewRepository({ CONTENT }, { CONTENT })
+            val factory = overviewFactory(overview = repository, auth = SIGNED_IN, mailChanges = mail)
+            val lasting = factory.lastingOverviewViewModel()
+            val passing = factory.overviewViewModel()
+            runCurrent()
+            assertEquals(2, repository.calls)
+            repeat(5) { mail.emit(Unit) }
+            advanceUntilIdle()
+            assertEquals(3, repository.calls)
+            lasting.close()
+            passing.close()
+        }
 
     @Test fun `an app module counts as off until the window reports it on and follows every switch after that`() =
         runTest(dispatcher) {
