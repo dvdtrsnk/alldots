@@ -11,6 +11,16 @@ enum DatabaseKey {
     static let books = "books"
     static let movies = "movies"
 
+    /// The database the items of the relation `propertyKey` are in.
+    static func named(byRelation propertyKey: String) -> String {
+        switch propertyKey {
+        case "project", "parent": projects
+        case "company": companies
+        case "watchedWith": people
+        default: propertyKey
+        }
+    }
+
     /// Books and films, whose items have a cover, a status, stars and notes.
     static func isMedia(_ key: String?) -> Bool {
         key == books || key == movies

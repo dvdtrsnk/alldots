@@ -30,13 +30,15 @@ struct TargetPill: View {
 
     // MARK: - Dependencies
     let target: FieldTarget
+    /// The property that holds the item: it tells the database of one that was just chosen, whose own is not read yet.
+    var propertyKey: String?
     var isHovering = false
 
     // MARK: - Body
     var body: some View {
         let tint = Color(macHex: target.color)
         HStack(spacing: 5) {
-            Image(systemName: MacSymbols.database(target.databaseKey))
+            Image(systemName: MacSymbols.database(target.databaseKey ?? propertyKey.map(DatabaseKey.named(byRelation:))))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(tint ?? Color.secondary)
             Text(verbatim: target.title.isEmpty ? String(localized: "item.untitled", bundle: .module) : target.title)

@@ -200,7 +200,7 @@ private extension PropertyRow {
         case .targets(let targets):
             FlowLayout(spacing: 5) {
                 ForEach(targets, id: \.id) { target in
-                    TargetButton(target: target) {
+                    TargetButton(target: target, propertyKey: field.propertyKey) {
                         navigator.follow(.item(id: target.id, databaseKey: target.databaseKey))
                     }
                 }
@@ -273,11 +273,12 @@ private extension PropertyRow {
 private struct TargetButton: View {
 
     let target: FieldTarget
+    let propertyKey: String
     let open: () -> Void
     @State private var isHovering = false
 
     var body: some View {
-        Button(action: open) { TargetPill(target: target, isHovering: isHovering) }
+        Button(action: open) { TargetPill(target: target, propertyKey: propertyKey, isHovering: isHovering) }
             .buttonStyle(.plain)
             .pointerStyle(.link)
             .onHover { isHovering = $0 }

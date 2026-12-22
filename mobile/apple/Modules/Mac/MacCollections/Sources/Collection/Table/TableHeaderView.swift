@@ -11,6 +11,8 @@ struct TableHeaderView: View {
     let table: CollectionTable
     let columns: [TableColumn]
     let titleWidth: CGFloat
+    /// How far the table is scrolled to the side, which the title's name does not follow.
+    let scrolledX: CGFloat
     @Binding var preferences: TableColumnPreferences
     let databaseKey: String?
     let sort: (ColumnSort?) -> Void
@@ -23,8 +25,13 @@ struct TableHeaderView: View {
     // MARK: - Body
     var body: some View {
         HStack(spacing: 0) {
-            Color.clear.frame(width: TableMetrics.gutter)
-            cell(key: TableCursor.title, name: table.titleName, symbol: "textformat", width: titleWidth)
+            HStack(spacing: 0) {
+                Color.clear.frame(width: TableMetrics.gutter)
+                cell(key: TableCursor.title, name: table.titleName, symbol: "textformat", width: titleWidth)
+            }
+            .background { MacColors.page.padding(.leading, -CollectionMetrics.margin) }
+            .offset(x: scrolledX)
+            .zIndex(2)
             ForEach(columns) { column in
                 cell(
                     key: column.id,

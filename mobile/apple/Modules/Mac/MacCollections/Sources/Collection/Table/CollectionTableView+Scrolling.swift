@@ -19,8 +19,15 @@ extension CollectionTableView {
             width = columns[place].width
         }
         let visible = viewport.visible
+        // The title stays over the leading part of the table, so a cell under it is not in sight.
+        let pinned = CollectionMetrics.margin + TableMetrics.gutter + preferences.titleWidth
         let target = CGPoint(
-            x: TableViewport.offset(visible.minX, length: visible.width, toShow: left, left + width),
+            x: cell.column == TableCursor.title ? visible.minX : TableViewport.offset(
+                visible.minX + pinned,
+                length: visible.width - pinned,
+                toShow: left,
+                left + width
+            ) - pinned,
             y: TableViewport.offset(visible.minY, length: visible.height, toShow: top, top + TableMetrics.rowHeight)
         )
         if target != visible.origin { position.scrollTo(point: target) }

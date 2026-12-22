@@ -25,7 +25,7 @@ struct FieldValueView: View {
         case .choices(let options):
             pills { ForEach(options, id: \.key) { ValuePill(option: $0) } }
         case .targets(let targets):
-            pills { ForEach(targets, id: \.id) { TargetPill(target: $0) } }
+            pills { ForEach(targets, id: \.id) { TargetPill(target: $0, propertyKey: propertyKey) } }
         case .number(let number) where propertyKey == RatingStars.propertyKey:
             if let rating = RatingStars.rating(of: number) { RatingStars(rating: rating) }
         case .number(let number) where propertyKey == "year":

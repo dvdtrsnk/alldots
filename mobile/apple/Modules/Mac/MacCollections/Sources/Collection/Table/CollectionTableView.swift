@@ -76,6 +76,7 @@ extension CollectionTableView {
                     table: table,
                     columns: columns,
                     titleWidth: preferences.titleWidth,
+                    scrolledX: scrolledX,
                     preferences: $preferences,
                     databaseKey: databaseKey,
                     sort: { page.send(.table(.sort($0))) }
@@ -129,6 +130,10 @@ extension CollectionTableView {
             edit: state.sectionsMovable && section.kind == .option ? { panels.editing = section.id } : nil
         )
         .sectionPanels(section, state: state, panels: $panels, page: page)
+        .visualEffect { content, geometry in
+            let still = CollectionMetrics.margin + TableMetrics.gutter - 22
+            return content.offset(x: max(still - geometry.frame(in: .scrollView).minX, 0))
+        }
         .padding(.leading, TableMetrics.gutter - 22)
         .padding(.bottom, 2)
         .frame(height: TableMetrics.headingHeight, alignment: .bottom)

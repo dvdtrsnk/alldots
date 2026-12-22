@@ -54,8 +54,11 @@ struct TableRowView<Editor: View>: View, Equatable {
     // MARK: - Body
     var body: some View {
         HStack(spacing: 0) {
-            selectionBox
-            titleCell
+            HStack(spacing: 0) {
+                selectionBox
+                titleCell
+            }
+            .stickyTitle(fill: fill)
             ForEach(columns) { column in valueCell(column) }
             Spacer(minLength: 0)
         }
@@ -269,6 +272,22 @@ private extension TableRowView {
         case .link(let url): url
         default: FieldFormat().text(for: content) ?? ""
         }
+    }
+}
+
+// MARK: - Sticky title
+extension View {
+
+    /// Keeps the title of a row in sight while the table is scrolled to the side: it stays at the leading edge, over
+    /// the cells that go under it.
+    func stickyTitle(fill: Color) -> some View {
+        background {
+            MacColors.page.overlay { fill }.padding(.leading, -CollectionMetrics.margin)
+        }
+        .visualEffect { content, geometry in
+            content.offset(x: max(CollectionMetrics.margin - geometry.frame(in: .scrollView).minX, 0))
+        }
+        .zIndex(1)
     }
 }
 
