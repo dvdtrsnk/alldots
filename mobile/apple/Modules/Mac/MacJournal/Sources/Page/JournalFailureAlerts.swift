@@ -36,7 +36,7 @@ struct JournalFailureAlerts: ViewModifier {
     }
 
     private var dismiss: some View {
-        Button(role: .cancel) {} label: { Text("journal.problem.dismiss", bundle: .module) }
+        Button {} label: { Text("journal.problem.dismiss", bundle: .module) }
     }
 
     /// Whether the alert of `failure` shows; closing it calls `close`.

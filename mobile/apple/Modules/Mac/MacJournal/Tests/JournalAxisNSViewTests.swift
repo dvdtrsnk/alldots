@@ -51,6 +51,20 @@ final class JournalAxisNSViewTests: XCTestCase {
         XCTAssertEqual(axis.cursor, target + 40)
     }
 
+    func testTheCapsuleGrowsOntoANewSelectionOnlyWithoutReduceMotion() throws {
+        for reducesMotion in [false, true] {
+            let axis = makeAxis(selection: march)
+            axis.reducesMotion = reducesMotion
+            let april = JournalSelection(kind: .month, start: "2026-04-01")
+            axis.update(rows: rows(2024...2028, selected: april), selection: april, today: "2026-12-21")
+            let faces = axis.rowViews[1].shown.values
+            let face = try XCTUnwrap(faces.first { $0.cell?.start == april.start })
+            XCTAssertEqual(face.pill.opacity, 1)
+            XCTAssertEqual(face.pill.animationKeys() == nil, reducesMotion)
+            XCTAssertEqual(face.text.actions?["contents"] is NSNull, reducesMotion, "Nor does its text fade")
+        }
+    }
+
     // MARK: - Dragging
     func testADragGoesOnFromWhereItIsWhenTheWindowMovesUnderThePointer() throws {
         let axis = makeAxis(selection: march)
@@ -149,10 +163,14 @@ final class JournalAxisNSViewTests: XCTestCase {
         return axis
     }
 
-    private func rows(_ years: ClosedRange<Int>) -> [JournalAxisRow] {
-        [
+    private func rows(_ years: ClosedRange<Int>, selected: JournalSelection? = nil) -> [JournalAxisRow] {
+        let year = selected.flatMap { Int($0.start.prefix(4)) }
+        let month = selected.flatMap { Int($0.start.dropFirst(5).prefix(2)) }
+        return [
             .years(years),
-            JournalAxisRow(kind: .month, cells: years.flatMap { JournalAxisRow.months(year: $0).cells })
+            JournalAxisRow(kind: .month, cells: years.flatMap {
+                JournalAxisRow.months(year: $0, selected: $0 == year ? month : nil).cells
+            })
         ]
     }
 }

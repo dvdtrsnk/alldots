@@ -50,6 +50,7 @@ private extension JournalCaptureRow {
                 .lineLimit(1...8)
                 .focused($isWriting)
                 .onSubmit(send)
+                .accessibilityLabel(Text("journal.capture.placeholder", bundle: .module))
                 .accessibilityIdentifier(MacJournalIdentifiers.captureText)
                 attachMenu
                 sendButton
@@ -100,7 +101,9 @@ private extension JournalCaptureRow {
         .captureMenu()
         .disabled(capture.state.sending)
         .macHelp(Text("journal.capture.type", bundle: .module))
-        .accessibilityValue(Text(verbatim: pickedType?.label ?? ""))
+        .accessibilityValue(
+            pickedType.map { Text(verbatim: $0.label) } ?? Text("journal.capture.noType", bundle: .module)
+        )
         .accessibilityIdentifier(MacJournalIdentifiers.captureType)
     }
 
