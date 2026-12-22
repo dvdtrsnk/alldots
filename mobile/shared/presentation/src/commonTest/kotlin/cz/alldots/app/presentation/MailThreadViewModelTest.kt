@@ -9,9 +9,12 @@ import cz.alldots.app.domain.MailNamedRef
 import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.MailThreadTask
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -34,6 +37,25 @@ class MailThreadViewModelTest : MainDispatcherTest() {
             mailMessage("dr", purpose = "drafts"),
         ),
     )
+
+    @Test fun `a thread that stays open follows its changes without marking itself read`() = runTest(dispatcher) {
+        for ((follows, reads) in listOf(true to 2, false to 1)) {
+            val sync = SyncChanges()
+            val unread = mailDetail(unread = true)
+            val mail = ScriptedMailRepository(thread = MailCall(mailContent(mailDetail()), mailContent(unread)))
+            val vm = MailViewModelFactory(
+                mail, mail, ScriptedMailDraftRepository(), ScriptedMailboxRepository(), mail, mail, sync = sync,
+            ).threadViewModel("t1", followsChanges = follows)
+            runCurrent()
+            val marks = mail.read.count
+            sync.raise(setOf(SyncTopic.MAIL_THREADS))
+            advanceTimeBy(REMOTE_REFRESH_DELAY_MILLIS + 1)
+            runCurrent()
+            assertEquals(reads, mail.thread.count)
+            assertEquals(marks, mail.read.count)
+            vm.close()
+        }
+    }
 
     @Test fun `a quiet reload tells no failure and closes a thread that is gone`() = runTest(dispatcher) {
         val mail = ScriptedMailRepository(

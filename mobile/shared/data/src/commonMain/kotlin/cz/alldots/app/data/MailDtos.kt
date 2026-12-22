@@ -203,6 +203,7 @@ internal data class MailDraftDto(
     val version: String,
     val attachments: List<MailDraftAttachmentDto> = emptyList(),
     val updatedAt: String = "",
+    val sentAt: String? = null,
 )
 
 @Serializable

@@ -91,6 +91,7 @@ internal fun MailDraftDto.toDomain() = MailDraft(
     version = version,
     attachments = attachments.map { MailDraftAttachment(it.fileItemId, it.filename, it.byteSize) },
     updatedAt = updatedAt,
+    isSent = sentAt != null,
 )
 
 internal fun MailMailboxDto.toDomain() = MailAccount(

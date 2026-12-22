@@ -80,7 +80,7 @@ private extension MailMessageView {
     }
 
     @ViewBuilder var menu: some View {
-        Button { composer(to: message.fromAddress) } label: {
+        Button { composer(.new, MailLetter(recipients: [message.fromAddress])) } label: {
             Text(verbatim: mailText("mail.compose.toPerson", message.fromName))
         }
         Button {
@@ -141,7 +141,7 @@ private extension MailMessageView {
     }
 
     func open(_ url: URL) {
-        if let address = MailLink.address(url) { composer(to: address) } else { openURL(url) }
+        if let letter = MailLink.letter(url) { composer(.new, letter) } else { openURL(url) }
     }
 
     @ViewBuilder var preview: some View {

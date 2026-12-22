@@ -53,7 +53,7 @@ struct MailComposeStatus: View {
 
     private var failure: String? {
         if state.sendPhase == .failed { return state.sendFailure.sendMessage(refusal: state.sendRefusal) }
-        if state.savePhase == .failed { return state.saveFailure.draftMessage(refusal: state.saveRefusal) }
+        if state.savePhase == .failed { return state.saveRefusal?.message ?? mailText("mail.compose.saveFailed") }
         if state.discardFailed { return mailText("mail.compose.discardFailed") }
         if state.invalidAddress { return mailText("mail.compose.to.invalid") }
         return hasFailedFile ? mailText("mail.compose.file.failed") : nil

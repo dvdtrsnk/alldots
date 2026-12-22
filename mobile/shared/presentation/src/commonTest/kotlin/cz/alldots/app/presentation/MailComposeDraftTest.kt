@@ -4,7 +4,10 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftAttachment
+import cz.alldots.app.domain.MailDraftMode
 import cz.alldots.app.domain.MailOutcome
+import cz.alldots.app.domain.MailPrefill
 import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
@@ -23,8 +26,10 @@ private val FILE = MailComposeFile("plan.pdf", "application/pdf", "b2JzYWg=")
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailComposeDraftTest : MainDispatcherTest() {
     private fun viewModel(drafts: ScriptedMailDraftRepository, start: MailComposeStart = MailComposeStart.New) =
-        ScriptedMailRepository().let { MailViewModelFactory(it, it, drafts, ScriptedMailboxRepository(), it, it) }
-            .composeViewModel(start)
+        ScriptedMailRepository().let { MailViewModelFactory(it, it, drafts, mailboxes, it, it) }.composeViewModel(start)
+
+    private val mailboxes =
+        ScriptedMailboxRepository(list = MailCall(mailContent(listOf(mailAccount("m1"), mailAccount("m2")))))
 
     private fun MailComposeViewModel.files() = state.value.attachments.map { it.filename to it.phase }
 
@@ -266,4 +271,63 @@ class MailComposeDraftTest : MainDispatcherTest() {
             assertEquals(listOf(MailRecipient("Eva", "eva@x.cz")), vm.state.value.bcc)
             vm.close()
         }
+
+    @Test fun `another sender makes the draft again in the other mailbox with its files`() = runTest(dispatcher) {
+        val forward = mailDraft(MailDraftMode.FORWARD, files = listOf("f1", "f2"))
+        fun moved(version: String, vararg files: Pair<String, String>) = forward.copy(
+            id = "d2",
+            mailboxId = "m2",
+            version = version,
+            attachments = files.map { (id, name) -> MailDraftAttachment(id, name, 10) },
+        )
+        val drafts = ScriptedMailDraftRepository(
+            read = MailCall(mailContent(forward)),
+            // The server gives the forward files of its own: one that is still wanted and one taken off before.
+            prefilled = MailCall(mailDone(moved("w1", "g1" to "f1.pdf", "g9" to "gone.pdf"))),
+            update = MailCall(mailDone(moved("w2", "g1" to "f1.pdf", "g9" to "gone.pdf"))),
+            attachStored = MailCall(mailDone(moved("w3", "g1" to "f1.pdf", "g9" to "gone.pdf", "g2" to "f2.pdf"))),
+            detach = MailCall(mailDone(moved("w4", "g1" to "f1.pdf", "g2" to "f2.pdf"))),
+        )
+        val vm = viewModel(drafts, MailComposeStart.Draft("d1"))
+        runCurrent()
+        vm.onAction(MailComposeAction.SelectSender("m2"))
+        vm.onAction(MailComposeAction.SaveDraft("S", "T", close = false))
+        runCurrent()
+        assertEquals(MailDraftSavePhase.SAVED, vm.state.value.savePhase)
+        assertEquals(MailPrefill("m2", MailDraftMode.FORWARD, "e3", body = ""), drafts.prefilled.asked.single())
+        val (id, version, fields) = drafts.update.asked.single()
+        assertEquals(listOf("d2", "w1", "m2", "T"), listOf(id, version, fields.mailboxId, fields.body))
+        assertEquals(listOf("d2" to "f2"), drafts.attachStored.asked)
+        assertEquals(listOf("d1"), drafts.discard.asked)
+
+        vm.state.value.attachments.map { it.id }.forEach { vm.onAction(MailComposeAction.RemoveAttachment(it)) }
+        runCurrent()
+        assertEquals(listOf("d2" to "g9", "d2" to "g1", "d2" to "g2"), drafts.detach.asked)
+        vm.onAction(MailComposeAction.Send("S", "T"))
+        runCurrent()
+        assertEquals(listOf("d2"), drafts.send.asked)
+        vm.close()
+    }
+
+    @Test fun `a draft that cannot be made again for another sender stays where it was`() = runTest(dispatcher) {
+        val note = mailDraft(files = listOf("f1"))
+        val drafts = ScriptedMailDraftRepository(
+            read = MailCall(mailContent(note)),
+            create = MailCall(mailDone(note.copy(id = "d2", mailboxId = "m2", attachments = emptyList()))),
+            attachStored = MailCall(mailFailure(FailureKind.UNAVAILABLE)),
+        )
+        val vm = viewModel(drafts, MailComposeStart.Draft("d1"))
+        runCurrent()
+        vm.onAction(MailComposeAction.SelectSender("m2"))
+        vm.onAction(MailComposeAction.Send("S", "T"))
+        runCurrent()
+        assertEquals(MailSendPhase.FAILED, vm.state.value.sendPhase)
+        assertEquals(listOf("d2"), drafts.discard.asked)
+        assertEquals(0, drafts.send.count)
+        vm.onAction(MailComposeAction.SelectSender("m1"))
+        vm.onAction(MailComposeAction.Send("S", "T"))
+        runCurrent()
+        assertEquals(listOf("d1"), drafts.update.asked.map { it.first })
+        vm.close()
+    }
 }

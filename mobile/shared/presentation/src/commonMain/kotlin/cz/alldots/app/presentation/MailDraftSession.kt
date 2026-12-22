@@ -21,6 +21,9 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
     var draft: MailDraft? = null
         private set
 
+    /** The Files items of the draft by those the screen knows them by, which a move to another mailbox changes. */
+    private var copies = emptyMap<String, String>()
+
     /** Whether the draft was made only for this screen, so that leaving without sending it discards it. */
     var isTemporary = false
         private set
@@ -72,7 +75,7 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
 
     suspend fun detach(fileItemId: String): MailWrite<MailDraft> = writes.withLock {
         val existing = draft ?: return MailWrite.Failed(null)
-        changing { drafts.detach(existing.id, fileItemId) }
+        changing { drafts.detach(existing.id, copies[fileItemId] ?: fileItemId) }
     }
 
     /** Discards the draft once the writes before it are done, and answers whether it is gone. */
@@ -84,12 +87,27 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
         return mailAttempt { drafts.discard(unsent.id) } is RepositoryResult.Content
     }
 
-    /** Updates the draft, or makes one of a blank message. */
+    /** Updates the draft, or makes one of a blank message; for another mailbox it is made again there. */
     private suspend fun store(fields: MailDraftFields): MailWrite<MailDraft> {
         val existing = draft
-        if (existing != null) return changing { drafts.update(existing.id, existing.version, fields) }
-        return changing { drafts.create(fields, threadId = null) }.also { if (it is MailWrite.Done) isTemporary = true }
+        return when {
+            existing == null -> changing { drafts.create(fields, threadId = null) }
+                .also { if (it is MailWrite.Done) isTemporary = true }
+            existing.mailboxId != fields.mailboxId -> move(existing, fields)
+            else -> changing { drafts.update(existing.id, existing.version, fields) }
+        }
     }
+
+    private suspend fun move(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> =
+        when (val moved = MailDraftMove(drafts).move(old, fields)) {
+            is MailWrite.Done -> {
+                val taken = moved.value.files
+                copies = copies.mapValues { (_, id) -> taken[id] ?: id } + taken
+                draft = moved.value.draft
+                MailWrite.Done(moved.value.draft)
+            }
+            is MailWrite.Failed -> moved
+        }
 
     private suspend fun changing(
         write: suspend () -> RepositoryResult<MailOutcome<MailDraft>>,

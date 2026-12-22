@@ -161,6 +161,8 @@ internal class ScriptedMailDraftRepository(
     val discard: MailCall<String, Unit> = MailCall(mailContent(Unit)),
     val attach: MailCall<Pair<String, MailDraftFile>, MailOutcome<MailDraft>> =
         MailCall(mailDone(mailDraft(version = "v3", files = listOf("f1")))),
+    val attachStored: MailCall<Pair<String, String>, MailOutcome<MailDraft>> =
+        MailCall(mailDone(mailDraft(version = "v3", files = listOf("f1")))),
     val detach: MailCall<Pair<String, String>, MailOutcome<MailDraft>> = MailCall(mailDone(mailDraft(version = "v4"))),
     val unsent: MailCall<Unit, List<MailDraft>> = MailCall(mailContent(listOf(mailDraft()))),
     val send: MailCall<String, MailOutcome<MailSentDraft>> = MailCall(mailDone(MailSentDraft("d1", "t1", "Gmail"))),
@@ -181,6 +183,8 @@ internal class ScriptedMailDraftRepository(
     override suspend fun discard(draftId: String) = discard.answer(draftId)
 
     override suspend fun attach(draftId: String, file: MailDraftFile) = attach.answer(draftId to file)
+
+    override suspend fun attachStored(draftId: String, fileItemId: String) = attachStored.answer(draftId to fileItemId)
 
     override suspend fun detach(draftId: String, fileItemId: String) = detach.answer(draftId to fileItemId)
 

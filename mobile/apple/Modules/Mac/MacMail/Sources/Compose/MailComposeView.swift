@@ -51,6 +51,7 @@ struct MailComposeView: View {
             }
             .task(id: composition.isWritable) { if composition.isWritable { await begin() } }
             .onChange(of: composition.isSeeded, initial: true) { _, isSeeded in if isSeeded { showUsedCopies() } }
+            .onChange(of: state.ccRecipients.isEmpty) { _, _ in showUsedCopies() }
             .onChange(of: state.sendPhase) { _, phase in if phase == .sent { closeAfterSending() } }
             .onChange(of: session.closeRequests) { _, _ in leave() }
             .onChange(of: title, initial: true) { _, new in onTitle(new) }

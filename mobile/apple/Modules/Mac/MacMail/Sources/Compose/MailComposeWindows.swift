@@ -31,11 +31,11 @@ final class MailComposeWindows: NSObject {
 
     // MARK: - Methods
     /// Opens a window on `start`, or brings the one that writes the same draft to the front.
-    func open(_ start: MailComposeStart, address: String?, models: any ScreenModelFactory) {
+    func open(_ start: MailComposeStart, letter: MailLetter, models: any ScreenModelFactory) {
         if case .draft = start, let window = editors.first(where: { $0.value.composition.start == start })?.key {
             return window.makeKeyAndOrderFront(nil)
         }
-        show(following(MailComposition(start: start, address: address, models: models)))
+        show(following(MailComposition(start: start, letter: letter, models: models)))
     }
 
     /// Counts `composition` as open work for as long as it lives, and hands it back.

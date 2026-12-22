@@ -68,7 +68,12 @@ final class MailBodyDocumentTests: XCTestCase {
         ] {
             XCTAssertEqual(MailLink.opens(try XCTUnwrap(URL(string: link))), opens, link)
         }
-        XCTAssertEqual(MailLink.address(try XCTUnwrap(URL(string: "mailto:a@x.cz?subject=S"))), "a@x.cz")
-        XCTAssertNil(MailLink.address(try XCTUnwrap(URL(string: "https://x.cz"))))
+        let link = "mailto:a@x.cz,b@x.cz?Subject=Odhl%C3%A1sit%20odb%C4%9Br&cc=c@x.cz&bcc=d@x.cz"
+            + "&body=Ahoj%0D%0AEva&attach=/etc/passwd"
+        XCTAssertEqual(MailLink.letter(try XCTUnwrap(URL(string: link))), MailLetter(
+            recipients: ["a@x.cz", "b@x.cz"], copies: ["c@x.cz"], subject: "Odhlásit odběr", body: "Ahoj\nEva"
+        ))
+        XCTAssertEqual(MailLink.letter(try XCTUnwrap(URL(string: "mailto:"))), MailLetter())
+        XCTAssertNil(MailLink.letter(try XCTUnwrap(URL(string: "https://x.cz"))))
     }
 }

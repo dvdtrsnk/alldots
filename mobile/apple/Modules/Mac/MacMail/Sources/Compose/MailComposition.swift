@@ -13,8 +13,8 @@ final class MailComposition: ObservableObject {
     // MARK: - Dependencies
     let start: MailComposeStart
     let store: MailComposeStore
-    /// Who a new message is for.
-    private let address: String?
+    /// What a new message starts with.
+    private let letter: MailLetter
 
     // MARK: - Published Properties
     @Published var subject = ""
@@ -37,9 +37,11 @@ final class MailComposition: ObservableObject {
     private var changes: Set<AnyCancellable> = []
 
     // MARK: - Init
-    init(start: MailComposeStart, address: String? = nil, models: any ScreenModelFactory) {
+    init(start: MailComposeStart, letter: MailLetter = MailLetter(), models: any ScreenModelFactory) {
         self.start = start
-        self.address = address
+        self.letter = letter
+        subject = letter.subject
+        text = letter.body
         if case .draft = start { isInDrafts = true } else { isInDrafts = false }
         store = ScreenStore(models.makeMailCompose(start: start))
         // Nothing has to come for a blank message, so the person writes while the accounts are read.
@@ -173,7 +175,8 @@ private extension MailComposition {
             isReady = true
             if !isSeeded { seed(state) }
             stored.senderId = state.senderId
-            if let address { store.send(.addAddress(address, field: .primary)) }
+            letter.recipients.forEach { store.send(.addAddress($0, field: .primary)) }
+            letter.copies.forEach { store.send(.addAddress($0, field: .copy)) }
         }
         if state.sendPhase == .sent { isFinished = true }
         if state.savePhase == .saved, let written = saving {
