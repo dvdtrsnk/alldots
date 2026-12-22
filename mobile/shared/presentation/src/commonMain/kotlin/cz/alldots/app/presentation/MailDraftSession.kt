@@ -8,8 +8,12 @@ import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailPrefill
 import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The server's draft behind a message being written. Every write waits for the one before it, because each carries the
@@ -27,6 +31,9 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
     /** Whether the draft was made only for this screen, so that leaving without sending it discards it. */
     var isTemporary = false
         private set
+
+    /** The person left without the message; a draft that a move is still making must not stay. */
+    private var isDiscarded = false
 
     /** The draft the screen starts from, or none for a blank message. */
     suspend fun open(start: MailComposeStart): MailWrite<MailDraft?> {
@@ -84,7 +91,9 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
     /** The same without waiting, for a person who leaves while the message is being sent. */
     suspend fun discardNow(): Boolean {
         val unsent = draft ?: return true
-        return mailAttempt { drafts.discard(unsent.id) } is RepositoryResult.Content
+        isDiscarded = true
+        isDiscarded = mailAttempt { drafts.discard(unsent.id) } is RepositoryResult.Content
+        return isDiscarded
     }
 
     /** Updates the draft, or makes one of a blank message; for another mailbox it is made again there. */
@@ -98,9 +107,17 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
         }
     }
 
+    /** It runs to its end also when the screen closes, or the draft would stay in both mailboxes. */
     private suspend fun move(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> =
+        // What comes after it, a send above all, is not for a screen that closed.
+        withContext(NonCancellable) { moved(old, fields) }.also { currentCoroutineContext().ensureActive() }
+
+    private suspend fun moved(old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> =
         when (val moved = MailDraftMove(drafts).move(old, fields)) {
-            is MailWrite.Done -> {
+            is MailWrite.Done -> if (isDiscarded) {
+                mailAttempt { drafts.discard(moved.value.draft.id) }
+                MailWrite.Failed(null)
+            } else {
                 val taken = moved.value.files
                 copies = copies.mapValues { (_, id) -> taken[id] ?: id } + taken
                 draft = moved.value.draft

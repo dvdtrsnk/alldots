@@ -330,4 +330,28 @@ class MailComposeDraftTest : MainDispatcherTest() {
         assertEquals(listOf("d1"), drafts.update.asked.map { it.first })
         vm.close()
     }
+
+    @Test fun `leaving while the draft moves to another mailbox leaves no copy of it`() = runTest(dispatcher) {
+        // Left by the discard of the message, and by the screen that only closes.
+        for ((discards, gone) in listOf(true to listOf("d1", "d1", "d2"), false to listOf("d1"))) {
+            val reply = mailDraft(MailDraftMode.REPLY)
+            val answer = CompletableDeferred<RepositoryResult<MailOutcome<MailDraft>>>()
+            val drafts = ScriptedMailDraftRepository(
+                prefilled = MailCall(mailDone(reply), mailDone(reply.copy(id = "d2", mailboxId = "m2"))),
+                update = MailCall({ answer.await() }),
+            )
+            val vm = viewModel(drafts, MailComposeStart.Reply("e3", "m1", MailReplyMode.REPLY))
+            runCurrent()
+            vm.onAction(MailComposeAction.SelectSender("m2"))
+            vm.onAction(MailComposeAction.Send("S", "T"))
+            runCurrent()
+            if (discards) vm.onAction(MailComposeAction.Cancel)
+            runCurrent()
+            vm.close()
+            answer.complete(RepositoryResult.Content(MailOutcome.Done(reply.copy(id = "d2", mailboxId = "m2"))))
+            runCurrent()
+            assertEquals(gone, drafts.discard.asked)
+            assertEquals(0, drafts.send.count)
+        }
+    }
 }
