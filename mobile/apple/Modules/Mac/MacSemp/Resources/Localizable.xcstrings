@@ -481,6 +481,38 @@
         }
       }
     },
+    "semp.agent.signOut.leave" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesto se odhlásit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign out anyway"
+          }
+        }
+      }
+    },
+    "semp.agent.signOut.text" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Když se teď odhlásíš, o poslední změny přijdeš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you sign out now, the last changes will be lost."
+          }
+        }
+      }
+    },
     "semp.agent.task.failed" : {
       "localizations" : {
         "cs" : {

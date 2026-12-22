@@ -18,7 +18,9 @@ struct SempAgentPage: View {
     // MARK: - Init
     init(projectId: String, models: any ScreenModelFactory) {
         self.projectId = projectId
-        _work = StateObject(wrappedValue: SempInstructionsWork.Page(models.makeSempProjectAgent(projectId: projectId)))
+        _work = StateObject(wrappedValue: SempInstructionsWork.shared.page(projectId: projectId) {
+            models.makeSempProjectAgent(projectId: projectId)
+        })
     }
 
     // MARK: - Body
@@ -125,8 +127,11 @@ private extension SempAgentPage {
             ForEach(SempSection.allCases, id: \.self) { section in
                 SempSectionEditor(
                     section: section,
-                    text: state.sections.text(of: section),
-                    write: { work.drafts[section] = $0 },
+                    // A kept page did not follow its model while it was closed; its published state would arrive late
+                    // and take the place of the unsaved words in the field.
+                    text: store.currentState.sections.text(of: section),
+                    written: work.written(in: section),
+                    write: { work.write($0, in: section) },
                     save: { work.flush() }
                 )
             }
