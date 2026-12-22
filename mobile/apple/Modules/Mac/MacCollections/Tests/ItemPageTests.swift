@@ -6,6 +6,16 @@ import XCTest
 @MainActor
 final class ItemPageTests: XCTestCase {
 
+    func testAFilterByOneRelationNamesTheItemItIsFor() {
+        func item(_ filter: String) -> String? {
+            CollectionTarget.matching(databaseKey: "files", databaseId: nil, filterJson: filter).filteredItemId
+        }
+        XCTAssertEqual(item(#"{"type":"relation_contains","property":"project","value":"p1"}"#), "p1")
+        XCTAssertNil(item(#"{"type":"equals","property":"status","value":"done"}"#))
+        XCTAssertNil(item(#"{"type":"and","nodes":[]}"#))
+        XCTAssertNil(CollectionTarget.whole(databaseKey: "files", databaseId: nil).filteredItemId)
+    }
+
     // MARK: - Related collections
     func testARelatedCollectionOpensWhereItsItemsLive() {
         let project = RelatedTarget(itemId: "p1", isProject: true, includesSubprojects: true)

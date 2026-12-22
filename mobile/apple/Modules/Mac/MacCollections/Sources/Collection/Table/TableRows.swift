@@ -84,3 +84,10 @@ extension CollectionSection {
         }
     }
 }
+
+// MARK: - Count
+extension CollectionState {
+
+    /// How many rows are loaded, one in several sections counted in each.
+    var loadedCount: Int { sections.reduce(0) { $0 + $1.rows.count } }
+}

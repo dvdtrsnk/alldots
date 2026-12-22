@@ -26,9 +26,8 @@ struct CollectionGalleryView: View {
                         }
                     }
                     if state.hasMore {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 40)
-                            .id(rows.count)
-                            .onAppear { page.send(.loadMore) }
+                        LoadMoreRow(count: state.loadedCount, isLoading: state.loadingMore) { page.send(.loadMore) }
+                            .frame(maxWidth: .infinity, minHeight: 40)
                     }
                 }
                 .padding(.horizontal, CollectionMetrics.margin)
