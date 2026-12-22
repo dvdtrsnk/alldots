@@ -94,6 +94,39 @@ function rowsReadFrom(relation: string, node: PlanNode): number {
   return (node.Plans ?? []).reduce((sum, child) => sum + rowsReadFrom(relation, child), own);
 }
 
+const PLANNED_TABLES = ["databases", "items", "item_relations", "properties", "relation_definitions"];
+
+/**
+ * Runs `work` in one transaction in which the tables of the query count as never analyzed. An earlier file of the
+ * worker, or autovacuum after the reset, may have left statistics, so they are cleared first. The lock then keeps
+ * autovacuum from analyzing the tables until the transaction ends.
+ */
+async function withoutStatistics(work: (client: PoolClient) => Promise<void>): Promise<void> {
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
+    await admin.query("SELECT pg_clear_relation_stats('public', name) FROM unnest($1::text[]) name", [PLANNED_TABLES]);
+    await admin.query(
+      `SELECT pg_clear_attribute_stats(schemaname::text, tablename::text, attname::text, inherited)
+         FROM pg_stats WHERE schemaname = 'public' AND tablename = ANY($1::text[])`,
+      [PLANNED_TABLES],
+    );
+    const ran = await withTransaction(pool, async (client) => {
+      await client.query(
+        "LOCK TABLE databases, items, item_relations, properties, relation_definitions IN SHARE UPDATE EXCLUSIVE MODE",
+      );
+      const { rows } = await client.query<{ analyzed: number }>(
+        `SELECT count(*)::int AS analyzed FROM pg_class
+          WHERE relnamespace = 'public'::regnamespace AND relname = ANY($1::text[]) AND reltuples >= 0`,
+        [PLANNED_TABLES],
+      );
+      if (rows[0]?.analyzed !== 0) return false;
+      await work(client);
+      return true;
+    });
+    if (ran) return;
+  }
+  throw new Error("Autovacuum analyzed the tables again after every attempt to clear their statistics");
+}
+
 const statement = z.tuple([z.string(), z.array(z.unknown())]);
 
 /** Runs `work` on a view of `client` that records its statements; the pooled client itself is not patched. */
@@ -136,13 +169,12 @@ describe("titles of linked items in the search document", () => {
     await admin.end();
   });
 
-  it("reads only the edges of the indexed item while the tables have no statistics", async () => {
+  it("reads only the edges of the indexed item while the tables were never analyzed", async () => {
     await runInTenant(tenant, async () => {
       const projects = await databaseId("projects");
       const tasks = await databaseId("tasks");
       const taskProject = await relationProperty("tasks", "project");
-      // One open transaction: autovacuum cannot see its rows, so it cannot analyze the tables before the EXPLAIN.
-      await withTransaction(pool, async (client) => {
+      await withoutStatistics(async (client) => {
         const project = await createItemWithClient(client, { databaseId: projects, properties: { name: "Hub" } });
         const linked: string[] = [];
         for (let index = 0; index < 100; index += 1) {
