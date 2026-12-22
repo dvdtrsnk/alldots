@@ -313,7 +313,8 @@ private extension MacMainMenu {
     /// Runs a command of a page, unless the page is not in front any more or a panel or a sheet took its place. A key
     /// that writes goes to the text the person writes in.
     func run(_ command: MacCommand) {
-        guard let command = commands.first(where: { $0.id == command.id }), let main = NSApp.mainWindow, main.attachedSheet == nil else { return }
+        guard let command = commands.first(where: { $0.id == command.id }), let main = NSApp.mainWindow,
+              main.attachedSheet == nil else { return }
         if let event = NSApp.currentEvent, let text = MacTextKeys.text(taking: command.shortcut, in: NSApp.keyWindow),
            event.type == .keyDown {
             return text.interpretKeyEvents([event])
