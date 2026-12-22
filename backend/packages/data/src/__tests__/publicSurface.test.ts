@@ -342,6 +342,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "consumePasswordResetToken",
   "consumeUnlockedPasswordResetTokensForUser",
   "convertPageToBlockWithClient",
+  "copyMcpServerToSpace",
   "coreAgentRunAction",
   "countActiveSessionsForUser",
   "countAgentRunToolSteps",

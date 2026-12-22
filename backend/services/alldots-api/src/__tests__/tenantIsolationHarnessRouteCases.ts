@@ -4115,6 +4115,26 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
         PATCH(`/api/mcp-tool-registrations/${id}`, { requiresApproval: false, riskClass: "read" }),
       );
     }),
+  "list mcp servers": async () => {
+    await expectExcludesA(b.member, GET("/api/mcp-servers"), [b.mcpServerItemId]);
+  },
+  // B owns a space, so only A's server or A's space stands between B's copy and A's rows.
+  "copy mcp server to space": () =>
+    leavesAUnchanged(async () => {
+      const newSpace = async (member: Member, name: string): Promise<string> =>
+        readString(await sendOk(member, POST("/api/spaces", { name })), "space", "id");
+      const [spaceId, spaceOfA] = [await newSpace(b.member, "Copy probe"), await newSpace(a.member, "A's copy probe")];
+      const copyOf = (serverId: string | undefined, space = spaceId): Request =>
+        POST(`/api/mcp-servers/${serverId}/copy-to-space`, { spaceId: space });
+
+      await expectForeign404(b.member, [a.mcpServerItemId], ([id]) => copyOf(id));
+      const foreignSpace = await expectForeignLikeRandom(b.member, [spaceOfA], ([id]) => copyOf(b.mcpServerItemId, id));
+      expect(foreignSpace.status).toBe(404);
+      // B's own server reaches the rule its missing connection breaks.
+      const own = await send(b.member, copyOf(b.mcpServerItemId));
+      expect(own.status, own.text).toBe(409);
+      expect(readString(own.text, "error", "code")).toBe("mcp_server_not_copyable");
+    }),
   // The sync would record `syncStatus: "error"` on A's server, which `leavesAUnchanged` reads.
   "mcp server sync": () =>
     leavesAUnchanged(async () => {

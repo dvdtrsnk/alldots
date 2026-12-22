@@ -17,6 +17,7 @@ import {
   ensureItemAutomation,
   finishAgentRun,
   transcriptionSourceLink,
+  upsertMcpToolRegistration,
   writeComputed,
   TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY,
   TRANSCRIPT_SEGMENTS_COMPUTED_KEY,
@@ -130,6 +131,9 @@ interface SpaceRowIds extends StableSpaceRows {
   runId: string;
   /** A pending approval request of a finished run of `projectItemId`. */
   approvalRequestId: string;
+  /** An MCP server without a connection, with one synced tool. */
+  mcpServerItemId: string;
+  mcpToolRegistrationId: string;
 }
 
 type SpaceIdSlot = Exclude<
@@ -480,6 +484,15 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       });
       return { runId: failed.id, approvalRequestId: request.id };
     });
+    const mcpServer = await chokePoint.createItem({
+      databaseId: moduleDatabaseId("mcpServers"),
+      properties: { name: "Space server", active: true },
+    });
+    const registration = await upsertMcpToolRegistration(pool, {
+      mcpServerItemId: mcpServer.id,
+      toolName: "probe",
+      toolSchema: {},
+    });
     const eventRelation = (await chokePoint.listProperties(transcriptsDatabaseId)).find(
       (candidate) => candidate.key === "event",
     );
@@ -521,6 +534,8 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       guidanceUpdatedAt: guidance.updatedAt,
       runId,
       approvalRequestId,
+      mcpServerItemId: mcpServer.id,
+      mcpToolRegistrationId: registration.id,
     };
   });
 }
@@ -558,6 +573,8 @@ async function spaceFootprint(tenantId: string): Promise<Record<string, TableFoo
     "agent_runs",
     "approval_requests",
     "agent_database_grants",
+    "project_mcp_grants",
+    "mcp_tool_registrations",
   ];
   // `table` is a fixed literal from the `tables` array above, never caller input.
   const statement = tables
@@ -622,6 +639,32 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
     build: (ids) =>
       PATCH(`/api/projects/${ids.projectItemId}/database-grants`, { databaseId: ids.databaseId, access: "none" }),
   },
+  "project mcp grants": {
+    success: 200,
+    slots: ["projectItemId"],
+    // Every project of a tenant lists the tenant's own tools, so an unknown or foreign id lists them ungranted.
+    foreignStatus: 200,
+    build: (ids) => GET(`/api/projects/${ids.projectItemId}/mcp-grants`),
+  },
+  "project mcp grant toggle": {
+    success: 200,
+    slots: ["mcpToolRegistrationId"],
+    build: (ids) =>
+      PATCH(`/api/projects/${ids.projectItemId}/mcp-grants/${ids.mcpToolRegistrationId}`, { granted: true }),
+  },
+  "mcp tool registration reclassify": {
+    success: 200,
+    slots: ["mcpToolRegistrationId"],
+    build: (ids) =>
+      PATCH(`/api/mcp-tool-registrations/${ids.mcpToolRegistrationId}`, { requiresApproval: false, riskClass: "read" }),
+  },
+  // The server has no connection, so the sync is refused at the connection factory.
+  "mcp server sync": {
+    success: 502,
+    slots: ["mcpServerItemId"],
+    build: (ids) => POST(`/api/mcp-servers/${ids.mcpServerItemId}/sync`, {}),
+  },
+  "list mcp servers": { success: 200, slots: [], build: () => GET("/api/mcp-servers") },
   "project heartbeats": {
     success: 200,
     slots: ["projectItemId"],

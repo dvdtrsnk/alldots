@@ -6,7 +6,11 @@ import { repairInterruptedRuns } from "@alldots/agent-runtime";
 import { composeProjectAgentGuidanceMarkdown, runInSpace, runInTenant } from "@alldots/shared";
 import {
   claimSempMessage,
+  copyMcpServerToSpace,
   CORE_AGENT_RUN_ACTION_ID,
+  createActionRegistry,
+  createCoreTaskList,
+  createItemWithClient,
   createAgentTaskList,
   createChokePoint,
   createHeartbeat,
@@ -16,16 +20,31 @@ import {
   decideAndEnqueueApprovalRequest,
   enqueueManualHeartbeatFire,
   getDatabaseByModuleId,
+  listMcpToolRegistrationsForServer,
   loadFullModuleRegistry,
   projectAgentGuidanceStore,
   provisionTenant,
+  reclassifyMcpTool,
+  setProjectMcpGrantForAgentPage,
   sweepDueHeartbeats,
   withTransaction,
 } from "@alldots/data";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  storeCredential,
+} from "@alldots/data/testSupport";
+import {
+  allowLoopbackOutboundForTests,
+  startHttpContractServer,
+  type McpContractServer,
+} from "@alldots/data/testSupport/mcpContractServers";
 import type { ModuleRegistry } from "@alldots/module-registry";
-import { AGENT_TASK_NAMES, runOnce } from "@alldots/queue";
+import { AGENT_TASK_NAMES, CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { createAgentsActionRegistry } from "../actionRegistryComposition.js";
+import { mcpModelToolName } from "../agentSessionComposition.js";
 import { createRunAgentForHeartbeats } from "../agentRunTasks.js";
 import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 import type { GatewayModel } from "../modelComposition.js";
@@ -41,6 +60,7 @@ let pool: Pool;
 let registry: ModuleRegistry;
 let spaceId: string;
 let ownerId: string;
+let ownerTenantId: string;
 let editorId: string;
 
 function gatewayFor(responses: FauxResponseStep[]): GatewayModel {
@@ -170,16 +190,16 @@ beforeAll(async () => {
   await resetDatabase(admin);
   pool = await createRuntimeRolePool(admin, "alldots_data");
   registry = await loadFullModuleRegistry();
-  const newUser = async (): Promise<string> => {
+  const newUser = async (): Promise<{ id: string; tenantId: string }> => {
     const tenantId = await createTestTenant(admin, { status: "provisioning" });
     const email = `${randomUUID()}@example.test`;
     const user = await createUser(admin, { tenantId, email, passwordHash: "unused" });
     await provisionTenant(pool, tenantId);
-    return user.id;
+    return { id: user.id, tenantId };
   };
   // One at a time: concurrent provisioning deadlocks on the catalog locks of the seed.
-  ownerId = await newUser();
-  editorId = await newUser();
+  ({ id: ownerId, tenantId: ownerTenantId } = await newUser());
+  ({ id: editorId } = await newUser());
   spaceId = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
   // Raw SQL: an accepted invitation without its mail round trip.
   await admin.query(
@@ -379,5 +399,111 @@ describe("the continuation after an approval outcome in a space", () => {
 
     expect(await replyOf(continuation)).toEqual({ status: "error", error_code: "interrupted", text: null });
     expect(await problemsOfSource(continuation.assistantMessageId)).toEqual([{ user_id: ownerId, kind: "reply" }]);
+  });
+});
+
+describe("the tools of an MCP server the owner copied into the space", () => {
+  const TOKEN = "owners-bearer-token";
+  let contract: McpContractServer;
+  let restoreOutbound: () => void;
+
+  beforeAll(async () => {
+    restoreOutbound = allowLoopbackOutboundForTests();
+    contract = await startHttpContractServer();
+  });
+
+  afterAll(async () => {
+    await contract?.stop();
+    restoreOutbound?.();
+  });
+
+  /** The owner's personal server copied into the space and synced, and a project granted its tool. */
+  async function grantedProject(requiresApproval: boolean): Promise<{ project: string; modelToolName: string }> {
+    const personalServers = await runInTenant(ownerTenantId, () =>
+      withTransaction(pool, (client) => getDatabaseByModuleId(client, "mcpServers")),
+    );
+    if (!personalServers) throw new Error("The owner has no mcpServers database");
+    const personalServerId = await runInTenant(ownerTenantId, () =>
+      withTransaction(pool, async (client) => {
+        const item = await createItemWithClient(client, {
+          databaseId: personalServers.id,
+          properties: { name: "Search", active: true, connectionConfig: contract.connectionConfig },
+        });
+        await storeCredential(client, { itemId: item.id, credentialType: "bearer_token", plaintext: TOKEN });
+        return item.id;
+      }),
+    );
+    const { mcpServerItemId } = await copyMcpServerToSpace(pool, {
+      userId: ownerId,
+      mcpServerItemId: personalServerId,
+      spaceId,
+    });
+    const sync = createCoreTaskList(pool, createActionRegistry())[CORE_TASK_NAMES.MCP_SERVER_SYNC];
+    if (!sync) throw new Error("Missing sync task");
+    await runOnce({ pgPool: pool, taskList: { [CORE_TASK_NAMES.MCP_SERVER_SYNC]: sync } });
+    const project = await createProject();
+    await runInTenant(spaceId, async () => {
+      const [registration] = await listMcpToolRegistrationsForServer(pool, mcpServerItemId);
+      if (!registration) throw new Error("The sync stored no tool");
+      await withTransaction(pool, async (client) => {
+        await reclassifyMcpTool(client, {
+          mcpToolRegistrationId: registration.id,
+          riskClass: requiresApproval ? "write" : "read",
+          requiresApproval,
+        });
+        await setProjectMcpGrantForAgentPage(client, {
+          projectItemId: project,
+          mcpToolRegistrationId: registration.id,
+          granted: true,
+        });
+      });
+    });
+    return { project, modelToolName: mcpModelToolName("search_web", mcpServerItemId) };
+  }
+
+  it("a run of the project calls the tool with the copied credential", async () => {
+    const { project, modelToolName } = await grantedProject(false);
+    const heartbeat = await createAgentHeartbeat(project);
+
+    await fireAsEditor(heartbeat);
+    await work(gatewayFor([toolCall(modelToolName, { query: "pumpkins" }), fauxAssistantMessage("Found them")]));
+
+    expect(await onlyRunOf(heartbeat)).toMatchObject({ status: "done" });
+    expect(contract.getLastToolCall()).toMatchObject({ name: "search_web", arguments: { query: "pumpkins" } });
+    expect(contract.getObservedCredential()).toBe(TOKEN);
+  });
+
+  it("a call that needs approval reaches the server once the owner approves it", async () => {
+    const { project, modelToolName } = await grantedProject(true);
+    const heartbeat = await createAgentHeartbeat(project);
+
+    await fireAsEditor(heartbeat);
+    await work(gatewayFor([toolCall(modelToolName, { query: "squash" }), fauxAssistantMessage("Awaiting approval")]));
+    const run = await onlyRunOf(heartbeat);
+    const { rows } = await admin.query<{ id: string }>(
+      "SELECT id FROM approval_requests WHERE tenant_id = $1 AND agent_run_id = $2 AND status = 'pending'",
+      [spaceId, run.id],
+    );
+    const requestId = rows[0]?.id;
+    if (!requestId) throw new Error("The call was not held for approval");
+    expect(contract.getLastToolCall()).not.toMatchObject({ arguments: { query: "squash" } });
+
+    await runInSpace(spaceId, { userId: ownerId, role: "owner", ownerOnly: true }, () =>
+      withTransaction(pool, (client) =>
+        decideAndEnqueueApprovalRequest(client, {
+          approvalRequestId: requestId,
+          decision: "approved",
+          decidedByUserId: ownerId,
+        }),
+      ),
+    );
+    const execute = createCoreTaskList(pool, createActionRegistry())[CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE];
+    if (!execute) throw new Error("Missing approval handler");
+    await runOnce({ pgPool: pool, taskList: { [CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE]: execute } });
+
+    expect(contract.getLastToolCall()).toMatchObject({ name: "search_web", arguments: { query: "squash" } });
+    expect(contract.getObservedCredential()).toBe(TOKEN);
+    const executed = await admin.query("SELECT execution_status FROM approval_requests WHERE id = $1", [requestId]);
+    expect(executed.rows).toEqual([{ execution_status: "succeeded" }]);
   });
 });

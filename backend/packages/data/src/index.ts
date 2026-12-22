@@ -727,15 +727,8 @@ export {
 } from "./mcp/mcpServerSpaceCopy.js";
 export { getGrantedMcpAgentTools, type McpAgentToolProjection } from "./mcp/mcpAgentTools.js";
 export { resolveGrantedMcpTool, type McpToolInvocationTarget } from "./mcp/mcpToolInvocation.js";
-export {
-  type McpToolGrantForProject,
-  type McpToolGrantServerState,
-  type ReclassifyMcpToolInput,
-  countEffectiveMcpGrants,
-  listMcpToolGrantsForProject,
-  setProjectMcpGrantForAgentPage,
-  reclassifyMcpTool,
-} from "./mcp/mcpAgentPageGrants.js";
+// The module exports only the route-facing reads and wrappers; publicSurface.test.ts pins the runtime names.
+export * from "./mcp/mcpAgentPageGrants.js";
 export {
   type ApprovalDescription,
   type BreaksLinkEntry,

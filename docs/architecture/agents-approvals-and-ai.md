@@ -224,6 +224,7 @@ The project set on a mail thread never takes part in a send decision.
   run's project and writable. Activation is never a grant.
 - `project_mcp_grants` has exactly one writer: `setProjectMcpGrant` (`backend/packages/data/src/mcp/mcpGrantsAdminStore.ts`,
   off the package's public surface) reached only by `PATCH /api/projects/:projectItemId/mcp-grants/:mcpToolRegistrationId`.
+  In a space the route, the grant list, the reclassification and the sync are the owner's, over the space's own servers.
   Confirm routes, sync jobs, agent tools, `/mcp`, credentials and heartbeats never grant; an MCP card's project
   selection only pre-fills read-class tools on the client. A grant decides visibility, approval decides execution.
 - `mcp_tool_registrations.risk_class`/`requires_approval` are owned by the annotation sync
@@ -416,6 +417,16 @@ The project set on a mail thread never takes part in a send decision.
   independent of the caller's transaction, best effort. No business write may use this exception.
 - Auth failures are classified from HTTP status observed per operation and correlated with the exact rejected
   operation (`mcpHttpFailureObservation.ts`), never from error text; no body, argument or credential is recorded.
+- **Servers of a space.** The servers of a space's agents are items of the space's own `mcpServers` database, their
+  credentials sealed under the space's key. The owner connects one with `POST /api/mcp-servers/:id/copy-to-space`, which
+  copies a server of their personal tenant with its credential into the space, switched on, and queues its tool sync; a
+  live server of the space with the same `connectionConfig` takes the name and credential instead. A `stdio` server and
+  one with an OAuth credential are not copied, and a space stores and spawns no `stdio` server. In a space a create,
+  change, trash, restore or purge of an `mcpServers` item is the active owner's or a system writer's: everyone else is
+  refused 403 `space_owner_required`, an agent's and an approved agent call included, and an agent's trash is refused
+  before a request is stored (`mcp/mcpServerWriteHook.ts`). Members read a server's name and connection through the item
+  routes and never its credential. `GET /api/mcp-servers` lists the servers of the personal tenant and, to the owner, of
+  a space. The owner disconnects a server by trashing its item.
 
 ## Proposals (Processing proposals cards)
 
@@ -628,7 +639,9 @@ space's scope.
   of every run of the previous owner, the recorded actor of every generic operation request of theirs that is pending or
   approved and not yet executed (its replay compares it with the run), the owner of every instruction row and the user
   of every active `agents` and `guidance` problem they held. The previous owner's `approval_pending` notifications of
-  pending requests are resolved, the new owner gets one for each, and both badges are refreshed. A run's creation, an
+  pending requests are resolved, the new owner gets one for each, and both badges are refreshed. The transaction also
+  deletes the stored credential of every MCP server of the space and switches the servers off, trashed ones included
+  (`disconnectSpaceMcpServers`): the new owner copies their own. A run's creation, an
   approval request's creation and a new instruction row first hold the space's active memberships `FOR SHARE`
   (`holdSpaceOwner`), so a concurrent transfer either waits and moves what they wrote or commits before they name the
   owner. An agent session open across a transfer keeps the previous owner as its actor, so a destructive operation it
