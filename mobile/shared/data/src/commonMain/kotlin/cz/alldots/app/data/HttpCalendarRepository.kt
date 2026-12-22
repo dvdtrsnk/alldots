@@ -49,7 +49,10 @@ class HttpCalendarRepository(
         val query = listOf("from" to from.toString(), "to" to to.toString())
         val timelineRead = async {
             val answer = api.send(HttpMethod.Get, "/api/calendar/timeline", query = query)
-            withContext(decoding) { answer.decode<TimelineResponse>().toTimeline() }
+            // A request that failed has nothing to decode, so its caller does not wait for the other thread.
+            withContext(if (answer is ApiResponse.Success) decoding else EmptyCoroutineContext) {
+                answer.decode<TimelineResponse>().toTimeline()
+            }
         }
         val calendarsRead = async { databases.items(CalendarDatabaseKeys.CALENDARS) }
         val badgeRead = async { api.send(HttpMethod.Get, "/api/badge-counts").decode<BadgeCountsResponse>() }
