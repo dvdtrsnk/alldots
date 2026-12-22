@@ -83,6 +83,18 @@ class NoteMergeTest {
         )
     }
 
+    @Test fun `a block one side changed is not mixed with one the other side added in front of it`() {
+        val base = note("A", "Konec")
+        val page = "[Podstranka](alldots://page/t1)"
+        assertEquals(note("A", page, "Konec!"), NoteMerge.merge(base, note("A", "Konec!"), note("A", page, "Konec")))
+        assertEquals(note("A", page, "Konec!"), NoteMerge.merge(base, note("A", page, "Konec"), note("A", "Konec!")))
+        assertEquals(note("A", "New", "Kone"), NoteMerge.merge(base, note("A", "Kone"), note("A", "New", "Konec")))
+    }
+
+    @Test fun `a block one side deleted in front of another keeps the other side's change of each`() {
+        assertEquals(note("P two", "Q two"), NoteMerge.merge(note("P", "Q"), "Q", note("P two", "Q two")))
+    }
+
     @Test fun `a block both sides changed takes each field from the side that changed it`() {
         assertEquals("# Idea two", NoteMerge.merge("Idea", "# Idea", "Idea two"))
         assertEquals("- [x] Task list", NoteMerge.merge("- [ ] Task", "- [ ] Task list", "- [x] Task"))

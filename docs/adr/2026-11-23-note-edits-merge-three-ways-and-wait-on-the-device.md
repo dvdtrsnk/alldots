@@ -67,7 +67,8 @@ path beside the Markdown route. Rejected too: last writer wins, which loses what
 6. **The merge** (`NoteMerge` in `:shared:domain`). Blocks are compared by their canonical Markdown alone; the blocks
    both sides kept unchanged (by the longest common subsequence against the base) are fixed points. Between them a
    stretch only one side changed takes that side; one both changed the same way is taken once; one they changed
-   differently is paired position by position: a block changed on both sides takes its type, indent, done, toggle
+   differently is paired block by block, a block one side left as it was with itself and the others position by
+   position between those: a block changed on both sides takes its type, indent, done, toggle
    and page id from the side that changed each (the local one when both did) and merges its text by character with
    each character's inline style, a block deleted on one side and changed on the other keeps the change, and the
    blocks one side added are kept, the local ones first. Text is merged the same way by character, a surrogate pair

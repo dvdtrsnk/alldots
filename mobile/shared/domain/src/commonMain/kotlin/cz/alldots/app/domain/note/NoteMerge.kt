@@ -11,8 +11,8 @@ const val NOTE_MERGE_MAX_CELLS = 4_000_000
  * wrote is lost:
  * - Blocks are compared by their canonical Markdown alone. Blocks both sides kept unchanged are fixed points.
  * - Between fixed points, a stretch only one side changed takes that side's blocks; one both changed the same way is
- *   taken once; one they changed differently is paired position by position: a block changed on both sides is
- *   merged (its type, indent, done, toggle and page id from the side that changed each, the local side when both
+ *   taken once; one they changed differently is paired block by block, a block one side left as it was with itself
+ *   and the others position by position: a block changed on both sides is merged (its type, indent, done, toggle and page id from the side that changed each, the local side when both
  *   did; its text by character), a block deleted on one side and changed on the other keeps the change, and the
  *   blocks one side added are kept, the local ones first. An empty block both sides wrote different text into
  *   becomes two blocks, the local one first.
@@ -60,11 +60,20 @@ object NoteMerge {
         local: List<NoteBlock>,
         remote: List<NoteBlock>,
     ): List<NoteBlock> {
+        val ours = aligned(base, local)
+        val others = aligned(base, remote)
         val merged = mutableListOf<NoteBlock>()
-        base.indices.forEach { index ->
-            val before = base[index]
-            val mine = local.getOrNull(index)
-            val theirs = remote.getOrNull(index)
+        // The blocks each side added in front of the one at [index] of the base, behind the last one at its end.
+        fun add(index: Int) {
+            merged += ours.added[index]
+            merged += others.added[index].filter { theirs ->
+                ours.added[index].none { blockKey(it) == blockKey(theirs) }
+            }
+        }
+        base.forEachIndexed { index, before ->
+            add(index)
+            val mine = ours.paired[index]
+            val theirs = others.paired[index]
             when {
                 // Two different texts typed into one empty line are two lines, not one line of both texts.
                 mine != null && theirs != null && filledApart(before, mine, theirs) -> merged += listOf(mine, theirs)
@@ -73,10 +82,33 @@ object NoteMerge {
                 theirs != null -> if (blockKey(theirs) != blockKey(before)) merged += theirs
             }
         }
-        val added = local.drop(base.size)
-        merged += added
-        merged += remote.drop(base.size).filter { theirs -> added.none { blockKey(it) == blockKey(theirs) } }
+        add(base.size)
         return merged
+    }
+
+    /**
+     * What one side made of a stretch of the base: the block it has for each one there ([paired], `null` for one it
+     * deleted), and what it added in front of each and, last, at the end ([added]).
+     */
+    private class Aligned(val paired: List<NoteBlock?>, val added: List<List<NoteBlock>>)
+
+    /** Pairs the blocks [side] left as they were, and the ones between two such pairs in order. */
+    private fun aligned(base: List<NoteBlock>, side: List<NoteBlock>): Aligned {
+        val paired = MutableList<NoteBlock?>(base.size) { null }
+        val added = MutableList(base.size + 1) { emptyList<NoteBlock>() }
+        var from = 0
+        var sideFrom = 0
+        val unchanged = commonPairs(base.map(::blockKey), side.map(::blockKey)).orEmpty()
+        (unchanged + (base.size to side.size)).forEach { (index, sideIndex) ->
+            val between = side.subList(sideFrom, sideIndex)
+            val changed = minOf(index - from, between.size)
+            for (offset in 0 until changed) paired[from + offset] = between[offset]
+            added[index] = between.drop(changed)
+            if (index < base.size) paired[index] = side[sideIndex]
+            from = index + 1
+            sideFrom = sideIndex + 1
+        }
+        return Aligned(paired, added)
     }
 
     /** Whether both sides wrote text into the empty block [base], each a different text. */
