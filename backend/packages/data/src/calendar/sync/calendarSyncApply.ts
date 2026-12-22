@@ -34,7 +34,7 @@ import {
   type RestatedEvent,
 } from "./syncedInvitations.js";
 import { getTenantUserId } from "../../auth/usersStore.js";
-import { proposeMergesOfCreatedEvents } from "../eventMergeProposals.js";
+import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import {
   eventKeepsDetailsPrivate,
@@ -67,7 +67,11 @@ import {
   type CalendarChangeNotice,
   type NotifiedCalendar,
 } from "./calendarChangeNotifications.js";
-import { enqueueCalendarAccountCleanup, enqueueCalendarEventPush } from "./calendarAccountSyncEnqueue.js";
+import {
+  enqueueCalendarAccountCleanup,
+  enqueueCalendarEventPush,
+  enqueueCalendarMergeProposals,
+} from "./calendarAccountSyncEnqueue.js";
 import { createProperties, providerChanges, snapshotFields } from "./remoteEventPatch.js";
 import {
   claimCalendarSyncPass,
@@ -291,8 +295,10 @@ interface BatchOutcome {
  * and then stored in the member's tenant, in two transactions, before the Event batches. A state whose binding ended
  * is deleted and its remote event is applied as one the pass does not know.
  *
- * After each committed batch, with no transaction open, the personal Events it created are looked up among the live
- * Events of the member's spaces, and each lookalike with another UID gets a merge proposal (`eventMergeProposals.ts`).
+ * A batch that creates personal Events queues `calendarMergeProposals` for them in its transaction; that job proposes
+ * their merges with lookalike space Events (`eventMergeProposals.ts`). Before the batches, a space Event without a
+ * source of truth that a writable observer binding of the member waits on gets its successor
+ * (`calendarSourceTakeover.ts`).
  *
  * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, and
  * re-reads the remote state of its Events. An Event whose snapshot equals the fetched one writes nothing; one whose
@@ -320,6 +326,9 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
     const ended = await applyBoundOperation(pool, input, passId, prepared, operation);
     if (ended !== null) return ended;
   }
+  // After the pairing and the calendars' `writable` flags committed, and after the bound changes, so a copy deleted
+  // in this pass does not take over first. It runs on every pass, so a takeover a failed pass missed is made then.
+  await takeOverAwaitingSources(pool, prepared.memberUserId, { calendars: prepared.targets });
   const collected: BatchOutcome = {
     added: [],
     changed: [],
@@ -343,7 +352,6 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
     for (const { calendarItemId, remoteId, eventItemId } of outcome.created) {
       prepared.itemIds.get(calendarItemId)?.set(remoteId, eventItemId);
     }
-    await proposeMergesOfCreatedEvents(pool, prepared.memberUserId, outcome.created);
     await input.afterBatch?.(batch);
   }
   return withTransaction(pool, (client) => finishPass(client, input, passId, prepared, collected));
@@ -836,6 +844,8 @@ async function applyBatch(
   }
   await deleteEventRemoteStates(client, released);
   for (const eventItemId of [...pushesToRequeue].sort()) await enqueueCalendarEventPush(client, eventItemId);
+  // Queued with the Events: a later pass sees them unchanged, so only the queue's retry can make up a failure.
+  await enqueueCalendarMergeProposals(client, outcome.created);
   outcome.invited = await reconcileSyncedInvitations(client, {
     accountItemId,
     ownAddresses: await accountOwnAddresses(client, accountItemId, entered.account.properties),

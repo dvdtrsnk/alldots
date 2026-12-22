@@ -2,7 +2,8 @@
 // remote events that changed, so a copy that existed before the Event was attached to the space, or before the member
 // joined it, would stay a personal Event beside the space Event. The job runs in the space: `{ eventId }` pairs the
 // copies of one Event for every active member but the one whose calendar is its source of truth, `{ userId }` pairs one
-// member's copies of every Event that has a source of truth.
+// member's copies of every Event that has another member's source of truth or lost its own. After a member's copies are
+// handled, an Event without a source of truth gets the successor that qualifies (`calendarSourceTakeover.ts`).
 //
 // Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing, the space
 // takes the member's answer to an invitation as their `response` on the Event, and the personal tenant pairs the copies.
@@ -36,11 +37,12 @@ import {
   eventKeepsDetailsPrivate,
   getSourceOfTruthBinding,
   insertActiveSpaceEventBinding,
-  listSourceOfTruthEventIdsOfOthers,
+  listEventIdsToPairFor,
   type BindingRole,
 } from "../calendarBindingStore.js";
 import { hasLinkedContent, listLiveExceptionIds, removePersonalItems } from "../calendarBinding.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { takeOverSpaceEventSource } from "../calendarSourceTakeover.js";
 import { proposeMergesOfSpaceEvent } from "../eventMergeProposals.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import { listSeriesOccurrences } from "./boundEventPairing.js";
@@ -144,7 +146,7 @@ export function readSpaceEventAsMember(
   );
 }
 
-/** What the job pairs: the space Events with an active `sourceOfTruth` binding and the members to pair them for. */
+/** What the job pairs: the space Events and the members to pair each for. */
 async function readWork(
   client: PoolClient,
   spaceId: string,
@@ -162,7 +164,7 @@ async function readWork(
   const membership = await getActiveSpaceMembership(client, spaceId, input.userId);
   if (membership === null) return [];
   const work: PairingWork[] = [];
-  for (const eventId of await listSourceOfTruthEventIdsOfOthers(client, spaceId, input.userId)) {
+  for (const eventId of await listEventIdsToPairFor(client, spaceId, input.userId)) {
     const event = await readSpaceEvent(client, eventId);
     if (event !== null) work.push({ event, members: [{ userId: input.userId, role: membership.role }] });
   }
@@ -273,6 +275,13 @@ async function writeResponse(
   }
 }
 
+/** The calendar databases of the personal tenant in scope; a tenant that was never set up is an unexpected error. */
+async function requireCalendarSyncIds(client: PoolClient): Promise<CalendarSyncIds> {
+  const ids = await resolveCalendarSyncIds(client);
+  if (ids === null) throw new Error("The member's tenant has no calendar databases");
+  return ids;
+}
+
 /**
  * The member's personal transaction: the calendars are locked, then the membership `FOR SHARE`, then the Events the plan
  * pairs; a plan that no longer holds is a conflict the queue retries. `false` when the membership ended, which pairs
@@ -290,8 +299,7 @@ async function pairCopies(
   planned: PersonalCopy[],
 ): Promise<boolean> {
   const { spaceId, userId, target, source } = input;
-  const ids = await resolveCalendarSyncIds(client);
-  if (ids === null) return false;
+  const ids = await requireCalendarSyncIds(client);
   for (const calendarItemId of [...new Set(planned.map((copy) => copy.calendarItemId))].sort()) {
     await lockItemForShare(client, ids.calendarsDatabaseId, calendarItemId);
   }
@@ -339,10 +347,9 @@ export async function pairMember(
   options: { source?: CopySource; beforePairing?: (client: PoolClient) => Promise<void> } = {},
 ): Promise<boolean> {
   const source = options.source ?? copiesOfUid(target);
-  const planned = await inPersonalTenantOf(pool, member.userId, async (client) => {
-    const ids = await resolveCalendarSyncIds(client);
-    return ids === null ? [] : source(client, ids);
-  });
+  const planned = await inPersonalTenantOf(pool, member.userId, async (client) =>
+    source(client, await requireCalendarSyncIds(client)),
+  );
   if (planned.length === 0) return false;
   const [answer] = planned.flatMap((copy) => copy.invitation?.answer ?? []);
   if (answer !== undefined && !(await writeResponse(pool, spaceId, target.eventId, member, answer))) return false;
@@ -372,6 +379,8 @@ export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: u
   for (const { event, members } of work) {
     for (const member of members) {
       await pairMember(pool, spaceId, event, member);
+      // Also when this run paired nothing: a retry finds the copies of the failed run paired already.
+      await takeOverSpaceEventSource(pool, spaceId, event.eventId);
       spaceName ??= await readSpaceName(pool);
       await proposeMergesOfSpaceEvent(pool, member.userId, { ...event, spaceId, spaceName });
     }

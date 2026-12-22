@@ -1,4 +1,5 @@
 import { handleCalendarSubscriptionSweepTask } from "./calendar/calendarSubscriptionSweep.js";
+import { handleCalendarMergeProposalsTask } from "./calendar/eventMergeProposals.js";
 import { handleCalendarAccountCleanupTask } from "./calendar/sync/calendarAccountCleanupJob.js";
 import { handleCalendarBoundEventPushTask } from "./calendar/sync/boundEventPushJob.js";
 import { handleCalendarBoundEventReplyTask } from "./calendar/sync/boundEventReplyJob.js";
@@ -266,6 +267,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: async (payload) => {
       await handleCalendarSpaceEventPairingTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS]: async (payload) => {
+      await handleCalendarMergeProposalsTask(pool, payload);
     },
     [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: async (payload, helpers) => {
       await handleCalendarInvitationRespondTask(pool, payload, {

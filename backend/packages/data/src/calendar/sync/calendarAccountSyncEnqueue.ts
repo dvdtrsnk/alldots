@@ -79,6 +79,19 @@ export async function enqueueCalendarBoundEventPush(
   );
 }
 
+/**
+ * Called in the personal tenant's scope, in the transaction that created these Events of account calendars; the job
+ * proposes their merges with the space Events that look like them. No Event, no job.
+ */
+export async function enqueueCalendarMergeProposals(
+  client: Queryable,
+  created: readonly { eventItemId: string }[],
+): Promise<void> {
+  if (created.length === 0) return;
+  const eventItemIds = created.map((event) => event.eventItemId);
+  await enqueueJob(client, CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, { eventItemIds }, { maxAttempts: 5 });
+}
+
 export type SpaceEventPairingTarget = { eventId: string } | { userId: string };
 
 export function calendarSpaceEventPairingJobKey(spaceId: string, target: SpaceEventPairingTarget): string {
