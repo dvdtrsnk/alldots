@@ -12,6 +12,7 @@ import { createSession } from "../auth/sessionsStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { insertActiveSpaceEventBinding } from "../calendar/calendarBindingStore.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { raiseProblem } from "../semp/sempProblemsStore.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
 import { mutateDocWithClient } from "../docs/docPersistence.js";
@@ -414,6 +415,17 @@ describe("deleting spaces and the accounts of their members", () => {
              VALUES ($1, 'tool', 'read', '{}', '{}', 'approved', $2)`,
             [run.id, member.userId],
           );
+          // A failed run or transcription the member started leaves them a problem with its notification.
+          await raiseProblem(client, {
+            userId: member.userId,
+            category: "agents",
+            kind: "agentRun",
+            severity: "warning",
+            sourceTable: "agent_runs",
+            sourceId: run.id,
+            dedupeKey: `agents:run:${run.id}`,
+            occurrenceKey: run.id,
+          });
           await patchNotificationPreferences(client, member.userId, { reminders: false });
           await patchAppPreferences(client, member.userId, { colorScheme: "dark" });
         });
@@ -440,6 +452,8 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(await statusOf(member.tenantId)).toBe("deleting");
       expect(await membershipOf(spaceId, member)).toEqual({ role: "editor", state: "removed" });
       expect(await membershipOf(otherSpaceId, member)).toEqual({ role: "viewer", state: "removed" });
+      const problemsOfMember = "SELECT count(*) AS n FROM semp_problems WHERE tenant_id = $1 AND user_id = $2";
+      expect(await scalar(problemsOfMember, [spaceId, member.userId])).toBe(1);
       expect(await statusOf(spaceId)).toBe("active");
       expect(await scalar("SELECT count(*) AS n FROM space_calendar_feeds WHERE user_id = $1", [member.userId])).toBe(
         0,
@@ -451,6 +465,7 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(await tombstoned(member.tenantId)).toBe(true);
       expect(await userExists(member)).toBe(false);
       expect(await scalar("SELECT count(*) AS n FROM tenant_memberships WHERE user_id = $1", [member.userId])).toBe(0);
+      expect(await scalar(problemsOfMember, [spaceId, member.userId])).toBe(0);
       expect(await statusOf(spaceId)).toBe("active");
       expect(await spaceItemCount(spaceId)).toBe(itemsBefore);
       expect(await membershipOf(spaceId, owner)).toEqual({ role: "owner", state: "active" });
@@ -611,12 +626,12 @@ describe("deleting spaces and the accounts of their members", () => {
         ORDER BY 1`,
     );
     // Deleted with the member: notifications, notification_preferences, app_preferences, member_property_values,
-    // mail_oauth_states (cascade), space_calendar_feeds (when the membership ends).
+    // semp_problems, mail_oauth_states (cascade), space_calendar_feeds (when the membership ends).
     // Detached and kept, ended: space_event_bindings.user_id.
     // Named after the space's owner: agent_runs.actor_user_id, project_agent_guidance.owner_user_id,
     // space_invitations.invited_by. Cleared: approval_requests.decided_by, agent_guidance_drift_findings.resolved_by.
     // Cleared: docs.last_edited_by_user, items.created_by, items.last_edited_by.
-    // Written only in a personal tenant: semp_problems.user_id, tenant_exports.requested_by.
+    // Written only in a personal tenant: tenant_exports.requested_by.
     expect(rows.map((row) => row.key)).toEqual([
       "agent_guidance_drift_findings.resolved_by",
       "agent_runs.actor_user_id",

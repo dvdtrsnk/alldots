@@ -971,9 +971,9 @@ How a switched-off module that owns databases closes them to every reader is dec
   occurrence is not cancelled and the Library metadata job stores its result. Unlike the gate on database content,
   none of these paths takes the switches `FOR SHARE`. A fire decided while a `PATCH` is switching the app module off is
   work that started before it, like a job already queued, and both run whichever side of the commit they were queued
-  on, so a lock would change nothing the person can observe. The refusals of `heartbeat.create` and of the rule path
-  of `heartbeat.update` read the switches without a lock for the same reason: a heartbeat that names a database that
-  has just closed is hidden and never fires, like one written an instant earlier. The tick thread of such a heartbeat
+  on, so a lock would change nothing the person can observe. The refusals of `heartbeat.create`, of the rule path
+  of `heartbeat.update` and of the routes that create and change a heartbeat read the switches without a lock for the
+  same reason: a heartbeat that names a database that has just closed is hidden and never fires, like one written an instant earlier. The tick thread of such a heartbeat
   is left out of the Semp threads list (`GET /api/semp/threads`) before the page, the search and the cursor are cut, so
   neither the heartbeat's name nor its project's reaches the list; it is listed again once the app module is on.
 - **System health and the routes keyed by a project id**. `GET /api/system-health` lists the failed items of a
@@ -986,8 +986,9 @@ How a switched-off module that owns databases closes them to every reader is dec
   `POST /api/agent-guidance-drift/:id/resolve`, which cannot decide a finding of a satellite or save its guidance), all
   through `requireProjectOpenToPerson` in `projectAgentGuidance/projectAgentGuidanceSections.ts` (the resolution asks
   `isAppModuleSatellite` for the finding's project), the project agent summary (`GET /api/projects/:id/agent-summary`),
-  the project heartbeats list (`GET /api/projects/:id/heartbeats`; both through `findProjectVisibleToPerson` in
-  `scheduler/heartbeatRunScope.ts`) and, keyed by the heartbeat, the manual trigger (`POST /api/heartbeats/:id/trigger`),
+  the project heartbeats list and creation (`GET` and `POST /api/projects/:id/heartbeats`; all through
+  `findProjectVisibleToPerson` in `scheduler/heartbeatRunScope.ts`) and, keyed by the heartbeat, the manual trigger
+  (`POST /api/heartbeats/:id/trigger`),
   which refuses a heartbeat of that project (above, _Heartbeats_). The guidance, drift and project reads decide with
   `isAppModuleSatellite`, so they hold the switch rows `FOR SHARE` like a point read, and a guidance save stores
   nothing. Three of them run in an explicit isolation level, which `withTransaction` never retries, and a `PATCH` writes

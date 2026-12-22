@@ -405,6 +405,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/projects/:id/agent-guidance",
       handlerExport: "createProjectAgentGuidanceReadRouteHandler",
+      space: "read",
       justification: "single-consumer-read",
     },
     {
@@ -412,6 +413,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/projects/:id/agent-guidance",
       handlerExport: "createProjectAgentGuidanceSaveRouteHandler",
+      space: "write",
       justification: "transactional-semantics",
     },
     {
@@ -419,6 +421,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/projects/:id/agent-guidance/drift",
       handlerExport: "createProjectGuidanceDriftReadRouteHandler",
+      space: "read",
       // The AGENT page's drift cards: active findings with the guidance version they resolve against.
       justification: "single-consumer-read",
     },
@@ -427,6 +430,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/agent-guidance-drift/:id/resolve",
       handlerExport: "createResolveGuidanceDriftFindingRouteHandler",
+      space: "write",
       justification: "transactional-semantics",
     },
     {

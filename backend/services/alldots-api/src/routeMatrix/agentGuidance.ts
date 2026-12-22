@@ -3,7 +3,7 @@ import { EXAMPLE_ID } from "./exampleId.js";
 
 export const AGENT_GUIDANCE_ROUTES: RouteMatrixEntry[] = [
   // prettier-ignore
-  { name: "project guidance read", method: "GET", path: `/api/projects/${EXAMPLE_ID}/agent-guidance`, surface: "api", public: false, tenancy: "tenant" },
+  { name: "project guidance read", method: "GET", path: `/api/projects/${EXAMPLE_ID}/agent-guidance`, surface: "api", public: false, tenancy: "tenant", space: "read" },
   {
     name: "project guidance save",
     method: "PUT",
@@ -11,9 +11,10 @@ export const AGENT_GUIDANCE_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   // prettier-ignore
-  { name: "project guidance drift read", method: "GET", path: `/api/projects/${EXAMPLE_ID}/agent-guidance/drift`, surface: "api", public: false, tenancy: "tenant" },
+  { name: "project guidance drift read", method: "GET", path: `/api/projects/${EXAMPLE_ID}/agent-guidance/drift`, surface: "api", public: false, tenancy: "tenant", space: "read" },
   // prettier-ignore
-  { name: "guidance drift resolve", method: "POST", path: `/api/agent-guidance-drift/${EXAMPLE_ID}/resolve`, surface: "api", public: false, tenancy: "tenant" },
+  { name: "guidance drift resolve", method: "POST", path: `/api/agent-guidance-drift/${EXAMPLE_ID}/resolve`, surface: "api", public: false, tenancy: "tenant", space: "write" },
 ];

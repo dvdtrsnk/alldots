@@ -7,7 +7,7 @@ import {
 } from "../agentRuns/agentRunsStore.js";
 import { listSempTurnEvents } from "../agentRuns/agentRunEventsStore.js";
 import { deriveReplyOutcome } from "../agentRuns/replyOutcome.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { raiseAgentHeartbeatProblem, resolveAgentHeartbeatProblem, resolveAgentRunProblem } from "./agentProblems.js";
@@ -46,6 +46,12 @@ export async function findTickThread(client: PoolClient, heartbeatId: string): P
   );
   const row = rows[0];
   return row ? { id: row.id, tenantId: row.tenant_id, heartbeatId } : null;
+}
+
+/** A heartbeat gets its tick thread on its first run; one that never ran has nothing to announce. */
+export async function announceTickThread(client: PoolClient, heartbeatId: string): Promise<void> {
+  const thread = await findTickThread(client, heartbeatId);
+  if (thread) publishSempThreadInvalidation(client, thread.tenantId, thread.id);
 }
 
 export type TickRunOutcome =
@@ -102,7 +108,7 @@ export async function finishTickRunWithMessage(
       written.event_to_id !== null &&
       (await replyLeftFailedToolCall(client, agentRunId, written.event_from_id, written.event_to_id));
     if (leftFailedToolCall) {
-      const userId = await getTenantUserId(client);
+      const userId = await getTenantOwnerUserId(client);
       if (userId) {
         await raiseAgentHeartbeatProblem(client, {
           userId,
