@@ -94,10 +94,10 @@ export interface AdapterRequestListenerOptions {
   /** The largest body read before the handler runs; a larger one is 413 `payload_too_large`. */
   maxBodyBytes?: number;
   /**
-   * The route is served in a space to a member who may read (`read`) or write (`write`). Only a request that names a
-   * space is affected.
+   * The route is served in a space to a member who may read (`read`) or write (`write`), or to its owner alone
+   * (`owner`). Only a request that names a space is affected.
    */
-  space?: "read" | "write";
+  space?: "read" | "write" | "owner";
 }
 
 /**

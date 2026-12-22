@@ -124,3 +124,14 @@ export function createPoolClientTransactionRunner(pool: Pool): TransactionRunner
     withTransaction: (options, work) => withTransaction(pool, work, { isolation: options.isolation }),
   };
 }
+
+/** Every instruction row of the tenant in scope that names `fromUserId` names `toUserId`; the instructions stay. */
+export async function reassignGuidanceOwner(
+  client: PoolClient,
+  input: { fromUserId: string; toUserId: string },
+): Promise<void> {
+  await client.query("UPDATE project_agent_guidance SET owner_user_id = $2 WHERE owner_user_id = $1", [
+    input.fromUserId,
+    input.toUserId,
+  ]);
+}

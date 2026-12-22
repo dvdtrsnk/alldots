@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { runInTenant } from "@alldots/shared";
 import { endMemberSourceOfTruthBindings } from "../calendar/calendarBindingStore.js";
 import { takeOverAfterCommittedChange } from "../calendar/calendarSourceTakeover.js";
 import { withTransaction } from "../db/pool.js";
@@ -14,6 +15,7 @@ import {
   type SpaceMemberRow,
   type SpaceMembership,
 } from "./membershipsStore.js";
+import { handOverSpaceAgents } from "./spaceAgentHandover.js";
 import { notifyMembershipChange } from "./spaceNotifications.js";
 
 /** The roles the owner hands out; `owner` changes hands only through `transferSpaceOwnership`. */
@@ -85,20 +87,29 @@ export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): 
   });
 }
 
-/** The owner becomes an `editor` and the chosen active member the owner, in one transaction. */
+/**
+ * The owner becomes an `editor` and the chosen active member the owner, who also takes over the space's agents
+ * (`handOverSpaceAgents`), in one transaction of the space.
+ */
 export async function transferSpaceOwnership(
   pool: Pool,
   action: { spaceId: string; actorUserId: string; newOwnerUserId: string },
 ): Promise<void> {
-  await withTransaction(pool, async (client) => {
-    await lockSpaceForMembershipChange(client, action.spaceId);
-    const memberships = await lockSpaceMemberships(client, action.spaceId, [action.actorUserId, action.newOwnerUserId]);
-    requireSpaceOwner(memberships, action.actorUserId);
-    requireActiveNonOwner(memberships, action.newOwnerUserId);
-    // The one-active-owner index admits no second owner, so the previous owner steps down first.
-    await setMembershipRole(client, action.spaceId, action.actorUserId, "editor");
-    await setMembershipRole(client, action.spaceId, action.newOwnerUserId, "owner");
-  });
+  await runInTenant(action.spaceId, () =>
+    withTransaction(pool, async (client) => {
+      await lockSpaceForMembershipChange(client, action.spaceId);
+      const memberships = await lockSpaceMemberships(client, action.spaceId, [
+        action.actorUserId,
+        action.newOwnerUserId,
+      ]);
+      requireSpaceOwner(memberships, action.actorUserId);
+      requireActiveNonOwner(memberships, action.newOwnerUserId);
+      // The one-active-owner index admits no second owner, so the previous owner steps down first.
+      await setMembershipRole(client, action.spaceId, action.actorUserId, "editor");
+      await setMembershipRole(client, action.spaceId, action.newOwnerUserId, "owner");
+      await handOverSpaceAgents(client, { fromUserId: action.actorUserId, toUserId: action.newOwnerUserId });
+    }),
+  );
   await notifyMembershipChange(pool, {
     spaceId: action.spaceId,
     userIds: [action.newOwnerUserId],

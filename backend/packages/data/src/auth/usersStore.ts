@@ -165,6 +165,21 @@ export async function getTenantOwnerUserId(client: Pool | PoolClient): Promise<s
 }
 
 /**
+ * In a space, holds the rows of every active membership `FOR SHARE`, in `user_id` order, until the transaction ends;
+ * nothing in a personal tenant. A writer of something that an ownership transfer moves calls it before it names the
+ * owner: it then reads the owner a running transfer committed, and a later transfer waits and sees what it wrote.
+ */
+export async function holdSpaceOwner(client: Pool | PoolClient): Promise<void> {
+  if ((await getTenantKind(client)) !== "space") return;
+  await client.query(
+    `SELECT 1 FROM tenant_memberships
+      WHERE tenant_id = (SELECT app_tenant_default()) AND state = 'active'
+      ORDER BY user_id
+        FOR SHARE`,
+  );
+}
+
+/**
  * Who is told about the failure of work `userId` started: that user while they are an active member of the tenant in
  * scope, otherwise the tenant's owner.
  */

@@ -13,7 +13,7 @@ import {
   type PreparedJob,
 } from "@alldots/queue";
 import { ForbiddenError, NotFoundError } from "../errors.js";
-import { lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
+import { assertOwnerRole, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { logger } from "./logger.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -125,12 +125,14 @@ export function spaceReadOnlyError(): ForbiddenError {
 
 /**
  * Re-reads the acting member's membership right after the tenant is set. A membership that is no longer `active`
- * is the same 404 as an unknown space. `null` when the scope carries no member.
+ * is the same 404 as an unknown space, and a member of an owner-only request whose role is no longer `owner` is refused
+ * `space_owner_required`. `null` when the scope carries no member.
  */
 async function lockScopeMember(client: PoolClient, scope: TenantScope): Promise<MembershipRole | null> {
   if (scope.kind !== "tenant" || !scope.member) return null;
   const membership = await lockActiveMembership(client, scope.tenantId, scope.member.userId);
   if (!membership) throw new NotFoundError("Not found");
+  if (scope.member.ownerOnly) assertOwnerRole(membership.role);
   return membership.role;
 }
 

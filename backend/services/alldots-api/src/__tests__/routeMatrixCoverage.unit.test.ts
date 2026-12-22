@@ -16,7 +16,7 @@ import { ROUTE_MATRIX, type RouteMatrixEntry } from "../routeMatrix.js";
 interface MountedRoute {
   method: string;
   path: string;
-  space?: "read" | "write" | undefined;
+  space?: "read" | "write" | "owner" | undefined;
 }
 
 /** As in `adapterTenantScope.test.ts`: a `:param` segment is one non-empty segment. */

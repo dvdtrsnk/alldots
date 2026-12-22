@@ -21,6 +21,8 @@ export type SpaceMemberRole = "owner" | "editor" | "viewer";
 export interface SpaceMember {
   readonly userId: string;
   readonly role: SpaceMemberRole;
+  /** Set for a request of an owner-only route: every transaction of the scope requires the re-read role to be `owner`. */
+  readonly ownerOnly?: true;
 }
 
 /** Entering a scope that would leave one tenant for another, or a system scope from inside a tenant. */

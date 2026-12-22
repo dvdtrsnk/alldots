@@ -291,6 +291,7 @@ export const manifest: ModuleManifest = {
       // The Collections list in a project's Semp settings: sensitive and user-created databases with the
       // project's access.
       justification: "single-consumer-read",
+      space: "owner",
     },
     {
       name: "patchAgentDatabaseGrant",
@@ -300,6 +301,7 @@ export const manifest: ModuleManifest = {
       // The project and database locks, the removal of a default decision and the upsert of any other
       // commit together.
       justification: "transactional-semantics",
+      space: "owner",
     },
     {
       name: "listTrashItems",
@@ -339,6 +341,7 @@ export const manifest: ModuleManifest = {
       // A project's agent page: recent runs the caller started with cost and display status; no generic
       // read lists agent runs.
       justification: "single-consumer-read",
+      space: "read",
     },
     {
       name: "listProjectHeartbeats",

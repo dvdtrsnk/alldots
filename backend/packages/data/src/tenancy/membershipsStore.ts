@@ -248,7 +248,8 @@ export function lockAllSpaceMemberships(client: PoolClient, spaceId: string): Pr
   return readSpaceMemberships(client, spaceId, null, " FOR UPDATE");
 }
 
-function assertOwnerRole(role: MembershipRole): void {
+/** Refuses any role but `owner` with 403 `space_owner_required`. */
+export function assertOwnerRole(role: MembershipRole): void {
   if (role !== "owner") {
     throw new ForbiddenError("Only the owner of the space may do this", undefined, "space_owner_required");
   }

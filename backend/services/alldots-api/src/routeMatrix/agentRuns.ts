@@ -9,6 +9,7 @@ export const AGENT_RUNS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "agent run detail",
@@ -17,6 +18,7 @@ export const AGENT_RUNS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "agent run steps",
@@ -25,6 +27,7 @@ export const AGENT_RUNS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
   {
     name: "mint mcp run credential",
@@ -41,5 +44,6 @@ export const AGENT_RUNS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
 ];
