@@ -48,12 +48,26 @@ class MailViewModelFactory(
         projectNames,
         start,
         changes,
-        merge(sync.changes(SyncTopic.MAIL_THREADS), sync.changes(SyncTopic.MAIL_ACCOUNTS)),
+        mailChanges(),
         mailUndo,
     )
 
-    fun threadViewModel(threadId: String, showsHtml: Boolean = false): MailThreadViewModel =
-        MailThreadViewModel(threadId, mail, drafts, content, mailUndo, showsHtml)
+    fun threadViewModel(
+        threadId: String,
+        showsHtml: Boolean = false,
+        followsChanges: Boolean = false,
+    ): MailThreadViewModel = MailThreadViewModel(
+        threadId,
+        mail,
+        drafts,
+        content,
+        mailUndo,
+        showsHtml,
+        if (followsChanges) merge(changes, mailChanges()) else emptyFlow(),
+    )
+
+    private fun mailChanges(): Flow<Unit> =
+        merge(sync.changes(SyncTopic.MAIL_THREADS), sync.changes(SyncTopic.MAIL_ACCOUNTS))
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel =
         MailComposeViewModel(start, drafts, mailboxes)

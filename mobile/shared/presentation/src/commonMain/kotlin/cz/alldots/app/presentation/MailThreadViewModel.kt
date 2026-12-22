@@ -8,8 +8,12 @@ import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -24,6 +28,7 @@ import kotlinx.coroutines.launch
  * [MailThreadAction.LoadBody], by opening the message again or by a reload of the thread. Each message and each
  * attachment save keeps its own state, so one slow provider fetch holds up nothing else.
  */
+@OptIn(FlowPreview::class)
 class MailThreadViewModel internal constructor(
     private val threadId: String,
     private val mail: MailRepository,
@@ -31,10 +36,14 @@ class MailThreadViewModel internal constructor(
     content: MailContentRepository,
     private val undo: MailUndo? = null,
     showsHtml: Boolean = false,
+    changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<MailThreadState, MailThreadAction, MailThreadEffect>(MailThreadState()) {
     private var loadJob: Job? = null
     private var expanded: Set<String>? = null
     private var detail: MailThreadDetail? = null
+
+    /** The screen was told to close, which it is told once. */
+    private var left = false
     private val host = FlowHost<MailThreadState, MailThreadEffect>(
         viewModelScope,
         { state.value },
@@ -51,6 +60,9 @@ class MailThreadViewModel internal constructor(
     )
 
     init {
+        reloadOnChanges(changes.debounce(REMOTE_REFRESH_DELAY_MILLIS)) {
+            if (!left && state.value.phase == MailThreadPhase.CONTENT) onAction(MailThreadAction.Reload)
+        }
         load(showWait = true)
     }
 
@@ -97,9 +109,14 @@ class MailThreadViewModel internal constructor(
         val shown = state.value.phase == MailThreadPhase.CONTENT
         when {
             !isQuiet || !shown -> update { it.failedLoad(kind) }
-            kind == FailureKind.NOT_FOUND -> emit(MailThreadEffect.Close)
+            kind == FailureKind.NOT_FOUND -> leave()
             else -> update { it.copy(refreshing = false) }
         }
+    }
+
+    private fun leave() {
+        left = true
+        emit(MailThreadEffect.Close)
     }
 
     private fun show(loaded: MailThreadDetail, sempDraft: MailDraft?, marksRead: Boolean) {
@@ -160,7 +177,7 @@ class MailThreadViewModel internal constructor(
                 is MailThreadAction.Move -> undo?.moved(listOf(threadId), action.to)
             }
             val restored = action == MailThreadAction.Move(MailThreadMove.RESTORE)
-            if (restored) load(showWait = false) else emit(MailThreadEffect.Close)
+            if (restored) load(showWait = false) else leave()
         }
     }
 

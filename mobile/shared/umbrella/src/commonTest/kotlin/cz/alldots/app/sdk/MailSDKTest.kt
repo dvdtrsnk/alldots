@@ -32,7 +32,7 @@ class MailSDKTest {
         val mail = HomeSDK().mail
         val pairs = listOf(
             mail.threadsViewModel(MailListStart()) to mail.threadsViewModel(MailListStart()),
-            mail.threadViewModel("t1", showsHtml = false) to mail.threadViewModel("t1", showsHtml = false),
+            mail.threadViewModel("t1", showsHtml = false, followsChanges = false) to mail.threadViewModel("t1", showsHtml = false, followsChanges = false),
             mail.composeViewModel(MailComposeStart.New) to mail.composeViewModel(MailComposeStart.New),
             mail.foldersViewModel() to mail.foldersViewModel(),
             mail.internetAccountsViewModel() to mail.internetAccountsViewModel(),
@@ -50,7 +50,7 @@ class MailSDKTest {
     @Test fun `without a signed in session every mail screen is unauthorized`() = runTest(dispatcher) {
         val mail = HomeSDK().mail
         val threads = mail.threadsViewModel(MailListStart())
-        val thread = mail.threadViewModel("t1", showsHtml = false)
+        val thread = mail.threadViewModel("t1", showsHtml = false, followsChanges = false)
         val folders = mail.foldersViewModel()
         val account = mail.internetAccountViewModel("m1")
         runCurrent()
