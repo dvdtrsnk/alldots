@@ -71,6 +71,10 @@ final class CalendarBoard: ObservableObject {
     @Published var newItem: CalendarNewItem?
     /// Forms that were left and wait for the server.
     @Published var sentItems: [CalendarNewItem] = []
+    /// The selection of an item just made, which its day does not hold yet.
+    var awaited: Selection?
+    /// The selected item as it was last seen, with the ids of what was on its day then.
+    private var lastSelected: (item: CalendarItem, ids: Set<String>)?
     /// An item that is to be shown on its day once the day is read.
     var wanted: CalendarWanted?
     var lastToggle: (id: String, time: TimeInterval)?
@@ -181,14 +185,21 @@ extension CalendarBoard {
         let around = [selection.day] + (-40...40).map { selection.day + $0 }
         for day in around {
             guard let item = days[day]?.items.first(where: selection.matches) else { continue }
+            awaited = nil
+            lastSelected = (item, Set(days[day]?.items.map(\.id) ?? []))
             let first = item.allDay ? max(item.firstDay ?? day, min(day, item.lastDay ?? day)) : item.firstDay ?? day
             let moved = Selection(key: item.key, id: item.id, day: day == selection.day ? day : first)
             if moved != selection { self.selection = moved }
             if isOpen, moved.day != selection.day { reveal(moved.day) }
             return
         }
+        if let new = successor(on: selection.day) {
+            self.selection = Selection(key: new.key, id: new.id, day: selection.day)
+            lastSelected = (new, Set(days[selection.day]?.items.map(\.id) ?? []))
+            return
+        }
         // Gone from a day that is known: deleted, or on a calendar that is hidden now.
-        if days.isLoaded(selection.day), state.drag == nil {
+        if days.isLoaded(selection.day), state.drag == nil, selection != awaited {
             self.selection = nil
             isOpen = false
         }
@@ -196,6 +207,16 @@ extension CalendarBoard {
 
     /// The window of the page while its grid is on screen.
     var window: NSWindow? { timeline?.window ?? month?.window }
+
+    /// An item just made has an id of the device until the server gives it its own: the same item under an id that was
+    /// not on its day before.
+    private func successor(on day: CalDay) -> CalendarItem? {
+        guard let (item, known) = lastSelected, let selection, selection.key == item.key else { return nil }
+        return days[day]?.items.first {
+            !known.contains($0.id) && $0.kind == item.kind && $0.title == item.title && $0.date == item.date
+                && $0.startMinutes == item.startMinutes && $0.timeTo == item.timeTo
+        }
+    }
 
     var selectedItem: CalendarItem? {
         guard let selection else { return nil }
@@ -214,6 +235,7 @@ extension CalendarBoard {
             defaults.set(mode.rawValue, forKey: Keys.mode)
         }
         self.day = target
+        leaveOtherDays()
         tellDay()
         readAhead()
     }
@@ -235,6 +257,7 @@ extension CalendarBoard {
     /// Brings `day` into view in the present mode.
     func reveal(_ day: CalDay, animated: Bool = true, atPresent: Bool = false) {
         self.day = day
+        leaveOtherDays()
         switch mode {
         case .day, .week:
             timeline?.go(to: mode == .day ? day : day.monday, animated: animated)
@@ -250,9 +273,22 @@ extension CalendarBoard {
         guard day != self.day else { return }
         let hasNewMonth = !day.isSameMonth(as: self.day)
         self.day = day
+        leaveOtherDays()
         tellDay()
         if hasNewMonth, mode != .year { readAhead() }
         if mode == .year { readAhead() }
+    }
+
+    /// Beside a single day stand the details of what is on it: an item of another day is let go of, and one that goes
+    /// on over this day stays selected on it.
+    private func leaveOtherDays() {
+        guard mode == .day, let selection, selection.day != day else { return }
+        if let item = selectedItem, days[day]?.items.contains(where: { $0.key == item.key }) == true {
+            self.selection = Selection(key: selection.key, id: selection.id, day: day)
+        } else {
+            self.selection = nil
+            isOpen = false
+        }
     }
 
     /// Tells the shared calendar the day, so that it holds the days around it. While something is dragged it keeps the

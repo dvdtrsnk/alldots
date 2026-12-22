@@ -22,6 +22,8 @@ final class CalendarDesk {
     // MARK: - Constants
     /// How long something closed is kept, so that a refusal of its last write is still told.
     private static let keeping = Duration.seconds(30)
+    /// How long the app waits for a write before it quits.
+    private static let patience: TimeInterval = 20
 
     // MARK: - Init
     init() {
@@ -83,12 +85,18 @@ final class CalendarDesk {
     private func quit() {
         boards.compactMap(\.board).forEach(leave)
         editors.forEach { $0.stopAsking() }
-        let asked = editors.filter { $0.finishNow() }
+        editors.forEach { $0.finishNow() }
         guard !editors.isEmpty || !forms.isEmpty else { return }
-        // The device takes a write a moment after it was asked for. One occurrence of a series is first stored on its
-        // own, which the server has to answer before the change follows; nobody has to look at the windows meanwhile.
-        if !asked.isEmpty { NSApp.windows.forEach { $0.orderOut(nil) } }
-        let end = Date(timeIntervalSinceNow: asked.isEmpty ? 0.8 : 4)
-        while Date() < end { RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        // The device takes a write a moment after it was asked for, and one that the server has to answer first, as for
+        // one occurrence of a series, when it answers. Nobody has to look at the windows meanwhile.
+        let start = Date()
+        while Date() < start + (isWriting ? Self.patience : 0.8) {
+            if isWriting, Date() > start + 0.5 { NSApp.windows.forEach { $0.orderOut(nil) } }
+            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+        }
+    }
+
+    private var isWriting: Bool {
+        editors.contains { $0.store.currentState.saving } || forms.contains { $0.store.currentState.phase == .saving }
     }
 }

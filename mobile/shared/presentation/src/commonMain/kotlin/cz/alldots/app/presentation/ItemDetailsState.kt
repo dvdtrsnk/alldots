@@ -101,4 +101,6 @@ data class ItemDetailsState(
     val travelMinutes: Int? = null,
     /** The link of an event. */
     val url: String = "",
+    /** A change is on its way; without a connection only until the device has queued it. */
+    val saving: Boolean = false,
 )

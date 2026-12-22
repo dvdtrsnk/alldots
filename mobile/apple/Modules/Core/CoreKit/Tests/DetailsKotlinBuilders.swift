@@ -84,7 +84,8 @@ extension SharedDetailsMappingTests {
             canTrackHabit: true, habit: true, habitSaving: false,
             parent: nil, canHaveSubtasks: false, subtasks: [],
             calendar: SharedSDK.EntityRef(id: "k1", title: "Práce", color: "#007AFF"),
-            alertMinutes: KotlinInt(int: 15), travelMinutes: KotlinInt(int: 30), url: "https://example.test"
+            alertMinutes: KotlinInt(int: 15), travelMinutes: KotlinInt(int: 30), url: "https://example.test",
+            saving: true
         )
     }
 }

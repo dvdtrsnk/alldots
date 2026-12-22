@@ -275,8 +275,8 @@ class ItemDetailsViewModel internal constructor(
         asking: Boolean = state.value.askingScope,
     ) {
         item = current.applied(change)
-        publish(asking = asking)
         pendingWrites += 1
+        publish(asking = asking)
         val shown = current.calendarEdit(change, following)
         shown?.let { dependencies.calendar.edited(CalendarItemEditStep.Made(it)) }
         viewModelScope.launch {
@@ -312,7 +312,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
-                            update { it.copy(notice = result.kind) }
+                            update { it.copy(notice = result.kind, saving = pendingWrites > 0) }
                             load(silent = true)
                         }
                     }
@@ -423,6 +423,7 @@ class ItemDetailsViewModel internal constructor(
                 parent = current.parent,
                 canHaveSubtasks = current.kind == ItemKind.TASK && current.canJoinTaskTree,
                 subtasks = subtasks?.shown.orEmpty(),
+                saving = pendingWrites > 0,
             )
         }
     }

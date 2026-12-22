@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.ItemChange
@@ -8,12 +9,14 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,6 +49,25 @@ class ItemDetailsUndoTest : MainDispatcherTest() {
             listOf("t1" to ItemChange.Title("New"), "t1" to ItemChange.Title("Old"), "t1" to ItemChange.Title("New")),
             changes,
         )
+        vm.close()
+    }
+
+    @Test fun `the sheet says that a change is on its way until every one is answered`() = runTest(dispatcher) {
+        val answers = List(2) { CompletableDeferred<RepositoryResult<WorkItem>>() }
+        val vm = open()
+        runCurrent()
+        fake.onUpdate = { _, _ -> answers[fake.updates.size - 1].await() }
+
+        vm.onAction(ItemDetailsAction.SetTitle("New"))
+        assertTrue(vm.state.value.saving)
+        vm.onAction(ItemDetailsAction.SetDescription("More"))
+        runCurrent()
+        answers[0].complete(RepositoryResult.Content(stored.copy(title = "New")))
+        runCurrent()
+        assertTrue(vm.state.value.saving)
+        answers[1].complete(RepositoryResult.Failure(FailureKind.UNAVAILABLE))
+        runCurrent()
+        assertFalse(vm.state.value.saving)
         vm.close()
     }
 
