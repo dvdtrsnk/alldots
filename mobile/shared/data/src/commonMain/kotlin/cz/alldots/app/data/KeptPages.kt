@@ -20,6 +20,9 @@ import kotlinx.serialization.SerializationException
 internal const val MAX_PAGE_MERGE_ROUNDS = 3
 
 private const val PAGES = "pages"
+
+/** How the freshness keys of kept pages start, before the item id. */
+internal const val KEPT_PAGE_KEY = "page.md\n"
 private const val NOT_FOUND_STATUS = 404
 private const val CONFLICT_STATUS = 409
 private const val PRECONDITION_FAILED_STATUS = 412
@@ -399,7 +402,8 @@ private fun QueueState?.waitsFor(itemId: String): Boolean = this?.writes.orEmpty
 
 private fun pagePath(itemId: String) = "/api/items/$itemId/page.md"
 
-private fun pageKey(itemId: String) = "page.md\n$itemId"
+/** What the freshness of the kept page of [itemId] is told by; it is no key of a request. */
+private fun pageKey(itemId: String) = "$KEPT_PAGE_KEY$itemId"
 
 /** No answer, a server error or a throttle: what can be written later. */
 private fun ApiResponse.waits(): Boolean =

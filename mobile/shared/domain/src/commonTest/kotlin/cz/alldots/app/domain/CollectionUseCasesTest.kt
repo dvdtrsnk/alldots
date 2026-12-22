@@ -144,7 +144,8 @@ class LoadItemDetailTest {
         val people = database("db-people", "people", property("company", PropertyKind.RELATION, "db-companies"))
         val withFiles = CollectionSchema("2026-10-16", listOf(companies, projects, files, people))
         val listed = listOf(RelatedCollection("companies", "db-companies", 2, FilterTree("{}")))
-        val reads = StubReads(schemaAnswer = RepositoryResult.Content(withFiles), relatedAnswer = RepositoryResult.Content(listed))
+        val reads =
+            StubReads(schemaAnswer = RepositoryResult.Content(withFiles), relatedAnswer = RepositoryResult.Content(listed))
         val detail = assertIs<RepositoryResult.Content<ItemDetail>>(LoadItemDetail(reads)("p1", "projects")).value
         assertEquals(listOf("companies", "files"), detail.related.map { it.database.key })
         val empty = detail.related.last()
