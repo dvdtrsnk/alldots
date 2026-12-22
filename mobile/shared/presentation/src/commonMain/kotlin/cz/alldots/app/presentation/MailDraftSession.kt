@@ -22,6 +22,9 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
     var draft: MailDraft? = null
         private set
 
+    /** The Files items of the draft by those the screen knows them by, which a move to another mailbox changes. */
+    private var copies = emptyMap<String, String>()
+
     /** Whether the draft was made only for this screen, so that leaving without sending it discards it. */
     var isTemporary = false
         private set
@@ -73,7 +76,7 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
 
     suspend fun detach(fileItemId: String): MailWrite<MailDraft> = writes.withLock {
         val existing = draft ?: return MailWrite.Failed(null)
-        changing { drafts.detach(existing.id, fileItemId) }
+        changing { drafts.detach(existing.id, copies[fileItemId] ?: fileItemId) }
     }
 
     /** Discards the draft once the writes before it are done, and answers whether it is gone. */
@@ -117,17 +120,42 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
         }
     }
 
-    /** Gives the draft [made] the text of [fields] and the files of [old]. */
+    /**
+     * Gives the draft [made] the text of [fields] and the files of [old]. A draft has files of its own, so a file of
+     * the new draft is told from its name and size, and [copies] knows it by the item it was attached as.
+     */
     private suspend fun fill(made: MailDraft, old: MailDraft, fields: MailDraftFields): MailWrite<MailDraft> {
-        val wanted = old.fileItemIds()
-        val steps = buildList<suspend (MailDraft) -> RepositoryResult<MailOutcome<MailDraft>>> {
-            if (old.mode != MailDraftMode.NEW) add { drafts.update(it.id, it.version, fields) }
-            (wanted - made.fileItemIds().toSet()).forEach { id -> add { drafts.attachStored(it.id, id) } }
-            (made.fileItemIds() - wanted.toSet()).forEach { id -> add { drafts.detach(it.id, id) } }
+        var filled = made
+        if (old.mode != MailDraftMode.NEW) {
+            when (val written = mailWrite { drafts.update(made.id, made.version, fields) }) {
+                is MailWrite.Done -> filled = written.value
+                is MailWrite.Failed -> return written
+            }
         }
-        return steps.fold<_, MailWrite<MailDraft>>(MailWrite.Done(made)) { done, step ->
-            if (done is MailWrite.Done) mailWrite { step(done.value) } else done
+        val spare = filled.attachments.toMutableList()
+        val taken = mutableMapOf<String, String>()
+        for (file in old.attachments) {
+            val same = spare.firstOrNull { it.filename == file.filename && it.byteSize == file.byteSize }
+            if (same != null) {
+                spare -= same
+                taken[file.fileItemId] = same.fileItemId
+                continue
+            }
+            val before = filled.fileItemIds()
+            when (val attached = mailWrite { drafts.attachStored(made.id, file.fileItemId) }) {
+                is MailWrite.Done -> filled = attached.value
+                is MailWrite.Failed -> return attached
+            }
+            filled.fileItemIds().firstOrNull { it !in before }?.let { taken[file.fileItemId] = it }
         }
+        for (file in spare) {
+            when (val detached = mailWrite { drafts.detach(made.id, file.fileItemId) }) {
+                is MailWrite.Done -> filled = detached.value
+                is MailWrite.Failed -> return detached
+            }
+        }
+        copies = copies.mapValues { (_, id) -> taken[id] ?: id } + taken
+        return MailWrite.Done(filled)
     }
 
     private suspend fun changing(
