@@ -319,9 +319,7 @@ function withoutCosts(row: ProjectAgentRunListRow): ProjectAgentRunListRow {
   return {
     ...row,
     costUsd: null,
-    ...(row.attempts === undefined
-      ? {}
-      : { attempts: row.attempts.map((attempt) => ({ ...attempt, costUsd: null })) }),
+    ...(row.attempts === undefined ? {} : { attempts: row.attempts.map((attempt) => ({ ...attempt, costUsd: null })) }),
   };
 }
 
