@@ -197,7 +197,12 @@ final class MailWorkspace: ObservableObject {
             } else if isRead, open.store.state.phase == .content, !open.store.state.refreshing {
                 open.store.send(.reload)
             }
-            if row != nil { remember(open.id, in: new) }
+            if row != nil {
+                remember(open.id, in: new)
+            } else if let thread = openRow?.thread, old.contains(where: { $0.id == open.id }) {
+                // Being read is what took it out of a list of unread ones.
+                openRow?.thread = thread.marked(unread: false)
+            }
         }
         leaving.formIntersection(ids)
         if threads.state.view == shownView {
