@@ -497,6 +497,22 @@
         }
       }
     },
+    "mail.compose.saveFailed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koncept se nepodařilo uložit. Zkus to znovu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The draft could not be saved. Try again."
+          }
+        }
+      }
+    },
     "mail.compose.send" : {
       "localizations" : {
         "cs" : {
