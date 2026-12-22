@@ -3,32 +3,34 @@ package cz.alldots.app.data
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
-private const val SPACES_PATH = "/api/spaces"
 private const val LOST_BUFFER = 16
 private const val FORBIDDEN_STATUS = 403
-private const val READ_ONLY_CODE = "space_read_only"
 private const val BINDING_READ_ONLY_CODE = "calendar_binding_read_only"
 
 /**
  * Which spaces the signed-in person is an active member of, as the device last read `GET /api/spaces` from the server.
  * [refresh] reads it again; every space that is no longer listed and that the device knows of, from the earlier list,
  * from what it kept, or because a request of it answered the unknown-space `404`, loses what the device kept of it
- * ([OfflineLayer.forgetSpaces]) and is emitted on [lost], once, for the screens of that space to end on. A list that
- * cannot be read changes nothing.
+ * ([OfflineLayer.forgetSpaces]) and is emitted on [lost], for the screens of that space to end on. It is emitted once
+ * by each read that finds the loss: a later request of the space that answers `404` finds it again, so a screen opened
+ * late ends too. The list read is the one the device keeps from then on ([OfflineLayer.keepSpaces]), before anything
+ * is told, so whoever reads the spaces again on [lost] finds the space gone. A list that cannot be read changes nothing.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class SpaceMembership(private val api: AuthenticatedApi) {
     private val mutableLost = MutableSharedFlow<String>(extraBufferCapacity = LOST_BUFFER)
 
-    /** The id of each space the device lost. */
+    /** The id of each space the device lost, once for each read that found it. */
     val lost: Flow<String> = mutableLost.asSharedFlow()
 
     // Written only under [lock]; read without it.
@@ -70,7 +72,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     fun refused(response: ApiResponse.Failure, space: String?) {
         if (space == null || response.status != FORBIDDEN_STATUS) return
         when (response.errorCode()) {
-            READ_ONLY_CODE -> accesses.load()[space]?.writeRefused()
+            SPACE_READ_ONLY_CODE -> accesses.load()[space]?.writeRefused()
             BINDING_READ_ONLY_CODE -> accesses.load()[space]?.bindingRefused()
         }
     }
@@ -95,18 +97,24 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             if (readsStarted > seen && (unlisted == null || active?.contains(unlisted) == true)) return@withLock active
             readsStarted += 1
             val session = api.session() ?: return@withLock null
-            val read = api.readFromServer(SPACES_PATH, requestTimeoutMillis).decode<SpacesDto>()
-            val listed = (read as? RepositoryResult.Content)?.value?.spaces?.map { it.id }?.toSet()
-                ?: return@withLock null
             val account = accountKey(session)
-            val kept = api.offline?.keptSpaces(account).orEmpty()
-            val gone = (known + kept + listOfNotNull(unlisted)) - listed
-            api.offline?.forgetSpaces(account, gone)
-            known = listed
-            active = listed
-            gone.forEach {
-                lose(it)
-                mutableLost.emit(it)
+            val sent = api.offline?.readingSpaces(account)
+            val answer = api.readFromServer(SPACES_PATH, requestTimeoutMillis)
+            val listed = (answer.decode<SpacesDto>() as? RepositoryResult.Content)?.value?.spaces
+                ?.map { it.id }?.toSet() ?: return@withLock null
+            // No reader asks a space again that the kept list does not name, so nobody would find the loss once more if
+            // a caller that goes away stopped the rest.
+            withContext(NonCancellable) {
+                if (sent != null && answer is ApiResponse.Success) api.offline?.keepSpaces(account, answer, sent)
+                val kept = api.offline?.keptSpaces(account).orEmpty()
+                val gone = (known + kept + listOfNotNull(unlisted)) - listed
+                api.offline?.forgetSpaces(account, gone)
+                known = listed
+                active = listed
+                gone.forEach {
+                    lose(it)
+                    mutableLost.emit(it)
+                }
             }
             listed
         }

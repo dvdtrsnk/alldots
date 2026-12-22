@@ -25,7 +25,6 @@ private val NOT_ATTACHABLE_REASONS = mapOf(
 
 private const val NOT_FOUND_STATUS = 404
 private const val NOT_ATTACHABLE_CODE = "event_not_attachable"
-private const val SPACE_READ_ONLY_CODE = "space_read_only"
 private const val VALIDATION_CODE = "validation_failed"
 private const val PROJECT_FIELD = "projectId"
 

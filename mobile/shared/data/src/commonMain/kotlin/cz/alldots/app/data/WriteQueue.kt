@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 private const val QUEUE = "queue.json"
+private val PAGE_TEXT_PATH = Regex("/api/items/[^/]+/page\\.md")
 
 /**
  * How many writes the server acknowledged the queue remembers, the newest kept: an answer kept before one of them is
@@ -21,6 +22,7 @@ internal const val MAX_SETTLED_WRITES = 200
  * One write of the offline set that waits for the server: the request as the repository built it, the id made on the
  * device for what it creates ([newId], `null` when it creates nothing), how often it was sent without an answer the
  * server could act on, when it was queued, and the shared [space] it is for (`null` for the personal tenant).
+ * [refusedText] is set for the text of a page.
  */
 @Serializable
 internal data class QueuedWrite(
@@ -35,6 +37,7 @@ internal data class QueuedWrite(
     val attempts: Int = 0,
     val queuedAt: String,
     val space: String? = null,
+    val refusedText: RefusedText? = null,
 ) {
     fun toRequest(): ApiRequest = ApiRequest(
         method = HttpMethod.parse(method),
@@ -45,6 +48,12 @@ internal data class QueuedWrite(
         bodyContentType = contentType?.let(ContentType::parse) ?: ContentType.Application.Json,
         space = space,
     )
+
+    /**
+     * Whether this is the text of a page. It is queued only when the person sends a refused one again: a save of a
+     * page waits in the page itself ([OfflinePages]), so it has no [QueuedRoute].
+     */
+    fun isPageText(): Boolean = method == HttpMethod.Put.value && PAGE_TEXT_PATH.matches(path)
 
     companion object {
         fun of(id: String, request: ApiRequest, newId: String?, queuedAt: String) = QueuedWrite(
@@ -63,6 +72,14 @@ internal data class QueuedWrite(
 }
 
 /**
+ * What a refused text of a page keeps besides its request: the server's text it was written against ([base]), and its
+ * place in the order the texts were refused in ([order]), which sending it again does not change. [base] is `null` once
+ * a later text of the page was saved: a writer that goes on from that one merges against it.
+ */
+@Serializable
+internal data class RefusedText(val base: String?, val order: Long)
+
+/**
  * A queued write the server acknowledged, as the [seq]-th acknowledged write of the account: the answers kept from
  * requests that went out before it ([KeptAnswer.acknowledged] below [seq]) still show it ([QueuedViews]), so what a
  * screen shows does not step back to before the write until the screen reads the server again.
@@ -71,9 +88,9 @@ internal data class QueuedWrite(
 internal data class SettledWrite(val write: QueuedWrite, val seq: Long)
 
 /**
- * A queued write the server refused: the route, why, and when it was dropped; the write itself ([write], whose id
- * names the failure), so it can be sent once more, what the item it was made to is called ([title]) and what it did
- * ([change]), as far as the device knew them when it was dropped.
+ * A queued write, or a save of a page that was never queued, that the server refused: the route, why, and when it was
+ * dropped; the write itself ([write], whose id names the failure), so it can be sent once more, what the item it was
+ * made to is called ([title]) and what it did ([change]), as far as the device knew them when it was dropped.
  */
 @Serializable
 internal data class QueuedWriteFailure(
@@ -100,7 +117,36 @@ internal data class QueueState(
     val settled: List<SettledWrite> = emptyList(),
     /** How many writes the server acknowledged so far, the count that numbers each of [settled]. */
     val acknowledged: Long = 0,
-)
+) {
+    /** The texts of pages listed as refused or waiting to be sent again. */
+    private val pageTexts: List<QueuedWrite>
+        get() = (failures.mapNotNull { it.write } + writes).filter { it.isPageText() }
+
+    /** The place of the next refused text of a page ([RefusedText.order]). */
+    val nextTextOrder: Long get() = (pageTexts.mapNotNull { it.refusedText?.order }.maxOrNull() ?: 0) + 1
+
+    /**
+     * This queue with [failure] recorded last. One recorded under the same id stays as it was. A page has one recorded
+     * text, the newest: a text takes the place of an older one, and one sent again that is refused after a newer text
+     * is not recorded.
+     */
+    fun recording(failure: QueuedWriteFailure): QueueState {
+        val text = failure.write?.takeIf { it.isPageText() }
+        val listed = failures.filter { text != null && it.write?.path == text.path && it.write.space == text.space }
+        val order = text?.refusedText?.order ?: 0
+        val overtaken = listed.any { (it.write?.refusedText?.order ?: 0) > order }
+        if (overtaken || failures.any { it.id == failure.id }) return this
+        return copy(failures = failures - listed.toSet() + failure)
+    }
+
+    /**
+     * The server's text of the page at [path] in [space] at the version [etag], known from a refused text that was
+     * written against it.
+     */
+    fun textRefusedAgainst(path: String, space: String?, etag: String): String? = pageTexts.firstOrNull { write ->
+        write.path == path && write.space == space && listOf("If-Match", etag) in write.headers
+    }?.refusedText?.base
+}
 
 private val EMPTY_QUEUE = QueueState(emptyList(), emptyMap(), emptyMap(), emptyList())
 
@@ -127,12 +173,14 @@ internal class KeptQueue(private val store: OfflineStore) {
     /**
      * Removes the answered [write] and remembers it as acknowledged; [serverId] is the server's id of what it created.
      * When a write that created something gets an answer naming no id, the writes naming the id made for it are dropped
-     * as unreadable, and it is not remembered.
+     * as unreadable, and it is not remembered. Nor is a write of a space that is no longer queued: the space was lost
+     * while it was sent ([dropSpace]).
      */
     suspend fun complete(account: String, write: QueuedWrite, serverId: String?): QueueState? = change(account) {
         val made = write.newId
         val seq = it.acknowledged + 1
-        val settles = made == null || serverId != null
+        val lost = write.space != null && it.writes.none { queued -> queued.id == write.id }
+        val settles = !lost && (made == null || serverId != null)
         it.copy(
             writes = it.writes.filterNot { queued -> queued.id == write.id },
             settled = if (settles) (it.settled + SettledWrite(write, seq)).takeLast(MAX_SETTLED_WRITES) else it.settled,
@@ -146,40 +194,87 @@ internal class KeptQueue(private val store: OfflineStore) {
         )
     }
 
-    /** Removes the refused [write] and records [failure]; what it would have created is dropped with it. */
+    /**
+     * Removes the refused [write] and records [failure]; what it would have created is dropped with it. The text of a
+     * page that is no longer queued is not recorded: its space was lost while it was sent ([dropSpace]).
+     */
     suspend fun drop(account: String, write: QueuedWrite, failure: QueuedWriteFailure): QueueState? =
         change(account) {
+            val current = it.writes.firstOrNull { queued -> queued.id == write.id }
+            val lost = write.isPageText() && current == null
             val dropped = if (write.newId != null) it.dropped + (write.newId to failure.kind) else it.dropped
-            it.copy(
-                writes = it.writes.filterNot { queued -> queued.id == write.id },
-                dropped = dropped,
-                failures = if (it.failures.any { recorded -> recorded.id == failure.id }) {
-                    it.failures
-                } else {
-                    it.failures + failure
-                },
-            )
+            val next = it.copy(writes = it.writes.filterNot { queued -> queued.id == write.id }, dropped = dropped)
+            // The text may have been overtaken while it was sent ([textSaved]), which only the queued write knows.
+            val refused = failure.write?.copy(refusedText = current?.refusedText)
+            if (lost) next else next.recording(failure.copy(write = refused))
         }
 
     /**
-     * Removes every write that waits for the space [space] and records each as refused with [kind], at [at]; what they
-     * would have created is dropped with them. Returns the queue after it and the ids of the writes removed, which are
-     * the ones that were queued when the removal happened.
+     * A later text of the page at [path] in [space] was saved, so no refused text of it tells what a writer goes on from
+     * ([QueueState.textRefusedAgainst]). The refused texts stay as they are listed or wait. Called with the store's lock
+     * held.
      */
-    suspend fun dropSpace(
+    fun textSaved(account: String, path: String, space: String?) {
+        fun overtaken(write: QueuedWrite) =
+            write.isPageText() && write.path == path && write.space == space && write.refusedText?.base != null
+
+        fun withoutBase(write: QueuedWrite) =
+            if (overtaken(write)) write.copy(refusedText = write.refusedText?.copy(base = null)) else write
+
+        val state = load(account)
+        if ((state.writes + state.failures.mapNotNull { it.write }).none(::overtaken)) return
+        edited(account) {
+            it.copy(
+                writes = it.writes.map(::withoutBase),
+                failures = it.failures.map { failure -> failure.copy(write = failure.write?.let(::withoutBase)) },
+            )
+        }
+    }
+
+    /**
+     * Records [failure], the text of the page of [itemId] in [space] that the server refused against its text [base],
+     * in place of the text of that page recorded before it, and takes the text out of the page; `null` when the page
+     * is not kept any more, as when its space was lost, and nothing is recorded. Both happen under one hold of the
+     * store's lock.
+     */
+    suspend fun refusePageText(
+        account: String,
+        itemId: String,
+        space: String?,
+        base: String?,
+        failure: QueuedWriteFailure,
+    ): QueueState? = store.using(account, keeping = true) {
+        store.pages.withoutLocalText(account, itemId, space) {
+            edited(account) {
+                val write = failure.write?.copy(refusedText = RefusedText(base, it.nextTextOrder))
+                it.recording(failure.copy(write = write))
+            }
+        }
+    }
+
+    /**
+     * Forgets the acknowledged writes of the space [space] and the refused texts of its pages, and removes every write
+     * that waits for it. Each removed write but the text of a page, which goes with the pages of the space, is recorded
+     * as refused with [kind], at [at]; what they would have created is dropped with them. Returns the queue after it
+     * and the ids of the writes removed. Called with the store's lock held.
+     */
+    fun dropSpace(
         account: String,
         space: String,
         kind: FailureKind,
         at: String,
-    ): Pair<QueueState, List<String>>? {
+    ): Pair<QueueState, List<String>> {
         var removed = emptyList<String>()
-        val next = change(account) { state ->
+        val next = edited(account) { state ->
             val doomed = state.writes.filter { it.space == space }
             removed = doomed.map { it.id }
             state.copy(
                 writes = state.writes - doomed.toSet(),
                 dropped = state.dropped + doomed.mapNotNull { write -> write.newId?.let { it to kind } },
-                failures = state.failures + doomed.map { write ->
+                settled = state.settled.filterNot { it.write.space == space },
+                failures = state.failures.filterNot {
+                    it.write?.space == space && it.write.isPageText()
+                } + doomed.filterNot { it.isPageText() }.map { write ->
                     QueuedWriteFailure(
                         route = QueuedRoute.of(HttpMethod.parse(write.method), write.path)?.template ?: write.method,
                         kind = kind,
@@ -190,7 +285,7 @@ internal class KeptQueue(private val store: OfflineStore) {
                 },
             )
         }
-        return next?.let { it to removed }
+        return next to removed
     }
 
     /** Counts one more attempt of [write] that the server could not act on. */
@@ -228,25 +323,29 @@ internal class KeptQueue(private val store: OfflineStore) {
 
     /**
      * Applies [edit] in memory and writes the queue. A failed write leaves the file before it: the queue in memory goes
-     * on, and after a restart a write the file still holds is sent again, which every queued route tolerates.
+     * on, and after a restart a write the file still holds is sent again, which every queued route tolerates. The text
+     * of a page sent again so is refused as stale, and listed, when the server took it the first time.
      */
     private suspend fun change(account: String, edit: (QueueState) -> QueueState): QueueState? =
-        store.using(account, keeping = true) {
-            val next = edit(load(account))
-            held = next
-            val file = QueueFile(
-                OFFLINE_FILE_VERSION,
-                account,
-                next.writes,
-                next.ids,
-                next.dropped,
-                next.failures,
-                next.settled,
-                next.acknowledged,
-            )
-            writeCacheFile(store.queuePath(account), store.json.encodeToString(QueueFile.serializer(), file))
-            next
-        }
+        store.using(account, keeping = true) { edited(account, edit) }
+
+    /** [change] for a caller that holds the store's lock. */
+    private fun edited(account: String, edit: (QueueState) -> QueueState): QueueState {
+        val next = edit(load(account))
+        held = next
+        val file = QueueFile(
+            OFFLINE_FILE_VERSION,
+            account,
+            next.writes,
+            next.ids,
+            next.dropped,
+            next.failures,
+            next.settled,
+            next.acknowledged,
+        )
+        writeCacheFile(store.queuePath(account), store.json.encodeToString(QueueFile.serializer(), file))
+        return next
+    }
 
     private fun load(account: String): QueueState {
         held?.let { return it }

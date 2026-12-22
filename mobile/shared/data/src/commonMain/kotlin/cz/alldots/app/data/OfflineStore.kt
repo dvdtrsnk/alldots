@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.SessionUser
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +92,15 @@ internal class OfflineStore(
     var answersCleared = 0L
         private set
 
+    /** How many times each space was forgotten ([forgetSpace]). */
+    private val losses = HashMap<String, Long>()
+
+    /**
+     * [answersCleared] for what is kept of [space], raised by each loss of it too: a request of the space that went out
+     * under a lower number answers what the clear or the loss removed. Read it as [answersCleared].
+     */
+    fun clearedOf(space: String?): Long = answersCleared + (losses[space] ?: 0)
+
     /**
      * The app modules the windows of the process last learned, stamped with the count they hold under
      * ([answersCleared]); a single list that every window of the process shares, as it shares the count
@@ -130,6 +140,9 @@ internal class OfflineStore(
     /** [answersCleared] for a reader that holds no lock, which sends its request under the number it gets. */
     suspend fun answersClearedNow(): Long = lock.withLock { answersCleared }
 
+    /** [clearedOf] for a reader that holds no lock, which sends its request under the number it gets. */
+    suspend fun clearedNow(space: String?): Long = lock.withLock { clearedOf(space) }
+
     /**
      * Removes what the server answered and the device kept for every account: the answers, and the pages that hold no
      * local text; the lists of app modules kept say that every app module may be on ([KeptAppModules.distrust]). The
@@ -147,6 +160,24 @@ internal class OfflineStore(
             appModules.distrust()
             answersCleared
         }
+    }
+
+    /**
+     * Removes what is kept of the space [space], which the person is not a member of any more: its answers, its pages,
+     * what [KeptQueue.dropSpace] removes, whose result it answers, and last its place among [spaces]. All of it
+     * happens under one hold of the lock, so whatever is kept of the space afterwards is noted in [spaces] again, for
+     * the next read of the list to find. What a request that went out before answers is not kept ([clearedOf]).
+     */
+    suspend fun forgetSpace(
+        account: String,
+        space: String,
+        kind: FailureKind,
+        at: String,
+    ): Pair<QueueState, List<String>>? = using(account, keeping = true) {
+        losses[space] = (losses[space] ?: 0) + 1
+        answers.forgetSpace(account, space)
+        pages.forgetSpace(account, space)
+        queue.dropSpace(account, space, kind, at).also { spaces.forget(account, space) }
     }
 
     /** Removes everything the device keeps for every account; the account in use keeps nothing afterwards. */
@@ -177,6 +208,9 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     /** The answer files of the account in use, most recently kept first; `null` until read from its index. */
     private var index: MutableList<String>? = null
 
+    /** The order of the request that the kept list of the shared spaces answered. */
+    private var listOrder = 0L
+
     /** The answer kept for [key], or `null`. */
     suspend fun answer(account: String, key: String): KeptAnswer? = store.using(account, keeping = false) {
         memory[key]?.let { kept ->
@@ -195,17 +229,27 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
 
     /**
      * Keeps [answer] for [key] and tells whether it is kept; an answer too long to keep, or one that cannot be written,
-     * leaves the one kept before. With [clears], the [OfflineStore.answersCleared] its request went out under, an
-     * answer is not kept when the answers were cleared since: it may hold what the clear removed. A catalog page, kept
-     * or not, tells which databases the app modules own ([KeptAppModules.learnOwned]), which a clear of the answers
-     * does not make untrue.
+     * leaves the one kept before. With [clears], the [OfflineStore.clearedOf] its request went out under, an
+     * answer is not kept when the answers were cleared since: it may hold what the clear removed. Nor is a list of the
+     * shared spaces whose request went out before the one of the list kept, told by their [order] (the named changes
+     * before each, [FreshnessStamp.named]): it may name a space that was lost since. A catalog page, kept or not, tells
+     * which databases the app modules own ([KeptAppModules.learnOwned]), which a clear of the answers does not make
+     * untrue.
      */
-    suspend fun keep(account: String, key: String, answer: KeptAnswer, clears: Long? = null): Boolean {
+    suspend fun keep(
+        account: String,
+        key: String,
+        answer: KeptAnswer,
+        clears: Long? = null,
+        order: Long = 0,
+    ): Boolean {
         if (answer.isTooLong()) return false
         return store.using(account, keeping = true) {
             if (isCatalogKey(key)) store.appModules.learnOwned(account, answer.body)
-            if (clears != null && clears != store.answersCleared) return@using false
-            requestSpaceOf(key)?.let { store.spaces.note(account, it) }
+            val space = keptSpaceOf(key)
+            if (clears != null && clears != store.clearedOf(space)) return@using false
+            if (key == SPACES_KEY && order < listOrder) return@using false
+            space?.let { store.spaces.note(account, it) }
             // Read before the file is written: reading the index deletes the files it does not name.
             val names = indexOf(account)
             val name = keptAnswerFileName(key)
@@ -225,6 +269,7 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             val kept = unchanged ||
                 writeCacheFile(path(account, name), store.json.encodeToString(KeptAnswerFile.serializer(), file))
             if (kept) {
+                if (key == SPACES_KEY) listOrder = order
                 remember(key, answer)
                 names.remove(name)
                 names.add(0, name)
@@ -260,7 +305,7 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     ): JsonObject? = store.using(account, keeping = false) {
         val prefix = spaceFilePrefix(space)
         memory.entries.reversed().firstNotNullOfOrNull { (key, answer) ->
-            answer.takeIf { requestSpaceOf(key) == space }?.let { parsed(it.body)?.itemWithId(id, whole) }
+            answer.takeIf { keptSpaceOf(key) == space }?.let { parsed(it.body)?.itemWithId(id, whole) }
         } ?: indexOf(account).filter { name -> ofTenant(name, prefix) }.firstNotNullOfOrNull { name ->
             readCacheFile(path(account, name))
                 ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
@@ -269,16 +314,17 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
         }
     }
 
-    /** Removes every answer kept for the space [space], from memory and from disk. */
-    suspend fun forgetSpace(account: String, space: String) {
-        store.using(account, keeping = false) {
-            memory.keys.removeAll { requestSpaceOf(it) == space }
-            val prefix = spaceFilePrefix(space)
-            val names = indexOf(account)
-            val doomed = names.filter { it.startsWith(prefix) }
-            doomed.forEach { deleteCachePath(path(account, it)) }
-            if (names.removeAll(doomed.toSet())) writeIndex(account, names)
-        }
+    /**
+     * Removes every answer kept for the space [space] ([keptSpaceOf]), from memory and from disk; called with the
+     * store's lock held.
+     */
+    fun forgetSpace(account: String, space: String) {
+        memory.keys.removeAll { keptSpaceOf(it) == space }
+        val prefix = spaceFilePrefix(space)
+        val names = indexOf(account)
+        val doomed = names.filter { it.startsWith(prefix) }
+        doomed.forEach { deleteCachePath(path(account, it)) }
+        if (names.removeAll(doomed.toSet())) writeIndex(account, names)
     }
 
     /** Whether the answer file [name] is one of the tenant whose files start with [prefix] (none for the personal). */
@@ -289,6 +335,7 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     fun reset() {
         memory.clear()
         index = null
+        listOrder = 0
     }
 
     private fun remember(key: String, answer: KeptAnswer) {
@@ -366,9 +413,9 @@ private fun KeptAnswer.isTooLong(): Boolean =
 
 /**
  * A 64-bit FNV-1a hash of [key]; the file holds the key, so two keys never share a file's content. The name of a space's
- * file starts with [spaceFilePrefix], so a space's files are found without reading them.
+ * file ([keptSpaceOf]) starts with [spaceFilePrefix], so a space's files are found without reading them.
  */
-internal fun keptAnswerFileName(key: String): String = keptFileName(requestSpaceOf(key), key)
+internal fun keptAnswerFileName(key: String): String = keptFileName(keptSpaceOf(key), key)
 
 /** The file name of what is kept under [name] for the tenant [space]: [spaceFilePrefix] and a hash of [name]. */
 internal fun keptFileName(space: String?, name: String): String = "${spaceFilePrefix(space)}${fnv(name)}.json"
@@ -434,12 +481,10 @@ internal class KeptSpaces(private val store: OfflineStore) {
         if (ids.add(space)) write(account, ids)
     }
 
-    /** Records that nothing is kept for [space] any more. */
-    suspend fun forget(account: String, space: String) {
-        store.using(account, keeping = false) {
-            val ids = load(account)
-            if (ids.remove(space)) write(account, ids)
-        }
+    /** Records that nothing is kept for [space] any more; called with the store's lock held. */
+    fun forget(account: String, space: String) {
+        val ids = load(account)
+        if (ids.remove(space)) write(account, ids)
     }
 
     /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */

@@ -17,6 +17,9 @@ private val SPACE_REFUSALS = mapOf(
 
 private const val NOT_FOUND_STATUS = 404
 
+/** The error code of a `403` that refuses a write of a space because the member is a viewer there. */
+internal const val SPACE_READ_ONLY_CODE = "space_read_only"
+
 /**
  * The answer of a request about a space: a success decoded as [T] by [decodeSuccess] is [SpaceOutcome.Done], an error
  * answer with a known code is [SpaceOutcome.Refused] (so is any `404`, which the server answers `not_found`), and any

@@ -25,6 +25,9 @@ private const val BOOK_CHANGE = """{"scope":"item","databaseId":"db-books","item
 // In the space the database that is a notes database of the personal tenant is an events one.
 private const val SPACE_SCHEMA = """{"databases":[{"databaseId":"db-notes","key":"events"}]}"""
 
+private const val NOTIFIED_FRAME =
+    """{"type":"notification","notification":{"id":"x1","userId":"u1","kind":"calendar_invitation"}}"""
+
 private fun noteFrame(spaceId: String?): String {
     val space = spaceId?.let { """"spaceId":"$it",""" }.orEmpty()
     return """{$space"type":"invalidate","scope":"item","databaseId":"db-notes","itemId":"b1","op":"update",""" +
@@ -165,6 +168,33 @@ internal class SyncSocketSpacesTest : SyncSocketHarness() {
             assertEquals(1, spaceBooksReads(SPACE_B))
             window.readBooksIn(null)
             waitFor({ server.booksReads.get() }, 2)
+            window.socket.stop()
+        }
+
+    private fun pageReads() =
+        listOf(null, SPACE_A, SPACE_B).map { space -> server.pageReads[space.orEmpty()]?.get() ?: 0 }
+
+    @Test fun `with note pages kept fresh the changes of the personal tenant are told over the same connection`() =
+        runBlocking<Unit> {
+            val (window, session) = connectedWithBooksKept()
+            suspend fun readPages() = listOf(null, SPACE_A, SPACE_B).forEach { window.layer.pages.read(PAGE_ITEM, it) }
+            readPages()
+            readPages()
+            assertEquals(listOf(1, 1, 1), pageReads())
+            SyncTopic.entries.forEach { pendingRaises(it) }
+
+            session.send(Frame.Text(noteFrame(null)))
+            raised(SyncTopic.ITEMS)
+            session.send(Frame.Text(NOTIFIED_FRAME))
+            raised(SyncTopic.INVITATIONS)
+            readPages()
+            assertEquals(listOf(1, 1, 1), pageReads())
+            assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
+
+            whileTheSocketIsDown { server.syncChanges = { changesOf("200", NOTE_ITEM) } }
+            window.layer.pages.read(PAGE_ITEM, null)
+            assertEquals(2, server.pageReads.getValue("").get())
+            assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
             window.socket.stop()
         }
 

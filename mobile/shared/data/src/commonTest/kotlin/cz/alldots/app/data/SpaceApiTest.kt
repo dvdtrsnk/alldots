@@ -3,20 +3,36 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.LoadDeviceReminders
+import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceReminderCalendar
+import cz.alldots.app.domain.SpaceReminderCalendars
+import cz.alldots.app.domain.UpcomingReminder
+import cz.alldots.app.domain.map
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import kotlinx.datetime.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -91,30 +107,64 @@ private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/habits",
 )
 
+private const val CALENDAR_SCHEMA = """{"databases":[{"databaseId":"db-cal","key":"calendars"},
+    {"databaseId":"db-set","key":"sleepSettings"},{"databaseId":"db-plan","key":"sleepPlans"}]}"""
+private const val SLEEP_OFF = """{"items":[{"id":"set1","version":"1","properties":{"enabled":false,
+    "showInCalendar":true,"muteSemp":false,"alarmSound":"piano","alarmSnooze":true,"goalMinutes":480,
+    "prepReminder":false,"prepReminderMinutes":30}}]}"""
+
+/** A timeline with one event of [tenant] on 21 December 2026 at 10:00 UTC that reminds 15 minutes before. */
+private fun timelineOf(tenant: String) = """{"timezone":"UTC","today":"2026-12-21",
+    "now":{"date":"2026-12-21","time":"06:00"},"from":"2026-12-01","to":"2026-12-31","items":[{"kind":"event",
+    "id":"event-$tenant","title":"Standup","date":"2026-12-21","timeFrom":"10:00","timeTo":"10:30",
+    "alertMinutes":15,"version":"v1"}]}"""
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpaceApiTest {
     private val directory = newTestDirectory()
     private val sent = mutableListOf<SentRequest>()
     private var listed = listOf(SPACE_A, SPACE_B)
     private var gone = emptySet<String>()
+    private var listStatus = HttpStatusCode.OK
+
+    /** Holds back the answer of a `GET /api/spaces`, which is what the server listed when it was asked. */
+    private var beforeList: suspend () -> Unit = {}
+    private var down = false
 
     private fun TestScope.api(offline: Boolean = false): AuthenticatedApi {
-        val engine = MockEngine { request ->
-            val path = request.url.encodedPath
-            val body = request.body.toByteArray().decodeToString()
-            sent += SentRequest(request.method.value, path, request.url.encodedQuery, body)
-            val space = SPACES_FORM.matchEntire(path)?.groupValues?.get(1)
-            when {
-                path == "/api/spaces" -> respond(spacesBody(), HttpStatusCode.OK, JSON)
-                space != null && space in gone -> respond("{}", HttpStatusCode.NotFound, JSON)
-                path.endsWith("/api/items/missing") -> respond("{}", HttpStatusCode.NotFound, JSON)
-                else -> respond("""{"id":"i1","properties":{"name":"x"}}""", HttpStatusCode.OK, JSON)
+        val config = MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                check(!down) { "no network" }
+                val path = request.url.encodedPath
+                val body = request.body.toByteArray().decodeToString()
+                sent += SentRequest(request.method.value, path, request.url.encodedQuery, body)
+                val space = SPACES_FORM.matchEntire(path)?.groupValues?.get(1)
+                when {
+                    path == "/api/spaces" -> spacesBody().let { listed ->
+                        beforeList()
+                        respond(listed, listStatus, JSON)
+                    }
+                    space != null && space in gone -> respond("{}", HttpStatusCode.NotFound, JSON)
+                    path.endsWith("/api/items/missing") -> respond("{}", HttpStatusCode.NotFound, JSON)
+                    path.endsWith("/page.md") && request.method == HttpMethod.Get ->
+                        respond("Page of ${space ?: "personal"}", headers = headersOf(HttpHeaders.ETag, "\"v1\""))
+                    else -> respond(bodyOf(path.removePrefix("/api/spaces/$space"), space), HttpStatusCode.OK, JSON)
+                }
             }
         }
         val storage = InMemorySessionStorage().apply { save(SESSION) }
         val layer = OfflineLayer(OfflineStore(directory, StandardTestDispatcher(testScheduler)), backgroundScope)
             .takeIf { offline }
-        return AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
+        return AuthenticatedApi(ApiClient(MockEngine(config)), storage, offline = layer) {}
+    }
+
+    private fun bodyOf(path: String, space: String?): String = when (path) {
+        "/api/schema" -> CALENDAR_SCHEMA
+        "/api/calendar/timeline" -> timelineOf(space ?: "personal")
+        "/api/databases/db-cal/query", "/api/databases/db-plan/query" -> """{"items":[]}"""
+        "/api/databases/db-set/query" -> SLEEP_OFF
+        else -> """{"id":"i1","properties":{"name":"x"}}"""
     }
 
     private fun spacesBody() = """{"spaces":[${
@@ -229,6 +279,163 @@ class SpaceApiTest {
             InMemorySessionStorage().apply { save(SESSION) },
         ) {}
         assertNull(offlineApi.spaces.refresh())
+    }
+
+    @Test fun `a list that cannot be read after a request answers not found deletes nothing`() = runTest {
+        val api = api(offline = true)
+        api.inSpace(SPACE_A).send(HttpMethod.Get, "/api/items/i1")
+        val lost = lostSpaces(api)
+        gone = setOf(SPACE_A)
+        listStatus = HttpStatusCode.ServiceUnavailable
+
+        assertIs<ApiResponse.Failure>(api.inSpace(SPACE_A).send(HttpMethod.Get, "/api/items/i2"))
+
+        assertTrue(lost.isEmpty())
+        assertNotNull(keptItem(api, SPACE_A))
+    }
+
+    @Test fun `a device that kept only the members of a space finds it lost after a restart`() = runTest {
+        val members = "/api/spaces/$SPACE_A/members"
+        api(offline = true).send(HttpMethod.Get, members)
+        listed = listOf(SPACE_B)
+
+        val restarted = api(offline = true)
+        val lost = lostSpaces(restarted)
+        restarted.spaces.refresh()
+
+        assertEquals(listOf(SPACE_A), lost)
+        val key = ApiRequest(HttpMethod.Get, members).key()
+        assertNull(checkNotNull(restarted.offline).store.answers.answer(accountKey(SESSION), key))
+    }
+
+    @Test fun `the page of an item of a space is read from the space and is another one than the personal page`() =
+        runTest {
+            val api = api(offline = true)
+            val tenants = listOf(SPACE_A, null, SPACE_B)
+            suspend fun pages() = tenants.map { space ->
+                HttpCollectionReads(space?.let(api::inSpace) ?: api).page("i1")
+            }
+            val expected = tenants.map { RepositoryResult.Content(PageContent("Page of ${it ?: "personal"}", "v1")) }
+
+            assertEquals(expected, pages())
+            val forms = listOf("/api/spaces/$SPACE_A", "", "/api/spaces/$SPACE_B")
+            assertEquals(forms.map { "GET $it/api/items/i1/page.md" }, sent.map { "${it.method} ${it.path}" })
+
+            withoutConnection(api)
+            assertEquals(expected, pages())
+        }
+
+    @Test fun `the list that found the loss is the kept one and a calendar that reloads asks the space no more`() =
+        runTest {
+            val api = api(offline = true)
+            val spaces = HttpSpacesRepository(api)
+            suspend fun listedNow() = (spaces.spaces() as? RepositoryResult.Content)?.value?.map { it.id }
+            val calendar = MergedCalendarRepository(HttpCalendarRepository(api, CalendarChanges()), spaces) { space ->
+                val inSpace = api.inSpace(space)
+                SpaceCalendars(
+                    HttpCalendarRepository(inSpace, CalendarChanges()),
+                    HttpCalendarAgendaRepository(inSpace),
+                    HttpCalendarCatalogRepository(inSpace, CalendarChanges()),
+                )
+            }
+            suspend fun entries(): Set<String>? {
+                val window = calendar.window(CalendarDay(2026, 12, 1), CalendarDay(2026, 12, 31))
+                return (window as? RepositoryResult.Content)?.value?.timeline?.entries?.map { it.id }?.toSet()
+            }
+            assertEquals(setOf("event-personal", "event-$SPACE_A", "event-$SPACE_B"), entries())
+            val lost = lostSpaces(api)
+            listed = listOf(SPACE_B)
+            gone = setOf(SPACE_A)
+
+            api.inSpace(SPACE_A).send(HttpMethod.Get, "/api/items/i2")
+            assertEquals(listOf(SPACE_A), lost)
+            sent.clear()
+            var reloads = 0
+            while (lost.isNotEmpty() && reloads < 5) {
+                lost.clear()
+                reloads += 1
+                assertEquals(setOf("event-personal", "event-$SPACE_B"), entries())
+            }
+
+            assertEquals(1, reloads)
+            assertEquals(listOf(SPACE_B), listedNow())
+            assertEquals(setOf("event-personal" to null, "event-$SPACE_B" to SPACE_B), planned(api))
+            assertTrue(sent.none { SPACE_A in it.path || it.path == "/api/spaces" }, "$sent")
+            withoutConnection(api)
+            assertEquals(listOf(SPACE_B), listedNow())
+            assertEquals(setOf("event-personal", "event-$SPACE_B"), entries())
+        }
+
+    @Test fun `a caller that goes away does not leave a loss half told`() = runTest {
+        val api = api(offline = true)
+        val store = checkNotNull(api.offline).store
+        val list = ApiRequest(HttpMethod.Get, "/api/spaces").key()
+        val lost = lostSpaces(api)
+        val told = (0 until 40).map { step ->
+            listed = listOf(SPACE_A, SPACE_B)
+            api.spaces.refresh()
+            api.inSpace(SPACE_A).send(HttpMethod.Get, "/api/items/i1")
+            lost.clear()
+            listed = listOf(SPACE_B)
+
+            val asking = launch { api.spaces.refresh(unlisted = SPACE_A) }
+            repeat(step) { yield() }
+            asking.cancel()
+            runCurrent()
+
+            val names = SPACE_A in store.answers.answer(accountKey(SESSION), list)?.body.orEmpty()
+            assertEquals(names, keptItem(api, SPACE_A) != null, "$step")
+            assertEquals(if (names) emptyList() else listOf(SPACE_A), lost, "$step")
+            !names
+        }
+        assertEquals(setOf(false, true), told.toSet())
+    }
+
+    @Test fun `an older list that arrives after the one that found the loss is neither fresh nor kept`() = runTest {
+        val api = api(offline = true)
+        val spaces = HttpSpacesRepository(api)
+        val release = CompletableDeferred<Unit>()
+        beforeList = { release.await() }
+        val older = async { spaces.spaces() }
+        runCurrent()
+        beforeList = {}
+        listed = listOf(SPACE_B)
+        api.spaces.refresh(unlisted = SPACE_A)
+        assertEquals(2, sent.size)
+
+        release.complete(Unit)
+        older.await()
+
+        suspend fun listedNow() = assertIs<RepositoryResult.Content<List<Space>>>(spaces.spaces()).value.map { it.id }
+        assertEquals(listOf(SPACE_B), listedNow())
+        assertEquals(3, sent.size)
+        withoutConnection(api)
+        assertEquals(listOf(SPACE_B), listedNow())
+    }
+
+    /** The item and the space of each reminder the device plans. */
+    private suspend fun planned(api: AuthenticatedApi): Set<Pair<String, String?>> {
+        val load = LoadDeviceReminders(
+            HttpCalendarRepository(api, CalendarChanges()),
+            HttpSleepRepository(api),
+            HttpAccountNotificationRepository(api),
+            SpaceReminderCalendars {
+                HttpSpacesRepository(api).spaces().map { spaces ->
+                    spaces.map { space ->
+                        val inSpace = HttpCalendarRepository(api.inSpace(space.id), CalendarChanges())
+                        SpaceReminderCalendar(space, inSpace)
+                    }
+                }
+            },
+        )
+        val plan = load(Instant.parse("2026-12-21T06:00:00Z"), CalendarDay(2026, 12, 21))
+        return assertIs<RepositoryResult.Content<List<UpcomingReminder>>>(plan).value
+            .map { it.itemId to it.spaceId }.toSet()
+    }
+
+    private suspend fun withoutConnection(api: AuthenticatedApi) {
+        down = true
+        checkNotNull(api.offline).observed(UNANSWERED)
     }
 
     private fun TestScope.lostSpaces(api: AuthenticatedApi): MutableList<String> {

@@ -1,8 +1,6 @@
 package cz.alldots.app.data
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * What a change on the server may have made stale of the answers the device keeps
@@ -20,8 +18,9 @@ internal sealed interface KeptChange {
     data class Naming(val ids: Set<String>) : KeptChange
 
     /**
-     * [change] as it concerns the shared space [spaceId]: it affects the answers kept for that space only, and
-     * [Everything] in it every one of them. A [Naming] without it concerns the answers of the personal tenant only.
+     * [change] as it concerns the shared space [spaceId]: it affects the answers kept for that space only
+     * ([keptSpaceOf]), and [Everything] in it every one of them. A [Naming] without it concerns the answers the personal
+     * tenant gave only.
      */
     data class InSpace(val spaceId: String, val change: KeptChange) : KeptChange
 }
@@ -31,35 +30,35 @@ private val NAMED_READS = listOf(
     "/api/items/[^/]+",
     "/api/items/[^/]+/related",
     "/api/items/[^/]+/page",
+    "/api/items/[^/]+/page\\.md",
     "/api/databases/[^/]+/query",
     "/api/databases/[^/]+/facets",
 ).map(::Regex)
 
 /**
  * Whether [change] may have made stale the answer kept for [key] ([ApiRequest.key]); [body] reads that answer's body,
- * `null` when nothing is kept. A key that cannot be read is taken as affected.
+ * `null` when nothing is kept. A key that cannot be read is taken as affected, whatever the tenant of the change.
  */
-internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?): Boolean = when (this) {
-    KeptChange.Everything -> true
-    is KeptChange.InSpace -> requestSpaceOf(key) == spaceId && change.affectsInTenant(key, body)
-    is KeptChange.Naming -> requestSpaceOf(key) == null && namedAffects(key, body)
+internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?): Boolean {
+    val path = requestPathOf(key) ?: return true
+    return when (this) {
+        KeptChange.Everything -> true
+        is KeptChange.InSpace -> keptSpaceOf(key) == spaceId && change.affectsInTenant(key, path, body)
+        is KeptChange.Naming -> requestSpaceOf(key) == null && namedAffects(key, path, body)
+    }
 }
 
-private suspend fun KeptChange.affectsInTenant(key: String, body: suspend () -> String?): Boolean = when (this) {
-    is KeptChange.Naming -> namedAffects(key, body)
-    KeptChange.Everything, is KeptChange.InSpace -> true
-}
+private suspend fun KeptChange.affectsInTenant(key: String, path: String, body: suspend () -> String?): Boolean =
+    when (this) {
+        is KeptChange.Naming -> namedAffects(key, path, body)
+        KeptChange.Everything, is KeptChange.InSpace -> true
+    }
 
-private suspend fun KeptChange.Naming.namedAffects(key: String, body: suspend () -> String?): Boolean = when {
-    !namesWhatItShows(key) || ids.any(key::contains) -> true
-    else -> body()?.let { kept -> ids.any(kept::contains) } ?: false
-}
-
-/** Whether [key] is a read that shows one item or one database. */
-private fun namesWhatItShows(key: String): Boolean {
-    val path = ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(1) as? JsonPrimitive)?.content
-    return path != null && NAMED_READS.any { it.matches(path) }
-}
+private suspend fun KeptChange.Naming.namedAffects(key: String, path: String, body: suspend () -> String?): Boolean =
+    when {
+        NAMED_READS.none { it.matches(path) } || ids.any(key::contains) -> true
+        else -> body()?.let { kept -> ids.any(kept::contains) } ?: false
+    }
 
 /**
  * The change a frame announces; a frame this client does not read may have changed anything. A frame of the space
