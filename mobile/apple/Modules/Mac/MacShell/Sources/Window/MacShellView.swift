@@ -231,7 +231,7 @@ private extension MacShellView {
                     .environment(\.macPages, pages)
                     .environment(\.screenModels, pages.models)
                     .environment(\.macPagePlacement, .window)
-                    .background { MacDraftProbe(creation: creation).accessibilityHidden(true) }
+                    .background { MacDraftProbe(creation: creation, close: window.endCreate).accessibilityHidden(true) }
                     .id(ObjectIdentifier(creation))
             }
         } else if window.isMovingProject, let picker = projects.state.tree?.picker {

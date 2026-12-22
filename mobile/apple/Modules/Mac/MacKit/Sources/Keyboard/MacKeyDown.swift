@@ -147,10 +147,10 @@ final class MacKeyDownView: NSView {
 }
 
 // MARK: - Popover
-private extension NSWindow {
+extension NSWindow {
 
     /// A popover without a focused control leaves the window under it key, whose keys are still not the page's.
-    var hasOpenPopover: Bool {
+    public var hasOpenPopover: Bool {
         childWindows?.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } ?? false
     }
 }

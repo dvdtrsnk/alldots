@@ -2,22 +2,27 @@ import AppKit
 import SwiftUI
 
 /// Tells `creation` whether its panel holds something the person typed: they wrote in it, and a field in it is not
-/// empty now. It lies under the content of the panel, whose fields it finds by their place in the window.
+/// empty now. It lies under the content of the panel, whose fields it finds by their place in the window. It also takes
+/// Escape before the content does, whose own "Cancel" would drop the draft without a question.
 struct MacDraftProbe: NSViewRepresentable {
 
     // MARK: - Dependencies
     let creation: MacCreateNavigation
+    let close: () -> Void
 
     // MARK: - NSViewRepresentable
     func makeNSView(context: Context) -> ProbeView { ProbeView() }
 
     func updateNSView(_ view: ProbeView, context: Context) {
         creation.hasDraft = { [weak view] in view?.hasDraft ?? false }
+        view.escape = creation.keepsItself ? nil : close
     }
 
     final class ProbeView: NSView {
 
         // MARK: - Properties
+        var escape: (() -> Void)?
+        private var monitor: Any?
         private var isWatching = false
         private var wasTyped = false
         var hasDraft: Bool { wasTyped && holdsText }
@@ -25,11 +30,28 @@ struct MacDraftProbe: NSViewRepresentable {
         // MARK: - NSView
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            monitor.map(NSEvent.removeMonitor)
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.takes(event) ?? false } ? nil : event
+            }
             guard window != nil, !isWatching else { return }
             isWatching = true
             for name in [NSControl.textDidChangeNotification, NSText.didChangeNotification] {
                 NotificationCenter.default.addObserver(self, selector: #selector(typed), name: name, object: nil)
             }
+        }
+
+        isolated deinit { monitor.map(NSEvent.removeMonitor) }
+
+        // MARK: - Methods
+        /// Whether `event` is the Escape that closes the panel: not one of a popover or a sheet over it, nor one that
+        /// ends what an input method composes.
+        func takes(_ event: NSEvent) -> Bool {
+            guard event.keyCode == 53, let escape, let window, event.window === window, window.attachedSheet == nil,
+                  !window.hasOpenPopover, (window.firstResponder as? any NSTextInputClient)?.hasMarkedText() != true
+            else { return false }
+            escape()
+            return true
         }
 
         // MARK: - Private
