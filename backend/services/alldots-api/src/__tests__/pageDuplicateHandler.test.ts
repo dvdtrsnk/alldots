@@ -192,6 +192,24 @@ describe("POST /api/items/:id/page/duplicate (issue #1722)", () => {
     expect(await request("GET", `/api/items/${notes.pageItemId}/page.md`)).toEqual(originalBefore);
   });
 
+  it("creates and copies a subpage once for repeats with the same Idempotency-Key", async () => {
+    const project = await titledHost("Offline project");
+    const [blockId] = await insertMarkdown(project, "Written on a device");
+    const repeated = async (path: string, body?: unknown) => {
+      const headers = { ...harness.headersA, "Idempotency-Key": randomUUID() };
+      const first = await request("POST", path, { headers, body });
+      expect(first.status, first.text).toBe(201);
+      expect(await request("POST", path, { headers, body })).toEqual(first);
+      return first;
+    };
+
+    const created = await repeated(`/api/items/${project}/page/subpages`, { fromBlockIds: [blockId] });
+    const page = createdBody.parse(JSON.parse(created.text)).pages[0];
+    await repeated(`/api/items/${page?.pageItemId}/page/duplicate`);
+
+    expect((await pageOf(project)).subpageCount).toBe(2);
+  });
+
   it("answers 400 and creates nothing when the tree has more than 500 pages", async () => {
     const project = await titledHost("Large project");
     const root = await subpage(project, "Large page");

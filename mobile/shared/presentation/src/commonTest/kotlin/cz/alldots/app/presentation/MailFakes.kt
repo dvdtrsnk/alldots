@@ -16,7 +16,9 @@ import cz.alldots.app.domain.MailContentOutcome
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailContentState
 import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftAttachment
 import cz.alldots.app.domain.MailDraftFields
+import cz.alldots.app.domain.MailDraftFile
 import cz.alldots.app.domain.MailDraftMode
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailFacetOption
@@ -129,7 +131,16 @@ internal class ScriptedMailRepository(
 
     override suspend fun createTask(threadId: String) = tasks.answer(threadId)
 
-    override suspend fun messageContent(emailId: String) = contents.answer(emailId)
+    /** The messages whose content was asked for with the images of other servers. */
+    val withImages = mutableListOf<String>()
+
+    override suspend fun messageContent(
+        emailId: String,
+        allowRemoteImages: Boolean,
+    ): RepositoryResult<MailContentOutcome<MailMessageContent>> {
+        if (allowRemoteImages) withImages += emailId
+        return contents.answer(emailId)
+    }
 
     override suspend fun saveAttachment(emailId: String, attachmentId: String) = saves.answer(emailId to attachmentId)
 
@@ -149,6 +160,12 @@ internal class ScriptedMailDraftRepository(
     val update: MailCall<Triple<String, String, MailDraftFields>, MailOutcome<MailDraft>> =
         MailCall(mailDone(mailDraft(version = "v2"))),
     val discard: MailCall<String, Unit> = MailCall(mailContent(Unit)),
+    val attach: MailCall<Pair<String, MailDraftFile>, MailOutcome<MailDraft>> =
+        MailCall(mailDone(mailDraft(version = "v3", files = listOf("f1")))),
+    val attachStored: MailCall<Pair<String, String>, MailOutcome<MailDraft>> =
+        MailCall(mailDone(mailDraft(version = "v3", files = listOf("f1")))),
+    val detach: MailCall<Pair<String, String>, MailOutcome<MailDraft>> = MailCall(mailDone(mailDraft(version = "v4"))),
+    val unsent: MailCall<Unit, List<MailDraft>> = MailCall(mailContent(listOf(mailDraft()))),
     val send: MailCall<String, MailOutcome<MailSentDraft>> = MailCall(mailDone(MailSentDraft("d1", "t1", "Gmail"))),
     val contacts: MailCall<Pair<String, List<String>>, List<MailContact>> =
         MailCall(mailContent(listOf(MailContact("Petr Novák", "petr@novak.cz", "Klient")))),
@@ -159,10 +176,18 @@ internal class ScriptedMailDraftRepository(
 
     override suspend fun read(draftId: String) = read.answer(draftId)
 
+    override suspend fun unsent() = unsent.answer(Unit)
+
     override suspend fun update(draftId: String, version: String, fields: MailDraftFields) =
         update.answer(Triple(draftId, version, fields))
 
     override suspend fun discard(draftId: String) = discard.answer(draftId)
+
+    override suspend fun attach(draftId: String, file: MailDraftFile) = attach.answer(draftId to file)
+
+    override suspend fun attachStored(draftId: String, fileItemId: String) = attachStored.answer(draftId to fileItemId)
+
+    override suspend fun detach(draftId: String, fileItemId: String) = detach.answer(draftId to fileItemId)
 
     override suspend fun send(draftId: String) = send.answer(draftId)
 
@@ -382,6 +407,7 @@ internal fun mailDraft(
     agent: Boolean = true,
     version: String = "v1",
     body: String = "Dobrý den",
+    files: List<String> = emptyList(),
 ) = MailDraft(
     id = "d1",
     mailboxId = "m1",
@@ -396,6 +422,7 @@ internal fun mailDraft(
     sourceEmailId = "e3",
     createdByAgent = agent,
     version = version,
+    attachments = files.map { MailDraftAttachment(it, "$it.pdf", 10) },
 )
 
 /** Collects the effects of [vm] into a list for the rest of the test; call `runCurrent()` to let them arrive. */

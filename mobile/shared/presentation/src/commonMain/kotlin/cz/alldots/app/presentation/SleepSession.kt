@@ -41,7 +41,13 @@ internal class SleepSession(
     val useCases: SleepUseCases,
     private val publishState: (SleepState) -> Unit,
 ) {
-    private var job: Job? = null
+    private var loading: Job? = null
+    private var writing: Job? = null
+    private var rereading: Job? = null
+    private var rereadWaits = false
+
+    /** Whether a change was made elsewhere during the load, which may have read what was before it. */
+    private var changedWhileLoading = false
     var overview: SleepOverview? = null
     private var phase = SleepPhase.LOADING
     private var loadFailure: FailureKind? = null
@@ -68,19 +74,23 @@ internal class SleepSession(
     var savedSkippedTriggers: List<String>? = null
 
     /** What was asked for while another write ran (a draft write, a commit of the settings); it runs in turn. */
-    private val waiting = ArrayDeque<() -> Unit>()
+    val waiting = ArrayDeque<() -> Unit>()
     private var saveFailed = false
     private var saveFailure: FailureKind? = null
 
     fun load() {
-        job?.cancel()
+        loading?.cancel()
+        writing?.cancel()
+        rereading?.cancel()
+        rereadWaits = false
+        changedWhileLoading = false
         waiting.clear()
         pendingSkippedTriggers = null
         phase = SleepPhase.LOADING
         loadFailure = null
         saving = false
         publish()
-        job = scope.launch {
+        loading = scope.launch {
             val result = attempt { useCases.load(nightDay) }
             ensureActive()
             when (result) {
@@ -90,6 +100,37 @@ internal class SleepSession(
                     loadFailure = result.kind
                 }
             }
+            publish()
+            loading = null
+            if (changedWhileLoading) reread()
+        }
+    }
+
+    /**
+     * Reads the overview again after a change made elsewhere, in place. While a load or a write runs it waits its turn, a
+     * write that begins meanwhile stops it and reads after itself, and a read that fails leaves what is shown. A night's
+     * draft the person did not touch follows the night.
+     */
+    fun reread() {
+        changedWhileLoading = loading?.isActive == true
+        if (changedWhileLoading || overview == null) return
+        if (saving) {
+            if (!rereadWaits) {
+                rereadWaits = true
+                afterWrite {
+                    rereadWaits = false
+                    reread()
+                }
+            }
+            return
+        }
+        rereading?.cancel()
+        rereading = scope.launch {
+            val result = attempt { useCases.load(nightDay) }
+            ensureActive()
+            if (saving || result !is Attempt.Done) return@launch
+            nightDraft = nightDraft?.takeIf { it.current != it.original }
+            show(result.value)
             publish()
         }
     }
@@ -134,11 +175,18 @@ internal class SleepSession(
             publish()
             return
         }
+        // A read that began before the write could answer after it with what was before.
+        val isLoading = loading?.isActive == true
+        val missed = isLoading || rereading?.isActive == true
+        loading?.cancel()
+        rereading?.cancel()
+        // What was loaded before stays on screen, and is read again after the write.
+        if (isLoading) phase = SleepPhase.READY
         saving = true
         saveFailed = false
         saveFailure = null
         publish()
-        job = scope.launch {
+        writing = scope.launch {
             val result = attempt(block)
             ensureActive()
             when (result) {
@@ -152,15 +200,12 @@ internal class SleepSession(
                     saveFailure = result.kind
                     saving = false
                     publish()
+                    // A write that succeeds has read the overview again; after a failed one the read it stopped is due.
+                    if (missed) afterWrite { reread() }
                 }
             }
             while (!saving) (waiting.removeFirstOrNull() ?: break)()
         }
-    }
-
-    /** Runs [action] when the write that runs now is over, in turn with the writes that wait. */
-    fun afterWrite(action: () -> Unit) {
-        waiting.addLast(action)
     }
 
     fun publish() {

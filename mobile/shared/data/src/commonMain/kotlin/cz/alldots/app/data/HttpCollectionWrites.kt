@@ -29,6 +29,7 @@ import kotlinx.serialization.json.putJsonObject
 private val MARKDOWN = ContentType.parse("text/markdown; charset=utf-8")
 
 /** The writes of the generic item API over the signed-in person's [api]; [reads] holds the schema they decode by. */
+@Suppress("TooManyFunctions") // Each write of the generic item API is a function.
 class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads: CollectionReads) : CollectionWrites {
     override suspend fun create(
         database: CollectionDatabase,
@@ -76,7 +77,7 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
             else -> patch(itemId, version, shared).takeIf { it is ApiResponse.Failure }
                 ?: sendPersonal(itemId, JsonObject(encoded - shared.keys))
         }
-        return decodeItem(response)
+        return decodeItem(response, database)
     }
 
     private suspend fun patch(itemId: String, version: String, properties: JsonObject): ApiResponse {
@@ -174,16 +175,26 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         return decodeItem(api.upload("/api/files", RawBody(mimeType, bytes), headers))
     }
 
-    private suspend fun decodeItem(response: ApiResponse): RepositoryResult<CollectionItem> {
+    /**
+     * The item of [response]. The answer made up for a change of an item that only the queue knows yet, because it was
+     * just created, names no database; it is the item of [known] then.
+     */
+    private suspend fun decodeItem(
+        response: ApiResponse,
+        known: CollectionDatabase? = null,
+    ): RepositoryResult<CollectionItem> {
         val schema = when (val loaded = reads.schema()) {
             is RepositoryResult.Failure -> return loaded
             is RepositoryResult.Content -> loaded.value
         }
         return when (val result = response.decode<CollectionItemDto>()) {
             is RepositoryResult.Failure -> result
-            is RepositoryResult.Content -> result.value.decodeIn(schema)
+            is RepositoryResult.Content -> result.value.inDatabase(known).decodeIn(schema)
         }
     }
+
+    private fun CollectionItemDto.inDatabase(known: CollectionDatabase?): CollectionItemDto =
+        if (databaseId.isEmpty() && known != null) copy(databaseId = known.id) else this
 
     private fun decodeOption(response: ApiResponse): RepositoryResult<PropertyOption> =
         when (val result = response.decode<OptionDto>()) {

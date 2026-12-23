@@ -1,5 +1,6 @@
 package cz.alldots.app.domain.note
 
+import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageInlineParser
@@ -34,10 +35,27 @@ data class NotePageBlock(val id: String, val type: PageBlockType, val plainText:
 }
 
 /**
- * What the server says about a page beside its Markdown: its [title], its [blocks] in order and when it was last
- * edited (`null` for a page never written).
+ * One item on the way to a subpage: the item whose page holds the next one, or the subpage itself. [title] is its own,
+ * empty when it has none; a page of the diary names its [period].
  */
-data class NotePageInfo(val title: String, val blocks: List<NotePageBlock>, val lastEditedAt: String?)
+data class NotePathStep(
+    val itemId: String,
+    val title: String,
+    val databaseKey: String?,
+    val period: JournalPeriod? = null,
+)
+
+/**
+ * What the server says about a page beside its Markdown: its [title], its [blocks] in order and when it was last
+ * edited (`null` for a page never written). [path] leads to a subpage from the outermost item to the subpage itself;
+ * it is empty for the page of any other item.
+ */
+data class NotePageInfo(
+    val title: String,
+    val blocks: List<NotePageBlock>,
+    val lastEditedAt: String?,
+    val path: List<NotePathStep> = emptyList(),
+)
 
 /**
  * The page routes the note editor uses. The page itself is read and replaced as canonical Markdown against its
@@ -63,6 +81,12 @@ interface NotePageRepository {
 
     /** Copies the subpage [pageItemId] with every page under it; the copy's block goes right after the original. */
     suspend fun duplicateSubpage(pageItemId: String): RepositoryResult<Unit>
+
+    /**
+     * Takes the subpages [pageItemIds] out of the trash; the server puts their blocks back where they were in the page
+     * above. Refused when one of them is not in the trash.
+     */
+    suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit>
 
     suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit>
 }

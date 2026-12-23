@@ -188,7 +188,8 @@ extension SempEntry {
             failure: entry.failure.map { SempReplyFailure(code: $0.code, message: $0.message) },
             incomplete: entry.incomplete,
             canRegenerate: entry.canRegenerate,
-            handoff: entry.handoff.map(SempHandoffCard.init)
+            handoff: entry.handoff.map(SempHandoffCard.init),
+            createdAt: entry.createdAt
         )
     }
 }

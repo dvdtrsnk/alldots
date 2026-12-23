@@ -279,7 +279,8 @@ extension SharedItemScreenModel {
             subprojects: project.subprojects.map { SubprojectLine(project: line($0.project), depth: Int($0.depth)) },
             includeSubprojects: project.includeSubprojects,
             closeOffer: project.closeOffer.map(closeOffer),
-            closing: project.closing
+            closing: project.closing,
+            color: project.color
         )
     }
 

@@ -29,6 +29,7 @@ class KeptChangeTest {
         val cases = listOf(
             null to KeptChange.Everything,
             SyncFrame.AppModulesChanged to KeptChange.Everything,
+            SyncFrame.ApprovalsChanged to KeptChange.Everything,
             SyncFrame.DatabaseChanged("db") to KeptChange.Everything,
             SyncFrame.DatabaseChanged("db", "i") to KeptChange.Naming(setOf("db", "i")),
             SyncFrame.PageChanged("i") to KeptChange.Naming(setOf("i")),

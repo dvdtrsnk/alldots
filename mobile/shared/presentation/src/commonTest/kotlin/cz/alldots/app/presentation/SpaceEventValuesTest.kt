@@ -131,12 +131,18 @@ class SpaceEventValuesTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `outside a space and on a task of a space the own values are not offered`() = runTest(dispatcher) {
-        val personal = sheet(anEvent(), access = null)
-        ownActions.forEach { personal.onAction(it) }
-        runCurrent()
-        personal.close()
+    @Test fun `an event of the person alone has an alert and a travel time but no answer and no own note`() =
+        runTest(dispatcher) {
+            val vm = sheet(anEvent(), access = null)
 
+            ownActions.forEach { vm.onAction(it) }
+            runCurrent()
+
+            assertEquals(listOf(ItemChange.Alert(5), ItemChange.Travel(60)), work.updates.map { it.second })
+            vm.close()
+        }
+
+    @Test fun `on a task of a space the own values are not offered`() = runTest(dispatcher) {
         val task = sheet(aTask("t1"), accessAs(SpaceRole.EDITOR))
         ownActions.forEach { task.onAction(it) }
         runCurrent()

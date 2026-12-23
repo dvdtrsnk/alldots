@@ -11,6 +11,11 @@ extension CollectionScreen {
         }
     }
 
+    /// The system does not give the keyboard back to the search field when an opened result is popped.
+    func returnToSearchField() {
+        if isSearching && returnsToSearchField { searchFocused = true }
+    }
+
     func closeSearch() {
         isClosingSearch = true
         query = ""

@@ -41,6 +41,7 @@ internal object WorkKeys {
     const val ASSIGNEES = "assignees"
     const val ALERT_MINUTES = "alertMinutes"
     const val TRAVEL_MINUTES = "travelMinutes"
+    const val URL = "url"
     const val RESPONSE = "response"
     const val PRIVATE_NOTE = "privateNote"
     const val TIMELINE_VISIBILITY = "timelineVisibility"
@@ -51,7 +52,7 @@ internal object WorkKeys {
     /** The relations a task list expands: the project and the parent task. */
     val listRelations: Map<String, List<String>> = mapOf(PROJECT to emptyList(), PARENT to emptyList())
 
-    /** The relations the Podrobnosti sheet expands; an event has no parent, which only a task or a project has. */
+    /** The relations the Podrobnosti sheet expands. Events have no parent: the server refuses a relation they lack. */
     fun detailRelations(kind: ItemKind): Map<String, List<String>> = when (kind) {
         ItemKind.TASK -> listRelations + mapOf(PEOPLE to emptyList(), FILES to emptyList(), HOST_EVENTS to emptyList())
         ItemKind.EVENT -> mapOf(

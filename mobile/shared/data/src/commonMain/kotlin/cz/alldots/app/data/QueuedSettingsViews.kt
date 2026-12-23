@@ -15,6 +15,7 @@ private const val CARD_SEGMENT = 3
 private const val PROPERTY_SEGMENT = 3
 private const val OPTION_SEGMENT = 5
 private const val NOTIFICATION_PREFERENCES_PATH = "/api/notification-preferences"
+private const val APPROVAL_REQUESTS_PATH = "/api/approval-requests"
 private const val INBOX_COUNT_PATH = "/api/inbox/cards/count"
 
 /**
@@ -80,11 +81,15 @@ internal object QueuedSettingsViews {
 
     /**
      * The Inbox cards without the card [cardId] a queued confirmation, rejection or decision takes out of the stack,
-     * and the counts of the stack one lower when the card was in it.
+     * and the counts of the stack one lower when the card was in it. A read of the approval requests shows a queued
+     * decision the same way: the request itself as decided, and neither among those that wait nor in their count.
      */
     fun decided(read: ApiRequest, element: JsonElement, write: PendingWrite): JsonElement {
         val cardId = segment(write.request.path, CARD_SEGMENT).orEmpty()
         val root = element as? JsonObject
+        if (root != null && read.path.startsWith(APPROVAL_REQUESTS_PATH)) {
+            return decidedRequest(read, root, write, cardId)
+        }
         val cards = root?.get("cards") as? JsonArray
         val left = cards?.filterNot { it is JsonObject && it.text("cardId") == cardId }
         return when {
@@ -95,8 +100,31 @@ internal object QueuedSettingsViews {
         }
     }
 
-    private fun JsonObject.lowered(): JsonObject {
-        val total = (this["total"] as? JsonPrimitive)?.intOrNull ?: return this
-        return JsonObject(this + ("total" to JsonPrimitive(maxOf(0, total - 1))))
+    private fun decidedRequest(read: ApiRequest, root: JsonObject, write: PendingWrite, id: String): JsonObject {
+        val decision = write.request.takeIf { it.path.startsWith(APPROVAL_REQUESTS_PATH) }
+            ?.let { parseJsonObject(it.body)?.text("decision") } ?: return root
+        val rows = root["rows"] as? JsonArray
+        return when {
+            read.path.substringBefore('?') == "$APPROVAL_REQUESTS_PATH/count" -> root.lowered("count")
+            rows != null -> JsonObject(
+                root + ("rows" to JsonArray(rows.filterNot { it is JsonObject && it.waitsAs(id) })),
+            )
+            root.waitsAs(id) -> JsonObject(
+                root + mapOf(
+                    "status" to JsonPrimitive(decision),
+                    "executionStatus" to JsonPrimitive(if (decision == "approved") "queued" else "not_approved"),
+                ),
+            )
+            else -> root
+        }
+    }
+
+    /** Whether this is the request [id] and nobody has decided it; a row of the waiting queue names no status. */
+    private fun JsonObject.waitsAs(id: String): Boolean =
+        text("id") == id && (text("status") ?: "pending") == "pending"
+
+    private fun JsonObject.lowered(count: String = "total"): JsonObject {
+        val total = (this[count] as? JsonPrimitive)?.intOrNull ?: return this
+        return JsonObject(this + (count to JsonPrimitive(maxOf(0, total - 1))))
     }
 }

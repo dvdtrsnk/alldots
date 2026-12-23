@@ -9,6 +9,7 @@ import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -71,6 +72,22 @@ class SempChatsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a change of the requests reads them again without the chats`() = runTest(dispatcher) {
+        val fake = FakeSempRepository(threadsAnswer = page(sempThreadRow("t1")))
+        val approvals = FakeSempApprovalRepository()
+        val changes = MutableSharedFlow<Unit>()
+        val vm = sempFactory(chats = fake, approvals = approvals, approvalChanges = changes).chatsViewModel()
+        runCurrent()
+
+        approvals.pending = mutableListOf(sempApproval("ap2"), sempApproval("ap3"))
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(listOf("ap2", "ap3"), vm.state.value.approvals.map { it.id })
+        assertEquals(2, vm.state.value.approvalCount)
+        assertEquals(1, fake.threadQueries.size)
+        vm.close()
+    }
+
     @Test fun `a filter asks for its kinds and keeps the rows while it reads`() = runTest(dispatcher) {
         val fake = FakeSempRepository(threadsAnswer = page(sempThreadRow("t1")))
         val vm = chats(fake)
@@ -115,6 +132,95 @@ class SempChatsViewModelTest : MainDispatcherTest() {
 
         assertEquals(SempChatsPhase.READY, vm.state.value.phase)
         assertNull(vm.state.value.failure)
+        vm.close()
+    }
+
+    @Test fun `a refresh takes the newest page over the older ones already read and survives a failure`() =
+        runTest(dispatcher) {
+            fun row(id: String, minute: Int) = sempThreadRow(id).copy(lastActivityAt = "2026-12-22T10:$minute:00Z")
+            val fake = FakeSempRepository(threadsAnswer = page(row("t3", 30), row("t2", 20), next = "c1"))
+            val vm = chats(fake)
+            runCurrent()
+            fake.threadsAnswer = page(row("t1", 10), next = "c2")
+            vm.onAction(SempChatsAction.LoadMore)
+            runCurrent()
+
+            fake.threadsAnswer = page(row("t2", 40), row("t3", 30), next = "c9")
+            vm.onAction(SempChatsAction.Refresh)
+            runCurrent()
+            assertEquals(listOf("t2", "t3", "t1"), vm.state.value.rows.map { it.id })
+
+            vm.onAction(SempChatsAction.LoadMore)
+            runCurrent()
+            assertEquals("c2", fake.threadQueries.last().cursor)
+
+            fake.threadsAnswer = sempFailure()
+            vm.onAction(SempChatsAction.Refresh)
+            runCurrent()
+            assertEquals(SempChatsPhase.READY, vm.state.value.phase)
+            assertTrue(vm.state.value.rows.isNotEmpty())
+            vm.close()
+        }
+
+    @Test fun `a refresh with more new chats than a page goes on from that page`() = runTest(dispatcher) {
+        fun row(id: String, minute: Int) = sempThreadRow(id).copy(lastActivityAt = "2026-12-22T10:$minute:00Z")
+        val fake = FakeSempRepository(threadsAnswer = page(row("t2", 20), row("t1", 10), next = "c1"))
+        val vm = chats(fake)
+        runCurrent()
+
+        // `t1` moved up; the page does not reach a chat that stayed where it was.
+        fake.threadsAnswer = page(row("t5", 50), row("t1", 40), next = "c5")
+        vm.onAction(SempChatsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("t5", "t1"), vm.state.value.rows.map { it.id })
+
+        fake.threadsAnswer = page(row("t3", 30), row("t2", 20), next = null)
+        vm.onAction(SempChatsAction.LoadMore)
+        runCurrent()
+        assertEquals("c5", fake.threadQueries.last().cursor)
+        assertEquals(listOf("t5", "t1", "t3", "t2"), vm.state.value.rows.map { it.id })
+        vm.close()
+    }
+
+    @Test fun `more chats asked for during a refresh are those after its page`() = runTest(dispatcher) {
+        fun row(id: String, minute: Int) = sempThreadRow(id).copy(lastActivityAt = "2026-12-22T10:$minute:00Z")
+        val fake = FakeSempRepository(threadsAnswer = page(row("t2", 20), row("t1", 10), next = "c1"))
+        val vm = chats(fake)
+        runCurrent()
+
+        val refresh = CompletableDeferred<Unit>()
+        fake.holdNextThreads = refresh
+        fake.threadsAnswer = page(row("t5", 50), row("t4", 40), next = "c4")
+        vm.onAction(SempChatsAction.Refresh)
+        runCurrent()
+        vm.onAction(SempChatsAction.LoadMore)
+        fake.threadsAnswer = page(row("t3", 30), row("t2", 20), next = "c2")
+        runCurrent()
+        assertTrue(vm.state.value.loadingMore)
+        refresh.complete(Unit)
+        runCurrent()
+
+        assertEquals("c4", fake.threadQueries.last().cursor)
+        assertEquals(listOf("t5", "t4", "t3", "t2"), vm.state.value.rows.map { it.id })
+        assertFalse(vm.state.value.loadingMore)
+        vm.close()
+    }
+
+    @Test fun `a request decided here leaves the list even while more chats load`() = runTest(dispatcher) {
+        val approvals = FakeSempApprovalRepository()
+        approvals.decideAnswer = RepositoryResult.Content(sempApproval(status = SempApprovalStatus.REJECTED))
+        val vm = chats(FakeSempRepository(threadsAnswer = page(sempThreadRow("t1"), next = "c1")), approvals)
+        runCurrent()
+
+        vm.onAction(SempChatsAction.Decide("ap1", approve = false))
+        approvals.pending.clear()
+        runCurrent()
+        assertEquals(0, vm.state.value.approvalCount)
+        vm.onAction(SempChatsAction.LoadMore)
+        advanceTimeBy(6_000)
+
+        assertEquals(emptyList(), vm.state.value.approvals)
+        assertFalse(vm.state.value.loadingMore)
         vm.close()
     }
 

@@ -11,13 +11,13 @@ const val NOTE_MERGE_MAX_CELLS = 4_000_000
  * wrote is lost:
  * - Blocks are compared by their canonical Markdown alone. Blocks both sides kept unchanged are fixed points.
  * - Between fixed points, a stretch only one side changed takes that side's blocks; one both changed the same way is
- *   taken once; one they changed differently is paired position by position: a block changed on both sides is
- *   merged (its type, indent, done, toggle and page id from the side that changed each, the local side when both
- *   did; its text by character), a block deleted on one side and changed on the other keeps the change, and the
- *   blocks one side added are kept, the local ones first. An empty block both sides wrote different text into
- *   becomes two blocks, the local one first.
+ *   taken once; one they changed differently is paired block by block, a block one side left as it was with itself
+ *   and the others with the most alike one: a block changed on both sides is merged (its type, indent, done, toggle
+ *   and page id from the side that changed each, the local side when both did; its text by character), a block
+ *   deleted on one side and changed on the other keeps the change, and the blocks one side added are kept, the local
+ *   ones first. A block both sides wrote an unlike text in place of becomes two, the local one first.
  * - Text is merged by character, each with its inline style: a stretch only one side changed takes that side's
- *   characters; both changing one stretch keep the local characters and then the remote ones.
+ *   characters; in one both changed stay those neither took away, with what each wrote where it wrote it.
  * - Past [NOTE_MERGE_MAX_CELLS] cells of a comparison table, the local side is taken for that part.
  * The result is canonical Markdown, and a block taken unchanged from one side keeps the lines that side had.
  */
@@ -43,13 +43,13 @@ object NoteMerge {
     /**
      * [next] with the ids of the blocks of [previous] it holds unchanged, paired by the longest common subsequence of
      * their content, so an editor showing [next] keeps its caret and its state on those blocks; the lines [next] was
-     * read from follow the renamed blocks. Between two such pairs, or before the first or after the last, as many
-     * changed blocks on both sides are paired in order: a line changed in place keeps its id, so typing that the
-     * editor sends for it while the change is shown still reaches it.
+     * read from follow the renamed blocks. A changed block keeps the id of the one it was made of ([changedPairs]),
+     * also when lines were added or taken away beside it: typing that the editor sends under that id while the change
+     * is shown still reaches the line, and would be dropped under an id that is gone.
      */
     fun adopt(previous: List<NoteBlock>, next: NoteRead): NoteRead {
         val unchanged = commonPairs(previous.map(::blockKey), next.blocks.map(::blockKey)) ?: return next
-        val pairs = unchanged + changedInPlace(unchanged, previous.size, next.blocks.size)
+        val pairs = unchanged + changedPairs(unchanged, previous, next.blocks)
         val renames = pairs.associate { (before, after) -> next.blocks[after].id to previous[before].id }
         val blocks = next.blocks.map { block -> renames[block.id]?.let { block.copy(id = it) } ?: block }
         return NoteRead(blocks, next.source.renamed(renames))
@@ -60,31 +60,64 @@ object NoteMerge {
         local: List<NoteBlock>,
         remote: List<NoteBlock>,
     ): List<NoteBlock> {
+        val ours = aligned(base, local)
+        val others = aligned(base, remote)
         val merged = mutableListOf<NoteBlock>()
-        base.indices.forEach { index ->
-            val before = base[index]
-            val mine = local.getOrNull(index)
-            val theirs = remote.getOrNull(index)
+        // The blocks each side added in front of the one at [index] of the base, behind the last one at its end.
+        fun add(index: Int) {
+            merged += ours.added[index]
+            merged += others.added[index].filter { theirs ->
+                ours.added[index].none { blockKey(it) == blockKey(theirs) }
+            }
+        }
+        base.forEachIndexed { index, before ->
+            add(index)
+            val mine = ours.paired[index]
+            val theirs = others.paired[index]
             when {
-                // Two different texts typed into one empty line are two lines, not one line of both texts.
-                mine != null && theirs != null && filledApart(before, mine, theirs) -> merged += listOf(mine, theirs)
+                // Two different texts written in place of one line are two lines, not one line of both texts.
+                mine != null && theirs != null && writtenApart(before, mine, theirs) -> merged += listOf(mine, theirs)
                 mine != null && theirs != null -> merged += mergedBlock(before, mine, theirs)
                 mine != null -> if (blockKey(mine) != blockKey(before)) merged += mine
                 theirs != null -> if (blockKey(theirs) != blockKey(before)) merged += theirs
             }
         }
-        val added = local.drop(base.size)
-        merged += added
-        merged += remote.drop(base.size).filter { theirs -> added.none { blockKey(it) == blockKey(theirs) } }
+        add(base.size)
         return merged
     }
 
-    /** Whether both sides wrote text into the empty block [base], each a different text. */
-    private fun filledApart(base: NoteBlock, local: NoteBlock, remote: NoteBlock): Boolean =
-        base.runs.all { it.text.isEmpty() } &&
-            local.runs.any { it.text.isNotEmpty() } &&
-            remote.runs.any { it.text.isNotEmpty() } &&
+    /**
+     * What one side made of a stretch of the base: the block it has for each one there ([paired], `null` for one it
+     * deleted), and what it added in front of each and, last, at the end ([added]).
+     */
+    private class Aligned(val paired: List<NoteBlock?>, val added: List<List<NoteBlock>>)
+
+    /** Pairs the blocks [side] left as they were, and the ones between two such pairs as [changedPairs] does. */
+    private fun aligned(base: List<NoteBlock>, side: List<NoteBlock>): Aligned {
+        val paired = MutableList<NoteBlock?>(base.size) { null }
+        val added = MutableList(base.size + 1) { emptyList<NoteBlock>() }
+        var sideFrom = 0
+        val unchanged = commonPairs(base.map(::blockKey), side.map(::blockKey)).orEmpty()
+        val pairs = unchanged + changedPairs(unchanged, base, side)
+        (pairs.sortedBy { it.first } + (base.size to side.size)).forEach { (index, sideIndex) ->
+            added[index] = side.subList(sideFrom, sideIndex)
+            if (index < base.size) paired[index] = side[sideIndex]
+            sideFrom = sideIndex + 1
+        }
+        return Aligned(paired, added)
+    }
+
+    /** Whether both sides wrote a text of their own in place of the one of [base], which may be empty. */
+    private fun writtenApart(base: NoteBlock, local: NoteBlock, remote: NoteBlock): Boolean =
+        listOf(local, remote).all { it.plainText.isNotEmpty() && !isWrittenOnFrom(base.plainText, it.plainText) } &&
             blockKey(local) != blockKey(remote)
+
+    /**
+     * The text of one line with what [local] and what [remote] made of [base], by character: for typing that an
+     * editor held back while a change from elsewhere reached the line.
+     */
+    fun runs(base: List<InlineRun>, local: List<InlineRun>, remote: List<InlineRun>): List<InlineRun> =
+        if (remote == base) local else mergedRuns(base, local, remote)
 
     private fun mergedBlock(base: NoteBlock, local: NoteBlock, remote: NoteBlock): NoteBlock = when {
         blockKey(local) == blockKey(base) -> remote
@@ -105,9 +138,16 @@ object NoteMerge {
     private fun <T> changed(base: T, local: T, remote: T): T = if (local != base) local else remote
 
     private fun mergedRuns(base: List<InlineRun>, local: List<InlineRun>, remote: List<InlineRun>): List<InlineRun> {
-        val merged = threeWay(glyphs(base), glyphs(local), glyphs(remote), { it }) { _, mine, theirs -> mine + theirs }
-            ?: return local
-        return runsOf(merged)
+        val (before, mine, theirs) = listOf(base, local, remote).map(::glyphs)
+        // A letter that a text written anew happens to share with the base is no place to put the other's text in at.
+        val isAnew = listOf(mine, theirs).any { likeness(before.text(), it.text()) == 0 }
+        val merged = when {
+            mine == before -> theirs
+            theirs == before || mine == theirs -> mine
+            isAnew -> conflictingGlyphs(before, mine, theirs)
+            else -> threeWay(before, mine, theirs, { it }, ::conflictingGlyphs)
+        }
+        return merged?.let(::runsOf) ?: local
     }
 
     /** A block as its own canonical Markdown, which compares everything the Markdown keeps of it. */
@@ -118,6 +158,43 @@ object NoteMerge {
 
 /** One character of a block's text (a surrogate pair stays one) with the inline style of its run. */
 private data class Glyph(val text: String, val style: InlineRun)
+
+/**
+ * What two sides made of the characters [base] between two they both kept: those of the base neither took away, and
+ * what each wrote where it wrote it. In one place the local text goes first, or the one that goes on with the word
+ * before it.
+ */
+private fun conflictingGlyphs(base: List<Glyph>, local: List<Glyph>, remote: List<Glyph>): List<Glyph> {
+    val mine = splice(base, local)
+    val theirs = splice(base, remote)
+    val remoteFirst = theirs.from < mine.from ||
+        theirs.from == mine.from && theirs.written.goesOnWithWord() && !mine.written.goesOnWithWord()
+    val (first, second) = if (remoteFirst) theirs to mine else mine to theirs
+    fun kept(from: Int, until: Int) = (from until until)
+        .filter { it !in first.from until first.until && it !in second.from until second.until }
+        .map { base[it] }
+    return kept(0, first.from) + first.written + kept(first.from, second.from) + second.written +
+        kept(second.from, base.size)
+}
+
+/** One change of a text: [written] in place of its characters from [from] until [until]. */
+private class Splice(val from: Int, val until: Int, val written: List<Glyph>)
+
+/** How [side] came from [base]; a text unlike it was written anew, even where a character is the same. */
+private fun splice(base: List<Glyph>, side: List<Glyph>): Splice {
+    val shorter = minOf(base.size, side.size)
+    var start = 0
+    while (start < shorter && side[start] == base[start]) start += 1
+    var end = 0
+    while (end < shorter - start && side[side.lastIndex - end] == base[base.lastIndex - end]) end += 1
+    if ((start + end) * 2 < shorter) return Splice(0, base.size, side)
+    return Splice(start, base.size - end, side.subList(start, side.size - end))
+}
+
+private fun List<Glyph>.text() = joinToString("") { it.text }
+
+/** Whether text put in here is written on to the word before it, not behind it. */
+private fun List<Glyph>.goesOnWithWord() = firstOrNull()?.text?.first()?.isLetterOrDigit() == true
 
 private fun glyphs(runs: List<InlineRun>): List<Glyph> = runs.flatMap { run ->
     val style = run.copy(text = "")
@@ -189,18 +266,23 @@ private fun <T, K> threeWay(
 }
 
 /**
- * The blocks changed in place around the [unchanged] pairs of two lists of [firstSize] and [secondSize] blocks: each
- * stretch between two pairs (or before the first, or after the last) that holds as many blocks on both sides, paired
- * in order.
+ * The blocks of [base] that [side] changed, paired with what it made of them, around the [unchanged] pairs: in order,
+ * and each with the block whose text starts and ends most alike, so a line added above a changed one is not taken for
+ * it, and a line split in two with its first part. Two texts with less than half of the shorter one alike are two different lines, one taken away and the other
+ * added, unless every line between two pairs was written anew: as many before as after are then paired in order.
  */
-private fun changedInPlace(unchanged: List<Pair<Int, Int>>, firstSize: Int, secondSize: Int): List<Pair<Int, Int>> {
+private fun changedPairs(
+    unchanged: List<Pair<Int, Int>>,
+    base: List<NoteBlock>,
+    side: List<NoteBlock>,
+): List<Pair<Int, Int>> {
     val pairs = mutableListOf<Pair<Int, Int>>()
     var first = 0
     var second = 0
-    (unchanged + (firstSize to secondSize)).forEach { (firstEnd, secondEnd) ->
-        if (firstEnd - first == secondEnd - second) {
-            for (offset in 0 until firstEnd - first) pairs += first + offset to second + offset
-        }
+    (unchanged + (base.size to side.size)).forEach { (firstEnd, secondEnd) ->
+        val befores = base.subList(first, firstEnd).map { it.plainText }
+        val afters = side.subList(second, secondEnd).map { it.plainText }
+        pairs += likestPairs(befores, afters).map { (before, after) -> first + before to second + after }
         first = firstEnd + 1
         second = secondEnd + 1
     }

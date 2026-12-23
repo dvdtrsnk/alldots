@@ -132,7 +132,7 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
 }
 
 /** When the request took its place in the list; the server writes every time as a UTC instant of one format. */
-private val SempApproval.listedAt: String get() = decidedAt ?: requestedAt
+val SempApproval.listedAt: String get() = decidedAt ?: requestedAt
 
 private fun SempApproval.of(space: Space?): SempApproval =
     if (space == null) this else copy(space = space.named())

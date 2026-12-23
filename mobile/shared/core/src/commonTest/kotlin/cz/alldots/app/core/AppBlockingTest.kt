@@ -18,7 +18,7 @@ class AppBlockingTest {
         listOf("Overview", "tasks", "").forEach { assertNull(AppBlockingLandingPage.ofWireKey(it), it) }
     }
 
-    @Test fun `the default settings land on the overview and wait fifteen seconds and allow skipping`() {
+    @Test fun `the default settings land on the overview wait fifteen seconds and allow skipping`() {
         assertEquals(AppBlockingSettings(AppBlockingLandingPage.OVERVIEW, 15, 0, true), AppBlockingSettings.DEFAULT)
     }
 

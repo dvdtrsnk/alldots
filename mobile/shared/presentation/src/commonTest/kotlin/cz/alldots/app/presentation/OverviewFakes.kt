@@ -111,6 +111,7 @@ fun overviewFactory(
     lostSpaces: Flow<String> = emptyFlow(),
     inSpace: Boolean = false,
     spaceSearches: SpaceSearches = SpaceSearches.None,
+    mailChanges: Flow<Unit> = emptyFlow(),
 ) = OverviewViewModelFactory(
     LoadOverview(overview),
     SearchEverywhere(SearchEverything(search), spaceSearches),
@@ -119,4 +120,5 @@ fun overviewFactory(
     spaces = spaces,
     lostSpaces = lostSpaces,
     inSpace = inSpace,
+    mailChanges = mailChanges,
 )

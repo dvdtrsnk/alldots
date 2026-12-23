@@ -164,6 +164,8 @@ public struct TranscriptState: Equatable, Sendable {
     public var matchCount: Int
     public var speakerMenu: String?
     public var candidates: [TranscriptCandidateRow]
+    /// Whether the candidates of the open menu are still being asked for.
+    public var candidatesLoading: Bool
     public var player: TranscriptPlayer
     public var working: Bool
     public var writeFailure: Failed?
@@ -195,6 +197,7 @@ public struct TranscriptState: Equatable, Sendable {
         matchCount: Int = 0,
         speakerMenu: String? = nil,
         candidates: [TranscriptCandidateRow] = [],
+        candidatesLoading: Bool = false,
         player: TranscriptPlayer = TranscriptPlayer(),
         working: Bool = false,
         writeFailure: Failed? = nil,
@@ -223,6 +226,7 @@ public struct TranscriptState: Equatable, Sendable {
         self.matchCount = matchCount
         self.speakerMenu = speakerMenu
         self.candidates = candidates
+        self.candidatesLoading = candidatesLoading
         self.player = player
         self.working = working
         self.writeFailure = writeFailure

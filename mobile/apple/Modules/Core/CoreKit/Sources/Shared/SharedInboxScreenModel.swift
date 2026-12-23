@@ -89,7 +89,10 @@ extension InboxAction {
         case .refresh: SharedSDK.InboxActionRefresh.shared
         case .approve: SharedSDK.InboxActionApprove.shared
         case .reject: SharedSDK.InboxActionReject.shared
+        case .decide(let cardId, let approve): SharedSDK.InboxActionDecide(cardId: cardId, approve: approve)
+        case .show(let cardId): SharedSDK.InboxActionShow(cardId: cardId)
         case .undo: SharedSDK.InboxActionUndo.shared
+        case .findResult(let cardId): SharedSDK.InboxActionFindResult(cardId: cardId)
         case .openResult: SharedSDK.InboxActionOpenResult.shared
         case .dismissResult: SharedSDK.InboxActionDismissResult.shared
         case .dismissProblem: SharedSDK.InboxActionDismissProblem.shared
@@ -207,6 +210,7 @@ extension SharedInboxScreenModel {
         }
         return InboxOrigin(
             kind: kind,
+            itemId: origin.itemId,
             text: origin.text,
             date: origin.date,
             time: origin.time,

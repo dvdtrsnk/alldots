@@ -30,7 +30,7 @@ final class NoteEditorViewModelTests: XCTestCase {
         }
 
         func send(_ action: NoteEditorAction) {
-            guard case .typing(.setRuns(let blockId, let runs)) = action else { return }
+            guard case .typing(.setRuns(let blockId, let runs, _)) = action else { return }
             state.blocks = state.blocks.map { block in
                 block.id == blockId ? NoteEditorBlock(id: blockId, type: block.type, runs: runs) : block
             }

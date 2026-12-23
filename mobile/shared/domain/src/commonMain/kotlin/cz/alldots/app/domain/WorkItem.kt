@@ -66,12 +66,18 @@ data class WorkItem(
     /** The user id of the member who created the item and of the one who last changed it; `null` for neither known. */
     val createdBy: String? = null,
     val lastEditedBy: String? = null,
-    /**
-     * The member's own values of an event of a shared space: the minutes before its start an alert comes and travel
-     * takes (`null` for none), their answer to it (`null` before they gave one) and their private note.
-     */
+    /** The calendar an event is on. */
+    val calendar: EntityRef? = null,
+    /** How many minutes before its start an event alerts, `null` for no alert; in a space the member's own value. */
     val alertMinutes: Int? = null,
+    /** The minutes of travel before an event, `null` for none; in a space the member's own value. */
     val travelMinutes: Int? = null,
+    /** The link of an event. */
+    val url: String = "",
+    /**
+     * The member's own values of an event of a shared space: their answer to it (`null` before they gave one) and their
+     * private note.
+     */
     val response: EventResponse? = null,
     val privateNote: String = "",
     /** The member's own value of whether the item of a space is in their day; `null` leaves it to the rule. */
@@ -100,6 +106,9 @@ data class WorkItem(
 
     /** Whether this task may be a subtask or have subtasks: the server keeps repeating tasks out of task trees. */
     val canJoinTaskTree: Boolean get() = repeat == TaskRepeat.NONE
+
+    /** Whether a tick finishes the item; a tick on one that is done or was given up opens it again. */
+    val finishesOnTick: Boolean get() = status == TaskStatus.NOT_DONE || status == TaskStatus.MISSED
 }
 
 /**
@@ -148,6 +157,12 @@ sealed interface ItemChange {
     data class Place(val text: String) : ItemChange
     data class Flagged(val flagged: Boolean) : ItemChange
 
+    /** The link of an event; an empty [text] takes it away. */
+    data class Url(val text: String) : ItemChange
+
+    /** Puts an event on another calendar. */
+    data class Calendar(val calendarId: String) : ItemChange
+
     /** How a task reminds of itself at its time. */
     data class Reminder(val reminder: TaskReminder) : ItemChange
     data class Reschedule(val schedule: Schedule) : ItemChange
@@ -174,13 +189,16 @@ sealed interface ItemChange {
     /** Assigns a task of a space to exactly these members; an empty list assigns none. */
     data class Assignees(val userIds: List<String>) : ItemChange
 
-    /** A value of an event of a space that belongs to the member alone: nobody else sees or changes it. */
+    /**
+     * A value that belongs to the member alone on an item of a space, where nobody else sees or changes it. In the
+     * personal tenant an event has its alert and travel time as any other property.
+     */
     sealed interface OwnValue : ItemChange
 
-    /** The member's own alert of an event of a space, minutes before its start; `null` for none. */
+    /** The alert of an event, minutes before its start; `null` for none. */
     data class Alert(val minutes: Int?) : OwnValue
 
-    /** The member's own travel time before an event of a space, in minutes; `null` for none. */
+    /** The travel time before an event, in minutes; `null` for none. */
     data class Travel(val minutes: Int?) : OwnValue
 
     /** The member's own answer to an event of a space; `null` takes it back. */
@@ -209,4 +227,6 @@ data class NewTask(
     val timeFrom: String? = null,
     val flagged: Boolean = false,
     val description: String = "",
+    /** The task the new one is a subtask of, `null` for a task at the top. */
+    val parentId: String? = null,
 )

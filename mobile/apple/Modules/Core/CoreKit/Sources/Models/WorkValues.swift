@@ -3,7 +3,7 @@ import Foundation
 // The vocabulary of tasks and events that the Tasks screen and the Podrobnosti sheet share.
 
 /// What a Podrobnosti sheet shows: a task, or an event of the calendar.
-public enum ItemKind: Equatable, Hashable, Sendable {
+public enum ItemKind: Equatable, Hashable, Codable, Sendable {
 
     case task
     case event
@@ -91,7 +91,7 @@ public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
 }
 
 /// A project's path of names, the way every place that shows projects words it: "Parent > Child". Searching by path
-/// is the shared layer's (`pathMatches`), never done here.
+/// is the shared layer's: `matches(_:search:)` asks it.
 public enum ProjectPath {
 
     /// What tells the names above a project from its own.

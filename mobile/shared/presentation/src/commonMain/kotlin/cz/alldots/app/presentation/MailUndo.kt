@@ -5,41 +5,54 @@ import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.RepositoryResult
 
-/** Stores the writes of a mail thread in the undo center once the server has them. */
+/** Stores the writes of mail threads in the undo center once the server has them, those made together as one step. */
 internal class MailUndo(private val mail: MailRepository, private val center: UndoCenter) {
 
-    fun read(threadId: String, read: Boolean) {
-        center.record(
-            UndoKind.MARK_MAIL,
-            undo = { mail.setRead(threadId, !read).unit() },
-            redo = { mail.setRead(threadId, read).unit() },
-        )
+    fun read(threadIds: List<String>, read: Boolean) = record(
+        UndoKind.MARK_MAIL,
+        threadIds,
+        undo = { mail.setRead(it, !read) },
+        redo = { mail.setRead(it, read) },
+    )
+
+    fun flagged(threadIds: List<String>, flagged: Boolean) = record(
+        UndoKind.FLAG_MAIL,
+        threadIds,
+        undo = { mail.setFlagged(it, !flagged) },
+        redo = { mail.setFlagged(it, flagged) },
+    )
+
+    /** A restore is not stored: the server does not say where each message was before it. */
+    fun moved(threadIds: List<String>, to: MailThreadMove) {
+        val kind = when (to) {
+            MailThreadMove.ARCHIVE -> UndoKind.ARCHIVE_MAIL
+            MailThreadMove.TRASH -> UndoKind.TRASH_MAIL
+            MailThreadMove.RESTORE -> return
+        }
+        record(kind, threadIds, undo = { mail.restore(it) }, redo = { mail.move(it, to) })
     }
 
-    fun flagged(threadId: String, flagged: Boolean) {
+    private fun <T> record(
+        kind: UndoKind,
+        threadIds: List<String>,
+        undo: suspend (String) -> RepositoryResult<MailOutcome<T>>,
+        redo: suspend (String) -> RepositoryResult<MailOutcome<T>>,
+    ) {
+        if (threadIds.isEmpty()) return
         center.record(
-            UndoKind.FLAG_MAIL,
-            undo = { mail.setFlagged(threadId, !flagged).unit() },
-            redo = { mail.setFlagged(threadId, flagged).unit() },
-        )
-    }
-
-    fun archived(threadId: String) {
-        center.record(
-            UndoKind.ARCHIVE_MAIL,
-            undo = { mail.restore(threadId).unit() },
-            redo = { mail.archive(threadId).unit() },
-        )
-    }
-
-    fun trashed(threadId: String) {
-        center.record(
-            UndoKind.TRASH_MAIL,
-            undo = { mail.restore(threadId).unit() },
-            redo = { mail.trash(threadId).unit() },
+            kind,
+            undo = threadIds.map<String, UndoWrite> { id -> { undo(id).unit() } }.inOrder(),
+            redo = threadIds.map<String, UndoWrite> { id -> { redo(id).unit() } }.inOrder(),
         )
     }
 }
+
+internal suspend fun MailRepository.move(threadId: String, to: MailThreadMove): RepositoryResult<MailOutcome<Unit>> =
+    when (to) {
+        MailThreadMove.ARCHIVE -> archive(threadId)
+        MailThreadMove.TRASH -> trash(threadId)
+        MailThreadMove.RESTORE -> restore(threadId)
+    }
 
 /** A refusal of the provider is a rejected write for the undo center. */
 private fun <T> RepositoryResult<MailOutcome<T>>.unit(): RepositoryResult<Unit> = when (this) {

@@ -11,6 +11,12 @@ enum class SleepMinutesChoice { REMINDER_LEAD, GOAL }
 sealed interface SleepAction {
     data object Retry : SleepAction
 
+    /**
+     * Reads the sleep data again after every write of the window from now on, for a page that stays open beside
+     * others. What is shown stays until the answer, and what the person is changing stays theirs.
+     */
+    data object FollowChanges : SleepAction
+
     /** Goes to [screen]. The night view opens only for a sheet that was opened for a night. */
     data class Open(val screen: SleepScreen) : SleepAction
 

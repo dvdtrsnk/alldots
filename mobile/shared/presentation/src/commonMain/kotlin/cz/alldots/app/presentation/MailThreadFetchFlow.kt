@@ -12,16 +12,24 @@ import kotlinx.coroutines.launch
  * what the server sent ([messageItems]), so none holds up another. [detail] and [expanded] read the thread the screen
  * shows; [copyAnswered] runs once the server made a copy, with `null`, or refused it, with the failure.
  */
+@Suppress("LongParameterList") // Where it reads the thread from and whom it tells.
 internal class MailThreadFetchFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
     private val content: MailContentRepository,
     private val sharing: MailSpaceSharing,
+    showsHtml: Boolean,
     private val detail: () -> MailThreadDetail?,
     private val expanded: () -> Set<String>,
     private val copyAnswered: (MailSpaceFailure?) -> Unit,
 ) {
-    var fetches = MailThreadFetches()
+    var fetches = MailThreadFetches(showsHtml)
         private set
+
+    fun onAction(action: MailThreadAction.Fetch) = when (action) {
+        is MailThreadAction.LoadBody ->
+            if (action.remoteImages) loadImages(action.emailId) else fetchBody(action.emailId)
+        is MailThreadAction.SaveAttachment -> saveAttachment(action.emailId, action.attachmentId)
+    }
 
     /** Fetches the body of [emailId] when it is only at the provider and neither fetched nor being fetched. */
     fun fetchBody(emailId: String) {
@@ -34,15 +42,32 @@ internal class MailThreadFetchFlow(
             val result = mailFetch { content.messageContent(emailId) }
             ensureActive()
             val fetched = when (result) {
-                is MailFetch.Done -> MailBodyFetch.Loaded(result.value.bodyText)
+                is MailFetch.Done -> MailBodyFetch.Loaded(result.value.bodyText, result.value.bodyHtml)
                 is MailFetch.Failed -> MailBodyFetch.Failed(result.failure, result.unavailable)
             }
             change { it.copy(bodies = it.bodies + (emailId to fetched)) }
         }
     }
 
+    /** Reads [emailId] with the images of other servers, unless they are shown or on their way. */
+    private fun loadImages(emailId: String) {
+        val known = fetches.images[emailId]
+        val shown = detail()?.shownMessages()?.any { it.emailId == emailId } == true
+        if (!shown || (known != null && known != MailImagesFetch.Failed)) return
+        change { it.copy(images = it.images + (emailId to MailImagesFetch.Loading)) }
+        host.scope.launch {
+            val result = mailFetch { content.messageContent(emailId, allowRemoteImages = true) }
+            ensureActive()
+            val images = when (result) {
+                is MailFetch.Done -> MailImagesFetch.Loaded(result.value.bodyHtml)
+                is MailFetch.Failed -> MailImagesFetch.Failed
+            }
+            change { it.copy(images = it.images + (emailId to images)) }
+        }
+    }
+
     /** Saves the attachment [attachmentId] of the shown message [emailId], unless it is being saved already. */
-    fun saveAttachment(emailId: String, attachmentId: String) {
+    private fun saveAttachment(emailId: String, attachmentId: String) {
         if (!isShown(emailId, attachmentId) || fetches.saves[attachmentId] == MailAttachmentSave.Saving) return
         change { it.copy(saves = it.saves + (attachmentId to MailAttachmentSave.Saving)) }
         host.scope.launch {

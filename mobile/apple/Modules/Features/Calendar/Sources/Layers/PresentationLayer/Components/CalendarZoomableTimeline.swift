@@ -21,6 +21,14 @@ final class CalendarSharedScroll {
 
     /// `nil` until a day was scrolled or placed, when every day opens at its start hour.
     var contentY: CGFloat?
+
+    /// Where a day that appears, or whose header changed height, is put; `nil` is its start hour. The first day shown
+    /// (`opensAtStart`) reports its own top here before it stands at its start hour, so it follows only a place the
+    /// person scrolled it to.
+    func restingY(opensAtStart: Bool, hasScrolled: Bool) -> CGFloat? {
+        if opensAtStart, !hasScrolled { return nil }
+        return contentY
+    }
 }
 
 /// The vertical scroll of one day's timeline at the hour height the person zoomed to. Its content starts below
@@ -71,6 +79,7 @@ struct CalendarZoomableTimeline<Content: View>: View {
         self.content = content
         let start = ScrollPosition(id: startId, anchor: .top)
         _position = State(initialValue: sharedScroll.contentY.map { ScrollPosition(y: $0) } ?? start)
+        _opensAtStart = State(initialValue: paper != nil && sharedScroll.contentY == nil)
     }
 
     // MARK: - State
@@ -82,6 +91,9 @@ struct CalendarZoomableTimeline<Content: View>: View {
     /// Set once the day was scrolled, after which a new header height (an all-day item gone or come) no longer moves it
     /// to its start.
     @State private var hasScrolled = false
+    /// Whether this is the first day shown, which nobody has scrolled or left yet. Until it stands at its start hour,
+    /// its scroll reports its top as the shared time, which must not keep it there.
+    @State private var opensAtStart: Bool
 
     // MARK: - Body
     var body: some View {
@@ -137,6 +149,7 @@ struct CalendarZoomableTimeline<Content: View>: View {
             if phase == .interacting || phase == .decelerating || phase == .animating { hasScrolled = true }
         }
         .onAppear { restore() }
+        .onChange(of: paper == nil) { opensAtStart = false }
         // The header is measured after the first page appears; its start then moves below the header.
         .onChange(of: topInset) {
             if !hasScrolled { restore() }
@@ -191,7 +204,7 @@ private extension CalendarZoomableTimeline {
 
     /// Puts the day at the time the shown day is scrolled to, or at its start hour when none was scrolled yet.
     func restore() {
-        if let shared = sharedScroll.contentY {
+        if let shared = sharedScroll.restingY(opensAtStart: opensAtStart, hasScrolled: hasScrolled) {
             position.scrollTo(y: shared)
         } else {
             scrollToStart()

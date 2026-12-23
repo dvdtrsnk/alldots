@@ -30,7 +30,7 @@ final class ItemBindingLineTests: XCTestCase {
         state.bindingRefused = true
         XCTAssertTrue(state.showsNotice)
         state.bindingRefused = false
-        state.notice = .unavailable
+        state.notice = Failed(kind: .unavailable)
         XCTAssertTrue(state.showsNotice)
     }
 

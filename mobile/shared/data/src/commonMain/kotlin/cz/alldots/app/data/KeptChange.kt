@@ -65,7 +65,7 @@ private suspend fun KeptChange.Naming.namedAffects(key: String, path: String, bo
  * [spaceId] changes that space's answers only.
  */
 internal fun SyncFrame?.keptChange(spaceId: String? = null): KeptChange = when (this) {
-    null, SyncFrame.AppModulesChanged -> KeptChange.Everything
+    null, SyncFrame.AppModulesChanged, SyncFrame.ApprovalsChanged -> KeptChange.Everything
     is SyncFrame.DatabaseChanged -> itemId?.let { KeptChange.Naming(setOf(databaseId, it)) } ?: KeptChange.Everything
     is SyncFrame.PageChanged -> KeptChange.Naming(setOf(itemId))
     is SyncFrame.MailThreadChanged -> KeptChange.Naming(setOf(threadId))

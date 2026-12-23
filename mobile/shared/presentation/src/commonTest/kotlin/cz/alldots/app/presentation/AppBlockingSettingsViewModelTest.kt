@@ -139,7 +139,7 @@ class AppBlockingSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a return window choice is shown at once and written with the other settings and kept`() =
+    @Test fun `a return window choice is shown at once written with the other settings and kept`() =
         runTest(dispatcher) {
             val repository = FakeAppBlocking()
             val vm = viewModel(repository)
@@ -175,7 +175,7 @@ class AppBlockingSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `an allow skipping choice is shown at once and written with the other settings and kept`() =
+    @Test fun `an allow skipping choice is shown at once written with the other settings and kept`() =
         runTest(dispatcher) {
             val repository = FakeAppBlocking()
             val vm = viewModel(repository)

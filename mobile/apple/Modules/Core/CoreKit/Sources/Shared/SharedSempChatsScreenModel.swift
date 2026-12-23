@@ -61,6 +61,7 @@ extension SharedSempChatsScreenModel {
     static func action(_ action: SempChatsAction) -> any SharedSDK.SempChatsAction {
         switch action {
         case .retry: SharedSDK.SempChatsActionRetry.shared
+        case .refresh: SharedSDK.SempChatsActionRefresh.shared
         case .setQuery(let text): SharedSDK.SempChatsActionSetQuery(text: text)
         case .setFilter(let filter): SharedSDK.SempChatsActionSetFilter(filter: filter.shared)
         case .loadMore: SharedSDK.SempChatsActionLoadMore.shared

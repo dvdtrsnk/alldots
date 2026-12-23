@@ -229,7 +229,7 @@ class AuthenticatedApi(
             goesLast -> layer.sendLast(session, request) { transmit(session, it) }
             OfflineRoutes.keeps(method, path) -> layer.read(session, request) { transmit(session, it) }
             queued != null -> layer.write(session, queued, request) { transmit(session, it) }
-            else -> layer.passOn(request) { transmit(session, it) }
+            else -> layer.passOn(session, request) { transmit(session, it) }
         }
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
@@ -268,7 +268,9 @@ class AuthenticatedApi(
     suspend fun upload(path: String, body: RawBody, extraHeaders: List<Pair<String, String>>): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
-        val response = client.upload(session.serverUrl, wirePath(spaceId, path), session.token, body, extraHeaders)
+        val request = ApiRequest(HttpMethod.Post, path, extraHeaders = extraHeaders, space = spaceId)
+            .let { offline?.outgoing(session, it) ?: it }
+        val response = client.upload(session.serverUrl, request.wirePath, session.token, body, request.extraHeaders)
         if (response is ApiResponse.Failure) {
             spaces.refused(response, spaceId)
             spaces.refreshAfter(response.status, spaceId)
@@ -391,11 +393,11 @@ private fun refusalOf(stored: StoredSession?): ApiResponse.Failure = if (stored 
 
 /** Sends [request], which is outside the offline set and not queued; a read waits until the queue is sent. */
 private suspend fun OfflineLayer.passOn(
+    session: StoredSession,
     request: ApiRequest,
     transmit: suspend (ApiRequest) -> ApiResponse,
 ): ApiResponse {
-    if (request.method == HttpMethod.Get) writes.drained()
-    val response = transmit(request)
+    val response = transmit(outgoing(session, request))
     val changesKept = OfflineRoutes.changesKept(request.method, request.path)
     if (response is ApiResponse.Success && changesKept) wrote() else observed(response)
     return response

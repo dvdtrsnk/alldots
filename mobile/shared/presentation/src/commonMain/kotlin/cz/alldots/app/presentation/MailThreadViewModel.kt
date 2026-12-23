@@ -7,14 +7,18 @@ import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailRepository
-import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadDetail
+import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
+import cz.alldots.app.domain.mailWrite
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
@@ -35,9 +39,10 @@ import kotlinx.coroutines.launch
  * that the server carried out or gave a [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: the
  * server decides from its own link where a task or a copy goes, so until a read answers neither is sent
  * ([throughLink]). A space the person lost ([lostSpaces]) takes the link with it, and [changes] of what the device keeps
- * read the owned spaces and the names of the link again.
+ * read the owned spaces and the names of the link again. Each of [mailChanges] reads the thread itself again, quietly.
  */
 @Suppress("TooManyFunctions") // The one owner of the thread: each way it changes is a function.
+@OptIn(FlowPreview::class)
 class MailThreadViewModel internal constructor(
     private val threadId: String,
     private val mail: MailRepository,
@@ -47,11 +52,14 @@ class MailThreadViewModel internal constructor(
     lostSpaces: Flow<String> = emptyFlow(),
     changes: Flow<Unit> = emptyFlow(),
     private val undo: MailUndo? = null,
+    showsHtml: Boolean = false,
+    mailChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<MailThreadState, MailThreadAction, MailThreadEffect>(MailThreadState()) {
     private var loadJob: Job? = null
     private var expanded: Set<String>? = null
     private var detail: MailThreadDetail? = null
-    private var draft: MailDraft? = null
+    /** The screen was told to close, which it is told once. */
+    private var left = false
 
     /** A write of the link failed and the thread was not read since, so the server may have another link. */
     private var linkUnsure = false
@@ -63,6 +71,7 @@ class MailThreadViewModel internal constructor(
 
     private val host =
         FlowHost<MailThreadState, MailThreadEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
+    private val drafting = MailSempDraftFlow(host, threadId, drafts) { load(showWait = false) }
     private val space = MailThreadSpaceFlow(
         host,
         threadId,
@@ -74,7 +83,14 @@ class MailThreadViewModel internal constructor(
             reread()
         },
     )
-    private val fetching = MailThreadFetchFlow(host, content, sharing, { detail }, { expanded.orEmpty() }) { failure ->
+    private val fetching = MailThreadFetchFlow(
+        host,
+        content,
+        sharing,
+        showsHtml,
+        { detail },
+        { expanded.orEmpty() },
+    ) { failure ->
         // The row of the copy leaves with the link the refusal is about, so the thread says why.
         failure?.let(space::failed)
         reread()
@@ -83,6 +99,9 @@ class MailThreadViewModel internal constructor(
     init {
         viewModelScope.launch { lostSpaces.collect(::dropSpace) }
         reloadOnChanges(changes, space::refresh)
+        reloadOnChanges(mailChanges.debounce(REMOTE_REFRESH_DELAY_MILLIS)) {
+            if (!left && state.value.phase == MailThreadPhase.CONTENT) onAction(MailThreadAction.Reload)
+        }
         load(showWait = true)
     }
 
@@ -91,10 +110,12 @@ class MailThreadViewModel internal constructor(
         if (isClosed) return
         when (action) {
             MailThreadAction.Retry -> load(showWait = true)
-            MailThreadAction.Refresh -> load(showWait = state.value.phase != MailThreadPhase.CONTENT)
+            MailThreadAction.Refresh, MailThreadAction.Reload -> load(
+                showWait = state.value.phase != MailThreadPhase.CONTENT,
+                marksRead = action != MailThreadAction.Reload,
+            )
             is MailThreadAction.ToggleMessage -> toggleMessage(action.emailId)
-            is MailThreadAction.LoadBody -> fetching.fetchBody(action.emailId)
-            is MailThreadAction.SaveAttachment -> fetching.saveAttachment(action.emailId, action.attachmentId)
+            is MailThreadAction.Fetch -> fetching.onAction(action)
             is MailThreadAction.CopyAttachment -> throughLink(
                 Waiting(detail?.spaceProject, forTask = false) {
                     fetching.copyAttachment(action.emailId, action.attachmentId)
@@ -102,9 +123,8 @@ class MailThreadViewModel internal constructor(
             )
             is MailThreadAction.Space -> handle(action.action)
             MailThreadAction.ToggleFlag -> toggleFlag()
-            is MailThreadAction.Move -> move(action.to)
-            is MailThreadAction.SendDraft -> sendDraft(action.body)
-            is MailThreadAction.EditDraft -> editDraft(action.body)
+            is MailThreadAction.PutAway -> putAway(action)
+            is MailThreadAction.Drafting -> drafting.onAction(action)
             MailThreadAction.AddTask -> addTask()
             is MailThreadAction.Open -> open(action.target)
             MailThreadAction.DismissFailure -> update { it.withFailure(failed = false) }
@@ -115,10 +135,10 @@ class MailThreadViewModel internal constructor(
     private fun reread() = load(showWait = false, silent = true)
 
     /**
-     * Reads the thread, with [showWait] from an empty screen. A failure of a [silent] read leaves the shown thread
-     * without a notice, unless something was [waiting] for it.
+     * Reads the thread, with [showWait] from an empty screen. A failure of a [silent] read, or of one nobody asked for
+     * (without [marksRead]), leaves the shown thread without a notice, unless something was [waiting] for it.
      */
-    private fun load(showWait: Boolean, silent: Boolean = false) {
+    private fun load(showWait: Boolean, marksRead: Boolean = true, silent: Boolean = false) {
         loadJob?.cancel()
         update {
             if (showWait) {
@@ -134,34 +154,46 @@ class MailThreadViewModel internal constructor(
             when (result) {
                 is RepositoryResult.Content -> {
                     val sempDraft = result.value.messages.lastOrNull { it.isDraft() }
-                        ?.let { drafts.readSempDraft(it.emailId) }
+                        ?.let { drafting.read(it.emailId) }
                     ensureActive()
-                    show(result.value, sempDraft)
+                    show(result.value, sempDraft, marksRead)
                     runWaiting()
                 }
-                is RepositoryResult.Failure -> failLoad(result.kind, silent)
-                null -> failLoad(null, silent)
+                is RepositoryResult.Failure -> loadFailed(result.kind, marksRead, silent)
+                null -> loadFailed(null, marksRead, silent)
             }
         }
     }
 
-    private fun failLoad(kind: FailureKind?, silent: Boolean) {
-        val quiet = silent && waiting.isEmpty()
+    /** A failed read; nobody asked for one without [marksRead], and there a thread that is gone leaves the screen. */
+    private fun loadFailed(kind: FailureKind?, marksRead: Boolean, silent: Boolean) {
+        val shown = state.value.phase == MailThreadPhase.CONTENT
+        val told = waiting.isNotEmpty() || (marksRead && !silent)
         waiting = emptyList()
-        update { it.failedLoad(kind, quiet) }
+        when {
+            shown && !marksRead && kind == FailureKind.NOT_FOUND -> leave()
+            shown && !told -> update { it.copy(refreshing = false) }
+            else -> update { it.failedLoad(kind) }
+        }
     }
 
-    private fun show(loaded: MailThreadDetail, sempDraft: MailDraft?) {
+    private fun leave() {
+        if (left) return
+        left = true
+        emit(MailThreadEffect.Close)
+    }
+
+    private fun show(loaded: MailThreadDetail, sempDraft: MailDraft?, marksRead: Boolean) {
         detail = loaded
         linkUnsure = false
-        draft = sempDraft
+        val shown = drafting.show(sempDraft)
         val open = expanded ?: loaded.defaultExpanded()
         expanded = open
         space.show(loaded.spaceProject)
-        update { loaded.toState(open, fetching.fetches, sempDraft?.toSempDraft(), it) }
+        update { loaded.toState(open, fetching.fetches, shown?.toSempDraft(), it) }
         open.forEach(fetching::fetchBody)
         // Opening a thread reads it; when the server refuses, the thread stays unread, which the list shows.
-        if (loaded.unread) viewModelScope.launch { mailWrite { mail.setRead(threadId, read = true) } }
+        if (loaded.unread && marksRead) viewModelScope.launch { mailWrite { mail.setRead(threadId, read = true) } }
     }
 
     /** The server wrote [link] as the thread's link, which is shown at once and read again with the thread. */
@@ -223,13 +255,7 @@ class MailThreadViewModel internal constructor(
     }
 
     private fun open(target: MailThreadTarget) {
-        val effect = when (target) {
-            is MailThreadTarget.Reply -> detail?.replyEffect(target.mode)
-            is MailThreadTarget.Task -> MailThreadEffect.OpenTask(target.taskId)
-            is MailThreadTarget.File -> MailThreadEffect.OpenFile(target.fileItemId)
-            is MailThreadTarget.InSpace -> MailThreadEffect.OpenInSpace(target.item)
-        }
-        if (effect != null) emit(effect)
+        target.effect(detail)?.let(::emit)
     }
 
     private fun toggleMessage(emailId: String) {
@@ -248,7 +274,7 @@ class MailThreadViewModel internal constructor(
             when (result) {
                 is MailWrite.Done -> {
                     update { it.copy(flagged = result.value) }
-                    undo?.flagged(threadId, flagged = !flagged)
+                    undo?.flagged(listOf(threadId), flagged = !flagged)
                 }
                 is MailWrite.Failed -> update {
                     it.copy(flagged = flagged).withFailure(failed = true, result.refusal)
@@ -257,30 +283,25 @@ class MailThreadViewModel internal constructor(
         }
     }
 
-    private fun move(to: MailThreadMove) {
+    /** One at a time, because each of them is meant to end with the thread put away. */
+    private fun putAway(action: MailThreadAction.PutAway) {
         if (state.value.acting) return
         update { it.copy(acting = true) }
         viewModelScope.launch {
-            val result = mailWrite {
-                when (to) {
-                    MailThreadMove.ARCHIVE -> mail.archive(threadId)
-                    MailThreadMove.TRASH -> mail.trash(threadId)
-                    MailThreadMove.RESTORE -> mail.restore(threadId)
-                }
+            val write = when (action) {
+                MailThreadAction.MarkUnread -> mailWrite { mail.setRead(threadId, read = false) }
+                is MailThreadAction.Move -> mailWrite { mail.move(threadId, action.to) }
             }
             ensureActive()
-            update {
-                it.copy(acting = false)
-                    .withFailure(result is MailWrite.Failed, (result as? MailWrite.Failed)?.refusal)
+            val failed = write as? MailWrite.Failed
+            update { it.copy(acting = false).withFailure(failed != null, failed?.refusal) }
+            if (failed != null) return@launch
+            when (action) {
+                MailThreadAction.MarkUnread -> undo?.read(listOf(threadId), read = false)
+                is MailThreadAction.Move -> undo?.moved(listOf(threadId), action.to)
             }
-            if (result is MailWrite.Done) {
-                when (to) {
-                    MailThreadMove.ARCHIVE -> undo?.archived(threadId)
-                    MailThreadMove.TRASH -> undo?.trashed(threadId)
-                    MailThreadMove.RESTORE -> Unit
-                }
-                if (to == MailThreadMove.RESTORE) load(showWait = false) else emit(MailThreadEffect.Close)
-            }
+            val restored = action == MailThreadAction.Move(MailThreadMove.RESTORE)
+            if (restored) load(showWait = false) else leave()
         }
     }
 
@@ -296,92 +317,27 @@ class MailThreadViewModel internal constructor(
             if (result is RepositoryResult.Content) load(showWait = false)
         }
     }
-
-    private fun sendDraft(body: String) {
-        val current = draft
-        if (current == null || state.value.sendPhase == MailSendPhase.SENDING) return
-        update { it.copy(sendPhase = MailSendPhase.SENDING, sendFailure = null, sendRefusal = null) }
-        viewModelScope.launch {
-            val saved = drafts.saveBody(current, body)
-            val sent: MailWrite<MailSentDraft> = when (saved) {
-                is MailWrite.Done -> {
-                    draft = saved.value
-                    mailWrite { drafts.send(saved.value.id) }
-                }
-                is MailWrite.Failed -> saved
-            }
-            ensureActive()
-            afterSend(sent)
-        }
-    }
-
-    private fun editDraft(body: String) {
-        val current = draft
-        if (current == null || state.value.sendPhase == MailSendPhase.SENDING) return
-        if (body == current.body) {
-            emit(MailThreadEffect.Compose(MailComposeStart.Draft(current.id)))
-            return
-        }
-        update { it.copy(sendPhase = MailSendPhase.SENDING, sendFailure = null, sendRefusal = null) }
-        viewModelScope.launch {
-            val saved = drafts.saveBody(current, body)
-            ensureActive()
-            when (saved) {
-                is MailWrite.Done -> {
-                    draft = saved.value
-                    update { it.copy(sendPhase = MailSendPhase.IDLE) }
-                    emit(MailThreadEffect.Compose(MailComposeStart.Draft(saved.value.id)))
-                }
-                is MailWrite.Failed -> update {
-                    it.copy(sendPhase = MailSendPhase.FAILED, sendFailure = saved.failure, sendRefusal = saved.refusal)
-                }
-            }
-        }
-    }
-
-    private fun afterSend(sent: MailWrite<MailSentDraft>) {
-        when (sent) {
-            is MailWrite.Done -> {
-                draft = null
-                update {
-                    it.copy(
-                        sendPhase = MailSendPhase.SENT,
-                        sentFrom = sent.value.mailboxName,
-                        draft = null,
-                    )
-                }
-                load(showWait = false)
-            }
-            is MailWrite.Failed -> update {
-                it.copy(sendPhase = MailSendPhase.FAILED, sendFailure = sent.failure, sendRefusal = sent.refusal)
-            }
-        }
-    }
 }
-
-/** The draft is Semp's only when an agent made it; the person's own drafts are not offered as a reply. */
-private suspend fun MailDraftRepository.readSempDraft(emailId: String): MailDraft? =
-    (mailAttempt { read(emailId) } as? RepositoryResult.Content)?.value?.takeIf { it.createdByAgent }
-
-/** The stored draft when [body] is its text, else the draft saved with [body] against its version. */
-private suspend fun MailDraftRepository.saveBody(current: MailDraft, body: String): MailWrite<MailDraft> =
-    if (body == current.body) {
-        MailWrite.Done(current)
-    } else {
-        mailWrite { update(current.id, current.version, current.fields(body)) }
-    }
 
 /** Sets or clears the notice of the thread; the reason of an earlier write of its space leaves with it. */
 private fun MailThreadState.withFailure(failed: Boolean, refusal: MailRefusal? = null): MailThreadState =
     copy(actionFailed = failed, actionRefusal = refusal, space = space.copy(failure = null))
 
-/** A failed first load is an error; a failed refresh leaves the thread as it was, with a notice unless [silent]. */
-private fun MailThreadState.failedLoad(kind: FailureKind?, silent: Boolean): MailThreadState =
+/** A failed first load is an error; a failed refresh leaves the thread that is shown as it was, with a notice. */
+private fun MailThreadState.failedLoad(kind: FailureKind?): MailThreadState =
     if (phase == MailThreadPhase.CONTENT) {
-        copy(refreshing = false).let { if (silent) it else it.withFailure(failed = true) }
+        copy(refreshing = false).withFailure(failed = true)
     } else {
         copy(phase = MailThreadPhase.ERROR, failure = kind)
     }
+
+/** What the app is asked to show for this target; a thread nobody can answer has no reply. */
+private fun MailThreadTarget.effect(detail: MailThreadDetail?): MailThreadEffect? = when (this) {
+    is MailThreadTarget.Reply -> detail?.replyEffect(mode)
+    is MailThreadTarget.Task -> MailThreadEffect.OpenTask(taskId)
+    is MailThreadTarget.File -> MailThreadEffect.OpenFile(fileItemId)
+    is MailThreadTarget.InSpace -> MailThreadEffect.OpenInSpace(item)
+}
 
 private fun MailThreadDetail.replyEffect(mode: MailReplyMode): MailThreadEffect? {
     val source = replySource()

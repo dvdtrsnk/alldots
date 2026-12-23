@@ -1,7 +1,7 @@
 import Foundation
 
 /// The kinds of period the diary keeps a page for. The time axis shows every kind but `.quarter` and `.week`.
-public enum JournalPeriodKind: Equatable, Hashable, Sendable {
+public enum JournalPeriodKind: Equatable, Hashable, Codable, Sendable {
 
     case year
     case quarter
@@ -11,7 +11,7 @@ public enum JournalPeriodKind: Equatable, Hashable, Sendable {
 }
 
 /// Which page of the diary: the period it belongs to, named by its canonical key (`2026-Q4`, `2026-W42`).
-public struct JournalPageRef: Equatable, Hashable, Sendable {
+public struct JournalPageRef: Equatable, Hashable, Codable, Sendable {
 
     public let kind: JournalPeriodKind
     public let period: String

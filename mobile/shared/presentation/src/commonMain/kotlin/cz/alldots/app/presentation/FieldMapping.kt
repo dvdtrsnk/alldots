@@ -10,6 +10,7 @@ import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
+import cz.alldots.app.domain.canWrite
 
 internal fun CollectionProperty.fieldKind(): FieldKind? = when (kind) {
     PropertyKind.TEXT -> FieldKind.TEXT
@@ -104,8 +105,7 @@ internal fun CollectionItem.fieldViews(
             kind = kind,
             content = content,
             options = property.optionViews(),
-            editable = !property.system && origin?.kind != OriginKind.DERIVED && kind != FieldKind.FILE &&
-                (!readOnly || property.personal),
+            editable = canWrite(property, readOnly),
             origin = origin,
         )
     }

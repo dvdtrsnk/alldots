@@ -66,8 +66,12 @@ internal fun MailThreadDetail.toState(
         archivedOrTrashed = purposes.isNotEmpty() && purposes.size == shown.size &&
             purposes.all { it == ARCHIVE || it == TRASH },
         canReply = replySource()?.mailboxId != null,
+        otherDrafts = messages.filter { it.isDraft() && it.emailId != draft?.id }.map { it.toThreadDraft() },
     )
 }
+
+private fun MailMessage.toThreadDraft() =
+    MailThreadDraft(emailId, date, to.map { it.label() }, bodyText.ifBlank { preview.orEmpty() })
 
 internal fun MailDraft.toSempDraft() = MailSempDraft(id, body, to.map { it.label() })
 

@@ -9,6 +9,7 @@ import cz.alldots.app.domain.MailSummary
 import cz.alldots.app.domain.MailSyncStatus
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow

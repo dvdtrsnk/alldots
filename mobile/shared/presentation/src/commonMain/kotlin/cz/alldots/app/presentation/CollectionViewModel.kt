@@ -76,6 +76,7 @@ class CollectionViewModel internal constructor(
         FlowHost<CollectionState, CollectionEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query, undo)
     private val reader = CollectionReader(reads, config)
+    private val schema = CollectionSchemaFollower(reads, openCollection, config)
     private val writing = WritingItems()
     private val tree = CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing, undo)
     private val sections = CollectionSectionChanges(
@@ -90,12 +91,14 @@ class CollectionViewModel internal constructor(
             ::show,
             undo,
         ),
+        CollectionTableFlow(host, writes, { loaded }, ::show, ::change, writing, undo),
     )
 
     init {
         followReadOnly(access) { only ->
             readOnly = only
             update { it }
+            if (state.value.table != null) loaded?.let(::show)
         }
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
         finishWhenSwitchedOff(
@@ -154,10 +157,11 @@ class CollectionViewModel internal constructor(
                     val database = opening.value.database
                     owner = AppModuleKey.owningDatabase(database.key)
                     val chip = database.quickFilters.firstOrNull { it.isDefault } ?: database.quickFilters.firstOrNull()
-                    inputs = Inputs(quickKey = chip?.key)
+                    inputs = Inputs(quickKey = chip?.key, isTable = inputs.isTable)
                     val page = reader.read(inputs, database, null)
+                    val opened = schema.follow(opening.value, page.items())
                     ensureActive()
-                    publish(opening.value, page, previous = emptyList())
+                    publish(opened, page, previous = emptyList())
                 }
             }
         }
@@ -170,10 +174,10 @@ class CollectionViewModel internal constructor(
         moreJob?.cancel()
         update { it.copy(refreshing = true) }
         loadJob = viewModelScope.launch {
-            val database = current.opened.database
-            val page = reader.read(inputs, database, null)
+            val page = reader.read(inputs, current.opened.database, null)
+            val opened = schema.follow(current.opened, page.items())
             ensureActive()
-            publish(current.opened, page, previous = emptyList())
+            publish(opened, page, previous = emptyList())
             if (state.value.filterSheet != null) loadFacets()
         }
     }
@@ -204,10 +208,11 @@ class CollectionViewModel internal constructor(
         moreJob = viewModelScope.launch {
             val database = current.opened.database
             val page = reader.read(inputs, database, cursor)
+            val opened = schema.follow(current.opened, page.items())
             ensureActive()
             when (page) {
                 is Answer.Rejected -> update { it.copy(loadingMore = false) }
-                is Answer.Done -> publish(current.opened, page, previous = current.items)
+                is Answer.Done -> publish(opened, page, previous = current.items)
             }
         }
     }
@@ -276,3 +281,5 @@ class CollectionViewModel internal constructor(
         }
     }
 }
+
+private fun Answer<CollectionRead>.items(): List<CollectionItem> = (this as? Answer.Done)?.value?.page?.items.orEmpty()

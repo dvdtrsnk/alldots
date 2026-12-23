@@ -66,7 +66,7 @@ class MeetingViewModel internal constructor(
     private var loadJob: Job? = null
     private var pollJob: Job? = null
 
-    /** A [MeetingAction.Refresh] came while a change was under way, which its read would cancel. */
+    /** A [MeetingAction.Refresh] came while a change was under way: a read supersedes what runs, so it follows it. */
     private var refreshAsked = false
 
     /** The event that is the page, once the server named it. */
@@ -253,9 +253,9 @@ class MeetingViewModel internal constructor(
             if (refreshAsked) {
                 refreshAsked = false
                 refresh()
-            } else if (state.value.recordings.any { it.processing }) {
-                schedulePoll()
+                return@launch
             }
+            if (state.value.recordings.any { it.processing }) schedulePoll()
         }
     }
 }

@@ -76,6 +76,8 @@ data class TranscriptState(
     val matchCount: Int = 0,
     val speakerMenu: String? = null,
     val candidates: List<TranscriptCandidateRow> = emptyList(),
+    /** Whether the [candidates] of the open menu are still being asked for. */
+    val candidatesLoading: Boolean = false,
     val player: TranscriptPlayer = TranscriptPlayer(),
     val working: Boolean = false,
     val writeFailure: Failed? = null,

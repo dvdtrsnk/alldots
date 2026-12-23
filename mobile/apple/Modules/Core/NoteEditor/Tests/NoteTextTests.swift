@@ -61,6 +61,13 @@ final class NoteTextTests: XCTestCase {
         XCTAssertNil(NoteText.editedRuns(AttributedString("Hi")))
     }
 
+    func testTheCursorStaysBehindTheTextItStoodBehindWhenTheLineChangesElsewhere() {
+        XCTAssertEqual(NoteText.offset(3, of: "two", in: "two B"), 3)
+        XCTAssertEqual(NoteText.offset(5, of: "two K", in: "one two K"), 9)
+        XCTAssertEqual(NoteText.offset(3, of: "two K", in: "New two K"), 7)
+        XCTAssertEqual(NoteText.offset(5, of: "two K", in: "one"), 3)
+    }
+
     func testOffsetsCountUTF16UnitsOfTheText() {
         let text = AttributedString("a😀b")
         XCTAssertEqual(NoteText.offset(of: NoteText.index(at: 3, in: text), in: text), 3)

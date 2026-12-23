@@ -424,7 +424,7 @@ private class KeptReads(
                     state.connectivity.offline -> Served(probe = state.connectivity.probeDue())
                     state.freshness.isFresh(account, key) -> Served(probe = false)
                     state.freshness.servesAtOnce(account, key) ->
-                        Served(probe = false, readAgain = readingAgain.add(freshnessKey(account, key)))
+                        Served(probe = false, readAgain = readingAgain.starts(account, key))
                     else -> null
                 }
             }
@@ -544,8 +544,8 @@ private class KeptReads(
     }
 
     /**
-     * Sends [request] in [scope] behind [kept], which was answered at once; an answer other than [kept] tells the
-     * windows ([tellWindows]).
+     * Sends [request] in [scope] behind [kept], which was answered at once, and again while [ReadingAgain.goesOn]
+     * says so; an answer other than the one before it tells the windows ([tellWindows]).
      */
     private fun readAgain(
         account: String,
@@ -555,18 +555,26 @@ private class KeptReads(
         kept: KeptAnswer,
     ) {
         scope.launch {
+            var goesOn = true
             try {
-                val sent = sending(account, key)
-                val response = transmit(request)
-                settle(account, key, response, kept, sent)
-                adopted(account, response)
-                val changed = when (response) {
-                    is ApiResponse.Success -> response.body != kept.body
-                    is ApiResponse.Failure -> response.status == NOT_FOUND_STATUS
+                var before = kept
+                while (goesOn) {
+                    val sent = sending(account, key)
+                    val response = transmit(request)
+                    settle(account, key, response, before, sent)
+                    adopted(account, response)
+                    val changed = when (response) {
+                        is ApiResponse.Success -> response.body != before.body
+                        is ApiResponse.Failure -> response.status == NOT_FOUND_STATUS
+                    }
+                    if (response is ApiResponse.Success) {
+                        before = KeptAnswer(response.status, response.body, response.etag, sent.acknowledged)
+                    }
+                    if (changed) scope.launch { tellWindows() }
+                    goesOn = state.locked { readingAgain.goesOn(account, key, response) }
                 }
-                if (changed) tellWindows()
             } finally {
-                withContext(NonCancellable) { state.locked { readingAgain.remove(freshnessKey(account, key)) } }
+                if (goesOn) withContext(NonCancellable) { state.locked { readingAgain.ends(account, key) } }
             }
         }
     }
@@ -616,10 +624,37 @@ private class KeptReads(
     }
 
     /** The requests going out behind an answer given at once, and whether the windows are about to be told. */
-    private val readingAgain = HashSet<String>()
+    private val readingAgain = ReadingAgain(state)
     private var telling = false
 
     private class Served(val probe: Boolean, val readAgain: Boolean = false)
+}
+
+/** The requests of [KeptReads] that go out behind an answer given at once; used inside [LayerState.locked] only. */
+private class ReadingAgain(private val state: LayerState) {
+    /** Each request that is out, and whether a read asked for it once more since it went out. */
+    private val askedMeanwhile = HashMap<String, Boolean>()
+
+    /** Whether the request for [key] goes out now, as it is not out yet. */
+    fun starts(account: String, key: String): Boolean =
+        askedMeanwhile.put(freshnessKey(account, key), freshnessKey(account, key) in askedMeanwhile) == null
+
+    /**
+     * Whether the request for [key] that just got [response] goes out once more: a read asked for it while it was
+     * out, and a change since it went out left its answer stale. That read was given the answer from before the
+     * change, and nothing else would tell its window of the change. Otherwise the request is over.
+     */
+    fun goesOn(account: String, key: String, response: ApiResponse): Boolean {
+        val asked = askedMeanwhile.put(freshnessKey(account, key), false) == true
+        val stale = state.freshness.servesAtOnce(account, key) && !state.freshness.isFresh(account, key)
+        val goesOn = response is ApiResponse.Success && asked && stale
+        if (!goesOn) ends(account, key)
+        return goesOn
+    }
+
+    fun ends(account: String, key: String) {
+        askedMeanwhile.remove(freshnessKey(account, key))
+    }
 }
 
 /**

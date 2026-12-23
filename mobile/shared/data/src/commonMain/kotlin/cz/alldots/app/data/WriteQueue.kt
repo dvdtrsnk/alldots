@@ -390,17 +390,6 @@ internal fun QueueState.droppedNamedBy(write: QueuedWrite): FailureKind? {
     return dropped.entries.firstOrNull { (id, _) -> id in text }?.value
 }
 
-/** [this] request with every id of [ids] replaced by the server's id in its path, query and body. */
-internal fun ApiRequest.resolved(ids: Map<String, String>): ApiRequest {
-    if (ids.isEmpty()) return this
-    fun String.swapped() = ids.entries.fold(this) { text, (local, server) -> text.replace(local, server) }
-    return copy(
-        path = path.swapped(),
-        query = query.map { (name, value) -> name to value.swapped() },
-        body = body?.swapped(),
-    )
-}
-
 /** Whether [this] is a `PATCH /api/items/:id` that names the version it was made against. */
 internal fun ApiRequest.isVersionedPatch(): Boolean =
     QueuedRoute.of(method, path) == QueuedRoute.PATCH_ITEM && parseObject(body)?.get("ifVersion") != null

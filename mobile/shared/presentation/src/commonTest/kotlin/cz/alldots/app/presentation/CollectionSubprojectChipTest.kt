@@ -69,6 +69,18 @@ class CollectionSubprojectChipTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a row carries the colour its item was given and only a colour`() = runTest(dispatcher) {
+        fun coloured(id: String, color: String) =
+            fileOf(id).let { it.copy(values = it.values + ("color" to FieldValue.Text(color))) }
+        fake.queryAnswer = { _, _ -> page(coloured("blue", "#007AFF"), coloured("odd", "teal"), fileOf("none")) }
+        val vm = open(CollectionTarget.Whole("files", null))
+
+        val colors = vm.state.value.sections.flatMap { it.rows }.associate { it.id to it.color }
+
+        assertEquals(mapOf("blue" to "#007AFF", "odd" to null, "none" to null), colors)
+        vm.close()
+    }
+
     @Test fun `a list of the project alone has no chips`() = runTest(dispatcher) {
         val vm = open(CollectionTarget.OfItem("files", "projects", "p1", includeSubprojects = false))
 

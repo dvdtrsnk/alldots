@@ -292,6 +292,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         bindings,
         merges,
         foreignZone,
+        today = { WORK_TODAY },
     )
 }
 

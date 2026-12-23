@@ -14,15 +14,18 @@ final class SharedWakeTests: XCTestCase {
             requiresCode: true,
             codes: ["123", "456"],
             mode: .needsCode,
-            failure: .limitReached
+            failure: .limitReached,
+            loaded: true
         ))
 
         XCTAssertEqual(
             state,
-            WakeSettingsState(requiresCode: true, codes: ["123", "456"], mode: .needsCode, failure: .limitReached)
+            WakeSettingsState(
+                requiresCode: true, codes: ["123", "456"], mode: .needsCode, failure: .limitReached, isLoaded: true
+            )
         )
         XCTAssertNil(SharedWakeSettingsScreenModel.state(SharedSDK.WakeSettingsState(
-            requiresCode: false, codes: [], mode: .off, failure: nil
+            requiresCode: false, codes: [], mode: .off, failure: nil, loaded: false
         )).failure)
     }
 
@@ -45,6 +48,9 @@ final class SharedWakeTests: XCTestCase {
 
     @MainActor
     func testEveryWakeSettingsActionMapsToItsKotlinAction() throws {
+        XCTAssertEqual(
+            SharedWakeSettingsScreenModel.action(.load) as? NSObject, SharedSDK.WakeSettingsActionLoad.shared
+        )
         let required = try XCTUnwrap(
             SharedWakeSettingsScreenModel.action(.setRequiresCode(true)) as? SharedSDK.WakeSettingsActionSetRequiresCode
         )

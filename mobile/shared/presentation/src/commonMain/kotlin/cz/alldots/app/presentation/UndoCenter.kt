@@ -167,6 +167,7 @@ internal class ItemUndo(val items: ItemRepository, private val center: UndoCente
 }
 
 /** The change that puts back what [change] replaces, `null` for a change that cannot be taken back as one write. */
+@Suppress("CyclomaticComplexMethod") // One branch per change.
 private fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
     is ItemChange.Title -> ItemChange.Title(title)
     is ItemChange.Done -> ItemChange.Done(status == TaskStatus.DONE).takeIf { status != TaskStatus.WONT_DO }
@@ -178,6 +179,8 @@ private fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
     is ItemChange.Assignees -> ItemChange.Assignees(assignees)
     is ItemChange.Alert -> ItemChange.Alert(alertMinutes)
     is ItemChange.Travel -> ItemChange.Travel(travelMinutes)
+    is ItemChange.Url -> ItemChange.Url(url)
+    is ItemChange.Calendar -> calendar?.let { ItemChange.Calendar(it.id) }
     is ItemChange.Response -> ItemChange.Response(response)
     is ItemChange.PrivateNote -> ItemChange.PrivateNote(privateNote)
     ItemChange.WontDo,

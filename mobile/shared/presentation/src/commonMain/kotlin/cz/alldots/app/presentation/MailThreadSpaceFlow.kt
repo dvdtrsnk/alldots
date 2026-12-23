@@ -6,6 +6,7 @@ import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailSpaceTask
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 import cz.alldots.app.domain.mailSpaceTaskName
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive

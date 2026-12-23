@@ -34,8 +34,10 @@ interface StoredResponseRow {
   body: unknown;
 }
 
+/** A field that is `undefined` counts as left out: a handler names every optional field of its body. */
 export function hashIdempotentRequest(request: unknown): string {
-  return createHash("sha256").update(canonicalizeJson(request)).digest("hex");
+  const sent: unknown = JSON.parse(JSON.stringify(request));
+  return createHash("sha256").update(canonicalizeJson(sent)).digest("hex");
 }
 
 export function readIdempotencyKeyHeader(

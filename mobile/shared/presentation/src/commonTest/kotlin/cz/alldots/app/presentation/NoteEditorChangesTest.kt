@@ -65,6 +65,18 @@ class NoteEditorChangesTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `a page that could not be reached is read again after a reconnect`() = runTest(dispatcher) {
+        pages.failing = "read"
+        val vm = following()
+        assertEquals(NoteEditorPhase.ERROR, vm.state.value.phase)
+        pages.failing = null
+        itemChanges.emit(Unit)
+        runCurrent()
+        assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+        assertEquals("Plan", vm.texts().first())
+        vm.close()
+    }
+
     @Test fun `the version this device wrote is not applied again`() = runTest(dispatcher) {
         val vm = following()
         typed(vm, 1, "Mine")

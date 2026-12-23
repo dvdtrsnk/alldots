@@ -10,6 +10,8 @@ import cz.alldots.app.data.HttpSempStatusRepository
 import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.SpacesRepository
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.presentation.SempApprovalsViewModel
 import cz.alldots.app.presentation.SempBubbleViewModel
 import cz.alldots.app.presentation.SempChatsViewModel
@@ -21,6 +23,8 @@ import cz.alldots.app.presentation.SempStatusViewModel
 import cz.alldots.app.presentation.SempThreadStart
 import cz.alldots.app.presentation.SempThreadViewModel
 import cz.alldots.app.presentation.SempViewModelFactory
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.merge
 
 /**
  * The Semp part of [HomeSDK]: the chat, its history, the status of Semp, the runs of the agent, the approval requests,
@@ -31,9 +35,11 @@ import cz.alldots.app.presentation.SempViewModelFactory
  * [approvalsOf] that space; everything else here is of the personal tenant.
  */
 class SempSDK internal constructor(
-    api: AuthenticatedApi,
-    spaces: SpacesRepository,
-    approvalsOf: (spaceId: String) -> SempApprovalRepository,
+    private val api: AuthenticatedApi,
+    private val sync: SyncChanges,
+    private val spaces: SpacesRepository,
+    private val approvalsOf: (spaceId: String) -> SempApprovalRepository,
+    followsApprovals: Boolean = false,
 ) {
     private val runs = HttpSempRunRepository(api)
     private val tasks = HttpSempProjectTaskRepository(api)
@@ -53,8 +59,26 @@ class SempSDK internal constructor(
         api.changes.events,
         spaces::spaces,
         api.lostSpaces,
+        // The requests and their count are first answered with the kept ones, and new ones behind them are told as a
+        // change of the window.
+        if (followsApprovals) {
+            merge(
+                sync.changes(SyncTopic.APPROVALS),
+                sync.changesOfSpaces(SyncTopic.APPROVALS),
+                api.changes.events,
+            )
+        } else {
+            emptyFlow()
+        },
     )
     private val agents = SempProjectAgentViewModelFactory(HttpSempProjectAgentRepository(api), tasks, runs)
+
+    /**
+     * The same Semp with a session of its own, for one of several windows over one [HomeSDK]. It also reads the waiting
+     * requests and their count again when the server reports a change of one, as such a window shows the count all the
+     * time and keeps its pages open.
+     */
+    fun forWindow(): SempSDK = SempSDK(api, sync, spaces, approvalsOf, followsApprovals = true)
 
     /**
      * A conversation. [threadId] names the thread of [SempThreadStart.EXISTING]; [inboxItemId] the Inbox item of

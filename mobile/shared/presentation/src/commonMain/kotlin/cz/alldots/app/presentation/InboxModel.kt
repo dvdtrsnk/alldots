@@ -9,8 +9,11 @@ import kotlinx.coroutines.sync.Mutex
 /** The picker that is open: the field [key] of the card [cardId]. */
 internal data class InboxPickerRef(val cardId: String, val key: String)
 
-/** A decision the person made in this visit, which Undo can take back. */
-internal data class InboxDecision(val cardId: String, val approved: Boolean)
+/**
+ * A decision the person made in this visit. Undo takes the last one back unless it is [final]: the server carries a
+ * decided request of Semp out at once and has no way to reopen it.
+ */
+internal data class InboxDecision(val cardId: String, val approved: Boolean, val final: Boolean)
 
 /**
  * What the Inbox holds apart from its screen state: the cards as the domain knows them, the person's answers that no
@@ -21,6 +24,9 @@ internal class InboxModel {
     var cards: List<InboxCard> = emptyList()
     var types: List<InboxType> = emptyList()
     var picker: InboxPickerRef? = null
+
+    /** The card the person looks at when it need not be the top one. */
+    var shown: String? = null
     var handled = 0
     var dropped = 0
 
@@ -30,6 +36,8 @@ internal class InboxModel {
     val failed = mutableSetOf<String>()
     val writing = mutableMapOf<String, Int>()
     val decisions = ArrayDeque<InboxDecision>()
+
+    val canUndo: Boolean get() = decisions.lastOrNull()?.final == false
 
     /** Edits and decisions go one after the other, each on the card as the one before left it. */
     val lock = Mutex()

@@ -17,12 +17,15 @@ import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The calendar over the backend: the timeline (`GET /api/calendar/timeline`), the calendars and the count of new
@@ -33,10 +36,12 @@ import kotlinx.serialization.json.buildJsonObject
  * window holds the space's own timeline and calendars, with no count of invitations (a space has none), and its entries
  * and calendars are that space's. In a space a new item is created without the member's personal values, which are
  * written to the member's own values of the item right after.
+ * A timeline is decoded in [decoding]: months of a full calendar take longer than a frame of a scroll lasts.
  */
 class HttpCalendarRepository(
     private val api: AuthenticatedApi,
     private val changes: CalendarChanges,
+    private val decoding: CoroutineContext = EmptyCoroutineContext,
 ) : CalendarRepository {
     private val databases = CalendarDatabases(api)
     private val personal = PersonalProperties(api)
@@ -50,8 +55,11 @@ class HttpCalendarRepository(
         val tenant = api.tenant
         val query = listOf("from" to from.toString(), "to" to to.toString())
         val timelineRead = async {
-            api.send(HttpMethod.Get, "/api/calendar/timeline", query = query).decode<TimelineResponse>()
-                .toTimeline(tenant)
+            val answer = api.send(HttpMethod.Get, "/api/calendar/timeline", query = query)
+            // A request that failed has nothing to decode, so its caller does not wait for the other thread.
+            withContext(if (answer is ApiResponse.Success) decoding else EmptyCoroutineContext) {
+                answer.decode<TimelineResponse>().toTimeline(tenant)
+            }
         }
         val calendarsRead = async { databases.items(CalendarDatabaseKeys.CALENDARS) }
         val badgeRead = async {

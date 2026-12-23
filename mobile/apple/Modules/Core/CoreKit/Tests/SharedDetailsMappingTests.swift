@@ -49,7 +49,7 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertTrue(state.flagged)
         XCTAssertEqual([state.date, state.timeFrom, state.timeTo], ["2026-10-16", "14:00", "15:30"])
         XCTAssertTrue(state.lengthMinutes == 90 && state.repeats == .weekdays)
-        XCTAssertEqual([state.canTrackHabit, state.habit, state.habitSaving], [true, true, false])
+        XCTAssertEqual([state.canTrackHabit, state.habit, state.habitSaving, state.saving], [true, true, false, true])
         XCTAssertEqual(state.project, CoreKit.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93"))
         XCTAssertEqual(state.people, [CoreKit.EntityRef(id: "u1", title: "Karel")])
         XCTAssertEqual(state.files, [CoreKit.EntityRef(id: "f1", title: "Faktura.pdf")])
@@ -143,13 +143,13 @@ final class SharedDetailsMappingTests: XCTestCase {
                 projectChoices: [ProjectKotlin.topLevel(id: "p1", title: "iOS")],
                 projectSearch: "io",
                 personChoices: [SharedSDK.EntityRef(id: "u1", title: "Karel", color: "#FF9500")],
-                notice: .unavailable
+                notice: SharedSDK.Failed(kind: .unavailable)
             )
         )
         XCTAssertEqual(state.projectChoices, [CoreKit.ProjectRef(id: "p1", title: "iOS")])
         XCTAssertEqual(state.projectSearch, "io")
         XCTAssertEqual(state.personChoices, [CoreKit.EntityRef(id: "u1", title: "Karel", color: "#FF9500")])
-        XCTAssertEqual(state.notice, .unavailable)
+        XCTAssertEqual(state.notice, Failed(kind: .unavailable))
     }
 
     @MainActor
@@ -292,6 +292,26 @@ extension SharedDetailsMappingTests {
 
 // MARK: - Series
 extension SharedDetailsMappingTests {
+
+    @MainActor
+    func testDetailsMapWhatOnlyAnEventHas() throws {
+        let state = Details.state(detailsState(.content, kind: .event, alertMinutes: 15, travelMinutes: 30))
+        XCTAssertEqual(state.calendar, CoreKit.EntityRef(id: "k1", title: "Práce", color: "#007AFF"))
+        XCTAssertEqual([state.alertMinutes, state.travelMinutes], [15, 30])
+        XCTAssertEqual(state.url, "https://example.test")
+        let start = Details.action(.setStart(date: "2026-10-16", time: "10:00")) as? SharedSDK.ItemDetailsActionSetStart
+        XCTAssertEqual([start?.date, start?.time], ["2026-10-16", "10:00"])
+        let end = Details.action(.setEnd(date: "2026-10-17", time: nil)) as? SharedSDK.ItemDetailsActionSetEnd
+        XCTAssertEqual([end?.date, end?.time], ["2026-10-17", nil])
+        XCTAssertEqual((Details.action(.setAlert(5)) as? SharedSDK.ItemDetailsActionSetAlert)?.minutes, 5)
+        XCTAssertNil(try XCTUnwrap(Details.action(.setAlert(nil)) as? SharedSDK.ItemDetailsActionSetAlert).minutes)
+        XCTAssertEqual((Details.action(.setTravel(60)) as? SharedSDK.ItemDetailsActionSetTravel)?.minutes, 60)
+        XCTAssertNil(try XCTUnwrap(Details.action(.setTravel(nil)) as? SharedSDK.ItemDetailsActionSetTravel).minutes)
+        XCTAssertEqual((Details.action(.setUrl("u")) as? SharedSDK.ItemDetailsActionSetUrl)?.url, "u")
+        XCTAssertEqual(
+            (Details.action(.selectCalendar("k2")) as? SharedSDK.ItemDetailsActionSelectCalendar)?.calendarId, "k2"
+        )
+    }
 
     @MainActor
     func testDetailsMapTheSeriesEndAndTheScopeQuestion() throws {

@@ -43,8 +43,8 @@ internal data class KeptPage(
     val local: String?,
     val space: String? = null,
 ) {
-    /** What the editor shows: the local text when there is one, else the base, with the base's version. */
-    fun document(): PageDocument = PageDocument(local ?: base.orEmpty(), etag.orEmpty())
+    /** What the editor shows: the local text when there is one, else the base, with the base and its version. */
+    fun document(): PageDocument = PageDocument(local ?: base.orEmpty(), etag.orEmpty(), onServer = base.orEmpty())
 }
 
 /**
@@ -292,7 +292,10 @@ class OfflinePages internal constructor(
         if (queued.waitsFor(target)) return true
         val written = sync.push(writing, moved(writing.account, page, target), writing.sent)
         told(page.itemId, target, written)
-        val refused = written is RepositoryResult.Failure && written.kind != FailureKind.UNAVAILABLE
+        val refused = when (written) {
+            is RepositoryResult.Content -> written.value is PageWrite.Refused
+            is RepositoryResult.Failure -> written.kind != FailureKind.UNAVAILABLE
+        }
         return !refused && store.pages.page(writing.account, target, page.space)?.local != null
     }
 
@@ -342,8 +345,8 @@ private class PageWriting(val account: String, val sender: QueueSender, val sent
  * [NoteMerge] and sends the merge, up to [MAX_PAGE_MERGE_ROUNDS] times. No answer, a `5xx` or a `429` keeps the text
  * on the device, and a `404` forgets the page with its local text: the server no longer has its item. A `403` that
  * refuses the text because the member is a viewer of the space ([refusesAViewer]) takes the text out of the page, which
- * is read again next, and hands it to [refuse], which lists it among the refused changes. Any other refusal leaves the
- * text in the page.
+ * is read again next, and hands it to [refuse], which lists it among the refused changes. Any other refusal answers
+ * [PageWrite.Refused] with the text kept.
  */
 private class PageSync(
     private val store: OfflineStore,
@@ -424,7 +427,7 @@ private class PageSync(
                 }
                 Attempt.Finished(RepositoryResult.Failure(answer.failureKind()))
             }
-            !answer.isStale() -> Attempt.Finished(RepositoryResult.Failure(answer.failureKind()))
+            !answer.isStale() -> refused(writing.account, page, text, answer.failureKind())
             last -> Attempt.Finished(RepositoryResult.Content(PageWrite.Conflict))
             else -> rebased(writing, page, text)
         }
@@ -475,8 +478,16 @@ private class PageSync(
             }
             remote.waits() -> Attempt.Waits
             remote.isGone() -> gone(writing.account, page.itemId, page.space)
-            else -> Attempt.Finished(RepositoryResult.Failure(remote.failureKind()))
+            else -> refused(writing.account, page, text, remote.failureKind())
         }
+    }
+
+    /** The server refused [text] for [kind]: [PageWrite.Refused] when the device holds it, else a plain failure. */
+    private suspend fun refused(account: String, page: KeptPage, text: String, kind: FailureKind): Attempt.Finished {
+        val isHeld = store.pages.page(account, page.itemId, page.space)?.local == text
+        return Attempt.Finished(
+            if (isHeld) RepositoryResult.Content(PageWrite.Refused(kind)) else RepositoryResult.Failure(kind),
+        )
     }
 
     private fun writeOf(page: KeptPage, markdown: String, etag: String) = readOf(page.itemId, page.space).copy(

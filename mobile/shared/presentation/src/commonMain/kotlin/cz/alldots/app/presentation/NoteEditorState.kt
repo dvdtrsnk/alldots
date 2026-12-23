@@ -49,6 +49,17 @@ data class NoteEditorBlock(
 /** Where the cursor goes after an edit: [offset] UTF-16 units into the text of [blockId]. */
 data class NoteEditorCaret(val blockId: String, val offset: Int)
 
+/**
+ * One item on the way to a subpage, the subpage itself last. [title] is its own, empty when it has none; a page of the
+ * diary names the [journalPage] it is.
+ */
+data class NoteEditorPathStep(
+    val itemId: String,
+    val title: String,
+    val databaseKey: String?,
+    val journalPage: JournalPageRef? = null,
+)
+
 /** Why the note shows a notice: the page changed elsewhere and was read again, or a write failed. */
 enum class NoteEditorProblem { RELOADED, FAILED }
 
@@ -57,7 +68,9 @@ enum class NoteEditorProblem { RELOADED, FAILED }
  * [lastEditedAt] is an ISO instant, `null` for a page never written. [caret] with its [caretRequest] (counted up
  * on every move) tells the screen where to put the cursor after an edit; `null` ends editing. [working] is set
  * while a subpage operation runs. [saving] is set while a change waits to be written. [maxIndent] is the deepest
- * indent a block may have.
+ * indent a block may have. [canUndo] and [canRedo] say whether [NoteEditorAction.Undo] and [NoteEditorAction.Redo]
+ * have an edit of this editor to take back or repeat. [path] leads to a subpage from its outermost item and is empty
+ * for any other page.
  */
 data class NoteEditorState(
     val phase: NoteEditorPhase = NoteEditorPhase.LOADING,
@@ -76,56 +89,115 @@ data class NoteEditorState(
     val maxIndent: Int = NOTE_MAX_INDENT,
     /** The member can only read: the page takes no edit, title change or subpage. */
     val readOnly: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val path: List<NoteEditorPathStep> = emptyList(),
 )
 
 sealed interface NoteEditorAction {
+    /** An edit of the blocks held on the device. */
+    sealed interface Edit : NoteEditorAction
+
+    /** Edits of the text of a block, its formats included. */
+    sealed interface Typing : Edit
+
+    /** What a block is and how deep it stands. */
+    sealed interface Structure : Edit
+
+    /** Adds, moves and removes blocks. */
+    sealed interface Arrangement : Edit
+
     data object Retry : NoteEditorAction
 
     /** Reads the page again in place, as it is shown again, unless a change of its own waits to be written. */
     data object Refresh : NoteEditorAction
     data object DismissProblem : NoteEditorAction
 
-    /** Typing: the block's text as the person left it; a Markdown prefix at the start of a text block applies. */
-    data class SetRuns(val blockId: String, val runs: List<NoteEditorRun>) : NoteEditorAction
+    /**
+     * Typing: the block's text as the person left it; a Markdown prefix at the start of a text block applies, unless
+     * [appliesPrefix] says that it was not just typed. [from] is the text it was typed in, for an editor that holds
+     * typing back for a moment: what reached the block from elsewhere meanwhile is kept beside it. [closesMarkAt] is
+     * where the cursor stands when one character was just typed, for an editor in which Markdown around a stretch of
+     * text formats it with its closing mark.
+     */
+    data class SetRuns(
+        val blockId: String,
+        val runs: List<NoteEditorRun>,
+        val appliesPrefix: Boolean = true,
+        val from: List<NoteEditorRun>? = null,
+        val closesMarkAt: Int? = null,
+    ) : Typing
+
     /** Enter; [folded] says whether the block is a closed toggle, which the editor alone knows. */
-    data class Enter(val blockId: String, val offset: Int, val folded: Boolean = false) : NoteEditorAction
+    data class Enter(val blockId: String, val offset: Int, val folded: Boolean = false) : Typing
 
     /** Adds an empty first child to an open toggle that has none. */
-    data class AddChild(val blockId: String) : NoteEditorAction
-    data class BackspaceAtStart(val blockId: String) : NoteEditorAction
-    data class DeleteAtEnd(val blockId: String) : NoteEditorAction
-    data class CommandEnter(val blockId: String) : NoteEditorAction
-    data class Paste(val blockId: String, val offset: Int, val text: String) : NoteEditorAction
+    data class AddChild(val blockId: String) : Typing
+    data class BackspaceAtStart(val blockId: String) : Typing
+    data class DeleteAtEnd(val blockId: String) : Typing
+    data class CommandEnter(val blockId: String) : Typing
+
+    /** Pastes plain [text] at the cursor; with [end], in place of the text up to there, maybe in another block. */
+    data class Paste(
+        val blockId: String,
+        val offset: Int,
+        val text: String,
+        val end: NoteEditorCaret? = null,
+    ) : Typing
+
+    /**
+     * Replaces [start]..[end], which may span several blocks, by [blocks]: none to delete the stretch. Their ids and
+     * markers are not used and their indents count from the block of [start]. The first one joins the text before the
+     * stretch and the text after it joins the last one.
+     */
+    data class ReplaceRange(
+        val start: NoteEditorCaret,
+        val end: NoteEditorCaret,
+        val blocks: List<NoteEditorBlock> = emptyList(),
+    ) : Arrangement
+
+    /**
+     * Several edits as one: shown at once and taken back by one undo. Only edits of the blocks held on the device count:
+     * the subpage operations and [Duplicate] of a page block are not among them.
+     */
+    data class Batch(val actions: List<NoteEditorAction>) : Edit
+
+    /** Takes back the newest edit made in this editor, written or not; what came from elsewhere since is kept. */
+    data object Undo : NoteEditorAction
+
+    /** Repeats the edit taken back last. */
+    data object Redo : NoteEditorAction
 
     /** Formats [start]..[end] of a block; an empty range inside a word formats the word. */
     data class ToggleMark(val blockId: String, val start: Int, val end: Int, val mark: NoteEditorMark) :
-        NoteEditorAction
+        Typing
 
     /** Colours the text of [start]..[end] of a block; `null` gives it the default colour. */
     data class SetColor(val blockId: String, val start: Int, val end: Int, val color: NoteEditorColor?) :
-        NoteEditorAction
+        Typing
 
     /** Highlights [start]..[end] of a block; `null` takes the highlight off. */
     data class SetHighlight(val blockId: String, val start: Int, val end: Int, val color: NoteEditorColor?) :
-        NoteEditorAction
+        Typing
 
     /** Takes every format and link off [start]..[end] of a block. */
-    data class ClearFormat(val blockId: String, val start: Int, val end: Int) : NoteEditorAction
+    data class ClearFormat(val blockId: String, val start: Int, val end: Int) : Typing
 
     /** Links [start]..[end] to [address] (a scheme is added when missing), or unlinks with `null`. */
-    data class SetLink(val blockId: String, val start: Int, val end: Int, val address: String?) : NoteEditorAction
+    data class SetLink(val blockId: String, val start: Int, val end: Int, val address: String?) : Typing
 
     /** Gives blocks [type]; a heading with [toggle] folds the blocks under it. */
     data class SetType(val blockIds: List<String>, val type: NoteEditorBlockType, val toggle: Boolean = false) :
-        NoteEditorAction
-    data class ToggleType(val blockIds: List<String>, val type: NoteEditorBlockType) : NoteEditorAction
-    data class ShiftIndent(val blockIds: List<String>, val delta: Int) : NoteEditorAction
-    data class ToggleDone(val blockId: String) : NoteEditorAction
+        Structure
+    data class ToggleType(val blockIds: List<String>, val type: NoteEditorBlockType) : Structure
+    data class ShiftIndent(val blockIds: List<String>, val delta: Int) : Structure
+    data class ToggleDone(val blockId: String) : Structure
+
     /** Moves the blocks before [targetIndex], each indented by [indentDelta] more levels. */
-    data class Move(val blockIds: List<String>, val targetIndex: Int, val indentDelta: Int = 0) : NoteEditorAction
-    data class Duplicate(val blockIds: List<String>) : NoteEditorAction
-    data class Delete(val blockIds: List<String>) : NoteEditorAction
-    data object TapBelow : NoteEditorAction
+    data class Move(val blockIds: List<String>, val targetIndex: Int, val indentDelta: Int = 0) : Arrangement
+    data class Duplicate(val blockIds: List<String>) : Arrangement
+    data class Delete(val blockIds: List<String>) : Arrangement
+    data object TapBelow : Arrangement
 
     /** Turns a block into a subpage titled with its text; an empty block's new subpage opens at once. */
     data class MakeSubpage(val blockId: String) : NoteEditorAction

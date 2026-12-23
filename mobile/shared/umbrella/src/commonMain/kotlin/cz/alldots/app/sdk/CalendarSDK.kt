@@ -28,6 +28,7 @@ import cz.alldots.app.presentation.InvitationsViewModel
 import cz.alldots.app.presentation.NewCalendarItemViewModel
 import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.deviceMinutes
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.merge
 
@@ -55,7 +56,12 @@ class CalendarSDK internal constructor(
     lostSpaces: Flow<String>,
 ) {
     private val viewModels = CalendarViewModelFactory(
-        MergedCalendarRepository(HttpCalendarRepository(api, changes), spaces, zones, spaceOf),
+        MergedCalendarRepository(
+            HttpCalendarRepository(api, changes, decoding = Dispatchers.Default),
+            spaces,
+            zones,
+            spaceOf,
+        ),
         MergedCalendarCatalogRepository(HttpCalendarCatalogRepository(api, changes), spaces, spaceOf),
         HttpInvitationRepository(api, changes),
         changes,

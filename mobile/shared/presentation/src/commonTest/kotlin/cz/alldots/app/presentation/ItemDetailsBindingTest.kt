@@ -303,7 +303,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
         runCurrent()
 
         assertTrue(vm.state.value.bindingRefused)
-        assertNull(vm.state.value.notice)
+        assertNull(vm.state.value.notice?.kind)
         assertTrue(vm.state.value.bindingReadOnly)
         assertEquals(2, bindings.reads.size)
         vm.close()
@@ -317,7 +317,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.SetTitle("Moved"))
         runCurrent()
 
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice?.kind)
         assertFalse(vm.state.value.bindingRefused)
         vm.close()
     }
@@ -344,7 +344,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
                     access.bindingRefused("another")
                     runCurrent()
                     assertTrue(vm.state.value.bindingRefused, refused)
-                    assertNull(vm.state.value.notice)
+                    assertNull(vm.state.value.notice?.kind)
                     vm.onAction(ItemDetailsAction.DismissNotice)
                     access.bindingRefused("another")
                     runCurrent()

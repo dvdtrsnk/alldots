@@ -26,8 +26,8 @@ enum class ChoicesPhase { IDLE, LOADING, READY, ERROR }
 /**
  * The Podrobnosti sheet of a task or an event. Times are `HH:mm` and days `yyyy-MM-dd`; a missing [timeFrom] is an
  * item that lasts all day ([allDay] is only for events: a task without a time has none). [lengthMinutes] is derived
- * from start and end. Fields the other kind does not have stay at their empty value. [notice] is a failed write; the
- * sheet shows what the server holds again.
+ * from start and end. Fields the other kind does not have stay at their empty value. [notice] is a failed write, with
+ * no kind when nobody expected the failure; the sheet shows what the server holds again.
  *
  * [repeatRule] of an event is the rule of its series and [seriesEnd] the series' last day. A change of the title,
  * the place or the time of an occurrence of a repeating event waits for the answer to [askingScope]: whether it is
@@ -84,7 +84,7 @@ data class ItemDetailsState(
     val projectChoices: List<ProjectRef> = emptyList(),
     val projectSearch: String = "",
     val personChoices: List<EntityRef> = emptyList(),
-    val notice: FailureKind? = null,
+    val notice: Failed? = null,
     val attendance: ItemAttendance? = null,
     /** An occurrence of a repeating event: deleting it asks whether the later occurrences go too. */
     val repeating: Boolean = false,
@@ -96,9 +96,25 @@ data class ItemDetailsState(
     val habit: Boolean = false,
     /** The habit switch is being saved. */
     val habitSaving: Boolean = false,
+    /** The task this task is a subtask of; `null` for a task at the top and for an event. */
+    val parent: EntityRef? = null,
+    /** A task that can have subtasks: the server keeps repeating tasks out of task trees. */
+    val canHaveSubtasks: Boolean = false,
+    /** The tasks below the task, each under its parent; empty until [ItemDetailsAction.LoadSubtasks] asked for them. */
+    val subtasks: List<SubtaskRow> = emptyList(),
+    /** The calendar of an event. */
+    val calendar: EntityRef? = null,
+    /** Minutes before the start an event alerts, `null` for no alert; in a space the member's own value. */
+    val alertMinutes: Int? = null,
+    /** Minutes of travel before an event, `null` for none; in a space the member's own value. */
+    val travelMinutes: Int? = null,
+    /** The link of an event. */
+    val url: String = "",
+    /** A change is on its way; without a connection only until the device has queued it. */
+    val saving: Boolean = false,
     /** The item is one of a shared space, which offers no habit, attendance or Semp. */
     val inSpace: Boolean = false,
-    /** The member can only read: the sheet offers no edit but the reminder and the alarm. */
+    /** The member can only read: the sheet offers no edit but the values that are the member's own. */
     val readOnly: Boolean = false,
     /**
      * The member's own values cover the whole series but the occurrences changed on their own: they can only read, and
@@ -110,12 +126,9 @@ data class ItemDetailsState(
     /** Who created the item and who last changed it, in a space; `null` outside one or when neither is named. */
     val attribution: Attribution? = null,
     /**
-     * The member's own values of an event of a space, which only they see and write: minutes before the start an alert
-     * comes and travel takes (`null` for none), their answer to it (`null` before they gave one) and their private
-     * note. Empty for a task and outside a space.
+     * The member's answer to an event of a space (`null` before they gave one) and their private note on it, which only
+     * they see and write. Empty for a task and outside a space.
      */
-    val alertMinutes: Int? = null,
-    val travelMinutes: Int? = null,
     val response: EventResponse? = null,
     val privateNote: String = "",
     /** Whether the item of a space is in the member's day by the rule and their value; `null` outside a space. */

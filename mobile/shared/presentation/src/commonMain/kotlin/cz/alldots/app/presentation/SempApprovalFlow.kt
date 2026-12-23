@@ -67,13 +67,39 @@ internal class SempDecisions(private val scope: CoroutineScope) {
 
     private val running = mutableMapOf<String, Running>()
 
-    /** Runs [work] for [item], unless a decision of it is still under way. */
-    fun start(item: SempApprovalItem, work: suspend () -> Unit) {
-        if (running[item.id]?.job?.isActive == true) return
-        running[item.id] = Running(item.spaceId, scope.launch { work() })
+    /** The requests whose decision is still under way. */
+    val underWay: Set<String> get() = running.filterValues { it.job.isActive }.keys
+
+    /**
+     * Runs [work] for [item], unless a decision of it is still under way, and [ended] once it is not any more, unless
+     * the decision was stopped.
+     */
+    fun start(item: SempApprovalItem, ended: () -> Unit = {}, work: suspend () -> Unit) {
+        if (item.id in underWay) return
+        running[item.id] = Running(
+            item.spaceId,
+            scope.launch {
+                work()
+                running.remove(item.id)
+                ended()
+            },
+        )
     }
 
     fun stopOf(spaceId: String) = running.values.filter { it.spaceId == spaceId }.forEach { it.job.cancel() }
+}
+
+/**
+ * The request as it was read again, next to [previous], how the screen showed it: one that still waits keeps the note
+ * that the last decision on it failed, one that is being decided stays as it is, and one that was decided and waits
+ * again was refused by the server.
+ */
+internal fun SempApprovalItem.readAfter(previous: SempApprovalItem?): SempApprovalItem = when {
+    previous == null || decision != SempDecisionState.PENDING -> this
+    previous.decision == SempDecisionState.PENDING ->
+        copy(decisionFailed = previous.decisionFailed, decisionFailure = previous.decisionFailure)
+    previous.decision == SempDecisionState.APPROVING || previous.decision == SempDecisionState.REJECTING -> previous
+    else -> copy(decisionFailed = true, decisionFailure = FailureKind.REJECTED)
 }
 
 /**

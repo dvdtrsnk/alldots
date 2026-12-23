@@ -37,9 +37,10 @@ private val FALLBACK_DAY = CalendarDay(2000, 1, 1)
  * background and kept, with a few read before them: selecting a kept period shows it at once, and the period is
  * read again behind it, its answer replacing the kept one. A write elsewhere drops what is kept.
  *
- * Once the server has named today, an answer that names another day means the date changed while the diary stayed
+ * Once the server has named today, an answer that names a later day means the date changed while the diary stayed
  * open (the app came back to the front on a later day): the diary then drops what it keeps, which was read for the
- * day before, and selects the new today, whatever period was selected.
+ * day before, and selects the new today, whatever period was selected. An answer that names an earlier day was kept on
+ * the device before the date changed: its period shows, and today stays.
  */
 class JournalViewModel internal constructor(
     initialDay: String,
@@ -90,10 +91,12 @@ class JournalViewModel internal constructor(
                     }
                     ensureActive()
                     if (result is RepositoryResult.Content && state.value.selection.toPeriod() == period) {
-                        keep(period, result.value)
-                        shownInbox = result.value.inbox
-                        update { it.around(result.value) }
-                        prefetchAround(state.value.selection)
+                        if (!showsNewDay(period, result.value)) {
+                            keep(period, result.value)
+                            shownInbox = result.value.inbox
+                            update { it.around(result.value) }
+                            prefetchAround(state.value.selection)
+                        }
                     }
                 }
             }
@@ -111,15 +114,12 @@ class JournalViewModel internal constructor(
             is JournalAction.Turn -> state.value.selection.let { select(it.kind, it.shifted(action.steps).toString()) }
             is JournalAction.OpenEvent -> emit(JournalEffect.OpenEvent(action.id))
             JournalAction.OpenInbox -> emit(JournalEffect.OpenInbox)
-            is JournalAction.OpenInboxTarget -> openTarget(action.entryId)
+            is JournalAction.OpenInboxTarget ->
+                shownInbox.firstOrNull { it.id == action.entryId }?.target
+                    ?.let { emit(JournalEffect.OpenItem(it.itemId, it.databaseKey)) }
             is JournalAction.OpenAttachment -> previews.open(action.attachmentId, attachment(action))
             JournalAction.CloseAttachment -> previews.close()
         }
-    }
-
-    private fun openTarget(entryId: String) {
-        val target = shownInbox.firstOrNull { it.id == entryId }?.target ?: return
-        emit(JournalEffect.OpenItem(target.itemId, target.databaseKey))
     }
 
     /** The attachment of an entry the diary shows, or of one it keeps beside it. */
@@ -183,18 +183,10 @@ class JournalViewModel internal constructor(
             ensureActive()
             when {
                 result is RepositoryResult.Content -> {
-                    val dayChanged = serverToday != null && serverToday != result.value.today
-                    serverToday = result.value.today
-                    if (dayChanged) {
-                        // What is kept was read for the day before.
-                        prefetchJob?.cancel()
-                        kept.clear()
-                    }
-                    keep(period, result.value)
-                    show(result.value, selection)
-                    if (dayChanged) {
-                        select(JournalPeriodKind.DAY, result.value.today.toString())
-                    } else {
+                    if (!showsNewDay(period, result.value)) {
+                        serverToday = serverToday ?: result.value.today
+                        keep(period, result.value)
+                        show(result.value, selection)
                         prefetchAround(selection)
                     }
                 }
@@ -203,6 +195,24 @@ class JournalViewModel internal constructor(
                 else -> update { failed(it, around, null) }
             }
         }
+    }
+
+    /**
+     * Whether [page] of [period], the selected one, names a later today than the answers before it: the date changed,
+     * and the diary goes to the new today. A page that names an earlier one was kept on the device before that.
+     */
+    private fun showsNewDay(period: JournalPeriod, page: JournalPeriodPage): Boolean {
+        val isNewDay = serverToday?.let { page.today > it } ?: false
+        if (isNewDay) {
+            serverToday = page.today
+            // What is kept was read for the day before.
+            prefetchJob?.cancel()
+            kept.clear()
+            keep(period, page)
+            show(page, state.value.selection)
+            select(JournalPeriodKind.DAY, page.today.toString())
+        }
+        return isNewDay
     }
 
     /** Reads the periods beside [selection] that are not kept yet, one after the other, and keeps them. */
@@ -235,14 +245,15 @@ class JournalViewModel internal constructor(
 
     private fun show(page: JournalPeriodPage, selection: JournalSelection) {
         val content = page.toContent(selection)
+        val today = (serverToday?.takeIf { it > page.today } ?: page.today).toString()
         shownInbox = page.inbox
         update {
             it.copy(
                 phase = JournalPhase.CONTENT,
                 failure = null,
                 shown = selection,
-                today = page.today.toString(),
-                axis = axisFor(it.selection, page.today.toString(), around),
+                today = today,
+                axis = axisFor(it.selection, today, around),
                 page = content.page,
                 weeks = content.weeks,
                 quarters = content.quarters,

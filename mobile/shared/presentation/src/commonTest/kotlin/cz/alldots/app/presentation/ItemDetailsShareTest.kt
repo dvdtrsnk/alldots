@@ -236,7 +236,7 @@ class ItemDetailsShareTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.ShareToSpace("s1", null, privateDetails = false))
         runCurrent()
 
-        assertEquals(before.copy(notice = FailureKind.UNAVAILABLE), vm.state.value)
+        assertEquals(before.copy(notice = Failed(FailureKind.UNAVAILABLE)), vm.state.value)
         vm.close()
     }
 
@@ -344,7 +344,7 @@ class ItemDetailsShareTest : MainDispatcherTest() {
 
         vm.onAction(ItemDetailsAction.SetDescription("Agenda"))
         runCurrent()
-        assertEquals(sharing.copy(notice = FailureKind.REJECTED), vm.state.value)
+        assertEquals(sharing.copy(notice = Failed(FailureKind.REJECTED)), vm.state.value)
 
         gate.complete(Unit)
         runCurrent()
@@ -418,7 +418,7 @@ class ItemDetailsShareTest : MainDispatcherTest() {
             gate.complete(Unit)
             runCurrent()
             assertTrue(events.requests.isEmpty())
-            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice?.kind)
             assertFalse(vm.state.value.sharing)
 
             // The failed edit is answered: a share asked for now has no edit before it.

@@ -341,10 +341,10 @@ private extension ItemDetailsScreen {
         if viewModel.state.bindingRefused {
             return String(localized: "details.binding.refused", bundle: .module)
         }
-        if skipping, viewModel.state.notice == .rejected {
+        if skipping, viewModel.state.notice?.kind == .rejected {
             return String(localized: "details.skipOccurrence.refused", bundle: .module)
         }
-        return FailureKind.message(for: viewModel.state.notice)
+        return FailureKind.message(for: viewModel.state.notice?.kind)
     }
 
     var noticeShown: Binding<Bool> {

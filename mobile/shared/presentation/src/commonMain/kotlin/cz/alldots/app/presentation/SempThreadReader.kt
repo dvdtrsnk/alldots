@@ -78,7 +78,7 @@ internal class SempThreadReader(
                 id to existing
             } else {
                 val read = (guarded { getApproval(id, spaceId = null) } as? RepositoryResult.Content)?.value
-                read?.let { id to it.toItem().carrying(existing) }
+                read?.let { id to it.toItem().readAfter(existing) }
             }
         }.toMap()
     }
@@ -99,11 +99,3 @@ internal class SempThreadReader(
         return asked.associateWith { it in active }
     }
 }
-
-/** A request read again is still pending, so it keeps the note that the last decision on it failed. */
-private fun SempApprovalItem.carrying(previous: SempApprovalItem?): SempApprovalItem =
-    if (previous != null && decision == SempDecisionState.PENDING) {
-        copy(decisionFailed = previous.decisionFailed, decisionFailure = previous.decisionFailure)
-    } else {
-        this
-    }

@@ -12,9 +12,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * Data a screen shows that the server reports as changed when it changes outside this window. [MAIL_THREADS] is a
  * change of a mail thread's row in the thread lists. [ITEMS] is a change of any item, link or page outside the mail
  * databases, of an Inbox card or of the overview's counts: the screens that follow the writes of their window
- * ([ItemChanges]) follow it too.
+ * ([ItemChanges]) follow it too. [APPROVALS] is a request of Semp that began to wait for a decision or got one.
  */
-enum class SyncTopic { CALENDAR, INVITATIONS, MAIL_ACCOUNTS, MAIL_THREADS, ITEMS }
+enum class SyncTopic { CALENDAR, INVITATIONS, MAIL_ACCOUNTS, MAIL_THREADS, ITEMS, APPROVALS }
 
 /**
  * The change bus of the sync socket: one revision per [Tenant] and [SyncTopic], raised when the server reports a change
