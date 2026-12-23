@@ -147,14 +147,12 @@ private extension JournalPageView {
     }
 
     // MARK: Own note
-    /// The period's own note under its heading, which does not fold; a day, a month and a year have one.
+    /// The period's own note under a divider; a day, a month and a year have one.
     @ViewBuilder var notesSection: some View {
         if let page = state.page {
             VStack(alignment: .leading, spacing: Self.sectionSpacing) {
                 Divider()
-                section(Text("journal.notes", bundle: .module)) {
-                    notes.editor(page, focus: focus)
-                }
+                notes.editor(page, focus: focus)
             }
         }
     }
