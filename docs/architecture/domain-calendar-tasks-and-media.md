@@ -1658,6 +1658,13 @@ never locked by an Event trash (it must not wait for an open transcription match
   `FOR UPDATE NOWAIT`, then the Files row `NOWAIT`, then a recheck that the Files item's `file.blobId` is the ingested
   blob. 55P03, a trashed Files item or a mismatch answer `409 upload_attach_conflict`; every attach failure marks the
   upload transaction rollback-only.
+- A caller that needs a row the upload has to wait for takes it with `beforeBlob` of the ingest, which runs first in the
+  transaction, before the blob: an item update takes its item before its blobs.
+- Bytes copied into another tenant: the copy of a mail attachment into a space (`mail/mailThreadSpaceCopyRoutes.ts`) reads
+  the personal tenant's bytes and passes them to `ingestUploadedFileWithTransaction` in the space's scope, as an upload
+  passes its body. The space gets a blob of its own, under its own storage key, with the type detected from the bytes; the
+  same file copied again finds the space's live Files item, which gets the linked project when it does not have it. The
+  project's row is held from the start of the transaction (`beforeBlob`), and the edge is written as an attach writes it.
 - The upload media-type header only admits an upload; it never determines classification.
 
 ### Serving

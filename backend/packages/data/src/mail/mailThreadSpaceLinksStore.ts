@@ -1,7 +1,8 @@
 // `mail_thread_space_links`: the project of a space a mail thread belongs to, at most one per thread, stored in the
 // personal tenant of the user who linked it. This module is the table's only writer; the row also goes with its
 // `mail_threads` row by foreign key. The space and the project are ids of another tenant, so a stored link says nothing
-// about them: a reader is told a link only while its user actively owns the space, and nothing here reads the space.
+// about them: a reader is told a link only while its user actively owns the space, and nothing here reads the space. An
+// operation that enters the space reads the stored link and leaves the ownership to that entry.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getTenantUserId } from "../auth/usersStore.js";
@@ -91,6 +92,24 @@ export async function readMailThreadSpaceProjects(
       return [[row.thread_id, { spaceId: row.space_tenant_id, projectId: row.project_item_id }] as const];
     }),
   );
+}
+
+/**
+ * The stored link, whoever owns the space by now. Only for an operation that enters the space as its active owner,
+ * where a membership that ended or changed is refused; a reader is answered from `readMailThreadSpaceProjects`.
+ */
+export async function readStoredMailThreadSpaceLink(
+  client: PoolClient,
+  threadId: string,
+): Promise<MailThreadSpaceProject | null> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT thread_id, space_tenant_id, project_item_id FROM mail_thread_space_links
+      WHERE tenant_id = app_tenant_default() AND thread_id = $1`,
+    [threadId],
+  );
+  if (rows[0] === undefined) return null;
+  const row = linkRow.parse(rows[0]);
+  return { spaceId: row.space_tenant_id, projectId: row.project_item_id };
 }
 
 /** The threads linked to exactly this project; none when the tenant's user does not actively own the space. */

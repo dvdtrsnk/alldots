@@ -523,8 +523,13 @@ describe("composition-root dependencies of custom routes (issue gh-1460)", () =>
     ]);
     // No OAuth clients in the container, so only the IMAP content client; saved attachments go to the blob root
     // when no mail attachment root is given.
-    expect(Object.keys(seen.dependencies?.mailContent ?? {}).sort()).toEqual(["attachmentStorage", "createImapClient"]);
+    expect(Object.keys(seen.dependencies?.mailContent ?? {}).sort()).toEqual([
+      "attachmentStorage",
+      "createImapClient",
+      "filesStorage",
+    ]);
     expect(seen.dependencies?.mailContent?.attachmentStorage).toBe(blobStorage);
+    expect(seen.dependencies?.mailContent?.filesStorage).toBe(blobStorage);
     // No verification client, which only the root has.
     expect(Object.keys(seen.dependencies?.mailServerClients ?? {})).toEqual(["send"]);
     expect(Object.keys(seen.dependencies?.mailServerClients?.send ?? {}).sort()).toEqual([

@@ -92,6 +92,8 @@ export interface MailContentProviders {
   createGraphClient?: (mailboxItemId: string, access: MailProviderAccess) => MailContentGraphClient;
   /** Where a saved attachment's bytes are written: the mail attachment root. */
   attachmentStorage?: BlobStorageWriter;
+  /** The file root: where a space's copy of an attachment is written, as every upload is. */
+  filesStorage?: BlobStorageWriter;
 }
 
 type ThrottleAttempt = { granted: true } | { granted: false; retryAfterSeconds: number };
@@ -115,6 +117,16 @@ export function requireMailContentDependency<K extends keyof MailContentRouteDep
   if (value === undefined)
     throw new Error(`custom route dependency "${member}" is not configured by the composition root`);
   return value;
+}
+
+/** `requireMailContentDependency` for one of the two storages. */
+export function requireMailContentStorage(
+  providers: MailContentProviders,
+  member: "attachmentStorage" | "filesStorage",
+): BlobStorageWriter {
+  const storage = providers[member];
+  if (!storage) throw new Error(`custom route dependency "mailContent.${member}" is not configured`);
+  return storage;
 }
 
 /** Counts one provider fetch of the user; a refusal is 429 `rate_limited`. */
@@ -215,7 +227,7 @@ export async function readMailMessageLocator(
   };
 }
 
-interface EmailRow {
+export interface EmailRow {
   body: string | null;
   content_state: string | null;
   message_id: string | null;

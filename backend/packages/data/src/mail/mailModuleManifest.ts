@@ -19,6 +19,10 @@ export {
   createMailThreadSpaceProjectClearRouteHandler,
   createMailThreadSpaceProjectSetRouteHandler,
 } from "./mailThreadSpaceProjectRoutes.js";
+export {
+  createMailAttachmentCopyToSpaceRouteHandler,
+  createMailThreadSpaceTaskRouteHandler,
+} from "./mailThreadSpaceCopyRoutes.js";
 export { createMailThreadTaskCreateRouteHandler } from "./mailThreadTaskRouteHandlers.js";
 export { threadCompanyLinkResolver, threadProjectLinkResolver } from "./threadLinkRules.js";
 export { threadProjectSignalsLinkResolver } from "./projectMailSignals.js";
@@ -381,6 +385,15 @@ export const manifest: ModuleManifest = {
       justification: "transactional-semantics",
     },
     {
+      name: "mailThreadSpaceTaskCreate",
+      method: "POST",
+      path: "/api/mail/threads/:threadId/space-tasks",
+      handlerExport: "createMailThreadSpaceTaskRouteHandler",
+      // Personal only: reads the thread's link, then enters the linked space as its owner and writes the task, its
+      // project and the answer to the idempotency key there in one transaction.
+      justification: "transactional-semantics",
+    },
+    {
       name: "mailDraftCreate",
       method: "POST",
       path: "/api/mail/drafts",
@@ -508,6 +521,15 @@ export const manifest: ModuleManifest = {
       handlerExport: "createMailAttachmentSaveRouteHandler",
       // Records the fetched bytes on the attachment row and creates the Files item with its Email and Thread edges in
       // one transaction.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "mailAttachmentCopyToSpace",
+      method: "POST",
+      path: "/api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space",
+      handlerExport: "createMailAttachmentCopyToSpaceRouteHandler",
+      // Personal only: copies the attachment's bytes into the space the thread is linked to, entered as its owner, and
+      // creates or reuses the Files item there with its project in one transaction.
       justification: "transactional-semantics",
     },
     {
