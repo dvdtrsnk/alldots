@@ -1,11 +1,17 @@
-- One codebase, two targets: shared code lives outside any `#if os(iOS)` /
-  `#if os(macOS)` branch unless the platforms genuinely need different
-  behavior — a platform check used where a shared abstraction would do is a
-  finding, not a style nitpick. Every target builds natively for iOS, iPadOS
-  and macOS (not Mac Catalyst) from the same sources, except the XCUITest
-  bundle `AlldotsUITests`, which runs on iOS and iPadOS only because macOS
-  XCUITest needs the Accessibility permission.
-  (`docs/adr/2026-10-24-kotlin-multiplatform-below-native-mobile-ui.md`)
+- Two apps over one core: the iPhone and iPad app (`Projects/App`,
+  `Modules/Features/*`, `Modules/Core/NoteEditor`) and the Mac app
+  (`Projects/MacApp`, `Modules/Mac/*`) share CoreKit, DesignSystem and
+  Dependencies, which build for both. In those three a platform check used where
+  a shared abstraction would do is a finding, not a style nitpick; a new
+  `#if os(macOS)` branch in an iPhone module is one too, because the module does
+  not build for the Mac.
+  (`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`)
+- In the Mac app a page keeps its screen model in MacKit's `ScreenStore`, created in
+  `@StateObject(wrappedValue:)` and followed with `.observing`; it opens other pages
+  only with the environment's `MacNavigator`; an area imports neither another area
+  nor an iPhone feature, and registers its pages in its `MacAreaPages`. AppKit is
+  allowed there and nowhere else. The rules below about feature ViewModels, routing
+  protocols, NavigatorUI and Android's identifiers are the iPhone app's.
 - No new abstraction, helper, or config flag beyond what the current issue's
   Task asks for — flag speculative generality the same way the project's
   own contribution guidance treats it: a smell, not a virtue.
