@@ -156,8 +156,8 @@ extension NavigationContext {
     /// Closes the stacks that hold something of a lost space in each tab that has something of that space in front:
     /// their sheets close and they show their roots. The Overview tab is then shown and the notice raised that the
     /// space is gone. A space no stack holds anything of any more is forgotten, without a notice when its screens left
-    /// otherwise. Whoever shows a stack calls this each time the stack's depth or its sheet changed. Nothing happens
-    /// while something covers the whole window.
+    /// otherwise. Whoever shows a stack calls this each time the stack's depth or its sheet changed, or a
+    /// sheet showed or hid the stack. Nothing happens while something covers the whole window.
     func closeLostSpaces() {
         guard !isBlocked, !lostSpaces.isEmpty else { return }
         var closed = false
@@ -188,12 +188,13 @@ extension NavigationContext {
     }
 
     /// What `tab` shows in front: the sheet over its stack, or without one the screen on top. In a sheet with its own
-    /// stack that is what is in front inside the sheet, and the sheet itself when its stack shows its root. A stack
-    /// without a sheet ends the search, because a sheet's stack covers the tab until the sheet is gone from the screen.
+    /// stack that is what is in front inside the sheet, and the sheet itself when its stack shows its root or
+    /// the sheet hides it (`showsPages`). A stack without a sheet ends the search, because a sheet's stack covers the
+    /// tab until the sheet is gone from the screen.
     private func front(of tab: AppTab) -> AppDestination? {
         var sheet: AppDestination?
         for stack in layers(of: tab) {
-            guard let presented = stack.presented else { return stack.top ?? sheet }
+            guard let presented = stack.presented else { return (stack.showsPages ? stack.top : nil) ?? sheet }
             sheet = presented
         }
         return sheet

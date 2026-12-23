@@ -418,21 +418,25 @@ bridge's `EffectQueue` and is routed once when the screen observes again. When
 the person loses a space, what a tab shows in front decides whether its stacks
 close (`NavigationContext.closeSpace(_:)`): the sheet over the stack, or without
 one its top page, and inside a sheet whose own stack covers the tab what is in
-front there, where a stack that shows its root counts as the sheet. When that is
-of the space, each stack of the tab that holds a page or a sheet of the space
-closes its sheets and shows its root, and the window shows the Overview tab and
-the notice that the space is gone. When it is something else, such as a mail
-reply the person writes, nothing closes yet. The context keeps the lost space
-until no stack holds anything of it, or until `reset()`, and is asked again
-(`closeLostSpaces()`) when the depth or the sheet of a stack changed, so the
-stacks close once something of the space is in front; no notice follows when its
-pages left the stacks otherwise. A new screen of the space that opens makes the
-context forget the loss too, because the person may have been invited again; when
-they were not, the screen's first read tells the loss again. While the wake guard
-covers the window (`isBlocked`) nothing closes; the context asks again when the
-guard goes. The Podrobnosti of an event close their sheet for an event that is
-gone only while the own stack of that sheet's other page shows nothing in front
-of them.
+front there, where a stack that shows its root, or that an event's sheet hides
+behind its Podrobnosti, counts as the sheet. When that is of the space, each
+stack of the tab that holds a page or a sheet of the space closes its sheets and
+shows its root, and the window shows the Overview tab and the notice that the
+space is gone. When it is something else, such as a mail reply the person
+writes, nothing closes yet. The context keeps the lost space until no stack
+holds anything of it, or until `reset()`, and is asked again
+(`closeLostSpaces()`) when the depth or the sheet of a stack changed, or an
+event's sheet switched between its pages, so the stacks close once something of
+the space is in front; no notice follows when its pages left the stacks
+otherwise. A new screen of the space that opens makes the context forget the
+loss too, because the person may have been invited again; when they were not,
+the screen's first read tells the loss again. While the wake guard covers the
+window (`isBlocked`) nothing closes; the context asks again when the guard goes.
+A page of a space that is asked to leave waits for the sheet over its stack
+(`isUnderSheet`), so the rule reaches it first, unless the wake guard closed
+that sheet: then the page may leave meanwhile, without the notice. The
+Podrobnosti of an event close their sheet for an event that is gone only while
+the own stack of that sheet's other page shows nothing in front of them.
 
 ## Notifications
 

@@ -30,11 +30,9 @@ struct EventSheet: View {
     @State private var made: Set<EventSheetPage>
     /// The navigator of the page's own stack, once the page has been shown.
     @State private var pageNavigator: Navigator?
-    /// How many screens the page's own stack holds over the page, once it told; they show only while the page is in
-    /// front.
+    /// What the page's own stack holds over the page, once it told: its screens show only while the page is in front,
+    /// its sheet shows over both pages.
     @State private var depth: StackDepth?
-    /// Whether the page's own stack presents a sheet, which shows over both pages.
-    @State private var hasSheet = false
     /// Whether the server refused the member the page of the event, which leaves the sheet with its Podrobnosti.
     @State private var pageRefused = false
 
@@ -55,9 +53,11 @@ struct EventSheet: View {
         }
         // Not on the page's root, because the stack still shows sheets once the server refused the page.
         .onStackChange(of: pageNavigator) {
-            depth = pageNavigator.map { StackDepth(stack: $0.id, count: $0.count) }
-            hasSheet = pageNavigator?.presentingSheetOrCover != nil
+            depth = pageNavigator.map(StackDepth.init)
             composition.navigation.closeLostSpaces()
+        }
+        .onChange(of: page) {
+            if let pageNavigator { composition.navigation.showPages(page == .page, of: pageNavigator, in: tab) }
         }
         .onDisappear {
             if let pageNavigator { composition.navigation.uncover(tab, from: pageNavigator) }
@@ -70,7 +70,7 @@ private extension EventSheet {
 
     /// Whether the page's own stack shows something in front of the Podrobnosti.
     var areDetailsCovered: Bool {
-        hasSheet || (page == .page && (depth?.count ?? 0) > 0)
+        depth?.hasSheet == true || (page == .page && (depth?.count ?? 0) > 0)
     }
 
     /// The switch between the two pages, which the sheet whose page was refused has no use for; the page switched to
@@ -132,6 +132,7 @@ private extension EventSheet {
                 .onAppear {
                     pageNavigator = navigator
                     composition.navigation.cover(tab, with: navigator)
+                    composition.navigation.showPages(page == .page, of: navigator, in: tab)
                 }
         }
         .environment(\.stackDepth, depth)

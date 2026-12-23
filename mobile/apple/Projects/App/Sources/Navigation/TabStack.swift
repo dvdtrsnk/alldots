@@ -3,11 +3,20 @@ import NavigatorUI
 import SwiftUI
 
 // MARK: - Depth
-/// How many screens a stack holds, which the screens it shows read to learn that the stack changed.
+/// How many screens a stack holds and whether a sheet is over it, which the screens it shows read to learn that the
+/// stack changed.
 struct StackDepth: Equatable {
 
     let stack: UUID
     let count: Int
+    let hasSheet: Bool
+
+    @MainActor
+    init(_ navigator: Navigator) {
+        stack = navigator.id
+        count = navigator.count
+        hasSheet = navigator.presentingSheetOrCover != nil
+    }
 }
 
 // MARK: - Environment
@@ -36,10 +45,13 @@ struct TabStack<Root: View>: View {
             root()
                 .onAppear { composition.navigation.register(navigator, for: tab) }
                 .onChange(of: navigator.count, initial: true) { _, count in
-                    depth = StackDepth(stack: navigator.id, count: count)
+                    depth = StackDepth(navigator)
                     composition.bannerStyle.setDepth(count, for: tab)
                 }
-                .onStackChange(of: navigator) { composition.navigation.closeLostSpaces() }
+                .onStackChange(of: navigator) {
+                    depth = StackDepth(navigator)
+                    composition.navigation.closeLostSpaces()
+                }
         }
         .environment(\.stackDepth, depth)
     }
@@ -50,9 +62,10 @@ extension View {
 
     /// Marks the screen as covered while its stack holds more screens than it held when the screen appeared. The
     /// stack's depth says so on every platform, where a screen's disappearance does not: macOS reports none for a
-    /// screen that another one covers.
-    func coveredByLaterScreens() -> some View {
-        modifier(CoveredByLaterScreens())
+    /// screen that another one covers. With `waitsForSheets` the screen also does not leave while a sheet is over its
+    /// stack.
+    func coveredByLaterScreens(waitsForSheets: Bool) -> some View {
+        modifier(CoveredByLaterScreens(waitsForSheets: waitsForSheets))
     }
 
     /// Runs `changed` each time the depth of the stack `navigator` manages or the sheet over it changed; never while
@@ -79,6 +92,7 @@ private struct StackChanges: ViewModifier {
 private struct CoveredByLaterScreens: ViewModifier {
 
     // MARK: - Dependencies
+    let waitsForSheets: Bool
     @Environment(\.navigator)
     private var navigator
     @Environment(\.stackDepth)
@@ -92,6 +106,7 @@ private struct CoveredByLaterScreens: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.isCovered, isCovered)
+            .environment(\.isUnderSheet, isUnderSheet)
             .onAppear { depth = navigator.count }
     }
 
@@ -101,5 +116,11 @@ private struct CoveredByLaterScreens: ViewModifier {
     private var isCovered: Bool {
         guard let stackDepth, stackDepth.stack == navigator.id, let depth else { return false }
         return max(stackDepth.count, navigator.count) > depth
+    }
+
+    /// As `isCovered`: a sheet counts from the moment it opens until the stack told that it is gone.
+    private var isUnderSheet: Bool {
+        guard waitsForSheets, let stackDepth, stackDepth.stack == navigator.id else { return false }
+        return stackDepth.hasSheet || navigator.presentingSheetOrCover != nil
     }
 }

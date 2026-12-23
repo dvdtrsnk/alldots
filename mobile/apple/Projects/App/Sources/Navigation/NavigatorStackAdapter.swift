@@ -12,6 +12,8 @@ final class NavigatorStackAdapter {
     let navigator: Navigator
 
     // MARK: - Properties
+    /// Set by a sheet that shows another page over the stack (`NavigationContext.showPages(_:of:in:)`).
+    var showsPages = true
     /// The destinations the adapter pushed, bottom first; nil marks an entry that was on the path when the adapter
     /// pushed, but that the adapter did not push. After a pop it holds more entries than the path.
     private var pushed: [AppDestination?] = []
@@ -84,6 +86,13 @@ extension NavigationContext {
     func uncover(_ tab: AppTab, from navigator: Navigator) {
         guard let adapter = adapter(of: navigator, in: tab) else { return }
         uncover(tab, from: adapter)
+    }
+
+    /// The sheet whose stack `navigator` manages shows the stack's pages, or hides them behind another page of its own:
+    /// hidden ones are not what `tab` shows in front.
+    func showPages(_ shown: Bool, of navigator: Navigator, in tab: AppTab) {
+        adapter(of: navigator, in: tab)?.showsPages = shown
+        closeLostSpaces()
     }
 
     /// The adapter of the stack `navigator` manages, among the stacks of `tab` and of the sheets that cover it.

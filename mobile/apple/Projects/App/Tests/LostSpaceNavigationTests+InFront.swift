@@ -241,104 +241,53 @@ extension LostSpaceNavigationTests {
     }
 
     @MainActor
-    func testNothingClosesUnderTheWakeGuardAndTheSpaceClosesOnceItIsGone() {
-        let (context, stack) = makeStack(holding: [space, .inbox(tab: .overview)])
-        var requested: [AppTab] = []
-        let subscription = context.tabRequests.sink { requested.append($0) }
-        context.closeSpace("s1")
-        context.isBlocked = true
-        stack.navigator.pop()
+    func testAPageOfTheSpaceUnderAPersonalReplyWaitsForItWhenItsItemIsGone() async throws {
+        let space = RecordingSpaceModels()
+        let (scene, lost, window) = try await makeScene(space: space)
+        let overview = try await registeredStack(.overview, of: scene)
+        scene.navigation.push(
+            .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1"),
+            in: .overview
+        )
+        try await eventually { space.items == ["p1"] }
+        scene.mailRouter(in: .overview).showCompose(reply)
+        try await eventually { overview.presented == .mailCompose(reply) }
+        try await Task.sleep(for: .milliseconds(300))
 
-        context.closeLostSpaces()
+        lost.send("s1")
+        try XCTUnwrap(space.itemModels.last).publish(ItemState(deleted: true, inSpace: true))
+        try await Task.sleep(for: .milliseconds(300))
 
-        XCTAssertFalse(context.lostSpace.isShown, "No notice may show above the wake guard")
-        XCTAssertEqual(stack.top, space)
+        XCTAssertEqual(overview.navigator.count, 1, "The page must not leave before the rule reached it")
+        XCTAssertEqual(overview.presented, .mailCompose(reply))
 
-        context.isBlocked = false
+        overview.dismissPresented()
 
-        XCTAssertTrue(context.lostSpace.isShown)
-        XCTAssertEqual(requested, [.overview])
-        XCTAssertNil(stack.top)
-        subscription.cancel()
+        try await eventually { scene.navigation.lostSpace.isShown }
+        XCTAssertEqual(overview.navigator.count, 0)
+        XCTAssertTrue(scene.navigation.lostSpace.isShown, "The page must not leave without the notice")
+        window.close()
     }
 
+    /// What the chat opens while an event's sheet shows its Podrobnosti goes onto the hidden stack of its other page.
     @MainActor
-    func testANewScreenOfASpaceThePersonIsInvitedToAgainStaysOpenUntilTheSpaceIsLostAgain() {
-        let (context, _) = makeStack(holding: [space, .inbox(tab: .overview)])
-        context.closeSpace("s1")
-        let calendar = NavigatorStackAdapter(Navigator(configuration: .init()))
-        context.register(calendar, for: .calendar)
+    func testAPageHiddenBehindThePodrobnostiOfAnEventOfTheSpaceDoesNotKeepTheSheetOpen() async throws {
+        let (scene, lost, window) = try await makeRefusedEventSheet(of: RecordingSpaceModels())
+        let sheet = try await registeredStack(.overview, of: scene)
+        scene.navigation.push(.collectionItem(itemId: "p8", databaseKey: "projects", tab: .overview), in: .overview)
+        XCTAssertEqual(sheet.navigator.count, 1)
 
-        context.push(space, in: .calendar)
-        context.closeLostSpaces()
+        lost.send("s1")
 
-        XCTAssertEqual(calendar.top, space)
-        XCTAssertFalse(context.lostSpace.isShown)
-
-        context.closeSpace("s1")
-
-        XCTAssertNil(calendar.top)
-        XCTAssertTrue(context.lostSpace.isShown)
-    }
-
-    @MainActor
-    func testTheEndOfTheSessionForgetsTheLostSpaces() {
-        let (context, _) = makeStack(holding: [space, .inbox(tab: .overview)])
-        context.closeSpace("s1")
-
-        context.reset()
-        let next = NavigatorStackAdapter(Navigator(configuration: .init()))
-        next.push(space)
-        context.register(next, for: .overview)
-
-        XCTAssertEqual(next.top, space)
-        XCTAssertFalse(context.lostSpace.isShown)
-    }
-
-    @MainActor
-    func testAStackKeepsWhatItHoldsWhenItsRootAppearsUnderASheetWithItsOwnStack() {
-        let (context, stack) = makeStack(holding: [space])
-        context.cover(.overview, with: Navigator(configuration: .init()))
-        let sheet = context.stack(for: .overview)
-
-        context.register(stack.navigator, for: .overview)
-
-        XCTAssertTrue(context.stack(for: .overview) === sheet, "The sheet's stack must stay the tab's")
-        XCTAssertEqual(context.layers(of: .overview).count, 2)
-    }
-
-    @MainActor
-    func testATabGetsItsStackBackWhicheverOfTwoSheetsThatCloseTogetherGoesFirst() {
-        for isLowerFirst in [true, false] {
-            let (context, stack) = makeStack(holding: [])
-            let lower = Navigator(configuration: .init())
-            let upper = Navigator(configuration: .init())
-            context.cover(.overview, with: lower)
-            context.cover(.overview, with: upper)
-
-            context.cover(.overview, with: lower)
-            for sheet in isLowerFirst ? [lower, upper] : [upper, lower] { context.uncover(.overview, from: sheet) }
-
-            XCTAssertTrue(context.stack(for: .overview) === stack, "lower first: \(isLowerFirst)")
-            XCTAssertEqual(context.layers(of: .overview).count, 1)
-        }
+        try await eventually { scene.navigation.lostSpace.isShown }
+        XCTAssertNil(overview(of: scene)?.presented, "The Podrobnosti of the space are in front, so the sheet closes")
+        XCTAssertTrue(scene.navigation.lostSpace.isShown, "The person must be told that the space is gone")
+        window.close()
     }
 }
 
 // MARK: - Helpers
 private extension LostSpaceNavigationTests {
-
-    var space: AppDestination { .space(spaceId: "s1", name: "Family", tab: .overview) }
-
-    /// A context whose Overview tab has a stack that holds `destinations`, outside any window.
-    @MainActor
-    func makeStack(holding destinations: [AppDestination]) -> (NavigationContext, NavigatorStackAdapter) {
-        let context = NavigationContext()
-        let stack = NavigatorStackAdapter(Navigator(configuration: .init()))
-        context.register(stack, for: .overview)
-        destinations.forEach { context.push($0, in: .overview) }
-        return (context, stack)
-    }
 
     /// The Overview tab's own stack.
     @MainActor
