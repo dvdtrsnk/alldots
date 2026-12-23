@@ -1681,6 +1681,33 @@ describe("a push that meets a deletion its account's pass has not seen", () => {
     return { world, eventId };
   }
 
+  it.each([
+    { what: "an event", event: () => timed("one", "One"), others: [] },
+    {
+      what: "a series, marked on its exception,",
+      event: () => weekly("one"),
+      others: [exceptionOf("one", "2026-12-09")],
+    },
+  ])("does not give $what back as a personal one once its confirmed deletion outlived the binding", async (row) => {
+    const world = await openWorld();
+    const { a, b } = world;
+    const masterId = await worlds.attachRemote(world, a, row.event(), { others: row.others });
+    const eventId = (await worlds.occurrencesOf(masterId))[0]?.id ?? masterId;
+    expect(eventId === masterId).toBe(row.others.length === 0);
+    await worlds.edit(world, b, eventId, { place: "Room B" });
+    for (const { remoteId } of [...row.others, { remoteId: "one" }]) a.fake.deleteEvent("work", remoteId);
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+    expect(await passWith(a, withoutDeletions(a))).toMatchObject({ kind: "applied" });
+    expect(await worlds.boundStates(a)).toHaveLength(row.others.length + 1);
+    await leave(world, a);
+
+    expect(await passWith(a, withoutDeletions(a))).toMatchObject({ kind: "applied" });
+
+    expect(await personalNames(a)).toEqual([]);
+    expect(await worlds.boundStates(a)).toEqual([]);
+    expect((await propertiesOf(masterId)).cancelled ?? false).toBe(false);
+  });
+
   /** The next push or pass ends once it wrote to the space. */
   const endAfterSpaceStep = () => HOOKS.at("afterSpaceStep", () => Promise.reject(new Error("The process ended")));
 
