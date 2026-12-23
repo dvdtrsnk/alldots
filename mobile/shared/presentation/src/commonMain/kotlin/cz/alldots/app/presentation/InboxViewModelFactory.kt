@@ -34,7 +34,6 @@ class InboxViewModelFactory(
             edit = EditInboxCard(repository),
             decide = DecideInboxCard(decisions),
             repository = repository,
-            decisions = decisions,
             openAttachment = OpenInboxAttachment(attachments),
             spaces = spaces,
         ),

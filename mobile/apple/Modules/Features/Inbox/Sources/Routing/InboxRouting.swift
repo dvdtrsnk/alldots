@@ -4,13 +4,14 @@ import Foundation
 @MainActor
 public protocol InboxRouting: AnyObject {
 
-    /// Shows the item a decision created: `databaseKey` is its database's canonical key when the server named it.
-    func showItem(databaseKey: String?, itemId: String)
+    /// Shows the item a decision created, in the space `spaceId` or in the personal tenant when that is nil:
+    /// `databaseKey` is its database's canonical key when the server named it.
+    func showItem(databaseKey: String?, itemId: String, spaceId: String?)
 }
 
 /// A router for previews: it goes nowhere.
 @MainActor
 final class PreviewInboxRouter: InboxRouting {
 
-    func showItem(databaseKey: String?, itemId: String) {}
+    func showItem(databaseKey: String?, itemId: String, spaceId: String?) {}
 }

@@ -37,6 +37,7 @@ class InboxViewModel internal constructor(
     )
     private val edits = InboxEditFlow(context)
     private val decisions = InboxDecisionFlow(context)
+    private val undo = InboxUndoFlow(context)
     private val options = InboxOptionsFlow(context)
     private val destinations = InboxDestinationFlow(context)
     private val previews = AttachmentPreviews(viewModelScope, deps.openAttachment) { preview ->
@@ -60,9 +61,10 @@ class InboxViewModel internal constructor(
             is InboxAction.Pick, is InboxAction.Toggle, is InboxAction.SetSecret,
             -> edits.handle(action)
             is InboxAction.OpenPicker, InboxAction.ClosePicker -> options.handle(action)
-            InboxAction.Approve, InboxAction.Reject, InboxAction.Undo, is InboxAction.Recompute, is InboxAction.Reset,
+            InboxAction.Approve, InboxAction.Reject, is InboxAction.Recompute, is InboxAction.Reset,
             InboxAction.OpenResult, InboxAction.DismissResult, InboxAction.DismissProblem, InboxAction.DismissKept,
             -> decisions.handle(action)
+            InboxAction.Undo -> undo.undo()
             is InboxAction.OpenDestinations, is InboxAction.PickSpace, is InboxAction.PickProject,
             InboxAction.CloseDestinations,
             -> destinations.handle(action)

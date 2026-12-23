@@ -41,7 +41,7 @@ private extension RefusedChangesSheet {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             Text(Self.title(of: change))
                 .font(Theme.Typography.body)
-            Text(Self.reason(of: change.reason))
+            Text(Self.reason(of: change))
                 .font(Theme.Typography.body)
                 .foregroundStyle(Theme.Colors.secondaryText)
             HStack(spacing: Theme.Spacing.medium) {
@@ -68,8 +68,13 @@ private extension RefusedChangesSheet {
         return String(format: String(localized: "sync.change.titled"), locale: .current, kind, title)
     }
 
-    static func reason(of failure: FailureKind) -> String {
-        switch failure {
+    static func reason(of change: RefusedChange) -> String {
+        switch change.inboxItem {
+        case .cardInSpace: return String(localized: "sync.reason.inboxCardInSpace")
+        case .cardEnteringSpace: return String(localized: "sync.reason.inboxCardEnteringSpace")
+        case nil: break
+        }
+        return switch change.reason {
         case .unavailable: String(localized: "sync.reason.unavailable")
         case .invalidData: String(localized: "sync.reason.invalidData")
         case .unauthorized: String(localized: "sync.reason.unauthorized")

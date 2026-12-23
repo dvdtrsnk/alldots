@@ -21,6 +21,7 @@ extension CoreKit.InboxDestination {
 // MARK: - Choice
 extension CoreKit.InboxDestinationPicker {
 
+    @MainActor
     init(_ picker: SharedSDK.InboxDestinationPicker) {
         self.init(
             cardId: picker.cardId,
@@ -49,6 +50,7 @@ extension SharedSDK.InboxSpaceRefusal {
     }
 }
 
+// MARK: - Captured items
 extension SharedSDK.InboxItemRefusal {
 
     var refusal: CoreKit.InboxItemRefusal {

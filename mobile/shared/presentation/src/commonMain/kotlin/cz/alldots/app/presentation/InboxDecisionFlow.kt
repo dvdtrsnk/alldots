@@ -5,16 +5,13 @@ import cz.alldots.app.domain.InboxDecided
 import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxSpaceConfirmation
 import cz.alldots.app.domain.InboxSpaceProject
-import cz.alldots.app.domain.InboxSpaceReopening
-import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.map
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The decisions on the top card: approve it, discard it, take the last decision back, and ask Semp to compute a card
- * again or to return it to its own proposal. A decision waits for the writes before it and then goes to the server on
+ * The decisions on the top card: approve it, discard it, and ask Semp to compute a card again or to return it to its
+ * own proposal. A decision waits for the writes before it and then goes to the server on
  * the card they left; the card leaves the stack only when the server has taken the decision. An approval into a space
  * goes out only while the card still has the destination it was approved with, and why the server refused it is said on
  * the card, which stays.
@@ -26,7 +23,6 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         when (action) {
             InboxAction.Approve -> decide(approve = true)
             InboxAction.Reject -> decide(approve = false)
-            InboxAction.Undo -> undo()
             is InboxAction.Recompute -> recompute(action.cardId)
             is InboxAction.Reset -> reset(action.cardId)
             InboxAction.OpenResult -> openResult()
@@ -39,14 +35,13 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
     }
 
     private fun decide(approve: Boolean) {
-        val top = model.cards.firstOrNull() ?: return
-        if (context.host.state.busy) return
+        val top = model.cards.firstOrNull()?.takeUnless { context.host.state.busy } ?: return
         val destination = model.destinations[top.id]
         if (approve && destination != null) {
             confirm(top.id, destination)
             return
         }
-        start()
+        context.start()
         context.host.scope.launch {
             model.lock.withLock {
                 val card = model.card(top.id)
@@ -61,16 +56,12 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         }
     }
 
-    private fun start() = context.render {
-        it.copy(busy = true, problem = null, problemFailure = null, changedItem = null, kept = emptyList())
-    }
-
     /** Approves the card [cardId] into [destination]. */
     private fun confirm(cardId: String, destination: InboxDestination) {
         model.confirming = cardId
         model.refusals.remove(cardId)
         model.picking = null
-        start()
+        context.start()
         context.host.scope.launch {
             model.lock.withLock {
                 val card = model.card(cardId)
@@ -119,49 +110,7 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         model.decisions.addLast(InboxDecision(cardId, approved, inSpace || decided.outcome?.spaceId != null))
         if (approved) model.handled += 1 else model.dropped += 1
         val shown = decided.outcome?.takeIf { approved }
-        context.render { it.copy(busy = false, result = shown?.toResult()) }
-    }
-
-    private fun InboxOutcome.toResult() = InboxResultState(
-        label = label,
-        databaseKey = databaseKey,
-        itemId = itemId,
-        spaceId = spaceId,
-        spaceName = model.spaces.firstOrNull { it.id == spaceId }?.name,
-    )
-
-    private fun undo() {
-        val last = model.decisions.lastOrNull() ?: return
-        if (context.host.state.busy) return
-        start()
-        context.render { it.copy(result = null) }
-        context.host.scope.launch {
-            val answer = model.lock.withLock { answer { reopen(last) } }
-            context.host.scope.ensureActive()
-            when (answer) {
-                is Answer.Rejected -> context.failed(InboxProblem.UNDO, answer.kind)
-                is Answer.Done -> reopened(last, answer.value)
-            }
-        }
-    }
-
-    private suspend fun reopen(decision: InboxDecision): RepositoryResult<InboxSpaceReopening> =
-        if (decision.inSpace) {
-            context.deps.spaces.reopen(decision.cardId)
-        } else {
-            context.deps.decisions.reopen(decision.cardId).map { InboxSpaceReopening.Reopened(emptyList()) }
-        }
-
-    private fun reopened(decision: InboxDecision, reopening: InboxSpaceReopening) = when (reopening) {
-        is InboxSpaceReopening.ItemChanged -> context.render {
-            it.copy(busy = false, problem = InboxProblem.UNDO, changedItem = reopening.label)
-        }
-        is InboxSpaceReopening.Reopened -> {
-            model.decisions.remove(decision)
-            if (decision.approved) model.handled -= 1 else model.dropped -= 1
-            context.render { it.copy(busy = false, kept = reopening.kept) }
-            context.reload()
-        }
+        context.render { it.copy(busy = false, result = shown?.toResult(model.spaces)) }
     }
 
     private fun recompute(cardId: String) {
@@ -200,3 +149,11 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         context.render { it.copy(result = null) }
     }
 }
+
+private fun InboxOutcome.toResult(spaces: List<ShareSpace>) = InboxResultState(
+    label = label,
+    databaseKey = databaseKey,
+    itemId = itemId,
+    spaceId = spaceId,
+    spaceName = spaces.firstOrNull { it.id == spaceId }?.name,
+)

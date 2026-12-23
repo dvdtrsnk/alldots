@@ -10,19 +10,19 @@ final class InboxMappingTests: XCTestCase {
     // MARK: - State
     @MainActor
     func testInboxMapsLoadingAndFailure() {
-        XCTAssertEqual(SharedInboxScreenModel.state(inboxState(.loading)), .loading)
+        XCTAssertEqual(SharedInboxScreenModel.state(InboxKotlinBuilders.inboxState(.loading)), .loading)
         XCTAssertEqual(
-            SharedInboxScreenModel.state(inboxState(.error, failure: .unauthorized)),
+            SharedInboxScreenModel.state(InboxKotlinBuilders.inboxState(.error, failure: .unauthorized)),
             .failure(.unauthorized)
         )
-        XCTAssertEqual(SharedInboxScreenModel.state(inboxState(.error)), .failure(nil))
+        XCTAssertEqual(SharedInboxScreenModel.state(InboxKotlinBuilders.inboxState(.error)), .failure(nil))
     }
 
     @MainActor
     func testInboxMapsTheContentOfTheStack() {
-        let state = inboxState(
+        let state = InboxKotlinBuilders.inboxState(
             .content,
-            cards: [card(id: "a")],
+            cards: [InboxKotlinBuilders.card(id: "a")],
             result: SharedSDK.InboxResultState(
                 label: "Task", databaseKey: "tasks", itemId: "t1", spaceId: "s1", spaceName: "Family"
             ),
@@ -33,7 +33,7 @@ final class InboxMappingTests: XCTestCase {
                 key: "project",
                 multi: true,
                 phase: .ready,
-                options: [choice(id: nil, none: true)]
+                options: [InboxKotlinBuilders.choice(id: nil, none: true)]
             )
         )
 
@@ -63,14 +63,14 @@ final class InboxMappingTests: XCTestCase {
                 key: "project",
                 multi: true,
                 phase: .ready,
-                options: [SharedInboxScreenModel.choice(choice(id: nil, none: true))]
+                options: [SharedInboxScreenModel.choice(InboxKotlinBuilders.choice(id: nil, none: true))]
             )
         )
     }
 
     @MainActor
     func testACardKeepsItsOriginItsApprovalItsFieldsAndItsChoices() {
-        let mapped = SharedInboxScreenModel.card(card(id: "a"))
+        let mapped = SharedInboxScreenModel.card(InboxKotlinBuilders.card(id: "a"))
 
         XCTAssertEqual(mapped.type, .invalid)
         XCTAssertEqual(mapped.baseType, .task)
@@ -109,81 +109,8 @@ final class InboxMappingTests: XCTestCase {
     }
 
     @MainActor
-    func testACardKeepsItsDestinationItsRefusalAndItsConfirmation() {
-        let garden = SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: "p0", ancestors: ["House"])
-        let headed = SharedInboxScreenModel.card(card(
-            id: "a",
-            destination: SharedSDK.InboxDestinationState(
-                target: SharedSDK.InboxSpaceTarget(spaceId: "s1", spaceName: "Family", project: garden),
-                omitted: ["People"],
-                omitsUnnamed: true
-            ),
-            refusal: .moduleOff,
-            confirming: true
-        ))
-        XCTAssertEqual(
-            headed.destination,
-            InboxDestination(
-                target: InboxSpaceTarget(
-                    spaceId: "s1",
-                    spaceName: "Family",
-                    project: CoreKit.ProjectRef(id: "p1", title: "Garden", parentId: "p0", ancestors: ["House"])
-                ),
-                omitted: ["People"],
-                omitsUnnamed: true
-            )
-        )
-        XCTAssertEqual(headed.refusal, .moduleOff)
-        XCTAssertTrue(headed.confirming)
-
-        let personal = SharedInboxScreenModel.card(card(
-            id: "a",
-            destination: SharedSDK.InboxDestinationState(target: nil, omitted: [], omitsUnnamed: false)
-        ))
-        XCTAssertEqual(personal.destination, InboxDestination())
-        XCTAssertNil(personal.refusal)
-        XCTAssertFalse(personal.confirming)
-        XCTAssertNil(SharedInboxScreenModel.card(card(id: "a")).destination)
-    }
-
-    @MainActor
-    func testTheChoiceOfADestinationKeepsItsSpacesAndProjects() {
-        let state = inboxState(.content, destinations: SharedSDK.InboxDestinationPicker(
-            cardId: "a",
-            spaces: [SharedSDK.ShareSpace(id: "s1", name: "Family")],
-            spaceId: "s1",
-            projects: [SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: nil, ancestors: [])],
-            projectsPhase: .error
-        ))
-        guard case .content(let content) = SharedInboxScreenModel.state(state) else {
-            return XCTFail("The state must be content")
-        }
-        XCTAssertEqual(
-            content.destinations,
-            CoreKit.InboxDestinationPicker(
-                cardId: "a",
-                spaces: [CoreKit.ShareSpace(id: "s1", name: "Family")],
-                spaceId: "s1",
-                projects: [CoreKit.ProjectRef(id: "p1", title: "Garden")],
-                projectsPhase: .failed
-            )
-        )
-    }
-
-    @MainActor
-    func testEveryRefusalOfASpaceIsMapped() {
-        let refusals: [(SharedSDK.InboxSpaceRefusal, CoreKit.InboxSpaceRefusal)] = [
-            (.notFound, .notFound), (.notOwner, .notOwner), (.projectUnavailable, .projectUnavailable),
-            (.moduleOff, .moduleOff), (.notForSpace, .notForSpace), (.projectHasCompany, .projectHasCompany),
-            (.cardChanged, .cardChanged)
-        ]
-        XCTAssertEqual(refusals.count, SharedSDK.InboxSpaceRefusal.allCases.count)
-        refusals.forEach { XCTAssertEqual($0.0.refusal, $0.1) }
-    }
-
-    @MainActor
     func testAChoiceKeepsEveryOfItsMembers() {
-        let mapped = SharedInboxScreenModel.choice(choice(id: "e1", none: false))
+        let mapped = SharedInboxScreenModel.choice(InboxKotlinBuilders.choice(id: "e1", none: false))
 
         XCTAssertEqual(
             mapped,
@@ -207,10 +134,10 @@ final class InboxMappingTests: XCTestCase {
 
     @MainActor
     func testAnOriginOfEachKind() {
-        let transcript = SharedInboxScreenModel.origin(origin(.transcript))
+        let transcript = SharedInboxScreenModel.origin(InboxKotlinBuilders.origin(.transcript))
         XCTAssertEqual(transcript.kind, .transcript)
         XCTAssertEqual(transcript.name, "Call")
-        let run = SharedInboxScreenModel.origin(origin(.run))
+        let run = SharedInboxScreenModel.origin(InboxKotlinBuilders.origin(.run))
         XCTAssertEqual(run.kind, .run)
         XCTAssertEqual(run.sourceKind, "tick")
         XCTAssertEqual(run.threadTitle, "Cleanup")
@@ -302,20 +229,6 @@ final class InboxMappingTests: XCTestCase {
     }
 
     @MainActor
-    func testTheDestinationActionsBecomeTheirKotlinActions() throws {
-        let open = SharedInboxScreenModel.action(.openDestinations(cardId: "a"))
-        XCTAssertEqual((open as? SharedSDK.InboxActionOpenDestinations)?.cardId, "a")
-        let space = SharedInboxScreenModel.action(.pickSpace("s1"))
-        XCTAssertEqual((space as? SharedSDK.InboxActionPickSpace)?.spaceId, "s1")
-        let personal = try XCTUnwrap(
-            SharedInboxScreenModel.action(.pickSpace(nil)) as? SharedSDK.InboxActionPickSpace
-        )
-        XCTAssertNil(personal.spaceId)
-        let project = SharedInboxScreenModel.action(.pickProject("p1"))
-        XCTAssertEqual((project as? SharedSDK.InboxActionPickProject)?.projectId, "p1")
-    }
-
-    @MainActor
     func testEveryFieldActionBecomesItsKotlinAction() throws {
         let text = try XCTUnwrap(
             SharedInboxScreenModel.action(.setText(cardId: "a", key: "name", text: "x"))
@@ -359,138 +272,5 @@ final class InboxMappingTests: XCTestCase {
         )
         let bare = SharedSDK.InboxEffectOpenItem(databaseKey: nil, itemId: "x", spaceId: nil)
         XCTAssertEqual(SharedInboxScreenModel.effect(bare), .openItem(databaseKey: nil, itemId: "x", spaceId: nil))
-    }
-}
-
-// MARK: - Kotlin values
-private extension InboxMappingTests {
-
-    func inboxState(
-        _ phase: SharedSDK.InboxPhase,
-        failure: SharedSDK.FailureKind? = nil,
-        cards: [SharedSDK.InboxCardState] = [],
-        result: SharedSDK.InboxResultState? = nil,
-        problem: SharedSDK.InboxProblem? = nil,
-        problemFailure: SharedSDK.FailureKind? = nil,
-        picker: SharedSDK.InboxPickerState? = nil,
-        attachment: SharedSDK.AttachmentPreviewState? = nil,
-        destinations: SharedSDK.InboxDestinationPicker? = nil
-    ) -> SharedSDK.InboxState {
-        SharedSDK.InboxState(
-            phase: phase,
-            failure: failure,
-            cards: cards,
-            handled: 3,
-            dropped: 1,
-            canUndo: true,
-            refreshing: true,
-            busy: true,
-            result: result,
-            problem: problem,
-            problemFailure: problemFailure,
-            picker: picker,
-            attachment: attachment,
-            destinations: destinations,
-            kept: ["Plan"],
-            changedItem: "Call"
-        )
-    }
-
-    func choice(id: String?, none: Bool) -> SharedSDK.InboxChoiceItem {
-        SharedSDK.InboxChoiceItem(
-            id: id,
-            label: "Sprint",
-            color: "#007AFF",
-            initials: "SP",
-            hint: "iOS",
-            date: "2026-10-14",
-            timeFrom: "13:30",
-            timeTo: "14:30",
-            selected: true,
-            disabled: true,
-            suggested: true,
-            none: none,
-            isNew: true
-        )
-    }
-
-    func origin(_ kind: SharedSDK.InboxOriginKind) -> SharedSDK.InboxOriginState {
-        SharedSDK.InboxOriginState(
-            kind: kind,
-            text: nil,
-            date: "2026-10-16",
-            time: nil,
-            typeLabel: nil,
-            typeEmoji: nil,
-            name: "Call",
-            sourceKind: "tick",
-            threadTitle: "Cleanup",
-            heartbeatName: "Heartbeat",
-            mcpClientName: "Desktop",
-            attachments: []
-        )
-    }
-
-    func field() -> SharedSDK.InboxFieldState {
-        SharedSDK.InboxFieldState(
-            key: "date",
-            type: .datetime,
-            keyboard: .email,
-            label: "Date",
-            placeholder: "Pick",
-            required: true,
-            missing: true,
-            edited: true,
-            text: "text",
-            flag: true,
-            date: "2026-10-17",
-            time: "09:00",
-            showTime: true,
-            selected: [choice(id: "p1", none: false)],
-            options: [choice(id: "p1", none: false), choice(id: nil, none: true)],
-            needsPicker: true,
-            info: "Note"
-        )
-    }
-
-    func card(
-        id: String,
-        destination: SharedSDK.InboxDestinationState? = nil,
-        refusal: SharedSDK.InboxSpaceRefusal? = nil,
-        confirming: Bool = false
-    ) -> SharedSDK.InboxCardState {
-        SharedSDK.InboxCardState(
-            id: id,
-            type: .invalid,
-            baseType: .task,
-            phase: .invalid,
-            approvable: .missingFields,
-            origin: SharedSDK.InboxOriginState(
-                kind: .capture,
-                text: "Send the invoice",
-                date: "2026-10-16",
-                time: "08:12",
-                typeLabel: "Task",
-                typeEmoji: "T",
-                name: nil,
-                sourceKind: nil,
-                threadTitle: nil,
-                heartbeatName: nil,
-                mcpClientName: nil,
-                attachments: []
-            ),
-            targets: ["Tasks"],
-            invalidText: "Archived",
-            invalidField: "project",
-            approval: SharedSDK.InboxApprovalState(risk: .outbound, operation: "send", reason: "Asked"),
-            groups: [SharedSDK.InboxGroupState(key: "main", fields: [field()])],
-            quotes: ["Hello"],
-            reason: "Why",
-            edited: true,
-            saving: true,
-            destination: destination,
-            refusal: refusal,
-            confirming: confirming
-        )
     }
 }

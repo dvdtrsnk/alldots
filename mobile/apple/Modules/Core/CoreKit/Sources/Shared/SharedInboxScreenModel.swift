@@ -66,7 +66,7 @@ extension SharedInboxScreenModel {
             problemFailure: state.problemFailure.map(FailureKind.init),
             picker: state.picker.map(picker),
             attachment: state.attachment.map(AttachmentPreview.init),
-            destinations: state.destinations.map(InboxDestinationPicker.init),
+            destinations: state.destinations.map { InboxDestinationPicker($0) },
             kept: state.kept,
             changedItem: state.changedItem
         )

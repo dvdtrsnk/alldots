@@ -903,13 +903,13 @@ offline state
 Writes whose answer has to be the server's own go out last (`AuthenticatedApi.send` with `goesLast`,
 `OfflineLayer.sendLast`): sharing an event into a space, accepting its merge, disconnecting a tool server of a space,
 linking a mail thread to a project of a space and removing the link, the task and the copy of an attachment a linked
-thread makes there, and a decision made in the approvals of Semp or in a conversation. They first replay the queue,
-even during a backoff or while the process counts itself offline, and write the kept note texts of the personal
-tenant, and they are sent only when the queue as stored is empty and no such text waits, with every id the device made
-replaced by the server's. When that takes longer than 10 seconds in all, or the server cannot be reached, they fail as
-`UNAVAILABLE`, and when the server refuses a queued write meanwhile as `REJECTED`, both without having been sent; a
-refused note text does not hold them back. With nothing waiting they go out at once. Every other write outside the
-offline set goes out without this wait.
+thread makes there, the confirmation of an Inbox card into a project of a space and its undo, and a decision made in the
+approvals of Semp or in a conversation. They first replay the queue, even during a backoff or while the process counts
+itself offline, and write the kept note texts of the personal tenant, and they are sent only when the queue as stored is
+empty and no such text waits, with every id the device made replaced by the server's. When that takes longer than 10
+seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the server refuses a queued write
+meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold them back. With nothing
+waiting they go out at once. Every other write outside the offline set goes out without this wait.
 
 A change on the server makes stale only the kept answers it can affect
 (`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)
@@ -1165,6 +1165,25 @@ detail, its link and the state of a copy are not kept. A project of a space has 
 space's owner (`ItemState.ownsSpace`, which follows the role of `SpaceAccess`): it opens the personal thread list with
 `MailListStart.spaceProject`, which names the project it shows (`MailThreadsState.spaceProject`) and closes with the
 space's screens when the space is lost. Only the Apple app has these screens.
+
+A person who owns a space can confirm an Inbox card into one of its open projects
+(`docs/architecture/domain-mail-and-inbox.md`, *Confirming a card into a space*). `InboxCard.space` is what the server
+says of the card: `null` when it may not go, else the values that would stay behind, which the card shows by the labels
+of its own editor or of the schema. A card that may go shows its destination (`InboxCardState.destination`,
+`InboxDestinationFlow` in `shared/presentation`) once the owned spaces are read and there is at least one: the personal
+tenant, or the chosen space and project, which hide the card's own project field. The choice lives in the open Inbox and
+is stored nowhere. A card that Semp computes again keeps it until the new proposal is there, and it goes back to
+personal when the card may not go any more or the person does not own the space any more.
+
+The confirmation into a space (`InboxSpaceDecisions`, `HttpInboxSpaceRepository` in `shared/data`) is not queued: it and
+the undo of it go out last (above), so offline both fail, and the card stays on top of the stack, busy, until the server
+answered. A personal confirmation without a credential and a rejection are queued writes. A refusal the server gave a
+reason for (`InboxSpaceRefusal`) is shown on the card, which keeps its destination, and a `403` or `404` makes the app
+read the person's spaces again (`SpaceMembership.refusedNaming`). The notice after it names the space and opens the
+created item there (`InboxEffect.OpenItem` with the space). The undo names the items that stay in a space the person
+does not own any more, and the item whose change by a member refuses it. The server refuses an edit of a captured item
+whose card is confirmed into a space (`409 inbox_card_in_space`): the Journal shows it as `InboxItemRefusal`, and so
+does the list of the refused changes when the edit was queued. Only the Apple app offers the destination.
 
 The same directory holds the Inbox attachments the person opened, for the system preview: `FileInboxAttachmentFiles`
 (`shared/data`, behind the `InboxAttachmentFiles` port) downloads a server attachment with `GET /api/blobs/:id` once,

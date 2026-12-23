@@ -11,18 +11,14 @@ import cz.alldots.app.domain.InboxChoice
 import cz.alldots.app.domain.InboxCondition
 import cz.alldots.app.domain.InboxContext
 import cz.alldots.app.domain.InboxControl
-import cz.alldots.app.domain.InboxEntityKind
-import cz.alldots.app.domain.InboxEnvelope
 import cz.alldots.app.domain.InboxField
 import cz.alldots.app.domain.InboxGroup
 import cz.alldots.app.domain.InboxInputType
 import cz.alldots.app.domain.InboxInvalid
-import cz.alldots.app.domain.InboxOmittedValue
 import cz.alldots.app.domain.InboxOrigin
 import cz.alldots.app.domain.InboxPropertyInfo
 import cz.alldots.app.domain.InboxPropertyType
 import cz.alldots.app.domain.InboxSchema
-import cz.alldots.app.domain.InboxSpaceFit
 import cz.alldots.app.domain.InboxTarget
 import cz.alldots.app.domain.InboxValue
 import cz.alldots.app.domain.PropertyKind
@@ -114,18 +110,6 @@ internal fun InboxCardDto.toCard(schema: CollectionSchema?, approval: InboxAppro
     )
 }
 
-/** Names each omitted value as the card's editor does, else as the first of [databases] that has the property does. */
-private fun InboxSpaceFitDto.toFit(editor: InboxSchema?, databases: List<CollectionDatabase>) = InboxSpaceFit(
-    omitted.map { key ->
-        val shown = editor?.fields?.firstOrNull { it.key == key }?.label
-        val named = databases.firstNotNullOfOrNull { it.property(key)?.name }
-        InboxOmittedValue(key, listOfNotNull(shown, named).firstOrNull { it.isNotEmpty() })
-    },
-)
-
-private fun InboxEnvelope.stepDatabases(schema: CollectionSchema?): List<CollectionDatabase> =
-    steps.mapNotNull { step -> step.databaseKey?.let { schema?.database(it) } }
-
 private fun presentedKind(kind: InboxCardKind?, status: InboxCardStatus?, context: InboxContext): InboxCardKind = when {
     kind == null || status == null -> InboxCardKind.UNSUPPORTED
     kind == InboxCardKind.CLARIFY && context is InboxContext.Speaker -> InboxCardKind.SPEAKER
@@ -178,17 +162,6 @@ private fun InboxConditionDto.toCondition(): InboxCondition? {
             ?: primitive.contentOrNull?.let { InboxValue.Text(it) }
     }
     return value?.let { InboxCondition(field, it, negated = equals == null) }
-}
-
-/** The database the card writes its own values to; none for a card that writes no row. */
-private fun InboxEnvelope.targetDatabase(schema: CollectionSchema?): CollectionDatabase? = when (entityKind) {
-    InboxEntityKind.DATABASE -> schema?.databaseById(target)
-    InboxEntityKind.PAGE_CONTENT,
-    InboxEntityKind.RELATION,
-    InboxEntityKind.TRANSCRIPTION,
-    InboxEntityKind.JOURNAL_ENTRY,
-    InboxEntityKind.OTHER,
-    -> steps.firstOrNull { it.primary }?.databaseKey?.let { schema?.database(it) }
 }
 
 /** What the target [database] says of its select and relation properties. */

@@ -119,7 +119,10 @@ internal class ScriptedInboxSpaceDecisions : InboxSpaceDecisions {
     var onReopen: InboxWrite<InboxSpaceReopening> =
         { RepositoryResult.Content(InboxSpaceReopening.Reopened(emptyList())) }
 
-    override suspend fun confirm(card: InboxCard, project: InboxSpaceProject): RepositoryResult<InboxSpaceConfirmation> {
+    override suspend fun confirm(
+        card: InboxCard,
+        project: InboxSpaceProject,
+    ): RepositoryResult<InboxSpaceConfirmation> {
         calls += "confirm ${card.id} ${card.version} ${project.spaceId}/${project.projectId}"
         return onConfirm()
     }

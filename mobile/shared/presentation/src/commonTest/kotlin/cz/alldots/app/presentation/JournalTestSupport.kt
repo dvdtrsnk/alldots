@@ -187,7 +187,10 @@ internal object UnusedInboxCaptures : cz.alldots.app.domain.InboxCaptureReposito
 
 /** The changes of the diary's Inbox items, which the diary's own tests never reach. */
 internal object UnusedInboxItems : cz.alldots.app.domain.InboxItemRepository {
-    override suspend fun edit(itemId: String, edit: cz.alldots.app.domain.InboxItemEdit): RepositoryResult<InboxItemOutcome> =
+    override suspend fun edit(
+        itemId: String,
+        edit: cz.alldots.app.domain.InboxItemEdit,
+    ): RepositoryResult<InboxItemOutcome> =
         error("The diary's tests do not change Inbox items")
 
     override suspend fun delete(itemId: String): RepositoryResult<InboxItemOutcome> =

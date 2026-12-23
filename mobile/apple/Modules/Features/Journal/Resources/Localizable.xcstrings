@@ -518,13 +518,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Smaže se i vše, co z ní zpracování vytvořilo."
+            "value" : "Smaže se i vše, co z ní zpracování vytvořilo. Co vzniklo v prostoru, tam zůstane."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Whatever its processing made is deleted with it."
+            "value" : "Whatever its processing made is deleted with it. What it made in a space stays there."
           }
         }
       }
@@ -621,6 +621,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Opens what the item became"
+          }
+        }
+      }
+    },
+    "journal.inbox.refusal.cardEnteringSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky se ještě ukládá do prostoru. Zkuste to za chvíli znovu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is still being saved to a space. Try again in a moment."
+          }
+        }
+      }
+    },
+    "journal.inbox.refusal.cardInSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky je potvrzená do prostoru. Nejdřív ji vraťte do Inboxu, potom položku upravte."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is confirmed into a space. Return the card to the Inbox first, then change the item."
           }
         }
       }

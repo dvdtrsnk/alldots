@@ -1,0 +1,97 @@
+import SharedSDK
+import XCTest
+
+@testable import CoreKit
+
+/// Checks the mappings of the destination of an Inbox card between Kotlin and Swift values with Kotlin values built
+/// here. Both modules declare most of these type names, so each is qualified with its module.
+final class InboxDestinationMappingTests: XCTestCase {
+
+    // MARK: - Tests
+    @MainActor
+    func testACardKeepsItsDestinationItsRefusalAndItsConfirmation() {
+        let garden = SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: "p0", ancestors: ["House"])
+        let headed = SharedInboxScreenModel.card(InboxKotlinBuilders.card(
+            id: "a",
+            destination: SharedSDK.InboxDestinationState(
+                target: SharedSDK.InboxSpaceTarget(spaceId: "s1", spaceName: "Family", project: garden),
+                omitted: ["People"],
+                omitsUnnamed: true
+            ),
+            refusal: .moduleOff,
+            confirming: true
+        ))
+        XCTAssertEqual(
+            headed.destination,
+            InboxDestination(
+                target: CoreKit.InboxSpaceTarget(
+                    spaceId: "s1",
+                    spaceName: "Family",
+                    project: CoreKit.ProjectRef(id: "p1", title: "Garden", parentId: "p0", ancestors: ["House"])
+                ),
+                omitted: ["People"],
+                omitsUnnamed: true
+            )
+        )
+        XCTAssertEqual(headed.refusal, .moduleOff)
+        XCTAssertTrue(headed.confirming)
+
+        let personal = SharedInboxScreenModel.card(InboxKotlinBuilders.card(
+            id: "a",
+            destination: SharedSDK.InboxDestinationState(target: nil, omitted: [], omitsUnnamed: false)
+        ))
+        XCTAssertEqual(personal.destination, InboxDestination())
+        XCTAssertNil(personal.refusal)
+        XCTAssertFalse(personal.confirming)
+        XCTAssertNil(SharedInboxScreenModel.card(InboxKotlinBuilders.card(id: "a")).destination)
+    }
+
+    @MainActor
+    func testTheChoiceOfADestinationKeepsItsSpacesAndProjects() {
+        let state = InboxKotlinBuilders.inboxState(.content, destinations: SharedSDK.InboxDestinationPicker(
+            cardId: "a",
+            spaces: [SharedSDK.ShareSpace(id: "s1", name: "Family")],
+            spaceId: "s1",
+            projects: [SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: nil, ancestors: [])],
+            projectsPhase: .error
+        ))
+        guard case .content(let content) = SharedInboxScreenModel.state(state) else {
+            return XCTFail("The state must be content")
+        }
+        XCTAssertEqual(
+            content.destinations,
+            CoreKit.InboxDestinationPicker(
+                cardId: "a",
+                spaces: [CoreKit.ShareSpace(id: "s1", name: "Family")],
+                spaceId: "s1",
+                projects: [CoreKit.ProjectRef(id: "p1", title: "Garden")],
+                projectsPhase: .failed
+            )
+        )
+    }
+
+    @MainActor
+    func testEveryRefusalOfASpaceIsMapped() {
+        let refusals: [(SharedSDK.InboxSpaceRefusal, CoreKit.InboxSpaceRefusal)] = [
+            (.notFound, .notFound), (.notOwner, .notOwner), (.projectUnavailable, .projectUnavailable),
+            (.moduleOff, .moduleOff), (.notForSpace, .notForSpace), (.projectHasCompany, .projectHasCompany),
+            (.cardChanged, .cardChanged)
+        ]
+        XCTAssertEqual(refusals.count, SharedSDK.InboxSpaceRefusal.allCases.count)
+        refusals.forEach { XCTAssertEqual($0.0.refusal, $0.1) }
+    }
+
+    @MainActor
+    func testTheDestinationActionsBecomeTheirKotlinActions() throws {
+        let open = SharedInboxScreenModel.action(.openDestinations(cardId: "a"))
+        XCTAssertEqual((open as? SharedSDK.InboxActionOpenDestinations)?.cardId, "a")
+        let space = SharedInboxScreenModel.action(.pickSpace("s1"))
+        XCTAssertEqual((space as? SharedSDK.InboxActionPickSpace)?.spaceId, "s1")
+        let personal = try XCTUnwrap(
+            SharedInboxScreenModel.action(.pickSpace(nil)) as? SharedSDK.InboxActionPickSpace
+        )
+        XCTAssertNil(personal.spaceId)
+        let project = SharedInboxScreenModel.action(.pickProject("p1"))
+        XCTAssertEqual((project as? SharedSDK.InboxActionPickProject)?.projectId, "p1")
+    }
+}

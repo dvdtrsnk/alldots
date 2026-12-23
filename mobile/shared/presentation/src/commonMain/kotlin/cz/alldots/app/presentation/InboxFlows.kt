@@ -3,7 +3,6 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.DecideInboxCard
 import cz.alldots.app.domain.EditInboxCard
-import cz.alldots.app.domain.InboxDecisions
 import cz.alldots.app.domain.InboxRepository
 import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.LoadInbox
@@ -15,7 +14,6 @@ internal class InboxDependencies(
     val edit: EditInboxCard,
     val decide: DecideInboxCard,
     val repository: InboxRepository,
-    val decisions: InboxDecisions,
     val openAttachment: OpenInboxAttachment,
     val spaces: InboxSpaces,
 )
@@ -42,6 +40,11 @@ internal class InboxFlowContext(
                 destinations = model.destinationPicker(),
             ),
         )
+    }
+
+    /** A decision goes out: the Inbox is busy, and what the one before it left to say goes away. */
+    fun start() = render {
+        it.copy(busy = true, problem = null, problemFailure = null, changedItem = null, kept = emptyList())
     }
 
     /**
