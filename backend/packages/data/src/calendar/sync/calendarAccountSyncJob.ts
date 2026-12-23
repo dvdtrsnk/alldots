@@ -38,12 +38,8 @@ import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { CalendarAccountSyncBusyError, lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { parseCalendarChanges, parseRemoteCalendars } from "./calendarSyncSchemas.js";
-import {
-  applyCalendarSync,
-  trackedCalendarsSnapshot,
-  type CalendarSyncApplyResult,
-  type FetchedCalendar,
-} from "./calendarSyncApply.js";
+import { applyCalendarSync, trackedCalendarsSnapshot, type CalendarSyncApplyResult } from "./calendarSyncApply.js";
+import type { FetchedCalendar } from "./calendarSyncPass.js";
 import {
   listCalendarAccountsDueForSync,
   listEventRemoteRefs,

@@ -287,7 +287,7 @@ function changedWhilePairing(): ConflictError {
 
 /**
  * The member's personal transaction: the calendars are locked, then the membership `FOR SHARE`, then the Events the plan
- * pairs; a plan that no longer holds, or page content found as an item is removed, is a conflict that pairs nothing and
+ * pairs, every series before the exceptions, as a sync pass locks them; a plan that no longer holds, or page content found as an item is removed, is a conflict that pairs nothing and
  * that the queue retries. `false` when the membership ended, which pairs nothing. `beforePairing` runs once the plan
  * holds, in the transaction, and a failure of it pairs nothing.
  */
@@ -308,8 +308,10 @@ async function pairCopies(
     await lockItemForShare(client, ids.calendarsDatabaseId, calendarItemId);
   }
   if ((await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" })) === null) return false;
-  const eventIds = planned.flatMap((copy) => copy.events.map((event) => event.eventItemId)).sort();
-  for (const eventId of eventIds) await lockItemById(client, ids.eventsDatabaseId, eventId);
+  const idsOf = (events: PersonalCopy["events"]) => events.map((event) => event.eventItemId);
+  const seriesIds = planned.flatMap((copy) => idsOf(copy.events.slice(0, 1))).sort();
+  const exceptionIds = planned.flatMap((copy) => idsOf(copy.events.slice(1))).sort();
+  for (const eventId of [...seriesIds, ...exceptionIds]) await lockItemById(client, ids.eventsDatabaseId, eventId);
   const current = await source(client, ids);
   if (!isDeepStrictEqual(current, planned)) throw changedWhilePairing();
   await input.beforePairing?.(client);

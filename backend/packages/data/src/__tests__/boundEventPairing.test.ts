@@ -508,6 +508,44 @@ describe("what each binding applies", () => {
     expect(await personalEventCount(world.b, "Mine")).toBe(0);
   });
 
+  it.each([
+    {
+      what: "ends its copy later",
+      copy: { timeTo: "14:00" },
+      schedule: { date: "2026-12-10", timeFrom: "12:00", timeTo: "14:00" },
+    },
+    {
+      what: "gives its copy another zone",
+      copy: { timeZone: "America/New_York" },
+      schedule: { date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00", timeZone: "America/New_York" },
+    },
+  ])("brings the whole schedule of the observer's calendar when it $what", async ({ copy, schedule }) => {
+    const { world, eventId } = await pairedLunch();
+    await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, () =>
+      chokePoint.updateItem(
+        {
+          databaseId: world.spaceEventsDatabaseId,
+          itemId: eventId,
+          propertiesPatch: { timeFrom: "18:00", timeTo: "19:00" },
+        },
+        world.a.userId,
+        world.a.userId,
+        { writerKind: "user" },
+      ),
+    );
+    expect(
+      await runInTenant(world.space, () =>
+        handleCalendarBoundEventPushTask(pool, { eventItemId: eventId }, { adapters: world.a.fake.registry() }),
+      ),
+    ).toEqual({ kind: "sent", operation: "update" });
+    world.b.fake.putEvent("work", lunch("lunch-b", copy, { sequence: 4, etag: '"lunch-b-2"' }));
+
+    await pass(world.b);
+
+    expect((await spaceItem(world, eventId)).properties).toMatchObject(schedule);
+    expect(await boundRows(world.b)).toMatchObject([{ etag: '"lunch-b-2"' }]);
+  });
+
   it("keeps the description and link out of the space for an observer of a binding with private details", async () => {
     const world = await newWorld();
     const eventId = await attach(world, "lunch", true);

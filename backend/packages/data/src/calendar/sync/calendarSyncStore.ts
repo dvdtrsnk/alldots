@@ -507,31 +507,36 @@ const boundRemoteRow = z.object({
   space_event_id: z.uuid(),
 });
 
-/** The bound remote states of the calendars, in calendar and remote id order. */
+const BOUND_REMOTE_COLUMNS =
+  "calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id";
+
+function boundRemoteOf(raw: Record<string, unknown>): BoundRemoteEvent {
+  const row = boundRemoteRow.parse(raw);
+  return {
+    calendarItemId: row.calendar_item_id,
+    remoteId: row.remote_id,
+    href: row.remote_href,
+    etag: row.etag,
+    baseSnapshot: row.base_snapshot,
+    spaceTenantId: row.space_tenant_id,
+    spaceEventId: row.space_event_id,
+  };
+}
+
+/** The bound remote states of the calendars, or those of `remoteIds` among them, in calendar and remote id order. */
 export async function listBoundEventRemoteStates(
   client: Queryable,
   calendarItemIds: readonly string[],
+  remoteIds: readonly string[] | null = null,
 ): Promise<BoundRemoteEvent[]> {
   if (calendarItemIds.length === 0) return [];
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id
-       FROM bound_event_remote_state
-      WHERE calendar_item_id = ANY($1::uuid[])
+    `SELECT ${BOUND_REMOTE_COLUMNS} FROM bound_event_remote_state
+      WHERE calendar_item_id = ANY($1::uuid[]) AND ($2::text[] IS NULL OR remote_id = ANY($2::text[]))
       ORDER BY calendar_item_id, remote_id`,
-    [calendarItemIds],
+    [calendarItemIds, remoteIds],
   );
-  return rows.map((raw) => {
-    const row = boundRemoteRow.parse(raw);
-    return {
-      calendarItemId: row.calendar_item_id,
-      remoteId: row.remote_id,
-      href: row.remote_href,
-      etag: row.etag,
-      baseSnapshot: row.base_snapshot,
-      spaceTenantId: row.space_tenant_id,
-      spaceEventId: row.space_event_id,
-    };
-  });
+  return rows.map(boundRemoteOf);
 }
 
 /**
@@ -545,22 +550,11 @@ export async function getBoundEventRemoteStateOfSpaceEvent(
   calendarItemId: string,
 ): Promise<BoundRemoteEvent | null> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id
-       FROM bound_event_remote_state
+    `SELECT ${BOUND_REMOTE_COLUMNS} FROM bound_event_remote_state
       WHERE space_tenant_id = $1 AND space_event_id = $2 AND calendar_item_id = $3`,
     [spaceTenantId, spaceEventId, calendarItemId],
   );
-  if (rows[0] === undefined) return null;
-  const row = boundRemoteRow.parse(rows[0]);
-  return {
-    calendarItemId: row.calendar_item_id,
-    remoteId: row.remote_id,
-    href: row.remote_href,
-    etag: row.etag,
-    baseSnapshot: row.base_snapshot,
-    spaceTenantId: row.space_tenant_id,
-    spaceEventId: row.space_event_id,
-  };
+  return rows[0] === undefined ? null : boundRemoteOf(rows[0]);
 }
 
 /** The bound remote states of the account's calendars, whether the calendars are live or trashed. */
@@ -595,14 +589,15 @@ export async function updateBoundEventRemoteState(
   return result.rowCount ?? 0;
 }
 
-/** Binds a remote event that is new to a space Event; a state that already exists is brought up to date. */
+/** Binds a remote event to a space Event; a state it has already, of that Event or another, is replaced. */
 export async function insertBoundEventRemoteState(client: Queryable, input: BoundRemoteEvent): Promise<void> {
   await client.query(
     `INSERT INTO bound_event_remote_state
        (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id)
      VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
      ON CONFLICT (tenant_id, calendar_item_id, remote_id) DO UPDATE SET
-       remote_href = EXCLUDED.remote_href, etag = EXCLUDED.etag, base_snapshot = EXCLUDED.base_snapshot`,
+       remote_href = EXCLUDED.remote_href, etag = EXCLUDED.etag, base_snapshot = EXCLUDED.base_snapshot,
+       space_tenant_id = EXCLUDED.space_tenant_id, space_event_id = EXCLUDED.space_event_id`,
     [
       input.calendarItemId,
       input.remoteId,
@@ -663,7 +658,10 @@ export interface EventRemoteStateBinding {
 
 /**
  * Moves the remote state of each Event into `bound_event_remote_state`, pointing at its space Event, and returns how
- * many rows moved; a state that is gone moves nothing.
+ * many rows moved; a state that is gone moves nothing. An exception of a moved series that is still bound from the
+ * series' earlier time in a space, because the pass that makes it a personal Event has not reached it, names this
+ * tenant instead of a space from then on: the next pass takes it for a new exception of the series, never for one of
+ * the Event it followed before.
  */
 export async function bindEventRemoteStates(
   client: Queryable,
@@ -677,6 +675,10 @@ export async function bindEventRemoteStates(
         USING unnest($1::uuid[], $2::uuid[]) AS b(event_item_id, space_event_id)
         WHERE e.event_item_id = b.event_item_id
        RETURNING e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot, b.space_event_id
+     ), left_behind AS (
+       UPDATE bound_event_remote_state s SET space_tenant_id = s.tenant_id
+         FROM moved
+        WHERE s.calendar_item_id = moved.calendar_item_id AND s.base_snapshot->>'seriesRemoteId' = moved.remote_id
      )
      INSERT INTO bound_event_remote_state
        (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id)

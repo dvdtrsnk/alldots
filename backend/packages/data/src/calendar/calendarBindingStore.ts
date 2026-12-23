@@ -326,14 +326,20 @@ function endingCondition(ending: Ending): { condition: string; sourceOfTruthOnly
 /**
  * Holds the Events' `sourceOfTruth` rows, ended ones included, until the transaction ends. Whatever ends a binding by
  * `endBindingsWithHandover`, whatever promotes a successor and the settled trash of the Event take these first, so for
- * one Event the second of them reads what the first committed.
+ * one Event the second of them reads what the first committed. With `share` the caller only needs the Event's source to
+ * stay as it is, and does not wait for another such caller.
  */
-export async function lockSourceRows(client: PoolClient, spaceId: string, eventIds: readonly string[]): Promise<void> {
+export async function lockSourceRows(
+  client: PoolClient,
+  spaceId: string,
+  eventIds: readonly string[],
+  mode: "update" | "share" = "update",
+): Promise<void> {
   await client.query(
     `SELECT id FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = ANY($2::uuid[]) AND role = 'sourceOfTruth'
       ORDER BY event_id, created_at, id
-        FOR UPDATE`,
+        ${mode === "share" ? "FOR SHARE" : "FOR UPDATE"}`,
     [spaceId, eventIds],
   );
 }

@@ -1,0 +1,105 @@
+// What the steps of one sync pass of an internet account share: the fetch it applies, what its prepare step decided and
+// the check each later step starts with. `calendarSyncApply.ts` runs the steps; those of the space Events bound to the
+// account's calendars are in `boundEventPass.ts`.
+import type { PoolClient } from "pg";
+import { getItemById } from "../../chokePoint/itemsStore.js";
+import type { ValidationError } from "../../errors.js";
+import { areCalendarsEnabled } from "../../mail/mailboxServiceHooks.js";
+import type { ItemRow } from "../../types.js";
+import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent } from "./adapter.js";
+import type { PairableEvent } from "./boundEventPairing.js";
+import type { BoundChange } from "./boundEventSync.js";
+import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
+import type { NotifiedCalendar } from "./calendarChangeNotifications.js";
+import { getCalendarSyncPassClaim, type CalendarSyncIds, type StoredAccountCalendar } from "./calendarSyncStore.js";
+
+export interface FetchedCalendar {
+  calendar: RemoteCalendar;
+  changes: CalendarChanges;
+  /** The remote ids of the calendar's stored Events the fetch was made against; a full fetch cannot have listed others. */
+  knownRemoteIds: ReadonlySet<string>;
+}
+
+/** What the pass read before fetching; the apply goes ahead only while the tracked calendars still match it. */
+export type TrackedCalendarsSnapshot = ReadonlyArray<
+  Pick<StoredAccountCalendar, "calendarItemId" | "remoteId" | "syncToken" | "ctag">
+>;
+
+export interface CalendarSyncApplyInput {
+  accountItemId: string;
+  ids: CalendarSyncIds;
+  tracked: TrackedCalendarsSnapshot;
+  fetched: readonly FetchedCalendar[];
+  /** The window the fetches covered; a full fetch deletes only stored Events it could have listed. */
+  window: CalendarSyncWindow;
+  /** How long each step waits for the account's guard before the pass is skipped. */
+  guardWaitMs: number;
+  /** Event operations per batch, `CALENDAR_SYNC_BATCH_EVENTS` by default. */
+  batchEvents?: number;
+  /** Called after each committed batch with its number from 1; tests end a pass between batches through it. */
+  afterBatch?: (batch: number) => Promise<void> | void;
+}
+
+export function refusedField(error: ValidationError): string | null {
+  const details: unknown = error.details;
+  if (typeof details !== "object" || details === null || !("field" in details)) return null;
+  return typeof details.field === "string" ? details.field : null;
+}
+
+export interface PassTarget extends FetchedCalendar {
+  calendarItemId: string;
+  notify: boolean;
+}
+
+export type EventOperation =
+  { kind: "delete"; target: PassTarget; remoteId: string } | { kind: "upsert"; target: PassTarget; event: RemoteEvent };
+
+/** A change of a space Event bound to a remote event of `target`'s calendar. */
+export interface BoundOperation {
+  target: PassTarget;
+  change: BoundChange;
+}
+
+export type PassEnd = { kind: "skipped" } | { kind: "superseded" };
+
+export interface PreparedPass {
+  initialSync: boolean;
+  targets: PassTarget[];
+  notifiedCalendars: NotifiedCalendar[];
+  /** Per calendar: deletions, then masters, then overrides, so an override finds the item of its series. */
+  operations: EventOperation[];
+  /** Per calendar, the item of each remote id the pass may resolve a series by. */
+  itemIds: Map<string, Map<string, string>>;
+  /** The changes of bound space Events, applied before the Event operations: cancellations, then the rest. */
+  boundOperations: BoundOperation[];
+  /** The bound states the pass read when it was prepared or stored since (`boundStateKey`); any other is newer. */
+  knownBoundStates: Set<string>;
+  /** The series (`seriesKey`) whose binding ended during the pass, whose remote events are Event operations now. */
+  releasedSeries: Set<string>;
+  /**
+   * The calendars whose cursor stays, so that the next pass fetches their changes again: a change of a bound Event was
+   * left to a push, which may end without it, or met a state a push stored since the pass was prepared.
+   */
+  heldCalendars: Set<string>;
+  /** Changes of bound space Events that an Event rule refused. */
+  refusedBoundChanges: number;
+  /** The remote events the pass may pair with a space Event instead of creating a personal Event of them. */
+  pairable: PairableEvent<PassTarget>[];
+  /** The account's addresses and the tenant's user; set when `pairable` is not empty. */
+  pairing: { ownAddresses: ReadonlySet<string>; userId: string } | null;
+  /** The tenant's user, whose spaces a created Event may be proposed to merge into. */
+  memberUserId: string | null;
+}
+
+/** The guard, then the account and this pass's claim; the account when the step may go ahead. */
+export async function enterClaimedStep(
+  client: PoolClient,
+  input: CalendarSyncApplyInput,
+  passId: string,
+): Promise<{ account: ItemRow } | PassEnd> {
+  await lockCalendarAccountSync(client, input.accountItemId, { maxWaitMs: input.guardWaitMs });
+  const account = await getItemById(client, input.ids.mailboxesDatabaseId, input.accountItemId);
+  if (!account || account.deletedAt || !areCalendarsEnabled(account.properties)) return { kind: "skipped" };
+  if ((await getCalendarSyncPassClaim(client, input.accountItemId)) !== passId) return { kind: "superseded" };
+  return { account };
+}

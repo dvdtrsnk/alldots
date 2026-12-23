@@ -2,34 +2,129 @@
 // provider still needs, as `calendar_event_push_state` is for an Event of the personal tenant. This module is its only
 // writer. The lease and the revision work as they do there: one push job runs for an Event at a time, and its result
 // settles only the revision it was made for.
+import { z } from "zod";
 import type { Queryable } from "../../db/pool.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { ACCOUNT_PUSH_ERROR_CODES } from "./calendarSyncStore.js";
 
-export type BoundEventPushOperation = "update" | "delete";
+const BOUND_EVENT_PUSH_OPERATIONS = ["update", "delete"] as const;
+export type BoundEventPushOperation = (typeof BOUND_EVENT_PUSH_OPERATIONS)[number];
 
 /**
  * Records a change for the member's provider: a new row, or the next revision of an existing one, `pending` with no
  * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding the write is admitted under, `null` for a trash
- * that no source admits; it replaces the binding of an earlier change. Runs in the Event write's transaction. Returns
- * the new revision.
+ * that no source admits; it replaces the binding of an earlier change. Runs in the transaction of the Event's write, or
+ * in that of a sync which leaves a waiting change to its push. That one sets `keepAttempts`: what waits is the same
+ * change, so the failed attempts of a push that still waits count on, however many passes meet it. Returns the new
+ * revision.
  */
 export async function recordBoundEventPushIntent(
   client: Queryable,
   eventItemId: string,
   operation: BoundEventPushOperation,
   sourceBindingId: string | null,
+  { keepAttempts = false }: { keepAttempts?: boolean } = {},
 ): Promise<number> {
   const { rows } = await client.query<{ desired_revision: string }>(
     `INSERT INTO bound_event_push_state (event_item_id, operation, source_binding_id) VALUES ($1, $2, $3)
      ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET
        operation = EXCLUDED.operation, source_binding_id = EXCLUDED.source_binding_id,
        desired_revision = bound_event_push_state.desired_revision + 1,
-       status = 'pending', attempts = 0, last_error_code = NULL, updated_at = now()
+       attempts = CASE WHEN $4 AND bound_event_push_state.status = 'pending'
+                       THEN bound_event_push_state.attempts ELSE 0 END,
+       last_error_code = CASE WHEN $4 AND bound_event_push_state.status = 'pending'
+                              THEN bound_event_push_state.last_error_code END,
+       status = 'pending', updated_at = now()
      RETURNING desired_revision`,
-    [eventItemId, operation, sourceBindingId],
+    [eventItemId, operation, sourceBindingId, keepAttempts],
   );
   const revision = rows[0]?.desired_revision;
   if (revision === undefined) throw new Error("The bound event push upsert returned no row");
   return Number(revision);
+}
+
+/** A change of the Event that waits for its push. */
+export interface PendingBoundEventPush {
+  operation: BoundEventPushOperation;
+  /** The binding the change was made under. */
+  sourceBindingId: string | null;
+  desiredRevision: number;
+}
+
+const pendingPushRow = z.object({
+  operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
+  source_binding_id: z.uuid().nullable(),
+  desired_revision: z.coerce.number().int(),
+});
+
+/**
+ * `null` when nothing waits. A write of the Event records its change while it holds the Event's row, so read this with
+ * that row locked.
+ */
+export async function getPendingBoundEventPush(
+  client: Queryable,
+  eventItemId: string,
+): Promise<PendingBoundEventPush | null> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT operation, source_binding_id, desired_revision FROM bound_event_push_state
+      WHERE event_item_id = $1 AND status = 'pending'`,
+    [eventItemId],
+  );
+  if (rows[0] === undefined) return null;
+  const row = pendingPushRow.parse(rows[0]);
+  return {
+    operation: row.operation,
+    sourceBindingId: row.source_binding_id,
+    desiredRevision: row.desired_revision,
+  };
+}
+
+/** Whether the Event's last change, made under the binding, was settled as sent. Read it with the Event's row locked. */
+export async function isBoundEventPushSent(
+  client: Queryable,
+  eventItemId: string,
+  sourceBindingId: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ event_item_id: string }>(
+    `SELECT event_item_id FROM bound_event_push_state
+      WHERE event_item_id = $1 AND source_binding_id = $2 AND status = 'sent'`,
+    [eventItemId, sourceBindingId],
+  );
+  return rows.length > 0;
+}
+
+const eventItemIdRow = z.object({ event_item_id: z.uuid() });
+
+/**
+ * The Events of the space in scope whose pending push last failed with an account error (`ACCOUNT_PUSH_ERROR_CODES`)
+ * and is the member's to resume, in id order: the Event, or the series of an occurrence item, has its active
+ * `sourceOfTruth` binding in one of the member's `calendarItemIds`. The waiting trash of an Event that has lost its
+ * source is every bound member's to resume: its push reaches no provider any more, but it ends the bindings that keep
+ * the meeting out of their own calendars.
+ */
+export async function listAccountWaitingBoundEventPushes(
+  client: Queryable,
+  spaceId: string,
+  userId: string,
+  calendarItemIds: readonly string[],
+): Promise<string[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT p.event_item_id
+       FROM bound_event_push_state p
+       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+      WHERE p.status = 'pending' AND p.last_error_code = ANY($4::text[])
+        AND EXISTS (SELECT 1 FROM space_event_bindings b
+                     WHERE b.tenant_id = $1 AND b.event_id::text = COALESCE(i.properties->>$5, i.id::text)
+                       AND b.user_id = $2 AND b.calendar_item_id = ANY($3::uuid[]) AND b.state = 'active'
+                       AND (b.role = 'sourceOfTruth'
+                            OR p.operation = 'delete'
+                               AND NOT EXISTS (SELECT 1 FROM space_event_bindings s
+                                                WHERE s.tenant_id = b.tenant_id AND s.event_id = b.event_id
+                                                  AND s.state = 'active' AND s.role = 'sourceOfTruth')))
+      ORDER BY p.event_item_id`,
+    [spaceId, userId, calendarItemIds, ACCOUNT_PUSH_ERROR_CODES, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return rows.map((raw) => eventItemIdRow.parse(raw).event_item_id);
 }
 
 export type BoundEventPushClaim =

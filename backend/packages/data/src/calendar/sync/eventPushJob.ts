@@ -59,9 +59,8 @@ import {
   syncWindow,
   type CalendarSyncAccountContext,
 } from "./calendarAccountSyncJob.js";
-import { snapshotOf } from "./calendarSyncApply.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
-import { REMOTE_EVENT_FIELD_KEYS, snapshotFields } from "./remoteEventPatch.js";
+import { REMOTE_EVENT_FIELD_KEYS, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 import {
   claimEventPush,
   deleteEventRemoteStates,
