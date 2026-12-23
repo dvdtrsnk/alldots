@@ -1,6 +1,6 @@
 // Accepting a merge proposal pairs the personal Event into the space Event the way the pairing job pairs a copy that has
 // the Event's UID (`sync/spaceEventPairingJob.ts`): the binding, the moved remote states, the member's answer to an
-// invitation and the removal of the personal Event, a series as a whole. The proposal is deleted and its notification
+// invitation, their alert and travel time, and the removal of the personal Event, a series as a whole. The proposal is deleted and its notification
 // resolved in the transaction that pairs, so a refused pairing leaves it open.
 import type { Pool } from "pg";
 import { runDetachedAsSystem } from "@alldots/shared";

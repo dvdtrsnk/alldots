@@ -43,6 +43,7 @@ import {
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { countBackendsWaitingForLock, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import { changeSeriesDay, openSeriesDay, SERIES_DAY_STATES } from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Merge proposals: a personal Event that looks like a space Event but has another UID gets an open proposal, which the
@@ -676,7 +677,11 @@ describe("listing, accepting and dismissing a proposal", () => {
     expect(world.b.fake.writes).toEqual([]);
   });
 
-  it("accepts a series with its exception as a whole", async () => {
+  /**
+   * `b` has an open proposal to merge their series, with an exception, an alert and one day they opened, into the
+   * series `a` attached.
+   */
+  async function worldWithSeriesProposal() {
     const world = await newWorld();
     const series = (remoteId: string) =>
       remoteEvent(
@@ -708,12 +713,22 @@ describe("listing, accepting and dismissing a proposal", () => {
     world.a.fake.putEvent("work", moved("weekly-1", "weekly"));
     await pass(world.a);
     const seriesId = await attach(world, "weekly");
-    world.b.fake.putEvent("work", series("weekly-b"));
+    const copy = series("weekly-b");
+    world.b.fake.putEvent("work", { ...copy, fields: { ...copy.fields, alertMinutes: 15 } });
     world.b.fake.putEvent("work", moved("weekly-b-1", "weekly-b"));
     await pass(world.b);
     const [proposal] = await proposalsOf(world.b);
+    if (proposal === undefined) throw new Error("no proposal");
+    const dayId = await runInTenant(world.b.tenantId, () =>
+      openSeriesDay(pool, proposal.event_item_id, "2026-12-16", world.b.userId),
+    );
+    return { world, seriesId, proposal, dayId };
+  }
 
-    expect(await acceptMergeProposal(pool, world.b.userId, proposal?.id ?? "")).toEqual({
+  it("accepts a series with its exception and an opened day as a whole, and keeps the member's alert", async () => {
+    const { world, seriesId, proposal, dayId } = await worldWithSeriesProposal();
+
+    expect(await acceptMergeProposal(pool, world.b.userId, proposal.id)).toEqual({
       spaceId: world.space,
       eventId: seriesId,
     });
@@ -721,7 +736,50 @@ describe("listing, accepting and dismissing a proposal", () => {
     expect(await boundRemoteIds(world.b)).toEqual(["weekly-b", "weekly-b-1"]);
     expect(await personalEventCount(world.b, "Weekly")).toBe(0);
     expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(0);
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [dayId])).toBe(0);
+    const { rows } = await admin.query(
+      `SELECT m.value FROM member_property_values m JOIN properties p ON p.id = m.property_id
+        WHERE m.user_id = $1 AND m.item_id = $2 AND p.key = 'alertMinutes'`,
+      [world.b.userId, seriesId],
+    );
+    expect(rows).toEqual([{ value: 15 }]);
   });
+
+  it.each([
+    {
+      what: "a travel time of its own",
+      reason: "notPairable",
+      make: (dayId: string) => changeSeriesDay(pool, dayId, { travelMinutes: 20 }),
+    },
+    ...SERIES_DAY_STATES.filter((state) => state.pairing !== null).map(({ what, make, pairing }) => ({
+      what,
+      reason: pairing,
+      make: (dayId: string) => make(pool, dayId),
+    })),
+  ])(
+    "refuses to accept a series whose opened day has $what as $reason, and changes nothing",
+    async ({ reason, make }) => {
+      const { world, seriesId, proposal, dayId } = await worldWithSeriesProposal();
+      await runInTenant(world.b.tenantId, () => make(dayId));
+
+      await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toMatchObject({
+        status: 409,
+        code: "event_not_mergeable",
+        details: { reason },
+      });
+
+      expect(await bindingsOf(world, seriesId)).toHaveLength(1);
+      expect(await boundRemoteIds(world.b)).toEqual([]);
+      expect(await personalEventCount(world.b, "Weekly")).toBe(2);
+      expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
+      expect(
+        await count("SELECT count(*)::int AS n FROM member_property_values WHERE user_id = $1 AND item_id = $2", [
+          world.b.userId,
+          seriesId,
+        ]),
+      ).toBe(0);
+    },
+  );
 
   it("refuses to accept a copy with a transcript edge, and changes nothing", async () => {
     const { world, eventId, proposal, personalId } = await worldWithProposal();

@@ -45,7 +45,7 @@ import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, setCalendarWriteThrough, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { acceptSpaceInvitation, inviteToSpace } from "../tenancy/spaceInvitations.js";
-import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
+import { changeSpaceMemberRole, leaveSpace, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
@@ -58,6 +58,7 @@ import {
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import { changeSeriesDay, openSeriesDay, OWN_DAY_CHANGES, SERIES_DAY_STATES } from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // The pairing of the personal copies members had before a space Event was attached or before they joined the space:
@@ -733,6 +734,360 @@ const activeOf = async (world: World, eventId: string) =>
 
 const A_SOURCE = { who: "a", role: "sourceOfTruth" };
 const B_OBSERVES = { who: "b", role: "observer" };
+
+describe("the stored days of a member's copy of a series", () => {
+  const DAY = "2026-12-16";
+
+  /** `b` has a copy of the series `a` attached, with the item of one day they opened. */
+  async function openedCopy() {
+    const world = await newWorld({ aEvents: [weekly("weekly")] });
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    await pass(world.b);
+    const copyId = await personalEventId(world.b, "weekly-b");
+    const dayId = await openDay(world.b, copyId, DAY);
+    return { world, dayId, masterId: await attach(world, "weekly") };
+  }
+
+  const openDay = (person: Person, seriesId: string, day: string) =>
+    runInTenant(person.tenantId, () => openSeriesDay(pool, seriesId, day, person.userId));
+
+  const change = (world: World, dayId: string, patch: Record<string, unknown>) =>
+    runInTenant(world.b.tenantId, () => changeSeriesDay(pool, dayId, patch));
+
+  async function expectPersonal(world: World, masterId: string): Promise<void> {
+    expect(await activeBindingsOf(world, masterId)).toEqual([{ who: "a", role: "sourceOfTruth" }]);
+    expect(await boundRows(world.b)).toEqual([]);
+    expect(await storedStateCount(world.b, "weekly-b")).toBe(1);
+  }
+
+  it.each([
+    { job: "at the Event", payloadOf: (_world: World, eventId: string) => ({ eventId }) },
+    { job: "for the member who joined", payloadOf: (world: World) => ({ userId: world.b.userId }) },
+  ])("go with it when they were only opened, and the member sees the meeting once: $job", async ({ payloadOf }) => {
+    const changed = (remoteId: string, seriesId: string) =>
+      exception(remoteId, seriesId, "2026-12-09T09:00", "2026-12-09");
+    const world = await newWorld({ aEvents: [weekly("weekly"), changed("weekly-1", "weekly")] });
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    world.b.fake.putEvent("work", changed("weekly-b-1", "weekly-b"));
+    await pass(world.b);
+    const copyId = await personalEventId(world.b, "weekly-b");
+    const days = [await openDay(world.b, copyId, DAY), await openDay(world.b, copyId, "2026-12-23")];
+    const masterId = await attach(world, "weekly");
+
+    await runPairing(world, payloadOf(world, masterId));
+
+    expect((await boundRows(world.b)).map((row) => row.remote_id)).toEqual(["weekly-b", "weekly-b-1"]);
+    expect(await personalEventCount(world.b, "Weekly")).toBe(0);
+    expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(0);
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = ANY($1::uuid[])", [days])).toBe(0);
+    expect(
+      await count(
+        "SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND properties->>'seriesId' = $2 AND deleted_at IS NULL",
+        [world.space, masterId],
+      ),
+    ).toBe(1);
+    expect(await pushesOf(world.b)).toBe(0);
+    await pass(world.b);
+    expect(world.b.fake.writes).toEqual([]);
+    expect(await personalEventCount(world.b, "Weekly")).toBe(0);
+  });
+
+  it("go with it when the member's provider set them back to the series", async () => {
+    const world = await newWorld({ aEvents: [weekly("weekly")] });
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    world.b.fake.putEvent("work", exception("weekly-b-1", "weekly-b", "2026-12-09T09:00", "2026-12-09"));
+    await pass(world.b);
+    world.b.fake.deleteEvent("work", "weekly-b-1");
+    await pass(world.b);
+    expect(await personalEventCount(world.b, "Weekly")).toBe(2);
+    const masterId = await attach(world, "weekly");
+
+    await runPairing(world, { eventId: masterId });
+
+    expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
+    expect(await personalEventCount(world.b, "Weekly")).toBe(0);
+  });
+
+  it("are left behind when they are in the trash", async () => {
+    const { world, dayId, masterId } = await openedCopy();
+    await inTenant(world.b.tenantId, async (client) =>
+      itemDeleteWithClient(client, await eventsDatabaseId(client), dayId, {
+        queueAffinity: createActionQueueAffinity(),
+        writer: CALENDAR_BINDING_WRITER,
+      }),
+    );
+
+    await runPairing(world, { eventId: masterId });
+
+    expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
+    expect((await spaceItem(world, masterId)).properties.exceptionDates ?? null).toBeNull();
+  });
+
+  it("keep it personal while one of them differs from it in any value", async () => {
+    const { world, dayId, masterId } = await openedCopy();
+    const { rows } = await admin.query("SELECT properties FROM items WHERE id = $1", [dayId]);
+    const opened = z.object({ properties: z.record(z.string(), z.unknown()) }).parse(rows[0]).properties;
+
+    for (const patch of OWN_DAY_CHANGES) {
+      await change(world, dayId, patch);
+      await runPairing(world, { eventId: masterId });
+      expect(await boundRows(world.b), JSON.stringify(patch)).toEqual([]);
+      await change(world, dayId, Object.fromEntries(Object.keys(patch).map((key) => [key, opened[key] ?? null])));
+    }
+    await expectPersonal(world, masterId);
+
+    await runPairing(world, { eventId: masterId });
+    expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
+  });
+
+  it.each(SERIES_DAY_STATES)(
+    "with $what pair or keep it personal, whose reason is $pairing",
+    async ({ make, pairing }) => {
+      const { world, dayId, masterId } = await openedCopy();
+      await runInTenant(world.b.tenantId, () => make(pool, dayId));
+
+      await runPairing(world, { eventId: masterId });
+
+      if (pairing === null) {
+        expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
+        expect(await personalEventCount(world.b, "Weekly")).toBe(0);
+      } else {
+        await expectPersonal(world, masterId);
+        expect(await personalEventCount(world.b, "Weekly")).toBe(2);
+      }
+    },
+  );
+
+  it.each([
+    {
+      what: "renamed",
+      pairs: false,
+      write: (world: World, dayId: string) => editPersonalEvent(world.b, dayId, { name: "Renamed" }),
+    },
+    {
+      what: "given a page",
+      pairs: false,
+      write: (world: World, dayId: string) =>
+        runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, dayId, ["Ask about the budget"])),
+    },
+    {
+      what: "changed and changed back",
+      pairs: true,
+      write: async (world: World, dayId: string) => {
+        await change(world, dayId, { travelMinutes: 20 });
+        await change(world, dayId, { travelMinutes: null });
+      },
+    },
+  ])("fail the pairing that finds one $what, and the retry pairs: $pairs", async ({ pairs, write }) => {
+    const { world, dayId, masterId } = await openedCopy();
+    betweenTheTransactions(() => write(world, dayId));
+
+    await expect(runPairing(world, { eventId: masterId })).rejects.toBeInstanceOf(ConflictError);
+
+    await expectPersonal(world, masterId);
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1 AND deleted_at IS NULL", [dayId])).toBe(1);
+    await runPairing(world, { eventId: masterId });
+    if (pairs) expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
+    else await expectPersonal(world, masterId);
+  });
+});
+
+describe("the alert and travel time of a paired copy", () => {
+  const withAlert = (event: ReturnType<typeof remoteEvent>, alertMinutes: number) => ({
+    ...event,
+    fields: { ...event.fields, alertMinutes },
+  });
+
+  async function remindersOf(userId: string, itemId: string): Promise<Record<string, unknown>> {
+    const { rows } = await admin.query(
+      `SELECT p.key, m.value FROM member_property_values m JOIN properties p ON p.id = m.property_id
+        WHERE m.user_id = $1 AND m.item_id = $2 AND p.key IN ('alertMinutes', 'travelMinutes')`,
+      [userId, itemId],
+    );
+    const values = z.array(z.object({ key: z.string(), value: z.unknown() })).parse(rows);
+    return Object.fromEntries(values.map((row) => [row.key, row.value]));
+  }
+
+  /**
+   * `b`'s copy of the series has an alert and a travel time, its exception on 9 December another alert and the one on
+   * 16 December none. `a`'s, which the space has, have none.
+   */
+  async function reminderWorld(role: "editor" | "viewer" = "editor") {
+    const days = [
+      { start: "2026-12-09T09:00", date: "2026-12-09" },
+      { start: "2026-12-16T09:00", date: "2026-12-16" },
+    ];
+    const world = await newWorld({
+      aEvents: [weekly("weekly"), ...days.map(({ start, date }, n) => exception(`weekly-${n}`, "weekly", start, date))],
+      bRole: role,
+    });
+    world.b.fake.putEvent("work", withAlert(weekly("weekly-b"), 15));
+    const [first, second] = days.map(({ start, date }, n) => exception(`weekly-b-${n}`, "weekly-b", start, date));
+    world.b.fake.putEvent("work", withAlert(first!, 5));
+    world.b.fake.putEvent("work", second!);
+    await pass(world.b);
+    await editPersonalEvent(world.b, await personalEventId(world.b, "weekly-b"), { travelMinutes: 20 });
+    const masterId = await attach(world, "weekly");
+    const spaceDay = async (recurrenceId: string) => {
+      const { rows } = await admin.query(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties->>'seriesId' = $2 AND properties->>'recurrenceId' = $3",
+        [world.space, masterId, recurrenceId],
+      );
+      return idRow.parse(rows[0]).id;
+    };
+    const ids = { series: masterId, first: await spaceDay(days[0]!.start), second: await spaceDay(days[1]!.start) };
+    const read = async () => ({
+      series: await remindersOf(world.b.userId, ids.series),
+      first: await remindersOf(world.b.userId, ids.first),
+      second: await remindersOf(world.b.userId, ids.second),
+    });
+    const set = (itemId: string, values: Record<string, unknown>) =>
+      runInSpace(world.space, { userId: world.b.userId, role }, () =>
+        withTransaction(pool, (client) =>
+          setPersonalValuesWithClient(
+            client,
+            { itemId, values },
+            { writer: USER_WRITER, actingUserId: world.b.userId, humanWriterUserId: world.b.userId },
+          ),
+        ),
+      );
+    return { world, ids, read, set };
+  }
+
+  it.each(["owner", "editor", "viewer"] as const)(
+    "become the own values of a member who is %s, an empty one of an exception included",
+    async (role) => {
+      const { world, ids, read } = await reminderWorld(role === "viewer" ? "viewer" : "editor");
+      if (role === "owner") {
+        await runAsSystem("test", () =>
+          transferSpaceOwnership(pool, {
+            spaceId: world.space,
+            actorUserId: world.owner.userId,
+            newOwnerUserId: world.b.userId,
+          }),
+        );
+      }
+
+      await runPairing(world, { eventId: ids.series });
+
+      expect((await activeBindingsOf(world, ids.series)).map((binding) => binding.who)).toEqual(["a", "b"]);
+      expect(await read()).toEqual({
+        series: { alertMinutes: 15, travelMinutes: 20 },
+        first: { alertMinutes: 5 },
+        second: {},
+      });
+      expect(await remindersOf(world.a.userId, ids.series)).toEqual({});
+    },
+  );
+
+  it("reach the Event of an invitation the member only attends, beside their answer", async () => {
+    const world = await newWorld();
+    await bInvitedAnswering(world, "accepted");
+    await editPersonalEvent(world.b, await personalEventId(world.b, "lunch-b"), { travelMinutes: 20 });
+    const eventId = await attach(world);
+
+    await runPairing(world, { eventId });
+
+    expect((await activeBindingsOf(world, eventId)).at(-1)).toEqual({ who: "b", role: "attendee" });
+    expect(await remindersOf(world.b.userId, eventId)).toEqual({ travelMinutes: 20 });
+    expect(await responseOf(world.b.userId, eventId)).toBe("accepted");
+  });
+
+  it.each([
+    {
+      what: "on the series",
+      at: "series" as const,
+      expected: {
+        series: { alertMinutes: 60, travelMinutes: 20 },
+        first: { alertMinutes: 60 },
+        second: { alertMinutes: 60 },
+      },
+    },
+    {
+      what: "on an exception",
+      at: "second" as const,
+      expected: {
+        series: { alertMinutes: 15, travelMinutes: 20 },
+        first: { alertMinutes: 5 },
+        second: { alertMinutes: 60 },
+      },
+    },
+  ])("leave the alert the member had set $what in the space", async ({ at, expected }) => {
+    const { world, ids, read, set } = await reminderWorld();
+    await set(ids[at], { alertMinutes: 60 });
+
+    await runPairing(world, { eventId: ids.series });
+
+    expect(await read()).toEqual(expected);
+  });
+
+  it("are left by a retry as the member changed them after the first run failed", async () => {
+    const { world, ids, read, set } = await reminderWorld();
+    const failure = new Error("injected failure before the pairing");
+    betweenTheTransactions(() => Promise.reject(failure));
+    await expect(runPairing(world, { eventId: ids.series })).rejects.toBe(failure);
+    expect(await boundRows(world.b)).toEqual([]);
+    await set(ids.series, { alertMinutes: 30 });
+    await set(ids.first, { alertMinutes: 10 });
+
+    await runPairing(world, { eventId: ids.series });
+
+    expect(await boundRows(world.b)).toHaveLength(3);
+    expect(await read()).toEqual({
+      series: { alertMinutes: 30, travelMinutes: 20 },
+      first: { alertMinutes: 10 },
+      second: {},
+    });
+  });
+
+  it.each(["series", "first"] as const)(
+    "wait for the value the member is setting on the %s, which stays",
+    async (at) => {
+      const { world, ids, read } = await reminderWorld();
+      const held = await holdTransaction(
+        (fn) => runInSpace(world.space, { userId: world.b.userId, role: "editor" }, fn),
+        pool,
+        (client) =>
+          setPersonalValuesWithClient(
+            client,
+            { itemId: ids[at], values: { alertMinutes: 60 } },
+            { writer: USER_WRITER, actingUserId: world.b.userId, humanWriterUserId: world.b.userId },
+          ),
+      );
+      const paired = outcomeOf(runPairing(world, { eventId: ids.series }));
+      try {
+        await waitForBackendBlockedBy(admin, held.pid);
+      } finally {
+        held.release();
+      }
+      await held.done;
+      await paired;
+
+      expect((await read())[at].alertMinutes).toBe(60);
+      expect(await boundRows(world.b)).toHaveLength(3);
+    },
+  );
+
+  it("are the first copy's that has a value when the member has a copy in two calendars", async () => {
+    const world = await newWorld();
+    await addCalendar(world.b, "home");
+    const calendars = [
+      { remoteId: "work", id: await calendarIdOf(world.b) },
+      { remoteId: "home", id: await calendarIdOf(world.b, "home") },
+    ].sort((one, other) => (one.id < other.id ? -1 : 1));
+    for (const [n, { remoteId }] of calendars.entries()) {
+      world.b.fake.putEvent(remoteId, withAlert(lunch(`lunch-b${n}`), [10, 30][n]!));
+    }
+    await pass(world.b);
+    await editPersonalEvent(world.b, await personalEventId(world.b, "lunch-b1"), { travelMinutes: 20 });
+    const eventId = await attach(world);
+
+    await runPairing(world, { eventId });
+
+    expect((await boundRows(world.b)).map((row) => row.remote_id)).toEqual(["lunch-b0", "lunch-b1"]);
+    expect(await remindersOf(world.b.userId, eventId)).toEqual({ alertMinutes: 10, travelMinutes: 20 });
+  });
+});
 
 describe("two copies of the Event with its UID", () => {
   /** `b`'s copies `lunch-b` in `work` and `lunch-b2` in `second`, both personal, of what `a` attached. */
@@ -2006,6 +2361,77 @@ describe("an attach the member's request did not finish", () => {
         [world.space, masterId, projectId],
       ),
     ).toBe(1);
+  });
+
+  it.each([{ by: "request" }, { by: "job" }])(
+    "keeps a day in the space whose exception the provider set back meanwhile, finished by the $by",
+    async ({ by }) => {
+      const remote = [weekly("weekly"), exception("weekly-1", "weekly", "2026-12-09T09:00", "2026-12-09")];
+      const world = await newWorld({
+        aEvents: remote.map((event, n) => ({ ...event, fields: { ...event.fields, alertMinutes: n === 0 ? 15 : 5 } })),
+      });
+      const masterId = await unfinishedAttach(world, false, "weekly");
+      world.a.fake.deleteEvent("work", "weekly-1");
+      await pass(world.a);
+
+      if (by === "request") expect(await attach(world, "weekly")).toBe(masterId);
+      else await runQueue(world);
+
+      const { rows } = await admin.query(
+        `SELECT i.deleted_at IS NOT NULL AS deleted, i.properties,
+                (SELECT m.value FROM member_property_values m JOIN properties p ON p.id = m.property_id
+                  WHERE m.item_id = i.id AND m.user_id = $3 AND p.key = 'alertMinutes') AS alert
+           FROM items i WHERE i.tenant_id = $1 AND i.properties->>'seriesId' = $2`,
+        [world.space, masterId, world.a.userId],
+      );
+      const [day, ...others] = z.array(spaceItemRow.extend({ alert: z.number().nullable() })).parse(rows);
+      expect(others).toEqual([]);
+      expect(day).toMatchObject({
+        deleted: false,
+        alert: 15,
+        properties: { name: "Weekly", date: "2026-12-09", timeFrom: "09:00", occurrenceDate: "2026-12-09" },
+      });
+      expect(day?.properties.recurrenceId ?? null).toBeNull();
+      expect(await boundRows(world.a)).toEqual([{ remote_id: "weekly", space_event_id: masterId }]);
+      expect(await personalEventCount(world.a, "Weekly")).toBe(0);
+    },
+  );
+
+  it("gives an exception set back and changed again meanwhile what the provider has, and no note of the first one", async () => {
+    const day = (description: string) => {
+      const event = exception("weekly-1", "weekly", "2026-12-09T09:00", "2026-12-09");
+      return { ...event, etag: `"${description}"`, fields: { ...event.fields, description } };
+    };
+    const world = await newWorld({ aEvents: [weekly("weekly"), day("Bring the first slides")] });
+    const masterId = await unfinishedAttach(world, true, "weekly");
+    const read = async () => {
+      const { rows } = await admin.query(
+        `SELECT i.deleted_at IS NOT NULL AS deleted, i.properties,
+                (SELECT m.value FROM member_property_values m JOIN properties p ON p.id = m.property_id
+                  WHERE m.item_id = i.id AND m.user_id = $3 AND p.key = 'privateNote') AS note
+           FROM items i WHERE i.tenant_id = $1 AND i.properties->>'seriesId' = $2`,
+        [world.space, masterId, world.a.userId],
+      );
+      return z.array(spaceItemRow.extend({ note: z.string().nullable() })).parse(rows);
+    };
+    expect((await read()).map((row) => row.note)).toEqual(["Bring the first slides"]);
+    world.a.fake.deleteEvent("work", "weekly-1");
+    await pass(world.a);
+    expect(await unfinishedAttach(world, true, "weekly")).toBe(masterId);
+    expect(await read()).toMatchObject([{ note: null, properties: { occurrenceDate: "2026-12-09" } }]);
+    world.a.fake.putEvent("work", day("Bring the second slides"));
+    await pass(world.a);
+
+    expect(await attachAs(world, world.a, "weekly", true)).toBe(masterId);
+
+    const [changed, ...others] = await read();
+    expect(others).toEqual([]);
+    expect(changed).toMatchObject({
+      deleted: false,
+      note: "Bring the second slides",
+      properties: { name: "Weekly (moved)", recurrenceId: "2026-12-09T09:00" },
+    });
+    expect(changed?.properties.occurrenceDate ?? null).toBeNull();
   });
 
   it("is bound to the calendar the member moved the event to before they repeated it", async () => {
