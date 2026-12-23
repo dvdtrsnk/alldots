@@ -238,7 +238,8 @@ existing iCloud or generic mailbox; its mail, folders and threads stay.
   mailbox, state and credential happen first. No pass, in any sync mode, talks to the provider inside a
   transaction: every provider call runs between short write transactions, each of which starts with
   `enterSyncPass` and then takes the mail-thread guard (`inPassTransaction`, `mail/mailSyncPass.ts`). A failed
-  batch deletes the attachment bytes it wrote (`withBatchStorage`); committed batches keep theirs.
+  batch deletes the attachment bytes it wrote (`withBatchStorage`), except when its `COMMIT` has no known outcome
+  (`isCommitOutcomeUnknown`), since the stored rows may name them; committed batches keep theirs.
 - One pass per mailbox runs at a time, in every sync mode. Every trigger (IMAP IDLE, Gmail and Graph push, the
   sweep, flag and move write-back, the Mail switch, a sign-in) enqueues `mailAccountSync` under the job key
   `mail-account-sync:<mailbox>` at priority `MAIL_ACCOUNT_SYNC_PRIORITY` (-1), ahead of the per-message follow-up jobs a
@@ -280,7 +281,7 @@ existing iCloud or generic mailbox; its mail, folders and threads stay.
   and keeps the stored backfill cursor, a backfill batch also compares `backfill_below_uid` and writes nothing while a
   native client holds the folder's lease. If another pass (or a client's upload) moved the folder on meanwhile it
   writes nothing and ends the pass incomplete, so a cursor never moves back. A failed batch deletes the attachment
-  bytes it wrote; committed batches keep theirs.
+  bytes it wrote unless its `COMMIT` has no known outcome; committed batches keep theirs.
 - A Gmail pass (`reconcileGmailAccount` in `mail/gmailReconcile.ts`): the label list, then a prepare transaction
   (label Folders, the cursor read), then the live step, then the listing, then the flag write-back (pending writes
   read in one transaction, `messages.modify` outside it, confirmations in the final transaction) and the final
@@ -588,21 +589,22 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
   before the end destroys the provider's stream, so an IMAP session with the download still running is closed instead
   of kept. An attachment the IMAP,
   Gmail or Graph client reports over the cap is 409 `attachmentTooLarge`, other
-  failures are answered as for the content route, and the written bytes are removed.
+  failures are answered as for the content route, and the written bytes are removed. A save whose `COMMIT` has no known
+  outcome fails and keeps them, since the attachment's row may name them; its repeat finds that row or writes it.
   - The transaction (`saveMailAttachmentFile`, `mail/attachments.ts`) takes the mail-thread guard, locks the
     `mail_attachments` row `FOR UPDATE`, gives a row without bytes the blob (`findOrCreateBlob`, deduplicated by content
     hash) and the stored size, then answers the Email's live Files item over that blob and name or creates one with the
     `Emails.attachments` and `Threads.attachments` edges, as the full ingest does (no attachment text is indexed).
     Concurrent saves queue on the guard and the row, so a second save finds what the first wrote; bytes nothing
     references (a duplicate blob, or a save that lost) are deleted after the transaction.
-- `POST /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` (`mail/mailThreadSpaceCopyRoutes.ts`) copies
-  an attachment of a thread linked to a project of a space into that project (*Links to a space project*) and answers
-  `{ spaceId, fileItemId }`, the Files item of the space. A user action; no agent tool calls it. The attachment, the
-  link, the user's ownership of the space and the project are checked before the bytes are looked for. Stored bytes are
-  read from the personal storage. Others are fetched as the save fetches them, with its throttle, cap and failures, into
-  the mail attachment storage, copied from there and removed whether the copy succeeds or not, so the attachment row and
-  the user's Files stay as they were. The bytes then go through the space's own file ingest (see *Uploads and attach* in
-  `domain-calendar-tasks-and-media.md`).
+- `POST /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` (`mail/mailThreadSpaceCopyRoutes.ts`) with
+  `{ spaceId, projectId }` copies an attachment of a thread linked to that project of a space into it (*Links to a space
+  project*) and answers `{ spaceId, fileItemId }`, the Files item of the space. A user action; no agent tool calls it.
+  The attachment, the link, the user's ownership of the space and the project are checked before the bytes are looked
+  for. Stored bytes are read from the personal storage. Others are fetched as the save fetches them, with its throttle,
+  cap and failures, into the mail attachment storage, copied from there and removed whether the copy succeeds or not, so
+  the attachment row and the user's Files stay as they were. The bytes then go through the space's own file ingest (see
+  *Uploads and attach* in `domain-calendar-tasks-and-media.md`).
 - Agent reads never fetch a body (`mail.search` asks the providers to search only): `mail.thread.get` gives a
   `remote` message's preview as `bodyText` with a `contentNote` saying its content is not downloaded, and the
   answer-expected gate shows it as a preview marked so; a `cached` message is read like a stored one.
@@ -977,21 +979,27 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   removes it. A new owner has no link, because the row is the previous owner's. Archive, trash and restore of the thread
   keep it, a merge keeps one (_Merges and Threads relations_), and it is deleted with its `mail_threads` row.
 - The owner makes a task and copies of attachments in the linked project from the thread
-  (`mail/mailThreadSpaceCopyRoutes.ts`). `POST /api/mail/threads/:threadId/space-tasks` with `{ name, date? }` answers 201
-  `{ spaceId, taskId }`; the copy of an attachment is under *On-demand content and attachments*. Both are personal only
-  and take the space and the project from the stored link, never from the request. What is made is written by the owner,
-  names nothing of the mail, and the personal tenant keeps no reference to it.
+  (`mail/mailThreadSpaceCopyRoutes.ts`). `POST /api/mail/threads/:threadId/space-tasks` with `{ spaceId, projectId,
+  name, date? }` answers 201 `{ spaceId, taskId }`; the copy of an attachment is under *On-demand content and
+  attachments*. Both are personal only and name the space and the project the person was shown, because the link may have
+  been moved on another device or replaced by a merge since. The request goes on only while the stored link names the
+  same two, and the space is entered through that link. What is made is written by the owner, names nothing of the mail,
+  and the personal tenant keeps no reference to it.
   - Refusals, none of which writes anything: 404 for an unknown thread, message or attachment, 409
-    `mail_thread_not_linked` without a link, 404 for a user who is no active member of the linked space any more, 403
+    `mail_thread_not_linked` without a link, 409 `mail_thread_link_changed` for a link that names another space or project
+    than the request, 404 for a user who is no active member of the linked space any more, 403
     `space_owner_required` for one who no longer owns it, 409 `space_project_unavailable` for a project that is trashed,
     gone or hidden by a disabled app module of the space. A Files item of the same bytes that another request is changing
     is 409 `upload_attach_conflict`; the copy may be sent again.
-  - The link is read in a transaction of the personal tenant that ends before the space is entered as its active owner,
-    so a link set or removed in between does not change a request that has read it. The transaction that writes in the
-    space holds the project's row, so the project cannot be trashed before it commits.
+  - The link is read and compared, after the id of a merged thread was resolved, in a transaction of the personal tenant
+    that ends before the space is entered as its active owner and before a stored answer is looked up, so a link set or
+    removed in between does not change a request that has read it. The transaction that writes in the space holds the
+    project's row, so the project cannot be trashed before it commits.
   - The task route takes an `Idempotency-Key`. Its answer is stored in the space, in the transaction that writes the task,
-    so a repeat finds it also when the first answer was lost. The key is the space's: a repeat after the thread was linked
-    to another space makes a task there, one after a link to another project of the same space answers the first task.
+    so a repeat finds it also when the first answer was lost. A repeat after the link was
+    moved is refused like any other request that names the old target. The key is the space's and its recorded request
+    contains the project: repeated with another project of the space it is 400, as any changed request, and with another
+    space it makes a task there.
 - The link and `Threads.project` stand side by side: neither is derived from the other. Triage, project signals, link
   rules, facets, the new-email agent and the mail tools do not read the link.
 
@@ -1453,8 +1461,9 @@ on-demand content and attachment reads and the provider search.
   results and mark. When a live item changed since, or its trash would take along a live item the confirmation did not
   create, such as a subtask or a subpage a member put under it, it is 409 `version_conflict` and nothing changes; an item in the
   trash counts as undone. Like every undo it compares item versions, which a change of the item's page or relations does
-  not raise. A created company, one in the trash included, also loses its relation to the chosen project, because a
-  trashed company keeps it and the project would refuse the next one. When the user does not own the space any more, the
+  not raise. A created company, one in the trash included, first loses its relation to every project the card did not
+  create, by the same rule as in a personal reopen ([agents-approvals-and-ai.md](agents-approvals-and-ai.md), *Undo,
+  reopen, locked states*). When the user does not own the space any more, the
   items stay and `keptItems` names them from the card with the reason `spaceNotOwned`. A new confirmation is a new attempt
   with new items.
 - **Refusals before anything is written**: 404 for a space the user is no active member of, 403 `space_owner_required`

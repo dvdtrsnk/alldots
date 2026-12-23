@@ -8,7 +8,7 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { collectCascadeRows } from "../chokePoint/itemSubtreeAccess.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
-import { assertRelationTargetLinkableWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
+import { assertRelationTargetLinkableWithClient } from "../chokePoint/relationOps.js";
 import { relationTargetBlock } from "../chokePoint/relationTargetState.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
@@ -18,7 +18,7 @@ import { ConflictError, ValidationError } from "../errors.js";
 import { spacePersonalKeys } from "../personalValues/personalWriteGuard.js";
 import { createActionQueueAffinity, type ActionQueueAffinity } from "../scheduler/actions.js";
 import { findProjectVisibleToPerson } from "../scheduler/heartbeatRunScope.js";
-import { COMPANIES_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { requireActiveSpaceOwner } from "../tenancy/membershipsStore.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
@@ -30,6 +30,7 @@ import { requireRelationPropertyId } from "./proposalItemOrigin.js";
 import { projectRelationOf, withProject, type SpaceConfirmPlan } from "./proposalSpaceFit.js";
 import { executeProposalSteps } from "./proposalSteps.js";
 import { withTimesInSpace } from "./spaceConfirmTimes.js";
+import { releaseProjectsOfCreatedCompanies } from "./undoConfirmedProposal.js";
 
 // The transactions a card's confirmation into a space, and its undo, make in the space.
 
@@ -248,13 +249,12 @@ export async function writeSpaceItems(client: PoolClient, write: SpaceConfirmWri
  * Trashes the items a confirmation created, in the caller's transaction of the space. All of them are locked in id order
  * first, after the locks a trash of their database takes before a row. One changed since, or one whose trash would take
  * along a live item the confirmation did not create, refuses with 409 `version_conflict`; one that is in the trash or
- * purged counts as undone. A company, one in the trash too, also loses its relation to the project, which would otherwise
- * refuse the company of the next confirmation.
+ * purged counts as undone. A company among them, one in the trash too, also loses its projects.
  */
 export async function trashSpaceItems(
   client: PoolClient,
   results: readonly ConfirmationResult[],
-  { projectId, userId }: { projectId: string; userId: string },
+  userId: string,
 ): Promise<void> {
   const ids = [...new Set(results.map((result) => result.itemId))].sort();
   const databaseIds = new Map(
@@ -287,21 +287,7 @@ export async function trashSpaceItems(
       });
     }
   }
-  const companies = await getDatabaseByModuleId(client, COMPANIES_MODULE_ID);
-  for (const id of ids) {
-    if (!companies || databaseIds.get(id) !== companies.id) continue;
-    await deleteRelationWithClient(
-      client,
-      {
-        relationPropertyId: await requireRelationPropertyId(client, companies.id, "projects"),
-        callerItemId: id,
-        targetItemId: projectId,
-      },
-      undefined,
-      CONFIRMING_USER_WRITER,
-      userId,
-    );
-  }
+  await releaseProjectsOfCreatedCompanies(client, new Set(ids), userId);
   const queueAffinity = createActionQueueAffinity();
   for (const result of [...results].reverse()) {
     const item = live.get(result.itemId);

@@ -141,7 +141,8 @@ Order inside the caller's transaction:
 - The optimistic-concurrency token is `items.version` (a `bigint`, sent as a decimal string
   `version` on every item read and write result). Every write that advances `updated_at`
   (`updateItemProperties`, the property-migration rewrites) increments it in the same statement;
-  `computed` writes, trash and restore leave both unchanged. `ifVersion` is compared with the
+  `computed` writes, trash, restore and the derived `lastContact` of a person (`keepVersion`, which only
+  `people/lastContact.ts` passes) leave both unchanged. `ifVersion` is compared with the
   locked row's `version`, never with a timestamp: two writes in one transaction-start millisecond
   still get distinct versions.
 
@@ -837,10 +838,13 @@ How a switched-off module that owns databases closes them to every reader is dec
     each kind it projects. The system writer is not refused, nor is what a hook, a link rule or a cascade writes: a
     `relation.set` checks the caller and the new target it names, and the edge it replaces goes as a consequence of
     the request, so replacing or clearing an edge to a satellite is allowed and its refusal would name an item the
-    actor never mentioned. For an item of Projects, Files, Inbox or Pages, which are the databases a satellite can lie
-    in, the check first takes the switch rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`),
-    as `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
-    write that passed the check and a write that starts after it commits is refused; an item of another database takes
+    actor never mentioned. The undo of a confirmed card removes the edges of a company it created to the projects the
+    card did not create the same way (`deleteConsequentRelationWithClient`): both databases must be open, but of the two
+    items only the company is checked, so a project that is a satellite does not refuse the undo. For an item of
+    Projects, Files, Inbox or Pages, which are the databases a satellite can lie in, the check first takes the switch
+    rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`), as `lockAppModuleSwitchesOfDatabase`
+    does, so a `PATCH /api/app-modules` that disables the app module waits for a write that passed the check and a write
+    that starts after it commits is refused; an item of another database takes
     no lock.
 - **What hangs under a hidden item** (`databaseClosedSql`, `appModuleSatelliteHiddenSql`). A Pages subpage hangs
   under its host item (the `parentItemId` property) and an inline database hangs under the item that owns it
@@ -1065,13 +1069,16 @@ How a switched-off module that owns databases closes them to every reader is dec
   recomputes share). The job lists every person with a relation edge to a transcript (a trashed transcript counts) and
   every trashed person that holds a stored value (the edge may be gone while the person was in the trash), and
   recomputes each in its own transaction through `recomputePersonLastContact`, the one writer of `lastContact`, which
-  writes only when the value changes. The recompute a write queues leaves a trashed person as it is, because the
-  choke point's item update refuses a trashed row; the job's recompute (`includeTrashedPerson`) writes it with
-  `setTrashedItemProperty`, so the Trash list (`GET /api/trash/items` lists a trashed person's properties) never shows
-  the date of a recording the switch hides. Each recompute reads the switch when it runs, so changes made in a row
-  collapse onto the one pending job and the last one decides; a switch change that happens while the job runs queues
-  another. A rolled-back change queues nothing. The write hooks of a transcript queue the recompute of its speakers
-  whether or not the app module is on; while it is off, that recompute ignores the transcript.
+  writes only when the value changes and leaves the person's `version` and `updated_at`, live or trashed, since the
+  value is derived and no edit: a client's `ifVersion` and the undo of a card that created the person stay valid. The
+  hooks, the invalidation and the realtime frame of a live person's write are those of any item update. The recompute a
+  write queues leaves a trashed person as it is, because the choke point's item update refuses a trashed row; the job's
+  recompute (`includeTrashedPerson`) writes it with `setTrashedItemProperty`, so the Trash list (`GET /api/trash/items`
+  lists a trashed person's properties) never shows the date of a recording the switch hides. Each recompute reads the
+  switch when it runs, so changes made in a row collapse onto the one pending job and the last one decides; a switch
+  change that happens while the job runs queues another. A rolled-back change queues nothing. The write hooks of a
+  transcript queue the recompute of its speakers whether or not the app module is on; while it is off, that recompute
+  ignores the transcript.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`. While Transcripts is off that includes the recording cards and the Event and

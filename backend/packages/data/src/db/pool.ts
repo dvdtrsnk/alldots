@@ -443,6 +443,26 @@ export function retryingTransientConflicts<T>(fn: () => Promise<T>): Promise<T> 
   return transientConflictRetry.run(true, fn);
 }
 
+const commitErrors = new WeakSet<object>();
+
+/**
+ * `true` for the error a `withTransaction` rejected with because its `COMMIT` failed, whether the connection or the
+ * database reported it: the transaction may be committed all the same, so a cleanup after it must leave what a
+ * committed row could name.
+ */
+export function isCommitOutcomeUnknown(error: unknown): boolean {
+  return typeof error === "object" && error !== null && commitErrors.has(error);
+}
+
+async function commitTransaction(client: PoolClient): Promise<void> {
+  try {
+    await client.query("COMMIT");
+  } catch (error) {
+    if (typeof error === "object" && error !== null) commitErrors.add(error);
+    throw error;
+  }
+}
+
 /**
  * The only sanctioned way to open a transaction: `runAfterCommit` callbacks are keyed on the client and only
  * this fires or discards them. Sets `app.tenant_id` locally after `BEGIN` and flushes search jobs before
@@ -507,7 +527,7 @@ async function runTransaction<T>(
       }
       await flushSearchJobs(client, owner);
       for (const flush of owner.preCommitFlushes.values()) await flush(client);
-      await client.query("COMMIT");
+      await commitTransaction(client);
       const callbacks = afterCommitCallbacks.get(client);
       afterCommitCallbacks.delete(client);
       if (callbacks) {

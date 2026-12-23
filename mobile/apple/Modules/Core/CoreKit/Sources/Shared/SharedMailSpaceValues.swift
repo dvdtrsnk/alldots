@@ -43,6 +43,7 @@ extension SharedSDK.MailSpaceRefusal {
         case .notOwner: .notOwner
         case .projectUnavailable: .projectUnavailable
         case .notLinked: .notLinked
+        case .linkChanged: .linkChanged
         }
     }
 }

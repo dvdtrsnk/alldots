@@ -610,6 +610,11 @@ export interface UpdateItemWithClientOptions extends AssertWritablePropertiesOpt
    * `recordObservedMailMessageFlags` already derives the sync state for it.
    */
   skipMailDesiredStateRecording?: boolean;
+  /**
+   * Leaves the item's `version` and `updated_at` as they are, for a derived value that is no edit of the item: a
+   * client's `ifVersion` and the undo of a confirmation stay valid. Set only by People's `lastContact`.
+   */
+  keepVersion?: boolean;
 }
 
 /**
@@ -736,6 +741,7 @@ export async function updateItemWithClient(
     itemId: input.itemId,
     propertiesPatch,
     ifVersion: input.ifVersion,
+    keepVersion: options.keepVersion,
   });
   const ownWriteCount = itemsStore.itemPropertyWriteCount(client, written.databaseId, written.id);
   // A user or agent write that changes a linked value ends its link here. An agent under a run asks

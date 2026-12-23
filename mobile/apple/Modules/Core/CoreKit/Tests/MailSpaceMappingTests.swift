@@ -113,7 +113,8 @@ final class MailSpaceMappingTests: XCTestCase {
             (.notFound, .notFound),
             (.notOwner, .notOwner),
             (.projectUnavailable, .projectUnavailable),
-            (.notLinked, .notLinked)
+            (.notLinked, .notLinked),
+            (.linkChanged, .linkChanged)
         ]
         XCTAssertEqual(reasons.count, CoreKit.MailSpaceRefusal.allCases.count)
         for (kotlin, swift) in reasons {

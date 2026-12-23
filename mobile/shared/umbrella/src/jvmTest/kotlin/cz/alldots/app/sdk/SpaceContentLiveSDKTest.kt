@@ -29,7 +29,6 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import java.net.ServerSocket
-import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -119,7 +118,6 @@ private class SpaceServer {
 class SpaceContentLiveSDKTest {
     private val server = SpaceServer()
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
-    private val dataDirectory = Files.createTempDirectory("alldots-space-content-live").toFile()
     private val closers = mutableListOf<() -> Unit>()
 
     @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -128,7 +126,6 @@ class SpaceContentLiveSDKTest {
         closers.forEach { it() }
         Dispatchers.resetMain()
         server.stop()
-        dataDirectory.deleteRecursively()
     }
 
     private fun open(sdk: HomeSDK): OverviewViewModel {
@@ -139,7 +136,7 @@ class SpaceContentLiveSDKTest {
 
     @Test fun `the overview of a space loads its databases and pinned projects through the space route`() =
         runBlocking<Unit> {
-            val sdk = HomeSDK(sessionStorage = storage, dataDirectory = dataDirectory.path)
+            val sdk = HomeSDK(sessionStorage = storage)
             val overview = open(sdk)
 
             val shown = withTimeout(SPACE_WAIT_MILLIS) { overview.state.first { it.phase == OverviewPhase.CONTENT } }
@@ -158,7 +155,7 @@ class SpaceContentLiveSDKTest {
 
     @Test fun `the agent of a project and its run are read in the space by what the member's role allows`() =
         runBlocking<Unit> {
-            val space = HomeSDK(sessionStorage = storage, dataDirectory = dataDirectory.path).space(OWN_SPACE)
+            val space = HomeSDK(sessionStorage = storage).space(OWN_SPACE)
             val agent = space.projectAgentViewModel("p1").also { closers += it::close }
             val run = space.runViewModel("r1", null).also { closers += it::close }
 
@@ -176,7 +173,7 @@ class SpaceContentLiveSDKTest {
 
     @Test fun `a space that answers not found and is gone from the list is lost and its screens are told`() =
         runBlocking<Unit> {
-            val sdk = HomeSDK(sessionStorage = storage, dataDirectory = dataDirectory.path)
+            val sdk = HomeSDK(sessionStorage = storage)
             val overview = open(sdk)
             withTimeout(SPACE_WAIT_MILLIS) { overview.state.first { it.phase == OverviewPhase.CONTENT } }
             val before = sdk.space(OWN_SPACE)
@@ -190,7 +187,7 @@ class SpaceContentLiveSDKTest {
             withTimeout(SPACE_WAIT_MILLIS) { lost.await() }
             assertNotSame(before, sdk.space(OWN_SPACE))
             // The membership check of the missing space reads the list once. The collection screen's role reads it too,
-            // unless it finds the list that check kept.
+            // which may not have reached the server yet.
             assertTrue(server.asked.count { it == "/api/spaces" } in 1..2, "${server.asked}")
             assertTrue("/api/overview" !in server.asked)
         }

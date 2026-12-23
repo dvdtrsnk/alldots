@@ -6,6 +6,7 @@ import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { createBlob } from "../../blobs/blobsStore.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
+import { createItemWithClient } from "../../chokePoint/itemWrites.js";
 import * as itemsStore from "../../chokePoint/itemsStore.js";
 import * as propertiesStore from "../../chokePoint/propertiesStore.js";
 import * as relationsStore from "../../chokePoint/relationsStore.js";
@@ -90,7 +91,11 @@ function inTenant<T>(p: Pipeline, work: (client: PoolClient) => Promise<T>): Pro
   return runInTenant(p.tenant, () => withTransaction(pool, work));
 }
 
-async function createTaskType(p: Pipeline, name = "Task"): Promise<string> {
+async function createTaskType(
+  p: Pipeline,
+  name = "Task",
+  targetDatabase: "tasks" | "companies" = "tasks",
+): Promise<string> {
   const type = await inTenant(p, (client) =>
     createInboxTypeWithClient(client, {
       inboxItemTypesDatabaseId: p.typesId,
@@ -98,7 +103,7 @@ async function createTaskType(p: Pipeline, name = "Task"): Promise<string> {
       emoji: "x",
       status: "active",
       processingMethod: "database",
-      targetDatabase: "tasks",
+      targetDatabase,
     }),
   );
   return type.id;
@@ -166,6 +171,40 @@ async function confirmedTaskItem(p: Pipeline, text = "Buy milk") {
   );
   const taskId = z.string().parse(confirmed.properties.resultItemId);
   return { ...proposed, taskId };
+}
+
+/** An item whose confirmed card created a company in an existing project. */
+async function confirmedCompanyItem(p: Pipeline) {
+  const projectId = await inTenant(p, async (client) => {
+    const projects = await getDatabaseByModuleId(client, "projects");
+    if (!projects) throw new Error("The Projects database was not seeded");
+    return (await createItemWithClient(client, { databaseId: projects.id, properties: { name: "Garden" } })).id;
+  });
+  const company: ComputeAlldotsProposalFn = async () => ({
+    properties: { name: "Seeds Ltd" },
+    relations: { projects: [projectId] },
+  });
+  const itemId = await capture(p, "Seeds Ltd", await createTaskType(p, "Company", "companies"));
+  await tick(p, itemId, company);
+  const confirmCard = async () => {
+    const card = await requireCard(p, itemId);
+    const confirmed = await inTenant(p, (client) =>
+      confirmProposalWithClient(client, { processingProposalsDatabaseId: p.proposalsId }, card.id),
+    );
+    return z.string().parse(confirmed.properties.resultItemId);
+  };
+  return { itemId, projectId, company, confirmCard, companyId: await confirmCard() };
+}
+
+/** The companies of a project, in the trash or not. */
+async function companiesOf(projectId: string): Promise<string[]> {
+  const { rows } = await admin.query<{ id: string }>(
+    `SELECT c.id FROM items c JOIN databases d ON d.id = c.database_id AND d.owner_module_id = 'companies'
+       JOIN item_relations r ON r.item_a = c.id OR r.item_b = c.id
+      WHERE $1 IN (r.item_a, r.item_b)`,
+    [projectId],
+  );
+  return rows.map((row) => row.id);
 }
 
 /** Live or trashed, so a test can tell a trashed item from one that never existed. */
@@ -306,6 +345,20 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
       expect(answer).toEqual({ status: 200, body: { itemId } });
       expect((await anyItem(p, taskId)).deletedAt).not.toBeNull();
       expect((await requireCard(p, itemId)).properties.status).toBe("computing");
+    });
+
+    it("frees the project of a company the confirmation created, for the card of the edited item", async () => {
+      const { itemId, projectId, company, confirmCard, companyId } = await confirmedCompanyItem(p);
+      expect(await companiesOf(projectId)).toEqual([companyId]);
+
+      await edit(p, itemId, { text: "Seeds Ltd, the garden's supplier" });
+
+      expect((await anyItem(p, companyId)).deletedAt).not.toBeNull();
+      expect(await companiesOf(projectId)).toEqual([]);
+      await tick(p, itemId, company);
+      const nextCompanyId = await confirmCard();
+      expect(nextCompanyId).not.toBe(companyId);
+      expect(await companiesOf(projectId)).toEqual([nextCompanyId]);
     });
   });
 
@@ -531,6 +584,15 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
       await tick(p, itemId, taskNamed("unused"));
       expect((await anyItem(p, cardId)).properties.status).toBe("rejected");
       expect(await openCardIds(p)).not.toContain(cardId);
+    });
+
+    it("frees the project of a company the confirmation created", async () => {
+      const { itemId, projectId, companyId } = await confirmedCompanyItem(p);
+
+      await remove(p, itemId);
+
+      expect((await anyItem(p, companyId)).deletedAt).not.toBeNull();
+      expect(await companiesOf(projectId)).toEqual([]);
     });
 
     it("discards a proposed card with its item", async () => {

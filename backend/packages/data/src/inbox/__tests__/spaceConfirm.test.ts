@@ -27,6 +27,7 @@ import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { holdTransaction } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
 import { losingAnswerOfCommit, runningAfterCommit } from "../../testSupport/lostConnection.js";
+import { handlePeopleLastContactRecomputeTask } from "../../people/lastContact.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import type { ItemRow } from "../../types.js";
 import { SPACE_CONFIRM_DATABASES } from "../proposalSpaceFit.js";
@@ -1234,6 +1235,27 @@ describe("confirming an Inbox card into a space", () => {
         expect(await isLive(second!)).toBe(true);
       },
     );
+
+    it.each([
+      ["a personal tenant", () => undefined, () => owner.tenantId],
+      ["a space", () => ({ spaceId, projectId: garden }), () => spaceId],
+    ])("is not refused by the last contact a job set on the created person in %s", async (_name, space, tenantOf) => {
+      const { cardId } = await newCard("events", {
+        ...PLANTING,
+        operations: PLANTING.operations?.map((step) =>
+          step.alias === "event" ? { ...step, properties: { name: "Planting", date: "2020-12-28" } } : step,
+        ),
+      });
+      await confirm(cardId, { space: space() });
+      const person = (await writtenItems(tenantOf())).find((item) => item.module === "people");
+      if (!person) throw new Error("The card created no person");
+      await runInTenant(tenantOf(), () => handlePeopleLastContactRecomputeTask(pool, { personId: person.id }));
+      expect((await anyItem(tenantOf(), person.id)).properties.lastContact).toBe("2020-12-28");
+
+      expect(await reopen(cardId)).toMatchObject({ keptItems: [], item: { properties: { status: "proposed" } } });
+
+      expect((await anyItem(tenantOf(), person.id)).deletedAt).not.toBeNull();
+    });
 
     it("counts an item a member trashed as undone", async () => {
       const { cardId } = await newCard("events", PLANTING);

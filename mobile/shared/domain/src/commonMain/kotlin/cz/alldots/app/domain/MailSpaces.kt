@@ -43,7 +43,10 @@ interface MailSpaceRepository {
 
     suspend fun unlink(threadId: String): RepositoryResult<MailSpaceOutcome<Unit>>
 
-    /** Makes [task] in the project [project] the thread is linked to and answers the id of the task. */
+    /**
+     * Makes [task] in the project [project] the thread is linked to and answers the id of the task. The server refuses
+     * it when the thread is linked to another project ([MailSpaceRefusal.LINK_CHANGED]).
+     */
     suspend fun createTask(
         threadId: String,
         project: MailSpaceProject,
@@ -52,7 +55,8 @@ interface MailSpaceRepository {
 
     /**
      * Copies the attachment [attachmentId] of the message [emailId] into the files of the project [project] its thread
-     * is linked to and answers the id of the Files item. The server may have to ask the mail provider for the bytes.
+     * is linked to and answers the id of the Files item, refused like [createTask]. The server may have to ask the mail
+     * provider for the bytes.
      */
     suspend fun copyAttachment(
         emailId: String,

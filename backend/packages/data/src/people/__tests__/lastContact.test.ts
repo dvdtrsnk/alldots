@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Notification, Pool, PoolClient } from "pg";
 import { DateTime } from "luxon";
+import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES, enqueueJob, runOnce, type TaskList } from "@alldots/queue";
 import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.js";
@@ -209,6 +210,12 @@ async function storedItem(tenant: string, itemId: string): Promise<{ row: unknow
   if (!stored) throw new Error("item not found");
   return stored;
 }
+
+const storedRowSchema = z.object({
+  version: z.number(),
+  updated_at: z.string(),
+  properties: z.record(z.string(), z.unknown()),
+});
 
 async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -919,6 +926,52 @@ describe("People lastContact (issue #1660)", () => {
     expect(effects).toEqual({ invalidations: [], jobInserts: [] });
     expect(await storedItem(tenantA, person)).toEqual(before);
     expect(await allQueuedJobs()).toEqual([]);
+  });
+
+  it.each([
+    ["live", false],
+    ["trashed", true],
+  ])("a recompute sets the date of a %s person and leaves its version and updated_at", async (_name, trashed) => {
+    const c = await catalog(tenantA);
+    const person = await createPerson(tenantA, c);
+    const date = dayFromToday(-5);
+    await linkEvent(tenantA, c, await createEvent(tenantA, c, date), person);
+    if (trashed) await runInTenant(tenantA, () => chokePoint.softDeleteItem(c.peopleId, person));
+    await discardQueuedJobs();
+    const before = storedRowSchema.parse((await storedItem(tenantA, person)).row);
+
+    const effects = await observeEffects(() =>
+      runInTenant(tenantA, () => recomputePersonLastContact(pool, person, { includeTrashedPerson: trashed })),
+    );
+
+    const after = storedRowSchema.parse((await storedItem(tenantA, person)).row);
+    expect(before.properties).not.toHaveProperty("lastContact");
+    expect(after).toEqual({ ...before, properties: { ...before.properties, lastContact: date } });
+    // A live person's change still reaches the open clients; the write of a trashed row runs no hook.
+    expect(effects.invalidations.flatMap((event) => ("itemId" in event ? [event.itemId] : []))).toEqual(
+      trashed ? [] : [person],
+    );
+  });
+
+  it("a member's edit after the recompute raises version and updated_at", async () => {
+    const c = await catalog(tenantA);
+    const person = await createPerson(tenantA, c);
+    await linkEvent(tenantA, c, await createEvent(tenantA, c, dayFromToday(-5)), person);
+    await runRecomputes();
+    const before = storedRowSchema.parse((await storedItem(tenantA, person)).row);
+
+    await runInTenant(tenantA, () =>
+      chokePoint.updateItem({
+        databaseId: c.peopleId,
+        itemId: person,
+        propertiesPatch: { phones: "777" },
+        ifVersion: String(before.version),
+      }),
+    );
+
+    const after = storedRowSchema.parse((await storedItem(tenantA, person)).row);
+    expect(after.version).toBe(before.version + 1);
+    expect(Date.parse(after.updated_at)).toBeGreaterThan(Date.parse(before.updated_at));
   });
 
   it("a recompute of a trashed person is a no-op that leaves the trashed row as it is", async () => {

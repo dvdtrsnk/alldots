@@ -755,6 +755,7 @@
         "mail.space.picker.title",
         "mail.space.project.unavailable",
         "mail.space.project.unnamed",
+        "mail.space.refusal.linkChanged",
         "mail.space.refusal.notFound",
         "mail.space.refusal.notLinked",
         "mail.space.refusal.notOwner",
