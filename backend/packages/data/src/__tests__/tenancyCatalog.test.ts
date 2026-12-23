@@ -94,6 +94,7 @@ const TENANT_TABLES = [
   "semp_threads",
   "semp_messages",
   "semp_message_speech",
+  "semp_space_handoffs",
   "value_links",
   "value_link_sources",
   "item_origins",

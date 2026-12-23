@@ -88,6 +88,7 @@ import { handleMcpRunCredentialExpirySweepTask } from "./mcp/mcpRunCredentialExp
 import { handleMcpServerSyncTask } from "./mcp/mcpSync.js";
 import { handleSempProblemsPruneTask } from "./semp/sempProblemsPrune.js";
 import { handleSempThreadTitle } from "./semp/sempThreadTitle.js";
+import { handleSempSpaceHandoffReportTask } from "./semp/sempSpaceHandoffReport.js";
 import { handleAgentRunEventsRetentionTask } from "./agentRuns/agentRunEventsRetention.js";
 import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsPrune.js";
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
@@ -409,6 +410,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: async (payload) => {
       if (aiGateway) await handleSempThreadTitle(pool, requireStringPayloadField(payload, "threadId"), aiGateway);
+    },
+    [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: async (payload) => {
+      await handleSempSpaceHandoffReportTask(pool, payload);
     },
     [CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]: async () => {
       await handleQueueFailedJobsPruneTask(pool);

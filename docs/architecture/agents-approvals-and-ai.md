@@ -59,7 +59,8 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
    other user-owned state.
 4. `page.insert`: additive, blocks authored `ai_agent`.
 5. Module agent tools classified `approval: "none"` (reads, writes through non-destructive generic operations, drafts
-   nothing sends, and the guarded `heartbeat.trigger` on the run's own project).
+   nothing sends, the guarded `heartbeat.trigger` on the run's own project, and `space.agentRun.start`, which starts one
+   run in a space the chat's person owns; what that run writes obeys this list in the space) (*Handing work to a space*).
 
 ### Destructive generic operations
 
@@ -618,6 +619,32 @@ The project set on a mail thread never takes part in a send decision.
 - `withSavepoint` (`backend/packages/data/src/db/pool.ts`) discards the after-commit callbacks, keyed callbacks and
   search jobs queued inside a failed step; any new transaction-level queue must be restored by it.
 - `raiseProblem` validates a project reference against the tenant's Projects database inside its conditional insert.
+
+### Handing work to a space
+
+A Semp chat reaches a project of a shared space only by handing its agent a task
+(`backend/packages/data/src/semp/sempSpaceHandoffTools.ts`). The agent works in the space with the space's own tools and
+grants, as any run of the space does (*Agents of a space project*).
+
+- **Who.** `space.project.list`, `space.agentRun.start` and `space.agentRun.get` are offered to a run on a `chat` thread
+  of a personal tenant (`findSpaceHandoffCaller`) and to no other: not on an `item` or `tick` thread, not in a space, not
+  over `/mcp`. Their handlers check the same and refuse. The person is the run's actor, and only spaces whose active
+  owner they are answer: every read and the start hold their membership `FOR SHARE` in the space's scope. A space they do
+  not own, an unknown one and an unknown or trashed project are one refusal, which leaves no record and no run.
+- **Start.** Three transactions, none over two tenants: the record in `semp_space_handoffs` (`starting`), the run in the
+  space with its `agentRun` job on the space's agent lane, and the run's id on the record (`running`). The run carries
+  the record's id in `agent_runs.handoff_id`, and its `task` is what Semp wrote, which the members of the space can read.
+  When the second transaction does not commit, the record is removed. A process that dies between the first two leaves a
+  `starting` record without a run.
+- **Report.** The transaction that ends a run with a `handoff_id` queues `sempSpaceHandoffReport` in the space
+  (`finishAgentRun`), however the run ends. The job reads the outcome in the space and, in one transaction of the
+  personal tenant of the run's actor, closes the hand-off and inserts one `system` message, `handoff.outcome.done` or
+  `handoff.outcome.error`, whose parameters name the space, the project and the run and carry the result, cut at 2000
+  characters, or the error code. A closed hand-off is not reported again. A hand-off the actor's tenant does not hold is
+  reported nowhere: its thread was deleted, or the space has another owner since, who became the run's actor.
+- **After the report.** Nothing starts a turn, and the message is not part of the model's history; Semp reads an outcome
+  with `space.agentRun.get`, which answers one hand-off of the run's own thread, or its ten latest, from the space, and
+  nothing of a space the person no longer owns.
 
 ## Agents of a space project
 

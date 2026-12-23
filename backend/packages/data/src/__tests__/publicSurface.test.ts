@@ -585,6 +585,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "getAgentRunReplyOutcome",
   "getAgentRunUsage",
   "getAgentRunsByIds",
+  "getAgentRunsOfHandoffs",
   "getAiUsageReport",
   "getAiUsageSummary",
   "getAiWindowResetInstant",

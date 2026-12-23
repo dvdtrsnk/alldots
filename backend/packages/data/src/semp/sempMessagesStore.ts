@@ -199,6 +199,41 @@ export async function insertApprovalOutcomeSystemMessage(
   requireAffectedRows(result, `updating thread '${threadId}' activity`);
 }
 
+/** `system_params` of the message that tells a chat how its hand-off to a space ended. */
+export interface HandoffOutcomeParams {
+  spaceId: string;
+  spaceName: string | null;
+  projectItemId: string;
+  /** `null` when the project has no name or is trashed. */
+  projectName: string | null;
+  agentRunId: string;
+  /** With the outcome `done`. */
+  result?: string;
+  /** With the outcome `error`. */
+  errorCode?: AgentRunErrorCode;
+}
+
+export async function insertHandoffOutcomeSystemMessage(
+  client: PoolClient,
+  threadId: string,
+  outcome: "done" | "error",
+  params: HandoffOutcomeParams,
+): Promise<void> {
+  const createdAt = await allocateSempMessageTimestamp(client, threadId);
+  const { rows } = await client.query<{ tenant_id: string }>(
+    `INSERT INTO semp_messages (thread_id, role, system_key, system_params, created_at)
+     VALUES ($1, 'system', $2, $3::jsonb, $4::timestamptz) RETURNING tenant_id`,
+    [threadId, `handoff.outcome.${outcome}`, JSON.stringify(params), createdAt],
+  );
+  const { tenant_id: tenantId } = requireSingleRow(rows, "inserting hand-off outcome message");
+  const touched = await client.query(
+    "UPDATE semp_threads SET last_activity_at = GREATEST(last_activity_at, now()) WHERE id = $1",
+    [threadId],
+  );
+  requireAffectedRows(touched, `updating thread '${threadId}' activity`);
+  publishSempThreadInvalidation(client, tenantId, threadId);
+}
+
 export class SempRetryNotLatestError extends ChokePointError {
   constructor() {
     super(409, "retry_not_latest", "Only the latest failed or incomplete reply of a thread can be retried");

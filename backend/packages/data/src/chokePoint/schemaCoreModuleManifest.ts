@@ -28,6 +28,14 @@ export {
   heartbeatSetEnabledArgsSchema,
 } from "../scheduler/heartbeatWriteAgentTools.js";
 export {
+  createSpaceProjectListTool,
+  createSpaceAgentRunStartTool,
+  createSpaceAgentRunGetTool,
+  spaceProjectListArgsSchema,
+  spaceAgentRunStartArgsSchema,
+  spaceAgentRunGetArgsSchema,
+} from "../semp/sempSpaceHandoffTools.js";
+export {
   createRegisterPushSubscriptionRouteHandler,
   createRevokePushSubscriptionRouteHandler,
 } from "../push/pushRouteHandlers.js";
@@ -72,6 +80,9 @@ export { createProjectAgentSummaryRouteHandler } from "../mcp/projectAgentSummar
  * limited to the run's own project. `heartbeat.create`/`update`/`setEnabled` are `requiresApproval`:
  * the handler runs once after approval, and each `snapshotExport`'s canonical JSON is compared again
  * before it runs (`heartbeatWriteAgentTools.ts`).
+ *
+ * The `space.*` tools (`sempSpaceHandoffTools.ts`) declare no `capability` either: `resolveModuleAgentToolsForRun`
+ * offers them only to a run on a chat thread of a personal tenant, and their handlers refuse every other run.
  *
  * `capabilities` registers `CAPABILITY_IDS`, the values generic operations' `requiresCapability` is
  * keyed against. Page capabilities are excluded from automatic project-agent grants; human MCP
@@ -133,6 +144,27 @@ export const manifest: ModuleManifest = {
       riskClass: "write",
       requiresApproval: true,
       snapshotExport: "createHeartbeatSetEnabledSnapshot",
+    },
+    {
+      name: "space.project.list",
+      handlerExport: "createSpaceProjectListTool",
+      argumentSchemaExport: "spaceProjectListArgsSchema",
+      approval: "none",
+      riskClass: "read",
+    },
+    {
+      name: "space.agentRun.start",
+      handlerExport: "createSpaceAgentRunStartTool",
+      argumentSchemaExport: "spaceAgentRunStartArgsSchema",
+      approval: "none",
+      riskClass: "write",
+    },
+    {
+      name: "space.agentRun.get",
+      handlerExport: "createSpaceAgentRunGetTool",
+      argumentSchemaExport: "spaceAgentRunGetArgsSchema",
+      approval: "none",
+      riskClass: "read",
     },
   ],
   // The baseline holds the whole schema of every module that existed before the first release.

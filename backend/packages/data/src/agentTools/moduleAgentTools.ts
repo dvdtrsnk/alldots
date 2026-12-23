@@ -6,6 +6,14 @@ import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { generatePermissionManifest } from "../manifest/permissionManifest.js";
+import { findSpaceHandoffCaller } from "../semp/sempSpaceHandoffsStore.js";
+
+/** Offered only to a run that may hand work off (`findSpaceHandoffCaller`). */
+const SPACE_HANDOFF_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "space.project.list",
+  "space.agentRun.start",
+  "space.agentRun.get",
+]);
 
 function isCallable(value: unknown): value is (...args: unknown[]) => unknown {
   return typeof value === "function";
@@ -48,6 +56,7 @@ export interface ResolvedModuleAgentTool {
  * - `effectiveCapabilities` bounds the project's capabilities (the MCP endpoint passes those its run credential
  *   lists), so a credential without `mail.draft` never gets that capability's tools.
  * - `mcpExposure` (MCP endpoint): a module-owned capability's tool is returned only when its manifest declares `mcp`.
+ * - The tools that reach projects of shared spaces are returned only to a run on a chat thread of a personal tenant.
  */
 export async function resolveModuleAgentToolsForRun(
   pool: Pool,
@@ -57,10 +66,13 @@ export async function resolveModuleAgentToolsForRun(
   effectiveCapabilities?: ReadonlySet<string>,
   options: { includeApprovalGated?: boolean; mcpExposure?: boolean } = {},
 ): Promise<ResolvedModuleAgentTool[]> {
-  const manifest = await withTransaction(pool, async (client) => {
+  const { manifest, handsOffToSpaces } = await withTransaction(pool, async (client) => {
     const run = await getAgentRun(client, runId);
     if (!run || run.projectItemId !== projectItemId) throw new NotFoundError("Run not found");
-    return generatePermissionManifest(client, projectItemId, { moduleRegistry: registry });
+    return {
+      manifest: await generatePermissionManifest(client, projectItemId, { moduleRegistry: registry }),
+      handsOffToSpaces: (await findSpaceHandoffCaller(client, runId)) !== null,
+    };
   });
   const mcpExposure = options.mcpExposure === true;
   const capabilities = new Set(
@@ -75,10 +87,11 @@ export async function resolveModuleAgentToolsForRun(
     )
   ).filter(
     (definition) =>
-      !mcpExposure ||
-      definition.capability === undefined ||
-      isCoreCapability(definition.capability) ||
-      definition.mcp !== undefined,
+      (handsOffToSpaces || !SPACE_HANDOFF_TOOL_NAMES.has(definition.name)) &&
+      (!mcpExposure ||
+        definition.capability === undefined ||
+        isCoreCapability(definition.capability) ||
+        definition.mcp !== undefined),
   );
   const ruleKinds = new Map(
     (await registry.getHeartbeatRuleKindDefinitions()).map((definition) => [
