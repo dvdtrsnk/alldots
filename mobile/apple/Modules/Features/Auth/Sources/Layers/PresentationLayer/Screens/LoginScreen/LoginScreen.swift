@@ -70,12 +70,7 @@ private extension LoginScreen {
     }
 
     var header: some View {
-        VStack(spacing: Theme.Spacing.medium) {
-            AppMark()
-            Text(verbatim: "Alldots")
-                .font(.largeTitle.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-        }
+        AppWordmark().accessibilityAddTraits(.isHeader)
     }
 
     var form: some View {

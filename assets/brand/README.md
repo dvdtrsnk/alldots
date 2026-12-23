@@ -227,7 +227,8 @@ an app that is used all day should read like the device it runs on.
   left and warm sand at the top right that fade into the page. The colors are above; the original is `PaperPattern` in
   the DesignSystem module. On a wide picture let the haze run longer, so that no horizontal edge shows.
 - **Grain.** The covers have a fine paper grain: dots of 0.7 pt, about one for every 9 square points, black on light and
-  white on dark, 2 to 7 % opaque. You feel it more than you see it. The apps have no grain.
+  white on dark, 2 to 7 % opaque. You feel it more than you see it. In the apps only the
+  sign-in screen has a grain, a stronger one.
 - **No pattern of dots.** The name and the logo already speak of dots. A background with a grid of dots, or with any
   other pattern, is too much. Dotted paper belongs to the launch animation only, where it lasts about a second.
 - **Shapes.** Rounded and slightly swollen, like the legs. No sharp corners and no thin outlines.
@@ -240,10 +241,12 @@ an app that is used all day should read like the device it runs on.
 The launch animation is the model for all brand motion (`mobile/apple/Projects/App/Sources/Launch/`, with the timing in
 `LaunchTimeline.swift`):
 
-1. The gold dot is there from the first frame and **never moves**.
+1. The gold dot is there from the first frame and **never moves** while the logo is drawn.
 2. Dotted paper comes out around it, and nine dots grow.
 3. One stroke connects them into the A, and the legs fill behind it.
 4. After 1.8 s the logo is finished and makes way for the content.
+5. When the first screen shows the wordmark, as the sign-in does, the finished logo turns into it: the letters come out
+   of the mark, and the whole wordmark goes to its place on the screen.
 
 Movement is short, soft and has a purpose. It happens once, without sound or haptics, and never keeps anyone waiting:
 the logo stays longer only while there is nothing to show. With reduced motion the logo only fades in and out.
@@ -279,6 +282,7 @@ one pull request that changes all of them:
 | `mobile/apple/Projects/App/Resources/AppIcon.icon`                                | the icon of the Apple apps: outlines and colors          |
 | `mobile/apple/Projects/App/Sources/Launch/LaunchLetter.swift`, `LaunchLogo.swift` | the outline and the colors of the launch animation       |
 | `mobile/apple/Projects/App/Resources/Launch.xcassets`                             | the gold dot and the paper of the launch screen          |
+| `mobile/apple/Modules/Core/DesignSystem/Resources/Mark.xcassets`                  | the wordmark of the Apple apps, made from the PNG here   |
 | `mobile/android/app/src/main/res/drawable/ic_launcher_*.xml`                      | the Android icon and its one-color version               |
 
 `AppIcon.icon` is the reference for the shape and the colors of the mark. If two places differ, it is right.

@@ -43,18 +43,18 @@ final class LaunchCoverTests: XCTestCase {
         XCTAssertFalse(dock.stepsAside, "The cover must go after the logo")
     }
 
-    /// A screen's own mark stays invisible until the logo has reached it, and shows before the cover is gone.
+    /// A screen's own wordmark stays invisible until the logo has reached it, and shows before the cover is gone.
     @MainActor
-    func testTheMarkOfTheScreenShowsOnceTheLogoHasReachedIt() async throws {
+    func testTheWordmarkOfTheScreenShowsOnceTheLogoHasReachedIt() async throws {
         let dock = SempDock()
-        let content = MarkProbe()
+        let content = WordmarkProbe()
         let window = try SceneWindow()
         defer { window.close() }
         try await window.show(content.modifier(LaunchCover(dock: dock)))
-        XCTAssertEqual(content.seen.awaited, [true], "The mark must wait for the logo")
+        XCTAssertEqual(content.seen.awaited, [true], "The wordmark must wait for the logo")
 
         try await eventually { !dock.stepsAside }
-        XCTAssertEqual(content.seen.awaited, [true, false], "The mark must show once the logo is there")
+        XCTAssertEqual(content.seen.awaited, [true, false], "The wordmark must show once the logo is there")
     }
 
     #if os(iOS)
@@ -87,8 +87,8 @@ final class LaunchCoverTests: XCTestCase {
     }
 }
 
-/// A screen with the mark that tells whether the mark waits for the logo.
-private struct MarkProbe: View {
+/// A screen with the wordmark that tells whether it waits for the logo.
+private struct WordmarkProbe: View {
 
     @MainActor
     final class Seen {
@@ -101,7 +101,7 @@ private struct MarkProbe: View {
     private var link
 
     var body: some View {
-        AppMark().onChange(of: link?.isLogoOnItsWay, initial: true) { _, isOnItsWay in
+        AppWordmark().onChange(of: link?.isLogoOnItsWay, initial: true) { _, isOnItsWay in
             seen.awaited.append(isOnItsWay ?? false)
         }
     }
