@@ -18,8 +18,8 @@
 // A copy is left as it is, with its remote state, when it cannot be paired as a whole: the Event or one of its exceptions
 // has a transcript, action items, hosted or completed tasks, files or page content, its invitation has page content, or
 // an exception has no state of the same calendar or no occurrence of the space series with its `recurrenceId`. So is a
-// copy in a calendar through which the member follows the Event already, whatever the binding's role: a binding stands for
-// one remote event, for else the deletion of the second copy would count as the deletion of the Event.
+// copy in a calendar through which the member follows the Event already, whatever the binding's role: under one binding
+// the deletion of the second copy would count as the deletion of the Event. The pairing at the sync does not ask this.
 //
 // After the copies of a UID are paired, the member's other personal Events that look like the space Event get a merge
 // proposal (`eventMergeProposals.ts`); the member's acceptance pairs one of them the same way (`pairMember` with the

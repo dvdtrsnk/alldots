@@ -36,7 +36,9 @@ import {
   remoteEvent,
   runAccountSyncPass,
   runQueuedMergeProposalJobs,
+  runQueuedPairingJobs,
   syncAccountCalendars,
+  syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { countBackendsWaitingForLock, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
@@ -118,7 +120,6 @@ async function pass(person: Person): Promise<void> {
   await runQueuedMergeProposalJobs(admin, pool, person.tenantId);
 }
 
-const idRow = z.object({ id: z.uuid() });
 const countRow = z.object({ n: z.number() });
 
 async function count(sql: string, params: unknown[]): Promise<number> {
@@ -126,13 +127,7 @@ async function count(sql: string, params: unknown[]): Promise<number> {
   return countRow.parse(rows[0]).n;
 }
 
-async function personalEventId(person: Person, remoteId: string): Promise<string> {
-  const { rows } = await admin.query(
-    "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
-    [person.tenantId, remoteId],
-  );
-  return idRow.parse(rows[0]).id;
-}
+const personalEventId = (person: Person, remoteId: string) => syncedEventId(admin, person.tenantId, remoteId);
 
 async function attach(world: World, remoteId = "lunch", privateDetails = false): Promise<string> {
   const result = await attachEventToSpace(pool, {
@@ -537,6 +532,39 @@ describe("a look-alike in a calendar through which its member follows the space 
 
     expect((await spaceItem(eventId)).properties.cancelled).toBe(true);
     expect((await bindingsOf(world, eventId)).map(({ state }) => state)).toEqual(["ended", "ended"]);
+  });
+
+  it("is proposed again, not merged, when the event it was merged with is restored after its settled trash", async () => {
+    const world = await newWorld();
+    const eventId = await attach(world);
+    world.b.fake.putEvent("work", meeting("again"));
+    await pass(world.b);
+    const [merged] = await proposalsOf(world.b);
+    await acceptMergeProposal(pool, world.b.userId, merged?.id ?? "");
+    expect(await bindingsOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVER]);
+    const events = await runInTenant(world.space, () =>
+      withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID)),
+    );
+    const asEditor = <T>(fn: () => Promise<T>) =>
+      runInSpace(world.space, { userId: world.a.userId, role: "editor" }, fn);
+    await asEditor(() =>
+      createChokePoint(pool).softDeleteItem(events?.id ?? "", eventId, world.a.userId, { writerKind: "user" }),
+    );
+    await runInTenant(world.space, () =>
+      handleCalendarBoundEventPushTask(pool, { eventItemId: eventId }, { adapters: world.a.fake.registry() }),
+    );
+    await pass(world.b);
+    expect(await proposalsOf(world.b)).toEqual([]);
+
+    await asEditor(() =>
+      createChokePoint(pool).restoreItem(events?.id ?? "", eventId, world.a.userId, { writerKind: "user" }),
+    );
+    expect(await runQueuedPairingJobs(admin, pool, world.space)).toBeGreaterThan(0);
+
+    expect((await bindingsOf(world, eventId)).filter(({ state }) => state === "active")).toEqual([]);
+    expect(await proposalsOf(world.b)).toMatchObject([
+      { event_item_id: await personalEventId(world.b, "again"), space_event_id: eventId, state: "open" },
+    ]);
   });
 
   it("is proposed when it is in another calendar, and once accepted its deletion ends only its own binding", async () => {

@@ -6,8 +6,8 @@
 //
 // Two triggers look for a match, each with no transaction open: the task `calendarMergeProposals`
 // (`calendarMergeProposalsJob.ts`), queued by the calendar sync for the personal Events a batch created, and the pairing
-// job of a space Event, for the member's personal Events. A binding stands for one copy, so a personal Event in a calendar
-// through which the member already follows the space Event is not proposed.
+// job of a space Event, for the member's personal Events. A personal Event in a calendar through which the member already
+// follows the space Event cannot be merged (`sync/spaceEventPairingJob.ts`), so it is not proposed.
 // Names compare trimmed and ignoring case; the date and the start time (empty for an all-day Event) compare as stored.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";

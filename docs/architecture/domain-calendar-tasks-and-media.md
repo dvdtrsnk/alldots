@@ -525,11 +525,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     (as for the attach), the Invitations item linked to the Event has content on its page, or an exception has no state
     in the same calendar or no occurrence item of the same `recurrenceId` in the space series. Content that commits
     after the plan was read fails the job like any other changed plan, and its retry leaves the copy personal.
-  - **One copy per binding.** A copy also stays personal when the member has an active binding of the Event, in any role,
+  - **One copy per binding.** In this job, the merge proposals' job and an accept a copy also stays personal when the member has an active binding of the Event, in any role,
     through the copy's calendar, and of two copies with the UID in one calendar only one is paired. Two remote events
     under one binding could not be told apart: the deletion of the second would count as the deletion of the Event. The
     rule holds in the plan and in the pairing transaction, where a binding that another pairing committed meanwhile
-    rolls the pairing back; the job's retry then leaves the copy personal.
+    rolls the pairing back; the job's retry then leaves the copy personal. The pairing at the sync does not ask this: a
+    second remote event with the UID in the same calendar joins the binding the member has.
   - An Invitations item linked to the paired Event is deleted and purged with it, and its notifications are resolved.
     Its `status` `accepted`, `tentative` or `declined` becomes the member's `response` on the space Event, written
     before the personal step by the system writer in a space transaction of the member; `pending`, `acknowledged` and
@@ -547,11 +548,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     ids, which the queue retries on failure, so the pass neither makes proposals nor fails with them; the task handles
     the series masters and single Events among them (an exception, and an Event that is trashed, is no candidate). It
     first looks their UIDs up in the member's spaces as the sync does and pairs a match as the pairing job does, the late
-    takeover included; this finds the space Event that was attached, or whose space the member joined, while the pass
-    ran, and the job it queued before the batch committed the copy. Then it looks for a match of those that are still
-    personal. The pairing job, after it paired the
-    copies of a space Event by UID, looks for the member's other personal Events of that Event's day. The space is read
-    as the member, one space at a time; the proposal and its notification are written in one transaction of the
+    takeover included. That covers a space Event that was attached, or whose space the member joined, while the pass ran,
+    when its own pairing job ran before the batch committed the copy. Then it looks for a match of those that are still
+    personal. The pairing job, after it paired the copies of a space Event by UID, looks for the member's other personal
+    Events of that Event's day. The space is read as the member, one space at a time; the proposal and its notification are written in one transaction of the
     member's tenant that reads the membership `FOR SHARE` and writes nothing for a space the member left, nor for a
     space Event the member already follows through the personal Event's calendar (*One copy per binding*).
   - `GET /api/events/:id/merge-proposals` lists the open proposals of a personal Event with the space's and the space

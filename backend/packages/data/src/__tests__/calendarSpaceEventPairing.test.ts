@@ -53,6 +53,7 @@ import {
   runQueuedMergeProposalJobs,
   runQueuedPairingJobs,
   syncAccountCalendars,
+  syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
@@ -246,13 +247,7 @@ async function count(sql: string, params: unknown[]): Promise<number> {
   return countRow.parse(rows[0]).n;
 }
 
-async function personalEventId(person: Person, remoteId: string): Promise<string> {
-  const { rows } = await admin.query(
-    "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
-    [person.tenantId, remoteId],
-  );
-  return idRow.parse(rows[0]).id;
-}
+const personalEventId = (person: Person, remoteId: string) => syncedEventId(admin, person.tenantId, remoteId);
 
 /** What `person` asks for when they attach the personal Event of the remote event `remoteId`. */
 async function attachAs(world: World, person: Person, remoteId: string, privateDetails = false): Promise<string> {
@@ -906,6 +901,21 @@ describe("a space Event that appears after a sync pass looked for its UID", () =
     await runInTenant(world.b.tenantId, () => handleCalendarMergeProposalsTask(pool, { eventItemIds: [copyId] }));
 
     await expectPairedOnce(world, eventId, copy);
+  });
+
+  it("gets its source of truth from the pass's own job when it lost it before the copy came", async () => {
+    const world = await newWorld();
+    let eventId = "";
+    await passMeeting(world, [lunch("lunch-b")], async () => {
+      eventId = await attach(world);
+      await pairings(world);
+      await leaveSpace(pool, world.space, world.a.userId);
+    });
+
+    await proposals(world);
+
+    expect(await copiesOf(world.b)).toEqual({ personal: ["other-b"], bound: ["lunch-b"] });
+    expect(await activeOf(world, eventId)).toEqual([{ who: "b", role: "sourceOfTruth" }]);
   });
 
   it("is paired without a name, which no merge would be proposed for", async () => {

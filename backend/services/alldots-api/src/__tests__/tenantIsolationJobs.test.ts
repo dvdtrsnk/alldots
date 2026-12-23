@@ -1530,7 +1530,8 @@ const cases: Record<string, TaskCase> = {
       const eventsId = await moduleDatabaseId(tenant, "events");
       const eventItemId = await inTenant(tenant, () =>
         withTransaction(pool, async (client) => {
-          // An Event with no source-of-truth binding pairs nothing; its row must come out of the run as it went in.
+          // An Event with no source-of-truth binding pairs nothing; its row must come out of the run as it went in. The
+          // work of this job, the reply and the proposals is in "the calendar copies of a space's members" below.
           const event = await createItemWithClient(client, {
             databaseId: eventsId,
             properties: { name: "Dinner", date: "2026-11-27" },
@@ -3350,7 +3351,7 @@ describe("background task isolation across two tenants: api runtime", () => {
           ).toEqual(COMPLETED);
         const proposed = async () =>
           (
-            await adminPool.query(
+            await adminPool.query<Record<"tenant_id" | "event_item_id" | "space_tenant_id" | "space_event_id", string>>(
               "SELECT tenant_id, event_item_id, space_tenant_id, space_event_id FROM event_merge_proposals WHERE event_item_id = $1",
               [personalId],
             )

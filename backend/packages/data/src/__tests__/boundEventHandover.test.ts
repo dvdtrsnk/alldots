@@ -1303,8 +1303,16 @@ const EVENT_ENDINGS: ReadonlyArray<{ what: string; endEvent: (world: World, even
 ];
 
 describe("an event that ends while b's copy is being paired", () => {
-  /** Runs `pairing` up to the transaction that pairs, which it has planned, then `meanwhile`, then the rest of it. */
-  async function whilePairing(world: World, pairing: () => Promise<void>, meanwhile: () => Promise<void>) {
+  /**
+   * Runs `pairing` up to the transaction that pairs, which it has planned, then `meanwhile`, then the rest of it with
+   * `alongside`.
+   */
+  async function whilePairing(
+    world: World,
+    pairing: () => Promise<void>,
+    meanwhile: () => Promise<void>,
+    alongside = () => Promise.resolve(),
+  ) {
     const calendarsDatabaseId = await databaseId(world.b.tenantId, CALENDARS_MODULE_ID);
     const calendars = await holdTransaction(
       (fn) => runInTenant(world.b.tenantId, fn),
@@ -1319,6 +1327,7 @@ describe("an event that ends while b's copy is being paired", () => {
       calendars.release();
     }
     await calendars.done;
+    await alongside();
     await running;
   }
 
@@ -1350,6 +1359,50 @@ describe("an event that ends while b's copy is being paired", () => {
       expect(await boundStates(world.b)).toBe(0);
     },
   );
+
+  it("keeps the binding when a restore of the trashed event commits while the takeover looks at it", async () => {
+    const world = await newWorld();
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    await pass(world.b);
+    const eventId = await attachedLunch(world, []);
+    let restoring: Awaited<ReturnType<typeof holdTransaction>> | null = null;
+
+    await whilePairing(
+      world,
+      () => joinPairing(world, world.b),
+      async () => {
+        await trash(world, eventId, world.a.userId);
+        await push(world, eventId, world.a.fake.registry());
+        restoring = await holdTransaction(
+          (fn) => runInSpace(world.space, { userId: world.owner.userId, role: "owner" }, fn),
+          pool,
+          (client) =>
+            restoreItemWithClient(
+              client,
+              world.spaceEventsDatabaseId,
+              eventId,
+              createActionQueueAffinity(),
+              undefined,
+              {
+                writerKind: "user",
+              },
+            ),
+        );
+      },
+      async () => {
+        if (restoring === null) throw new Error("The restore did not start");
+        try {
+          await waitForBackendBlockedBy(admin, restoring.pid);
+        } finally {
+          restoring.release();
+        }
+        await restoring.done;
+      },
+    );
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_SOURCE]);
+    expect(await personalEvents(world.b)).toEqual([]);
+  });
 
   it("keeps no binding that b's own pass makes while a trash that found none is not committed", async () => {
     const world = await newWorld();

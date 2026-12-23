@@ -22,6 +22,7 @@ import {
   syncAccountCalendars,
   syncedEventId,
 } from "@alldots/data/testSupport/accountCalendarFixture";
+import { backendPid, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
 import {
   ApprovalRequiredError,
   claimSempMessage,
@@ -647,19 +648,21 @@ describe("an agent's trash of an event and delete of its calendar edge", () => {
     await runOnce({ pgPool: admin, taskList: { [CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE]: approvalExecute } });
   }
 
+  const resultRow = z.object({ execution_status: z.string(), result: z.unknown() });
+
   async function resultOf({ run, requestId }: { run: AgentRunRow; requestId: string }) {
     const request = await admin.query(
       "SELECT execution_status, execution_result_jsonb AS result FROM approval_requests WHERE id = $1",
       [requestId],
     );
-    const outcomes = await admin.query(
+    const outcomes = await admin.query<{ system_key: string }>(
       "SELECT system_key FROM semp_messages WHERE thread_id = $1 AND system_key LIKE 'approval.outcome.%'",
       [run.threadId],
     );
     const jobs = await admin.query("SELECT 1 FROM graphile_worker.jobs WHERE key = $1", [
       `approval-request-execute-${requestId}`,
     ]);
-    return { ...request.rows[0], outcomes: outcomes.rows, jobs: jobs.rowCount };
+    return { ...resultRow.parse(request.rows[0]), outcomes: outcomes.rows, jobs: jobs.rowCount };
   }
 
   /** Whether what the operation removes is still there. */
@@ -684,7 +687,8 @@ describe("an agent's trash of an event and delete of its calendar edge", () => {
     code: string,
   ): Promise<void> {
     const notified = async () =>
-      (await admin.query("SELECT id FROM notifications WHERE tenant_id = $1 ORDER BY id", [tenantId])).rows;
+      (await admin.query<{ id: string }>("SELECT id FROM notifications WHERE tenant_id = $1 ORDER BY id", [tenantId]))
+        .rows;
     const before = await notified();
 
     const { run, error } = await ask(tenantId, projectId, operation, eventId);
@@ -788,13 +792,46 @@ describe("an agent's trash of an event and delete of its calendar edge", () => {
   );
 
   it.each(OPERATIONS)(
-    "ends an approved $operation as a conflict on its first delivery when the member stopped letting others write",
+    "holds nothing of the event while its refusal of $operation waits for a change of the membership",
     async ({ operation }) => {
+      const eventId = await attachOwn(space.editor);
+      const change = await admin.connect();
+      try {
+        await change.query("BEGIN");
+        await change.query("SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE", [
+          space.id,
+          space.editor.userId,
+        ]);
+        const asking = ask(space.id, projectItemId, operation, eventId);
+        try {
+          await waitForBackendBlockedBy(admin, await backendPid(change));
+          const free = await admin.query("SELECT 1 FROM items WHERE id = $1 FOR UPDATE SKIP LOCKED", [eventId]);
+          expect(free.rowCount).toBe(1);
+        } finally {
+          await change.query("ROLLBACK");
+        }
+
+        expect((await asking).error).toMatchObject({ status: 403, code: "calendar_binding_read_only" });
+      } finally {
+        change.release();
+      }
+    },
+  );
+
+  it.each(
+    OPERATIONS.flatMap(({ operation }) => [
+      { operation, when: "after the approval", approveFirst: true },
+      { operation, when: "before the approval", approveFirst: false },
+    ]),
+  )(
+    "ends an approved $operation as a conflict on its first delivery when the member stopped letting others write $when",
+    async ({ operation, approveFirst }) => {
       const eventId = await attachOwn(space.editor);
       await letOthersWrite(space.editor, true);
       const request = await held(operation, eventId);
-      await approve(request.requestId);
+      if (approveFirst) await approve(request.requestId);
       await letOthersWrite(space.editor, false);
+      if (!approveFirst) await approve(request.requestId);
 
       await deliver();
 
