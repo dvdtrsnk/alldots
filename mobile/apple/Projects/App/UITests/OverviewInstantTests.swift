@@ -80,7 +80,9 @@ final class OverviewInstantTests: XCTestCase {
         if element(app, OverviewIdentifiers.profile).waitForExistence(timeout: 20) {
             if usesPreview { leavePreview(app) } else { signOut(app) }
         }
-        XCTAssertTrue(element(app, AuthIdentifiers.email).waitForExistence(timeout: 20), "The sign-in form must show")
+        // Until the launch cover has uncovered the form, it exists, but a tap does not reach it.
+        let form = element(app, AuthIdentifiers.email)
+        XCTAssertTrue(form.wait(for: \.isHittable, toEqual: true, timeout: 20), "The sign-in form must show")
         if usesPreview {
             try pick(AuthIdentifiers.serverEnvironmentPreview, in: app)
             expectSignedIn(app, as: email)

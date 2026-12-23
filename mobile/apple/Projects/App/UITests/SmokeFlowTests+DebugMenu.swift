@@ -109,8 +109,11 @@ private extension SmokeFlowTests {
         for _ in 0..<times { button.tap() }
     }
 
+    /// Empties `field`, once the launch cover has uncovered it: until then it exists, but a tap does not reach it.
     @MainActor
     func clear(_ field: XCUIElement) {
+        let isUncovered = field.wait(for: \.isHittable, toEqual: true, timeout: 10)
+        XCTAssertTrue(isUncovered, "The launch cover must uncover the form")
         field.tap()
         let text = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count))
