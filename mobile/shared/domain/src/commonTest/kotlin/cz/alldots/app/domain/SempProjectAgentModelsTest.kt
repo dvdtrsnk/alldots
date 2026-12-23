@@ -4,15 +4,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SempProjectAgentModelsTest {
-    @Test fun `guidance moves onto a newer version unless both changed the same part`() {
+    @Test fun `each changed part moves onto a newer version unless that one changed it differently`() {
         val from = SempGuidance("Help", "- read", "", "Czech")
-        val typed = from.copy(purpose = "Mine")
+        val typed = from.copy(purpose = "Mine", allowed = "- mine")
         val cases = listOf(
-            from to typed,
-            from.copy(allowed = "- write", general = "Short") to
-                SempGuidance(purpose = "Mine", allowed = "- write", notAllowed = "", general = "Short"),
-            typed.copy(notAllowed = "- delete") to typed.copy(notAllowed = "- delete"),
-            from.copy(purpose = "Theirs") to null,
+            from to SempGuidanceRebase(typed, lost = false),
+            from.copy(general = "Short") to SempGuidanceRebase(typed.copy(general = "Short"), lost = false),
+            typed to SempGuidanceRebase(typed, lost = false),
+            from.copy(allowed = "- write") to SempGuidanceRebase(typed.copy(allowed = "- write"), lost = true),
         )
         for ((onto, expected) in cases) assertEquals(expected, typed.rebased(from, onto), "$onto")
     }

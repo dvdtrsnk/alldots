@@ -329,25 +329,42 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             }
         }
 
-    @Test fun `a part typed over one the answer changed or after an answer that failed keeps its version`() =
+    @Test fun `a typed part that the answer changed too gives way and the other parts are saved`() =
         runTest(dispatcher) {
-            val failure = sempFailure<SempGuidanceSave>()
-            val cases = listOf(
-                Triple(SempSection.ALLOWED, null, SempGuidance("Help", "Mine", "", "Czech")),
-                Triple(SempSection.PURPOSE, failure, SempGuidance("Mine", "- read", "", "Czech")),
-            )
-            for ((section, answer, saved) in cases) {
+            val answered = SempSections("Help", "- read\n- tasks", "", "Czech")
+            for (typed in listOf(listOf(SempSection.ALLOWED), listOf(SempSection.ALLOWED, SempSection.PURPOSE))) {
                 val fake = FakeSempProjectAgentRepository()
-                val vm = answering(fake, answer)
-                vm.onAction(SempProjectAgentAction.SaveSection(section, "Mine"))
+                val vm = answering(fake, null)
+                typed.forEach { vm.onAction(SempProjectAgentAction.SaveSection(it, "Mine")) }
 
                 fake.resolveGate?.complete(Unit)
                 runCurrent()
 
-                assertEquals(saved to "v1", fake.saves.single(), "$section")
-                assertEquals(answer != null, vm.state.value.changeFailed, "$section")
+                val purpose = if (SempSection.PURPOSE in typed) "Mine" else "Help"
+                assertEquals(typed.drop(1).map { "v9" }, fake.saves.map { it.second })
+                assertEquals(answered.copy(purpose = purpose), vm.state.value.sections)
+                assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
+
+                vm.onAction(SempProjectAgentAction.SaveSection(SempSection.ALLOWED, "Again"))
+                runCurrent()
+                assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
                 vm.close()
             }
+        }
+
+    @Test fun `a part typed while a finding could not be answered is saved over the version it was written over`() =
+        runTest(dispatcher) {
+            val fake = FakeSempProjectAgentRepository()
+            val vm = answering(fake, sempFailure())
+            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+
+            fake.resolveGate?.complete(Unit)
+            runCurrent()
+
+            assertEquals(SempGuidance("Mine", "- read", "", "Czech") to "v1", fake.saves.single())
+            assertTrue(vm.state.value.changeFailed)
+            assertEquals("f1", vm.state.value.finding?.id)
+            vm.close()
         }
 
     @Test fun `a page loaded again while a finding is answered shows what the answer gave`() = runTest(dispatcher) {

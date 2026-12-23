@@ -3,22 +3,29 @@ package cz.alldots.app.domain
 /** The four parts of a project's AGENT.md. */
 data class SempGuidance(val purpose: String, val allowed: String, val notAllowed: String, val general: String)
 
+/** Guidance moved onto a newer version; [lost] when a part changed in it gave way to the newer version's. */
+data class SempGuidanceRebase(val guidance: SempGuidance, val lost: Boolean)
+
 /**
- * This guidance, written over [from], as written over [onto]: each part changed here stays and every other part is
- * [onto]'s. `null` when both changed the same part differently.
+ * This guidance, written over [from], as written over [onto]: each part changed here stays, every other part and each
+ * one that both changed differently is [onto]'s.
  */
-fun SempGuidance.rebased(from: SempGuidance, onto: SempGuidance): SempGuidance? {
-    val reads = listOf(SempGuidance::purpose, SempGuidance::allowed, SempGuidance::notAllowed, SempGuidance::general)
-    val parts = reads.mapNotNull { read ->
-        when (read(from)) {
-            read(this) -> read(onto)
-            read(onto) -> read(this)
-            else -> read(this).takeIf { it == read(onto) }
-        }
+fun SempGuidance.rebased(from: SempGuidance, onto: SempGuidance): SempGuidanceRebase {
+    var lost = false
+    fun part(read: (SempGuidance) -> String): String {
+        val mine = read(this)
+        val newer = read(onto)
+        val keeps = mine != read(from) && newer == read(from)
+        if (!keeps && mine != read(from) && mine != newer) lost = true
+        return if (keeps) mine else newer
     }
-    return parts.takeIf { it.size == reads.size }?.let { (purpose, allowed, notAllowed, general) ->
-        SempGuidance(purpose, allowed, notAllowed, general)
-    }
+    val moved = SempGuidance(
+        purpose = part(SempGuidance::purpose),
+        allowed = part(SempGuidance::allowed),
+        notAllowed = part(SempGuidance::notAllowed),
+        general = part(SempGuidance::general),
+    )
+    return SempGuidanceRebase(moved, lost)
 }
 
 /** The guidance with the version it was read at; [updatedAt] is `null` when the project has none yet. */

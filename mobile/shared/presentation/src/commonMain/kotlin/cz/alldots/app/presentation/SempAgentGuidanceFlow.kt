@@ -29,6 +29,9 @@ internal class SempAgentGuidanceFlow(
     var document: SempGuidanceDocument? = null
         private set
     private var unsaved: SempGuidance? = null
+
+    /** A typed part gave way to the version an answer gave, which the page says once nothing waits to be saved. */
+    private var lost = false
     private var finding: SempDriftFinding? = null
     private var writing: Job? = null
 
@@ -58,6 +61,7 @@ internal class SempAgentGuidanceFlow(
         val base = unsaved ?: document?.guidance ?: return
         val changed = base.with(section, text)
         if (changed == base) return
+        if (unsaved == null) lost = false
         unsaved = changed
         if (mayEdit()) retry() else saveFailed()
     }
@@ -92,9 +96,8 @@ internal class SempAgentGuidanceFlow(
     }
 
     /**
-     * Sends the answer and takes the version it gave. A part typed meanwhile moves onto that version, unless it is a
-     * part the version changed too: that one stays written over the older version, so its save meets the newer one as a
-     * conflict.
+     * Sends the answer and takes the version it gave. The parts typed meanwhile move onto that version; one that the
+     * version changed too gives way to it, as in a save that meets newer instructions.
      */
     private suspend fun send(answered: SempDriftFinding, choice: SempDriftChoice) {
         val result = guarded { edit.resolveDrift(projectId, answered, choice, document?.updatedAt) }
@@ -104,14 +107,13 @@ internal class SempAgentGuidanceFlow(
         count.add()
         content?.document()?.let { newer ->
             val moved = document?.let { unsaved?.rebased(from = it.guidance, onto = newer.guidance) }
-            if (unsaved == null || moved != null) {
-                unsaved = moved
-                document = newer
-            }
+            lost = moved?.lost == true
+            unsaved = moved?.guidance?.takeIf { it != newer.guidance }
+            document = newer
         }
         host.update {
             val shown = it.copy(finding = finding?.toFinding(), changeFailed = it.changeFailed || content == null)
-            if (unsaved != null) shown else shown.answered(content, document)
+            if (unsaved != null) shown else shown.answered(content, document, lost)
         }
     }
 
@@ -133,13 +135,17 @@ internal class SempAgentGuidanceFlow(
                 document = content.document
                 if (unsaved == sent) unsaved = null
                 host.update {
-                    if (unsaved == null) it.answered(content, document) else it.copy(saveState = SempSaveState.SAVING)
+                    if (unsaved == null) {
+                        it.answered(content, document, lost)
+                    } else {
+                        it.copy(saveState = SempSaveState.SAVING)
+                    }
                 }
             }
             is SempGuidanceSave.Conflict -> {
                 document = content.current
                 unsaved = null
-                host.update { it.answered(content, document) }
+                host.update { it.answered(content, document, lost) }
             }
             null -> saveFailed()
         }
@@ -156,10 +162,14 @@ private fun SempGuidanceSave.document(): SempGuidanceDocument = when (this) {
     is SempGuidanceSave.Conflict -> current
 }
 
-/** This state after a write that [content] answered, which left the page at [document]. */
-private fun SempProjectAgentState.answered(content: SempGuidanceSave?, document: SempGuidanceDocument?) = copy(
+/** This state after a write that [content] answered, which left the page at [document], with a typed part [lost]. */
+private fun SempProjectAgentState.answered(
+    content: SempGuidanceSave?,
+    document: SempGuidanceDocument?,
+    lost: Boolean,
+) = copy(
     saveState = when (content) {
-        is SempGuidanceSave.Saved -> SempSaveState.SAVED
+        is SempGuidanceSave.Saved -> if (lost) SempSaveState.CONFLICT else SempSaveState.SAVED
         is SempGuidanceSave.Conflict -> SempSaveState.CONFLICT
         null -> SempSaveState.IDLE
     },
