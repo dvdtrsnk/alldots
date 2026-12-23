@@ -526,6 +526,15 @@ describe.each(KINDS)("the push of a change of a %s Event the provider answers as
 
   it("is lost to the deletion while the account lists the calendar", async () => {
     member.fake.deleteEvent("work", "dinner");
+    if (kind === "space") {
+      expect(await push()).toEqual({ kind: "waiting", code: "remoteEventGone" });
+      await expectStays(kind, itemId, "dinner");
+      // The next pass learns nothing of the event: it is not listed, and the provider is unavailable for its read.
+      provider.answers.set("dinner", () => Promise.reject(new CalendarSyncProviderError("providerUnavailable")));
+      expect(await fullPass()).toMatchObject({ kind: "applied" });
+      await expectStays(kind, itemId, "dinner");
+      provider.answers.clear();
+    }
 
     expect(await push()).toMatchObject({ kind: "merged", overwritten: ["name"] });
 

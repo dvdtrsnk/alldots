@@ -33,7 +33,7 @@ import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { failureRecordOf, openCalendarSyncAdapter, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
 import { getBoundEventRemoteStateOfSpaceEvent, resolveCalendarSyncIds } from "./calendarSyncStore.js";
 import { BOUND_EVENT_RESPONSE_PROPERTY_KEY } from "./boundEventReplyHooks.js";
-import { endpointOf } from "./eventPushJob.js";
+import { endpointOf } from "./eventPushEndpoint.js";
 import { occurrenceRecurrenceIdSchema } from "./invitationRespondJob.js";
 import { accountOwnAddresses } from "./syncedInvitations.js";
 

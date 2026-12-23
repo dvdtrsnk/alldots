@@ -10,7 +10,8 @@ import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { hasOccurrenceAt, RESET_SYSTEM_KEYS, resetPatch } from "../occurrenceReset.js";
 import { dayOfStart } from "../syncedEventFields.js";
 import { NOTIFIED_EVENT_FIELD_KEYS } from "./calendarChangeNotifications.js";
-import { deleteEventPushState, deleteEventRemoteStates } from "./calendarSyncStore.js";
+import { deleteEventRemoteStates } from "./calendarSyncStore.js";
+import { deleteEventPushState } from "./eventPushStore.js";
 
 export interface OccurrenceReset {
   /** The occurrence's fields after the reset that a change notification names. */

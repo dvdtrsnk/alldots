@@ -490,10 +490,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     binding and the same member holds another active, `writable` `observer` binding of the Event, a merged copy
     included, only the deleted copy's binding ends, and the oldest such binding becomes the `sourceOfTruth` with the
     ended one's `private_details`. Nothing is written to the space Event, and the other members' bindings stay. Another
-    member's `observer` is never chosen, as that would hide a cancellation. The limits: a deletion synced before the new
-    copy was listed cancels the Event; a push that finds an exception gone before a pass has seen the move cancels that
-    exception; a change of the content made together with the move is not carried over, and the Event keeps its values
-    until the next change on either side.
+    member's `observer` is never chosen, as that would hide a cancellation. A push that meets the deletion before the pass
+    waits for that pass (*Writing a bound Event through*), so it neither cancels the moved Event nor ends a binding. The
+    limits: a deletion synced before the new copy was listed cancels the Event; a change of the content made together
+    with the move, or one whose push still waits when the binding moves to the copy, is not carried over, and the Event
+    keeps its values until the next change on either side.
   - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
     takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth` with the `private_details` of the latest
@@ -706,8 +707,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     the stored state as they are, and the space transaction records the intent as a new revision, which keeps the count
     of its failed attempts, and queues the push, which meets the provider's newer version and merges it. The calendar
     keeps its cursor, so the next pass fetches the change again and applies it when the push ended without merging it.
-    An observer's change is described above. A deletion applies at once, except that an exception set back to its series
-    waits the same way for the push of a change of its occurrence.
+    An observer's change is described above. The deletion of an exception alone waits the same way for the push of a
+    change of its occurrence, which sets it back to its series or cancels it. The deletion of a series master or single
+    Event applies at once. The changes of its items that waited under that binding are then lost, and the member whose
+    calendar it is gets one `calendar_change_overwritten` notification per changed item, by the rules the push has for
+    it: none for an item the provider never had, none for a `timeZone` alone, one per version of the provider's event.
+    The space transaction that cancels the items marks these intents (`eventCancelled`) and queues their pushes; the
+    member's transaction that deletes the states writes the notifications. When the pass ends between the two, the
+    queued push, or the next pass before it deletes these states, writes the same notification, which is stored once. A
+    member who left the space is told nothing.
   - A pass applies the cancellations of exceptions first, then those of series, then the changed series, then the
     exceptions set back to their series, then the new and changed exceptions. So a reset takes the series' new content,
     and a day whose exception the provider replaced ends with the new one. The state of a new
@@ -821,7 +829,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     done in the space. A retry after a failure between the scopes finds the stored base snapshot equal to the Event's
     current fields, sends nothing a second time, and finishes the bookkeeping. A job with nothing to send first reads
     the provider's version (`getEvent`), because a pass that met the waiting change left the provider's own to it: a
-    version that is not the stored one is merged, and a deletion is taken, as in a conflict. A job
+    version that is not the stored one is merged, and a deletion is handled as in a conflict. A job
     whose stored state has no ETag reads it first too, for its write is not conditional. An end the Event rules derived for an event the provider
     has without one is not sent. The fields sent are the Event's, with the member's own `alertMinutes` from the
     snapshot, and `description` and `url` from the snapshot when the binding has private details. A timed Event without
@@ -836,19 +844,36 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     was changed again since the job read it, when that change's own push merges; the merged result is pushed when it
     still differs from the remote, and the member gets a `calendar_change_overwritten` notification in their personal
     tenant when a change of theirs was lost. A provider's version an Event rule refuses settles the intent as `failed`
-    (`invalidEvent`) at once, with nothing written on either side. A remote that was deleted meanwhile is taken as the
-    sync takes a deletion seen through the `sourceOfTruth` binding: for a series master or a single Event of which the
-    member has another copy that qualifies, the binding moves to that copy (*A move between the source member's own
-    calendars*); otherwise the space Event is cancelled and, for a series master or a single Event, every binding of it
-    ends. An exception set back to its series takes the series' content instead, unless its occurrence was changed again
-    since the job read it. When a pass gave the binding another remote event meanwhile (*Pairing at the sync*), the job
-    is queued again and writes to that one, or deletes it when the Event is in the trash. A version the push wrote to an
-    exception that a pass left behind under a new series meanwhile is not stored. The member's notification can be lost
-    when the job fails between the space write and the member's transaction; the retry does not repeat it.
+    (`invalidEvent`) at once, with nothing written on either side.
+  - A remote that was deleted meanwhile: when a pass gave the binding another remote event (*Pairing at the sync*), the
+    job is queued again and writes to that one, or deletes it when the Event is in the trash. For an exception the job
+    reads the provider's series around its day. A series that still has the day sets the exception back to it, unless
+    its occurrence was changed again since the job read it; one without the day, or one that cannot be read, cancels the
+    exception, and the member is told of the lost change. A version the push wrote to an exception that a pass left
+    behind under a new series meanwhile is not stored.
+  - A series master or single Event, or an exception whose series the provider no longer has either, may have moved to
+    another calendar of the member, which only a pass can tell. The push that meets such a deletion for the first time
+    writes nothing in the space: the intent stays `pending` as `remoteEventGone`, with no attempt counted, the member's
+    state of the remote event is marked with the time (`goneSince` in its `base_snapshot`), and a sync of the account is
+    queued. The *Final* step of an applied pass confirms the marks (`goneConfirmed`) that are older than the time from
+    which that pass read the calendars, and the push is queued again after it. A pass of another account, one that began
+    to read before the mark, or a retry of the push leaves it waiting. What the pass did decides: a replacement it gave
+    the binding gets the change; a binding it made the source, or a cancellation, ends the change (*The binding's
+    sync*). A push that meets the deletion with a confirmed mark, its binding still the source and on that remote event,
+    takes it as the sync does, that of an exception as the deletion of its series: the binding moves to the member's
+    other copy that qualifies (*A move between the source member's own calendars*), or the space Event is cancelled,
+    every binding of it ends and the member is told of what was lost, the waiting changes of the series' other items
+    included. A mark ends with the state that carries it, with the next version stored over it and with a pass that
+    reads the remote event again, so a change waits for one such pass at most. When the binding ends with a confirmed
+    mark, the next pass takes the remote event as deleted instead of making it a personal Event.
+  - The changes lost with a cancelled series or single Event, that of the push itself included, are told as a pass tells
+    them (*The binding's sync*), also when the job fails between the space write and the member's transaction. The
+    notification of a conflict or of an exception alone is lost then; the retry does not repeat it.
   - A refused credential or a missing grant leaves the intent `pending` with that error, and no retry can help before
     the member signs in again. Every applied pass of the account queues these intents again (`resumeWaitingBoundPushes`)
     for the Events, trashed ones included, whose active `sourceOfTruth` binding is the member's in a calendar of the
-    pass. The waiting trash of an Event that lost its source is queued by the pass of any member with an active binding
+    pass, once its *Final* step is stored, and those that wait for the pass because their remote event is gone. The
+    waiting trash of an Event that lost its source is queued by the pass of any member with an active binding
     of it: its job reaches no provider, but settles the intent and so ends the bindings that keep the meeting out of the
     members' own calendars.
   - While the personal tenant of the binding's member is not `active`, the job opens no account: it calls no provider,
@@ -1103,14 +1128,17 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   state, for the push to merge against. Each Event runs in a savepoint: a `ValidationError` from an Event rule skips
   that Event. Event writes pass `allowedSystemKeys` for the provider fields and `seriesId` and no `systemOwnerProcess`;
   calendar writes pass `systemOwnerProcess: "calendar"`. An Event whose push is pending (read under its row lock, after
-  the calendar's share lock) is left as it is and its push re-queued: the push merges the provider's change in. After
-  the batches, with no transaction open, the pushes of bound space Events that waited for a new sign-in or grant,
-  or for the member's tenant to be active, are queued, one transaction per space the member belongs to (*Writing a bound
-  Event through*); a space where that fails is logged and left to the next pass. *Final*, under the same checks: the
+  the calendar's share lock) is left as it is and its push re-queued: the push merges the provider's change in. *Final*,
+  under the same checks: the
   cursors of every calendar but one whose changes the next pass has to see again (*The binding's sync*), where a
   calendar the next pass has to fetch in full (*Adapters*) is stored with neither a sync token nor a ctag, also when it
-  holds such a change, the re-queue of the pushes that waited for a new sign-in or grant, the change notifications, the
-  `ok` state (clearing the claim) and the resolution of the account's problem. A pass that ends early (a failure, a
+  holds such a change, the re-queue of the pushes that waited for a new sign-in or grant, or for the series they are a
+  day of (*Write-back*), the confirmation of the bound remote events a push found gone before the pass read the calendars
+  (*Writing a bound Event through*), the change notifications, the
+  `ok` state (clearing the claim) and the resolution of the account's problem. After it, with no transaction open, the
+  pushes of bound space Events that waited for a new sign-in or grant, for the member's tenant to be active or for this
+  pass are queued, one transaction per space the member belongs to; a space where that fails is logged and left to the
+  next pass. A pass that ends early (a failure, a
   stop, a newer claim, an event that became bound) keeps its committed batches and the old cursors, so the next pass
   fetches the same changes and re-applies them by remote id and snapshot without duplicates. The result lists the Events
   added, changed and cancelled and whether this was the account's initial sync, for notifications.
@@ -1150,9 +1178,20 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   provider's rule replaces one changed here, or it ended the series, its list stands alone. The
   merge is applied here as `calendarSync`, then pushed once more; a second refusal is `conflict`. A provider deletion
   wins over a local change: the Event is trashed, or, as an exception set back to its series, takes the series' content.
-  A provider or unexpected failure is retried by the queue and is
-  `failed` after 5 attempts; a write the provider cannot represent is `failed` (`unsupported`) at once; a refused
-  credential or grant keeps the push pending, records the account's status and Semp problem as a failed pass does,
+  A refused write of one day of a series, a new override or an exception date, means that the series changed at the
+  provider, another day of it sent a moment ago included. The attempt is counted, the push stays `pending` as
+  `seriesChanged` and a sync of the account is queued; the version the refusal shows is not stored, so the pass still
+  finds what changed. The next applied pass queues the push again, and the write is built from the series as stored
+  then. When the series lacks the day by then (`hasOccurrenceAt`) or is gone, nothing is sent: a cancellation is done,
+  and a change is settled with the `calendar_change_overwritten` notification. The restore of a day (`restoredDay`,
+  `restoredDayRefused` once refused) is sent all the same while there is a series, also when that lacks the day. A
+  cancellation is a `conflict`, with nothing sent, when another live Event here holds the provider's exception of that
+  day, which it would delete. A newer version stored for the series starts the count of its waiting days again, so any
+  number of them gets through; the fifth refusal without one is a `conflict`, and a provider failure since the first
+  refusal counts as one of the five. A provider or unexpected failure is retried by the queue and is `failed` after 5
+  attempts; a write the
+  provider cannot represent is `failed` (`unsupported`) at once; a refused credential or grant keeps the push pending,
+  records the account's status and Semp problem as a failed pass does,
   and waits for a pass that reaches the provider.
 - **Change notifications** (`calendarChangeNotifications.ts`), collected over the batches and written in the apply's
   final transaction; a pass that ends early writes none of them. Outside the
