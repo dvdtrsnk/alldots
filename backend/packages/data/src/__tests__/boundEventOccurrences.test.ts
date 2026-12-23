@@ -302,6 +302,12 @@ describe("a provider's exception of a bound series", () => {
     });
   });
 
+  /** The source's calendar cancels the day: the exception goes and the series excludes its original start. */
+  const cancelDay = (world: BoundWorld): void => {
+    world.a.fake.deleteEvent("work", `weekly-${DAY}`);
+    world.a.fake.putEvent("work", weekly("weekly", { exceptionDates: [`${DAY}T09:00`] }));
+  };
+
   it("deleted and restored at the source is one occurrence that is not cancelled", async () => {
     const world = await worlds.newWorld();
     const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly"), {
@@ -310,11 +316,12 @@ describe("a provider's exception of a bound series", () => {
     const { id: itemId } = await onlyOccurrence(seriesId);
     const readFeed = await worlds.feedOf(world, world.owner);
 
-    world.a.fake.deleteEvent("work", `weekly-${DAY}`);
+    cancelDay(world);
     await worlds.pass(world.a);
     expect((await onlyOccurrence(seriesId)).properties.cancelled).toBe(true);
     expect(await readFeed()).toContain("STATUS:CANCELLED");
 
+    world.a.fake.putEvent("work", weekly("weekly"));
     world.a.fake.putEvent("work", exceptionOf("weekly", DAY, { place: "Room B" }));
     await worlds.pass(world.a);
     const restored = await onlyOccurrence(seriesId);
@@ -336,7 +343,7 @@ describe("a provider's exception of a bound series", () => {
     const extra = { icalUid: "weekly@provider.example", ...participants(attendee) };
     world.b.fake.putEvent("work", weekly("copy", {}, extra));
     await worlds.pass(world.b);
-    world.a.fake.deleteEvent("work", `weekly-${DAY}`);
+    cancelDay(world);
     await worlds.pass(world.a);
     const cancelled = await onlyOccurrence(seriesId);
     expect(cancelled.properties.cancelled).toBe(true);

@@ -27,6 +27,7 @@ import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, setMembershipRole } from "../tenancy/membershipsStore.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
+import { transitionTenantStatus } from "../tenancy/tenantsStore.js";
 import { updateSpace } from "../tenancy/updateSpace.js";
 import { FakeCalendarProvider, remoteEvent, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
@@ -890,6 +891,37 @@ describe("a push that waited for the member's account", () => {
       expect(await queuedPushes(world)).toEqual([]);
     },
   );
+
+  it("reaches no provider while the source member is suspended, and runs after the first applied pass", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const edited = await worlds.attachRemote(world, a, timed("edited", "Edited"));
+    const trashed = await worlds.attachRemote(world, a, timed("trashed", "Trashed"));
+    const setStatus = (from: "active" | "suspended", to: "active" | "suspended") =>
+      runAsSystem("test", () =>
+        withTransaction(pool, (client) => transitionTenantStatus(client, a.tenantId, [from], to)),
+      );
+    await worlds.writeThrough(world, a, true);
+    await setStatus("active", "suspended");
+    await worlds.edit(world, b, edited, TWO);
+    await trash(world, b, trashed);
+    const before = { writes: a.fake.writes.length, lists: a.fake.listCalls, state: await accountState(a) };
+
+    for (const eventId of [edited, trashed]) {
+      expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "waiting", code: "memberSuspended" });
+    }
+    expect({ writes: a.fake.writes.length, lists: a.fake.listCalls, state: await accountState(a) }).toEqual(before);
+    expect(await queuedPushes(world)).toEqual([]);
+    expect((await worlds.pushes(world)).map((push) => push.status)).toEqual(["pending", "pending"]);
+
+    await setStatus("suspended", "active");
+    await worlds.pass(a);
+    expect(await queuedPushes(world)).toEqual([edited, trashed].sort());
+    expect(await runQueuedPush(world, a, edited)).toEqual({ kind: "sent", operation: "update" });
+    expect(await runQueuedPush(world, a, trashed)).toEqual({ kind: "sent", operation: "delete" });
+    expect(a.fake.event("work", "edited").fields).toMatchObject(TWO);
+    expect(a.fake.events("work").map((event) => event.remoteId)).toEqual(["edited", "unrelated"]);
+  });
 
   it("is queued with the exception of a series whose master is bound", async () => {
     const world = await worlds.newWorld();

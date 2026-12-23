@@ -57,6 +57,20 @@ export function acrossUserTenants<T>(
   });
 }
 
+/**
+ * Whether the user's personal tenant is `active`, read from any scope. `inPersonalTenantScopeOf` opens a suspended one
+ * too, so work that would reach the user's provider accounts asks this first.
+ */
+export function hasActivePersonalTenant(pool: Pool, userId: string): Promise<boolean> {
+  return runDetachedAsSystem("user-personal-tenant", async () => {
+    const { rows } = await pool.query<{ active: boolean }>(
+      "SELECT t.status = 'active' AS active FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = $1",
+      [userId],
+    );
+    return requireSingleRow(rows, "user personal tenant").active;
+  });
+}
+
 /** `work` in the scope of the user's personal tenant, from any scope, with no transaction open. */
 export function inPersonalTenantScopeOf<T>(pool: Pool, userId: string, work: () => Promise<T>): Promise<T> {
   return runDetachedAsSystem("user-personal-tenant", async () =>

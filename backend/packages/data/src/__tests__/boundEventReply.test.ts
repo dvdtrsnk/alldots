@@ -23,6 +23,7 @@ import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
+import { transitionTenantStatus } from "../tenancy/tenantsStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import {
   FakeCalendarProvider,
@@ -340,6 +341,31 @@ describe("an attendee member's response", () => {
 
     expect(await runReply(world, world.b, eventId)).toEqual({ kind: "nothing" });
     expect(world.b.fake.responses).toEqual([]);
+  });
+
+  it("is reported as not sent while the member's account is suspended, and sent once it is active", async () => {
+    const { world, eventId } = await pairedLunch(true);
+    await writeAs(world, world.b, eventId, "declined");
+    const setStatus = (from: "active" | "suspended", to: "active" | "suspended") =>
+      runAsSystem("test", () =>
+        withTransaction(pool, (client) => transitionTenantStatus(client, world.b.tenantId, [from], to)),
+      );
+    const status = await calendarStatus(world.b);
+    const writes = world.b.fake.writes.length;
+
+    await setStatus("active", "suspended");
+    world.b.fake.failNextWrite = new CalendarSyncReauthorizationRequiredError();
+    expect(await runReply(world, world.b, eventId)).toEqual({ kind: "failed", reason: "memberSuspended" });
+    // The refusal still waits for a call: none reached the provider.
+    expect(world.b.fake.failNextWrite).not.toBeNull();
+    expect(world.b.fake.writes).toHaveLength(writes);
+    expect(await calendarStatus(world.b)).toEqual(status);
+    expect(await storedResponse(world, world.b, eventId)).toBe("declined");
+
+    world.b.fake.failNextWrite = null;
+    await setStatus("suspended", "active");
+    expect(await runReply(world, world.b, eventId)).toEqual({ kind: "answered" });
+    expect(world.b.fake.responses).toMatchObject([{ remoteId: "lunch-b", response: "declined" }]);
   });
 
   describe("when the provider does not take it", () => {

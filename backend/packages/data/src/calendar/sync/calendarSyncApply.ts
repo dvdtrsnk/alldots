@@ -21,8 +21,10 @@ import { CALENDAR_MODULE_ID } from "../calendarModuleId.js";
 import { createEventInCalendar } from "../defaultCalendarCreateHook.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { logger } from "../logger.js";
+import { hasOccurrenceAt } from "../occurrenceReset.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "../syncedEventFields.js";
@@ -73,6 +75,7 @@ import {
   type PreparedPass,
   type TrackedCalendarsSnapshot,
 } from "./calendarSyncPass.js";
+import { resetPersonalOccurrence } from "./personalOccurrenceReset.js";
 import { createProperties, providerChanges, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 import {
   claimCalendarSyncPass,
@@ -273,7 +276,8 @@ async function preparePass(
   const notifiedCalendars: NotifiedCalendar[] = [];
   const accountName = textProperty(account.properties, "name") ?? "";
   const memberUserId = await getTenantUserId(client);
-  for (const { calendar, changes, refetch } of input.fetched) {
+  for (const fetched of input.fetched) {
+    const { calendar } = fetched;
     const existing = storedByRemoteId.get(calendar.remoteId);
     const remote = { remoteName: calendar.name, remoteColor: calendar.color, readOnly: calendar.readOnly };
     if (existing) {
@@ -304,7 +308,7 @@ async function preparePass(
           name: textProperty(existing.properties, "name") ?? calendar.name ?? accountName,
         });
       }
-      targets.push({ calendar, changes, refetch, calendarItemId: existing.calendarItemId, notify });
+      targets.push({ ...fetched, calendarItemId: existing.calendarItemId, notify });
       continue;
     }
     const created = await createItemWithClient(
@@ -343,7 +347,7 @@ async function preparePass(
       ctag: null,
     });
     // A calendar new to this pass is in its own first sync: its Events are not news.
-    targets.push({ calendar, changes, refetch, calendarItemId: created.id, notify: false });
+    targets.push({ ...fetched, calendarItemId: created.id, notify: false });
   }
   const listed = new Set(input.fetched.map(({ calendar }) => calendar.remoteId));
   const vanished = stored
@@ -392,7 +396,8 @@ async function preparePass(
         personalUpserts.push(event);
       }
     }
-    changes.push(...boundCancellations(liveById, deletions));
+    const resets = await listResetExceptions(client, target, [...storedEvents, ...boundRows], deleted);
+    changes.push(...boundCancellations(liveById, deletions, resets));
     boundOperations.push(...changes.map((change) => ({ target, change })));
     pairable.push(...pairableEvents(target, personalUpserts, storedIds));
     const personalDeletions = deletions.filter((remoteId) => !liveById.has(remoteId));
@@ -405,7 +410,9 @@ async function preparePass(
           .map((event) => [event.remoteId, event.eventItemId]),
       ),
     );
-    for (const remoteId of personalDeletions) operations.push({ kind: "delete", target, remoteId });
+    for (const remoteId of personalDeletions) {
+      operations.push({ kind: "delete", target, remoteId, isReset: resets.has(remoteId) });
+    }
     for (const event of personalUpserts) {
       if (event.seriesRemoteId === null) operations.push({ kind: "upsert", target, event });
     }
@@ -435,6 +442,29 @@ async function preparePass(
     pairing,
     memberUserId,
   };
+}
+
+/**
+ * The `deleted` exceptions among `states` whose series, as the provider has it, still has the occurrence: the provider
+ * set them back to the series instead of cancelling their day.
+ */
+async function listResetExceptions(
+  client: PoolClient,
+  target: PassTarget,
+  states: readonly Pick<StoredRemoteEvent, "remoteId" | "baseSnapshot">[],
+  deleted: ReadonlySet<string>,
+): Promise<Set<string>> {
+  const resets = new Set<string>();
+  for (const { remoteId, baseSnapshot } of states) {
+    const seriesRemoteId = textProperty(baseSnapshot, "seriesRemoteId");
+    const start = textProperty(snapshotFields(baseSnapshot), EVENT_RECURRENCE_ID_PROPERTY_KEY);
+    if (!deleted.has(remoteId) || seriesRemoteId === null || start === null || deleted.has(seriesRemoteId)) continue;
+    const read = target.exceptionSeries?.get(remoteId);
+    const listed = target.changes.upserts.find((event) => event.remoteId === seriesRemoteId)?.fields;
+    const series = read === undefined ? listed : read;
+    if (series && (await hasOccurrenceAt(client, { ...series }, start))) resets.add(remoteId);
+  }
+  return resets;
 }
 
 /** The items, in id order, of the series and single Events among `states` and of the series of the exceptions there. */
@@ -518,6 +548,22 @@ async function applyBatch(
       if (await hasPendingPush(client, ids, event.eventItemId)) {
         pushesToRequeue.add(event.eventItemId);
         continue;
+      }
+      if (operation.isReset && !event.deleted) {
+        const reset = await resetPersonalOccurrence(client, ids.eventsDatabaseId, event.eventItemId, queueAffinity);
+        if (reset !== null) {
+          outcome.changed.push({ eventItemId: event.eventItemId, calendarItemId, remoteId: operation.remoteId });
+          if (notify && reset.news) {
+            outcome.notices.push({
+              kind: "changed",
+              eventItemId: event.eventItemId,
+              calendarItemId,
+              snapshot: reset.snapshot,
+              etag: event.etag === null ? null : `reset:${event.etag}`,
+            });
+          }
+          continue;
+        }
       }
       if (!event.deleted) {
         await itemDeleteWithClient(client, ids.eventsDatabaseId, event.eventItemId, {

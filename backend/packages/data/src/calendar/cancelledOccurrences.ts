@@ -22,6 +22,7 @@ import {
   dayOfStart,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
+  formatLocalStart,
   namesLocalStart,
   readExceptionDates,
   startsAt,
@@ -35,6 +36,21 @@ export function occurrenceDayOf(properties: Record<string, unknown>): string | n
   if (isCalendarDate(day)) return day;
   const start = properties[EVENT_RECURRENCE_ID_PROPERTY_KEY];
   return typeof start === "string" ? dayOfStart(start) : null;
+}
+
+/**
+ * The original start an occurrence item stands for: the one it names, else its `occurrenceDate` at the time its series
+ * starts now.
+ */
+export function originalStartOf(
+  occurrence: Record<string, unknown>,
+  series: Record<string, unknown>,
+): LocalStart | null {
+  const named = occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY];
+  if (typeof named === "string" && named !== "") return named;
+  const day = occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
+  if (!isCalendarDate(day)) return null;
+  return formatLocalStart({ date: day, time: readTime(series.timeFrom ?? null, "timeFrom") ?? null });
 }
 
 /**

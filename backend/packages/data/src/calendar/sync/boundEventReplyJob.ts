@@ -16,11 +16,11 @@ import { withTransaction } from "../../db/pool.js";
 import { getCalendarClock } from "../../calendarTime.js";
 import { listMemberValues } from "../../personalValues/memberPropertyValuesStore.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
-import { inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
+import { hasActivePersonalTenant, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import { boundMasterIdOf } from "../boundEventWriteGuard.js";
 import { getActiveAttendeeBinding } from "../calendarBindingStore.js";
+import { originalStartOf } from "../cancelledOccurrences.js";
 import { logger } from "../logger.js";
-import { EVENT_RECURRENCE_ID_PROPERTY_KEY } from "../syncedEventKeys.js";
 import { readEventTimeZone } from "../syncedEventFields.js";
 import {
   CalendarSyncWriteUnsupportedError,
@@ -95,11 +95,11 @@ async function readTarget(
   let recurrenceId: string | undefined;
   let seriesProperties = item.properties;
   if (masterId !== item.id) {
+    seriesProperties = (await getItemById(client, events.id, masterId))?.properties ?? {};
     // An occurrence is answered by its original start; one without it cannot be named to the provider.
-    const original = occurrenceRecurrenceIdSchema.safeParse(item.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+    const original = occurrenceRecurrenceIdSchema.safeParse(originalStartOf(item.properties, seriesProperties));
     if (!original.success) return null;
     recurrenceId = original.data;
-    seriesProperties = (await getItemById(client, events.id, masterId))?.properties ?? {};
   }
   return {
     spaceId,
@@ -114,7 +114,8 @@ async function readTarget(
 /**
  * Runs in the space's scope, as a queue job of the space. A refused credential or grant also records the account's
  * status and Semp problem. A provider or unexpected failure is rethrown so the queue retries it, until the last attempt
- * gives the answer up; an Event the provider no longer has, or one the account is no attendee of, gives it up at once.
+ * gives the answer up; an Event the provider no longer has, or one the account is no attendee of, gives it up at once,
+ * and so does a member whose personal tenant is not active, before the account is opened.
  */
 export async function handleCalendarBoundEventReplyTask(
   pool: Pool,
@@ -126,6 +127,7 @@ export async function handleCalendarBoundEventReplyTask(
   if (scope?.kind !== "tenant") throw new Error("The bound event reply runs in the scope of a space");
   const target = await withTransaction(pool, (client) => readTarget(client, scope.tenantId, eventItemId, userId));
   if (target === null) return { kind: "nothing" };
+  if (!(await hasActivePersonalTenant(pool, userId))) return giveUp(eventItemId, target, "memberSuspended");
   return inPersonalTenantScopeOf(pool, userId, () => sendReply(pool, eventItemId, target, options));
 }
 

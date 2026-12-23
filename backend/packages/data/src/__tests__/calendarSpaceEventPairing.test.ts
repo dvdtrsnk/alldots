@@ -206,7 +206,7 @@ const lunch = (remoteId: string, extra = {}) =>
     { icalUid: UID, ...extra },
   );
 
-const weekly = (remoteId: string) =>
+const weekly = (remoteId: string, exceptionDates: string[] | null = null) =>
   remoteEvent(
     remoteId,
     {
@@ -216,6 +216,7 @@ const weekly = (remoteId: string) =>
       timeTo: "09:30",
       timeZone: "Europe/Prague",
       recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      exceptionDates,
     },
     { icalUid: WEEKLY_UID },
   );
@@ -1302,6 +1303,7 @@ describe("the private details of an attach", () => {
     world.b.fake.putEvent("work", moved("weekly-b-2", "weekly-b", "2026-12-16"));
     await pass(world.b);
     world.a.fake.deleteEvent("work", "weekly-1");
+    world.a.fake.putEvent("work", weekly("weekly", ["2026-12-09T09:00"]));
     await pass(world.a);
     const exceptions = async () => {
       const { rows } = await admin.query(

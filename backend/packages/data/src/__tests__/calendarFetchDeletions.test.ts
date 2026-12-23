@@ -546,12 +546,14 @@ class GraphStandIn {
   });
   /** The exception of `EXCEPTION_DAY`; `null` while that day is a plain occurrence. */
   exception: RemoteEvent | null = exceptionOf("series", EXCEPTION_DAY);
+  /** Whether Microsoft answers the exception as cancelled. */
+  isExceptionCancelled = false;
   private round = 0;
 
   private instanceOf(day: string): Record<string, unknown> {
     const occurrence = exceptionOf("series", day, { timeFrom: "09:00", timeTo: "09:30" }, { etag: '"plain"' });
     return day === EXCEPTION_DAY && this.exception !== null
-      ? this.jsonOf(this.exception, "exception")
+      ? { ...this.jsonOf(this.exception, "exception"), isCancelled: this.isExceptionCancelled }
       : this.jsonOf(occurrence, "occurrence");
   }
 
@@ -581,6 +583,7 @@ class GraphStandIn {
       });
     }
     if (path === "events/series") return Response.json(this.jsonOf(this.series, "seriesMaster"));
+    if (path === `events/series-${EXCEPTION_DAY}`) return Response.json(this.instanceOf(EXCEPTION_DAY));
     if (path === "events/series/instances") return Response.json({ value: instances });
     throw new Error(`The Graph stand-in has no answer to ${url.pathname}`);
   };
@@ -605,8 +608,13 @@ class GraphStandIn {
   }
 }
 
-describe.each(KINDS)("a Microsoft exception of a %s series that is a plain occurrence again", (kind) => {
-  it.each(["an incremental", "a full"])("is back at the series' time after %s fetch", async (fetch) => {
+describe.each(KINDS)("a Microsoft exception of a %s series", (kind) => {
+  it.each([
+    { fetch: "an incremental", cancelled: false },
+    { fetch: "a full", cancelled: false },
+    { fetch: "an incremental", cancelled: true },
+    { fetch: "a full", cancelled: true },
+  ])("is as Microsoft has it after $fetch fetch, cancelled: $cancelled", async ({ fetch, cancelled }) => {
     const graph = new GraphStandIn();
     expect(await fullPass(graph.registry())).toMatchObject({ kind: "applied" });
     await eventOfKind(kind, "series");
@@ -620,11 +628,16 @@ describe.each(KINDS)("a Microsoft exception of a %s series that is a plain occur
     };
     expect(await timeline()).toContain(`${EXCEPTION_DAY} 10:00`);
 
-    graph.exception = null;
+    // Microsoft makes it a plain occurrence again when the series changes.
+    if (cancelled) graph.isExceptionCancelled = true;
+    else graph.exception = null;
     expect(await (fetch === "a full" ? fullPass(graph.registry()) : pass(graph.registry()))).toMatchObject({
       kind: "applied",
     });
 
-    expect(await timeline()).toEqual(DAYS.map((day) => `${day} 09:00`));
+    const plain = DAYS.map((day) => `${day} 09:00`);
+    if (!cancelled) return expect(await timeline()).toEqual(plain);
+    const shownCancelled = kind === "space" ? [`${EXCEPTION_DAY} 10:00 cancelled`] : [];
+    expect(await timeline()).toEqual([plain[0], ...shownCancelled, plain[2], plain[3]]);
   });
 });

@@ -1,0 +1,212 @@
+import "../domainWriteHooks.js";
+import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { RemoteEvent } from "../calendar/sync/adapter.js";
+import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
+import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
+import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+
+// A calendar that holds more than one remote event with the UID of a space Event: which of them the member's binding
+// follows, and what the deletion of each does.
+
+pinServerDay("2026-12-01");
+
+const DAY = "2026-12-09";
+const FROM = "2026-12-01";
+const TO = "2026-12-31";
+const LUNCH_UID = "lunch@provider.example";
+const WEEKLY_UID = "weekly@provider.example";
+
+let admin: Pool;
+let pool: Pool;
+let worlds: ReturnType<typeof boundEventWorlds>;
+
+beforeAll(async () => {
+  admin = getTestPool();
+  await resetDatabase(admin);
+  pool = await createRuntimeRolePool(admin, "alldots_data");
+  worlds = boundEventWorlds(admin, pool);
+});
+
+afterAll(async () => {
+  await pool.end();
+});
+
+const lunch = (remoteId: string, timeFrom: string): RemoteEvent =>
+  remoteEvent(
+    remoteId,
+    { name: "Lunch", date: DAY, timeFrom, timeTo: "15:00", timeZone: "Europe/Prague" },
+    { icalUid: LUNCH_UID, etag: `"${remoteId}-${timeFrom}"` },
+  );
+
+interface Bound {
+  world: BoundWorld;
+  eventId: string;
+  /** The member whose binding the test is about. */
+  self: Person;
+}
+
+/** The space Event of `event`, which `a` attaches; `observer`: its copy in `b`'s calendar is the bound one. */
+async function bind(role: "sourceOfTruth" | "observer", remoteId: string, others: RemoteEvent[] = []): Promise<Bound> {
+  const isLunch = remoteId === "lunch";
+  const event = (id: string) => (isLunch ? lunch(id, "12:00") : weekly(id, {}, { icalUid: WEEKLY_UID }));
+  const world = await worlds.newWorld();
+  const eventId = await worlds.attachRemote(world, world.a, event(role === "observer" ? "original" : remoteId), {
+    others: role === "observer" ? [] : others,
+  });
+  if (role === "sourceOfTruth") return { world, eventId, self: world.a };
+  for (const listed of [event(remoteId), ...others]) world.b.fake.putEvent("work", listed);
+  await worlds.pass(world.b);
+  return { world, eventId, self: world.b };
+}
+
+const bindingOf = async ({ world, eventId, self }: Bound) =>
+  (await worlds.bindings(world, eventId)).find((binding) => binding.who === (self === world.a ? "a" : "b"));
+
+const boundIds = async ({ self }: Bound): Promise<string[]> =>
+  (await worlds.boundStates(self)).map((state) => state.remoteId);
+
+/** What the space's calendar shows, as `<date> <start>`, with the status of a cancelled entry. */
+const shown = async (world: BoundWorld): Promise<string[]> =>
+  (await worlds.timeline(world, world.owner, FROM, TO)).map(
+    (entry) => `${entry.date} ${entry.timeFrom ?? "-"}${entry.status === "cancelled" ? " cancelled" : ""}`,
+  );
+
+describe.each(["sourceOfTruth", "observer"] as const)("a second remote event with the UID of a %s binding", (role) => {
+  it("stays a personal Event, whose deletion leaves the space Event alone", async () => {
+    const bound = await bind(role, "lunch");
+    const { world, eventId, self } = bound;
+    self.fake.putEvent("work", lunch("second", "14:00"));
+    await worlds.pass(self);
+    expect(await boundIds(bound)).toEqual(["lunch"]);
+    expect(await worlds.personalDays(self, DAY, DAY)).toEqual([`${DAY} 14:00`]);
+    expect(await shown(world)).toEqual([`${DAY} 12:00`]);
+
+    self.fake.deleteEvent("work", "second");
+    await worlds.pass(self);
+    expect(await worlds.personalDays(self, DAY, DAY)).toEqual([]);
+    expect(await shown(world)).toEqual([`${DAY} 12:00`]);
+    expect(await bindingOf(bound)).toMatchObject({ role, state: "active" });
+
+    self.fake.deleteEvent("work", "lunch");
+    await worlds.pass(self);
+    expect((await worlds.stored(eventId)).properties.cancelled ?? null).toBe(role === "sourceOfTruth" ? true : null);
+    expect(await bindingOf(bound)).toMatchObject({ role, state: "ended" });
+  });
+
+  it("takes over the binding when the pass that brings it deletes the bound event", async () => {
+    const bound = await bind(role, "lunch");
+    const { world, eventId, self } = bound;
+    self.fake.deleteEvent("work", "lunch");
+    self.fake.putEvent("work", lunch("second", "13:00"));
+    await worlds.pass(self);
+    expect(await shown(world)).toEqual([`${DAY} 13:00`]);
+    expect(await boundIds(bound)).toEqual(["second"]);
+    expect(await bindingOf(bound)).toMatchObject({ role, state: "active" });
+    expect(await worlds.personalDays(self, DAY, DAY)).toEqual([]);
+
+    self.fake.putEvent("work", lunch("second", "14:00"));
+    await worlds.pass(self);
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ timeFrom: "14:00" });
+  });
+
+  it("is one of two when the pass that deletes the bound event brings both", async () => {
+    const bound = await bind(role, "lunch");
+    const { world, self } = bound;
+    self.fake.deleteEvent("work", "lunch");
+    self.fake.putEvent("work", lunch("second", "13:00"));
+    self.fake.putEvent("work", lunch("third", "14:00"));
+    await worlds.pass(self);
+
+    const [taken] = await boundIds(bound);
+    const isSecond = taken === "second";
+    expect(await boundIds(bound)).toHaveLength(1);
+    expect(await shown(world)).toEqual([`${DAY} ${isSecond ? "13:00" : "14:00"}`]);
+    expect(await worlds.personalDays(self, DAY, DAY)).toEqual([`${DAY} ${isSecond ? "14:00" : "13:00"}`]);
+
+    self.fake.deleteEvent("work", isSecond ? "third" : "second");
+    await worlds.pass(self);
+    expect(await shown(world)).toEqual([`${DAY} ${isSecond ? "13:00" : "14:00"}`]);
+    expect(await bindingOf(bound)).toMatchObject({ state: "active" });
+  });
+
+  it("brings a series with its exceptions, on the occurrence items the series has", async () => {
+    const bound = await bind(role, "weekly", [
+      exceptionOf("weekly", DAY, {}, { icalUid: WEEKLY_UID }),
+      exceptionOf("weekly", "2026-12-16", {}, { icalUid: WEEKLY_UID }),
+    ]);
+    const { world, eventId, self } = bound;
+    const itemOf = async (day: string) =>
+      (await worlds.occurrencesOf(eventId)).find(
+        (item) => item.properties.recurrenceId === `${day}T09:00` || item.properties.occurrenceDate === day,
+      );
+    const before = [await itemOf(DAY), await itemOf("2026-12-16")];
+    expect(await shown(world)).toEqual([
+      "2026-12-02 09:00",
+      "2026-12-09 10:00",
+      "2026-12-16 10:00",
+      "2026-12-23 09:00",
+      "2026-12-30 09:00",
+    ]);
+
+    for (const remoteId of ["weekly", `weekly-${DAY}`, "weekly-2026-12-16"]) self.fake.deleteEvent("work", remoteId);
+    const extra = { icalUid: WEEKLY_UID };
+    self.fake.putEvent("work", weekly("second", {}, extra));
+    self.fake.putEvent("work", exceptionOf("second", DAY, { timeFrom: "11:00", timeTo: "11:30" }, extra));
+    self.fake.putEvent("work", exceptionOf("second", "2026-12-23", { timeFrom: "12:00", timeTo: "12:30" }, extra));
+    await worlds.pass(self);
+
+    // Only the source's deletion of an exception reaches the space: an observer's one lacks it alone.
+    const dropped = role === "sourceOfTruth" ? "09:00" : "10:00";
+    expect(await shown(world)).toEqual([
+      "2026-12-02 09:00",
+      "2026-12-09 11:00",
+      `2026-12-16 ${dropped}`,
+      "2026-12-23 12:00",
+      "2026-12-30 09:00",
+    ]);
+    expect([await itemOf(DAY), await itemOf("2026-12-16")].map((item) => item?.id)).toEqual(
+      before.map((item) => item?.id),
+    );
+    expect(await boundIds(bound)).toEqual(["second", `second-${DAY}`, "second-2026-12-23"]);
+    expect(await worlds.personalDays(self, FROM, TO)).toEqual(["2026-12-20 -"]);
+
+    self.fake.putEvent("work", exceptionOf("second", DAY, { timeFrom: "08:00", timeTo: "08:30" }, extra));
+    await worlds.pass(self);
+    expect(await shown(world)).toContain(`${DAY} 08:00`);
+  });
+
+  it("cancels an exception's day that the series taking over excludes", async () => {
+    const bound = await bind(role, "weekly", [exceptionOf("weekly", DAY, {}, { icalUid: WEEKLY_UID })]);
+    const { world, self } = bound;
+    self.fake.deleteEvent("work", "weekly");
+    self.fake.deleteEvent("work", `weekly-${DAY}`);
+    self.fake.putEvent("work", weekly("second", { exceptionDates: [`${DAY}T09:00`] }, { icalUid: WEEKLY_UID }));
+    await worlds.pass(self);
+
+    const days = await shown(world);
+    expect(days.filter((entry) => entry.startsWith(DAY))).toEqual([
+      role === "sourceOfTruth" ? `${DAY} 10:00 cancelled` : `${DAY} 10:00`,
+    ]);
+    expect(days).toContain("2026-12-16 09:00");
+    expect(await bindingOf(bound)).toMatchObject({ role, state: "active" });
+  });
+});
+
+it("two copies of a space Event new in one pass make one binding, and the other copy a personal Event", async () => {
+  const world = await worlds.newWorld();
+  await worlds.attachRemote(world, world.a, lunch("lunch", "12:00"));
+  world.b.fake.putEvent("work", lunch("first", "12:00"));
+  world.b.fake.putEvent("work", lunch("second", "12:00"));
+  await worlds.pass(world.b);
+
+  const states = await worlds.boundStates(world.b);
+  expect(states).toHaveLength(1);
+  expect(await worlds.personalDays(world.b, DAY, DAY)).toEqual([`${DAY} 12:00`]);
+
+  world.b.fake.deleteEvent("work", states[0]?.remoteId === "first" ? "second" : "first");
+  await worlds.pass(world.b);
+  expect(await worlds.personalDays(world.b, DAY, DAY)).toEqual([]);
+  expect(await worlds.boundStates(world.b)).toEqual(states);
+});

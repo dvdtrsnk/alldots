@@ -15,6 +15,7 @@ import {
   type CalendarSyncAdapter,
   type RemoteCalendar,
   type RemoteEvent,
+  type RemoteEventFields,
   type RemoteEventRef,
 } from "../calendar/sync/adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "../calendar/sync/adapters/index.js";
@@ -164,6 +165,20 @@ const TODO_ICS = lines(
   "END:VCALENDAR",
 );
 
+/** The resource with its first VEVENT cancelled, in a spelling a parser has to accept. */
+function cancelled(text: string): string {
+  return text.replace("BEGIN:VEVENT\r\n", "BEGIN:VEVENT\r\nSTATUS:cancelled\r\n");
+}
+
+const EXDATE_LINE = "EXDATE;TZID=Europe/Prague:20261202T090000";
+/** The series cancelled, its override not. */
+const CANCELLED_SERIES_ICS = cancelled(STANDUP_ICS);
+/** The override cancelled, with a property the sync does not model. */
+const CANCELLED_DAY_ICS = STANDUP_ICS.replace(
+  "SUMMARY:Standup (late)\r\n",
+  "SUMMARY:Standup (late)\r\nSTATUS:CANCELLED\r\nX-CANCEL-REASON:holiday\r\n",
+);
+
 const STANDUP_FIELDS = {
   name: "Standup",
   date: "2026-11-18",
@@ -250,6 +265,13 @@ function withoutLastVevent(text: string): string {
   return text.slice(0, start) + text.slice(end);
 }
 
+/** The resource without its first VEVENT, which in `STANDUP_ICS` is the series. */
+function withoutFirstVevent(text: string): string {
+  const start = text.indexOf("BEGIN:VEVENT\r\n");
+  const end = text.indexOf("END:VEVENT\r\n", start) + "END:VEVENT\r\n".length;
+  return text.slice(0, start) + text.slice(end);
+}
+
 function refsOf(events: readonly RemoteEvent[]): RemoteEventRef[] {
   return events.map(({ remoteId, href, etag }) => ({ remoteId, href, etag }));
 }
@@ -325,6 +347,11 @@ describe("CalDAV adapter against a fake server", () => {
       },
     ]);
     expect(server.requests.slice(0, 2).map((request) => request.path)).toEqual(["/.well-known/caldav", "/"]);
+  });
+
+  it("refuses a calendar listing that is no multistatus instead of reading it as no calendars", async () => {
+    server.plainPages.add("/calendars/owner/");
+    await expect(adapter().listCalendars(signal())).rejects.toMatchObject({ code: "invalidResponse" });
   });
 
   it("reads a full calendar: the series with its zone, exclusions, alarm and people, its override, an all-day Event", async () => {
@@ -870,6 +897,183 @@ describe("CalDAV adapter against a fake server", () => {
     });
   });
 
+  describe("a cancelled Event the server keeps in its resource", () => {
+    const cancelledStart = "2026-11-25T09:00";
+    const cancelledRef = overrideRemoteId("standup-uid", cancelledStart);
+    const options = () => ({ window: WINDOW, signal: signal() });
+
+    /** The last VEVENT of the resource as the server has it, `null` without a second one. */
+    function overrideText(): string | null {
+      const text = (server.resource("work", "standup.ics")?.text ?? "").replace(/\r\n[ \t]/g, "");
+      const vevents = text.split("BEGIN:VEVENT\r\n").slice(1);
+      return vevents.length < 2 ? null : (vevents.at(-1)?.split("END:VEVENT")[0] ?? null);
+    }
+
+    async function readStandup(resource: string) {
+      server.putResource("work", "standup.ics", resource);
+      const caldav = adapter();
+      const work = await calendarNamed(caldav, "Work");
+      const events = byRemoteId((await caldav.fetchChanges(work, null, fetchOptions())).upserts);
+      return { caldav, work, events };
+    }
+
+    async function cancelledDay(resource = CANCELLED_DAY_ICS) {
+      const { caldav, work, events } = await readStandup(resource);
+      const standup = events.get("standup-uid");
+      if (!standup) throw new Error("no standup");
+      return { caldav, work, standup, before: overrideText() };
+    }
+
+    it("reads a cancelled override as an exception date of its series, listed and read alone", async () => {
+      const { caldav, work, events } = await readStandup(CANCELLED_DAY_ICS);
+      expect([...events.keys()].sort()).toEqual(["lunch-uid", "standup-uid"]);
+      const fields = { ...STANDUP_FIELDS, exceptionDates: [cancelledStart, "2026-12-02T09:00"] };
+      expect(events.get("standup-uid")?.fields).toEqual(fields);
+      const ref = { remoteId: "standup-uid", href: events.get("standup-uid")?.href ?? null, etag: null };
+      expect((await caldav.getEvent(work, ref, options()))?.fields).toEqual(fields);
+      expect(await caldav.getEvent(work, { ...ref, remoteId: cancelledRef }, options())).toBeNull();
+    });
+
+    it("names the day once when the series excludes it as well", async () => {
+      const { standup } = await cancelledDay(CANCELLED_DAY_ICS.replace(EXDATE_LINE, `${EXDATE_LINE},20261125T090000`));
+      expect(standup.fields.exceptionDates).toEqual([cancelledStart, "2026-12-02T09:00"]);
+    });
+
+    it.each([
+      ["a cancelled series with a live override", CANCELLED_SERIES_ICS],
+      ["a cancelled override without its series", withoutFirstVevent(CANCELLED_DAY_ICS)],
+    ])("has no Event of %s, and answers a write to it as to one that is gone", async (_case, resource) => {
+      const { caldav, work, events } = await readStandup(resource);
+      expect([...events.keys()]).toEqual(["lunch-uid"]);
+      const stored = server.resource("work", "standup.ics");
+      const href = `${work.url}standup.ics`;
+      const series = { remoteId: "standup-uid", href, etag: null };
+      const override = { remoteId: cancelledRef, href, etag: null };
+      const requestsBefore = server.requests.length;
+
+      expect(await caldav.getEvent(work, series, options())).toBeNull();
+      expect(await caldav.getEvent(work, override, options())).toBeNull();
+      await expect(
+        caldav.putEvent(
+          work,
+          { ref: series, fields: { ...STANDUP_FIELDS, name: "Daily" }, base: STANDUP_FIELDS },
+          signal(),
+        ),
+      ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+      const answer = { response: "accepted", attendeeEmails: [LOGIN.username] } as const;
+      expect(await caldav.respondToInvitation(work, series, answer, signal())).toBe("gone");
+      const invite = { add: [{ email: "anna@example.test", name: null }], remove: [], asGuest: false };
+      expect(await caldav.changeAttendees(work, series, { ...invite, ownAddresses: [LOGIN.username] }, signal())).toBe(
+        "gone",
+      );
+      await caldav.deleteEvent(work, override, signal());
+
+      expect(requestsSince(requestsBefore).filter((request) => !request.startsWith("GET"))).toEqual([]);
+      expect(server.resource("work", "standup.ics")).toEqual(stored);
+    });
+
+    it.each<[string, Partial<RemoteEventFields>, string[]]>([
+      ["a new name", { name: "Daily" }, [EXDATE_LINE]],
+      [
+        "another cancelled day",
+        { exceptionDates: [cancelledStart, "2026-12-02T09:00", "2026-12-09T09:00"] },
+        [`${EXDATE_LINE},20261209T090000`],
+      ],
+      ["another rule", { recurrenceRule: "FREQ=WEEKLY;COUNT=12;BYDAY=WE" }, [EXDATE_LINE]],
+      ["a longer meeting", { timeTo: "09:45" }, [EXDATE_LINE]],
+    ])("leaves the cancelled override as it is when the series gets %s", async (_edit, edit, exdates) => {
+      const { caldav, work, standup, before } = await cancelledDay();
+      const fields = { ...standup.fields, ...edit };
+      const written = await caldav.putEvent(work, { ref: standup, fields, base: standup.fields }, signal());
+
+      expect(before).toContain("STATUS:CANCELLED");
+      expect(overrideText()).toBe(before);
+      expect(propertyLines(server.resource("work", "standup.ics")?.text ?? "", ["EXDATE"])).toEqual(exdates);
+      expect((await caldav.getEvent(work, written, options()))?.fields).toEqual(fields);
+    });
+
+    it("leaves the cancelled override as it is when another day is cancelled or the invitation answered", async () => {
+      const { caldav, work, standup, before } = await cancelledDay(
+        CANCELLED_DAY_ICS.replace("STATUS:CANCELLED\r\n", "STATUS:CANCELLED\r\nATTENDEE:mailto:owner@example.test\r\n"),
+      );
+      const other = { ...standup, remoteId: overrideRemoteId("standup-uid", "2026-12-09T09:00") };
+      await caldav.deleteEvent(work, other, signal());
+      const answer = { response: "accepted", attendeeEmails: [LOGIN.username] } as const;
+      expect(await caldav.respondToInvitation(work, standup, answer, signal())).toBe("answered");
+
+      expect(overrideText()).toBe(before);
+      const after = await caldav.getEvent(work, standup, options());
+      expect(after?.fields.exceptionDates).toEqual([cancelledStart, "2026-12-02T09:00", "2026-12-09T09:00"]);
+      expect(after?.attendees[0]?.status).toBe("ACCEPTED");
+    });
+
+    it("refuses an answer and an invitation for the cancelled day", async () => {
+      const { caldav, work, standup } = await cancelledDay();
+      const stored = server.resource("work", "standup.ics");
+      const occurrence = { recurrenceId: cancelledStart, timeZone: "Europe/Prague" };
+      await expect(
+        caldav.respondToInvitation(
+          work,
+          standup,
+          { response: "accepted", attendeeEmails: [LOGIN.username], occurrence },
+          signal(),
+        ),
+      ).rejects.toBeInstanceOf(CalendarSyncWriteUnsupportedError);
+      const invite = { add: [{ email: "anna@example.test", name: null }], remove: [], asGuest: false, occurrence };
+      await expect(
+        caldav.changeAttendees(work, standup, { ...invite, ownAddresses: [LOGIN.username] }, signal()),
+      ).rejects.toBeInstanceOf(CalendarSyncWriteUnsupportedError);
+      expect(server.resource("work", "standup.ics")).toEqual(stored);
+    });
+
+    it.each<[string, Partial<RemoteEventFields>, string[]]>([
+      ["its day is back in the series", { exceptionDates: ["2026-12-02T09:00"] }, [EXDATE_LINE]],
+      [
+        "the series starts at another time",
+        { timeFrom: "11:00", timeTo: "11:15", exceptionDates: ["2026-11-25T11:00", "2026-12-02T11:00"] },
+        ["EXDATE;TZID=Europe/Prague:20261125T110000,20261202T110000"],
+      ],
+    ])("drops the cancelled override when %s", async (_edit, edit, exdates) => {
+      const { caldav, work, standup } = await cancelledDay();
+      const fields = { ...standup.fields, ...edit };
+      const written = await caldav.putEvent(work, { ref: standup, fields, base: standup.fields }, signal());
+
+      expect(overrideText()).toBeNull();
+      expect(propertyLines(server.resource("work", "standup.ics")?.text ?? "", ["EXDATE"])).toEqual(exdates);
+      expect((await caldav.getEvent(work, written, options()))?.fields).toEqual(fields);
+    });
+
+    it("makes the cancelled override an Event again when its occurrence is written", async () => {
+      const { caldav, work, standup } = await cancelledDay();
+      const written = await caldav.putEvent(
+        work,
+        { ref: null, fields: LATE_STANDUP_FIELDS, seriesRef: standup, base: standup.fields },
+        signal(),
+      );
+      expect(written.remoteId).toBe(cancelledRef);
+      expect(server.resource("work", "standup.ics")?.text.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+      expect(server.resource("work", "standup.ics")?.text).not.toContain("STATUS:");
+      expect((await caldav.getEvent(work, written, options()))?.fields).toEqual(LATE_STANDUP_FIELDS);
+      const series = await caldav.getEvent(work, { ...standup, etag: null }, options());
+      expect(series?.fields).toEqual(STANDUP_FIELDS);
+    });
+
+    it("makes a cancelled Event live again when the local Event its resource is named after is created again", async () => {
+      const caldav = adapter();
+      const work = await calendarNamed(caldav, "Work");
+      const lunch = eventNamed((await caldav.fetchChanges(work, null, fetchOptions())).upserts, "Lunch");
+      const create = { ref: null, fields: lunch.fields, createKey: randomUUID() };
+      const created = await caldav.putEvent(work, create, signal());
+      const file = created.href?.slice(work.url?.length ?? 0) ?? "";
+      server.putResource("work", file, cancelled(server.resource("work", file)?.text ?? ""));
+      expect(await caldav.getEvent(work, created, options())).toBeNull();
+
+      const repeated = await caldav.putEvent(work, create, signal());
+      expect(repeated).toMatchObject({ remoteId: created.remoteId, href: created.href });
+      expect((await caldav.getEvent(work, repeated, options()))?.fields).toEqual(lunch.fields);
+    });
+  });
+
   it("answers a refused login as needing reauthorization", async () => {
     const caldav = adapter({ credential: "wrong" });
     await expect(caldav.listCalendars(signal())).rejects.toBeInstanceOf(CalendarSyncReauthorizationRequiredError);
@@ -1363,4 +1567,188 @@ describe("a calendar sync pass with the CalDAV adapter", () => {
     expect((await workCursor())?.syncToken).not.toBeNull();
     expect(await cancelledBy()).toEqual([]);
   }, 120_000);
+
+  describe.each<[string, () => void]>([
+    ["with a sync token", () => undefined],
+    ["with a ctag and no sync token", () => (server.syncCollectionSupported = false)],
+    ["like Purelymail, with neither", () => server.behaveLikePurelymail()],
+  ])("on a server %s", (_server, configure) => {
+    const LATE_STANDUP_ID = overrideRemoteId("standup-uid", "2026-11-25T09:00");
+    const NOTHING: Record<"added" | "changed" | "cancelled", string[]> = { added: [], changed: [], cancelled: [] };
+
+    /** An account that has synced once unless `synced` is `false`, and the remote ids each further pass applies. */
+    async function syncedAccount(synced = true) {
+      configure();
+      server.deleteResource("work", "todo.ics");
+      const ids = await calendarSyncIds();
+      const accountId = await createPasswordAccount(ids, "Provider changes");
+      const pass = async () => {
+        const result = await runInTenant(tenant, () =>
+          handleCalendarAccountSyncTask(runtime, { accountItemId: accountId }, { adapters: { imap: loopbackCalDav } }),
+        );
+        if (result?.kind !== "applied") throw new Error("the pass applied nothing");
+        const remoteIds = (events: ReadonlyArray<{ remoteId: string }>) => events.map((event) => event.remoteId).sort();
+        return {
+          added: remoteIds(result.added),
+          changed: remoteIds(result.changed),
+          cancelled: remoteIds(result.cancelled),
+        };
+      };
+      /** The live Events of the Work calendar by remote id, as the last pass left them. */
+      const events = () =>
+        inTenant(async (client) => {
+          const calendars = await listSyncedAccountCalendars(client, ids, accountId);
+          const work = calendars.find((calendar) => calendar.remoteId === "/calendars/owner/work/");
+          if (!work) throw new Error("no Work calendar");
+          const states = await listEventRemoteStates(client, work.calendarItemId);
+          const live = new Map<string, Record<string, unknown>>();
+          for (const state of states) {
+            const item = await getItemById(client, ids.eventsDatabaseId, state.eventItemId);
+            if (item && !item.deletedAt) live.set(state.remoteId, item.properties);
+          }
+          return live;
+        });
+      if (synced) await pass();
+      return { pass, events };
+    }
+
+    /** A pass that finds nothing new reads no resource: the failure left no full fetch behind. */
+    async function expectSettled(pass: () => Promise<typeof NOTHING>): Promise<void> {
+      const before = server.requests.length;
+      expect(await pass()).toEqual(NOTHING);
+      expect(multigetHrefsSince(before)).toEqual([]);
+    }
+
+    it.each<[string, (file: string) => void, (file: string) => void]>([
+      [
+        "answered with 403",
+        (file) => server.resourceStatuses.set(file, 403),
+        (file) => server.resourceStatuses.delete(file),
+      ],
+      [
+        "answered with 503",
+        (file) => server.resourceStatuses.set(file, 503),
+        (file) => server.resourceStatuses.delete(file),
+      ],
+      [
+        "left out of the multiget",
+        (file) => server.unansweredResources.add(file),
+        (file) => server.unansweredResources.delete(file),
+      ],
+    ])("keeps the Events of a resource %s and applies its change in the next pass", async (_failure, fail, recover) => {
+      const { pass, events } = await syncedAccount();
+      server.putResource("work", "lunch.ics", singleIcs("lunch-uid", "Lunch moved"));
+      server.putResource("work", "dinner.ics", singleIcs("dinner-uid", "Dinner"));
+      fail("lunch.ics");
+      expect(await pass()).toEqual({ ...NOTHING, added: ["dinner-uid"] });
+      expect((await events()).get("lunch-uid")?.name).toBe("Lunch");
+
+      recover("lunch.ics");
+      expect(await pass()).toEqual({ ...NOTHING, changed: ["lunch-uid"] });
+      expect((await events()).get("lunch-uid")?.name).toBe("Lunch moved");
+      await expectSettled(pass);
+    });
+
+    it.each([403, 503])("keeps a series answered with %i while another Event is deleted", async (status) => {
+      const { pass, events } = await syncedAccount();
+      server.putResource("work", "standup.ics", STANDUP_ICS.replace("SUMMARY:Standup\r\n", "SUMMARY:Daily\r\n"));
+      server.deleteResource("work", "lunch.ics");
+      server.resourceStatuses.set("standup.ics", status);
+      expect(await pass()).toEqual({ ...NOTHING, cancelled: ["lunch-uid"] });
+      expect([...(await events()).keys()].sort()).toEqual([LATE_STANDUP_ID, "standup-uid"]);
+
+      server.resourceStatuses.clear();
+      expect(await pass()).toEqual({ ...NOTHING, changed: ["standup-uid"] });
+      await expectSettled(pass);
+    });
+
+    it("adds an Event whose resource failed in the first pass with the next one", async () => {
+      const { pass } = await syncedAccount(false);
+      server.resourceStatuses.set("lunch.ics", 503);
+      expect((await pass()).added).toEqual([LATE_STANDUP_ID, "new-year-uid", "standup-uid"]);
+      server.resourceStatuses.clear();
+      expect(await pass()).toEqual({ ...NOTHING, added: ["lunch-uid"] });
+      await expectSettled(pass);
+    });
+
+    it.each([404, 410])("deletes the Event whose resource is answered with %i", async (status) => {
+      const { pass, events } = await syncedAccount();
+      server.putResource("work", "lunch.ics", singleIcs("lunch-uid", "Lunch moved"));
+      server.resourceStatuses.set("lunch.ics", status);
+      expect(await pass()).toEqual({ ...NOTHING, cancelled: ["lunch-uid"] });
+      expect([...(await events()).keys()].sort()).toEqual([LATE_STANDUP_ID, "standup-uid"]);
+    });
+
+    it.each([
+      [
+        "single Event",
+        "lunch.ics",
+        cancelled(singleIcs("lunch-uid", "Lunch")),
+        singleIcs("lunch-uid", "Lunch"),
+        ["lunch-uid"],
+      ],
+      ["series", "standup.ics", CANCELLED_SERIES_ICS, STANDUP_ICS, [LATE_STANDUP_ID, "standup-uid"]],
+    ])("cancels a cancelled %s and adds it when confirmed again", async (_kind, file, gone, confirmed, remoteIds) => {
+      const { pass, events } = await syncedAccount();
+      const before = [...(await events()).keys()].sort();
+      server.putResource("work", file, gone);
+      expect(await pass()).toEqual({ ...NOTHING, cancelled: remoteIds });
+      expect([...(await events()).keys()].sort()).toEqual(before.filter((remoteId) => !remoteIds.includes(remoteId)));
+      expect(await pass()).toEqual(NOTHING);
+
+      server.putResource("work", file, confirmed);
+      expect(await pass()).toEqual({ ...NOTHING, added: remoteIds });
+      expect([...(await events()).keys()].sort()).toEqual(before);
+    });
+
+    it("sets the occurrence of a removed override back to its series, on the same item", async () => {
+      const { pass, events } = await syncedAccount();
+      const seriesId = z.string().parse((await events()).get(LATE_STANDUP_ID)?.seriesId);
+      const occurrences = () =>
+        inTenant(async (client) => {
+          const { rows } = await client.query<{ id: string; properties: Record<string, unknown> }>(
+            "SELECT id, properties FROM items WHERE properties->>'seriesId' = $1 AND deleted_at IS NULL",
+            [seriesId],
+          );
+          return rows;
+        });
+      const [before] = await occurrences();
+
+      server.putResource("work", "standup.ics", withoutLastVevent(STANDUP_ICS));
+      expect(await pass()).toEqual({ ...NOTHING, changed: [LATE_STANDUP_ID] });
+
+      const after = await occurrences();
+      expect(after).toMatchObject([
+        {
+          id: before?.id,
+          properties: {
+            name: "Standup",
+            place: "Room 4",
+            date: "2026-11-25",
+            timeFrom: "09:00",
+            timeTo: "09:15",
+            occurrenceDate: "2026-11-25",
+          },
+        },
+      ]);
+      expect(after[0]?.properties.recurrenceId ?? null).toBeNull();
+      await expectSettled(pass);
+    });
+
+    it("cancels the day of a cancelled override and brings it back when confirmed again", async () => {
+      const { pass, events } = await syncedAccount();
+      server.putResource("work", "standup.ics", CANCELLED_DAY_ICS);
+      expect(await pass()).toEqual({ added: [], changed: ["standup-uid"], cancelled: [LATE_STANDUP_ID] });
+      let stored = await events();
+      expect([...stored.keys()].sort()).toEqual(["lunch-uid", "standup-uid"]);
+      expect(stored.get("standup-uid")?.exceptionDates).toEqual(["2026-11-25T09:00", "2026-12-02T09:00"]);
+
+      server.putResource("work", "standup.ics", STANDUP_ICS);
+      expect(await pass()).toEqual({ added: [LATE_STANDUP_ID], changed: ["standup-uid"], cancelled: [] });
+      stored = await events();
+      expect(stored.get("standup-uid")?.exceptionDates).toEqual(["2026-12-02T09:00"]);
+      expect(stored.get(LATE_STANDUP_ID)).toMatchObject({ name: "Standup (late)", recurrenceId: "2026-11-25T09:00" });
+      await expectSettled(pass);
+    });
+  });
 });
