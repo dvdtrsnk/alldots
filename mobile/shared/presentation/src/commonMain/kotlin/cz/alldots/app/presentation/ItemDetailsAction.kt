@@ -76,11 +76,14 @@ sealed interface ItemDetailsAction {
     /** Assigns a task of a space to exactly these members, from the member picker; an empty list assigns none. */
     data class SetAssignees(val userIds: List<String>) : ItemDetailsAction
 
+    /** What only the member has of an event of a space. */
+    sealed interface OwnOfEvent : ItemDetailsAction
+
     /** The member's own answer to an event of a space; `null` takes it back. */
-    data class SetResponse(val response: EventResponse?) : ItemDetailsAction
+    data class SetResponse(val response: EventResponse?) : OwnOfEvent
 
     /** The member's private note on an event of a space. */
-    data class SetPrivateNote(val text: String) : ItemDetailsAction
+    data class SetPrivateNote(val text: String) : OwnOfEvent
 
     /** Puts the item of a space in the member's day or takes it out, as the member's `timelineVisibility`. */
     data class SetInMyDay(val on: Boolean) : ItemDetailsAction

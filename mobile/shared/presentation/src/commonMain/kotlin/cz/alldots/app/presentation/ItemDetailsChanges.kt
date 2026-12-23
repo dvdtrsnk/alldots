@@ -93,13 +93,14 @@ internal object ItemDetailsChanges {
     }
 
     /** The member's answer to an event of a space and their private note on it. */
-    private fun own(action: ItemDetailsAction, item: WorkItem): ItemChange? = when {
-        action is ItemDetailsAction.SetResponse ->
-            ItemChange.Response(action.response).takeIf { action.response != item.response }
-        action is ItemDetailsAction.SetPrivateNote ->
-            ItemChange.PrivateNote(action.text).takeIf { action.text != item.privateNote }
-        else -> null
-    }
+    private fun own(action: ItemDetailsAction, item: WorkItem): ItemChange? =
+        when (val own = action as? ItemDetailsAction.OwnOfEvent) {
+            null -> null
+            is ItemDetailsAction.SetResponse ->
+                ItemChange.Response(own.response).takeIf { own.response != item.response }
+            is ItemDetailsAction.SetPrivateNote ->
+                ItemChange.PrivateNote(own.text).takeIf { own.text != item.privateNote }
+        }
 
     /** The member's value that puts the item in their day or out of it, `null` when the item is already as asked. */
     private fun myDay(action: ItemDetailsAction, item: WorkItem, me: String?): ItemChange? =
