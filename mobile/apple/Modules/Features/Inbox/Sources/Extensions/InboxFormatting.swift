@@ -59,7 +59,8 @@ enum InboxFormatting {
         guard pieces.count == 3 else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
-        return calendar.date(from: DateComponents(year: pieces[0], month: pieces[1], day: pieces[2], hour: 12))
+        let components = DateComponents(year: pieces[0], month: pieces[1], day: pieces[2], hour: 12)
+        return components.isValidDate(in: calendar) ? calendar.date(from: components) : nil
     }
 
     private static func parts(of hhmm: String) -> (hour: Int, minute: Int)? {

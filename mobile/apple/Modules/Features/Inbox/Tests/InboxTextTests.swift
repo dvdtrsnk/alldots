@@ -90,6 +90,7 @@ final class InboxTextTests: XCTestCase {
             (.flag(false), nil),
             (.day("2026-10-16"), InboxFormatting.day("2026-10-16", locale: locale)),
             (.day("soon"), "soon"),
+            (.day("2026-02-30"), "2026-02-30"),
             (.clock("09:05"), "9:05"),
             (.clock("24:00"), "0:00"),
             (.clock("noon"), "noon"),
