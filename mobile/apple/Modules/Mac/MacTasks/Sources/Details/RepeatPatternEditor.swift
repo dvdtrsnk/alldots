@@ -104,7 +104,7 @@ private extension RepeatPatternEditor {
             .accessibilityIdentifier(MacTasksIdentifiers.repeatMonth)
             if draft.ordinal == nil {
                 Picker(selection: yearDay) {
-                    ForEach(1...RepeatRuleDraft.daysInMonth(draft.month ?? 1), id: \.self) { day in
+                    ForEach(1...RepeatRule.daysInMonth(draft.month ?? 1), id: \.self) { day in
                         Text(verbatim: "\(day)").tag(day)
                     }
                 } label: {
@@ -154,7 +154,7 @@ private extension RepeatPatternEditor {
 
     var yearDay: Binding<Int> {
         Binding(
-            get: { min(draft.day ?? 1, RepeatRuleDraft.daysInMonth(draft.month ?? 1)) },
+            get: { min(draft.day ?? 1, RepeatRule.daysInMonth(draft.month ?? 1)) },
             set: { draft.day = $0 }
         )
     }

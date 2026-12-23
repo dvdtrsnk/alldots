@@ -53,6 +53,18 @@ final class UploadQueueTests: XCTestCase {
     }
 
     // MARK: - Refusals
+    func testTheRefusalOfAnItemMadeMeanwhileIsNotTheFiles() async throws {
+        let model = SavingCollectionModel(isCreating: true)
+        let queue = UploadQueue()
+        queue.add([try file("a.txt")], to: CollectionStore(model))
+        model.refuseItem()
+        try await wait { model.uploads == ["a.txt"] }
+        model.answer()
+        try await wait { queue.progress == nil }
+        XCTAssertEqual(queue.failures, [])
+        XCTAssertNotNil(model.state.writeFailure)
+    }
+
     func testARefusedFileIsNamedWithTheReasonAndTheNextOneGoes() async throws {
         let model = SavingCollectionModel()
         let queue = UploadQueue()
@@ -60,7 +72,6 @@ final class UploadQueueTests: XCTestCase {
         try await wait { model.uploads.count == 1 }
         model.answer(failure: Failed(kind: .unavailable))
         try await wait { model.uploads.count == 2 }
-        XCTAssertNil(model.state.writeFailure)
         model.answer()
         try await wait { queue.progress == nil }
         XCTAssertEqual(queue.failures.count, 1)
@@ -117,15 +128,19 @@ private final class SavingCollectionModel: ScreenModel {
             guard !state.creating else { return XCTFail("The upload of \(filename) would be dropped") }
             uploads.append(filename)
             state.creating = true
-            state.writeFailure = nil
-        case .dismissWriteFailure: state.writeFailure = nil
+            state.uploadFailure = nil
         default: XCTFail("Unexpected \(action)")
         }
     }
 
     // MARK: - Test controls
+    func refuseItem() {
+        state.creating = false
+        state.writeFailure = Failed(kind: .rejected)
+    }
+
     func answer(failure: Failed? = nil) {
         state.creating = false
-        state.writeFailure = failure
+        state.uploadFailure = failure
     }
 }

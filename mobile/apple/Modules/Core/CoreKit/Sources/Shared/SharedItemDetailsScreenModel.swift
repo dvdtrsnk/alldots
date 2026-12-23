@@ -95,7 +95,7 @@ extension SharedItemDetailsScreenModel {
             alertMinutes: state.alertMinutes.map { Int(truncating: $0) },
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
             url: state.url,
-            saving: state.saving
+            saving: state.saving, repeatLock: state.repeatLock.map(repeatLock)
         )
     }
 
@@ -107,6 +107,14 @@ extension SharedItemDetailsScreenModel {
         switch onEnum(of: effect) {
         case .deleted: .deleted
         case .showPerson(let effect): .showPerson(personId: effect.personId)
+        }
+    }
+
+    private static func repeatLock(_ lock: SharedSDK.RepeatLock) -> RepeatLock {
+        switch lock {
+        case .done: .done
+        case .skipped: .skipped
+        case .missed: .missed
         }
     }
 

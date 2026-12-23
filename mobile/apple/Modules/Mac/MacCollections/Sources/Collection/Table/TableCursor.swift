@@ -22,9 +22,12 @@ struct TableCursor: Equatable {
     // MARK: - Reading
     /// The items a change of `row` is for: all selected ones when it is among them, else it alone.
     func targets(of row: RowRef, in rows: [RowRef]) -> [String] {
-        guard selected.contains(row), selected.count > 1 else { return [row.id] }
+        guard isInSelection(row) else { return [row.id] }
         return ids(in: rows)
     }
+
+    /// Whether a key on `row` is for several selected rows; the cell can stand beside them.
+    func isInSelection(_ row: RowRef) -> Bool { selected.count > 1 && selected.contains(row) }
 
     /// The selected items in the order of the table, each once.
     func ids(in rows: [RowRef]) -> [String] {

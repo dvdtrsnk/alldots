@@ -91,7 +91,8 @@ private extension MediaHead {
                 locale: .current,
                 whole
             )
-            if case .link(let link)? = field("sourceUrl")?.content, let url = URL(string: link), let host = url.host() {
+            if case .link(let link)? = field("sourceUrl")?.content, let url = URL(string: link), url.isOpenable,
+                let host = url.host() {
                 Link(destination: url) {
                     Text(verbatim: text + " · " + host.replacingOccurrences(of: "www.", with: ""))
                 }

@@ -45,6 +45,8 @@ final class TableCursorTests: XCTestCase {
         cursor.toggle(rows[2])
         XCTAssertEqual(cursor.targets(of: rows[2], in: rows), ["a", "c"])
         XCTAssertEqual(cursor.targets(of: rows[1], in: rows), ["b"])
+        XCTAssertTrue(cursor.isInSelection(rows[2]))
+        XCTAssertFalse(cursor.isInSelection(rows[1]))
         cursor.toggle(rows[0])
         XCTAssertEqual(cursor.ids(in: rows), ["c"])
     }

@@ -48,6 +48,8 @@ struct TaskQuickCreate: View {
             case .openDetails(let id):
                 navigator.open(.item(kind: .task, id: id), .peek)
                 navigator.endCreate()
+            // The draft is still in the panel, with the reason under it.
+            case .addRefused: break
             }
         }
         .onLeaving {

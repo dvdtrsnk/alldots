@@ -46,8 +46,8 @@ internal class SheetWork(
  * The tasks below the task of a Podrobnosti sheet: the open ones and those closed today, as the task lists hold them.
  * Nothing is read until the first [load]; from then on they are read again whenever something the window shows changed.
  * A tick shows at once and goes back, with the reason sent to [failed] (`null` for a failure nobody expects), when it is
- * refused; so does a new subtask, which takes the day and the project of its parent. A failed read keeps what is shown. [changed] runs whenever
- * [shown] may have changed.
+ * refused; so does a new subtask, which takes the day and the project of its parent. A failed read keeps what is shown.
+ * [changed] runs whenever [shown] or [saving] may have changed.
  */
 internal class ItemSubtasksFlow(
     private val dependencies: SheetWork,
@@ -62,6 +62,9 @@ internal class ItemSubtasksFlow(
     private var pendingWrites = 0
     private val writes = Mutex()
     private val written = WrittenTasks()
+
+    /** Whether a tick or a new subtask is being written. */
+    val saving: Boolean get() = pendingWrites > 0
 
     val shown: List<SubtaskRow>
         get() = inOrder().nestedForDisplay().map { (item, depth) ->
@@ -168,6 +171,7 @@ internal class ItemSubtasksFlow(
         done: (WorkItem) -> Unit,
     ) {
         pendingWrites += 1
+        changed()
         scope.launch {
             // One after the other: each names the version the one before it left.
             writes.withLock {
@@ -178,6 +182,7 @@ internal class ItemSubtasksFlow(
                     is Answer.Done -> done(result.value)
                     is Answer.Rejected -> {
                         refused()
+                        changed()
                         failed(result.kind)
                         // What was refused is most often an old version, so the subtasks are read as they are now.
                         read()

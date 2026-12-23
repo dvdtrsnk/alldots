@@ -7,6 +7,8 @@ struct NewRowField: View {
 
     // MARK: - Dependencies
     let isCreating: Bool
+    /// The name of an item that was refused, which comes back into the field.
+    let refused: String
     let create: (String) -> Void
     @State private var name = ""
     @State private var isHovering = false
@@ -40,6 +42,7 @@ struct NewRowField: View {
         .contentShape(.rect)
         .onTapGesture { isFocused = true }
         .onHover { isHovering = $0 }
+        .onChange(of: refused, initial: true) { _, refused in if name.isEmpty { name = refused } }
     }
 
     private var isInviting: Bool { isHovering && !isFocused }

@@ -309,7 +309,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
-                            update { it.copy(notice = Failed(result.kind), saving = pendingWrites > 0) }
+                            update { it.copy(notice = Failed(result.kind), saving = isSaving) }
                             load(silent = true)
                         }
                     }
@@ -359,17 +359,26 @@ class ItemDetailsViewModel internal constructor(
             }
             ensureActive()
             pendingWrites -= 1
-            update { it.copy(saving = pendingWrites > 0) }
+            update { it.copy(saving = isSaving) }
             when (result) {
                 is RepositoryResult.Content -> {
                     if (undoable) dependencies.undo.deleted(current)
                     dependencies.changes.announce()
                     emit(ItemDetailsEffect.Deleted)
                 }
-                is RepositoryResult.Failure -> update { it.copy(notice = Failed(result.kind)) }
+                is RepositoryResult.Failure -> {
+                    update { it.copy(notice = Failed(result.kind)) }
+                    // A write refused meanwhile left its reading of the item to the last one that ends.
+                    load(silent = true)
+                }
             }
         }
     }
+
+    /** Whether anything the person did in the sheet is still being written. */
+    private val isSaving: Boolean
+        get() = pendingWrites > 0 || habit?.saving == true || subtasks?.saving == true ||
+            meeting?.saving == true
 
     /**
      * The picker of the sheet: its first request reads the projects and the people it offers, once, and a search
@@ -424,7 +433,7 @@ class ItemDetailsViewModel internal constructor(
                 parent = current.parent,
                 canHaveSubtasks = current.kind == ItemKind.TASK && current.canJoinTaskTree,
                 subtasks = subtasks?.shown.orEmpty(),
-                saving = pendingWrites > 0,
+                saving = isSaving,
             )
         }
     }

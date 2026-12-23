@@ -36,8 +36,9 @@ final class ItemDetailsSession: ObservableObject {
     let store: ItemDetailsStore
     /// The typed texts the shared model does not hold yet.
     @Published private(set) var drafts: [Field: String] = [:]
-    /// Set by a skip to the next date until the date moves, so that its refusal is explained in its own words.
-    @Published var isSkipping = false
+    /// Set by a skip to the next date until the date moves or something else is changed, so that its refusal is
+    /// explained in its own words.
+    @Published private(set) var isSkipping = false
     private let ask: ScopeQuestion
     /// The field whose change waits for the answer.
     private var waiting: Field?
@@ -76,14 +77,19 @@ final class ItemDetailsSession: ObservableObject {
     /// Sends `action`. A change also closes the notice of an earlier one that failed, which would otherwise read as the
     /// answer to this one.
     func send(_ action: ItemDetailsAction) {
-        if store.currentState.notice != nil, action.isChange { store.send(.dismissNotice) }
+        if action.isChange {
+            isSkipping = action == .skipOccurrence
+            if store.currentState.notice != nil { store.send(.dismissNotice) }
+        }
         store.send(action)
     }
 
     /// Sends the note as it is after each change. The notice of a change that failed stays while the person writes on.
+    /// The editor can hand over its last change after the details went away; they then live on until it is written.
     func write(note: String) {
         guard !isDeleted else { return }
         store.send(.setDescription(note))
+        if isLeaving { linger() }
     }
 
     // MARK: - Leaving
@@ -95,11 +101,7 @@ final class ItemDetailsSession: ObservableObject {
         isLeaving = true
         let sends = !drafts.isEmpty
         if !submitAll() { askScope() }
-        Task { [self] in
-            let following = Task { await store.observe() }
-            while isAsking || store.currentState.saving { try? await Task.sleep(for: .milliseconds(100)) }
-            following.cancel()
-        }
+        linger()
         return sends
     }
 
@@ -115,6 +117,17 @@ final class ItemDetailsSession: ObservableObject {
 
 // MARK: - Private
 private extension ItemDetailsSession {
+
+    /// Keeps the session and its store, which nobody shows any more, until every write is answered.
+    func linger() {
+        Task { [self] in
+            let following = Task { await store.observe() }
+            while isAsking || store.currentState.askingScope || store.currentState.saving {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            following.cancel()
+        }
+    }
 
     /// Sends every typed change in turn and tells whether all of them were written; it stops at one that is held back.
     func submitAll() -> Bool { Field.allCases.allSatisfy { !submit($0) } }

@@ -297,22 +297,6 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a second write while one runs is ignored`() = runTest(dispatcher) {
-        arrange()
-        val vm = open()
-        val gate = CompletableDeferred<Unit>()
-        fake.updateAnswer = {
-            gate.await()
-            RepositoryResult.Content(project)
-        }
-        vm.onAction(ItemAction.Edit.SetFlag("pinned", false))
-        vm.onAction(ItemAction.Edit.SetFlag("pinned", true))
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(1, fake.updates.size)
-        vm.close()
-    }
-
     @Test fun `unlinking and taking over again go through the item link endpoints and read the item again`() =
         runTest(dispatcher) {
             arrange()

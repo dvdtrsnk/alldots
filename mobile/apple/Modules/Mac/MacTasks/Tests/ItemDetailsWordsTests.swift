@@ -43,15 +43,12 @@ final class ItemDetailsWordsTests: XCTestCase {
     }
 
     // MARK: - Repeat
-    func testTheRepeatOfAClosedOccurrenceIsLockedAndOneThatDoesNotRepeatIsNot() {
-        var state = ItemDetailsState(phase: .content, done: true, repeats: .weekly)
-        XCTAssertEqual(state.repeatLock, .done)
-        state.missed = true
-        XCTAssertEqual(state.repeatLock, .missed)
-        state = ItemDetailsState(phase: .content, skipped: true, repeats: .weekly)
-        XCTAssertEqual(state.repeatLock, .skipped)
-        state.repeats = .never
-        XCTAssertNil(state.repeatLock)
+    func testEveryReasonARepeatIsLockedForHasItsOwnSentence() {
+        let hints = [RepeatLock.done, .skipped, .missed].map {
+            Bundle.module.localizedString(forKey: $0.hintKey, value: nil, table: nil)
+        }
+        XCTAssertEqual(Set(hints).count, 3)
+        XCTAssertFalse(hints.contains { $0.hasPrefix("details.") })
     }
 
     // MARK: - Notices and fields

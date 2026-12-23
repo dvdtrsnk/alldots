@@ -78,16 +78,16 @@ private extension CollectionSelectionBar {
     }
 
     func choose(_ option: FieldOption, of column: CollectionColumn) {
-        guard column.kind == .multiSelect, let table = state.table else {
+        guard column.kind == .multiSelect else {
             return page.edit(.setChoices(propertyKey: column.propertyKey, keys: [option.key]), of: ids)
         }
         let isHeld = isHeldByAll(option, of: column)
-        table.choices(
-            adding: isHeld ? [] : [option.key],
-            removing: isHeld ? [option.key] : [],
-            of: column.propertyKey,
-            for: ids
-        ).forEach { page.send(.table($0)) }
+        page.send(.table(.changeChoices(
+            itemIds: ids,
+            propertyKey: column.propertyKey,
+            added: isHeld ? [] : [option.key],
+            removed: isHeld ? [option.key] : []
+        )))
     }
 
     func flagMenu(_ column: CollectionColumn) -> some View {

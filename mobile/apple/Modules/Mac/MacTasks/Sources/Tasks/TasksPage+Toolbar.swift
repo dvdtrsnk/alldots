@@ -38,7 +38,7 @@ extension TasksPage {
                     title: project?.title ?? String(localized: "tasks.filter.project", bundle: .module),
                     detail: onlyThisProject,
                     identifier: MacTasksIdentifiers.chipProject,
-                    remove: { store.send(.setProject(nil)) },
+                    remove: { narrow(.setProject(nil)) },
                     icon: { ProjectDot(color: project?.color) }
                 )
             }
@@ -46,7 +46,7 @@ extension TasksPage {
                 FilterChipButton(
                     title: String(localized: "tasks.chip.flagged", bundle: .module),
                     identifier: MacTasksIdentifiers.chipFlagged,
-                    remove: { store.send(.setFlaggedOnly(false)) },
+                    remove: { narrow(.setFlaggedOnly(false)) },
                     icon: { Image(systemName: "flag.fill").font(.system(size: 10)).foregroundStyle(.orange) }
                 )
             }
@@ -54,11 +54,11 @@ extension TasksPage {
                 FilterChipButton(
                     title: String(localized: "tasks.chip.habits", bundle: .module),
                     identifier: MacTasksIdentifiers.chipHabits,
-                    remove: { store.send(.setHabitsOnly(false)) },
+                    remove: { narrow(.setHabitsOnly(false)) },
                     icon: { Image(systemName: "flame.fill").font(.system(size: 10)).foregroundStyle(.orange) }
                 )
             }
-            Button { store.send(.clearFilters) } label: { Text("tasks.clearFilters", bundle: .module) }
+            Button { narrow(.clearFilters) } label: { Text("tasks.clearFilters", bundle: .module) }
                 .buttonStyle(.macQuiet)
                 .accessibilityIdentifier(MacTasksIdentifiers.clearFilters)
         }
@@ -76,7 +76,10 @@ extension TasksPage {
                 .macHelp(Text("tasks.search", bundle: .module))
                 .accessibilityIdentifier(MacTasksIdentifiers.search)
         }
-        Button { isFiltering = true } label: {
+        Button {
+            commit()
+            isFiltering = true
+        } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .foregroundStyle(state.filterActive ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.secondary))
         }
@@ -97,7 +100,7 @@ extension TasksPage {
     var showsDone: Binding<Bool> {
         Binding(
             get: { !state.hideDone },
-            set: { if $0 == state.hideDone { store.send(.toggleHideDone) } }
+            set: { if $0 == state.hideDone { narrow(.toggleHideDone) } }
         )
     }
 

@@ -22,9 +22,7 @@ struct CollectionAlerts: ViewModifier {
         content
             .alert(
                 Text("collection.writeFailed", bundle: .module),
-                isPresented: isShown(state.writeFailure != nil && uploads.progress == nil) {
-                    send(.dismissWriteFailure)
-                },
+                isPresented: isShown(state.writeFailure != nil) { send(.dismissWriteFailure) },
                 presenting: state.writeFailure
             ) { _ in dismissButton { send(.dismissWriteFailure) } } message: { failure in
                 Text(verbatim: failure.kind.macMessage)

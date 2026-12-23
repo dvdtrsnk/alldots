@@ -6,7 +6,6 @@ import Foundation
 enum EventSpan {
 
     private static let dayMinutes = 24 * 60
-    private static let usualMinutes = 60
 
     /// From the start to the end over all its days; nil without both times.
     static func minutes(_ state: ItemDetailsState) -> Int? {
@@ -27,16 +26,10 @@ enum EventSpan {
         return day(first, plus: end > start ? 0 : 1).map { .setEnd(date: $0, time: time) }
     }
 
-    /// Ends the event on `day`; nil is the day it starts. An end that would then be before the start is an hour after
-    /// it.
+    /// Ends the event on `day`, nil being the day it starts, at the time it ends now. The shared layer moves an end
+    /// that would then be before the start.
     static func end(on day: String?, of state: ItemDetailsState) -> ItemDetailsAction? {
-        guard let first = state.date else { return nil }
-        let last = day ?? first
-        guard last == first, let start = clock(state.timeFrom), let end = clock(state.timeTo), end <= start else {
-            return .setEnd(date: last, time: nil)
-        }
-        let usual = min(start + usualMinutes, dayMinutes)
-        return .setEnd(date: last, time: String(format: "%02d:%02d", usual / 60, usual % 60))
+        (day ?? state.date).map { .setEnd(date: $0, time: nil) }
     }
 
     // MARK: - Private

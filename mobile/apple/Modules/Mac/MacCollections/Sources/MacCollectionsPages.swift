@@ -11,7 +11,9 @@ public enum MacCollectionsPages: MacAreaPages {
             AnyView(MacCollectionPage(target: target, models: models))
         case .collectionItem(let id, let databaseKey):
             AnyView(MacItemPage(itemId: id, databaseKey: databaseKey, models: models))
-        default: nil
+        case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .note, .mail, .mailThread,
+             .mailCompose, .projectMailSignals, .semp, .projectAgent, .habits, .habit, .sleep, .recordings, .transcript,
+             .trash, .settings, .pending: nil
         }
     }
 

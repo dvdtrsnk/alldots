@@ -106,7 +106,7 @@ extension ItemDetailsPage {
                 RepeatEditor(state: state, send: send) { openEditor = nil }
             }
             if state.canSkipOccurrence {
-                Button { skipOccurrence() } label: { Image(systemName: "forward.end") }
+                Button { send(.skipOccurrence) } label: { Image(systemName: "forward.end") }
                     .buttonStyle(.macIcon)
                     .macHelp(Text("details.skipOccurrence", bundle: .module))
                     .accessibilityIdentifier(MacTasksIdentifiers.detailsSkipOccurrence)

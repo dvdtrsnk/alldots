@@ -96,12 +96,15 @@ extension CollectionAction {
         /// Orders the rows by a column, with no groups but those of the section property, or, with nil, as the
         /// collection orders them itself.
         case sort(ColumnSort?)
-        /// Writes a text-like property (text, long text, link, date, time) of every item, an empty text clearing it, or
-        /// their title, which a blank text leaves as it is.
+        /// Writes what the person typed into a text, link, date, time or number property of every item, read by the
+        /// property's kind: an empty text clears it, and one that is no such value changes nothing. Of the title, a
+        /// blank text changes nothing.
         case setText(itemIds: [String], propertyKey: String, text: String)
         case setNumber(itemIds: [String], propertyKey: String, number: Double?)
         case setFlag(itemIds: [String], propertyKey: String, isOn: Bool)
         case setChoices(itemIds: [String], propertyKey: String, keys: [String])
+        /// Chooses `added` and takes `removed` away in a select or multi-select, each item keeping its other choices.
+        case changeChoices(itemIds: [String], propertyKey: String, added: [String], removed: [String])
         /// Moves the items to the trash.
         case delete(itemIds: [String])
     }

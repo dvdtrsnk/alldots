@@ -252,7 +252,12 @@ private extension CollectionHeaderView {
             .padding(.leading, 8)
             .accessibilityIdentifier(MacCollectionsIdentifiers.add)
             .popover(isPresented: $isNaming, arrowEdge: .bottom) {
-                NewItemPanel(databaseKey: state.header?.key, databaseName: title, isCreating: state.creating) { name in
+                NewItemPanel(
+                    name: page.refusedTitle(.page),
+                    databaseKey: state.header?.key,
+                    databaseName: title,
+                    isCreating: state.creating
+                ) { name in
                     isNaming = false
                     page.create(name, .page)
                 }

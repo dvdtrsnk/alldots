@@ -68,8 +68,14 @@ struct NewProjectPanel: View {
         .frame(maxWidth: .infinity)
         .onChange(of: store.state.canCreate) { if isAsked { save() } }
         .observing(store) { effect in
-            navigator.endCreate()
-            if case .openItem(let id, _) = effect { navigator.open(.project(id: id)) }
+            switch effect {
+            case .openItem(let id, _):
+                navigator.endCreate()
+                navigator.open(.project(id: id))
+            case .close: navigator.endCreate()
+            // The panel keeps the name, with the reason under it.
+            case .createRefused: break
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.newProjectPanel)
@@ -93,6 +99,6 @@ extension NewProjectPanel {
 
     private func save() {
         isAsked = !trimmed.isEmpty && !store.state.canCreate
-        if canCreate { store.send(.write(.create(title: trimmed))) }
+        if canCreate { store.write(.write(.create(title: trimmed))) }
     }
 }

@@ -28,6 +28,7 @@ extension TasksPage {
                 .coordinateSpace(.named(Self.contentSpace))
             }
             .scrollPosition($scroll)
+            .onDisappear { edgeScroll?.cancel() }
             .onScrollGeometryChange(for: TaskViewport.self) { geometry in
                 TaskViewport(
                     offset: geometry.contentOffset.y + geometry.contentInsets.top,
@@ -150,7 +151,7 @@ extension TasksPage {
             MacStatusView(.empty(
                 title: Text("tasks.nothingMatches", bundle: .module),
                 symbol: "line.3.horizontal.decrease",
-                action: .init(Text("tasks.clearFilters", bundle: .module)) { store.send(.clearFilters) }
+                action: .init(Text("tasks.clearFilters", bundle: .module)) { narrow(.clearFilters) }
             ))
             .frame(height: 220)
         }
@@ -247,7 +248,8 @@ struct IdentifiedPopover: Identifiable {
 }
 
 // MARK: - Subviews
-/// The title of a group with the number of its tasks and, where the group is one day, a button that adds a task to it.
+/// The title of a group with the number of its tasks and, where the group is one day, a button under the pointer that
+/// adds a task to it; its menu and VoiceOver offer the same.
 private struct TaskGroupHeader: View {
 
     let group: TaskGroup
@@ -260,6 +262,9 @@ private struct TaskGroupHeader: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(group.kind == .late ? Theme.Colors.destructive : .primary)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityActions {
+                    if let add { Button(action: add) { Text("tasks.add", bundle: .module) } }
+                }
             if !group.rows.isEmpty {
                 Text(verbatim: group.rows.count { !$0.done && !$0.skipped }.formatted())
                     .font(.system(size: 12).monospacedDigit())
@@ -278,6 +283,9 @@ private struct TaskGroupHeader: View {
         .frame(height: 32)
         .contentShape(.rect)
         .onHover { isHovering = $0 }
+        .contextMenu {
+            if let add { Button(action: add) { Text("tasks.add", bundle: .module) } }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacTasksIdentifiers.groupPrefix + group.kind.identifier)
     }

@@ -26,9 +26,6 @@ enum AreaStyle {
         Swatch(key: "rose", hex: "#CFA69E")
     ]
 
-    /// The colour a new area starts with when it has none.
-    static let defaultHex = "#EB4D3D"
-
     /// The SF Symbols of the picker, in the order Reminders shows them for a list.
     static let symbols: [String] = [
         "list.bullet", "bookmark.fill", "pin.fill", "gift.fill", "birthday.cake.fill",

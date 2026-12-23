@@ -11,7 +11,8 @@ struct ChoiceEditor: View {
     // MARK: - Dependencies
     let field: FieldView
     @ObservedObject var store: ItemStore
-    let edits: ItemEditQueue
+    /// Where a change of a choice itself goes, which only the item can make.
+    let save: (ItemAction.Edit) -> Void
     let commit: (ItemAction.Edit) -> Void
     let close: () -> Void
 
@@ -47,7 +48,7 @@ struct ChoiceEditor: View {
         .alert(Text(verbatim: deletionTitle), isPresented: isDeleting, presenting: deleted) { option in
             Button(role: .cancel) {} label: { Text("delete.cancel", bundle: .module) }
             Button(role: .destructive) {
-                edits.save(.removeChoice(propertyKey: field.propertyKey, key: option.key), in: store)
+                save(.removeChoice(propertyKey: field.propertyKey, key: option.key))
             } label: { Text("editor.choice.delete", bundle: .module) }
         } message: { _ in
             Text("editor.choice.delete.message", bundle: .module)
@@ -184,7 +185,7 @@ private extension ChoiceEditor {
             choose(ordered)
         } else {
             selection = ordered
-            edits.toggle(option.key, of: field.propertyKey, in: store)
+            save(.toggleChoice(propertyKey: field.propertyKey, key: option.key))
         }
     }
 
@@ -206,7 +207,7 @@ private extension ChoiceEditor {
     func create(_ name: String) {
         guard keysBeforeNew == nil else { return }
         keysBeforeNew = Set(options.map(\.key))
-        edits.save(.addChoice(propertyKey: field.propertyKey, label: name), in: store)
+        save(.addChoice(propertyKey: field.propertyKey, label: name))
         query = ""
     }
 
@@ -214,11 +215,11 @@ private extension ChoiceEditor {
         renamed = nil
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != option.label else { return }
-        edits.save(.renameChoice(propertyKey: field.propertyKey, key: option.key, label: trimmed), in: store)
+        save(.renameChoice(propertyKey: field.propertyKey, key: option.key, label: trimmed))
     }
 
     func recolor(_ option: FieldOption, to swatch: CalendarSwatch) {
-        edits.save(.recolorChoice(propertyKey: field.propertyKey, key: option.key, color: swatch.hex), in: store)
+        save(.recolorChoice(propertyKey: field.propertyKey, key: option.key, color: swatch.hex))
     }
 }
 
@@ -328,5 +329,14 @@ extension CalendarSwatch {
 
     func isColor(_ other: String?) -> Bool {
         other.map { hex.caseInsensitiveCompare($0) == .orderedSame } ?? false
+    }
+}
+
+// MARK: - Choices
+extension FieldView {
+
+    /// The keys of the choices a select or a multi-select holds.
+    var heldKeys: [String] {
+        if case .choices(let options) = content { options.map(\.key) } else { [] }
     }
 }

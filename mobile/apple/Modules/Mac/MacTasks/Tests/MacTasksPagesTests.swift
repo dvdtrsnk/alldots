@@ -10,7 +10,9 @@ final class MacTasksPagesTests: XCTestCase {
         XCTAssertNotNil(MacTasksPages.view(for: .tasks(), models: models))
         XCTAssertNotNil(MacTasksPages.view(for: .item(kind: .task, id: "t1"), models: models))
         XCTAssertNotNil(MacTasksPages.view(for: .item(kind: .event, id: "e1"), models: models))
-        XCTAssertNil(MacTasksPages.view(for: .habits, models: models))
+        for other in [MacDestination.habits, .calendar(), .meeting(eventId: "e1"), .project(id: "p1")] {
+            XCTAssertNil(MacTasksPages.view(for: other, models: models))
+        }
     }
 
     func testItCreatesTasksAndNothingElse() {

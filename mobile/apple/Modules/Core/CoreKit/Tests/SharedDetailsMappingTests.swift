@@ -294,6 +294,15 @@ extension SharedDetailsMappingTests {
 extension SharedDetailsMappingTests {
 
     @MainActor
+    func testDetailsMapsWhatLocksTheRepeatRule() {
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, done: true)).repeatLock, .done)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, skipped: true)).repeatLock, .skipped)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, missed: true)).repeatLock, .missed)
+        XCTAssertNil(Details.state(detailsState(.content, repeat: .weekly)).repeatLock)
+        XCTAssertNil(Details.state(detailsState(.content, done: true)).repeatLock)
+    }
+
+    @MainActor
     func testDetailsMapWhatOnlyAnEventHas() throws {
         let state = Details.state(detailsState(.content, kind: .event))
         XCTAssertEqual(state.calendar, CoreKit.EntityRef(id: "k1", title: "Práce", color: "#007AFF"))

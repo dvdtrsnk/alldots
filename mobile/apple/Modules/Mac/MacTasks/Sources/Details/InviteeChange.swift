@@ -23,11 +23,4 @@ enum InviteeChange: Equatable {
     func immediateAction(in attendance: ItemAttendance) -> ItemDetailsAction? {
         attendance.changeAsksOccurrence ? nil : action(onlyOccurrence: false)
     }
-
-    /// The address that removes `attendee`: `nil` when the event lets no one be removed, for the person
-    /// themselves and for an attendee without an address.
-    static func removableAddress(of attendee: AttendanceAttendee, in attendance: ItemAttendance) -> String? {
-        guard attendance.canRemove, !attendee.isSelf else { return nil }
-        return attendee.address
-    }
 }

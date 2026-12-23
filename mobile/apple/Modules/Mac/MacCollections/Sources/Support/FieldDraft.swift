@@ -1,7 +1,8 @@
 import CoreKit
 import Foundation
 
-/// The text a value is edited as, and the edit that saves it. A text that means no value of its kind saves nothing.
+/// The text a value is edited as, and the edit that saves it. The shared layer reads the text by the kind of the
+/// property; only a day is read here, because its order is the locale's.
 enum FieldDraft {
 
     /// The text editing starts from.
@@ -15,64 +16,14 @@ enum FieldDraft {
         }
     }
 
-    /// The edit that saves `draft` as the value of the property; nil when it is the stored value already or means
-    /// none. An empty draft clears the value.
+    /// The edit that saves `draft` as the value of the property; nil when it is the stored value already.
     static func edit(
         saving draft: String,
         propertyKey: String,
-        kind: FieldKind,
         content: FieldContent,
         format: FieldFormat
     ) -> ItemAction.Edit? {
-        guard draft != text(of: content, format: format) else { return nil }
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch kind {
-        case .number:
-            if trimmed.isEmpty { return .setNumber(propertyKey: propertyKey, number: nil) }
-            return number(trimmed).map { .setNumber(propertyKey: propertyKey, number: $0) }
-        case .time:
-            if trimmed.isEmpty { return .setText(propertyKey: propertyKey, text: "") }
-            return time(trimmed).map { .setText(propertyKey: propertyKey, text: $0) }
-        case .url:
-            return .setText(propertyKey: propertyKey, text: link(trimmed))
-        case .text, .longText, .select, .multiSelect, .date, .checkbox, .relation, .file:
-            return .setText(propertyKey: propertyKey, text: draft)
-        }
-    }
-
-    /// A number typed with a decimal point or a comma, with or without spaces between the thousands.
-    static func number(_ text: String) -> Double? {
-        let digits = text.filter { !$0.isWhitespace }.replacingOccurrences(of: ",", with: ".")
-        return Double(digits).flatMap { $0.isFinite ? $0 : nil }
-    }
-
-    /// `HH:mm` of a time typed as "9", "930", "9:30", "9.30" or "9:30 PM"; nil for anything else.
-    static func time(_ text: String) -> String? {
-        let lowered = text.lowercased()
-        let isAfternoon = lowered.contains("pm")
-        let isMorning = lowered.contains("am")
-        let digits = lowered.split { !$0.isNumber }.map(String.init)
-        guard let first = digits.first, digits.count <= 3 else { return nil }
-        var hour: Int?
-        var minute: Int? = 0
-        if digits.count == 1, first.count > 2 {
-            hour = Int(first.dropLast(2))
-            minute = Int(first.suffix(2))
-        } else {
-            hour = Int(first)
-            if digits.count > 1 { minute = Int(digits[1]) }
-        }
-        guard var hour, let minute, (0..<60).contains(minute) else { return nil }
-        if isAfternoon, hour < 12 { hour += 12 }
-        if isMorning, hour == 12 { hour = 0 }
-        guard (0..<24).contains(hour) else { return nil }
-        return String(format: "%02d:%02d", hour, minute)
-    }
-
-    /// A typed address with the scheme it needs to open.
-    static func link(_ text: String) -> String {
-        guard !text.isEmpty, !text.contains("://"), !text.hasPrefix("mailto:") else { return text }
-        return "https://" + text
+        draft == text(of: content, format: format) ? nil : .setText(propertyKey: propertyKey, text: draft)
     }
 
     /// The day a person typed, as `YYYY-MM-DD`: "24. 12.", "24.12.2026", "2026-12-24" or what the locale's own order

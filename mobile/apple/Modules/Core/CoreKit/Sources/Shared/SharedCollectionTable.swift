@@ -55,6 +55,13 @@ extension SharedCollectionScreenModel {
             SharedSDK.CollectionActionTableSetFlag(itemIds: ids, propertyKey: key, on: isOn)
         case .setChoices(let ids, let key, let keys):
             SharedSDK.CollectionActionTableSetChoices(itemIds: ids, propertyKey: key, keys: keys)
+        case .changeChoices(let ids, let key, let added, let removed):
+            SharedSDK.CollectionActionTableChangeChoices(
+                itemIds: ids,
+                propertyKey: key,
+                added: added,
+                removed: removed
+            )
         case .delete(let ids): SharedSDK.CollectionActionTableDelete(itemIds: ids)
         }
     }

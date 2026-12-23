@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.OpenedCollection
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.UpdatePropertyOption
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,7 +16,7 @@ import kotlinx.coroutines.launch
  * Changing the name, colour or icon of the choice a section stands for, such as an area of the projects. The choice
  * belongs to the section property of the database, so the change is for every item; the database is opened again after
  * a write that went through, so the sections show it over the rows already on screen, and a refused write is shown as
- * a write failure. An edit that changes nothing is ignored.
+ * a write failure. An edit that changes nothing is ignored. [changed] runs whenever [isSaving] may have changed.
  */
 internal class CollectionSectionEdits(
     private val host: FlowHost<CollectionState, CollectionEffect>,
@@ -25,9 +26,13 @@ internal class CollectionSectionEdits(
     private val loaded: () -> CollectionLoaded?,
     private val show: (CollectionLoaded) -> Unit,
     private val undo: CollectionUndo? = null,
+    private val changed: () -> Unit = {},
 ) {
     private val updateOption = UpdatePropertyOption(reads, writes)
     private var job: Job? = null
+
+    /** Whether an edit is being written. */
+    val isSaving: Boolean get() = job?.isCompleted == false
 
     fun edit(action: CollectionAction.EditSection) {
         val current = loaded() ?: return
@@ -39,9 +44,9 @@ internal class CollectionSectionEdits(
             property == null || ignored -> Unit
             property.system || property.options.none { it.key == action.key } ->
                 host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
-            else -> job = host.scope.launch {
+            else -> write {
                 val written = answer { updateOption(property, action.key, label, action.color, action.icon) }
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 when (written) {
                     is Answer.Rejected -> host.update { it.copy(writeFailure = Failed(written.kind)) }
                     is Answer.Done -> {
@@ -51,6 +56,14 @@ internal class CollectionSectionEdits(
                 }
             }
         }
+    }
+
+    private fun write(work: suspend () -> Unit) {
+        val writing = host.scope.launch(start = CoroutineStart.LAZY) { work() }
+        job = writing
+        changed()
+        writing.invokeOnCompletion { changed() }
+        writing.start()
     }
 
     /** Shows the rows already on screen over the database as it is now, with the choice changed. */

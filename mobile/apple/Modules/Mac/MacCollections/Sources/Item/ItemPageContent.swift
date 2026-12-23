@@ -11,7 +11,6 @@ struct ItemPageContent: View {
     let state: ItemState
     let header: ItemHeader
     @ObservedObject var store: ItemStore
-    let edits: ItemEditQueue
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
     let openRelated: (RelatedView) -> Void
@@ -42,12 +41,11 @@ struct ItemPageContent: View {
                 fields: PropertyLayout(state.fields, databaseKey: header.databaseKey),
                 all: state.fields,
                 store: store,
-                edits: edits,
                 isNarrow: isNarrow,
                 commit: commit
             )
             if let project = state.project {
-                SubprojectsSection(projectId: header.itemId, project: project) { store.send(.project($0)) }
+                SubprojectsSection(projectId: header.itemId, project: project) { store.write(.project($0)) }
             }
             if !related.isEmpty {
                 RelatedCollections(

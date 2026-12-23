@@ -100,7 +100,7 @@ private extension TableRowView {
         .buttonStyle(.plain)
         .opacity(showsBox ? 1 : 0)
         .frame(width: TableMetrics.gutter, alignment: .leading)
-        .accessibilityLabel(Text("table.select", bundle: .module))
+        .macHelp(Text("table.select", bundle: .module))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(MacCollectionsIdentifiers.selectPrefix + row.ref.id)
     }
@@ -240,7 +240,7 @@ private extension TableRowView {
     func content(of column: TableColumn, _ cell: CollectionCell) -> some View {
         if column.id == RatingStars.propertyKey, column.column.kind == .number, cell.isEditable {
             let rating = rating(in: cell)
-            if rating > 0 || isHovering {
+            if rating > 0 || isHovering || cursor == column.id {
                 RatingStars(rating: rating) { value in
                     actions.commit(row, .setNumber(propertyKey: column.id, number: value.map(Double.init)))
                 }
@@ -274,7 +274,6 @@ private extension TableRowView {
         let edit = FieldDraft.edit(
             saving: text,
             propertyKey: column.id,
-            kind: column.column.kind,
             content: cell.content,
             format: FieldFormat()
         )

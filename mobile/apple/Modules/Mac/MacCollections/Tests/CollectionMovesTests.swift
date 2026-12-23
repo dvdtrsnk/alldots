@@ -81,6 +81,12 @@ final class CollectionMovesTests: XCTestCase {
             AreaEditor.edit(of: area, name: "House", colorHex: "#EB4D3D", icon: "house.fill"),
             .editSection(key: "home", label: "House", color: nil, icon: "house.fill")
         )
+        let plain = CollectionSection(kind: .option, key: "home", label: "Home", color: nil, rows: [])
+        XCTAssertNil(AreaEditor.edit(of: plain, name: "Home", colorHex: nil, icon: nil))
+        XCTAssertEqual(
+            AreaEditor.edit(of: plain, name: "Home", colorHex: "#EB4D3D", icon: nil),
+            .editSection(key: "home", label: nil, color: "#EB4D3D", icon: nil)
+        )
     }
 
     // MARK: - Edits

@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -27,7 +26,7 @@ extension ItemDetailsPage {
                     Button { send(.skip) } label: { Text("tasks.row.skip", bundle: .module) }
                 }
                 if state.canSkipOccurrence {
-                    Button { skipOccurrence() } label: { Text("details.skipOccurrence", bundle: .module) }
+                    Button { send(.skipOccurrence) } label: { Text("details.skipOccurrence", bundle: .module) }
                 }
                 Divider()
             }
@@ -37,11 +36,6 @@ extension ItemDetailsPage {
                 Text(isEvent ? "details.delete.event" : "details.delete.task", bundle: .module)
             }
         }
-    }
-
-    func skipOccurrence() {
-        session.isSkipping = true
-        send(.skipOccurrence)
     }
 
     // MARK: - Delete

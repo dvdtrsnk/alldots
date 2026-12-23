@@ -1,8 +1,8 @@
-import AppKit
 import CoreKit
 import DesignSystem
 import MacKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The file of an item of Files, shown on its page as the system previews it, with a larger look and a copy to
 /// another place a click away. A file larger than `automaticLimit` is downloaded only when the person asks.
@@ -14,6 +14,7 @@ struct FilePanel: View {
     // MARK: - State
     @State private var url: URL?
     @State private var enlarged: URL?
+    @State private var isSaving = false
     /// The file was downloaded and could not be written for the preview.
     @State private var isUnwritable = false
     private static let automaticLimit: Int64 = 25_000_000
@@ -35,6 +36,15 @@ struct FilePanel: View {
                     .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
             }
             .quickLookPreview($enlarged)
+            .fileExporter(
+                isPresented: $isSaving,
+                document: url.map(SavedFile.init),
+                contentType: .data,
+                defaultFilename: file.name
+            ) { result in
+                guard case .failure(let error) = result else { return }
+                Task { await MacAlert(title: file.name, message: error.localizedDescription).present(over: nil) }
+            }
             .task(id: file.blobId) { if file.byteSize <= Self.automaticLimit { load(file) } }
             .onChange(of: store.state.preview?.status, initial: true) { _, status in
                 guard status == .ready, let preview = store.state.preview else { return }
@@ -111,7 +121,7 @@ private extension FilePanel {
                 Button { enlarged = url } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .macHelp(Text("collection.quickLook", bundle: .module))
                     .accessibilityIdentifier(MacCollectionsIdentifiers.fileEnlarge)
-                Button { save(url, as: file.name) } label: { Image(systemName: "square.and.arrow.down") }
+                Button { isSaving = true } label: { Image(systemName: "square.and.arrow.down") }
                     .macHelp(Text("preview.saveAs", bundle: .module))
                     .accessibilityIdentifier(MacCollectionsIdentifiers.fileSave)
                 ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
@@ -124,19 +134,18 @@ private extension FilePanel {
         .padding(.trailing, 6)
         .frame(height: 36)
     }
+}
 
-    func save(_ url: URL, as name: String) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
-        let window = NSApp.keyWindow
-        Task {
-            let answer = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
-            guard answer == .OK, let target = panel.url else { return }
-            do {
-                try await Task.detached { try Data(contentsOf: url).write(to: target, options: .atomic) }.value
-            } catch {
-                await MacAlert(title: name, message: error.localizedDescription).present(over: window)
-            }
-        }
-    }
+/// The downloaded file as it is copied to the place the person names.
+private struct SavedFile: FileDocument {
+
+    static let readableContentTypes = [UTType.data]
+    let url: URL
+
+    init(url: URL) { self.url = url }
+
+    /// It is only written, never opened.
+    init(configuration: ReadConfiguration) throws { throw CocoaError(.featureUnsupported) }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { try FileWrapper(url: url) }
 }

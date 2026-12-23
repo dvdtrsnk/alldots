@@ -56,6 +56,8 @@ private extension CollectionViewModel {
             } else {
                 router.showItem(itemId: itemId, databaseKey: databaseKey)
             }
+        // The collection says it with its write failure.
+        case .createRefused: break
         case .close:
             isClosing = true
         }

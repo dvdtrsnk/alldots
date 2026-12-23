@@ -10,7 +10,6 @@ struct PropertyList: View {
     let fields: PropertyLayout
     let all: [FieldView]
     @ObservedObject var store: ItemStore
-    let edits: ItemEditQueue
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
 
@@ -46,7 +45,6 @@ struct PropertyList: View {
             field: field,
             all: all,
             store: store,
-            edits: edits,
             isNarrow: isNarrow,
             note: note(for: field),
             commit: commit
@@ -70,7 +68,6 @@ struct PropertyRow: View {
     let field: FieldView
     let all: [FieldView]
     @ObservedObject var store: ItemStore
-    let edits: ItemEditQueue
     let isNarrow: Bool
     let note: LocalizedStringKey?
     let commit: (ItemAction.Edit) -> Void
@@ -144,7 +141,7 @@ private extension PropertyRow {
         }
         .onHover { isHovering = $0 }
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            FieldEditor(field: field, fields: all, store: store, edits: edits, commit: commit) { isOpen = false }
+            FieldEditor(field: field, fields: all, store: store, save: commit, commit: commit) { isOpen = false }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: field.name))
@@ -188,9 +185,13 @@ private extension PropertyRow {
             }
             .buttonStyle(.plain)
         case .number(let number) where field.propertyKey == RatingStars.propertyKey:
-            RatingStars(rating: RatingStars.rating(of: number) ?? 0, size: 13) { rating in
-                commit(.setNumber(propertyKey: field.propertyKey, number: rating.map(Double.init)))
-            }
+            RatingStars(
+                rating: RatingStars.rating(of: number) ?? 0,
+                size: 13,
+                change: field.editable
+                    ? { commit(.setNumber(propertyKey: field.propertyKey, number: $0.map(Double.init))) }
+                    : nil
+            )
         case .text, .number, .flag, .day, .clock, .link, .choices:
             FieldValueView(propertyKey: field.propertyKey, kind: field.kind, content: field.content, isWrapping: true)
         }
@@ -233,7 +234,6 @@ private extension PropertyRow {
         let edit = FieldDraft.edit(
             saving: text,
             propertyKey: field.propertyKey,
-            kind: field.kind,
             content: field.content,
             format: FieldFormat()
         )

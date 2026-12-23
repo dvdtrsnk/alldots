@@ -51,7 +51,7 @@ internal class CollectionTableFlow(
                 if (action.propertyKey == database.title?.key) {
                     set(action.itemIds, titleChange(database, action.text))
                 } else {
-                    set(action.itemIds, mapOf(action.propertyKey to textValue(action.text)))
+                    set(action.itemIds, typedChange(database, action.propertyKey, action.text))
                 }
             is CollectionAction.Table.SetNumber ->
                 set(action.itemIds, mapOf(action.propertyKey to action.number?.let { FieldValue.Number(it) }))
@@ -59,41 +59,54 @@ internal class CollectionTableFlow(
                 set(action.itemIds, mapOf(action.propertyKey to FieldValue.Flag(action.on)))
             is CollectionAction.Table.SetChoices ->
                 set(action.itemIds, mapOf(action.propertyKey to choiceValue(action.keys)))
+            is CollectionAction.Table.ChangeChoices -> database.property(action.propertyKey)?.let { property ->
+                set(action.itemIds, property.key) { item ->
+                    val held = (item.values[property.key] as? FieldValue.Choices)?.keys.orEmpty()
+                    choiceValue(changedChoices(property, held, action.added, action.removed))
+                }
+            }
             is CollectionAction.Table.Delete -> delete(action.itemIds)
         }
     }
 
-    private fun set(ids: List<String>, changes: Map<String, FieldValue?>) {
-        val current = loaded()
-        val key = changes.keys.singleOrNull()
-        if (current == null || key == null) return
+    private fun set(ids: List<String>, changes: Map<String, FieldValue?>) =
+        changes.forEach { (key, value) -> set(ids, key) { value } }
+
+    /** Sets the property [key] of each of the items [ids] to what [valueOf] makes of the item as it is shown. */
+    private fun set(ids: List<String>, key: String, valueOf: (CollectionItem) -> FieldValue?) {
+        val current = loaded() ?: return
         val database = current.opened.database
         val items = ids.mapNotNull(current::item)
         val property = database.property(key)
         val writable = items.filter { property != null && it.canWrite(property) }
         if (writable.size < items.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
-        val changing = writable.filter { it.values[key] != changes[key] }
+        val changing = writable.filter { it.values[key] != valueOf(it) }
         val (written, free) = changing.partition { it.id in edited }
         written.forEach { item ->
+            val change = mapOf(key to valueOf(item))
             val now = edited.getValue(item.id)
-            now.shown = item.changedBy(changes)
-            now.waiting += changes
+            now.shown = item.changedBy(change)
+            now.waiting += change
         }
         val (busy, starting) = free.partition { writing.isWriting(it.id) }
-        afterWrites(busy) { set(it, changes) }
-        starting.forEach { edited[it.id] = Edited(it.changedBy(changes)) }
+        afterWrites(busy) { set(it, key, valueOf) }
+        starting.forEach { edited[it.id] = Edited(it.changedBy(mapOf(key to valueOf(it)))) }
         show(current.replacing((written + starting).associate { it.id to edited.getValue(it.id).shown }))
-        if (starting.isNotEmpty()) write(database, starting, changes)
+        if (starting.isNotEmpty()) write(database, starting) { mapOf(key to valueOf(it)) }
     }
 
-    private fun write(database: CollectionDatabase, items: List<CollectionItem>, changes: Map<String, FieldValue?>) =
+    private fun write(
+        database: CollectionDatabase,
+        items: List<CollectionItem>,
+        changeOf: (CollectionItem) -> Map<String, FieldValue?>,
+    ) =
         start(items) {
             val undone = mutableListOf<UndoWrite>()
             val redone = mutableListOf<UndoWrite>()
             try {
                 for (item in items) {
                     var held = item
-                    var change = changes
+                    var change = changeOf(item)
                     while (change.isNotEmpty()) {
                         val before = change.mapValues { (key, _) -> held.values[key] }
                         val saved = save(database, held, change) ?: break

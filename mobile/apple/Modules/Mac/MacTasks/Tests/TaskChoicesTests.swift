@@ -6,9 +6,6 @@ import XCTest
 /// The days the date button offers: today, tomorrow, the coming Saturday and the Monday after today.
 final class TaskChoicesTests: XCTestCase {
 
-    // MARK: - Properties
-    private let calendar = IsoDay.calendar
-
     // MARK: - Dates
     func testTheChoicesOfAWeekdayAreTodayTomorrowTheWeekendAndNextWeek() throws {
         // Wednesday 2026-10-14.

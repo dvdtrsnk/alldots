@@ -13,8 +13,24 @@ struct NewItemPanel: View {
     let create: (String) -> Void
 
     // MARK: - State
-    @State private var name = ""
+    @State private var name: String
     @FocusState private var isFocused: Bool
+
+    // MARK: - Init
+    /// `name` is what the field starts with: the name of an item that was refused.
+    init(
+        name: String,
+        databaseKey: String?,
+        databaseName: String,
+        isCreating: Bool,
+        create: @escaping (String) -> Void
+    ) {
+        _name = State(initialValue: name)
+        self.databaseKey = databaseKey
+        self.databaseName = databaseName
+        self.isCreating = isCreating
+        self.create = create
+    }
 
     // MARK: - Body
     var body: some View {

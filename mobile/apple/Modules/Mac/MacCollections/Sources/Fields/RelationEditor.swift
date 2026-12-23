@@ -10,7 +10,7 @@ struct RelationEditor: View {
     // MARK: - Dependencies
     let field: FieldView
     @ObservedObject var store: ItemStore
-    let edits: ItemEditQueue
+    let save: (ItemAction.Edit) -> Void
     let close: () -> Void
     @Environment(\.macNavigator)
     private var navigator
@@ -61,7 +61,7 @@ private extension RelationEditor {
             .help(Text("collection.open", bundle: .module))
             Spacer(minLength: 4)
             Button {
-                edits.save(.removeTarget(propertyKey: field.propertyKey, targetId: target.id), in: store)
+                save(.removeTarget(propertyKey: field.propertyKey, targetId: target.id))
             } label: { Image(systemName: "xmark") }
                 .buttonStyle(.macIcon)
                 .macHelp(Text("relation.remove", bundle: .module))
@@ -150,7 +150,7 @@ private extension RelationEditor {
     }
 
     func choose(_ target: FieldTarget) {
-        edits.choose(target.id, for: field.propertyKey, in: store)
+        save(.addTarget(propertyKey: field.propertyKey, targetId: target.id))
         close()
     }
 }

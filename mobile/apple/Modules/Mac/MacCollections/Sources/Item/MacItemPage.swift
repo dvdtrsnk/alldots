@@ -11,7 +11,6 @@ struct MacItemPage: View {
     private let itemId: String
     private let databaseKey: String?
     @StateObject private var store: ItemStore
-    @StateObject private var edits = ItemEditQueue()
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.macPageIsActive)
@@ -20,7 +19,6 @@ struct MacItemPage: View {
     private var placement
 
     // MARK: - State
-    @State private var attempts = 0
     /// Where the modifier keys of the last click asked a related collection to open; its filter comes as an effect.
     @State private var requested: MacDisposition?
 
@@ -40,10 +38,8 @@ struct MacItemPage: View {
             .itemAlerts(store)
             .filePreview(store, isInline: isFile)
             .observing(store) { route($0) }
-            .modifier(LaunchRetry(isMissing: isMissing, attempts: $attempts) { store.send(.retry) })
             .refreshesInBackground { if isActive { store.send(.refresh) } }
             .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
-            .onChange(of: store.state) { _, state in edits.follow(state, in: store) }
             .onChange(of: store.state.project, initial: true) { _, project in rememberColors(project) }
             .onChange(of: store.state.header?.title) { _, title in
                 if let title { CollectionTitleHints.rememberItem(id: itemId, title: title) }
@@ -60,7 +56,6 @@ private extension MacItemPage {
         let state = store.state
         switch state.phase {
         case .loading: MacStatusView(.loading)
-        case .error where state.failure == .notFound && LaunchRetry.isPending(attempts): MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content:
             if let details = Self.details(itemId: itemId, databaseKey: state.header?.databaseKey) {
@@ -71,7 +66,6 @@ private extension MacItemPage {
                         state: state,
                         header: header,
                         store: store,
-                        edits: edits,
                         isNarrow: isNarrow,
                         commit: commit,
                         openRelated: openRelated,
@@ -168,8 +162,6 @@ private extension MacItemPage {
         return crumbs
     }
 
-    var isMissing: Bool { store.state.phase == .error && store.state.failure == .notFound }
-
     var subject: SempTarget? {
         store.state.header.map { header in
             .item(id: itemId, title: header.title, databaseKey: header.databaseKey, meta: header.databaseName)
@@ -198,7 +190,7 @@ private extension MacItemPage {
 // MARK: - Actions
 private extension MacItemPage {
 
-    func commit(_ edit: ItemAction.Edit) { edits.save(edit, in: store) }
+    func commit(_ edit: ItemAction.Edit) { store.write(.edit(edit)) }
 
     func rememberColors(_ project: ProjectView?) {
         guard let project else { return }

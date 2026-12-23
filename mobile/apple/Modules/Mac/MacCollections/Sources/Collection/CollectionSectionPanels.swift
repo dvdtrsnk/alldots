@@ -1,6 +1,15 @@
 import CoreKit
 import SwiftUI
 
+/// The panels a heading of the page shows under itself.
+struct CollectionPanels: Equatable {
+
+    /// The section an item is being added to.
+    var adding: String?
+    /// The area whose name, colour and icon are being changed.
+    var editing: String?
+}
+
 // MARK: - Panels
 extension View {
 
@@ -13,13 +22,18 @@ extension View {
     ) -> some View {
         self
             .popover(isPresented: panels.isShown(\.adding, section.id), arrowEdge: .bottom) {
+                let place = CollectionPageActions.CreationPlace.section(
+                    id: section.id,
+                    choice: section.kind == .option ? section.key : nil
+                )
                 NewItemPanel(
+                    name: page.refusedTitle(place),
                     databaseKey: state.header?.key,
                     databaseName: section.title(),
                     isCreating: state.creating
                 ) { name in
                     panels.wrappedValue.adding = nil
-                    page.create(name, .section(section))
+                    page.create(name, place)
                 }
             }
             .popover(isPresented: panels.isShown(\.editing, section.id), arrowEdge: .bottom) {

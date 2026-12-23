@@ -64,6 +64,15 @@ extension TasksPage {
         }
     }
 
+    /// Shows the oldest refused task in a card again, once no other card is written in.
+    func reopenUnsaved() {
+        guard let card = unsaved.next(over: session) else { return }
+        if isSearching { closeSearch() }
+        session = card
+        cardFocus = .title
+        scroll.scrollTo(edge: .top)
+    }
+
     private func create(_ add: TasksAction, from draft: TaskDraft) {
         arrivals.expect(title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines), in: state.groups)
         write(add)
@@ -91,6 +100,12 @@ extension TasksPage {
         store.send(action)
     }
 
+    /// Changes what the list shows. The open card is ended first: its row can be among those that go.
+    func narrow(_ action: TasksAction) {
+        commit()
+        store.send(action)
+    }
+
     /// The writes of one gesture.
     func send(_ actions: [TasksAction]) {
         guard !actions.isEmpty else { return }
@@ -111,6 +126,8 @@ extension TasksPage {
         guard case .item(.task, _)? = navigator.peeked, navigator.peeked != destination else { return }
         following = Task {
             guard (try? await Task.sleep(for: .milliseconds(120))) != nil else { return }
+            // The details were closed or something else was opened there meanwhile.
+            guard case .item(.task, _)? = navigator.peeked else { return }
             navigator.open(destination, .peek)
         }
     }
@@ -219,7 +236,7 @@ extension TasksPage {
                 menu: .view,
                 shortcut: MacShortcut("h", [.command, .shift]),
                 isOn: !state.hideDone
-            ) { store.send(.toggleHideDone) },
+            ) { narrow(.toggleHideDone) },
             MacCommand(
                 "tasks.refresh",
                 title: String(localized: "tasks.refresh", bundle: .module),

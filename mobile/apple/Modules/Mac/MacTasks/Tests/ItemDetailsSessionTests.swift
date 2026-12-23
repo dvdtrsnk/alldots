@@ -1,5 +1,4 @@
 import CoreKit
-import MacKit
 import XCTest
 
 @testable import MacTasks
@@ -76,6 +75,31 @@ final class ItemDetailsSessionTests: XCTestCase {
         XCTAssertEqual(failed.actions, [.setDescription("Bring the plans")])
     }
 
+    func testANoteHandedOverAfterTheDetailsClosedKeepsTheStoreUntilItIsWritten() async throws {
+        var session: ItemDetailsSession? = session()
+        weak let store = session?.store
+        session?.finish()
+        model.saves = true
+        session?.write(note: "Last words")
+        session = nil
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(store)
+        XCTAssertEqual(model.actions, [.setDescription("Last words")])
+        model.answer()
+        for _ in 0..<100 where store != nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(store)
+    }
+
+    func testOnlyARefusedSkipIsExplainedInItsOwnWords() {
+        let session = session()
+        session.send(.skipOccurrence)
+        XCTAssertTrue(session.isSkipping)
+        session.send(.loadChoices)
+        XCTAssertTrue(session.isSkipping)
+        session.send(.setFlagged(true))
+        XCTAssertFalse(session.isSkipping)
+    }
+
     // MARK: - Scope
     func testAChangeThatIsHeldBackIsAskedAboutAndApplied() async {
         model.asks = true
@@ -118,6 +142,8 @@ private final class AskingScreenModel: ScreenModel {
     private(set) var state: ItemDetailsState
     private(set) var actions: [ItemDetailsAction] = []
     var asks = false
+    /// Whether a change of the note stays unanswered until `answer()`.
+    var saves = false
 
     // MARK: - Init
     init(state: ItemDetailsState) {
@@ -133,8 +159,11 @@ private final class AskingScreenModel: ScreenModel {
         actions.append(action)
         switch action {
         case .setTitle: state.askingScope = asks
+        case .setDescription: state.saving = saves
         case .applyScope, .cancelScope: state.askingScope = false
         default: break
         }
     }
+
+    func answer() { state.saving = false }
 }

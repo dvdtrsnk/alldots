@@ -27,14 +27,14 @@ enum TypedTime {
         return String(format: "%02d:%02d", hours, minutes)
     }
 
-    /// `time` moved by `minutes` to the next quarter in that direction, within the day.
+    /// `time` moved by `minutes` to the next quarter in that direction; `time` itself when that is another day.
     static func stepped(_ time: String, by minutes: Int) -> String {
         let numbers = time.split(separator: ":").compactMap { Int($0) }
         guard numbers.count == 2, minutes != 0 else { return time }
         let now = numbers[0] * 60 + numbers[1]
         let step = abs(minutes)
         let next = minutes > 0 ? (now / step + 1) * step : ((now + step - 1) / step - 1) * step
-        let day = min(max(next, 0), 24 * 60 - step)
-        return String(format: "%02d:%02d", day / 60, day % 60)
+        guard (0..<24 * 60).contains(next) else { return time }
+        return String(format: "%02d:%02d", next / 60, next % 60)
     }
 }

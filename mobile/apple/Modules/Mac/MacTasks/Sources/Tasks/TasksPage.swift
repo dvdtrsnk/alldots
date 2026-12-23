@@ -31,6 +31,8 @@ struct TasksPage: View {
     /// The tasks whose delete waits for an answer.
     @State var deleting: [TaskRow] = []
     @State var arrivals = TaskArrivals()
+    /// The new tasks that were refused, which come back into a card.
+    @State var unsaved = UnsavedTasks()
     @State var fresh: Set<String> = []
     @State var isFiltering = false
     @State var isSearching = false
@@ -74,12 +76,17 @@ struct TasksPage: View {
             .observing(store) { effect in
                 switch effect {
                 case .openDetails(let id): navigator.open(.item(kind: .task, id: id), .peek)
+                case .addRefused(let task):
+                    unsaved.keep(TaskDraft(refused: task))
+                    reopenUnsaved()
                 }
             }
+            .onChange(of: session == nil) { _, closed in if closed, isActive { reopenUnsaved() } }
             // A page behind another one stays alive for a while; what its card holds is saved as the person leaves it.
             .onChange(of: isActive) { _, active in if !active { commit() } }
             .onLeaving {
                 following?.cancel()
+                edgeScroll?.cancel()
                 commit()
                 store.keep { $0.saving }
                 return store.currentState.saving

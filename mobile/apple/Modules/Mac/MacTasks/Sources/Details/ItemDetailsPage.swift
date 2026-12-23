@@ -23,6 +23,8 @@ struct ItemDetailsPage: View {
     var navigator
     @Environment(\.macPagePlacement)
     var placement
+    @Environment(\.macPages)
+    private var pages
     @Environment(\.accessibilityReduceMotion)
     private var reduceMotion
 
@@ -102,7 +104,7 @@ private extension ItemDetailsPage {
         case .failure(let failure): MacStatusView(.failure(failure) { send(.retry) })
         case .content:
             VStack(spacing: 0) {
-                if isEvent, placement != .embedded { sideSwitch }
+                if hasPage { sideSwitch }
                 ZStack {
                     if made.contains(.details) { layer(.details) { details } }
                     if made.contains(.page) {
@@ -112,6 +114,11 @@ private extension ItemDetailsPage {
             }
             .overlay(alignment: .bottom) { notice }
         }
+    }
+
+    /// Whether the event has its page beside its details, which another area shows.
+    var hasPage: Bool {
+        isEvent && placement != .embedded && pages?.view(for: .meeting(eventId: itemId)) != nil
     }
 
     /// `content`, in front while `shown` is the side, and hidden from the pointer and accessibility while it is not.
@@ -189,10 +196,7 @@ private extension ItemDetailsPage {
                 action: Text("tasks.notice.ok", bundle: .module),
                 textIdentifier: MacTasksIdentifiers.notice,
                 actionIdentifier: MacTasksIdentifiers.noticeDismiss
-            ) {
-                session.isSkipping = false
-                send(.dismissNotice)
-            }
+            ) { send(.dismissNotice) }
             .animation(reduceMotion ? nil : MacMetrics.animation, value: state.notice)
         }
     }

@@ -6,16 +6,6 @@ import XCTest
 @MainActor
 final class ItemPageTests: XCTestCase {
 
-    func testAFilterByOneRelationNamesTheItemItIsFor() {
-        func item(_ filter: String) -> String? {
-            CollectionTarget.matching(databaseKey: "files", databaseId: nil, filterJson: filter).filteredItemId
-        }
-        XCTAssertEqual(item(#"{"type":"relation_contains","property":"project","value":"p1"}"#), "p1")
-        XCTAssertNil(item(#"{"type":"equals","property":"status","value":"done"}"#))
-        XCTAssertNil(item(#"{"type":"and","nodes":[]}"#))
-        XCTAssertNil(CollectionTarget.whole(databaseKey: "files", databaseId: nil).filteredItemId)
-    }
-
     // MARK: - Related collections
     func testARelatedCollectionOpensWhereItsItemsLive() {
         let project = RelatedTarget(itemId: "p1", isProject: true, includesSubprojects: true)
@@ -28,7 +18,13 @@ final class ItemPageTests: XCTestCase {
         XCTAssertEqual(open(project, "threads"), .mail(MailListStart(projectId: "p1")))
         XCTAssertEqual(
             open(project, "files"),
-            .collection(.matching(databaseKey: "files", databaseId: "db", filterJson: "{}", subtreeOf: "p1"))
+            .collection(.matching(
+                databaseKey: "files",
+                databaseId: "db",
+                filterJson: "{}",
+                subtreeOf: "p1",
+                relatedTo: "p1"
+            ))
         )
         XCTAssertEqual(
             open(project, "files", filter: nil, relation: "projects"),
@@ -41,9 +37,17 @@ final class ItemPageTests: XCTestCase {
         )
         XCTAssertEqual(
             open(person, "tasks"),
-            .collection(.matching(databaseKey: "tasks", databaseId: "db", filterJson: "{}"))
+            .collection(.matching(databaseKey: "tasks", databaseId: "db", filterJson: "{}", relatedTo: "h1"))
         )
         XCTAssertNil(open(person, "threads", filter: nil))
+    }
+
+    func testACollectionNamesTheItemItIsConnectedTo() {
+        let whole = CollectionTarget.whole(databaseKey: "files", databaseId: nil)
+        let own = CollectionTarget.matching(databaseKey: "files", databaseId: nil, filterJson: "{}", relatedTo: "p1")
+        let below = CollectionTarget.matching(databaseKey: "files", databaseId: nil, filterJson: "{}", subtreeOf: "p1")
+        XCTAssertEqual([whole, own, below].map(\.filteredItemId), [nil, "p1", nil])
+        XCTAssertEqual([whole, own, below].map(\.ownerItemId), [nil, nil, "p1"])
     }
 
     // MARK: - Properties
@@ -74,6 +78,7 @@ final class ItemPageTests: XCTestCase {
     func testAnAddressAndANumberBecomeLinks() {
         XCTAssertEqual(ContactLine.lines(of: "a@b.cz\n c@d.cz ;"), ["a@b.cz", "c@d.cz"])
         XCTAssertEqual(ContactLine.url(of: "Jana <a@b.cz>", isMail: true)?.absoluteString, "mailto:a@b.cz")
+        XCTAssertEqual(ContactLine.url(of: "50%a?b@c.cz", isMail: true)?.absoluteString, "mailto:50%25a%3Fb@c.cz")
         XCTAssertEqual(ContactLine.url(of: "+420 601 111", isMail: false)?.absoluteString, "tel:+420601111")
         XCTAssertNil(ContactLine.url(of: "home", isMail: false))
     }

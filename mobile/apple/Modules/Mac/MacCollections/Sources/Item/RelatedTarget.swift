@@ -27,7 +27,8 @@ struct RelatedTarget: Equatable {
                 databaseKey: databaseKey,
                 databaseId: databaseId,
                 filterJson: filterJson,
-                subtreeOf: standsForSubprojects ? itemId : nil
+                subtreeOf: standsForSubprojects ? itemId : nil,
+                relatedTo: itemId
             ))
         }
         guard isProject, let databaseKey, let relationKey else { return nil }

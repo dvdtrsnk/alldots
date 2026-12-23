@@ -25,7 +25,6 @@ extension ItemDetailsPage {
             ForEach(Array(shown.enumerated()), id: \.offset) { index, attendee in
                 InvitedAttendeeRow(
                     attendee: attendee,
-                    attendance: attendance,
                     identifier: MacTasksIdentifiers.invitedPrefix + String(index),
                     send: send,
                     change: { change($0, in: attendance) }
@@ -116,14 +115,13 @@ struct AttendeeRow: View {
 private struct InvitedAttendeeRow: View {
 
     let attendee: AttendanceAttendee
-    let attendance: ItemAttendance
     let identifier: String
     let send: (ItemDetailsAction) -> Void
     let change: (InviteeChange) -> Void
     @State private var isHovering = false
 
     var body: some View {
-        let removable = InviteeChange.removableAddress(of: attendee, in: attendance)
+        let removable = attendee.removalAddress
         HStack(spacing: 0) {
             row
             if let removable {

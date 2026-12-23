@@ -17,7 +17,6 @@ final class ItemSessions: ObservableObject {
 
         let id: String
         let store: ItemStore
-        let edits = ItemEditQueue()
         private var waiting: [(ItemStore) -> Void] = []
 
         init(id: String, store: ItemStore) {
@@ -30,14 +29,16 @@ final class ItemSessions: ObservableObject {
             if store.state.phase == .content { action(store) } else { waiting.append(action) }
         }
 
+        /// Saves `edit` once the item is read, so that an item that cannot be read says so.
+        func save(_ edit: ItemAction.Edit) { whenRead { $0.write(.edit(edit)) } }
+
         /// Why the item could not be read, while something waits for it.
         var readFailure: Failed? {
-            guard store.state.phase == .error, !waiting.isEmpty || edits.isBusy else { return nil }
+            guard store.state.phase == .error, !waiting.isEmpty else { return nil }
             return Failed(kind: store.state.failure)
         }
 
         func follow(_ state: ItemState) {
-            edits.follow(state, in: store)
             guard state.phase == .content, !waiting.isEmpty else { return }
             let actions = waiting
             waiting = []
@@ -46,8 +47,8 @@ final class ItemSessions: ObservableObject {
 
         var isBusy: Bool {
             let state = store.state
-            return !waiting.isEmpty || edits.isBusy || state.saving || state.deletion != nil || state.preview != nil
-                || state.project?.closeOffer != nil || state.project?.closing == true
+            return !waiting.isEmpty || state.isWriting || state.deletion != nil || state.preview != nil
+                || state.project?.closeOffer != nil
         }
     }
 

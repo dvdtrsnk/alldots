@@ -34,6 +34,30 @@ final class ItemSessionsTests: XCTestCase {
         XCTAssertEqual(session.readFailure, Failed(kind: .unavailable))
     }
 
+    func testAnEditWaitsForTheItemToo() {
+        let model = ScriptedItemScreenModel(state: ItemState(phase: .loading))
+        let session = ItemSessions.Session(id: "i1", store: ItemStore(model))
+        session.save(.rename("A"))
+        XCTAssertEqual(model.actions, [])
+        XCTAssertTrue(session.isBusy)
+        session.follow(ItemState(phase: .content))
+        XCTAssertEqual(model.actions, [.edit(.rename("A"))])
+    }
+
+    // MARK: - Leaving
+    func testAnItemThatIsStillWritingKeepsItsStore() async throws {
+        let model = ScriptedItemScreenModel(state: ItemState(phase: .content, saving: true))
+        var store: ItemStore? = ItemStore(model)
+        weak let held = store
+        store?.write(.edit(.rename("A")))
+        store = nil
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNotNil(held)
+        model.publish(ItemState(phase: .content))
+        for _ in 0..<100 where held != nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(held)
+    }
+
     // MARK: - Sessions
     func testAnItemKeepsItsSessionAndOnlyThreeIdleOnesStayBesideANewOne() {
         let sessions = ItemSessions()

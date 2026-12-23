@@ -29,7 +29,7 @@ private struct DeletionAlert: ViewModifier {
             presenting: store.state.deletion
         ) { deletion in
             if deletion.failure == nil, deletion.impact != nil {
-                Button(role: .destructive) { store.send(.deletion(.confirm)) } label: {
+                Button(role: .destructive) { store.write(.deletion(.confirm)) } label: {
                     Text("delete.confirm", bundle: .module)
                 }
                 .accessibilityIdentifier(MacCollectionsIdentifiers.deleteConfirm)
@@ -78,7 +78,7 @@ private struct CloseOfferAlert: ViewModifier {
                 isPresented: Binding(get: { isOffered && !isAnswered }, set: { if !$0 { isAnswered = true } }),
                 presenting: store.state.project?.closeOffer
             ) { _ in
-                Button { store.send(.project(.closeSubprojects)) } label: {
+                Button { store.write(.project(.closeSubprojects)) } label: {
                     Text("project.closeOffer.confirm", bundle: .module)
                 }
                 .accessibilityIdentifier(MacCollectionsIdentifiers.closeOfferConfirm)

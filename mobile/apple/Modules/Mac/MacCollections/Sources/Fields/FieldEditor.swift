@@ -13,7 +13,7 @@ struct FieldEditor: View {
     let fields: [FieldView]
     @ObservedObject var store: ItemStore
     /// Where a change goes that only the item itself can make: of a choice, a relation or a link to a source.
-    let edits: ItemEditQueue
+    let save: (ItemAction.Edit) -> Void
     let commit: (ItemAction.Edit) -> Void
     let close: () -> Void
 
@@ -24,7 +24,7 @@ struct FieldEditor: View {
             if let origin = field.origin {
                 if field.editable { Divider() }
                 OriginPanel(field: field, origin: origin, sourceName: field.sourceName(among: fields)) { edit in
-                    edits.save(edit, in: store)
+                    save(edit)
                     close()
                 }
             }
@@ -34,17 +34,6 @@ struct FieldEditor: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorPrefix + field.propertyKey)
         .popoverContent()
-    }
-
-    // MARK: - Presentation
-    /// Whether a click on a property of this kind opens the popover; a checkbox and a short text change in place.
-    static func opens(for field: FieldView) -> Bool {
-        guard field.editable else { return field.origin != nil }
-        switch field.kind {
-        case .select, .multiSelect, .date, .relation: return true
-        case .longText: return true
-        case .text, .number, .time, .url, .checkbox, .file: return field.origin != nil
-        }
     }
 }
 
@@ -63,14 +52,14 @@ private extension FieldEditor {
     @ViewBuilder var editor: some View {
         switch field.kind {
         case .select, .multiSelect:
-            ChoiceEditor(field: field, store: store, edits: edits, commit: commit, close: close)
+            ChoiceEditor(field: field, store: store, save: save, commit: commit, close: close)
         case .date:
             DateEditor(selected: selectedDay) { iso in
                 commit(.setText(propertyKey: field.propertyKey, text: iso ?? ""))
                 close()
             }
         case .relation:
-            RelationEditor(field: field, store: store, edits: edits, close: close)
+            RelationEditor(field: field, store: store, save: save, close: close)
         case .longText:
             LongTextEditor(field: field, commit: commit, close: close)
         case .text, .number, .time, .url, .checkbox, .file:
@@ -120,7 +109,6 @@ private struct LongTextEditor: View {
                 let edit = FieldDraft.edit(
                     saving: draft,
                     propertyKey: field.propertyKey,
-                    kind: field.kind,
                     content: field.content,
                     format: FieldFormat()
                 )

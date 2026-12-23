@@ -20,7 +20,12 @@ enum ContactLine {
     static func url(of line: String, isMail: Bool) -> URL? {
         if isMail {
             let address = line.split { $0.isWhitespace || "<>()".contains($0) }.first { $0.contains("@") }
-            return address.flatMap { URL(string: "mailto:" + $0) }
+            return address.flatMap { address in
+                var link = URLComponents()
+                link.scheme = "mailto"
+                link.path = String(address)
+                return link.url
+            }
         }
         let digits = line.filter { $0.isNumber || $0 == "+" }
         return digits.count < 3 ? nil : URL(string: "tel:" + digits)

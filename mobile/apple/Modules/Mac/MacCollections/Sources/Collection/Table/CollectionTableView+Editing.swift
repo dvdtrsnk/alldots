@@ -103,7 +103,7 @@ extension CollectionTableView {
                     table.cells[row.ref.id]?[other.propertyKey].map { FieldView($0, of: other) }
                 },
                 store: session.store,
-                edits: session.edits,
+                save: session.save,
                 commit: { commit($0, row: row) },
                 close: { editing = nil }
             )

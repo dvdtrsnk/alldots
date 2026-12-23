@@ -77,12 +77,21 @@ extension CollectionTableView {
         case .character("r") where press.isPlain:
             startEditing(TableCursor.Cell(row: row.ref, column: TableCursor.title))
         case .character("c") where press.isCommand: copy(cell, row: row)
-        case .delete where press.isCommand || cursor.selected.count > 1: page.delete(ids, row.row.title)
-        case .delete: clear(cell, row: row, rows: rows)
+        case .delete where press.isCommand || cursor.isInSelection(row.ref): page.delete(ids, row.row.title)
+        case .delete: clear(cell, row: row)
+        case .character(let key) where press.isPlain && isRating(cell, row: row):
+            guard let stars = Int(String(key)), (0...RatingStars.maximum).contains(stars) else { return false }
+            commit(.setNumber(propertyKey: cell.column, number: stars == 0 ? nil : Double(stars)), row: row)
         case .upArrow, .downArrow, .leftArrow, .rightArrow, .escape, .space, .tab, .home, .end, .pageUp,
              .pageDown, .character: return false
         }
         return true
+    }
+
+    /// Whether the cell holds stars the person may set, which the keys 1 to 5 do and 0 takes away.
+    func isRating(_ cell: TableCursor.Cell, row: TableRow) -> Bool {
+        cell.column == RatingStars.propertyKey && table.cells[row.ref.id]?[cell.column]?.isEditable == true
+            && table.columns.contains { $0.propertyKey == cell.column && $0.kind == .number }
     }
 
     func copy(_ cell: TableCursor.Cell, row: TableRow) {
@@ -94,7 +103,7 @@ extension CollectionTableView {
     }
 
     /// Empties the value under the cursor, where its kind can be empty and the person may change it.
-    func clear(_ cell: TableCursor.Cell, row: TableRow, rows: [TableRow]) {
+    func clear(_ cell: TableCursor.Cell, row: TableRow) {
         guard
             let column = table.columns.first(where: { $0.propertyKey == cell.column }),
             let held = table.cells[row.ref.id]?[cell.column], held.isEditable, held.content != .empty

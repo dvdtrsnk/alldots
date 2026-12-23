@@ -2,27 +2,33 @@ import CoreKit
 import Foundation
 
 /// The columns and the layout of each database as the person left them on this Mac.
-enum ColumnStorage {
+struct ColumnStorage {
 
-    private static func key(_ database: String) -> String { "collections.columns." + database }
+    // MARK: - Dependencies
+    var defaults = UserDefaults.standard
 
-    static func load(for database: String) -> TableColumnPreferences {
-        UserDefaults.standard.data(forKey: key(database))
+    // MARK: - Methods
+    private func columnsKey(_ database: String) -> String { "collections.columns." + database }
+
+    private func layoutKey(_ database: String) -> String { "collections.layout." + database }
+
+    func load(for database: String) -> TableColumnPreferences {
+        defaults.data(forKey: columnsKey(database))
             .flatMap { try? JSONDecoder().decode(TableColumnPreferences.self, from: $0) } ?? TableColumnPreferences()
     }
 
-    static func layout(for database: String) -> CollectionLayout? {
-        let name = UserDefaults.standard.string(forKey: "collections.layout." + database)
+    func layout(for database: String) -> CollectionLayout? {
+        let name = defaults.string(forKey: layoutKey(database))
         return [CollectionLayout.list, .gallery, .board].first { "\($0)" == name }
     }
 
-    static func keep(_ layout: CollectionLayout, for database: String?) {
+    func save(_ layout: CollectionLayout, for database: String?) {
         guard let database else { return }
-        UserDefaults.standard.set("\(layout)", forKey: "collections.layout." + database)
+        defaults.set("\(layout)", forKey: layoutKey(database))
     }
 
-    static func save(_ preferences: TableColumnPreferences, for database: String?) {
+    func save(_ preferences: TableColumnPreferences, for database: String?) {
         guard let database, let data = try? JSONEncoder().encode(preferences) else { return }
-        UserDefaults.standard.set(data, forKey: key(database))
+        defaults.set(data, forKey: columnsKey(database))
     }
 }

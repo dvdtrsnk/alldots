@@ -41,6 +41,8 @@ struct TaskMark: View {
     /// Counts the times the task was closed here, each of which plays the burst once.
     @State private var closings = 0
 
+    private var offersSkip: Bool { skip != nil && !status.isClosed }
+
     // MARK: - Body
     var body: some View {
         TaskMarkButton(onToggle: pressed, onSkip: { skip?() }, mark: {
@@ -52,6 +54,7 @@ struct TaskMark: View {
         .onHover { isHovering = $0 }
         .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.45), value: status)
         .animation(.easeOut(duration: 0.1), value: isHovering)
+        .help(offersSkip ? Text("tasks.mark.help \(label)", bundle: .module) : label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(status.isClosed ? .isSelected : [])
         .accessibilityIdentifier(identifier)

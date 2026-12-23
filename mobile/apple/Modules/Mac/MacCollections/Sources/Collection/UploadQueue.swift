@@ -40,12 +40,10 @@ final class UploadQueue: ObservableObject {
             }
             // An item the person names meanwhile is saved first.
             await saved(store)
-            store.send(.write(.upload(filename: file.filename, mimeType: file.mimeType, base64: file.base64)))
+            store.write(.write(.upload(filename: file.filename, mimeType: file.mimeType, base64: file.base64)))
             await saved(store)
-            if let failure = store.currentState.writeFailure {
+            if let failure = store.currentState.uploadFailure {
                 failures.append(Self.sentence("collection.upload.refused", file.filename, failure.kind.macMessage))
-                // It is told with the others of the batch; the next upload would take it away unread.
-                store.send(.dismissWriteFailure)
             }
         }
         progress = nil

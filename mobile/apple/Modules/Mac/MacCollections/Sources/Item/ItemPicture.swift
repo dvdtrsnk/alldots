@@ -130,6 +130,8 @@ struct ItemPictureView<Placeholder: View>: View {
                     return
                 }
                 let read = await ItemPictureLoader.shared.image(of: picture, models: models)
+                // The row shows another picture by now, and its own task has the word.
+                guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.16)) { image = read }
             }
     }

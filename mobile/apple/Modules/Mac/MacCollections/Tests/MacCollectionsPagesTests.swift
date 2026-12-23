@@ -10,7 +10,9 @@ final class MacCollectionsPagesTests: XCTestCase {
         XCTAssertNotNil(MacCollectionsPages.view(for: .allProjects, models: models))
         XCTAssertNotNil(MacCollectionsPages.view(for: .project(id: "p1"), models: models))
         XCTAssertNotNil(MacCollectionsPages.view(for: .collectionItem(id: "i1", databaseKey: "people"), models: models))
-        XCTAssertNil(MacCollectionsPages.view(for: .habits, models: models))
+        for other in [MacDestination.habits, .tasks(), .meeting(eventId: "e1"), .trash] {
+            XCTAssertNil(MacCollectionsPages.view(for: other, models: models))
+        }
     }
 
     func testAnItemNamedWithoutItsDatabaseShowsTheDetailsOfATaskAndOfAnEvent() {

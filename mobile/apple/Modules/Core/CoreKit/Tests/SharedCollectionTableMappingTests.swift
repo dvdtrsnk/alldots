@@ -71,6 +71,15 @@ final class SharedCollectionTableMappingTests: XCTestCase {
             action(.setChoices(itemIds: ids, propertyKey: "tags", keys: ["a", "b"])),
             SharedSDK.CollectionActionTableSetChoices(itemIds: ids, propertyKey: "tags", keys: ["a", "b"])
         )
+        XCTAssertEqual(
+            action(.changeChoices(itemIds: ids, propertyKey: "tags", added: ["a"], removed: ["b"])),
+            SharedSDK.CollectionActionTableChangeChoices(
+                itemIds: ids,
+                propertyKey: "tags",
+                added: ["a"],
+                removed: ["b"]
+            )
+        )
         XCTAssertEqual(action(.delete(itemIds: ids)), SharedSDK.CollectionActionTableDelete(itemIds: ids))
     }
 }

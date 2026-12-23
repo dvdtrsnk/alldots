@@ -85,6 +85,9 @@ final class SharedCollectionMappingTests: XCTestCase {
         XCTAssertTrue(mapped.hasMore && mapped.loadingMore && mapped.refreshing)
         XCTAssertTrue(mapped.canCreate && mapped.canUpload && mapped.creating)
         XCTAssertEqual(mapped.writeFailure, Failed(kind: nil))
+        XCTAssertEqual(mapped.uploadFailure, Failed(kind: .invalidData))
+        XCTAssertTrue(mapped.saving)
+        XCTAssertEqual(mapped.sectionPropertyKey, "status")
     }
 
     @MainActor
@@ -197,6 +200,7 @@ final class SharedCollectionMappingTests: XCTestCase {
             sections: [],
             filterSheet: nil,
             sectionsMovable: false,
+            sectionPropertyKey: nil,
             activeFilterCount: 0,
             hasMore: false,
             loadingMore: false,
@@ -204,7 +208,9 @@ final class SharedCollectionMappingTests: XCTestCase {
             canCreate: false,
             canUpload: false,
             creating: false,
+            saving: false,
             writeFailure: nil,
+            uploadFailure: nil,
             tree: nil,
             table: nil
         )
@@ -255,14 +261,15 @@ private extension SharedCollectionMappingTests {
             ],
             filterSheet: sheet(),
             sectionsMovable: true,
+            sectionPropertyKey: "status",
             activeFilterCount: 2,
             hasMore: true,
             loadingMore: true,
             refreshing: true,
-            canCreate: true,
-            canUpload: true,
-            creating: true,
+            canCreate: true, canUpload: true,
+            creating: true, saving: true,
             writeFailure: SharedSDK.Failed(kind: nil),
+            uploadFailure: SharedSDK.Failed(kind: .invalidData),
             tree: nil,
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil)
         )
@@ -330,6 +337,7 @@ private extension SharedCollectionMappingTests {
             sections: [section],
             filterSheet: nil,
             sectionsMovable: false,
+            sectionPropertyKey: nil,
             activeFilterCount: 0,
             hasMore: false,
             loadingMore: false,
@@ -337,7 +345,9 @@ private extension SharedCollectionMappingTests {
             canCreate: false,
             canUpload: false,
             creating: false,
+            saving: false,
             writeFailure: nil,
+            uploadFailure: nil,
             tree: tree,
             table: nil
         )

@@ -142,11 +142,13 @@ data class ProjectTreeView(
 /**
  * Everything one collection screen shows. [sectionsMovable] is true while the list is sectioned by the database's
  * section property (one [SectionKind.OPTION] section per value items hold, then [SectionKind.UNSORTED]) and a row can
- * be moved between those sections with [CollectionAction.MoveToSection]; [refreshing] is true while a new query runs
- * over the rows still on screen; [creating] while a new item or an uploaded file is saved; [writeFailure] is the last
- * write that failed. [tree] is set for the whole Projects database, which nests: its list is still sectioned by the
- * section property, and each section draws its projects as a tree ([CollectionSection.tree]). [table] is set once the
- * screen asked for it ([CollectionAction.Table.Show]).
+ * be moved between those sections with [CollectionAction.MoveToSection]; [sectionPropertyKey] is the property whose
+ * values the sections or the columns of a board are, when moving an item to another one writes it; [refreshing] is true
+ * while a new query runs over the rows still on screen; [creating] while a new item or an uploaded file is saved;
+ * [saving] while a change of the items or the sections is written or waits to be; [writeFailure] is the last write that
+ * failed and [uploadFailure] the last upload that did. [tree] is set for the whole Projects database, which nests: its
+ * list is still sectioned by the section property, and each section draws its projects as a tree
+ * ([CollectionSection.tree]). [table] is set once the screen asked for it ([CollectionAction.Table.Show]).
  */
 data class CollectionState(
     val phase: CollectionPhase = CollectionPhase.LOADING,
@@ -163,6 +165,7 @@ data class CollectionState(
     val sections: List<CollectionSection> = emptyList(),
     val filterSheet: FilterSheet? = null,
     val sectionsMovable: Boolean = false,
+    val sectionPropertyKey: String? = null,
     val activeFilterCount: Int = 0,
     val hasMore: Boolean = false,
     val loadingMore: Boolean = false,
@@ -170,7 +173,9 @@ data class CollectionState(
     val canCreate: Boolean = false,
     val canUpload: Boolean = false,
     val creating: Boolean = false,
+    val saving: Boolean = false,
     val writeFailure: Failed? = null,
+    val uploadFailure: Failed? = null,
     val tree: ProjectTreeView? = null,
     val table: CollectionTable? = null,
 )

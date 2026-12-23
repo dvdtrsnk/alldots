@@ -14,7 +14,8 @@ struct AreaEditor: View {
 
     // MARK: - State
     @State private var name: String
-    @State private var colorHex: String
+    /// Nil for an area that has no colour yet.
+    @State private var colorHex: String?
     @State private var icon: String?
     @State private var showsEmoji: Bool
     @State private var emojiDraft = ""
@@ -26,7 +27,7 @@ struct AreaEditor: View {
         self.send = send
         self.close = close
         _name = State(initialValue: section.label)
-        _colorHex = State(initialValue: section.color ?? AreaStyle.defaultHex)
+        _colorHex = State(initialValue: section.color)
         _icon = State(initialValue: section.icon)
         _showsEmoji = State(initialValue: section.icon.map { !AreaStyle.isSymbol($0) } ?? false)
     }
@@ -78,7 +79,7 @@ private extension AreaEditor {
     var colors: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 12), spacing: 0) {
             ForEach(AreaStyle.swatches) { swatch in
-                let isSelected = swatch.hex.caseInsensitiveCompare(colorHex) == .orderedSame
+                let isSelected = colorHex.map { swatch.hex.caseInsensitiveCompare($0) == .orderedSame } ?? false
                 Button { colorHex = swatch.hex } label: {
                     Circle()
                         .fill(Color(macHex: swatch.hex) ?? .gray)
@@ -137,12 +138,13 @@ private extension AreaEditor {
 extension AreaEditor {
 
     /// The write of what the person changed: a name, a colour or an icon that differs; nil when nothing does.
-    static func edit(of section: CollectionSection, name: String, colorHex: String, icon: String?)
+    static func edit(of section: CollectionSection, name: String, colorHex: String?, icon: String?)
         -> CollectionAction? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = (!trimmed.isEmpty && trimmed != section.label) ? trimmed : nil
-        let held = section.color ?? AreaStyle.defaultHex
-        let color = colorHex.caseInsensitiveCompare(held) == .orderedSame ? nil : colorHex
+        let color = colorHex.flatMap { hex in
+            section.color.map { $0.caseInsensitiveCompare(hex) == .orderedSame } == true ? nil : hex
+        }
         let changedIcon = icon != section.icon ? icon : nil
         guard label != nil || color != nil || changedIcon != nil else { return nil }
         return .editSection(key: section.key, label: label, color: color, icon: changedIcon)

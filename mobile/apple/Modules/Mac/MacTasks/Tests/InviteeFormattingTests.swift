@@ -3,8 +3,8 @@ import XCTest
 
 @testable import MacTasks
 
-/// The invitee picker's rows, the message that invites through Messages, when a change of the invitees is sent at
-/// once and who can be removed.
+/// The invitee picker's rows, the message that invites through Messages and when a change of the invitees is sent at
+/// once.
 final class InviteeFormattingTests: XCTestCase {
 
     // MARK: - Properties
@@ -80,17 +80,5 @@ final class InviteeFormattingTests: XCTestCase {
             InviteeChange.remove(address: "petr@x.test").action(onlyOccurrence: false),
             .removeAttendee(address: "petr@x.test", onlyOccurrence: false)
         )
-    }
-
-    func testOnlyAnotherAttendeeWithAnAddressIsRemovedAndOnlyWhereTheEventAllows() {
-        let petr = AttendanceAttendee(name: "Petr", address: "petr@x.test", status: .accepted)
-        let myself = AttendanceAttendee(name: "Me", address: "me@x.test", status: .accepted, isSelf: true)
-        let unnamed = AttendanceAttendee(name: "Jana", address: nil, status: .accepted)
-        let removing = ItemAttendance(organizer: nil, attendees: [petr, myself, unnamed], canRemove: true)
-        let keeping = ItemAttendance(organizer: nil, attendees: [petr, myself, unnamed])
-        XCTAssertEqual(InviteeChange.removableAddress(of: petr, in: removing), "petr@x.test")
-        XCTAssertNil(InviteeChange.removableAddress(of: myself, in: removing))
-        XCTAssertNil(InviteeChange.removableAddress(of: unnamed, in: removing))
-        XCTAssertNil(InviteeChange.removableAddress(of: petr, in: keeping))
     }
 }

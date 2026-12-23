@@ -7,7 +7,7 @@ import SwiftUI
 /// headings of their sections, edited in place. It scrolls both ways, the names of the columns staying on top.
 ///
 /// The arrows move a cell cursor, Return opens the title or edits the value, Tab goes to the next cell while editing,
-/// ⇧ and ⌘ select rows, Space looks at an item beside the page, ⌫ clears a value and ⌘⌫ deletes.
+/// ⇧ and ⌘ select rows, Space looks at an item beside the page, 1 to 5 rate, ⌫ clears a value and ⌘⌫ deletes.
 struct CollectionTableView: View {
 
     // MARK: - Dependencies
@@ -195,7 +195,7 @@ extension CollectionTableView {
                 .frame(height: TableMetrics.rowHeight)
                 .padding(.leading, TableMetrics.gutter)
         } else if state.canCreate {
-            NewRowField(isCreating: state.creating) { page.create($0, .row) }
+            NewRowField(isCreating: state.creating, refused: page.refusedTitle(.row)) { page.create($0, .row) }
                 .padding(.leading, TableMetrics.gutter)
         }
         if state.tree != nil, dragState.drag?.items.contains(where: \.hasParent) == true { topLevelZone }

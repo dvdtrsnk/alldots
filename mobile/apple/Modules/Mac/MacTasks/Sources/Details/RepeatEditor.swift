@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -83,7 +82,7 @@ struct RepeatRuleEditor: View {
 
     // MARK: - State
     @State private var draft: RepeatRule
-    @State private var ending: RepeatRuleDraft.Ending
+    @State private var ending: RepeatEnding
     @State private var pickedDates: Set<String>
 
     // MARK: - Init
@@ -91,9 +90,9 @@ struct RepeatRuleEditor: View {
         self.state = state
         self.back = back
         self.save = save
-        let rule = RepeatRuleDraft.initialRule(state)
+        let rule = RepeatRule.initial(state.repeats, rule: state.repeatRule, day: state.date ?? IsoDay.today())
         _draft = State(initialValue: rule)
-        _ending = State(initialValue: RepeatRuleDraft.ending(of: rule))
+        _ending = State(initialValue: rule.ending)
         _pickedDates = State(initialValue: Set(rule.dates))
     }
 
@@ -103,7 +102,7 @@ struct RepeatRuleEditor: View {
             header
             basis
             pattern
-            if RepeatRuleDraft.allowsSkippingWeekends(draft) { weekends }
+            if draft.allowsSkippingWeekends { weekends }
             if draft.frequency != .dates { end }
             Divider()
             preview
@@ -127,7 +126,7 @@ private extension RepeatRuleEditor {
             Spacer()
             Button { save(normalized) } label: { Text("repeat.editor.save", bundle: .module) }
                 .buttonStyle(.macPrimary)
-                .disabled(!RepeatRuleDraft.isValid(normalized))
+                .disabled(!normalized.isValid)
                 .accessibilityIdentifier(MacTasksIdentifiers.repeatSave)
         }
     }
@@ -147,7 +146,7 @@ private extension RepeatRuleEditor {
         if draft.afterCompletion { HintText(text: Text("repeat.editor.afterCompletionHint", bundle: .module)) }
         line("repeat.editor.frequency") {
             Picker(selection: frequency) {
-                ForEach(RepeatRuleDraft.frequencies(of: draft), id: \.self) { option in
+                ForEach(draft.frequencies, id: \.self) { option in
                     Text(verbatim: RepeatRuleDraft.frequencyTitle(option)).tag(option)
                 }
             } label: {
@@ -159,7 +158,7 @@ private extension RepeatRuleEditor {
         }
         if draft.frequency != .dates {
             line(nil) {
-                Stepper(value: $draft.interval, in: 1...RepeatRuleDraft.maxInterval(draft.frequency)) {
+                Stepper(value: $draft.interval, in: 1...draft.maxInterval) {
                     Text(verbatim: RepeatRuleFormatting.interval(
                         RepeatRule(frequency: draft.frequency, interval: draft.interval)
                     ))
@@ -194,9 +193,9 @@ private extension RepeatRuleEditor {
     @ViewBuilder var end: some View {
         line("repeat.editor.end") {
             Picker(selection: endingBinding) {
-                Text("repeat.editor.end.never", bundle: .module).tag(RepeatRuleDraft.Ending.never)
-                Text("repeat.editor.end.onDate", bundle: .module).tag(RepeatRuleDraft.Ending.onDate)
-                Text("repeat.editor.end.afterCount", bundle: .module).tag(RepeatRuleDraft.Ending.afterCount)
+                Text("repeat.editor.end.never", bundle: .module).tag(RepeatEnding.never)
+                Text("repeat.editor.end.onDate", bundle: .module).tag(RepeatEnding.onDate)
+                Text("repeat.editor.end.afterCount", bundle: .module).tag(RepeatEnding.afterCount)
             } label: {
                 Text("repeat.editor.end", bundle: .module)
             }
@@ -225,12 +224,10 @@ private extension RepeatRuleEditor {
                 .font(MacTypography.bodyStrong)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(MacTasksIdentifiers.repeatSummary)
-            if RepeatRuleDraft.isValid(normalized) {
-                ForEach(RepeatRulePreview.days(normalized, from: start), id: \.self) { day in
-                    Text(verbatim: WorkFormatting.longDayLabel(day, today: IsoDay.today()))
-                        .font(MacTypography.caption)
-                        .foregroundStyle(.secondary)
-                }
+            ForEach(normalized.preview(from: start), id: \.self) { day in
+                Text(verbatim: WorkFormatting.longDayLabel(day, today: IsoDay.today()))
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -254,23 +251,23 @@ private extension RepeatRuleEditor {
 
     /// The draft as it is saved.
     var normalized: RepeatRule {
-        RepeatRuleDraft.normalized(draft, ending: ending, pickedDates: pickedDates, start: start)
+        draft.normalized(ending: ending, dates: Array(pickedDates), day: start)
     }
 
     var afterCompletion: Binding<Bool> {
         Binding(get: { draft.afterCompletion }, set: { value in
-            draft = RepeatRuleDraft.settingBasis(draft, afterCompletion: value, date: state.date)
+            draft = draft.withBasis(afterCompletion: value, day: start)
         })
     }
 
     var frequency: Binding<RepeatRule.Frequency> {
         Binding(get: { draft.frequency }, set: { value in
-            draft = RepeatRuleDraft.switched(draft, to: value, date: state.date)
-            draft.interval = min(draft.interval, RepeatRuleDraft.maxInterval(value))
+            draft = draft.switched(to: value, day: start)
+            draft.interval = min(draft.interval, draft.maxInterval)
         })
     }
 
-    var endingBinding: Binding<RepeatRuleDraft.Ending> {
+    var endingBinding: Binding<RepeatEnding> {
         Binding(get: { ending }, set: { value in
             ending = value
             if value == .onDate, draft.until == nil {

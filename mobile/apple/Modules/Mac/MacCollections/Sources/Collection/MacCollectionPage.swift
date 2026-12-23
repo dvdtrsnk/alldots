@@ -12,6 +12,7 @@ struct MacCollectionPage: View {
     @StateObject private var store: CollectionStore
     @StateObject private var sessions = ItemSessions()
     @StateObject private var uploads = UploadQueue()
+    @StateObject private var work = CollectionWork()
     @StateObject private var dragState = CollectionDragState()
     @Environment(\.macNavigator)
     private var navigator
@@ -24,20 +25,15 @@ struct MacCollectionPage: View {
     @ObservedObject private var projects = MacProjectColors.shared
 
     // MARK: - State
-    @State private var attempts = 0
     @State private var cursor = TableCursor()
     @State private var collapsed: Set<String> = []
     @State private var preferences = TableColumnPreferences()
-    /// The database whose kept layout is applied; until then a layout is what the read gave, not a choice.
-    @State private var restored: String?
     @State private var panels = CollectionPanels()
     @State private var isNaming = false
     @State private var isImporting = false
     @State private var isSearching = false
     @State private var isDropping = false
     @State private var deletion: PendingDeletion?
-    /// What becomes of the item that is being created.
-    @State private var creation: PendingCreation?
 
     // MARK: - Init
     init(target: CollectionTarget, models: any ScreenModelFactory) {
@@ -56,26 +52,19 @@ struct MacCollectionPage: View {
             .macPage(title: title, icon: icon, breadcrumb: breadcrumb)
             .macCommands(commands)
             .observing(store) { route($0) }
-            .modifier(LaunchRetry(isMissing: isMissing, attempts: $attempts) { store.send(.retry) })
             .refreshesInBackground(every: nil) { store.send(.refresh) }
             .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
             .onChange(of: store.state.header) { _, header in remember(header) }
-            // An item that was refused does not open later in place of another one.
-            .onChange(of: store.state.writeFailure) { _, failure in if failure != nil { creation = nil } }
-            .onChange(of: preferences) { _, preferences in ColumnStorage.save(preferences, for: columnsKey) }
+            .onChange(of: store.state.writeFailure) { _, failure in if failure == nil { reopenRefused() } }
+            .onChange(of: preferences) { _, preferences in work.storage.save(preferences, for: store.state.storageKey) }
             .onChange(of: store.state.search) { cursor.place(at: nil) }
-            .onChange(of: store.state.layout) { _, layout in
-                if restored == columnsKey { ColumnStorage.keep(layout, for: restored) }
-            }
-            .onChange(of: columnsKey, initial: true) { _, key in
+            // Also after a read that failed and was tried again, which starts with the collection's own layout.
+            .onChange(of: store.state.storageKey, initial: true) { _, key in
                 guard let key else { return }
-                restored = key
-                preferences = ColumnStorage.load(for: key)
-                if let kept = ColumnStorage.layout(for: key), kept != store.state.layout {
-                    store.send(.selectLayout(kept))
-                }
+                preferences = work.storage.load(for: key)
+                work.restoreLayout(of: store)
             }
-            .modifier(CollectionAlerts(state: store.state, deletion: $deletion, uploads: uploads, send: store.send))
+            .modifier(CollectionAlerts(state: store.state, deletion: $deletion, uploads: uploads, send: send))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacCollectionsIdentifiers.page)
     }
@@ -88,7 +77,6 @@ private extension MacCollectionPage {
         let state = store.state
         switch state.phase {
         case .loading: MacStatusView(.loading)
-        case .error where state.failure == .notFound && LaunchRetry.isPending(attempts): MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content, .empty:
             VStack(spacing: 0) {
@@ -211,10 +199,6 @@ private extension MacCollectionPage {
         return [MacCrumb(name, destination: .project(id: id))]
     }
 
-    var isMissing: Bool { store.state.phase == .error && store.state.failure == .notFound }
-
-    var columnsKey: String? { store.state.header.map { $0.key ?? $0.databaseId } }
-
     func remember(_ header: CollectionHeader?) {
         guard let header else { return }
         CollectionTitleHints.remember(title: header.name, keys: [header.key, header.databaseId])
@@ -248,7 +232,7 @@ private extension MacCollectionPage {
                 symbol: layout.symbol,
                 menu: .view,
                 isOn: layout == state.layout
-            ) { store.send(.selectLayout(layout)) })
+            ) { send(.selectLayout(layout)) })
         }
         return commands
     }
@@ -259,17 +243,21 @@ private extension MacCollectionPage {
 
     var page: CollectionPageActions {
         CollectionPageActions(
-            send: store.send,
+            send: send,
             open: open,
             look: look,
             preview: preview,
-            edit: edit,
+            edit: { edit, ids, edited in work.edit(edit, of: ids, on: edited, in: store, through: session) },
             delete: delete,
-            create: { title, place in
-                creation = PendingCreation(place, of: store.state)
-                store.send(.write(.create(title: title)), keepingWhile: \.creating)
-            }
+            create: { title, place in work.create(title, at: place, in: store) },
+            refusedTitle: work.refusedTitle
         )
+    }
+
+    func send(_ action: CollectionAction) { work.send(action, to: store) }
+
+    func session(_ id: String) -> ItemSessions.Session? {
+        sessions.session(id, databaseKey: databaseKey, models: models)
     }
 
     var databaseKey: String? { store.state.header?.key }
@@ -287,34 +275,12 @@ private extension MacCollectionPage {
     }
 
     func preview(_ id: String, _ propertyKey: String) {
-        guard let session = sessions.session(id, databaseKey: databaseKey, models: models) else { return }
-        session.whenRead { $0.send(.preview(.load(propertyKey: propertyKey))) }
-    }
-
-    /// The status of one project goes through the project's own screen model, which offers to close its subprojects
-    /// too; every other value is written from here and shows at once. A multi-select of several items gains and loses
-    /// what changed in `edited`, and each item keeps its other choices.
-    func edit(_ edit: ItemAction.Edit, _ ids: [String], _ edited: String?) {
-        if databaseKey == DatabaseKey.projects, ids.count == 1, case .setChoices("status", _) = edit,
-            let session = sessions.session(ids[0], databaseKey: databaseKey, models: models) {
-            session.edits.save(edit, in: session.store)
-        } else if ids.count > 1, let edited, case .setChoices(let key, let keys) = edit, let table = store.state.table,
-            table.columns.contains(where: { $0.propertyKey == key && $0.kind == .multiSelect }) {
-            let held = Set(table.heldKeys(of: key, in: edited))
-            table.choices(
-                adding: Set(keys).subtracting(held),
-                removing: held.subtracting(keys),
-                of: key,
-                for: ids
-            ).forEach { store.send(.table($0)) }
-        } else if let action = CollectionAction.Table(edit, itemIds: ids) {
-            store.send(.table(action))
-        }
+        session(id)?.whenRead { $0.send(.preview(.load(propertyKey: propertyKey))) }
     }
 
     /// One item says what its deletion reaches; several are only counted.
     func delete(_ ids: [String], _ title: String) {
-        if ids.count == 1, let session = sessions.session(ids[0], databaseKey: databaseKey, models: models) {
+        if ids.count == 1, let session = session(ids[0]) {
             session.whenRead { $0.send(.deletion(.request)) }
         } else if !ids.isEmpty {
             deletion = PendingDeletion(ids: ids)
@@ -324,43 +290,20 @@ private extension MacCollectionPage {
     func route(_ effect: CollectionEffect) {
         switch effect {
         case .openItem(let id, let databaseKey):
-            guard let creation else { return }
-            self.creation = nil
-            if creation.opens {
-                let destination = MacDestination.item(id: id, databaseKey: databaseKey)
-                navigator.open(destination, destination.naturalDisposition)
-            }
-            place(id, in: creation)
+            guard work.created(id, through: session)?.opens == true else { return }
+            let destination = MacDestination.item(id: id, databaseKey: databaseKey)
+            navigator.open(destination, destination.naturalDisposition)
+        case .createRefused: work.creationRefused()
         case .close: navigator.leave()
         }
     }
 
-    /// Gives an item made in a section the section's value, through the item itself, because the list need not show it.
-    func place(_ id: String, in creation: PendingCreation) {
-        guard let property = creation.property, let value = creation.value,
-            let session = sessions.session(id, databaseKey: databaseKey, models: models) else { return }
-        session.edits.save(.setChoices(propertyKey: property, keys: [value]), in: session.store)
-    }
-}
-
-/// An item that is being created.
-private struct PendingCreation {
-
-    /// Whether the item opens once it is made; one added in a row of the table does not.
-    let opens: Bool
-    /// The property and the value of the section it is added to.
-    var property: String?
-    var value: String?
-
-    init(_ place: CollectionPageActions.CreationPlace, of state: CollectionState) {
-        switch place {
-        case .page: opens = true
-        case .row: opens = false
-        case .section(let section):
-            opens = false
-            guard section.kind == .option else { return }
-            property = state.sectionPropertyKey
-            value = section.key
+    /// The panel an item was refused from comes back with its name, once the person has read why.
+    func reopenRefused() {
+        switch work.takeReopening() {
+        case .page: isNaming = true
+        case .section(let id, _): panels.adding = id
+        case .row, nil: break
         }
     }
 }
@@ -373,21 +316,12 @@ extension CollectionTarget {
         switch self {
         case .whole: nil
         case .ofItem(_, _, let itemId, _): itemId
-        case .matching(_, _, _, let subtreeOf): subtreeOf
+        case .matching(_, _, _, let subtreeOf, _): subtreeOf
         }
     }
 
-    /// The item a filter by one relation asks for, as the filter of a project's own items without its subprojects'. It
-    /// may be an item of any database.
+    /// The item whose related collection it is, which may be of any database.
     var filteredItemId: String? {
-        guard case .matching(_, _, let filterJson, _) = self else { return nil }
-        let filter = try? JSONDecoder().decode(RelationFilter.self, from: Data(filterJson.utf8))
-        return filter.flatMap { $0.type == "relation_contains" ? $0.value : nil }
-    }
-
-    private struct RelationFilter: Decodable {
-
-        let type: String
-        let value: String
+        if case .matching(_, _, _, _, let relatedTo) = self { relatedTo } else { nil }
     }
 }

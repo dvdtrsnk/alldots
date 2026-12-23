@@ -38,17 +38,10 @@ final class EventSpanTests: XCTestCase {
         )
     }
 
-    func testAnEventTakenBackToOneDayStillEndsAfterItsStart() {
-        XCTAssertEqual(
-            EventSpan.end(on: nil, of: event("19:00", "01:30", until: "2026-12-23")),
-            .setEnd(date: "2026-12-22", time: "20:00")
-        )
-        XCTAssertEqual(
-            EventSpan.end(on: nil, of: event("23:30", "01:30", until: "2026-12-23")),
-            .setEnd(date: "2026-12-22", time: "24:00")
-        )
-        XCTAssertEqual(
-            EventSpan.end(on: "2026-12-24", of: event(nil, nil)), .setEnd(date: "2026-12-24", time: nil)
-        )
+    func testANewLastDayKeepsTheTimeOfTheEnd() {
+        let night = event("19:00", "01:30", until: "2026-12-23")
+        XCTAssertEqual(EventSpan.end(on: nil, of: night), .setEnd(date: "2026-12-22", time: nil))
+        XCTAssertEqual(EventSpan.end(on: "2026-12-24", of: night), .setEnd(date: "2026-12-24", time: nil))
+        XCTAssertNil(EventSpan.end(on: nil, of: ItemDetailsState(phase: .content, kind: .event)))
     }
 }

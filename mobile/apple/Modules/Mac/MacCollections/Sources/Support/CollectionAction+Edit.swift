@@ -11,7 +11,8 @@ extension CollectionAction.Table {
         case .setNumber(let key, let number): self = .setNumber(itemIds: ids, propertyKey: key, number: number)
         case .setFlag(let key, let isOn): self = .setFlag(itemIds: ids, propertyKey: key, isOn: isOn)
         case .setChoices(let key, let keys): self = .setChoices(itemIds: ids, propertyKey: key, keys: keys)
-        case .rename, .addChoice, .renameChoice, .recolorChoice, .removeChoice, .unlink, .relink, .removeTarget:
+        case .rename, .toggleChoice, .addChoice, .renameChoice, .recolorChoice, .removeChoice, .unlink, .relink,
+             .addTarget, .removeTarget:
             return nil
         }
     }

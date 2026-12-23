@@ -228,6 +228,24 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a refused new task comes back as it was sent with a notice`() = runTest(dispatcher) {
+        fake.onCreate = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        val vm = tasks()
+        runCurrent()
+        val received = mutableListOf<TasksEffect>()
+        val collecting = launch { vm.effects.collect { received += it } }
+        val sent = add(title = "Koupit mléko", notes = "Dvě věty.", date = TOMORROW, timeFrom = "18:00")
+
+        vm.onAction(sent)
+        runCurrent()
+
+        assertEquals(listOf<TasksEffect>(TasksEffect.AddRefused(sent)), received)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertFalse(vm.state.value.saving)
+        collecting.cancel()
+        vm.close()
+    }
+
     @Test fun `a task added to open its details opens nothing when the screen closed before the server answered`() =
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()

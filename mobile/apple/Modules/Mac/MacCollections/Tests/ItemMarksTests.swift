@@ -23,9 +23,4 @@ final class ItemMarksTests: XCTestCase {
         XCTAssertNil(RatingStars.rating(of: 0))
         XCTAssertNil(RatingStars.rating(of: 6))
     }
-
-    func testAMissingPageIsAskedForThreeMoreTimes() {
-        XCTAssertTrue(LaunchRetry.isPending(2))
-        XCTAssertFalse(LaunchRetry.isPending(3))
-    }
 }
