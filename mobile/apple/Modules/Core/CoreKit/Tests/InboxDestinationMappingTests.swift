@@ -16,7 +16,8 @@ final class InboxDestinationMappingTests: XCTestCase {
             destination: SharedSDK.InboxDestinationState(
                 target: SharedSDK.InboxSpaceTarget(spaceId: "s1", spaceName: "Family", project: garden),
                 omitted: ["People"],
-                omitsUnnamed: true
+                omitsUnnamed: true,
+                shared: nil
             ),
             refusal: .moduleOff,
             confirming: true
@@ -38,12 +39,52 @@ final class InboxDestinationMappingTests: XCTestCase {
 
         let personal = SharedInboxScreenModel.card(InboxKotlinBuilders.card(
             id: "a",
-            destination: SharedSDK.InboxDestinationState(target: nil, omitted: [], omitsUnnamed: false)
+            destination: SharedSDK.InboxDestinationState(target: nil, omitted: [], omitsUnnamed: false, shared: nil)
         ))
         XCTAssertEqual(personal.destination, InboxDestination())
         XCTAssertNil(personal.refusal)
         XCTAssertFalse(personal.confirming)
         XCTAssertNil(SharedInboxScreenModel.card(InboxKotlinBuilders.card(id: "a")).destination)
+    }
+
+    @MainActor
+    func testADestinationKeepsWhatTheMembersOfItsSpaceWillRead() {
+        let text = SharedSDK.FieldContentText(text: "Bring the ladder")
+        let clock = SharedSDK.FieldContentClock(time: "10:00")
+        let end = SharedSDK.InboxSharedValue(key: "timeTo", label: "To", content: clock)
+        let content = SharedSDK.InboxSharedContent(
+            values: [
+                SharedSDK.InboxSharedValue(key: "description", label: "Description", content: text),
+                SharedSDK.InboxSharedValue(
+                    key: "recurrence", label: "Repeats", content: SharedSDK.FieldContentEmpty.shared
+                )
+            ],
+            items: [
+                SharedSDK.InboxSharedItem(name: "Jana", database: "People", values: [end]),
+                SharedSDK.InboxSharedItem(name: nil, database: nil, values: [])
+            ],
+            hasUnnamed: true
+        )
+        let destination = SharedSDK.InboxDestinationState(
+            target: nil, omitted: [], omitsUnnamed: false, shared: content
+        )
+        let mappedEnd = CoreKit.InboxSharedValue(key: "timeTo", label: "To", content: .clock("10:00"))
+        XCTAssertEqual(
+            CoreKit.InboxDestination(destination).shared,
+            CoreKit.InboxSharedContent(
+                values: [
+                    CoreKit.InboxSharedValue(
+                        key: "description", label: "Description", content: .text("Bring the ladder")
+                    ),
+                    CoreKit.InboxSharedValue(key: "recurrence", label: "Repeats", content: .empty)
+                ],
+                items: [
+                    CoreKit.InboxSharedItem(name: "Jana", database: "People", values: [mappedEnd]),
+                    CoreKit.InboxSharedItem(name: nil, database: nil)
+                ],
+                hasUnnamed: true
+            )
+        )
     }
 
     @MainActor

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProposalEnvelope, ProposalStep } from "../proposalEnvelope.js";
-import { planSpaceConfirmation, withProject, type SpaceConfirmPlan } from "../proposalSpaceFit.js";
+import { createdItemsOf, planSpaceConfirmation, withProject, type SpaceConfirmPlan } from "../proposalSpaceFit.js";
 
 const PERSONAL_ITEM = "6f1f5f0a-32cd-4a44-9b5c-0d6f3b1d1a10";
 const PROJECT = "0d1c3f0e-0a4b-4f7e-8f64-6f7b2f5f2c11";
@@ -157,6 +157,60 @@ describe("what of a card goes into a space", () => {
       { people: [{ ref: "jana" }], project: [PROJECT] },
       { projects: [PROJECT] },
     ]);
+  });
+});
+
+describe("what members read of a card's items", () => {
+  const PERSONAL = new Map([["events", new Set(["alertMinutes"])]]);
+  const createdOf = (plan: SpaceConfirmPlan | null, zone?: string) => createdItemsOf(plan!, PERSONAL, zone);
+
+  it("names the primary item first and the others in the order of the steps", () => {
+    const plan = multiStep([
+      create("jana", "people"),
+      create("todo", "tasks"),
+      create("event", "events", { role: "primary", relations: { people: [{ ref: "jana" }] } }),
+    ]);
+
+    expect(createdOf(plan)).toEqual([
+      { databaseKey: "events", primary: true, values: { name: "event" } },
+      { databaseKey: "people", primary: false, values: { name: "jana" } },
+      { databaseKey: "tasks", primary: false, values: { name: "todo" } },
+    ]);
+  });
+
+  it("leaves out what is personal, stays behind or is no value", () => {
+    const plan = singleStep("events", {
+      properties: {
+        name: "Visit",
+        place: "",
+        url: null,
+        recurrence: [],
+        flagged: true,
+        alertMinutes: 30,
+        travelMinutes: 0,
+        description: false,
+      },
+    });
+
+    expect(createdOf(plan)).toEqual([
+      { databaseKey: "events", primary: true, values: { name: "Visit", travelMinutes: 0 } },
+    ]);
+    expect(plan?.omitted).toEqual(["flagged"]);
+  });
+
+  it.each([
+    ["a day alone", { date: "2030-01-15" }, { date: "2030-01-15" }],
+    ["its own times", { date: "2030-01-15", timeFrom: "10:00" }, { date: "2030-01-15", timeFrom: "10:00" }],
+    ["a time in its date", { date: "2030-01-15T10:00" }, { date: "2030-01-15", timeFrom: "10:00" }],
+    [
+      "an instant",
+      { date: "2030-01-15T23:30:00Z", timeTo: "02:00" },
+      { date: "2030-01-16", timeFrom: "00:30", timeTo: "02:00" },
+    ],
+  ])("gives an event with %s the day and times of the card", (_name, properties, values) => {
+    const plan = singleStep("events", { properties });
+
+    expect(createdOf(plan, "Europe/Prague")).toEqual([{ databaseKey: "events", primary: true, values }]);
   });
 });
 

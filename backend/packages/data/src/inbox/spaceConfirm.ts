@@ -58,7 +58,10 @@ interface CardForSpace {
   plan: SpaceConfirmPlan;
 }
 
-/** What the card, which the caller has locked, writes into a space: the fields its editor shows and that cross. */
+/**
+ * What the card, which the caller has locked, writes into a space: every value that crosses, those its editor has no field
+ * for too, without the fields its editor hides.
+ */
 async function cardForSpace(client: PoolClient, card: ItemRow): Promise<CardForSpace> {
   const envelope = parseStoredProposalEnvelope(card.properties.proposal, card.id);
   if (!envelope) throw new ValidationError("Proposal has no computed envelope to confirm", { field: "proposal" });

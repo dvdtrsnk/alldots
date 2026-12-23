@@ -2,8 +2,9 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// Where a card goes: the row that opens the choice, and for a chosen space what its members will see and which values
-/// of the card stay behind. A refused confirmation says here why, also when the card cannot go into a space any more.
+/// Where a card goes: the row that opens the choice, and for a chosen space what its members will see, with the values
+/// the card itself does not show, and which values of the card stay behind. A refused confirmation says here why, also
+/// when the card cannot go into a space any more.
 struct InboxDestinationView: View {
 
     // MARK: - Dependencies
@@ -26,6 +27,7 @@ private extension InboxDestinationView {
             if let target = destination.target {
                 Group {
                     Text(target.sharedText)
+                    if let shared = destination.shared { list(shared) }
                     if let omitted = destination.omittedText { Text(omitted) }
                 }
                 .font(.footnote)
@@ -33,6 +35,34 @@ private extension InboxDestinationView {
                 .padding(.horizontal, 2)
             }
         }
+    }
+
+    func list(_ shared: InboxSharedContent) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            ForEach(shared.values, content: value)
+            ForEach(Array(shared.items.enumerated()), id: \.offset) { _, item in
+                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                    Text(verbatim: item.title).fontWeight(.semibold).foregroundStyle(.primary)
+                    ForEach(item.values, content: value)
+                }
+            }
+            if shared.hasUnnamed { Text("inbox.destination.omitted.others", bundle: .module) }
+        }
+        .padding(Theme.Spacing.small + 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.groupedBackground.opacity(0.6), in: .rect(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(InboxIdentifiers.destinationShared)
+    }
+
+    func value(_ value: InboxSharedValue) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: value.label)
+            if let text = InboxFormatting.text(for: value.content) {
+                Text(verbatim: text).foregroundStyle(.primary)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     func row(_ target: InboxSpaceTarget?) -> some View {

@@ -18,7 +18,8 @@ internal fun InboxModel.cardStates(): List<InboxCardState> = cards.map { cardSta
 internal fun InboxModel.cardState(card: InboxCard): InboxCardState {
     val speaker = card.context as? InboxContext.Speaker
     val meeting = card.context as? InboxContext.Meeting
-    val destination = destinationState(card)
+    val target = destinationTarget(card)
+    val groups = groupStates(card, if (target == null) card.visibleGroups() else card.visibleGroupsInSpace())
     return InboxCardState(
         id = card.id,
         type = card.kind.toType(),
@@ -30,30 +31,35 @@ internal fun InboxModel.cardState(card: InboxCard): InboxCardState {
         invalidText = card.invalid?.text,
         invalidField = card.invalid?.field,
         approval = card.approval?.toState(),
-        groups = groupStates(
-            card,
-            if (destination?.target == null) card.visibleGroups() else card.visibleGroupsInSpace(),
-        ),
+        groups = groups,
         quotes = speaker?.quotes.orEmpty(),
         reason = speaker?.reason ?: meeting?.reason,
         edited = card.editedKeys.isNotEmpty(),
         saving = (writing[card.id] ?: 0) > 0,
-        destination = destination,
+        destination = destinationState(card, target, groups),
         refusal = refusals[card.id],
         confirming = card.id == confirming?.cardId,
     )
 }
 
-private fun InboxModel.destinationState(card: InboxCard): InboxDestinationState? {
+/** The project of an owned space the card goes into; `null` for one that stays personal. */
+private fun InboxModel.destinationTarget(card: InboxCard): InboxSpaceTarget? {
+    val chosen = destinations[card.id]?.takeIf { card.space != null } ?: return null
+    return spaces.firstOrNull { it.id == chosen.spaceId }?.let { InboxSpaceTarget(it.id, it.name, chosen.project) }
+}
+
+private fun InboxModel.destinationState(
+    card: InboxCard,
+    target: InboxSpaceTarget?,
+    groups: List<InboxGroupState>,
+): InboxDestinationState? {
     val fit = card.space
     if (fit == null || spaces.isEmpty()) return null
-    val target = destinations[card.id]?.let { chosen ->
-        spaces.firstOrNull { it.id == chosen.spaceId }?.let { InboxSpaceTarget(it.id, it.name, chosen.project) }
-    }
     return InboxDestinationState(
         target = target,
         omitted = fit.omitted.filterNotNull(),
         omitsUnnamed = null in fit.omitted,
+        shared = target?.let { fit.sharedBeside(groups) },
     )
 }
 

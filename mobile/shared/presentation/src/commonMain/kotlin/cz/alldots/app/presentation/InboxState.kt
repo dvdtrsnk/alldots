@@ -105,14 +105,32 @@ data class InboxApprovalState(val risk: InboxRiskLevel, val operation: String, v
 /** The space and its project a card goes into. */
 data class InboxSpaceTarget(val spaceId: String, val spaceName: String, val project: ProjectRef)
 
+/** A value the members of a space will read. [content] is [FieldContent.Empty] for one the app cannot write as text. */
+data class InboxSharedValue(val key: String, val label: String, val content: FieldContent)
+
+/** An item a card creates beside its own, by its [name] and its [database], `null` where one is not known. */
+data class InboxSharedItem(val name: String?, val database: String?, val values: List<InboxSharedValue>)
+
+/**
+ * What the members of a space will read of a card and its editor does not show: [values] of the card's own item, the
+ * other [items] it creates, and with [hasUnnamed] values of either whose property has no name.
+ */
+data class InboxSharedContent(
+    val values: List<InboxSharedValue>,
+    val items: List<InboxSharedItem>,
+    val hasUnnamed: Boolean,
+)
+
 /**
  * Where a card that may go into a space goes: into [target], or into the personal tenant when it is `null`. [omitted]
  * names the values of the card that would stay behind; [omitsUnnamed] is `true` when some of them have no name.
+ * [shared] is `null` without a [target] and when the card shows everything the members will read.
  */
 data class InboxDestinationState(
     val target: InboxSpaceTarget?,
     val omitted: List<String>,
     val omitsUnnamed: Boolean,
+    val shared: InboxSharedContent?,
 )
 
 /**

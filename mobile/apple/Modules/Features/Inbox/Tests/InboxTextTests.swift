@@ -72,6 +72,33 @@ final class InboxTextTests: XCTestCase {
         XCTAssertTrue(unnamed.contains("other values"), unnamed)
     }
 
+    func testAnotherItemIsNamedWithItsDatabase() {
+        XCTAssertEqual(InboxSharedItem(name: "Jana", database: "People").title, "Jana · People")
+        XCTAssertEqual(InboxSharedItem(name: nil, database: "People").title, "an item without a name · People")
+        XCTAssertEqual(InboxSharedItem(name: "Jana", database: nil).title, "Jana")
+    }
+
+    func testAValueTheMembersReadIsShownInTheStyleOfThePerson() {
+        let locale = Locale(identifier: "cs_CZ")
+        let options = ["Doma", "Venku"].map { FieldOption(key: $0, label: $0, color: nil) }
+        let cases: [(FieldContent, String?)] = [
+            (.empty, nil),
+            (.text("Bring the ladder"), "Bring the ladder"),
+            (.link("https://alldots.app"), "https://alldots.app"),
+            (.number(1.5), "1,5"),
+            (.flag(true), "Yes"),
+            (.flag(false), nil),
+            (.day("2026-10-16"), InboxFormatting.day("2026-10-16", locale: locale)),
+            (.day("soon"), "soon"),
+            (.day("2026-02-30"), "2026-02-30"),
+            (.clock("09:05"), "9:05"),
+            (.clock("24:00"), "0:00"),
+            (.clock("noon"), "noon"),
+            (.choices(options), "Doma, Venku")
+        ]
+        cases.forEach { XCTAssertEqual(InboxFormatting.text(for: $0.0, locale: locale), $0.1) }
+    }
+
     func testTheNoticeNamesTheItemAndItsSpace() {
         let known = InboxResult(label: "Call", databaseKey: "tasks", itemId: "t1", spaceId: "s1", spaceName: "Family")
         XCTAssertTrue(known.savedInSpaceText.contains("Call") && known.savedInSpaceText.contains("Family"))

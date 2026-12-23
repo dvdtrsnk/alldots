@@ -12,6 +12,7 @@ enum InboxIdentifiers {
     static let toastUndo = "inbox.toast.undo"
     static let kept = "inbox.kept"
     static let destination = "inbox.destination"
+    static let destinationShared = "inbox.destination.shared"
     static let destinationRefusal = "inbox.destination.refusal"
     static let destinationSheet = "inbox.destination.sheet"
     static let destinationClose = "inbox.destination.close"
