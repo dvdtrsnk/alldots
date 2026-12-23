@@ -23,7 +23,9 @@ final class InboxMappingTests: XCTestCase {
         let state = inboxState(
             .content,
             cards: [card(id: "a")],
-            result: SharedSDK.InboxResultState(label: "Task", databaseKey: "tasks", itemId: "t1"),
+            result: SharedSDK.InboxResultState(
+                label: "Task", databaseKey: "tasks", itemId: "t1", spaceId: "s1", spaceName: "Family"
+            ),
             problem: .decision,
             problemFailure: .rejected,
             picker: SharedSDK.InboxPickerState(
@@ -45,7 +47,13 @@ final class InboxMappingTests: XCTestCase {
         XCTAssertTrue(content.canUndo)
         XCTAssertTrue(content.refreshing)
         XCTAssertTrue(content.busy)
-        XCTAssertEqual(content.result, InboxResult(label: "Task", databaseKey: "tasks", itemId: "t1"))
+        XCTAssertEqual(
+            content.result,
+            InboxResult(label: "Task", databaseKey: "tasks", itemId: "t1", spaceId: "s1", spaceName: "Family")
+        )
+        XCTAssertNil(content.destinations)
+        XCTAssertEqual(content.kept, ["Plan"])
+        XCTAssertEqual(content.changedItem, "Call")
         XCTAssertEqual(content.problem, .decision)
         XCTAssertEqual(content.problemFailure, .rejected)
         XCTAssertEqual(
@@ -98,6 +106,79 @@ final class InboxMappingTests: XCTestCase {
         XCTAssertEqual(field?.info, "Note")
         XCTAssertEqual(field?.selected.first?.id, "p1")
         XCTAssertEqual(field?.options.map(\.id), ["p1", nil])
+    }
+
+    @MainActor
+    func testACardKeepsItsDestinationItsRefusalAndItsConfirmation() {
+        let garden = SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: "p0", ancestors: ["House"])
+        let headed = SharedInboxScreenModel.card(card(
+            id: "a",
+            destination: SharedSDK.InboxDestinationState(
+                target: SharedSDK.InboxSpaceTarget(spaceId: "s1", spaceName: "Family", project: garden),
+                omitted: ["People"],
+                omitsUnnamed: true
+            ),
+            refusal: .moduleOff,
+            confirming: true
+        ))
+        XCTAssertEqual(
+            headed.destination,
+            InboxDestination(
+                target: InboxSpaceTarget(
+                    spaceId: "s1",
+                    spaceName: "Family",
+                    project: CoreKit.ProjectRef(id: "p1", title: "Garden", parentId: "p0", ancestors: ["House"])
+                ),
+                omitted: ["People"],
+                omitsUnnamed: true
+            )
+        )
+        XCTAssertEqual(headed.refusal, .moduleOff)
+        XCTAssertTrue(headed.confirming)
+
+        let personal = SharedInboxScreenModel.card(card(
+            id: "a",
+            destination: SharedSDK.InboxDestinationState(target: nil, omitted: [], omitsUnnamed: false)
+        ))
+        XCTAssertEqual(personal.destination, InboxDestination())
+        XCTAssertNil(personal.refusal)
+        XCTAssertFalse(personal.confirming)
+        XCTAssertNil(SharedInboxScreenModel.card(card(id: "a")).destination)
+    }
+
+    @MainActor
+    func testTheChoiceOfADestinationKeepsItsSpacesAndProjects() {
+        let state = inboxState(.content, destinations: SharedSDK.InboxDestinationPicker(
+            cardId: "a",
+            spaces: [SharedSDK.ShareSpace(id: "s1", name: "Family")],
+            spaceId: "s1",
+            projects: [SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: nil, ancestors: [])],
+            projectsPhase: .error
+        ))
+        guard case .content(let content) = SharedInboxScreenModel.state(state) else {
+            return XCTFail("The state must be content")
+        }
+        XCTAssertEqual(
+            content.destinations,
+            CoreKit.InboxDestinationPicker(
+                cardId: "a",
+                spaces: [CoreKit.ShareSpace(id: "s1", name: "Family")],
+                spaceId: "s1",
+                projects: [CoreKit.ProjectRef(id: "p1", title: "Garden")],
+                projectsPhase: .failed
+            )
+        )
+    }
+
+    @MainActor
+    func testEveryRefusalOfASpaceIsMapped() {
+        let refusals: [(SharedSDK.InboxSpaceRefusal, CoreKit.InboxSpaceRefusal)] = [
+            (.notFound, .notFound), (.notOwner, .notOwner), (.projectUnavailable, .projectUnavailable),
+            (.moduleOff, .moduleOff), (.notForSpace, .notForSpace), (.projectHasCompany, .projectHasCompany),
+            (.cardChanged, .cardChanged)
+        ]
+        XCTAssertEqual(refusals.count, SharedSDK.InboxSpaceRefusal.allCases.count)
+        refusals.forEach { XCTAssertEqual($0.0.refusal, $0.1) }
     }
 
     @MainActor
@@ -208,6 +289,8 @@ final class InboxMappingTests: XCTestCase {
         XCTAssertTrue(SharedInboxScreenModel.action(.openResult) is SharedSDK.InboxActionOpenResult)
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissResult) is SharedSDK.InboxActionDismissResult)
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissProblem) is SharedSDK.InboxActionDismissProblem)
+        XCTAssertTrue(SharedInboxScreenModel.action(.dismissKept) is SharedSDK.InboxActionDismissKept)
+        XCTAssertTrue(SharedInboxScreenModel.action(.closeDestinations) is SharedSDK.InboxActionCloseDestinations)
         let reset = SharedInboxScreenModel.action(.reset(cardId: "a"))
         XCTAssertEqual((reset as? SharedSDK.InboxActionReset)?.cardId, "a")
         let recompute = SharedInboxScreenModel.action(.recompute(cardId: "a"))
@@ -216,6 +299,20 @@ final class InboxMappingTests: XCTestCase {
         XCTAssertEqual((open as? SharedSDK.InboxActionOpenPicker)?.key, "project")
         let secret = try XCTUnwrap(SharedInboxScreenModel.action(.setSecret(cardId: "a", text: "sk")))
         XCTAssertEqual((secret as? SharedSDK.InboxActionSetSecret)?.text, "sk")
+    }
+
+    @MainActor
+    func testTheDestinationActionsBecomeTheirKotlinActions() throws {
+        let open = SharedInboxScreenModel.action(.openDestinations(cardId: "a"))
+        XCTAssertEqual((open as? SharedSDK.InboxActionOpenDestinations)?.cardId, "a")
+        let space = SharedInboxScreenModel.action(.pickSpace("s1"))
+        XCTAssertEqual((space as? SharedSDK.InboxActionPickSpace)?.spaceId, "s1")
+        let personal = try XCTUnwrap(
+            SharedInboxScreenModel.action(.pickSpace(nil)) as? SharedSDK.InboxActionPickSpace
+        )
+        XCTAssertNil(personal.spaceId)
+        let project = SharedInboxScreenModel.action(.pickProject("p1"))
+        XCTAssertEqual((project as? SharedSDK.InboxActionPickProject)?.projectId, "p1")
     }
 
     @MainActor
@@ -255,10 +352,13 @@ final class InboxMappingTests: XCTestCase {
 
     @MainActor
     func testTheOpenItemEffectKeepsTheItemAndItsDatabase() {
-        let effect = SharedSDK.InboxEffectOpenItem(databaseKey: "tasks", itemId: "t1")
-        XCTAssertEqual(SharedInboxScreenModel.effect(effect), .openItem(databaseKey: "tasks", itemId: "t1"))
-        let bare = SharedSDK.InboxEffectOpenItem(databaseKey: nil, itemId: "x")
-        XCTAssertEqual(SharedInboxScreenModel.effect(bare), .openItem(databaseKey: nil, itemId: "x"))
+        let effect = SharedSDK.InboxEffectOpenItem(databaseKey: "tasks", itemId: "t1", spaceId: "s1")
+        XCTAssertEqual(
+            SharedInboxScreenModel.effect(effect),
+            .openItem(databaseKey: "tasks", itemId: "t1", spaceId: "s1")
+        )
+        let bare = SharedSDK.InboxEffectOpenItem(databaseKey: nil, itemId: "x", spaceId: nil)
+        XCTAssertEqual(SharedInboxScreenModel.effect(bare), .openItem(databaseKey: nil, itemId: "x", spaceId: nil))
     }
 }
 
@@ -273,7 +373,8 @@ private extension InboxMappingTests {
         problem: SharedSDK.InboxProblem? = nil,
         problemFailure: SharedSDK.FailureKind? = nil,
         picker: SharedSDK.InboxPickerState? = nil,
-        attachment: SharedSDK.AttachmentPreviewState? = nil
+        attachment: SharedSDK.AttachmentPreviewState? = nil,
+        destinations: SharedSDK.InboxDestinationPicker? = nil
     ) -> SharedSDK.InboxState {
         SharedSDK.InboxState(
             phase: phase,
@@ -288,7 +389,10 @@ private extension InboxMappingTests {
             problem: problem,
             problemFailure: problemFailure,
             picker: picker,
-            attachment: attachment
+            attachment: attachment,
+            destinations: destinations,
+            kept: ["Plan"],
+            changedItem: "Call"
         )
     }
 
@@ -349,7 +453,12 @@ private extension InboxMappingTests {
         )
     }
 
-    func card(id: String) -> SharedSDK.InboxCardState {
+    func card(
+        id: String,
+        destination: SharedSDK.InboxDestinationState? = nil,
+        refusal: SharedSDK.InboxSpaceRefusal? = nil,
+        confirming: Bool = false
+    ) -> SharedSDK.InboxCardState {
         SharedSDK.InboxCardState(
             id: id,
             type: .invalid,
@@ -378,7 +487,10 @@ private extension InboxMappingTests {
             quotes: ["Hello"],
             reason: "Why",
             edited: true,
-            saving: true
+            saving: true,
+            destination: destination,
+            refusal: refusal,
+            confirming: confirming
         )
     }
 }

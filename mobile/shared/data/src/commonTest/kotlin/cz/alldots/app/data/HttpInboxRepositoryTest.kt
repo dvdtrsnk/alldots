@@ -10,10 +10,12 @@ import cz.alldots.app.domain.InboxContext
 import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxEdit
 import cz.alldots.app.domain.InboxEntityKind
+import cz.alldots.app.domain.InboxOmittedValue
 import cz.alldots.app.domain.InboxOrigin
 import cz.alldots.app.domain.InboxPropertyType
 import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxRisk
+import cz.alldots.app.domain.InboxSpaceFit
 import cz.alldots.app.domain.InboxStack
 import cz.alldots.app.domain.InboxValue
 import cz.alldots.app.domain.RepositoryResult
@@ -87,6 +89,28 @@ class HttpInboxRepositoryTest {
         val (repository, recorder) = fixture(handler)
         val stack = assertIs<RepositoryResult.Content<InboxStack>>(repository.stack()).value
         return Triple(repository, recorder, stack.cards.first())
+    }
+
+    @Test
+    fun aCardThatMayGoIntoASpaceNamesTheValuesThatStayBehind() = runTest {
+        val omitted = """["name","people","status","unknown"]"""
+        val fits = TASK_CARD.replaceFirst("{", """{"space":{"omitted":$omitted},""")
+            .replace(""""label":"Status"""", """"label":""""")
+        val card = loaded { json(cards(fits)) }.third
+
+        assertEquals(
+            InboxSpaceFit(
+                listOf(
+                    InboxOmittedValue("name", "Name"),
+                    InboxOmittedValue("people", null),
+                    InboxOmittedValue("status", "Status"),
+                    InboxOmittedValue("unknown", null),
+                ),
+            ),
+            card.space,
+        )
+        assertNull(loaded { json(cards(TASK_CARD.replaceFirst("{", """{"space":null,"""))) }.third.space)
+        assertNull(loaded().third.space)
     }
 
     @Test

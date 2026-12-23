@@ -1,5 +1,7 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.InboxItemRefusal
+
 /** Where an attached file of a capture came from, as the server records it. */
 enum class InboxCaptureSource { CAMERA, PHOTO_LIBRARY, FILES }
 
@@ -49,13 +51,21 @@ class InboxItemEdit(
     val removeAttachmentIds: List<String> = emptyList(),
 )
 
+/** How a change or a deletion of a captured item ended: [Done], or [Refused] for a reason the person can read. */
+sealed interface InboxItemOutcome {
+    data object Done : InboxItemOutcome
+
+    data class Refused(val refusal: InboxItemRefusal) : InboxItemOutcome
+}
+
 /**
  * Changes and deletions of Inbox items already on the server. The server reverses what an earlier processing of the
- * item created and processes it again after a change; a deletion takes what the processing created with it.
+ * item created and processes it again after a change; a deletion takes what the processing created with it. What a card
+ * created in a space is reversed by neither: the server refuses the change, and a deletion leaves it in the space.
  */
 interface InboxItemRepository {
     /** Writes [edit] on the item [itemId]; a file is uploaded first. */
-    suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<Unit>
+    suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<InboxItemOutcome>
 
-    suspend fun delete(itemId: String): RepositoryResult<Unit>
+    suspend fun delete(itemId: String): RepositoryResult<InboxItemOutcome>
 }

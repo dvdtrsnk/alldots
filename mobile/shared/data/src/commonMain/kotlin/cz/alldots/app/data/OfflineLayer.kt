@@ -197,7 +197,7 @@ class OfflineLayer internal constructor(
      */
     override val status: Flow<OfflineStatus> =
         combine(state.connectivity.offlineChanges, writes.status, captures.waiting) { offline, queue, captured ->
-            val refused = queue.failures.map { RefusedChange(it.id, it.title, it.change, it.kind) }
+            val refused = queue.failures.map { RefusedChange(it.id, it.title, it.change, it.kind, it.inboxItem) }
             OfflineStatus(offline, queue.waiting + captured, refused.size, refused)
         }.distinctUntilChanged()
 
@@ -232,7 +232,8 @@ class OfflineLayer internal constructor(
      * Sends [request], a write outside the offline set that changes what is kept, made with [session], after every
      * change that waits for the server: the queue and the kept note texts of the personal tenant
      * ([OfflineWrites.allSent]). It goes out with every id the device made replaced by the server's. When not all of
-     * them reached the server it fails as `allSent` does, without having been sent.
+     * them reached the server it fails as `allSent` does, without having been sent. Once it was sent the kept answers
+     * are stale even when it failed: the refusal may have changed what it is about, or its answer may have been lost.
      */
     internal suspend fun sendLast(
         session: StoredSession,
@@ -242,7 +243,12 @@ class OfflineLayer internal constructor(
         when (val sent = writes.allSent(accountKey(session)) { pages.writeWaiting(personalOnly = true) }) {
             is RepositoryResult.Failure -> ApiResponse.Failure(sent.kind, null)
             is RepositoryResult.Content -> transmit(request.resolved(sent.value)).also { response ->
-                if (response is ApiResponse.Success) wrote() else observed(response)
+                if (response is ApiResponse.Success) {
+                    wrote()
+                } else {
+                    state.locked { state.freshness.wrote() }
+                    observed(response)
+                }
             }
         }
 

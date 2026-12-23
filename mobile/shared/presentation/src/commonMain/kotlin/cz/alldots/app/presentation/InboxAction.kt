@@ -24,6 +24,20 @@ sealed interface InboxAction {
 
     data object ClosePicker : InboxAction
 
+    /** Opens the choice of where a card goes: the personal tenant, or a project of a space the person owns. */
+    data class OpenDestinations(val cardId: String) : InboxAction
+
+    /**
+     * Picks a space of the open choice, whose projects are then read, also again after a failure; `null` sends the card
+     * to the personal tenant and closes the choice.
+     */
+    data class PickSpace(val spaceId: String?) : InboxAction
+
+    /** Sends the card into the project [projectId] of the picked space and closes the choice. */
+    data class PickProject(val projectId: String) : InboxAction
+
+    data object CloseDestinations : InboxAction
+
     /** The secret typed for the card (the key of an MCP server); it is sent with the approval and nowhere else. */
     data class SetSecret(val cardId: String, val text: String) : InboxAction
 
@@ -47,6 +61,7 @@ sealed interface InboxAction {
 
     data object DismissResult : InboxAction
     data object DismissProblem : InboxAction
+    data object DismissKept : InboxAction
 
     /** Makes the attachment [attachmentId] of the card's source ready to preview, in [InboxState.attachment]. */
     data class OpenAttachment(val cardId: String, val attachmentId: String) : InboxAction

@@ -1,7 +1,10 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.InboxSpaceRefusal
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.InboxAnswers
 import cz.alldots.app.domain.InboxCard
+import cz.alldots.app.domain.InboxCardStatus
 import cz.alldots.app.domain.InboxChoice
 import cz.alldots.app.domain.InboxType
 import kotlinx.coroutines.sync.Mutex
@@ -9,13 +12,24 @@ import kotlinx.coroutines.sync.Mutex
 /** The picker that is open: the field [key] of the card [cardId]. */
 internal data class InboxPickerRef(val cardId: String, val key: String)
 
-/** A decision the person made in this visit, which Undo can take back. */
-internal data class InboxDecision(val cardId: String, val approved: Boolean)
+/** The open project [project] of the space [spaceId], where the person sends a card. */
+internal data class InboxDestination(val spaceId: String, val project: ProjectRef)
+
+/** The choice of a destination that is open over the card [cardId]. */
+internal data class InboxDestinationsRef(
+    val cardId: String,
+    val spaceId: String? = null,
+    val projects: List<ProjectRef> = emptyList(),
+    val phase: ChoicesPhase = ChoicesPhase.IDLE,
+)
+
+/** A decision the person made in this visit, which Undo can take back; [inSpace] when it created items of a space. */
+internal data class InboxDecision(val cardId: String, val approved: Boolean, val inSpace: Boolean)
 
 /**
  * What the Inbox holds apart from its screen state: the cards as the domain knows them, the person's answers that no
- * card holds (the type of a clarified capture, the secret of a server), the choices of the item pickers and what is
- * being written. The flows of the screen change it; [InboxViewModel] shows it.
+ * card holds (the type of a clarified capture, the secret of a server, the space a card goes into), the choices of the
+ * pickers and what is being written. The flows of the screen change it; [InboxViewModel] shows it.
  */
 internal class InboxModel {
     var cards: List<InboxCard> = emptyList()
@@ -23,6 +37,19 @@ internal class InboxModel {
     var picker: InboxPickerRef? = null
     var handled = 0
     var dropped = 0
+
+    /** The spaces the person owns. */
+    var spaces: List<ShareSpace> = emptyList()
+    var picking: InboxDestinationsRef? = null
+
+    /** The card whose confirmation into a space waits for the server. */
+    var confirming: String? = null
+
+    /** Where the person sends a card; a card without an entry goes to the personal tenant. */
+    val destinations = mutableMapOf<String, InboxDestination>()
+
+    /** Why the last confirmation of a card into a space was refused. */
+    val refusals = mutableMapOf<String, InboxSpaceRefusal>()
 
     val answers = mutableMapOf<String, InboxAnswers>()
     val choices = mutableMapOf<String, List<InboxChoice>>()
@@ -36,6 +63,9 @@ internal class InboxModel {
 
     fun card(id: String): InboxCard? = cards.firstOrNull { it.id == id }
 
+    /** The card [id] unless its confirmation into a space waits for the server, which reads it as it is. */
+    fun editable(id: String): InboxCard? = card(id)?.takeIf { id != confirming }
+
     fun answersOf(id: String): InboxAnswers = answers[id] ?: InboxAnswers()
 
     fun replace(card: InboxCard) {
@@ -46,11 +76,25 @@ internal class InboxModel {
         cards = cards.filterNot { it.id == id }
         answers.remove(id)
         writing.remove(id)
+        prune()
+    }
+
+    /**
+     * Takes the stack the server lists. A card whose confirmation into a space waits stays on top, listed or not, until
+     * the server answers.
+     */
+    fun list(stack: List<InboxCard>) {
+        val waiting = confirming?.let { id -> stack.firstOrNull { it.id == id } ?: card(id) }
+        cards = listOfNotNull(waiting) + stack.filterNot { it.id == waiting?.id }
     }
 
     fun choicesKey(cardId: String, source: String) = "$cardId|$source"
 
-    /** Forgets what belongs to cards that are not in the stack any more. */
+    /**
+     * Forgets what belongs to cards that are not in the stack any more, and the destination of a card that may not go
+     * into a space or whose space the person does not own. A card Semp computes keeps it: whether the card may go is
+     * known with the new proposal.
+     */
     fun prune() {
         val ids = cards.map { it.id }.toSet()
         answers.keys.retainAll(ids)
@@ -59,5 +103,18 @@ internal class InboxModel {
         asked.retainAll { key -> key.substringBefore('|') in ids }
         failed.retainAll { key -> key.substringBefore('|') in ids }
         if (picker?.cardId !in ids) picker = null
+        refusals.keys.retainAll(ids)
+        val owned = spaces.map { it.id }.toSet()
+        destinations.entries.retainAll { (id, destination) ->
+            val card = card(id)
+            val fits = card != null && (card.space != null || card.status == InboxCardStatus.COMPUTING)
+            fits && destination.spaceId in owned
+        }
+        val open = picking
+        when {
+            open == null -> Unit
+            owned.isEmpty() || card(open.cardId)?.space == null -> picking = null
+            open.spaceId != null && open.spaceId !in owned -> picking = InboxDestinationsRef(open.cardId)
+        }
     }
 }

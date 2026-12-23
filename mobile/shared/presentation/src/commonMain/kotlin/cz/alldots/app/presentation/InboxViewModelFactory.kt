@@ -5,6 +5,7 @@ import cz.alldots.app.domain.EditInboxCard
 import cz.alldots.app.domain.InboxAttachmentFiles
 import cz.alldots.app.domain.InboxDecisions
 import cz.alldots.app.domain.InboxRepository
+import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.LoadInbox
 import cz.alldots.app.domain.OpenInboxAttachment
 import kotlinx.coroutines.flow.Flow
@@ -22,7 +23,9 @@ class InboxViewModelFactory(
     private val repository: InboxRepository,
     private val decisions: InboxDecisions,
     private val attachments: InboxAttachmentFiles,
+    private val spaces: InboxSpaces,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val lostSpaces: Flow<String> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun inboxViewModel(): InboxViewModel = InboxViewModel(
@@ -33,7 +36,9 @@ class InboxViewModelFactory(
             repository = repository,
             decisions = decisions,
             openAttachment = OpenInboxAttachment(attachments),
+            spaces = spaces,
         ),
         changes,
+        lostSpaces,
     )
 }

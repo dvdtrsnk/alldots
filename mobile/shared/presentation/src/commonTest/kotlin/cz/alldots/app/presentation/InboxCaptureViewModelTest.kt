@@ -1,10 +1,12 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.domain.InboxCapture
 import cz.alldots.app.domain.InboxCaptureRepository
 import cz.alldots.app.domain.InboxCaptureSource
 import cz.alldots.app.domain.InboxItemEdit
+import cz.alldots.app.domain.InboxItemOutcome
 import cz.alldots.app.domain.InboxItemRepository
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.RepositoryResult
@@ -47,14 +49,15 @@ private class ScriptedCaptureRepository : InboxCaptureRepository {
 private class ScriptedItemRepository : InboxItemRepository {
     val edits = mutableListOf<Pair<String, InboxItemEdit>>()
     val deletions = mutableListOf<String>()
-    var onWrite: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
+    var onWrite: suspend () -> RepositoryResult<InboxItemOutcome> =
+        { RepositoryResult.Content(InboxItemOutcome.Done) }
 
-    override suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<Unit> {
+    override suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<InboxItemOutcome> {
         edits += itemId to edit
         return onWrite()
     }
 
-    override suspend fun delete(itemId: String): RepositoryResult<Unit> {
+    override suspend fun delete(itemId: String): RepositoryResult<InboxItemOutcome> {
         deletions += itemId
         return onWrite()
     }
@@ -286,7 +289,7 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
 
     @Test fun `a refused change shows its failure and a second change of the same item waits for none`() =
         runTest(dispatcher) {
-            val gate = CompletableDeferred<RepositoryResult<Unit>>()
+            val gate = CompletableDeferred<RepositoryResult<InboxItemOutcome>>()
             items.onWrite = { gate.await() }
             val vm = viewModel()
             val seen = effects(vm)
@@ -296,13 +299,38 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
             assertTrue(items.edits.isEmpty(), "A change asked for while one is written is ignored")
             gate.complete(RepositoryResult.Failure(FailureKind.UNAVAILABLE))
             runCurrent()
-            assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.changeFailure)
+            assertEquals(InboxItemChangeFailure(FailureKind.UNAVAILABLE), vm.state.value.changeFailure)
             assertNull(vm.state.value.failure, "A change's failure is not a capture's")
             assertTrue(vm.state.value.changing.isEmpty())
             assertTrue(seen.isEmpty())
             vm.onAction(InboxCaptureAction.DismissFailure)
             assertNull(vm.state.value.changeFailure)
             vm.close()
+        }
+
+    @Test fun `a change refused over a card in a space says so and the next change forgets it`() =
+        runTest(dispatcher) {
+            val refusals = listOf(
+                InboxCaptureAction.EditText("i1", "New") to InboxItemRefusal.CARD_IN_SPACE,
+                InboxCaptureAction.DeleteItem("i1") to InboxItemRefusal.CARD_ENTERING_SPACE,
+            )
+            for ((change, refusal) in refusals) {
+                items.onWrite = { RepositoryResult.Content(InboxItemOutcome.Refused(refusal)) }
+                val vm = viewModel()
+                val seen = effects(vm)
+                vm.onAction(change)
+                runCurrent()
+                assertEquals(InboxItemChangeFailure(FailureKind.REJECTED, refusal), vm.state.value.changeFailure)
+                assertTrue(vm.state.value.changing.isEmpty())
+                assertTrue(seen.isEmpty())
+
+                items.onWrite = { RepositoryResult.Content(InboxItemOutcome.Done) }
+                vm.onAction(change)
+                runCurrent()
+                assertNull(vm.state.value.changeFailure)
+                assertEquals(listOf<InboxCaptureEffect>(InboxCaptureEffect.Changed), seen)
+                vm.close()
+            }
         }
 
     @Test fun `a file for a captured item that is not Base64 is invalid data and nothing is written`() =
@@ -312,7 +340,7 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
                 InboxCaptureAction.AttachToItem("i1", "a.png", "image/png", "%%%", InboxCaptureAttachmentSource.FILES),
             )
             runCurrent()
-            assertEquals(Failed(FailureKind.INVALID_DATA), vm.state.value.changeFailure)
+            assertEquals(InboxItemChangeFailure(FailureKind.INVALID_DATA), vm.state.value.changeFailure)
             assertTrue(vm.state.value.changing.isEmpty())
             assertTrue(items.edits.isEmpty())
             vm.close()
@@ -320,7 +348,7 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
 
     @Test fun `a file for an item whose change is being written is ignored even an unreadable one`() =
         runTest(dispatcher) {
-            val gate = CompletableDeferred<RepositoryResult<Unit>>()
+            val gate = CompletableDeferred<RepositoryResult<InboxItemOutcome>>()
             items.onWrite = { gate.await() }
             val vm = viewModel()
             val seen = effects(vm)
@@ -329,7 +357,7 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
                 InboxCaptureAction.AttachToItem("i1", "a.png", "image/png", "%%%", InboxCaptureAttachmentSource.FILES),
             )
             assertNull(vm.state.value.changeFailure)
-            gate.complete(RepositoryResult.Content(Unit))
+            gate.complete(RepositoryResult.Content(InboxItemOutcome.Done))
             runCurrent()
             assertNull(vm.state.value.changeFailure)
             assertEquals(listOf<InboxCaptureEffect>(InboxCaptureEffect.Changed), seen)
@@ -339,14 +367,14 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
 
     @Test fun `a change that answers after the ViewModel closed shows nothing and announces nothing`() =
         runTest(dispatcher) {
-            val gate = CompletableDeferred<RepositoryResult<Unit>>()
+            val gate = CompletableDeferred<RepositoryResult<InboxItemOutcome>>()
             items.onWrite = { gate.await() }
             val vm = viewModel()
             val seen = effects(vm)
             vm.onAction(InboxCaptureAction.DeleteItem("i1"))
             runCurrent()
             vm.close()
-            gate.complete(RepositoryResult.Content(Unit))
+            gate.complete(RepositoryResult.Content(InboxItemOutcome.Done))
             runCurrent()
             assertEquals(setOf("i1"), vm.state.value.changing)
             assertNull(vm.state.value.changeFailure)

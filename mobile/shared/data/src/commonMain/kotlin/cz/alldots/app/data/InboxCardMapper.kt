@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.InboxApproval
 import cz.alldots.app.domain.InboxCandidate
@@ -16,10 +17,12 @@ import cz.alldots.app.domain.InboxField
 import cz.alldots.app.domain.InboxGroup
 import cz.alldots.app.domain.InboxInputType
 import cz.alldots.app.domain.InboxInvalid
+import cz.alldots.app.domain.InboxOmittedValue
 import cz.alldots.app.domain.InboxOrigin
 import cz.alldots.app.domain.InboxPropertyInfo
 import cz.alldots.app.domain.InboxPropertyType
 import cz.alldots.app.domain.InboxSchema
+import cz.alldots.app.domain.InboxSpaceFit
 import cz.alldots.app.domain.InboxTarget
 import cz.alldots.app.domain.InboxValue
 import cz.alldots.app.domain.PropertyKind
@@ -90,6 +93,8 @@ internal fun InboxCardDto.toCard(schema: CollectionSchema?, approval: InboxAppro
     val parsed = envelope.toEnvelope()
     val status = STATUSES[status]
     val context = context.toContext()
+    val editor = editorSchema?.toSchema()
+    val target = parsed?.targetDatabase(schema)
     return InboxCard(
         id = cardId,
         kind = presentedKind(KINDS[cardKind], status, context),
@@ -99,14 +104,27 @@ internal fun InboxCardDto.toCard(schema: CollectionSchema?, approval: InboxAppro
         origin = resolvedSource?.toOrigin(),
         targets = targets.map { InboxTarget(it.databaseKey, it.label) },
         envelope = parsed,
-        schema = editorSchema?.toSchema(),
+        schema = editor,
         invalid = invalidReason?.let { InboxInvalid(it.code, it.field, it.text) },
         approval = approval,
         context = context,
-        properties = propertiesOf(schema, parsed),
+        properties = propertiesOf(target),
         timedOut = computeTimedOut,
+        space = space?.toFit(editor, listOfNotNull(target) + parsed?.stepDatabases(schema).orEmpty()),
     )
 }
+
+/** Names each omitted value as the card's editor does, else as the first of [databases] that has the property does. */
+private fun InboxSpaceFitDto.toFit(editor: InboxSchema?, databases: List<CollectionDatabase>) = InboxSpaceFit(
+    omitted.map { key ->
+        val shown = editor?.fields?.firstOrNull { it.key == key }?.label
+        val named = databases.firstNotNullOfOrNull { it.property(key)?.name }
+        InboxOmittedValue(key, listOfNotNull(shown, named).firstOrNull { it.isNotEmpty() })
+    },
+)
+
+private fun InboxEnvelope.stepDatabases(schema: CollectionSchema?): List<CollectionDatabase> =
+    steps.mapNotNull { step -> step.databaseKey?.let { schema?.database(it) } }
 
 private fun presentedKind(kind: InboxCardKind?, status: InboxCardStatus?, context: InboxContext): InboxCardKind = when {
     kind == null || status == null -> InboxCardKind.UNSUPPORTED
@@ -162,19 +180,20 @@ private fun InboxConditionDto.toCondition(): InboxCondition? {
     return value?.let { InboxCondition(field, it, negated = equals == null) }
 }
 
-/** What the target database says of its select and relation properties; none for a card that writes no row. */
-private fun propertiesOf(schema: CollectionSchema?, envelope: InboxEnvelope?): Map<String, InboxPropertyInfo> {
-    val database = when (envelope?.entityKind) {
-        InboxEntityKind.DATABASE -> schema?.databaseById(envelope.target)
-        null,
-        InboxEntityKind.PAGE_CONTENT,
-        InboxEntityKind.RELATION,
-        InboxEntityKind.TRANSCRIPTION,
-        InboxEntityKind.JOURNAL_ENTRY,
-        InboxEntityKind.OTHER,
-        -> envelope?.steps?.firstOrNull { it.primary }?.databaseKey?.let { schema?.database(it) }
-    }
-    return database?.properties.orEmpty().associate { property ->
+/** The database the card writes its own values to; none for a card that writes no row. */
+private fun InboxEnvelope.targetDatabase(schema: CollectionSchema?): CollectionDatabase? = when (entityKind) {
+    InboxEntityKind.DATABASE -> schema?.databaseById(target)
+    InboxEntityKind.PAGE_CONTENT,
+    InboxEntityKind.RELATION,
+    InboxEntityKind.TRANSCRIPTION,
+    InboxEntityKind.JOURNAL_ENTRY,
+    InboxEntityKind.OTHER,
+    -> steps.firstOrNull { it.primary }?.databaseKey?.let { schema?.database(it) }
+}
+
+/** What the target [database] says of its select and relation properties. */
+private fun propertiesOf(database: CollectionDatabase?): Map<String, InboxPropertyInfo> =
+    database?.properties.orEmpty().associate { property ->
         val type = when (property.kind) {
             PropertyKind.RELATION -> InboxPropertyType.RELATION
             PropertyKind.SELECT, PropertyKind.COLOR -> InboxPropertyType.SELECT
@@ -199,7 +218,6 @@ private fun propertiesOf(schema: CollectionSchema?, envelope: InboxEnvelope?): M
             options = property.options.map { InboxChoice(id = it.key, label = it.label, color = it.color) },
         )
     }
-}
 
 /** What the producer of a transcript or recording card put beside the proposal; any other card has none. */
 internal fun JsonElement?.toContext(): InboxContext {

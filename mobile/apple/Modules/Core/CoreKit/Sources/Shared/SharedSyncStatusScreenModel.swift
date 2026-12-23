@@ -53,7 +53,13 @@ extension SharedSyncStatusScreenModel {
     }
 
     static func refused(_ row: SharedSDK.RefusedChangeRow) -> RefusedChange {
-        RefusedChange(id: row.id, title: row.title, kind: kind(row.kind), reason: FailureKind(row.reason))
+        RefusedChange(
+            id: row.id,
+            title: row.title,
+            kind: kind(row.kind),
+            reason: FailureKind(row.reason),
+            inboxItem: row.inboxItem?.refusal
+        )
     }
 
     static func kind(_ kind: SharedSDK.RefusedChangeKind) -> RefusedChangeKind {

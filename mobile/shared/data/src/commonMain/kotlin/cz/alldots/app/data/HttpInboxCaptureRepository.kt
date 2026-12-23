@@ -1,11 +1,13 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.domain.InboxCapture
 import cz.alldots.app.domain.InboxCaptureFile
 import cz.alldots.app.domain.InboxCaptureRepository
 import cz.alldots.app.domain.InboxCaptureSource
 import cz.alldots.app.domain.InboxItemEdit
+import cz.alldots.app.domain.InboxItemOutcome
 import cz.alldots.app.domain.InboxItemRepository
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.RepositoryResult
@@ -29,8 +31,8 @@ internal const val INBOX_ITEMS_PATH = "/api/inbox/items"
  * once, and a capture whose upload fails is not sent.
  *
  * An item already on the server is changed with `PATCH /api/inbox/items/:id` and deleted with
- * `DELETE /api/inbox/items/:id`, at once and never queued: a file to attach is uploaded first, and a change whose upload
- * fails is not sent.
+ * `DELETE /api/inbox/items/:id`; both wait in the write queue without a connection ([QueuedRoute]). A file to attach is
+ * uploaded first, and a change whose upload fails is not sent.
  */
 class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptureRepository, InboxItemRepository {
 
@@ -49,21 +51,21 @@ class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptu
         }
     }
 
-    override suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<Unit> {
+    override suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<InboxItemOutcome> {
         val file = edit.file ?: return sendEdit(itemId, edit, emptyList())
         return upload(file).then { blobId ->
             sendEdit(itemId, edit, listOf(InboxCaptureAttachmentDto(blobId, file.source.wire())))
         }
     }
 
-    override suspend fun delete(itemId: String): RepositoryResult<Unit> =
-        api.send(HttpMethod.Delete, inboxItemPath(itemId)).ignoreBody()
+    override suspend fun delete(itemId: String): RepositoryResult<InboxItemOutcome> =
+        api.send(HttpMethod.Delete, inboxItemPath(itemId)).itemOutcome(HttpMethod.Delete)
 
     private suspend fun sendEdit(
         itemId: String,
         edit: InboxItemEdit,
         attachments: List<InboxCaptureAttachmentDto>,
-    ): RepositoryResult<Unit> {
+    ): RepositoryResult<InboxItemOutcome> {
         val body = InboxItemEditRequestDto(
             text = edit.text,
             date = edit.day?.toString(),
@@ -73,7 +75,7 @@ class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptu
             removeAttachmentIds = edit.removeAttachmentIds.ifEmpty { null },
         )
         val json = ApiJson.encodeToString(InboxItemEditRequestDto.serializer(), body)
-        return api.send(HttpMethod.Patch, inboxItemPath(itemId), body = json).ignoreBody()
+        return api.send(HttpMethod.Patch, inboxItemPath(itemId), body = json).itemOutcome(HttpMethod.Patch)
     }
 
     private suspend fun sendNow(capture: InboxCapture): RepositoryResult<Unit> {
@@ -99,6 +101,25 @@ class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptu
     private companion object {
         const val TYPES_PATH = "/api/inbox-types"
     }
+}
+
+private fun ApiResponse.itemOutcome(method: HttpMethod): RepositoryResult<InboxItemOutcome> =
+    when (val refusal = (this as? ApiResponse.Failure)?.inboxItemRefusal(method)) {
+        null -> ignoreBody().map { InboxItemOutcome.Done }
+        else -> RepositoryResult.Content(InboxItemOutcome.Refused(refusal))
+    }
+
+/** The error code of a `409` that refuses to change or delete an Inbox item because its card is in a space. */
+private const val CARD_IN_SPACE_CODE = "inbox_card_in_space"
+
+/**
+ * Why the write [method] of an Inbox item was refused over its card in a space, or `null` for any other failure: a
+ * deletion is refused only while the confirmation into the space is being finished.
+ */
+internal fun ApiResponse.Failure.inboxItemRefusal(method: HttpMethod): InboxItemRefusal? = when {
+    errorCode() != CARD_IN_SPACE_CODE -> null
+    method == HttpMethod.Delete -> InboxItemRefusal.CARD_ENTERING_SPACE
+    else -> InboxItemRefusal.CARD_IN_SPACE
 }
 
 /** The route of the Inbox item [itemId]. */

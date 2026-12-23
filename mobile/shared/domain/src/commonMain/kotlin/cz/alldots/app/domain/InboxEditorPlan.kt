@@ -57,6 +57,12 @@ fun InboxCard.visibleGroups(): List<InboxGroup> =
     editorGroups().map { group -> group.copy(fields = group.fields.filter { isVisible(it) }) }
         .filter { it.fields.isNotEmpty() }
 
+/** [visibleGroups] of a card that goes into a project of a space, which takes the place of the card's own project. */
+fun InboxCard.visibleGroupsInSpace(): List<InboxGroup> =
+    visibleGroups().map { group ->
+        group.copy(fields = group.fields.filterNot { it.key in InboxFieldKeys.PROJECT_RELATIONS })
+    }.filter { it.fields.isNotEmpty() }
+
 /** Every field the card shows now, in order. */
 fun InboxCard.visibleFields(): List<InboxField> = visibleGroups().flatMap { it.fields }
 

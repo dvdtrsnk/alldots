@@ -5,6 +5,7 @@ import cz.alldots.app.domain.DecideInboxCard
 import cz.alldots.app.domain.EditInboxCard
 import cz.alldots.app.domain.InboxDecisions
 import cz.alldots.app.domain.InboxRepository
+import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.LoadInbox
 import cz.alldots.app.domain.OpenInboxAttachment
 
@@ -16,6 +17,7 @@ internal class InboxDependencies(
     val repository: InboxRepository,
     val decisions: InboxDecisions,
     val openAttachment: OpenInboxAttachment,
+    val spaces: InboxSpaces,
 )
 
 /**
@@ -37,13 +39,17 @@ internal class InboxFlowContext(
                 canUndo = model.decisions.isNotEmpty(),
                 handled = model.handled,
                 dropped = model.dropped,
+                destinations = model.destinationPicker(),
             ),
         )
     }
 
-    /** A write failed: say so, and read the stack again, because the card may not be what the screen shows. */
+    /**
+     * A write failed: say so, and read the stack again, because the card may not be what the screen shows. The Inbox
+     * stays busy with a confirmation into a space that still waits.
+     */
     fun failed(problem: InboxProblem, kind: FailureKind?) {
-        render { it.copy(problem = problem, problemFailure = kind, busy = false) }
+        render { it.copy(problem = problem, problemFailure = kind, busy = model.confirming != null) }
         reload()
     }
 }

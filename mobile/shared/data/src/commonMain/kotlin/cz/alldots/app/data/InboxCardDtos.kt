@@ -30,7 +30,12 @@ internal data class InboxCardDto(
     val envelope: JsonElement? = null,
     val invalidReason: InboxInvalidDto? = null,
     val editorSchema: InboxSchemaDto? = null,
+    val space: InboxSpaceFitDto? = null,
 )
+
+/** Of a card that may go into a space: the keys of the values that stay behind. */
+@Serializable
+internal data class InboxSpaceFitDto(val omitted: List<String> = emptyList())
 
 /** What the card was made from; [kind] is `inboxItem`, `transcript` or `run`, and the other fields follow it. */
 @Serializable
@@ -141,7 +146,8 @@ internal data class InboxOptionDto(
 
 /**
  * The card item every write answers: the item envelope with the card's properties (its status, effective proposal and
- * the person's own values), its [version] (the `ifVersion` of the next decision), and what a confirmation did.
+ * the person's own values), its [version] (the `ifVersion` of the next decision), what a confirmation did, and the
+ * items that the undo of one left where they are.
  */
 @Serializable
 internal data class InboxItemDto(
@@ -149,15 +155,21 @@ internal data class InboxItemDto(
     val properties: JsonObject = JsonObject(emptyMap()),
     val version: String = "",
     val results: List<InboxResultDto> = emptyList(),
+    val keptItems: List<InboxKeptItemDto> = emptyList(),
 )
 
+/** An item a confirmation wrote; [spaceId] is set for one in a space. */
 @Serializable
 internal data class InboxResultDto(
     val itemId: String = "",
     val databaseKey: String? = null,
     val label: String = "",
     val role: String = "",
+    val spaceId: String? = null,
 )
+
+@Serializable
+internal data class InboxKeptItemDto(val label: String = "")
 
 /** `GET /api/approval-requests/:id`, as far as a card shows it. */
 @Serializable

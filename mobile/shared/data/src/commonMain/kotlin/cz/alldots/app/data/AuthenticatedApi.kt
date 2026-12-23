@@ -204,7 +204,8 @@ class AuthenticatedApi(
     /**
      * Sends a request and answers what came back. [goesLast] is for a write whose answer has to be the server's own:
      * one that moves an item away from the personal tenant, links mail to a space or makes something there from it,
-     * deletes something with a credential, or decides an approval request whose outcome is then followed. It is never
+     * confirms an Inbox card into a space or takes that back, deletes something with a credential, or decides an
+     * approval request whose outcome is then followed. It is never
      * queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]).
      */
     suspend fun send(

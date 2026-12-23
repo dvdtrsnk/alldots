@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.OfflineStatus
@@ -62,6 +63,20 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 2)
         runCurrent()
         assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 2), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a refused change of an Inbox item keeps why it was refused`() = runTest(dispatcher) {
+        val refusals = listOf(InboxItemRefusal.CARD_IN_SPACE, InboxItemRefusal.CARD_ENTERING_SPACE, null)
+        source.status.value = OfflineStatus(
+            offline = false,
+            waiting = 0,
+            failed = 3,
+            refused = refusals.map { REFUSED.copy(inboxItem = it) },
+        )
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        assertEquals(refusals, vm.state.value.refused.map { it.inboxItem })
         vm.close()
     }
 

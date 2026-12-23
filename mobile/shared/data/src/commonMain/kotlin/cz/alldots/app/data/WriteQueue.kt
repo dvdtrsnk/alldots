@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.domain.ChangeKind
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
@@ -91,6 +92,7 @@ internal data class SettledWrite(val write: QueuedWrite, val seq: Long)
  * A queued write, or a save of a page that was never queued, that the server refused: the route, why, and when it was
  * dropped; the write itself ([write], whose id names the failure), so it can be sent once more, what the item it was
  * made to is called ([title]) and what it did ([change]), as far as the device knew them when it was dropped.
+ * [inboxItem] is set for a change of a captured Inbox item that was refused over its card in a space.
  */
 @Serializable
 internal data class QueuedWriteFailure(
@@ -100,6 +102,7 @@ internal data class QueuedWriteFailure(
     val write: QueuedWrite? = null,
     val title: String? = null,
     val change: ChangeKind = ChangeKind.OTHER,
+    val inboxItem: InboxItemRefusal? = null,
 ) {
     /** What names the failure: the id of its write, or its time for one recorded without it. */
     val id: String get() = write?.id ?: at

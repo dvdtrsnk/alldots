@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.ClockTime
+import cz.alldots.app.domain.InboxItemOutcome
 import cz.alldots.app.domain.JournalBirthday
 import cz.alldots.app.domain.JournalEvent
 import cz.alldots.app.domain.JournalInboxEntry
@@ -186,9 +187,9 @@ internal object UnusedInboxCaptures : cz.alldots.app.domain.InboxCaptureReposito
 
 /** The changes of the diary's Inbox items, which the diary's own tests never reach. */
 internal object UnusedInboxItems : cz.alldots.app.domain.InboxItemRepository {
-    override suspend fun edit(itemId: String, edit: cz.alldots.app.domain.InboxItemEdit): RepositoryResult<Unit> =
+    override suspend fun edit(itemId: String, edit: cz.alldots.app.domain.InboxItemEdit): RepositoryResult<InboxItemOutcome> =
         error("The diary's tests do not change Inbox items")
 
-    override suspend fun delete(itemId: String): RepositoryResult<Unit> =
+    override suspend fun delete(itemId: String): RepositoryResult<InboxItemOutcome> =
         error("The diary's tests do not delete Inbox items")
 }

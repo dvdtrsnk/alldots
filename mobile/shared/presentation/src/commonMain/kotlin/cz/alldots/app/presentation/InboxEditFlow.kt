@@ -19,7 +19,8 @@ import kotlinx.coroutines.sync.withLock
 /**
  * What the person does to the fields of a card. A change shows at once on the card; the writes go to the server one
  * after the other, each on the card as the one before left it, and the server's answer replaces what was shown. A
- * write that fails is said so and the stack is read again.
+ * write that fails is said so and the stack is read again, and a confirmation of the card into a space that waits for
+ * that write is not sent.
  */
 internal class InboxEditFlow(private val context: InboxFlowContext) {
     private val model = context.model
@@ -38,7 +39,7 @@ internal class InboxEditFlow(private val context: InboxFlowContext) {
     }
 
     private fun pick(action: InboxAction.Pick) {
-        val card = model.card(action.cardId)
+        val card = model.editable(action.cardId)
         val field = card?.fieldOf(action.key)
         if (card == null || field == null) return
         val choice = model.choicesFor(card, field).firstOrNull { it.id == action.choiceId }
@@ -58,20 +59,20 @@ internal class InboxEditFlow(private val context: InboxFlowContext) {
     }
 
     private fun toggle(action: InboxAction.Toggle) {
-        val card = model.card(action.cardId) ?: return
+        val card = model.editable(action.cardId) ?: return
         val ids = card.idsOf(action.key)
         val next = if (action.choiceId in ids) ids - action.choiceId else ids + action.choiceId
         input(action.cardId, action.key, InboxInput.Many(next))
     }
 
     private fun secret(action: InboxAction.SetSecret) {
-        if (model.card(action.cardId) == null) return
+        if (model.editable(action.cardId) == null) return
         model.answers[action.cardId] = model.answersOf(action.cardId).copy(secret = action.text.ifEmpty { null })
         context.render()
     }
 
     private fun input(cardId: String, key: String, input: InboxInput) {
-        val card = model.card(cardId)
+        val card = model.editable(cardId)
         val field = card?.fieldOf(key)
         if (card != null && field != null) write(cardId, card.change(field, input))
     }
@@ -96,7 +97,10 @@ internal class InboxEditFlow(private val context: InboxFlowContext) {
             if (pending > 0) model.writing[cardId] = pending else model.writing.remove(cardId)
             when (answer) {
                 null -> context.render()
-                is Answer.Rejected -> context.failed(InboxProblem.EDIT, answer.kind)
+                is Answer.Rejected -> {
+                    if (model.confirming == cardId) model.confirming = null
+                    context.failed(InboxProblem.EDIT, answer.kind)
+                }
                 is Answer.Done -> saved(cardId, answer.value, pending)
             }
         }
