@@ -33,6 +33,38 @@ final class SharedJournalActionMappingTests: XCTestCase {
         XCTAssertNil(SharedJournalScreenModel.state(JournalKotlin.state(.content)).attachment)
     }
 
+    func testOpeningAPageCarriesItsPeriod() throws {
+        let kinds: [(CoreKit.JournalPeriodKind, SharedSDK.JournalPeriodKind)] = [
+            (.day, .day), (.week, .week), (.month, .month), (.quarter, .quarter), (.year, .year)
+        ]
+        for (swift, kotlin) in kinds {
+            let action = SharedJournalScreenModel.action(.openPage(JournalPageRef(kind: swift, period: "key")))
+            let open = try XCTUnwrap(action as? SharedSDK.JournalActionOpenPage)
+            XCTAssertEqual(open.ref, SharedSDK.JournalPageRef(kind: kotlin, period: "key"))
+        }
+    }
+
+    // MARK: - Periods outside the state
+    func testASelectionNamesItsPage() {
+        XCTAssertEqual(
+            CoreKit.JournalSelection(kind: .month, start: "2026-10-01").page,
+            JournalPageRef(kind: .month, period: "2026-10")
+        )
+        XCTAssertNil(CoreKit.JournalSelection(kind: .day, start: "").page)
+    }
+
+    func testAYearPastTheAxisIsACellLikeTheOthers() {
+        let year = CoreKit.JournalSelection(kind: .year, start: "2031-01-01")
+        XCTAssertEqual(
+            JournalAxisCell.year(2031, selection: year, today: "2030-12-31"),
+            JournalAxisCell(
+                kind: .year, start: "2031-01-01", year: 2031, quarter: 1, month: 1, day: 1, weekday: 3, onPath: true,
+                current: true, today: false
+            )
+        )
+        XCTAssertNil(JournalAxisCell.year(10_000, selection: year, today: "2030-12-31"))
+    }
+
     func testNavigationActionsCarryTheirArguments() throws {
         let select = try XCTUnwrap(
             SharedJournalScreenModel.action(.select(kind: .quarter, start: "2026-10-01"))

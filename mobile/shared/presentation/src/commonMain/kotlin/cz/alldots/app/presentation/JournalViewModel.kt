@@ -8,7 +8,6 @@ import cz.alldots.app.domain.InboxAttachment
 import cz.alldots.app.domain.JournalInboxEntry
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodPage
-import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.LoadJournalPeriod
 import cz.alldots.app.domain.OpenInboxAttachment
 import cz.alldots.app.domain.RepositoryResult
@@ -21,9 +20,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
-
-/** Used when the host passes a day that is not `YYYY-MM-DD`; the first answer of the server then names today. */
-private val FALLBACK_DAY = CalendarDay(2000, 1, 1)
 
 /**
  * The diary: the selected period of the time axis with its note, and for a day its events, birthdays and Inbox. A
@@ -65,7 +61,7 @@ class JournalViewModel internal constructor(
     private var serverToday: CalendarDay? = null
 
     /** The day the windows of the axis lie around. */
-    private var around: CalendarDay = CalendarDay.parse(state.value.selection.start) ?: FALLBACK_DAY
+    private var around: CalendarDay = CalendarDay.parse(state.value.selection.start) ?: JOURNAL_FALLBACK_DAY
 
     init {
         followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
@@ -108,10 +104,8 @@ class JournalViewModel internal constructor(
         if (isClosed) return
         when (action) {
             JournalAction.Retry -> load(keepsContent = state.value.phase == JournalPhase.CONTENT)
-            is JournalAction.Select -> select(action.kind, action.start)
+            is JournalAction.Move -> state.value.target(action)?.let { (kind, start) -> select(kind, start) }
             is JournalAction.ShowAxisAround -> showAxisAround(action.day)
-            JournalAction.GoToday -> select(JournalPeriodKind.DAY, state.value.today)
-            is JournalAction.Turn -> state.value.selection.let { select(it.kind, it.shifted(action.steps).toString()) }
             is JournalAction.OpenEvent -> emit(JournalEffect.OpenEvent(action.id))
             JournalAction.OpenInbox -> emit(JournalEffect.OpenInbox)
             is JournalAction.OpenInboxTarget ->
@@ -290,49 +284,20 @@ private fun JournalPeriodPage.toContent(selection: JournalSelection): JournalPer
 }
 
 private fun initialState(initialDay: String): JournalState {
-    val day = CalendarDay.parse(initialDay) ?: FALLBACK_DAY
+    val day = CalendarDay.parse(initialDay) ?: JOURNAL_FALLBACK_DAY
     val selection = JournalSelection(JournalPeriodKind.DAY, day.toString())
     return JournalState(JournalPhase.LOADING, selection, day.toString(), axisFor(selection, day.toString()))
 }
 
 /** How many periods read are kept: the shown one, its neighbours and a few shown before them. */
 private const val KEPT_PERIODS = 9
-private const val MONTHS_IN_YEAR = 12
-
-/** The period after the selected one and the one before it, of the same kind. */
-private fun JournalSelection.neighbours(): List<JournalPeriod> =
-    neighbourStarts().map { day -> JournalPeriod.containing(kind.toType(), day) }
-
-/** The first days of the period after the selected one and of the one before it, of the same kind. */
-private fun JournalSelection.neighbourStarts(): List<CalendarDay> = listOf(shifted(1), shifted(-1))
-
-/** The first day of the period of the selected kind [steps] periods after the selected one, before it when negative. */
-private fun JournalSelection.shifted(steps: Int): CalendarDay {
-    val type = kind.toType()
-    val start = (CalendarDay.parse(start) ?: FALLBACK_DAY).startOf(type)
-    return when (type) {
-        JournalPeriodType.DAY -> start.plusDays(steps)
-        JournalPeriodType.WEEK -> start.plusDays(steps * DAYS_IN_WEEK)
-        JournalPeriodType.MONTH -> start.plusMonths(steps)
-        JournalPeriodType.QUARTER -> start.plusMonths(steps * MONTHS_IN_QUARTER)
-        JournalPeriodType.YEAR -> start.plusMonths(steps * MONTHS_IN_YEAR)
-    }
-}
-
-private const val DAYS_IN_WEEK = 7
-private const val MONTHS_IN_QUARTER = 3
-
-private fun JournalSelection.toPeriod(): JournalPeriod {
-    val day = CalendarDay.parse(start) ?: FALLBACK_DAY
-    return JournalPeriod.containing(kind.toType(), day)
-}
 
 private fun axisFor(
     selection: JournalSelection,
     today: String,
     around: CalendarDay? = null,
 ): List<JournalAxisRowState> {
-    val start = CalendarDay.parse(selection.start) ?: FALLBACK_DAY
+    val start = CalendarDay.parse(selection.start) ?: JOURNAL_FALLBACK_DAY
     val todayDay = CalendarDay.parse(today) ?: start
     return journalAxis(selection.kind.toType(), start, todayDay, around ?: start).toState()
 }

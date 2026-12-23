@@ -310,7 +310,9 @@ extension InvitationItem {
             timeZone: item.timeZone,
             allDay: item.allDay,
             place: item.place,
-            organizerName: item.organizerName
+            organizerName: item.organizerName,
+            firstDay: item.firstDay,
+            lastDay: item.lastDay
         )
     }
 }
@@ -380,21 +382,5 @@ extension NewItemCalendarQualifier {
         case .accountName: self = .accountName
         case .accountAddress: self = .accountAddress
         }
-    }
-}
-
-// MARK: - CalendarSleepDrag
-extension CalendarSleepDrag {
-
-    init(_ drag: SharedSDK.CalendarSleepDrag) {
-        self.init(
-            night: drag.night,
-            bedMinutes: Int(drag.bedMinutes),
-            wakeMinutes: Int(drag.wakeMinutes),
-            committing: drag.committing,
-            evening: drag.evening.map(CalendarSleep.init),
-            morning: drag.morning.map(CalendarSleep.init),
-            morningDay: drag.morningDay
-        )
     }
 }
