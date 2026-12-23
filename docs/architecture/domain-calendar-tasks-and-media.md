@@ -455,7 +455,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     pass of a member's sync for the Events without an active `sourceOfTruth` binding, attached before or not, that their
     active bindings in the pass's calendars follow, which covers the pairing at the sync, a calendar that became
     writable and a takeover an earlier run failed to make. That pass reads the Events of a space in one transaction and
-    opens another only for an Event with something to do. After a request (an accept, a role change, an ownership
+    opens another only for an Event with a successor, one that ended, or one whose row an open transaction is writing,
+    which can be a trash that began before the binding was there. After a request (an accept, a role change, an ownership
     transfer) a failed takeover is logged and left to that pass.
   - **No binding on an ended Event.** A pairing reads the space Event before it locks anything, so it can commit a
     binding after the Event ended. `takeOverSpaceEventSource` therefore ends every active binding of an Event that is `cancelled`, or that

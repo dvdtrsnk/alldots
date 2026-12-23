@@ -19,7 +19,7 @@ import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccou
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
+import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
 import { removeMailbox } from "../mail/mailboxRemoval.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
@@ -1350,6 +1350,38 @@ describe("an event that ends while b's copy is being paired", () => {
       expect(await boundStates(world.b)).toBe(0);
     },
   );
+
+  it("keeps no binding that b's own pass makes while a trash that found none is not committed", async () => {
+    const world = await newWorld();
+    const eventId = await attachedLunch(world, []);
+    await asSystem(() => leaveSpace(pool, world.space, world.a.userId));
+    world.b.fake.updateCalendar("work", { readOnly: true });
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    const trashing = await holdTransaction(
+      (fn) => runInSpace(world.space, { userId: world.owner.userId, role: "owner" }, fn),
+      pool,
+      (client) =>
+        itemDeleteWithClient(client, world.spaceEventsDatabaseId, eventId, {
+          queueAffinity: createActionQueueAffinity(),
+          actingUserId: world.owner.userId,
+          writer: { writerKind: "user" },
+        }),
+    );
+
+    const passing = pass(world.b);
+    try {
+      await waitForBackendBlockedBy(admin, trashing.pid);
+      expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_OBSERVER]);
+    } finally {
+      trashing.release();
+    }
+    await trashing.done;
+    await passing;
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, { ...B_OBSERVER, state: "ended" }]);
+    await expectBackAtB(world);
+    expect(await boundStates(world.b)).toBe(0);
+  });
 });
 
 describe("restoring an event whose trash was settled", () => {

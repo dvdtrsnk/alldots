@@ -16,12 +16,14 @@ import { getEventRemoteState } from "../calendar/sync/calendarSyncStore.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
 import { readPageMarkdown } from "../docs/pageMarkdown.js";
 import { ConflictError, NotFoundError } from "../errors.js";
+import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
@@ -1025,8 +1027,7 @@ describe("listing, accepting and dismissing a proposal", () => {
       },
     );
 
-    it("ends the binding to an event that never had a source and was trashed", async () => {
-      const world = await newWorld();
+    async function neverAttached(world: World): Promise<string> {
       const event = await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, async () => {
         const events = await withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
         return createChokePoint(pool).createItem({
@@ -1036,14 +1037,53 @@ describe("listing, accepting and dismissing a proposal", () => {
       });
       // Only a sync or an attach writes a UID.
       await setSpaceEvent(event.id, { icalUid: "never-attached@provider.example" });
+      return event.id;
+    }
+
+    it("ends the binding to an event that never had a source and was trashed", async () => {
+      const world = await newWorld();
+      const eventId = await neverAttached(world);
       world.b.fake.putEvent("work", meeting("forwarded"));
       await pass(world.b);
       const [proposal] = await proposalsOf(world.b);
 
-      const accepted = await acceptDuring(world, proposal?.id ?? "", () => trashAs(world, event.id, world.a.userId));
+      const accepted = await acceptDuring(world, proposal?.id ?? "", () => trashAs(world, eventId, world.a.userId));
 
       expect(accepted).toBe("committed");
-      await expectBack(world, event.id, "observer");
+      await expectBack(world, eventId, "observer");
+    });
+
+    it.each(COPIES)("ends the binding of $what when the trash commits only after it", async ({ role, extra }) => {
+      const world = await newWorld();
+      const eventId = await neverAttached(world);
+      world.b.fake.putEvent("work", meeting("forwarded", {}, extra));
+      await pass(world.b);
+      const [proposal] = await proposalsOf(world.b);
+      const trash = await holdTransaction(
+        (fn) => runInSpace(world.space, { userId: world.a.userId, role: "editor" }, fn),
+        pool,
+        async (client) => {
+          const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+          await itemDeleteWithClient(client, events?.id ?? "", eventId, {
+            queueAffinity: createActionQueueAffinity(),
+            actingUserId: world.a.userId,
+            writer: { writerKind: "user" },
+          });
+        },
+      );
+
+      const accepting = outcomeOf(acceptMergeProposal(pool, world.b.userId, proposal?.id ?? ""));
+      try {
+        await waitForBackendBlockedBy(admin, trash.pid);
+        // The personal copy is gone, so what waits for the trash is the look at the Event after the pairing.
+        expect(await personalEventCount(world.b, "Lunch")).toBe(0);
+      } finally {
+        trash.release();
+      }
+      await trash.done;
+
+      expect(await accepting).toBe("committed");
+      await expectBack(world, eventId, role);
     });
   });
 

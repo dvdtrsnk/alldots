@@ -48,8 +48,8 @@ async function readStandings(
 /**
  * One transaction of `takeOverSpaceEventSource`; `false` when the Event changed under it and it has to run again. The
  * locks are taken in the order of the push that settles a trash: the Event's `sourceOfTruth` rows, its active bindings,
- * then the item. An ending in progress holds the first, or the second for an Event nobody attached, so what it committed
- * is read after them.
+ * then the item. An ending in progress holds the first, or the second for an Event nobody attached that others follow, so
+ * what it committed is read after them.
  */
 async function settleEventSource(client: PoolClient, spaceId: string, eventId: string): Promise<boolean> {
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
@@ -89,16 +89,34 @@ export async function takeOverSpaceEventSource(pool: Pool, spaceId: string, even
   while (!(await inSpace(pool, spaceId, (client) => settleEventSource(client, spaceId, eventId))));
 }
 
-/** The Events among `eventIds`, none with an active source, for which `takeOverSpaceEventSource` has something to do. */
+/** The Events whose row no open transaction is writing, read without waiting for one. */
+async function listUnwrittenEvents(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  eventIds: readonly string[],
+): Promise<Set<string>> {
+  const { rows } = await client.query<{ id: string }>(
+    "SELECT id FROM items WHERE database_id = $1 AND id = ANY($2::uuid[]) FOR SHARE SKIP LOCKED",
+    [eventsDatabaseId, eventIds],
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
+/**
+ * The Events among `eventIds`, none with an active source, that `takeOverSpaceEventSource` has to look at under its
+ * locks. A live one without a successor needs that only while its row is being written: the write can be a trash that
+ * began before the user's binding was there, so nothing else ends the binding. A trash that waits for its push does,
+ * for the push may be ending the bindings it found before that one.
+ */
 async function listEventsToSettle(client: PoolClient, spaceId: string, eventIds: readonly string[]): Promise<string[]> {
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   if (events === null) return [];
+  const unwritten = await listUnwrittenEvents(client, events.id, eventIds);
   const standingOf = await readStandings(client, events.id, eventIds);
   const withSuccessor = await listEventsWithSuccessor(client, spaceId, eventIds);
-  return eventIds.filter((eventId) => {
-    const standing = standingOf(eventId);
-    return standing === "live" ? withSuccessor.has(eventId) : standing !== "trashPending";
-  });
+  return eventIds.filter(
+    (eventId) => standingOf(eventId) !== "live" || withSuccessor.has(eventId) || !unwritten.has(eventId),
+  );
 }
 
 /**
