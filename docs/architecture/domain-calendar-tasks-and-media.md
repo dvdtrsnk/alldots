@@ -450,14 +450,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth` with the `private_details` of the latest
     ended one. An Event that was never attached gets none. It runs in a transaction of the space after the pairing job
-    or the merge proposals' job handled a space Event for a member, whether or not a copy was paired (so the retry of a
-    failed run makes it), after an accepted merge proposal, after a member became an `editor` or the owner, and at each
-    pass of a member's sync for the Events without an active `sourceOfTruth` binding, attached before or not, that their
-    active bindings in the pass's calendars follow, which covers the pairing at the sync, a calendar that became
-    writable and a takeover an earlier run failed to make. That pass reads the Events of a space in one transaction and
-    opens another only for an Event with a successor, one that ended, or one whose row an open transaction is writing,
-    which can be a trash that began before the binding was there. After a request (an accept, a role change, an ownership
-    transfer) a failed takeover is logged and left to that pass.
+    handled a member, whether or not it paired a copy (so the retry of a failed run makes it), after the merge
+    proposals' job handled a copy it found by its UID (its retry no longer finds one it paired, so a takeover that
+    failed is left to the pass below), after an accepted merge proposal, after a member became an `editor` or the owner,
+    and at each pass of a member's sync for the Events without an active `sourceOfTruth` binding, attached before or
+    not, that their active bindings in the pass's calendars follow, which covers the pairing at the sync, a calendar
+    that became writable and a takeover an earlier run failed to make. That pass reads the Events of a space in one
+    transaction and opens another only for an Event with a successor, one that ended, or one whose row an open
+    transaction is writing, which can be a trash that began before the binding was there. After a request (an accept, a
+    role change, an ownership transfer) a failed takeover is logged and left to that pass.
   - **No binding on an ended Event.** A pairing reads the space Event before it locks anything, so it can commit a
     binding after the Event ended. `takeOverSpaceEventSource` therefore ends every active binding of an Event that is `cancelled`, or that
     is trashed or purged with no push of the trash pending; a pending one ends them itself (*Writing a bound Event
