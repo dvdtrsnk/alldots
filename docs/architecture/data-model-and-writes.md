@@ -177,6 +177,7 @@ empties the write registries.
 | `registerItemPurgeHook`                                                                                                                                                   | per row actually removed by the purge                    | gets the locked removed row         |
 | `registerRelationEdgeWrite/Delete/ChangedHook`                                                                                                                            | relation edge writes                                     |                                     |
 | `registerRelationEdgeBeforeLinkBreakHook`                                                                                                                                 | user/agent edge write, before link break                 | lock only                           |
+| `registerRelationEdgeDeleteApprovalGuard`                                                                                                                                 | `relation.delete` approval, before endpoint locks        | first refusal wins; may take locks  |
 | `registerItemUpdateCommand`, `registerItemCascadeExpansion`, `registerItemDeleteApprovalGuard`, `registerItemPatchApprovalContribution`, `registerItemDeleteImpactReader` | module-specific extensions of update, trash and approval | per module                          |
 
 - `Set` semantics: registering the same function twice is a no-op; hooks run sequentially in
