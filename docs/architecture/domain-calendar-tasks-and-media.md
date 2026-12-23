@@ -702,10 +702,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     keeps its cursor, so the next pass fetches the change again and applies it when the push ended without merging it.
     An observer's change is described above. A deletion applies at once, except that an exception set back to its series
     waits the same way for the push of a change of its occurrence.
-  - A pass cancels exceptions before their series and applies its other changes after it: first the exceptions set back
-    to their series, then the new and changed ones, so a day whose exception the provider replaced ends with the new
-    one. The state of a new exception replaces another one the calendar has for the same item, and an exception applied
-    to an item that a pass cancelled or set back before it ended makes it the provider's exception again.
+  - A pass applies the cancellations of exceptions first, then those of series, then the changed series, then the
+    exceptions set back to their series, then the new and changed exceptions. So a reset takes the series' new content,
+    and a day whose exception the provider replaced ends with the new one. The state of a new
+    exception replaces another one the calendar has for the same item, and an exception applied to an item that a pass
+    cancelled or set back before it ended makes it the provider's exception again.
   - A new exception of a bound series becomes an occurrence item of the space series (`seriesId`, `recurrenceId`, the
     series' `project` edge, every member's own values of the series) created under the key `calendarBoundSync:<calendar
     id>:<remote id>`, with a state of its own. When the day has a live item already, the `sourceOfTruth` writes the
