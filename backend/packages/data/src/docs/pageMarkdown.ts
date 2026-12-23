@@ -453,10 +453,11 @@ export async function replacePageMarkdown(
     pageItemNotFound(itemId),
   );
   const host = await lockLiveItem(client, itemId);
-  const blocks = await prepareReplacementBlocks(client, host.id, input.markdown);
 
   const pagesDatabase = await getDatabaseByModuleId(client, PAGES_MODULE_ID);
   const liveSubpageIds = new Set(pagesDatabase ? await lockLiveChildPageIds(client, pagesDatabase.id, host.id) : []);
+  // Reads the links the page holds, which locks the document.
+  const blocks = await prepareReplacementBlocks(client, host.id, input.markdown);
   assertPageLinksNameSubpages(blocks, liveSubpageIds);
 
   const docRow = await getDocByItemId(client, host.id);

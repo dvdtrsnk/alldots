@@ -759,7 +759,9 @@ The restore runbook and the monthly restore test are in `deploy/README.md`. The 
 
 Page insertion and replacement (`docs/pageMarkdown.ts`) call `assertItemLinksExist` after parsing,
 on their tenant-scoped write client and before persisting. Malformed, missing, foreign and deleted
-targets get the same `ValidationError` on the Markdown field. The shared parser stays pure and has no
+targets get the same `ValidationError` on the Markdown field. One exception: a replacement, and its check, accept a
+link to an item that is no longer live when the page already holds that link, so a page stays writable after an item it
+names was trashed (`page.replace` in [data-model-and-writes.md](data-model-and-writes.md)). The shared parser stays pure and has no
 database access.
 
 ### Trash restore locking
