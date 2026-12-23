@@ -7,10 +7,14 @@ import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailSpaceProject
+import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -24,26 +28,41 @@ import kotlinx.coroutines.launch
  * any other when the person opens it. A failed fetch is state of that message and is asked for again with
  * [MailThreadAction.LoadBody], by opening the message again or by a reload of the thread. Each message and each
  * attachment save keeps its own state, so one slow provider fetch holds up nothing else.
+ *
+ * A person who owns a space can link the thread to a project there and make a task or copy an attachment into it
+ * ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread and the owned spaces are read again after
+ * each of these that the server carried out or refused. A
+ * space the person lost ([lostSpaces]) takes the link with it.
  */
 class MailThreadViewModel internal constructor(
     private val threadId: String,
     private val mail: MailRepository,
     private val drafts: MailDraftRepository,
     content: MailContentRepository,
+    sharing: MailSpaceSharing,
+    lostSpaces: Flow<String> = emptyFlow(),
     private val undo: MailUndo? = null,
 ) : ScreenViewModel<MailThreadState, MailThreadAction, MailThreadEffect>(MailThreadState()) {
     private var loadJob: Job? = null
     private var expanded: Set<String>? = null
     private var detail: MailThreadDetail? = null
     private var draft: MailDraft? = null
-    private val fetching = MailThreadFetchFlow(
-        FlowHost(viewModelScope, { state.value }, { update(it) }, { emit(it) }),
-        content,
-        { detail },
-        { expanded.orEmpty() },
+    private val host =
+        FlowHost<MailThreadState, MailThreadEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
+    private val space = MailThreadSpaceFlow(
+        host,
+        threadId,
+        sharing,
+        link = { detail?.spaceProject },
+        linked = ::linked,
+        reread = { load(showWait = false) },
     )
+    private val fetching = MailThreadFetchFlow(host, content, sharing, { detail }, { expanded.orEmpty() }) {
+        load(showWait = false)
+    }
 
     init {
+        viewModelScope.launch { lostSpaces.collect(::dropSpace) }
         load(showWait = true)
     }
 
@@ -55,6 +74,8 @@ class MailThreadViewModel internal constructor(
             is MailThreadAction.ToggleMessage -> toggleMessage(action.emailId)
             is MailThreadAction.LoadBody -> fetching.fetchBody(action.emailId)
             is MailThreadAction.SaveAttachment -> fetching.saveAttachment(action.emailId, action.attachmentId)
+            is MailThreadAction.CopyAttachment -> fetching.copyAttachment(action.emailId, action.attachmentId)
+            is MailThreadAction.Space -> space.handle(action.action)
             MailThreadAction.ToggleFlag -> toggleFlag()
             is MailThreadAction.Move -> move(action.to)
             is MailThreadAction.SendDraft -> sendDraft(action.body)
@@ -67,7 +88,10 @@ class MailThreadViewModel internal constructor(
 
     private fun load(showWait: Boolean) {
         loadJob?.cancel()
-        update { if (showWait) MailThreadState(sentFrom = it.sentFrom) else it.copy(refreshing = true) }
+        update {
+            if (showWait) MailThreadState(sentFrom = it.sentFrom, space = it.space) else it.copy(refreshing = true)
+        }
+        space.loadSpaces()
         loadJob = viewModelScope.launch {
             val result = mailAttempt { mail.thread(threadId) }
             ensureActive()
@@ -89,10 +113,31 @@ class MailThreadViewModel internal constructor(
         draft = sempDraft
         val open = expanded ?: loaded.defaultExpanded()
         expanded = open
+        space.show(loaded.spaceProject)
         update { loaded.toState(open, fetching.fetches, sempDraft?.toSempDraft(), it) }
         open.forEach(fetching::fetchBody)
         // Opening a thread reads it; when the server refuses, the thread stays unread, which the list shows.
         if (loaded.unread) viewModelScope.launch { mailWrite { mail.setRead(threadId, read = true) } }
+    }
+
+    /** The server wrote [link] as the thread's link, which is shown at once and read again with the thread. */
+    private fun linked(link: MailSpaceProject?) {
+        detail = detail?.copy(spaceProject = link)
+        space.show(link)
+        fetching.linkChanged()
+        load(showWait = false)
+    }
+
+    /** Takes the lost space [spaceId] off the screen; a read on its way may still answer with its link. */
+    private fun dropSpace(spaceId: String) {
+        space.drop(spaceId)
+        val linked = detail?.spaceProject?.spaceId == spaceId
+        if (linked) {
+            detail = detail?.copy(spaceProject = null)
+            space.show(null)
+            fetching.linkChanged()
+        }
+        if (linked || loadJob?.isActive == true) load(showWait = state.value.phase != MailThreadPhase.CONTENT)
     }
 
     private fun open(target: MailThreadTarget) {
@@ -100,6 +145,7 @@ class MailThreadViewModel internal constructor(
             is MailThreadTarget.Reply -> detail?.replyEffect(target.mode)
             is MailThreadTarget.Task -> MailThreadEffect.OpenTask(target.taskId)
             is MailThreadTarget.File -> MailThreadEffect.OpenFile(target.fileItemId)
+            is MailThreadTarget.InSpace -> MailThreadEffect.OpenInSpace(target.item)
         }
         if (effect != null) emit(effect)
     }

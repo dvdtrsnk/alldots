@@ -77,6 +77,22 @@ private class MemoryThreadLists : MailThreadListCache {
 class SyncMailThreadListTest {
     private val view = MailThreadQuery(box = MailBox.FLAGGED, projectId = "p1")
 
+    @Test
+    fun theThreadsLinkedToAProjectOfASpaceAreReadWholeAndKept() = runTest {
+        val linked = MailThreadQuery(spaceProject = MailSpaceProject("s1", "p1"))
+        val server = ScriptedThreadLists(
+            pages = listOf(RepositoryResult.Content(MailThreadPage(listOf(T2), null, "k2"))),
+        )
+        val cache = MemoryThreadLists()
+
+        val refreshed = SyncMailThreadList(server, server, cache).refresh(linked, complete(T1, T2))
+
+        val expected = complete(T2, cursor = "k2")
+        assertEquals(RepositoryResult.Content(expected), refreshed)
+        assertEquals(listOf("page:null"), server.asked)
+        assertEquals(mapOf(linked to expected), cache.kept.toMap())
+    }
+
     private fun complete(vararg threads: MailThreadSummary, cursor: String = "k1") =
         MailThreadList(threads.toList(), nextCursor = null, changesCursor = cursor, windowEnd = null)
 

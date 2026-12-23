@@ -64,11 +64,12 @@ class SyncMailThreadList(
     /**
      * Brings [shown] (the list of the view of [query], or `null` for none) up to date and keeps the result. With a
      * changes cursor it asks for the changes since then and merges them; without one, or when the server answers a
-     * reset, it reads the first page.
+     * reset, it reads the first page. The threads linked to a project of a space are always read from the first page:
+     * the server's changes do not tell of links that came or went with the person's ownership of the space.
      */
     suspend fun refresh(query: MailThreadQuery, shown: MailThreadList?): RepositoryResult<MailThreadList> {
         val view = query.view()
-        val since = shown?.changesCursor
+        val since = shown?.changesCursor.takeIf { view.spaceProject == null }
         val refreshed = if (shown == null || since == null) {
             firstPage(view)
         } else {

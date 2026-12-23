@@ -121,8 +121,10 @@ data class ItemState(
     val choiceFailure: ItemWriteFailure? = null,
     val deleted: Boolean = false,
     val swatches: List<CalendarSwatch> = CALENDAR_SWATCHES,
-    /** The item is one of a shared space, which offers no mail, agent or mail signals of a project. */
+    /** The item is one of a shared space, which has no mail threads or mail signals of its own. */
     val inSpace: Boolean = false,
+    /** The person owns the space of the item, so threads of their own mail can be linked to its projects. */
+    val ownsSpace: Boolean = false,
     /** The member can only read: only the personal properties of the item can be set, nothing else is edited. */
     val readOnly: Boolean = false,
     /** Who created the item and who last changed it, in a space; `null` outside one or when neither is named. */

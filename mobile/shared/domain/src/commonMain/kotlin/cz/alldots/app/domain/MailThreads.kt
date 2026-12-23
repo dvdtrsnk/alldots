@@ -12,7 +12,9 @@ enum class MailBox { INBOX, FLAGGED, SEMP_DRAFTS }
 /**
  * What the thread list is asked for; [cursor] continues a list after the last thread of the page before. The threads
  * of a project include those of the projects below it unless [includeSubprojects] is `false`; the list, its changes and
- * its cached copy all follow it, so a list of one scope never takes the changes of the other.
+ * its cached copy all follow it, so a list of one scope never takes the changes of the other. [spaceProject] narrows the
+ * list to the threads linked to one project of a space, without those of the projects below it; the server takes it or
+ * [projectId], never both.
  */
 data class MailThreadQuery(
     val box: MailBox = MailBox.INBOX,
@@ -23,6 +25,7 @@ data class MailThreadQuery(
     val search: String = "",
     val cursor: String? = null,
     val includeSubprojects: Boolean = true,
+    val spaceProject: MailSpaceProject? = null,
 )
 
 /** Who ended a value link that a value had taken over from its source. */
@@ -158,6 +161,7 @@ data class MailThreadTask(
     val peopleLink: MailLink?,
 )
 
+/** One thread with its messages; [spaceProject] is the project of a space the person owns that it is linked to. */
 data class MailThreadDetail(
     val threadId: String,
     val subject: String,
@@ -174,6 +178,7 @@ data class MailThreadDetail(
     val companyLink: MailLink?,
     val messages: List<MailMessage>,
     val tasks: List<MailThreadTask>,
+    val spaceProject: MailSpaceProject?,
 )
 
 /**

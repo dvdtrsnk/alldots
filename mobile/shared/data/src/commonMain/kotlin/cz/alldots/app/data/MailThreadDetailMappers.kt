@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.MailAttachment
 import cz.alldots.app.domain.MailContentState
 import cz.alldots.app.domain.MailMessage
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.MailThreadTask
 
@@ -67,4 +68,5 @@ internal fun MailThreadDetailDto.toDomain() = MailThreadDetail(
     companyLink = links.company.toMailLink(),
     messages = messages.map { it.toDomain() },
     tasks = tasks.map { it.toDomain() },
+    spaceProject = spaceProject?.let { MailSpaceProject(it.spaceId, it.projectId) },
 )

@@ -15,7 +15,7 @@ enum class MailAttachmentSavePhase { IDLE, SAVING, SAVED, FAILED }
 /**
  * A file attached to a message; the project it is stored under follows the thread's until someone changes it.
  * [fileItemId] is the Files item it is saved as, which opens it; without one it can be saved. [saveFailure] and
- * [saveUnavailable] say why the last save failed.
+ * [saveUnavailable] say why the last save failed. [spaceCopy] is its copy into the space the thread is linked to now.
  */
 data class MailAttachmentItem(
     val attachmentId: String,
@@ -27,6 +27,7 @@ data class MailAttachmentItem(
     val savePhase: MailAttachmentSavePhase,
     val saveFailure: FailureKind?,
     val saveUnavailable: MailContentUnavailable?,
+    val spaceCopy: MailAttachmentCopy,
 )
 
 /**
@@ -73,8 +74,9 @@ data class MailSempDraft(val id: String, val body: String, val recipients: List<
 /**
  * One thread. [archivedOrTrashed] is `true` when every message of it sits in the archive or the trash, where the
  * toolbar offers to restore it. [sentFrom] names the mailbox a reply was sent from, until the screen is left.
- * [actionFailed] says a flag, move, task or reload did not go through. [sendRefusal] and [actionRefusal] name the
- * reason the server gave for refusing the send or the flag or move, next to [sendFailure] and [actionFailed].
+ * [actionFailed] says a flag, move, task, reload or a write of [space] whose sheet is closed did not go through. [sendRefusal] and [actionRefusal] name the
+ * reason the server gave for refusing the send or the flag or move, next to [sendFailure] and [actionFailed]. [space] is
+ * the thread's link to a project of a space with what the person does through it.
  */
 data class MailThreadState(
     val phase: MailThreadPhase = MailThreadPhase.LOADING,
@@ -102,6 +104,7 @@ data class MailThreadState(
     val creatingTask: Boolean = false,
     val actionFailed: Boolean = false,
     val actionRefusal: MailRefusal? = null,
+    val space: MailThreadSpaceState = MailThreadSpaceState(),
 )
 
 enum class MailThreadMove { ARCHIVE, TRASH, RESTORE }
@@ -113,6 +116,9 @@ sealed interface MailThreadTarget {
 
     /** The Files item a saved attachment is. */
     data class File(val fileItemId: String) : MailThreadTarget
+
+    /** The linked project, the task made last or a copied attachment, in its space. */
+    data class InSpace(val item: MailSpaceItem) : MailThreadTarget
 }
 
 sealed interface MailThreadAction {
@@ -126,6 +132,10 @@ sealed interface MailThreadAction {
 
     /** Saves an attachment of a message into Files. */
     data class SaveAttachment(val emailId: String, val attachmentId: String) : MailThreadAction
+
+    /** Copies an attachment of a message into the space the thread is linked to. */
+    data class CopyAttachment(val emailId: String, val attachmentId: String) : MailThreadAction
+    data class Space(val action: MailThreadSpaceAction) : MailThreadAction
     data object ToggleFlag : MailThreadAction
 
     /** Moves the thread to the archive or the trash, or back to the inbox. */
@@ -138,7 +148,7 @@ sealed interface MailThreadAction {
     /** Saves [body] when it differs from the stored text, then opens Semp's draft in the editor. */
     data class EditDraft(val body: String) : MailThreadAction
 
-    /** Asks the app to show [target]: a reply in the editor, a task of the thread or a saved attachment. */
+    /** Asks the app to show [target]: a reply in the editor, a task, a saved attachment or something of a space. */
     data class Open(val target: MailThreadTarget) : MailThreadAction
     data object DismissFailure : MailThreadAction
 }
@@ -151,4 +161,6 @@ sealed interface MailThreadEffect {
 
     /** Shows the Files item of a saved attachment, which previews the file and hands it to other apps. */
     data class OpenFile(val fileItemId: String) : MailThreadEffect
+
+    data class OpenInSpace(val item: MailSpaceItem) : MailThreadEffect
 }

@@ -121,6 +121,10 @@ private fun MailThreadQuery.viewParameters(): List<Pair<String, String>> = build
         add("projectId" to it)
         add(INCLUDE_SUBPROJECTS to includeSubprojects.toString())
     }
+    spaceProject?.let {
+        add("spaceId" to it.spaceId)
+        add("spaceProjectId" to it.projectId)
+    }
     if (unreadOnly) add("unread" to "true")
 }
 

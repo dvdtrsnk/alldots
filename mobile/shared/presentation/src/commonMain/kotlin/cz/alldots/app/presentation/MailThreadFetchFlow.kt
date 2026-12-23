@@ -1,20 +1,24 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.MailContentRepository
+import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadDetail
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * The bodies a thread fetches from the mail provider and the attachments it saves into Files. Each message and each
- * attachment keeps its own state in [fetches], which the thread lays over what the server sent ([messageItems]); a
- * fetch or a save holds up nothing else. [detail] and [expanded] read the thread the screen shows.
+ * The bodies a thread fetches from the mail provider and the attachments it saves into Files and copies into the space it
+ * is linked to. Each message, each save and each copy keeps its own state in [fetches], which the thread lays over what
+ * the server sent ([messageItems]), so none holds up another. [detail] and [expanded] read the thread the screen shows;
+ * [copyAnswered] runs once the server carried out or refused a copy.
  */
 internal class MailThreadFetchFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
     private val content: MailContentRepository,
+    private val sharing: MailSpaceSharing,
     private val detail: () -> MailThreadDetail?,
     private val expanded: () -> Set<String>,
+    private val copyAnswered: () -> Unit,
 ) {
     var fetches = MailThreadFetches()
         private set
@@ -39,9 +43,7 @@ internal class MailThreadFetchFlow(
 
     /** Saves the attachment [attachmentId] of the shown message [emailId], unless it is being saved already. */
     fun saveAttachment(emailId: String, attachmentId: String) {
-        val message = detail()?.shownMessages()?.firstOrNull { it.emailId == emailId }
-        val known = message != null && message.attachments.any { it.attachmentId == attachmentId }
-        if (!known || fetches.saves[attachmentId] == MailAttachmentSave.Saving) return
+        if (!isShown(emailId, attachmentId) || fetches.saves[attachmentId] == MailAttachmentSave.Saving) return
         change { it.copy(saves = it.saves + (attachmentId to MailAttachmentSave.Saving)) }
         host.scope.launch {
             val result = mailFetch { content.saveAttachment(emailId, attachmentId) }
@@ -54,7 +56,41 @@ internal class MailThreadFetchFlow(
         }
     }
 
-    /** Records what was fetched or saved and, while the thread is shown, shows its messages again with it. */
+    /**
+     * Copies the attachment [attachmentId] of the shown message [emailId] into the project of a space the thread is
+     * linked to, unless it is being copied there already.
+     */
+    fun copyAttachment(emailId: String, attachmentId: String) {
+        val project = detail()?.spaceProject
+        if (project == null || !isShown(emailId, attachmentId)) return
+        val key = MailAttachmentCopyKey(attachmentId, project)
+        if (fetches.copies[key]?.phase == MailAttachmentSavePhase.SAVING) return
+        change { it.copy(copies = it.copies + (key to MailAttachmentCopy(MailAttachmentSavePhase.SAVING))) }
+        host.scope.launch {
+            val result = mailSpaceWrite { sharing.copyAttachment(emailId, attachmentId, project) }
+            ensureActive()
+            val copy = when (result) {
+                is MailSpaceWrite.Done -> MailAttachmentCopy(
+                    MailAttachmentSavePhase.SAVED,
+                    MailSpaceItem(MailSpaceItemKind.FILE, result.value.spaceId, result.value.itemId),
+                )
+                is MailSpaceWrite.Failed ->
+                    MailAttachmentCopy(MailAttachmentSavePhase.FAILED, failure = result.failure)
+            }
+            change { it.copy(copies = it.copies + (key to copy)) }
+            if (result.wasAnswered) copyAnswered()
+        }
+    }
+
+    private fun isShown(emailId: String, attachmentId: String): Boolean {
+        val message = detail()?.shownMessages()?.firstOrNull { it.emailId == emailId }
+        return message != null && message.attachments.any { it.attachmentId == attachmentId }
+    }
+
+    /** Shows the messages of the thread again after its link changed, which the copies belong to. */
+    fun linkChanged() = change { it }
+
+    /** Records what was fetched, saved or copied and, while the thread is shown, shows its messages again with it. */
     private fun change(transform: (MailThreadFetches) -> MailThreadFetches) {
         fetches = transform(fetches)
         val shown = detail() ?: return

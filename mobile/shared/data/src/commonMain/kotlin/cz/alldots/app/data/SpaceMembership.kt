@@ -83,6 +83,18 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         }
     }
 
+    /**
+     * A request of the person's own tenant that names [space] was refused: its `403` counts as one of the space, and
+     * after that or a `404`, which may stand for a space they are no member of any more, the list is read again.
+     */
+    suspend fun refusedNaming(response: ApiResponse.Failure, space: String) {
+        refused(response, space)
+        when (response.status) {
+            FORBIDDEN_STATUS -> refresh()
+            AuthenticatedApi.NOT_FOUND_STATUS -> refresh(unlisted = space)
+        }
+    }
+
     private val lock = Mutex()
     private var known: Set<String> = emptySet()
     private var readsStarted = 0

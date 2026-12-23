@@ -12,7 +12,7 @@ import io.ktor.http.encodeURLPathPart
 private const val SEARCH_LIMIT = "50"
 
 /** The bound of a request the server answers only after it asked the mail provider. */
-private const val PROVIDER_TIMEOUT_MILLIS = 120_000L
+internal const val PROVIDER_TIMEOUT_MILLIS = 120_000L
 
 /**
  * The mail routes that may ask the mail provider: `GET /api/mail/messages/:emailId/content`,

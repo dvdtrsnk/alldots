@@ -14,6 +14,7 @@ import cz.alldots.app.domain.MailSummary
 import cz.alldots.app.domain.MailThreadChanges
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.MailThreadPage
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadQuery
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.client.request.HttpRequestData
@@ -181,6 +182,21 @@ class HttpMailRepositoryTest {
         server.mail().threads(MailThreadQuery(projectId = "pr1", includeSubprojects = false))
 
         assertEquals(listOf("true", "false"), server.requests.map { it.query("includeSubprojects") })
+    }
+
+    @Test
+    fun theThreadsLinkedToAProjectOfASpaceAreAskedForByThePairWithoutAPersonalProject() = runTest {
+        val server = server { ok("""{"cursor":"k3","threads":[],"removed":[],"reset":false}""") }
+        val linked = MailThreadQuery(spaceProject = MailSpaceProject("s1", "p1"))
+
+        server.mail().threads(linked)
+        server.mail().threadChanges(linked, "k1")
+
+        server.requests.forEach { sent ->
+            assertEquals("s1" to "p1", sent.query("spaceId") to sent.query("spaceProjectId"))
+            assertNull(sent.query("projectId"))
+        }
+        assertEquals(2, server.requests.size)
     }
 
     @Test

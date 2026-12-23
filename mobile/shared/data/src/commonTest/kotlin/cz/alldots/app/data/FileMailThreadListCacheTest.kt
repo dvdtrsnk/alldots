@@ -5,6 +5,7 @@ import cz.alldots.app.domain.MailBox
 import cz.alldots.app.domain.MailNamedRef
 import cz.alldots.app.domain.MailThreadKey
 import cz.alldots.app.domain.MailThreadList
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadQuery
 import cz.alldots.app.domain.MailThreadSummary
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -78,6 +79,21 @@ class FileMailThreadListCacheTest {
 
         assertEquals(list("t1"), cache.read(MailThreadQuery(projectId = "pr1")))
         assertEquals(list("t2"), cache.read(MailThreadQuery(projectId = "pr1", includeSubprojects = false)))
+    }
+
+    @Test
+    fun theThreadsLinkedToAProjectOfASpaceAreKeptApartFromEveryOtherView() = runTest {
+        val cache = cache()
+        val views = listOf(
+            MailThreadQuery(),
+            MailThreadQuery(projectId = "p1"),
+            MailThreadQuery(spaceProject = MailSpaceProject("s1", "p1")),
+            MailThreadQuery(spaceProject = MailSpaceProject("s1", "p2")),
+            MailThreadQuery(spaceProject = MailSpaceProject("s2", "p1")),
+        )
+        views.forEachIndexed { index, view -> cache.write(view, list("t$index")) }
+
+        views.forEachIndexed { index, view -> assertEquals(list("t$index"), cache.read(view), "$view") }
     }
 
     @Test
