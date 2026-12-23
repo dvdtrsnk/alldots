@@ -661,10 +661,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   own user for the state's calendar is live; a state with an ended, missing or foreign binding, or an exception whose
   series has no state, is ended, and its remote event is treated as one the sync does not know, so the pass creates it
   as a personal Event of the calendar, from the provider's answer or, when the provider sent nothing, from the stored
-  snapshot. The exception to this is an ended state of an exception whose series is live, as one that names the member's
-  own tenant is (*The move*): it is a new exception of that series. An ended state stays until the batch that handles
-  its remote event deletes it, so a pass that ends before that batch leaves the event to the next one; a pass that pairs
-  the event again replaces every state of its series. Each live state's change then runs before the Event batches, one
+  snapshot. There are two exceptions to this. An ended state of an exception whose series is live, as one that names the
+  member's own tenant is (*The move*), is a new exception of that series. An ended state with a confirmed
+  `goneConfirmed` mark (*Writing a bound Event through*), and with it every ended state of its series, is taken as a
+  deletion unless the provider sent the event. An ended state stays until the batch that handles its remote event
+  deletes it, so a pass that ends before that batch leaves the event to the next one; a pass that pairs the event again
+  replaces every state of its series. Each live state's change then runs before the Event batches, one
   change at a time, in two transactions in sequence: the space transaction (`runInSpace` as the binding's member, whose
   membership must still be `active`, re-read under a share lock on the membership row and then on the binding row, the
   order a membership change takes them, so a membership change waits for the write or finds nothing to write; the locks

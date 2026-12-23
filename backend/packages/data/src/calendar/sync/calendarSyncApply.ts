@@ -194,24 +194,25 @@ interface BatchOutcome {
  * (`calendarSourceTakeover.ts`).
  *
  * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, re-reads
- * the remote state of its Events and locks their series' rows. When an attach or a pairing bound one of them, or the series of one, to a
- * space Event since the pass was prepared, the batch writes nothing and the pass is `superseded`: the next pass applies
- * the same change to the space Event. An Event whose snapshot equals the fetched one writes nothing; one whose
- * address alone changed updates only its remote state. Each Event is written in a savepoint: an Event rule refusing
- * a value (`ValidationError`) skips that Event, which keeps no remote state and is offered again by a later full
- * fetch. An Event with a pending push is left to its push, which is re-queued. After its Event writes, the Events
- * that invite the account (`syncedInvitations.ts`) get or update their Invitations row, and an Event the provider
- * deleted cancels its invitation.
+ * the remote state of its Events and locks their series' rows. When an attach or a pairing bound one of them, or the
+ * series of one, to a space Event since the pass was prepared, the batch writes nothing and the pass is `superseded`:
+ * the next pass applies the same change to the space Event. An Event whose snapshot equals the fetched one writes
+ * nothing; one whose address alone changed updates only its remote state. Each Event is written in a savepoint: an
+ * Event rule refusing a value (`ValidationError`) skips that Event, which keeps no remote state and is offered again by
+ * a later full fetch. An Event with a pending push is left to its push, which is re-queued. After its Event writes, the
+ * Events that invite the account (`syncedInvitations.ts`) get or update their Invitations row, and an Event the
+ * provider deleted cancels its invitation.
  *
  * The final step stores the cursors, except of a calendar whose changes the next pass has to see again (it keeps the
  * old cursor, or has none when it is to be fetched in full: `refetch`), confirms the deletions of bound events that
- * pushes met before the pass read the calendars (`confirmBoundEventsGone`), re-queues the pushes of personal Events that
- * waited for the account to work again or for a series, writes the change notifications collected over the batches, records `ok` and resolves the
- * account's problem. Except in the account's initial sync, the Events added, cancelled, or changed in title, time or
- * place in a calendar that was tracked before this pass and has `notify` on are notified; a change that leaves those
- * fields as the Event already had them locally (the echo of a local edit) is not news, and an Event whose invitation
- * was notified gets no notice of its own. A pass that ends early writes none of these notices; an invitation's own
- * notification commits with its batch. Once the final step committed, the pushes of bound space Events that waited for
+ * pushes met before the pass read the calendars (`confirmBoundEventsGone`), re-queues the pushes of personal Events
+ * that waited for the account to work again or for a series, writes the change notifications collected over the
+ * batches, records `ok` and resolves the account's problem. Except in the account's initial sync, the Events added,
+ * cancelled, or changed in title, time or place in a calendar that was tracked before this pass and has `notify` on are
+ * notified; a change that leaves those fields as the Event already had them locally (the echo of a local edit) is not
+ * news, and an Event whose invitation was notified gets no notice of its own. A pass that ends early writes none of
+ * these notices; an invitation's own notification commits with its batch. Once the final step committed, the pushes of
+ * bound space Events that waited for
  * this pass are queued (`resumeWaitingBoundPushes`).
  */
 export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInput): Promise<CalendarSyncApplyResult> {
@@ -375,7 +376,8 @@ async function preparePass(
     const boundRows = await listBoundEventRemoteStates(client, [target.calendarItemId]);
     for (const row of boundRows) knownBoundStates.add(boundStateKey(row));
     // A binding that ended elsewhere (the member left, was removed or became a viewer) leaves the remote event to the
-    // personal sync, which treats it as one it does not know. Its state stays until the batch that handles it.
+    // personal sync, which treats it as one it does not know, or as deleted when a push and a later pass found it
+    // gone. Its state stays until the batch that handles it.
     const { live, ended } = await classifyBoundEvents(client, boundRows);
     endedBoundStates.push(...ended);
     const fetchedUpserts = target.changes.upserts;
