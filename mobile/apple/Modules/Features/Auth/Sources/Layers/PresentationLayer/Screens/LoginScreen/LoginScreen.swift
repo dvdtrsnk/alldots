@@ -28,81 +28,95 @@ struct LoginScreen: View {
 
     // MARK: - Body
     var body: some View {
-        ScrollView {
-            VStack(spacing: Theme.Spacing.large) {
-                header
-                form
-                notice
-                signInButton
-                forgotButton
-                providers
+        GeometryReader { proxy in
+            ScrollView {
+                content
+                    .frame(minHeight: min(proxy.size.height, Self.tallestContent))
+                    .frame(maxWidth: Theme.Layout.formWidth)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
-            .padding(.horizontal, Theme.Spacing.medium)
-            .padding(.top, Theme.Spacing.hero)
-            .frame(maxWidth: Theme.Layout.formWidth)
-            .frame(maxWidth: .infinity)
+            .scrollDismissesKeyboard(.interactively)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .background(Theme.Colors.groupedBackground)
+        .background { LoginBackground() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AuthIdentifiers.loginScreen)
         .task { await viewModel.observe() }
     }
+
+    /// The height the logo, the form and the providers spread over at most, so that a large screen keeps them together.
+    private static let tallestContent: CGFloat = 800
 }
 
 // MARK: - Subviews
 private extension LoginScreen {
 
+    var content: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: Theme.Spacing.large)
+            header
+            Spacer(minLength: Theme.Spacing.large)
+            VStack(spacing: Theme.Spacing.medium) {
+                form
+                notice
+                signInButton
+                forgotButton
+            }
+            Spacer(minLength: Theme.Spacing.large)
+            providers
+        }
+        .padding(.horizontal, Theme.Spacing.large)
+        .padding(.bottom, Theme.Spacing.medium)
+    }
+
     var header: some View {
-        VStack(spacing: Theme.Spacing.small) {
-            Image(systemName: "bubble.left")
-                .font(.system(size: 36, weight: .regular))
-                .foregroundStyle(.background)
-                .frame(width: 76, height: 76)
-                .background(Theme.Colors.brand, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .accessibilityHidden(true)
-            Text("Alldots").font(.largeTitle.bold())
-            Text("login.subtitle", bundle: .module).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText)
+        VStack(spacing: Theme.Spacing.medium) {
+            Image(decorative: "LoginMark", bundle: .module)
+            Text(verbatim: "Alldots")
+                .font(.largeTitle.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
         }
     }
 
     var form: some View {
         VStack(spacing: 0) {
             emailRow
-            Divider().padding(.leading, Theme.Spacing.medium)
+            Divider().padding(.leading, Theme.Spacing.large)
             passwordRow
         }
-        .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .background(Self.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 
     var emailRow: some View {
-        HStack(spacing: Theme.Spacing.medium) {
-            Text("login.email", bundle: .module).frame(width: 76, alignment: .leading)
-            TextField("", text: $email)
-                .textInput(.email)
-                .focused($focus, equals: .email)
-                .submitLabel(.next)
-                .onSubmit { focus = .password }
-                .onChange(of: email) { viewModel.emailEdited(email) }
-                .accessibilityIdentifier(AuthIdentifiers.email)
-        }
-        .padding(.horizontal, Theme.Spacing.medium)
-        .frame(minHeight: Theme.Layout.rowHeight)
+        TextField(text: $email, prompt: prompt("login.email")) { Text("login.email", bundle: .module) }
+            .textFieldStyle(.plain)
+            .textInput(.email)
+            .textContentType(.username)
+            .focused($focus, equals: .email)
+            .submitLabel(.next)
+            .onSubmit { focus = .password }
+            .onChange(of: email) { viewModel.emailEdited(email) }
+            .accessibilityIdentifier(AuthIdentifiers.email)
+            .padding(.horizontal, Theme.Spacing.large)
+            .frame(minHeight: Theme.Layout.buttonHeight)
     }
 
     var passwordRow: some View {
-        HStack(spacing: Theme.Spacing.medium) {
-            Text("login.password", bundle: .module).frame(width: 76, alignment: .leading)
-            SecureField(text: $password) { Text("login.password.placeholder", bundle: .module) }
-                .textContentType(.password)
-                .focused($focus, equals: .password)
-                .submitLabel(.go)
-                .onSubmit(signIn)
-                .onChange(of: password) { viewModel.passwordEdited() }
-                .accessibilityIdentifier(AuthIdentifiers.password)
-        }
-        .padding(.horizontal, Theme.Spacing.medium)
-        .frame(minHeight: Theme.Layout.rowHeight)
+        SecureField(text: $password, prompt: prompt("login.password")) { Text("login.password", bundle: .module) }
+            .textFieldStyle(.plain)
+            .textContentType(.password)
+            .focused($focus, equals: .password)
+            .submitLabel(.go)
+            .onSubmit(signIn)
+            .onChange(of: password) { viewModel.passwordEdited() }
+            .accessibilityIdentifier(AuthIdentifiers.password)
+            .padding(.horizontal, Theme.Spacing.large)
+            .frame(minHeight: Theme.Layout.buttonHeight)
+    }
+
+    /// The name of an empty field, its only label on the screen, so it is darker than the system's placeholder.
+    func prompt(_ key: LocalizedStringKey) -> Text {
+        Text(key, bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
     }
 
     @ViewBuilder var notice: some View {
@@ -111,23 +125,22 @@ private extension LoginScreen {
                 .font(.subheadline)
                 .foregroundStyle(viewModel.state.isFailure ? Theme.Colors.destructive : Theme.Colors.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Spacing.medium)
+                .padding(.horizontal, Theme.Spacing.large)
                 .accessibilityIdentifier(AuthIdentifiers.message)
         }
     }
 
     var signInButton: some View {
         Button(action: signIn) {
-            HStack(spacing: Theme.Spacing.small) {
-                Text(viewModel.state.isSigningIn ? "login.signingIn" : "login.signIn", bundle: .module)
-                    .font(.headline)
-            }
-            .foregroundStyle(.background)
-            .frame(maxWidth: .infinity, minHeight: Theme.Layout.buttonHeight)
+            Text(viewModel.state.isSigningIn ? "login.signingIn" : "login.signIn", bundle: .module)
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: Theme.Layout.buttonHeight)
+                .background(Theme.Colors.appAccent, in: Capsule())
+                .contentShape(Capsule())
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .tint(Theme.Colors.brand)
+        .buttonStyle(.plain)
+        .opacity(viewModel.state.isSigningIn ? Theme.Opacity.dimmed : 1)
         .disabled(viewModel.state.isSigningIn)
         .accessibilityIdentifier(AuthIdentifiers.signIn)
     }
@@ -135,21 +148,18 @@ private extension LoginScreen {
     var forgotButton: some View {
         Button { viewModel.forgotPassword(email: email) } label: {
             Text("login.forgot", bundle: .module)
+                .font(.subheadline)
+                .foregroundStyle(Theme.Colors.secondaryText)
+                .padding(Theme.Spacing.small)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .disabled(viewModel.state.isSigningIn)
         .accessibilityIdentifier(AuthIdentifiers.forgot)
     }
 
     var providers: some View {
-        VStack(spacing: Theme.Spacing.small) {
-            HStack(spacing: Theme.Spacing.small) {
-                VStack { Divider() }
-                Text("login.provider.or", bundle: .module)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.Colors.secondaryText)
-                VStack { Divider() }
-            }
-            .accessibilityHidden(true)
+        HStack(spacing: Theme.Spacing.large) {
             // A macOS Debug build is signed without the Sign in with Apple entitlement, so its Apple sheet fails and
             // the screen shows a failed sign-in; every other build can show it.
             ForEach(LoginProvider.allCases, id: \.self) { provider in
@@ -163,55 +173,23 @@ private extension LoginScreen {
             let providers = ProviderSignIn(webAuthenticationSession, authorizationController)
             viewModel.signIn(with: provider, providers: providers)
         } label: {
-            HStack(spacing: Theme.Spacing.small) {
-                ProviderMark(provider: provider)
-                Text(String(
-                    format: String(localized: "login.provider.continue", bundle: .module),
-                    locale: .current,
-                    provider.name
-                ))
-                    .font(.headline)
-            }
-            .foregroundStyle(Theme.Colors.brand)
-            .frame(maxWidth: .infinity, minHeight: Theme.Layout.buttonHeight)
-            .background(Theme.Colors.card, in: Capsule())
-            .contentShape(Capsule())
+            ProviderFace(provider: provider)
         }
         .buttonStyle(.plain)
         .disabled(viewModel.state.isSigningIn)
+        .accessibilityLabel(Text(verbatim: String(
+            format: String(localized: "login.provider.continue", bundle: .module),
+            locale: .current,
+            provider.name
+        )))
         .accessibilityIdentifier(provider.identifier)
     }
 
+    /// The fill of the fields, which lets a little of the page through.
+    static let surface = Color(light: 0xFFFFFF, dark: 0x262A30).opacity(0.8)
+
     func signIn() {
         viewModel.signIn(email: email, password: password)
-    }
-}
-
-/// The provider's mark beside its name: Apple's logo, Google's "G", Microsoft's four squares, in the text's color.
-private struct ProviderMark: View {
-
-    // MARK: - Dependencies
-    let provider: LoginProvider
-
-    // MARK: - Body
-    var body: some View {
-        Group {
-            switch provider {
-            case .apple: Image(systemName: "apple.logo").font(.title3)
-            case .google: Text(verbatim: "G").font(.system(.title3, design: .rounded).weight(.bold))
-            case .microsoft:
-                Grid(horizontalSpacing: 2, verticalSpacing: 2) {
-                    GridRow { square; square }
-                    GridRow { square; square }
-                }
-            }
-        }
-        .frame(width: 24, height: 24)
-        .accessibilityHidden(true)
-    }
-
-    private var square: some View {
-        Rectangle().frame(width: 8, height: 8)
     }
 }
 
@@ -223,6 +201,16 @@ private struct ProviderMark: View {
             router: PreviewAuthRouter()
         )
     )
+}
+
+#Preview("Login, dark") {
+    LoginScreen(
+        viewModel: LoginViewModel(
+            model: ScriptedLoginScreenModel(state: .editing(resetRequested: false)),
+            router: PreviewAuthRouter()
+        )
+    )
+    .environment(\.colorScheme, .dark)
 }
 
 #Preview("Failed") {

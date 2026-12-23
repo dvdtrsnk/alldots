@@ -113,22 +113,6 @@
         }
       }
     },
-    "login.password.placeholder" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Povinné"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Required"
-          }
-        }
-      }
-    },
     "login.provider.continue" : {
       "localizations" : {
         "cs" : {
@@ -193,22 +177,6 @@
         }
       }
     },
-    "login.provider.or" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "nebo"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "or"
-          }
-        }
-      }
-    },
     "login.resetSent" : {
       "localizations" : {
         "cs" : {
@@ -253,22 +221,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Signing in…"
-          }
-        }
-      }
-    },
-    "login.subtitle" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Přihlas se ke svému účtu"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign in to your account"
           }
         }
       }
