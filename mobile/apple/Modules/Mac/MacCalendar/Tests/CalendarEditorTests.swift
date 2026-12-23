@@ -119,6 +119,19 @@ final class CalendarEditorTests: XCTestCase {
         XCTAssertEqual(model.actions, [.dismissNotice])
     }
 
+    func testARefusalThatComesWhileAnotherIsToldIsToldAfterIt() async {
+        let (editor, model) = editor()
+        await publish(details(notice: Failed(kind: .rejected)), by: model, to: editor)
+        await publish(details(notice: Failed(kind: .unavailable)), by: model, to: editor)
+        XCTAssertEqual(asker.told, [.rejected])
+        asker.done[0]()
+        XCTAssertEqual(asker.told, [.rejected, .unavailable])
+        XCTAssertEqual(model.actions, [])
+        XCTAssertTrue(editor.isWaitingForPerson)
+        asker.done[1]()
+        XCTAssertEqual(model.actions, [.dismissNotice])
+    }
+
     func testAClosedEditorIsKeptUntilItsWriteIsAnsweredAndTheRefusalTold() async throws {
         let desk = CalendarDesk()
         let (editor, model) = editor()

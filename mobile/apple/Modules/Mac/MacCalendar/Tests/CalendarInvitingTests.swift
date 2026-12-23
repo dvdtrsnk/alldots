@@ -83,6 +83,7 @@ final class CalendarInvitingTests: XCTestCase {
         XCTAssertEqual(model.actions, [])
         XCTAssertTrue(editor.isBusy)
         asker.occurrences[0](true)
+        XCTAssertTrue(editor.isBusy, "The other question is still open")
         asker.occurrences[1](nil)
         XCTAssertEqual(model.actions, [.removeAttendee(address: "a@example.com", onlyOccurrence: true)])
         XCTAssertFalse(editor.isBusy)

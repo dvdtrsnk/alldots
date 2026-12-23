@@ -51,7 +51,8 @@ final class CalendarEditor: ObservableObject, Identifiable {
     /// The text whose change the shared details were told last, which a question is then about.
     private var asked: Field?
     private var isAsking = false
-    private var isAskingOccurrence = false
+    /// How many changes of who is invited wait to be told which occurrences they are for.
+    private var askedOccurrences = 0
     private var isTelling = false
     /// The session ended: nothing is written, asked or told any more.
     private var isAbandoned = false
@@ -167,7 +168,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
     var isWaitingForPerson: Bool {
         guard !isAbandoned else { return false }
         let state = store.currentState
-        return state.askingScope || isAskingOccurrence || state.notice != nil || isTelling
+        return state.askingScope || askedOccurrences > 0 || state.notice != nil || isTelling
     }
 
     /// Whether something is still to be written, asked or told.
@@ -222,10 +223,10 @@ extension CalendarEditor {
             send(change.action(onlyOccurrence: false))
             return
         }
-        isAskingOccurrence = true
+        askedOccurrences += 1
         asker.askOccurrence(near: board?.window) { [weak self] onlyOccurrence in
             guard let self, !isAbandoned else { return }
-            isAskingOccurrence = false
+            askedOccurrences -= 1
             onlyOccurrence.map { self.send(change.action(onlyOccurrence: $0)) }
         }
     }
@@ -241,7 +242,11 @@ extension CalendarEditor {
 
     private func tell(_ state: ItemDetailsState) {
         guard let notice = state.notice else { return }
-        tell(notice.kind) { $0.store.send(.dismissNotice) }
+        tell(notice.kind) { editor in
+            let current = editor.store.currentState
+            // Another refusal that came meanwhile was not told yet.
+            if current.notice == notice { editor.store.send(.dismissNotice) } else { editor.tell(current) }
+        }
     }
 
     private func tell(_ failure: FailureKind?, done: @escaping @MainActor (CalendarEditor) -> Void) {
