@@ -25,6 +25,14 @@ const PENDING = {
   createdAt: "2026-12-01T10:00:00.000Z",
   expiresAt: "2026-12-15T10:00:00.000Z",
 };
+const EXPORT = {
+  id: "export-1",
+  status: "pending",
+  createdAt: "2026-12-10T08:00:00.000Z",
+  completedAt: null,
+  expiresAt: null,
+  byteSize: null,
+};
 const OWN_INVITATION = {
   id: "inv-2",
   spaceName: "Family",
@@ -233,6 +241,25 @@ const ROUTES: RouteCase[] = [
     answer: { path: "/api/calendar/feeds/token", createdAt: "2026-12-10T08:00:00.000Z" },
     result: { path: "/api/calendar/feeds/token", createdAt: "2026-12-10T08:00:00.000Z" },
   },
+  {
+    name: "listExports",
+    call: (o) => o.listExports(ID),
+    method: "GET",
+    url: `/api/spaces/${ENCODED}/api/account/exports`,
+    body: undefined,
+    answer: { exports: [EXPORT] },
+    result: [EXPORT],
+  },
+  {
+    name: "requestExport",
+    call: (o) => o.requestExport(ID),
+    method: "POST",
+    url: `/api/spaces/${ENCODED}/api/account/exports`,
+    body: undefined,
+    answer: { export: EXPORT },
+    status: 202,
+    result: EXPORT,
+  },
 ];
 
 describe("space operations: routes", () => {
@@ -276,6 +303,15 @@ describe("space operations: revoking a feed link", () => {
     const operations = failingWith(() => jsonResponse({ error: { code: "not_found" } }, 404));
 
     await expect(operations.revokeFeedLink(ID)).rejects.toBeInstanceOf(SpaceOperationError);
+  });
+});
+
+describe("space operations: the download of an export", () => {
+  it("encodes both ids and makes no request", () => {
+    const { operations, calls } = recording(() => jsonResponse({}));
+
+    expect(operations.exportDownloadUrl(ID, "e 1")).toBe(`/api/spaces/${ENCODED}/api/account/exports/e%201/download`);
+    expect(calls).toHaveLength(0);
   });
 });
 

@@ -635,6 +635,14 @@ describe("space membership routes", () => {
         undefined,
       ],
       ["transfer ownership", "POST", (spaceId) => `/api/spaces/${spaceId}/ownership`, { userId: randomUUID() }],
+      ["request an export", "POST", (spaceId) => `/api/spaces/${spaceId}/api/account/exports`, {}],
+      ["list the exports", "GET", (spaceId) => `/api/spaces/${spaceId}/api/account/exports`, undefined],
+      [
+        "download an export",
+        "GET",
+        (spaceId) => `/api/spaces/${spaceId}/api/account/exports/${randomUUID()}/download`,
+        undefined,
+      ],
     ];
 
     it.each(ownerRoutes)(
@@ -674,6 +682,7 @@ describe("space membership routes", () => {
         expect((await adminPool.query("SELECT name FROM space_profiles WHERE tenant_id = $1", [spaceId])).rows).toEqual(
           [{ name: "Shared" }],
         );
+        expect((await adminPool.query("SELECT 1 FROM tenant_exports")).rowCount).toBe(0);
       },
     );
 

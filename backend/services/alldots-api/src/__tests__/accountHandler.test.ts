@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
@@ -22,6 +22,7 @@ import {
   createActionRegistry,
   createCoreTaskList,
   createItemWithClient,
+  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -323,6 +324,147 @@ describe("account export routes (issue #1043)", () => {
     expect(anonymous.status).toBe(401);
     expect(unknownPath.status).toBe(404);
     expect(unknownPath.body.toString("utf8")).toBe('{"error":{"code":"not_found"}}');
+  });
+
+  describe("in a space", () => {
+    interface Caller {
+      userId: string;
+      email: string;
+      headers: { Authorization: string; "Content-Type": string };
+    }
+
+    async function newCaller(): Promise<Caller> {
+      const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
+      const email = `${randomUUID()}@example.com`;
+      const user = await createUser(adminPool, { email, passwordHash: await hashPassword(PASSWORD), tenantId });
+      await provisionTenant(pool, tenantId);
+      const { token } = await login(adminPool, { email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" });
+      return {
+        userId: user.id,
+        email,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      };
+    }
+
+    const post = (caller: Caller, path: string, body: unknown = {}): Promise<Response> =>
+      fetch(`${baseUrl}${path}`, { method: "POST", headers: caller.headers, body: JSON.stringify(body) });
+
+    async function joinSpace(owner: Caller, spaceId: string, member: Caller, role: "editor" | "viewer"): Promise<void> {
+      expect((await post(owner, `/api/spaces/${spaceId}/invitations`, { email: member.email, role })).status).toBe(202);
+      const offers = z
+        .object({ invitations: z.array(z.object({ id: z.string() })) })
+        .parse(await (await fetch(`${baseUrl}/api/space-invitations`, { headers: member.headers })).json());
+      expect((await post(member, `/api/space-invitations/${offers.invitations[0]!.id}/accept`)).status).toBe(200);
+    }
+
+    const exportsPath = (spaceId: string): string => `/api/spaces/${spaceId}/api/account/exports`;
+
+    async function readySpaceExport(owner: Caller, spaceId: string): Promise<string> {
+      const response = await post(owner, exportsPath(spaceId));
+      expect(response.status).toBe(202);
+      const exportId = readExport(await response.json()).id;
+      await runExportJobs();
+      return exportId;
+    }
+
+    async function outcome(response: Response): Promise<[number, unknown]> {
+      const body: unknown = await response.json();
+      return [response.status, isRecord(body) && isRecord(body.error) ? body.error.code : null];
+    }
+
+    /** The answers of the three routes; the download names `exportId`. */
+    async function refusals(caller: Caller, spaceId: string, exportId: string): Promise<[number, unknown][]> {
+      const path = exportsPath(spaceId);
+      const { headers } = caller;
+      return [
+        await outcome(await post(caller, path)),
+        await outcome(await fetch(`${baseUrl}${path}`, { headers })),
+        await outcome(await fetch(`${baseUrl}${path}/${exportId}/download`, { headers })),
+      ];
+    }
+
+    it("gives the owner an archive of the space, listed and named apart from the personal one", async () => {
+      const owner = await newCaller();
+      const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Secret family" });
+      const personalId = await readyExport(owner.headers);
+
+      const exportId = await readySpaceExport(owner, spaceId);
+
+      const list = async (path: string): Promise<{ id: string; status: string }[]> =>
+        readExports(await (await fetch(`${baseUrl}${path}`, { headers: owner.headers })).json());
+      expect(await list(exportsPath(spaceId))).toEqual([expect.objectContaining({ id: exportId, status: "ready" })]);
+      expect(await list("/api/account/exports")).toEqual([
+        expect.objectContaining({ id: personalId, status: "ready" }),
+      ]);
+      const res = await fetch(`${baseUrl}${exportsPath(spaceId)}/${exportId}/download`, { headers: owner.headers });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-disposition")).toMatch(
+        /^attachment; filename="alldots-space-export-\d{4}-\d\d-\d\d\.zip"$/,
+      );
+      const archive = Buffer.from(await res.arrayBuffer());
+      expect(archive.equals(readFileSync(join(filesDir, `${spaceId}/exports/${exportId}.zip`)))).toBe(true);
+      // The names of a zip's entries are not compressed.
+      expect(archive.includes("space.json")).toBe(true);
+      expect(archive.includes("account.json")).toBe(false);
+
+      const crossed = [
+        await fetch(`${baseUrl}${exportsPath(spaceId)}/${personalId}/download`, { headers: owner.headers }),
+        await fetch(`${baseUrl}/api/account/exports/${exportId}/download`, { headers: owner.headers }),
+      ];
+      for (const response of crossed) expect(await outcome(response)).toEqual([404, "not_found"]);
+    });
+
+    it("refuses an editor and a viewer, a non-member and a former owner who left", async () => {
+      const formerOwner = await newCaller();
+      const owner = await newCaller();
+      const viewer = await newCaller();
+      const stranger = await newCaller();
+      const spaceId = await createSpace(pool, { ownerUserId: formerOwner.userId, name: "Family" });
+      await joinSpace(formerOwner, spaceId, owner, "editor");
+      await joinSpace(formerOwner, spaceId, viewer, "viewer");
+      const first = await readySpaceExport(formerOwner, spaceId);
+      const forbidden = [403, "space_owner_required"];
+      for (const caller of [owner, viewer]) {
+        expect(await refusals(caller, spaceId, first)).toEqual([forbidden, forbidden, forbidden]);
+      }
+
+      expect((await post(formerOwner, `/api/spaces/${spaceId}/ownership`, { userId: owner.userId })).status).toBe(200);
+      const second = await readySpaceExport(owner, spaceId);
+      expect(await refusals(formerOwner, spaceId, second)).toEqual([forbidden, forbidden, forbidden]);
+
+      expect((await post(formerOwner, `/api/spaces/${spaceId}/leave`)).status).toBe(200);
+      const notFound = [404, "not_found"];
+      for (const caller of [formerOwner, stranger]) {
+        expect(await refusals(caller, spaceId, second)).toEqual([notFound, notFound, notFound]);
+      }
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM tenant_exports WHERE tenant_id = $1 ORDER BY created_at",
+        [spaceId],
+      );
+      expect(rows.map((row) => row.id)).toEqual([first, second]);
+    });
+
+    it("lets a download that streams while the ownership moves go on to its end, and answers 404 to the next", async () => {
+      const owner = await newCaller();
+      const editor = await newCaller();
+      const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+      await joinSpace(owner, spaceId, editor, "editor");
+      const exportId = await readySpaceExport(owner, spaceId);
+      const archive = readFileSync(join(filesDir, `${spaceId}/exports/${exportId}.zip`));
+      const stream = new PassThrough();
+      vi.spyOn(filesStorage, "readStream").mockReturnValueOnce(stream);
+      stream.write(archive.subarray(0, 100));
+      const path = `${baseUrl}${exportsPath(spaceId)}/${exportId}/download`;
+      const res = await fetch(path, { headers: owner.headers });
+      expect(res.status).toBe(200);
+
+      expect((await post(owner, `/api/spaces/${spaceId}/ownership`, { userId: editor.userId })).status).toBe(200);
+
+      stream.end(archive.subarray(100));
+      expect(Buffer.from(await res.arrayBuffer()).equals(archive)).toBe(true);
+      expect(await outcome(await fetch(path, { headers: owner.headers }))).toEqual([403, "space_owner_required"]);
+      expect(await outcome(await fetch(path, { headers: editor.headers }))).toEqual([404, "not_found"]);
+    });
   });
 
   it("destroys the read stream when the client aborts mid-download", async () => {

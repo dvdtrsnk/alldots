@@ -143,3 +143,12 @@ function storedBody(body: unknown): object {
   }
   return body;
 }
+
+/** Every stored response of the user in the tenant in scope; returns how many were deleted. */
+export async function deleteUserIdempotentResponses(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query(
+    "DELETE FROM idempotent_responses WHERE tenant_id = app_tenant_default() AND user_id = $1",
+    [userId],
+  );
+  return result.rowCount ?? 0;
+}

@@ -3,13 +3,17 @@ import { runInTenant } from "@alldots/shared";
 import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { eraseUserFromItems } from "../chokePoint/itemsStore.js";
 import { detachUserFromSpaceEventBindings } from "../calendar/calendarBindingStore.js";
+import { clearCredentialAccessActor } from "../credentials/externalCredentialsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { clearDocEditorUser } from "../docs/docsStore.js";
+import { deleteUserIdempotentResponses } from "../idempotency/idempotentResponsesStore.js";
 import { deleteUserMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { deleteUserProblems } from "../semp/sempProblemsStore.js";
+import { deleteUserSyncChanges } from "../sync/syncChangeLog.js";
 import { logger } from "./logger.js";
 import { listSpacesOfUsers } from "./membershipsStore.js";
 import { reassignSpaceInvitations } from "./spaceInvitations.js";
+import { detachExportRequester } from "./tenantExportsStore.js";
 
 async function eraseUserContentMarks(
   client: PoolClient,
@@ -32,13 +36,17 @@ async function affected(client: PoolClient, sql: string, params: readonly unknow
  * Frees every key a user's membership of a space holds, so that the purge of the user's own tenant can delete the
  * membership rows, and keeps the content the user wrote:
  * - rows that exist for the user alone (notifications with their push deliveries, notification and app preferences,
- *   personal property values, problems) are deleted;
+ *   personal property values, problems, stored responses of repeated requests, the user's part of the change log) are
+ *   deleted;
  * - the user's attribution of items and pages (`created_by`, `last_edited_by`, `last_edited_by_user`) is cleared and
  *   their id is removed from every `member` value, so the content stays;
  * - rows that name the user as the actor or owner of content (agent runs, agent guidance, space invitations) name the
- *   space's active owner instead, and a decision or resolution by the user (approvals, drift findings) names nobody;
- *   the event bindings of the user stay, ended and without a member.
- * `mail_oauth_states` cascades with the membership.
+ *   space's active owner instead, and a decision or resolution by the user (approvals, drift findings) and a credential
+ *   access of theirs name nobody; the event bindings of the user stay, ended and without a member;
+ * - exports the user requested name the space's active owner and expire, so the expiry sweep deletes them with their
+ *   files.
+ * `mail_oauth_states` cascades with the membership. The payload of a decided approval request keeps the id of the actor
+ * it was made for, and an item recorded as the result of a request, a run's step or a write keeps the ids it had.
  *
  * Runs from the purge, in system scope, one transaction per space in that space's scope. A space that is being deleted
  * is left to its own purge.
@@ -68,6 +76,10 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
             appPreferences: await affected(client, "DELETE FROM app_preferences WHERE user_id = $1", [userId]),
             memberPropertyValues: await deleteUserMemberValues(client, userId),
             problems: await deleteUserProblems(client, userId),
+            exports: await detachExportRequester(client, userId, ownerUserId),
+            idempotentResponses: await deleteUserIdempotentResponses(client, userId),
+            syncChanges: await deleteUserSyncChanges(client, userId),
+            credentialAccesses: await clearCredentialAccessActor(client, userId),
             agentRuns: await affected(client, "UPDATE agent_runs SET actor_user_id = $2 WHERE actor_user_id = $1", [
               userId,
               ownerUserId,

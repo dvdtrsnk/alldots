@@ -18,8 +18,13 @@ const STATUS_KEYS: Record<AdminAccountSummary["status"], MessageKey> = {
   deleting: "admin.accounts.status.deleting",
 };
 
-/** The refusal the backend answers when the change would leave no active admin (issue #1041). */
-const LAST_ADMIN_CODE = "last_admin";
+/** Refusals the panel explains in words; any other is shown by its message. */
+const REFUSAL_KEYS: ReadonlyMap<string, MessageKey> = new Map([
+  // The change would leave no active admin.
+  ["last_admin", "admin.accounts.lastAdmin"],
+  // The account to delete owns a space with another active member.
+  ["space_ownership_pending", "admin.accounts.spaceOwnershipPending"],
+]);
 
 type RowAction = "suspend" | "reactivate" | "changeRole" | "delete";
 
@@ -70,8 +75,8 @@ export function AccountsPanel({ operations, currentUserId }: { operations: Admin
         }
       } catch (error) {
         const { message } = toOperationError(error);
-        const shown =
-          message === LAST_ADMIN_CODE ? t("admin.accounts.lastAdmin") : t("admin.accounts.actionFailed", { message });
+        const refusalKey = REFUSAL_KEYS.get(message);
+        const shown = refusalKey ? t(refusalKey) : t("admin.accounts.actionFailed", { message });
         setRows((prev) => ({ ...prev, [account.userId]: { pendingAction: null, error: shown } }));
         // Another row may hold the confirmation by now; only this row's own confirmation closes here.
         setConfirmingUserId((current) => (current === account.userId ? null : current));

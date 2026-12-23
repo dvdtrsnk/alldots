@@ -78,7 +78,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   `alldots_side` only reads. Its keys are `(tenant_id, user_id)` to `tenant_memberships`, `(tenant_id, item_id)` to
   `items` and `(tenant_id, property_id)` to `properties`, the last two deleting the row with the item or property.
   Every read and write of it is keyed by the member in the request's scope; the table's row-level security isolates
-  tenants only. The purge of a user deletes their rows before it deletes their membership.
+  tenants only. The export of a space, a job without a member, reads the rows of the member who requested it. The purge
+  of a user deletes their rows before it deletes their membership.
 - `space_profiles` is a tenant table keyed by `tenant_id` that holds a space's name, locale, color and icon.
   A trigger refuses a row whose tenant is not of kind `space`.
 - `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a
@@ -185,7 +186,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   the space's agents to the new owner: runs, pending and unexecuted approval requests, their notifications,
   instructions and agent problems (`agents-approvals-and-ai.md`, *Agents of a space project*). The same transaction
   deletes the stored credential and the address of every MCP server of the space, switches the servers off and takes back
-  the grants and person-set classifications of their tools.
+  the grants and person-set classifications of their tools. It also ends the exports of the space (*Data export*): a
+  pending or running one fails and a ready one expires.
 - Every write of these actions takes its locks in one order: the space's `tenants` row `FOR NO KEY UPDATE`, then
   the membership rows involved `FOR UPDATE` in `user_id` order, then invitation rows. `FOR NO KEY UPDATE` serializes
   the membership changes of a space without waiting for the foreign-key checks of rows that requests write in the
@@ -209,8 +211,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   - **Per-member delivery**: reminders, the push badge and dismissal and calendar change notifications are
     addressed to one member. They branch on `getTenantKind` and do nothing in a space.
   - **Personal-only path**: mail, sleep, library, Semp, internet calendar accounts, the Inbox, the Journal's
-    duplicate check, the AI usage report's account start and the tenant export's account
-    entry belong to the one user of a personal tenant. They keep calling `getTenantUserId` and
+    duplicate check, the AI usage report's account start and the account entry of a personal
+    tenant's export belong to the one user of a personal tenant. They keep calling `getTenantUserId` and
     `getTenantUserLocale`, which throw `SpaceTenantUserLookupError` (a plain `Error`, so a 500) in a space;
     statements that read `users` directly call `assertPersonalTenant` first or read the tenant kind in the
     same statement and throw it.
@@ -481,7 +483,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   content listeners are the page
   Markdown read (`read`), replace and insert (`write`), `POST /api/files`, `POST /api/blobs` and `POST /api/recordings`
   (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`), the approval request
-  and run paths above and the four MCP tool routes of the project's AGENT page (`owner`). Every other path in the space
+  and run paths above, the four MCP tool routes of the project's AGENT page and the download of an export (`owner`). The
+  export routes (`POST` and `GET /api/account/exports` and `GET /api/account/exports/:id/download`) are `owner`; the rest
+  of `/api/account` is personal only. Every other path in the space
   form, the remaining bespoke listeners and personal-only routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
 - **Session only.** A space-scoped path accepts a session. An MCP run credential presented as the bearer token, which
   the page Markdown insert and replace listeners accept in the personal form, answers the same 404 on every space-scoped
@@ -1045,6 +1049,11 @@ decides what is pushed is always their own, read in their personal tenant.
   (`pg_advisory_xact_lock(hashtext('alldots_admin_membership'))`), locks the target user row
   `FOR UPDATE`, runs `assertAnotherActiveAdminRemains`, and only then writes. Hot paths never take
   this lock.
+- Suspending an account suspends its personal tenant and leaves the spaces it owns `active`. The other members of such
+  a space go on working and its sweeps run. AI calls in it are refused, because the tenant that pays for them is not
+  active, and pushes to the owner's calendar wait. An administrator can delete the account only when none of its spaces
+  has another active member (409 `space_ownership_pending` otherwise): the others left, or the account was reactivated
+  and its owner transferred or deleted the space.
 
 ## Tenant lifecycle
 
@@ -1066,21 +1075,36 @@ decides what is pushed is always their own, read in their personal tenant.
 ### Data export
 
 - `POST /api/account/exports` inserts a `pending` row and enqueues `tenantExport` (`maxAttempts: 1`)
-  in one transaction. At most one export per tenant is pending or running.
-- `tenancy/tenantExportJob.ts` exports every public table commented
+  in one transaction. At most one export per tenant is pending or running. The routes serve the personal tenant and, for
+  its owner alone, a space. The list answers the exports the reader requested. The downloaded file is named
+  `alldots-export-<day>.zip`, that of a space `alldots-space-export-<day>.zip`, without the space's name.
+- `tenancy/tenantExportJob.ts` exports of a personal tenant every public table commented
   `alldots:tenancy=tenant`, except `EXPORT_EXCLUDED_TABLES`. A new tenant table holding a server-only
   secret must be added to that list in the same change; a server-only secret column of an exported
-  table is listed in `EXPORT_EXCLUDED_COLUMNS` and left out of every row. Rows are read with
+  table is listed in `EXPORT_EXCLUDED_COLUMNS` and left out of every row, in a space too. Rows are read with
   `to_jsonb(t) WHERE t.tenant_id = app_current_tenant()` through a cursor, inside one
   `repeatable_read` transaction, so every file describes one instant.
+- Of a space it exports the tables `SPACE_EXPORT_TABLES` (`tenancy/spaceExportTables.ts`) names as exported. Every tenant
+  table is in exactly one class there, and `tenantExport.test.ts` fails for one without a class. The shared content of
+  the space is exported whole. Of `member_property_values` the archive holds the rows of the member who requested it.
+  Left out are what is addressed to one member (notifications, preferences, problems), the owner's agent work (run
+  steps, Semp threads, approval requests, grants, AI calls), secrets, technical state and the tables only a personal
+  tenant writes. The properties a module withholds from the other members (`registerSpaceOwnerOnlyProperties`) are
+  removed from the exported items, because an address can carry a key.
 - The archive (`formatVersion` 1, written with `yazl`) holds `account.json`, `tables/<t>.jsonl`,
-  `blobs/<blobId>` and `manifest.json`, which is written last and includes `missingBlobIds`. It is
-  stored at `<tenantId>/exports/<exportId>.zip`.
+  `blobs/<blobId>` and `manifest.json`, which is written last and includes `missingBlobIds`. The archive of a space holds
+  `space.json` (name, time zone, locale, creation time) and `members.json` (every membership in every state, with name
+  and address) instead of `account.json`. An archive is stored at `<tenantId>/exports/<exportId>.zip`.
 - On shutdown between entries, the job deletes the partial file, sets the row back to `pending` and
   requeues it. A failure marks the row `failed`. A `ready` export expires after seven days. Then it
   answers the same 404 as an unknown id, and `tenantExportExpirySweep` deletes it. The same sweep
-  marks an export still `pending` or `running` after 24 hours `failed` and deletes its partial
-  archive, so a worker that died mid-build does not block new exports.
+  marks an export still `pending` or `running` after 24 hours `failed`, so a worker that died mid-build does not
+  block new exports, and deletes whatever archive a failed export left behind.
+- An export of a space ends with the ownership of the member who requested it. A transfer marks a `pending` or `running`
+  export `failed` and expires a `ready` one, in its own transaction, after it has locked the memberships; a request for
+  an export holds its member's row `FOR SHARE`, so it commits first and is failed, or finds the new role and is refused.
+  A job whose export was ended while it ran, by a transfer or by the sweep, stores nothing, deletes its file and ends
+  without an error or a retry, also when a shutdown or an error interrupted it. A download that already streams goes on.
 
 ### Account deletion and purge
 
@@ -1167,12 +1191,20 @@ decides what is pushed is always their own, read in their personal tenant.
     a membership in and that are not `deleting`, one transaction per space in that space's scope, with the
     space row `FOR NO KEY UPDATE` (`tenancy/spaceMemberErasure.ts`). It deletes what exists for the user alone:
     their notifications with the push deliveries of those, notification preferences, app preferences, personal
-    property values and problems (`mail_oauth_states` cascades with the membership). A row that names the user as
+    property values, problems, stored responses of repeated requests (`idempotent_responses`) and rows of the change
+    log (`sync_changes`) (`mail_oauth_states` cascades with the membership). A row that names the user as
     the actor or owner of content (`agent_runs.actor_user_id`, `project_agent_guidance.owner_user_id`,
-    `space_invitations.invited_by`) names the space's `active` owner instead, and a decision or resolution by
-    the user (`approval_requests.decided_by`, `agent_guidance_drift_findings.resolved_by`) is cleared. Content
-    items carry no user key and stay. `tenant_exports` is written only in a personal tenant.
-    `spaceDeletion.test.ts` lists every key to `tenant_memberships` and fails when a new one needs a decision.
+    `space_invitations.invited_by`) names the space's `active` owner instead. So does `tenant_exports.requested_by`, and
+    the export, a failed one included, expires at once: nobody is shown it, and the next `tenantExportExpirySweep` finds
+    its file by the row and deletes both. A decision or resolution by the user
+    (`approval_requests.decided_by`, `agent_guidance_drift_findings.resolved_by`) and the actor of a credential access
+    (`credential_access_log.actor_id`) are cleared. The attribution of content (`items.created_by`, `items.last_edited_by`,
+    `docs.last_edited_by_user`) is cleared and the content stays. A decided approval request keeps the user id of its
+    actor in its payload, which records what was decided. An item that such a request, a step of a run or another
+    member's stored response recorded as its result keeps the ids it had. Such an id resolves to nobody once the
+    account is gone, and no name, address or personal value of the member is recorded with it. `spaceDeletion.test.ts` lists
+    every key to `tenant_memberships` and every tenant column whose name speaks of a user without such a key, and fails
+    when a new one needs a decision.
   - Finalisation, in one transaction:
     1. assert that no tenant row remains;
     2. refuse to go on while one of the users has an `active` membership, or any membership in a space that is

@@ -2,27 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../../i18n/index.js";
+import { cs, en, type Locale, type MessageKey } from "../../../i18n/messages.js";
 import { OperationError } from "../../../api/genericOperations.js";
 import {
   SpaceOwnershipPendingError,
   type AccountOperations,
   type TenantExport,
 } from "../../../api/accountOperations.js";
-import type { SpaceOperations } from "../../../api/spaceOperations.js";
-import { makeSpace, makeSpaceOperations } from "../../../test/fakeSpaceOperations.js";
+import type { Space, SpaceOperations } from "../../../api/spaceOperations.js";
+import { makeExport, makeMember, makeSpace, makeSpaceOperations } from "../../../test/fakeSpaceOperations.js";
 import { AccountPage } from "../AccountPage.js";
-
-function makeExport(overrides: Partial<TenantExport> = {}): TenantExport {
-  return {
-    id: "export-1",
-    status: "ready",
-    createdAt: "2026-10-18T10:00:00.000Z",
-    completedAt: "2026-10-18T10:05:00.000Z",
-    expiresAt: "2026-10-25T10:05:00.000Z",
-    byteSize: 2048,
-    ...overrides,
-  };
-}
 
 function makeOperations(overrides: Partial<AccountOperations> = {}): AccountOperations {
   return {
@@ -38,9 +27,10 @@ function renderPage(
   operations: AccountOperations,
   onAccountDeleted = vi.fn(),
   spaceOperations: SpaceOperations = makeSpaceOperations(),
+  locale: Locale = "en",
 ) {
   render(
-    <I18nProvider locale="en">
+    <I18nProvider locale={locale}>
       <AccountPage operations={operations} spaceOperations={spaceOperations} onAccountDeleted={onAccountDeleted} />
     </I18nProvider>,
   );
@@ -52,6 +42,14 @@ afterEach(() => {
 });
 
 describe("AccountPage exports", () => {
+  it("says that the content of shared spaces, the caller's own notes included, is not in the archive", async () => {
+    renderPage(makeOperations());
+
+    expect(
+      await screen.findByText(/The content of shared spaces is not in it, not even your own notes there\./),
+    ).toBeInTheDocument();
+  });
+
   it("requests an export and reloads the list", async () => {
     const listExports = vi
       .fn<() => Promise<TenantExport[]>>()
@@ -220,5 +218,136 @@ describe("AccountPage deletion", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The account could not be deleted: boom");
     expect(screen.queryByRole("link", { name: "Open spaces" })).not.toBeInTheDocument();
+  });
+});
+
+describe("AccountPage spaces before the deletion", () => {
+  const ME = makeMember({ userId: "u-me", role: "owner" });
+  const OTHER = makeMember({ userId: "u-other", role: "viewer" });
+  const LEFT = makeMember({ userId: "u-left", state: "left" });
+  const REMOVED = makeMember({ userId: "u-removed", state: "removed" });
+  const HOME = makeSpace({ id: "s-home", name: "Home" });
+  const NOTES = makeSpace({ id: "s-notes", name: "Notes" });
+  const TRIP = makeSpace({ id: "s-trip", name: "Trip" });
+  const CLUB = makeSpace({ id: "s-club", name: "Club", role: "editor" });
+
+  const UNNAMED: readonly MessageKey[] = ["account.delete.spaces.aloneUnnamed", "account.delete.spaces.sharedUnnamed"];
+
+  function deleteSection(title = "Delete account") {
+    return within(screen.getByRole("heading", { name: title }).closest("section")!);
+  }
+
+  it("reads the spaces again after a refusal, so a space somebody joined meanwhile is no longer deleted with it", async () => {
+    const listMembers = vi
+      .fn<SpaceOperations["listMembers"]>()
+      .mockResolvedValueOnce([ME])
+      .mockResolvedValue([ME, OTHER]);
+    const deleteAccount = vi.fn(async () => {
+      throw new SpaceOwnershipPendingError([HOME.id], 409);
+    });
+    renderPage(
+      makeOperations({ deleteAccount }),
+      vi.fn(),
+      makeSpaceOperations({ listSpaces: vi.fn(async () => [HOME]), listMembers }),
+    );
+    expect(await screen.findByText(en["account.delete.spaces.alone"])).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+
+    expect(await screen.findByText(en["account.delete.spaces.shared"])).toBeInTheDocument();
+    expect(screen.queryByText(en["account.delete.spaces.alone"])).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", en, "Delete account"],
+    ["cs", cs, "Smazat účet"],
+  ] as const)(
+    "names in %s the spaces deleted with the account and the ones that block it, and no space of somebody else",
+    async (locale, messages, title) => {
+      const members = { [HOME.id]: [ME, LEFT, REMOVED], [NOTES.id]: [ME], [TRIP.id]: [ME, OTHER, LEFT] };
+      const spaceOperations = makeSpaceOperations({
+        listSpaces: vi.fn(async () => [CLUB, HOME, NOTES, TRIP]),
+        listMembers: vi.fn(async (spaceId: string) => members[spaceId] ?? []),
+      });
+      const operations = makeOperations();
+      renderPage(operations, vi.fn(), spaceOperations, locale);
+      const section = deleteSection(title);
+
+      const alone = await section.findByText(messages["account.delete.spaces.alone"]);
+      const namesAfter = (text: HTMLElement) =>
+        [...(text.nextElementSibling?.querySelectorAll("li") ?? [])].map((entry) => entry.textContent);
+      expect(namesAfter(alone)).toEqual(["Home", "Notes"]);
+      expect(namesAfter(section.getByText(messages["account.delete.spaces.shared"]))).toEqual(["Trip"]);
+      expect(section.getByRole("link", { name: messages["account.delete.spacesPending.open"] })).toHaveAttribute(
+        "href",
+        "?page=spaces",
+      );
+      expect(section.getByText(messages["account.delete.spaces.joined"])).toBeInTheDocument();
+      expect(section.queryByText("Club")).not.toBeInTheDocument();
+      for (const key of UNNAMED) expect(section.queryByText(messages[key])).not.toBeInTheDocument();
+      expect(operations.deleteAccount).not.toHaveBeenCalled();
+    },
+  );
+
+  it("says only what stays in other people's spaces when the caller owns none", async () => {
+    renderPage(makeOperations(), vi.fn(), makeSpaceOperations({ listSpaces: vi.fn(async () => [CLUB]) }));
+    const section = deleteSection();
+
+    await waitFor(() => expect(section.queryByText(en[UNNAMED[0]!])).not.toBeInTheDocument());
+    expect(section.getByText(en["account.delete.spaces.joined"])).toBeInTheDocument();
+    expect(section.queryByText(en["account.delete.spaces.alone"])).not.toBeInTheDocument();
+    expect(section.queryByText(en["account.delete.spaces.shared"])).not.toBeInTheDocument();
+    expect(section.queryByRole("link", { name: "Open spaces" })).not.toBeInTheDocument();
+  });
+
+  const refused = async () => {
+    throw new OperationError("retryable", "down", 500);
+  };
+
+  it.each([
+    ["the spaces", { listSpaces: vi.fn(refused) }],
+    [
+      "the members of one space",
+      {
+        listSpaces: vi.fn(async () => [HOME, TRIP]),
+        listMembers: vi.fn(async (spaceId: string) => (spaceId === TRIP.id ? refused() : [ME])),
+      },
+    ],
+  ] satisfies [string, Partial<SpaceOperations>][])(
+    "says the same without names when %s cannot be read, and still deletes the account",
+    async (_label, overrides) => {
+      const operations = makeOperations();
+      const { onAccountDeleted } = renderPage(operations, vi.fn(), makeSpaceOperations(overrides));
+      const lastRead = "listMembers" in overrides ? overrides.listMembers : overrides.listSpaces;
+      await waitFor(() => expect(lastRead).toHaveBeenCalledTimes("listMembers" in overrides ? 2 : 1));
+      const section = deleteSection();
+
+      await userEvent.type(section.getByLabelText("Password"), "pw");
+      for (const key of [...UNNAMED, "account.delete.spaces.joined"] as const) {
+        expect(section.getByText(en[key])).toBeInTheDocument();
+      }
+      expect(section.getByRole("link", { name: "Open spaces" })).toHaveAttribute("href", "?page=spaces");
+      expect(section.queryByText("Home")).not.toBeInTheDocument();
+      expect(section.queryByRole("alert")).not.toBeInTheDocument();
+
+      await userEvent.click(section.getByRole("button", { name: "Delete my account" }));
+
+      await waitFor(() => expect(onAccountDeleted).toHaveBeenCalledTimes(1));
+      expect(operations.deleteAccount).toHaveBeenCalledExactlyOnceWith("pw");
+    },
+  );
+
+  it("says the same without names while the spaces are being read", async () => {
+    let answer: (spaces: Space[]) => void = () => undefined;
+    const listSpaces = vi.fn(() => new Promise<Space[]>((resolve) => (answer = resolve)));
+    renderPage(makeOperations(), vi.fn(), makeSpaceOperations({ listSpaces, listMembers: vi.fn(async () => [ME]) }));
+    const section = deleteSection();
+
+    for (const key of UNNAMED) expect(section.getByText(en[key])).toBeInTheDocument();
+    answer([HOME]);
+
+    expect(await section.findByText("Home")).toBeInTheDocument();
+    for (const key of UNNAMED) expect(section.queryByText(en[key])).not.toBeInTheDocument();
   });
 });

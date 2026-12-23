@@ -1,3 +1,4 @@
+import "../domainWriteHooks.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,9 +8,10 @@ import { inflateRawSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { escapeIdentifier, type Pool, type PoolClient, type QueryResult } from "pg";
 import { z } from "zod";
-import { runInTenant } from "@alldots/shared";
+import { runAsSystem, runDetachedAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
+import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { createBlob } from "../blobs/blobsStore.js";
 import { ingestUploadedFile } from "../blobs/fileUploadStore.js";
@@ -18,6 +20,8 @@ import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { storeCredential } from "../credentials/externalCredentialsStore.js";
 import { getOrCreateTenantDataKey } from "../credentials/tenantKeysStore.js";
 import { withTransaction } from "../db/pool.js";
+import { mutateDocWithClient } from "../docs/docPersistence.js";
+import { getOrCreateDoc } from "../docs/docsStore.js";
 import { insertItemOrigins } from "../inbox/itemOriginsStore.js";
 import { replaceCoverCandidates } from "../library/coverCandidatesStore.js";
 import { LocalFsBlobStorageWriter, MaxBytesExceededError, type BlobStorageWriter } from "../mail/blobStorage.js";
@@ -25,16 +29,37 @@ import { ingestEmailMessage } from "../mail/ingest.js";
 import { ensureMailAccountSyncState, recordGraphSubscriptionRegistration } from "../mail/mailAccountSyncStateStore.js";
 import { resolveMailModuleIds } from "../mail/mailModuleIds.js";
 import { createMailThread, reassignThread } from "../mail/mailMessageMetaStore.js";
+import { copyMcpServerToSpace } from "../mcp/mcpServerSpaceCopy.js";
+import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
+import { writeNotification } from "../notifications/notify.js";
+import { createHeartbeat } from "../scheduler/schedulerStore.js";
+import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { raiseProblem } from "../semp/sempProblemsStore.js";
+import { createSpace } from "../tenancy/createSpace.js";
 import { logger } from "../tenancy/logger.js";
+import { activateMembership, lockSpaceMemberships, setMembershipRole } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
+import { deleteSpace } from "../tenancy/spaceDeletion.js";
+import { SPACE_EXPORT_TABLES } from "../tenancy/spaceExportTables.js";
+import { leaveSpace, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import {
   EXPORT_EXCLUDED_TABLES,
   handleTenantExportExpirySweepTask,
   handleTenantExportTask,
   type TenantExportStorages,
 } from "../tenancy/tenantExportJob.js";
-import { markTenantExportFailed, markTenantExportRunning, requestTenantExport } from "../tenancy/tenantExportsStore.js";
+import { handleTenantPurgeTask } from "../tenancy/tenantPurgeJob.js";
+import {
+  getDownloadableTenantExport,
+  listTenantExports,
+  markTenantExportFailed,
+  markTenantExportReady,
+  markTenantExportRunning,
+  requestTenantExport,
+} from "../tenancy/tenantExportsStore.js";
+import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
 import {
   createRuntimeRolePool,
   createTestTenant,
@@ -221,15 +246,18 @@ function archivePath(tenantId: string, exportId: string): string {
   return join(filesDir, `${tenantId}/exports/${exportId}.zip`);
 }
 
-async function expectedTableNames(): Promise<string[]> {
+async function tenantTables(): Promise<string[]> {
   const { rows } = await adminPool.query<{ relname: string }>(
     `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
-        AND obj_description(c.oid, 'pg_class') = 'alldots:tenancy=tenant'
-      ORDER BY 1`,
+        AND obj_description(c.oid, 'pg_class') = 'alldots:tenancy=tenant'`,
   );
+  return rows.map((row) => row.relname).sort();
+}
+
+async function expectedTableNames(): Promise<string[]> {
   const excluded: readonly string[] = EXPORT_EXCLUDED_TABLES;
-  return rows.map((row) => row.relname).filter((name) => !excluded.includes(name));
+  return (await tenantTables()).filter((name) => !excluded.includes(name));
 }
 
 describe("tenant data export (issue #1043)", () => {
@@ -811,17 +839,13 @@ describe("tenant data export (issue #1043)", () => {
       controller.abort();
       return readMailBlob(key, range);
     });
-    // Stands for a concurrent writer that moves the row on inside the partial-file delete; no production path does this today.
-    const deleteFile = filesStorage.delete.bind(filesStorage);
-    vi.spyOn(filesStorage, "delete").mockImplementation(async (key) => {
-      await adminPool.query("UPDATE tenant_exports SET status = 'failed' WHERE id = $1", [exportId]);
-      await deleteFile(key);
-    });
-    const logError = vi.spyOn(logger, "error").mockImplementation(() => {});
-
-    await expect(runExport(tenantA, exportId, { abortSignal: controller.signal })).rejects.toThrow(
-      "marking a running tenant export pending",
-    );
+    // The queue refuses the job, as when its schema is missing.
+    await adminPool.query("ALTER SCHEMA graphile_worker RENAME TO graphile_worker_away");
+    try {
+      await expect(runExport(tenantA, exportId, { abortSignal: controller.signal })).rejects.toThrow("graphile_worker");
+    } finally {
+      await adminPool.query("ALTER SCHEMA graphile_worker_away RENAME TO graphile_worker");
+    }
 
     expect((await exportRow(exportId))?.status).toBe("failed");
     expect(existsSync(archivePath(tenantA, exportId))).toBe(false);
@@ -829,10 +853,47 @@ describe("tenant data export (issue #1043)", () => {
       CORE_TASK_NAMES.TENANT_EXPORT,
     ]);
     expect(rows).toEqual([]);
+  });
+
+  it("rethrows the error that failed the export when marking it failed does not succeed either", async () => {
+    await seedTenant(tenantA);
+    const exportId = await requestExportIn(tenantA);
+    const buildError = new Error("disk full");
+    vi.spyOn(filesStorage, "writeStream").mockRejectedValue(buildError);
+    const logError = vi.spyOn(logger, "error").mockImplementation(() => {});
+    // The database refuses the status, as when it cannot be reached.
+    await adminPool.query(
+      "ALTER TABLE tenant_exports ADD CONSTRAINT refuses_failed_probe CHECK (status <> 'failed') NOT VALID",
+    );
+    try {
+      await expect(runExport(tenantA, exportId)).rejects.toBe(buildError);
+    } finally {
+      await adminPool.query("ALTER TABLE tenant_exports DROP CONSTRAINT refuses_failed_probe");
+    }
+
+    expect((await exportRow(exportId))?.status).toBe("running");
     expect(logError).toHaveBeenCalledWith(
-      { errorName: "Error", exportId },
+      expect.objectContaining({ exportId }),
       "Marking a tenant export failed did not succeed",
     );
+  });
+
+  it("deletes its file and ends without an error when the sweep failed the export while it was built", async () => {
+    await seedTenant(tenantA);
+    const exportId = await requestExportIn(tenantA);
+    const write = filesStorage.writeStream.bind(filesStorage);
+    vi.spyOn(filesStorage, "writeStream").mockImplementationOnce(async (key, source, options) => {
+      await adminPool.query("UPDATE tenant_exports SET created_at = created_at - interval '25 hours' WHERE id = $1", [
+        exportId,
+      ]);
+      await runDetachedAsSystem("test", () => handleTenantExportExpirySweepTask(pool, filesStorage));
+      return write(key, source, options);
+    });
+
+    await expect(runExport(tenantA, exportId)).resolves.toBeUndefined();
+
+    expect((await exportRow(exportId))?.status).toBe("failed");
+    expect(existsSync(archivePath(tenantA, exportId))).toBe(false);
   });
 
   it("leaves an export that is not pending, and an unknown id, untouched", async () => {
@@ -971,6 +1032,538 @@ describe("tenant data export (issue #1043)", () => {
 
       expect(await exportRow(oldFailed)).toBeUndefined();
       expect((await exportRow(recentFailed))?.status).toBe("failed");
+    });
+  });
+
+  describe("of a space", () => {
+    interface Person {
+      userId: string;
+      tenantId: string;
+      email: string;
+    }
+
+    interface Space {
+      id: string;
+      owner: Person;
+      editor: Person;
+    }
+
+    async function newPerson(): Promise<Person> {
+      const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
+      const email = `${randomUUID()}@example.com`;
+      const user = await createUser(adminPool, { email, passwordHash: "unused", tenantId });
+      await provisionTenant(pool, tenantId);
+      return { userId: user.id, tenantId, email };
+    }
+
+    async function newSpace(): Promise<Space> {
+      const owner = await newPerson();
+      const editor = await newPerson();
+      const id = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+      await joinSpace(id, editor, "editor");
+      return { id, owner, editor };
+    }
+
+    const joinSpace = (spaceId: string, person: Person, role: "editor" | "viewer"): Promise<void> =>
+      runAsSystem("test", () =>
+        withTransaction(pool, (client) => activateMembership(client, spaceId, person.userId, role)),
+      );
+
+    /** As a route of the owner's level runs. */
+    const asOwner = <T>(space: Space, person: Person, fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+      runInSpace(space.id, { userId: person.userId, role: "owner", ownerOnly: true }, () => withTransaction(pool, fn));
+
+    const requestAs = async (space: Space, person: Person): Promise<string> =>
+      (await asOwner(space, person, (client) => requestTenantExport(client, person.userId))).export.id;
+
+    const listAs = async (space: Space, person: Person) =>
+      asOwner(space, person, (client) => listTenantExports(client, person.userId));
+
+    /** Out of the scope of the job, when it runs while the job writes. */
+    const transfer = (space: Space): Promise<void> =>
+      runDetachedAsSystem("test", () =>
+        transferSpaceOwnership(pool, {
+          spaceId: space.id,
+          actorUserId: space.owner.userId,
+          newOwnerUserId: space.editor.userId,
+        }),
+      );
+
+    const downloadable = (space: Space, exportId: string) =>
+      runInTenant(space.id, () => getDownloadableTenantExport(pool, exportId));
+
+    it("has every tenant table in exactly one class", async () => {
+      const classified = Object.values(SPACE_EXPORT_TABLES).flat();
+      expect([...classified].sort()).toEqual(await tenantTables());
+
+      await adminPool.query("CREATE TABLE export_probe (tenant_id uuid)");
+      try {
+        await adminPool.query("COMMENT ON TABLE export_probe IS 'alldots:tenancy=tenant'");
+        expect((await tenantTables()).filter((name) => !(classified as string[]).includes(name))).toEqual([
+          "export_probe",
+        ]);
+      } finally {
+        await adminPool.query("DROP TABLE export_probe");
+      }
+    });
+
+    it("holds the shared content and the owner's own values, and nothing of another member or of a secret", async () => {
+      const space = await newSpace();
+      const { owner, editor } = space;
+      const viewer = await newPerson();
+      await joinSpace(space.id, viewer, "viewer");
+      const formerMember = await newPerson();
+      await joinSpace(space.id, formerMember, "viewer");
+      await runAsSystem("test", () => leaveSpace(pool, space.id, formerMember.userId));
+      const databases = {
+        events: await databaseIdIn(space.id, EVENTS_MODULE_ID),
+        files: await databaseIdIn(space.id, "files"),
+        projects: await databaseIdIn(space.id, PROJECTS_MODULE_ID),
+        transcripts: await databaseIdIn(space.id, TRANSCRIPTS_MODULE_ID),
+        personalServers: await databaseIdIn(owner.tenantId, MCP_SERVERS_MODULE_ID),
+      };
+      const chokePoint = createChokePoint(pool);
+      const as = <T>(person: Person, role: SpaceMemberRole, fn: () => Promise<T>): Promise<T> =>
+        runInSpace(space.id, { userId: person.userId, role }, fn);
+
+      const fileContent = `space-file-${randomUUID()}`;
+      const shared = await as(editor, "editor", async () => {
+        const event = await chokePoint.createItem({
+          databaseId: databases.events,
+          properties: { name: "Dinner", date: "2026-12-24" },
+        });
+        const transcript = await chokePoint.createItem({
+          databaseId: databases.transcripts,
+          properties: { name: "Minutes" },
+        });
+        const project = await chokePoint.createItem({ databaseId: databases.projects, properties: { name: "Garden" } });
+        const transcriptProperty = (await chokePoint.listProperties(databases.events)).find(
+          (property) => property.key === "transcript",
+        );
+        if (!transcriptProperty) throw new Error("no 'transcript' property on Events");
+        const relation = await chokePoint.createRelation({
+          relationPropertyId: transcriptProperty.id,
+          callerItemId: event.id,
+          targetItemId: transcript.id,
+        });
+        const { blob } = await ingestUploadedFile(pool, {
+          filesDatabaseId: databases.files,
+          filename: "plan.txt",
+          contentType: "text/plain",
+          source: Readable.from([fileContent]),
+          storageKeyPrefix: "files",
+          maxBytes: 1024,
+          storage: filesStorage,
+        });
+        const docId = await withTransaction(pool, async (client) => {
+          const doc = await getOrCreateDoc(client, project.id, "page");
+          await mutateDocWithClient(client, doc.id, "user", (ydoc) => ydoc.getText("probe").insert(0, "text"));
+          return doc.id;
+        });
+        return {
+          eventId: event.id,
+          transcriptId: transcript.id,
+          projectId: project.id,
+          relationId: relation.id,
+          blobId: blob.id,
+          docId,
+        };
+      });
+
+      const ownValues = { privateNote: "OWNER-NOTE", alertMinutes: 15, response: "accepted" };
+      const editorValues = { privateNote: "EDITOR-NOTE", alertMinutes: 4567, response: "declined" };
+      for (const [person, role, values] of [
+        [owner, "owner", ownValues],
+        [editor, "editor", editorValues],
+      ] as const) {
+        await as(person, role, () =>
+          chokePoint.setPersonalValues({ itemId: shared.eventId, values }, person.userId, person.userId, {
+            writerKind: "user",
+          }),
+        );
+      }
+
+      const { heartbeatId, runId } = await runInTenant(space.id, () =>
+        withTransaction(pool, async (client) => {
+          const heartbeat = await createHeartbeat(client, {
+            projectItemId: shared.projectId,
+            name: "Weekly look",
+            rule: { kind: "interval", minutes: 5 },
+            actionId: "runAgent",
+          });
+          const run = await createAgentRun(client, {
+            triggeredBy: "user",
+            task: "RUN-TASK",
+            userId: owner.userId,
+          });
+          for (const person of [owner, editor]) {
+            await writeNotification(client, {
+              userId: person.userId,
+              kind: NOTIFICATION_KINDS[0],
+              titleParams: { toolName: "NOTIFICATION-PROBE" },
+              linkHref: null,
+              sourceTable: "agent_runs",
+              sourceId: run.id,
+              transitionInstance: randomUUID(),
+            });
+          }
+          await raiseProblem(client, {
+            userId: editor.userId,
+            category: "transcription",
+            kind: "transcriptionFailed",
+            severity: "warning",
+            sourceTable: "agent_runs",
+            sourceId: run.id,
+            dedupeKey: "PROBLEM-PROBE",
+            occurrenceKey: run.id,
+          });
+          return { heartbeatId: heartbeat.id, runId: run.id };
+        }),
+      );
+
+      const serverId = await runInTenant(owner.tenantId, () =>
+        withTransaction(pool, async (client) => {
+          const server = await createItemWithClient(client, {
+            databaseId: databases.personalServers,
+            properties: {
+              name: "Tools",
+              active: true,
+              connectionConfig: { transport: "http", url: "https://mcp.example.com/ADDRESS-PROBE" },
+            },
+          });
+          await storeCredential(client, {
+            itemId: server.id,
+            credentialType: "api_key",
+            plaintext: "CREDENTIAL-PROBE",
+          });
+          return server.id;
+        }),
+      );
+      const { mcpServerItemId } = await copyMcpServerToSpace(pool, {
+        userId: owner.userId,
+        mcpServerItemId: serverId,
+        spaceId: space.id,
+      });
+      const { rows: stored } = await adminPool.query<{ ciphertext: string; connection: string }>(
+        `SELECT encode(c.ciphertext, 'hex') AS ciphertext, i.properties ->> 'connectionConfig' AS connection
+           FROM items i JOIN external_credentials c ON c.item_id = i.id WHERE i.id = $1`,
+        [mcpServerItemId],
+      );
+      expect(stored[0]?.connection).toContain("ADDRESS-PROBE");
+
+      const exportId = await requestAs(space, owner);
+      await runExport(space.id, exportId);
+
+      expect((await exportRow(exportId))?.status).toBe("ready");
+      const entries = readZip(readFileSync(archivePath(space.id, exportId)));
+      const linesOf = (table: string): Record<string, unknown>[] => {
+        const file = entries.get(`tables/${table}.jsonl`);
+        if (!file) throw new Error(`no '${table}' in the archive`);
+        return file
+          .toString("utf8")
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => z.record(z.string(), z.unknown()).parse(JSON.parse(line)));
+      };
+      const idsOf = (table: string): unknown[] => linesOf(table).map((row) => row.id);
+
+      const tables = [...SPACE_EXPORT_TABLES.sharedContent, ...SPACE_EXPORT_TABLES.requesterValues].sort();
+      expect([...entries.keys()].sort()).toEqual(
+        [
+          "space.json",
+          "members.json",
+          "manifest.json",
+          ...tables.map((name) => `tables/${name}.jsonl`),
+          `blobs/${shared.blobId}`,
+        ].sort(),
+      );
+      const manifest = manifestSchema.parse(JSON.parse(entries.get("manifest.json")!.toString("utf8")));
+      expect(manifest.tables.map((table) => table.name)).toEqual(tables);
+      for (const table of manifest.tables) {
+        expect(table.rowCount, table.name).toBe(linesOf(table.name).length);
+        if (table.name === "member_property_values") continue;
+        // The name comes from `SPACE_EXPORT_TABLES` and is quoted by escapeIdentifier.
+        const { rows } = await adminPool.query<{ count: string }>(
+          `SELECT count(*)::text AS count FROM ${escapeIdentifier(table.name)} WHERE tenant_id = $1`,
+          [space.id],
+        );
+        expect(table.rowCount, table.name).toBe(Number(rows[0]?.count));
+      }
+
+      expect(JSON.parse(entries.get("space.json")!.toString("utf8"))).toEqual({
+        name: "Family",
+        timezone: expect.any(String),
+        locale: "cs",
+        createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+      });
+      const memberOf = (person: Person, role: SpaceMemberRole, state = "active") => ({
+        userId: person.userId,
+        displayName: null,
+        email: person.email,
+        role,
+        state,
+      });
+      expect(JSON.parse(entries.get("members.json")!.toString("utf8"))).toEqual([
+        memberOf(owner, "owner"),
+        memberOf(editor, "editor"),
+        memberOf(viewer, "viewer"),
+        memberOf(formerMember, "viewer", "left"),
+      ]);
+
+      expect(idsOf("items")).toEqual(
+        expect.arrayContaining([shared.eventId, shared.transcriptId, shared.projectId, mcpServerItemId]),
+      );
+      expect(idsOf("item_relations")).toContain(shared.relationId);
+      expect(idsOf("docs")).toContain(shared.docId);
+      expect(idsOf("project_heartbeats")).toContain(heartbeatId);
+      expect(idsOf("agent_runs")).toContain(runId);
+      expect(entries.get(`blobs/${shared.blobId}`)?.toString("utf8")).toBe(fileContent);
+
+      const values = linesOf("member_property_values");
+      expect(values.map((row) => row.value)).toEqual(expect.arrayContaining(Object.values(ownValues)));
+      expect(values.map((row) => row.user_id)).toEqual(values.map(() => owner.userId));
+
+      const server = linesOf("items").find((row) => row.id === mcpServerItemId);
+      expect(server?.properties).toMatchObject({ name: "Tools", active: true });
+      expect(server?.properties).not.toHaveProperty("connectionConfig");
+      const everything = [...entries.values()].map((bytes) => bytes.toString("utf8")).join("\n");
+      expect(everything).toContain("OWNER-NOTE");
+      for (const withheld of [
+        "EDITOR-NOTE",
+        // As JSON writes the value; the digits alone may occur in an id.
+        ": 4567",
+        "NOTIFICATION-PROBE",
+        "PROBLEM-PROBE",
+        "ADDRESS-PROBE",
+        "CREDENTIAL-PROBE",
+        stored[0]!.ciphertext,
+      ]) {
+        expect(everything, withheld).not.toContain(withheld);
+      }
+    });
+
+    describe("ended by a transfer of the ownership", () => {
+      /** Transfers the space while the job writes the archive. */
+      function transferWhileWriting(space: Space, then: () => void = () => {}): void {
+        const write = filesStorage.writeStream.bind(filesStorage);
+        vi.spyOn(filesStorage, "writeStream").mockImplementationOnce(async (key, source, options) => {
+          await transfer(space);
+          then();
+          return write(key, source, options);
+        });
+      }
+
+      /** A shutdown stops the build, and the space is transferred before the job queues the export again. */
+      function transferAfterInterruption(space: Space, controller: AbortController): void {
+        const write = filesStorage.writeStream.bind(filesStorage);
+        vi.spyOn(filesStorage, "writeStream").mockImplementationOnce((key, source, options) => {
+          controller.abort();
+          return write(key, source, options);
+        });
+        const deleteFile = filesStorage.delete.bind(filesStorage);
+        vi.spyOn(filesStorage, "delete").mockImplementationOnce(async (key) => {
+          await transfer(space);
+          await deleteFile(key);
+        });
+      }
+
+      const expectEndedQuietly = async (space: Space, exportId: string): Promise<void> => {
+        expect(await exportRow(exportId)).toMatchObject({ status: "failed", storage_key: null });
+        expect(existsSync(archivePath(space.id, exportId))).toBe(false);
+        expect(await readJobPayloadsByIdentifier(adminPool, CORE_TASK_NAMES.TENANT_EXPORT)).toEqual([]);
+      };
+
+      it("fails a pending export, whose job then does nothing", async () => {
+        const space = await newSpace();
+        const exportId = await requestAs(space, space.owner);
+
+        await transfer(space);
+
+        expect((await exportRow(exportId))?.status).toBe("failed");
+        const write = vi.spyOn(filesStorage, "writeStream");
+        await expect(runExport(space.id, exportId)).resolves.toBeUndefined();
+        expect(write).not.toHaveBeenCalled();
+        expect((await exportRow(exportId))?.status).toBe("failed");
+      });
+
+      it.each([
+        ["finishes the archive", () => {}, "Tenant export was ended while it was built"],
+        [
+          "hits an error",
+          () => {
+            throw new Error("disk full");
+          },
+          "Tenant export failed after it had been ended",
+        ],
+      ] as const)(
+        "fails a running export, whose job then deletes its file and ends quietly when it %s",
+        async (_label, then, logged) => {
+          const space = await newSpace();
+          const exportId = await requestAs(space, space.owner);
+          await adminPool.query("SELECT graphile_worker.remove_job($1)", [`tenantExport:${exportId}`]);
+          transferWhileWriting(space, then);
+          const deleteFile = vi.spyOn(filesStorage, "delete");
+          const log = vi.spyOn(logger, "info");
+
+          await expect(runExport(space.id, exportId)).resolves.toBeUndefined();
+
+          expect(deleteFile).toHaveBeenCalledWith(`${space.id}/exports/${exportId}.zip`);
+          expect(log).toHaveBeenCalledWith(expect.objectContaining({ exportId }), logged);
+          await expectEndedQuietly(space, exportId);
+        },
+      );
+
+      it("does not queue a running export again that a shutdown interrupted", async () => {
+        const space = await newSpace();
+        const exportId = await requestAs(space, space.owner);
+        await adminPool.query("SELECT graphile_worker.remove_job($1)", [`tenantExport:${exportId}`]);
+        const controller = new AbortController();
+        transferAfterInterruption(space, controller);
+        const log = vi.spyOn(logger, "info");
+
+        await expect(runExport(space.id, exportId, { abortSignal: controller.signal })).resolves.toBeUndefined();
+
+        expect(log).toHaveBeenCalledWith({ exportId }, "Tenant export interrupted by shutdown after it had been ended");
+        await expectEndedQuietly(space, exportId);
+      });
+
+      it("expires an export whose job stores its result while the transfer waits", async () => {
+        const space = await newSpace();
+        const exportId = await requestAs(space, space.owner);
+        const inSpace = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+          runInTenant(space.id, () => withTransaction(pool, fn));
+        await inSpace((client) => markTenantExportRunning(client, exportId));
+
+        const { waited, outcome } = await actWhileHeld(
+          adminPool,
+          inSpace,
+          (client) => markTenantExportReady(client, exportId, { storageKey: "unused", byteSize: 1 }),
+          () => transfer(space),
+        );
+
+        expect(waited).toBe(true);
+        expect(outcome.status).toBe("fulfilled");
+        expect((await exportRow(exportId))?.status).toBe("ready");
+        expect(await downloadable(space, exportId)).toBeNull();
+      });
+
+      it("leaves the partial archive of a worker that died to the next sweep", async () => {
+        const space = await newSpace();
+        const exportId = await requestAs(space, space.owner);
+        await runInTenant(space.id, () => withTransaction(pool, (client) => markTenantExportRunning(client, exportId)));
+        const partial = archivePath(space.id, exportId);
+        mkdirSync(dirname(partial), { recursive: true });
+        writeFileSync(partial, "partial");
+
+        await transfer(space);
+        await handleTenantExportExpirySweepTask(pool, filesStorage);
+
+        expect((await exportRow(exportId))?.status).toBe("failed");
+        expect(existsSync(partial)).toBe(false);
+      });
+
+      it("expires a ready export at once, and the sweep deletes its row and file", async () => {
+        const space = await newSpace();
+        const exportId = await requestAs(space, space.owner);
+        await runExport(space.id, exportId);
+        expect(await downloadable(space, exportId)).not.toBeNull();
+
+        await transfer(space);
+
+        expect(await downloadable(space, exportId)).toBeNull();
+        expect(existsSync(archivePath(space.id, exportId))).toBe(true);
+        await handleTenantExportExpirySweepTask(pool, filesStorage);
+        expect(await exportRow(exportId)).toBeUndefined();
+        expect(existsSync(archivePath(space.id, exportId))).toBe(false);
+      });
+
+      it("leaves a failed and an expired export as they are", async () => {
+        const space = await newSpace();
+        const expired = await requestAs(space, space.owner);
+        await runExport(space.id, expired);
+        // Nothing in production moves an expiry into the past.
+        await adminPool.query("UPDATE tenant_exports SET expires_at = now() - interval '1 hour' WHERE id = $1", [
+          expired,
+        ]);
+        const failed = await requestAs(space, space.owner);
+        await runInTenant(space.id, () =>
+          withTransaction(pool, async (client) => {
+            await markTenantExportRunning(client, failed);
+            await markTenantExportFailed(client, failed);
+          }),
+        );
+        const before = [await exportRow(expired), await exportRow(failed)];
+
+        await transfer(space);
+
+        expect([await exportRow(expired), await exportRow(failed)]).toEqual(before);
+      });
+
+      it("is refused to a request that waited for the transfer", async () => {
+        const space = await newSpace();
+        const { waited, outcome } = await actWhileHeld(
+          adminPool,
+          (fn) => runAsSystem("test", () => withTransaction(pool, fn)),
+          async (client) => {
+            await lockSpaceMemberships(client, space.id, [space.owner.userId, space.editor.userId]);
+            await setMembershipRole(client, space.id, space.owner.userId, "editor");
+            await setMembershipRole(client, space.id, space.editor.userId, "owner");
+          },
+          () => requestAs(space, space.owner),
+        );
+
+        expect(waited).toBe(true);
+        expect(outcome).toMatchObject({
+          status: "rejected",
+          reason: { status: 403, code: "space_owner_required" },
+        });
+        expect(await listAs(space, space.editor)).toEqual([]);
+      });
+
+      it("fails the export of a request that commits first", async () => {
+        const space = await newSpace();
+        let exportId = "";
+        const { waited, outcome } = await actWhileHeld(
+          adminPool,
+          (fn) => asOwner(space, space.owner, fn),
+          async (client) => {
+            exportId = (await requestTenantExport(client, space.owner.userId)).export.id;
+          },
+          () => transfer(space),
+        );
+
+        expect(waited).toBe(true);
+        expect(outcome.status).toBe("fulfilled");
+        expect((await exportRow(exportId))?.status).toBe("failed");
+      });
+
+      it("shows the new owner an empty list and gives them an export of their own", async () => {
+        const space = await newSpace();
+        const ready = await requestAs(space, space.owner);
+        await runExport(space.id, ready);
+        const pending = await requestAs(space, space.owner);
+        expect((await listAs(space, space.owner)).map((row) => row.id)).toEqual([pending, ready]);
+
+        await transfer(space);
+
+        expect(await listAs(space, space.editor)).toEqual([]);
+        const own = await requestAs(space, space.editor);
+        expect([ready, pending]).not.toContain(own);
+        await runExport(space.id, own);
+        expect(await listAs(space, space.editor)).toEqual([expect.objectContaining({ id: own, status: "ready" })]);
+      });
+    });
+
+    it("is removed with the space, its row and its file", async () => {
+      const space = await newSpace();
+      const exportId = await requestAs(space, space.owner);
+      await runExport(space.id, exportId);
+
+      await deleteSpace(pool, { spaceId: space.id, actorUserId: space.owner.userId, confirmName: "Family" });
+      await handleTenantPurgeTask(pool, { files: filesDir, mailAttachments: mailDir });
+
+      expect(await exportRow(exportId)).toBeUndefined();
+      expect(existsSync(archivePath(space.id, exportId))).toBe(false);
     });
   });
 });

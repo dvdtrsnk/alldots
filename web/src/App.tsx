@@ -51,7 +51,7 @@ export interface AdminRoute {
   operations: AdminOperations;
 }
 
-/** Present only when the composition root routed to the caller's account page (issue #1083). `spaceOperations` names the spaces a refused deletion still owns. */
+/** Present only when the composition root routed to the caller's account page. `spaceOperations` names the spaces a deletion of the account concerns. */
 export interface AccountRoute {
   operations: AccountOperations;
   spaceOperations: SpaceOperations;

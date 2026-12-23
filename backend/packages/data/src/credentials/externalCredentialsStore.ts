@@ -108,6 +108,12 @@ export async function recordCredentialAccess(pool: Pool, input: DecryptCredentia
   await insertAccessLogRow(pool, input);
 }
 
+/** Clears `actor_id` of the access-log entries of the tenant in scope that name the user; returns how many. */
+export async function clearCredentialAccessActor(client: Queryable, userId: string): Promise<number> {
+  const result = await client.query("UPDATE credential_access_log SET actor_id = NULL WHERE actor_id = $1", [userId]);
+  return result.rowCount ?? 0;
+}
+
 /**
  * The only function that decrypts a credential. Every attempt is logged to `credential_access_log` before
  * decrypting, on the `client` it is given: a failed decrypt stays on record when `client` is the pool or the

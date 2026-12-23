@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { I18nProvider } from "../../../i18n/index.js";
+import { I18nProvider, type Locale } from "../../../i18n/index.js";
 import { OperationError } from "../../../api/genericOperations.js";
 import type { AdminAccountSummary, AdminOperations } from "../../../api/adminOperations.js";
 import { AccountsPanel } from "../AccountsPanel.js";
@@ -44,9 +44,9 @@ function stubOperations(overrides: Partial<AdminOperations> = {}): AdminOperatio
 /** The signed-in admin: never a row the panel offers Delete on. */
 const CURRENT_USER_ID = "admin-1";
 
-function renderPanel(operations: AdminOperations) {
+function renderPanel(operations: AdminOperations, locale: Locale = "en") {
   render(
-    <I18nProvider locale="en">
+    <I18nProvider locale={locale}>
       <AccountsPanel operations={operations} currentUserId={CURRENT_USER_ID} />
     </I18nProvider>,
   );
@@ -434,6 +434,34 @@ describe("AccountsPanel delete", () => {
     expect(screen.queryByText(/Permanently delete/)).not.toBeInTheDocument();
     expect(operations.listAccounts).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    [
+      "en",
+      "This account owns a space with other active members, so it cannot be deleted.",
+      "Delete",
+      "Delete permanently",
+    ],
+    ["cs", "Tento účet vlastní prostor s dalšími aktivními členy, a proto ho nelze smazat.", "Smazat", "Trvale smazat"],
+  ] as const)(
+    "explains in %s that an account owning a shared space cannot be deleted, without the raw code",
+    async (locale, explanation, deleteLabel, confirmLabel) => {
+      const operations = stubOperations({
+        deleteAccount: vi.fn(async () => {
+          throw new OperationError("retryable", "space_ownership_pending", 409);
+        }),
+      });
+      renderPanel(operations, locale);
+
+      await userEvent.click(await screen.findByRole("button", { name: deleteLabel }));
+      await userEvent.click(screen.getByRole("button", { name: confirmLabel }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(explanation);
+      expect(alert).not.toHaveTextContent("space_ownership_pending");
+      expect(operations.listAccounts).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("shows any other rejection's message, closes the confirmation and keeps the row's status", async () => {
     const operations = stubOperations({

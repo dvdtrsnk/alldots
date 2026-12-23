@@ -1,31 +1,19 @@
 import { useState, type FormEvent } from "react";
-import { EmptyState, ErrorState, LoadingState } from "../../components/StateViews.js";
-import { useLocale, useTranslate } from "../../i18n/index.js";
-import type { Locale, MessageKey } from "../../i18n/messages.js";
-import { formatDateTime } from "../../i18n/format.js";
+import { ErrorState, LoadingState } from "../../components/StateViews.js";
+import { useTranslate } from "../../i18n/index.js";
 import { OperationError, toOperationError } from "../../api/genericOperations.js";
-import {
-  SpaceOwnershipPendingError,
-  type AccountOperations,
-  type TenantExport,
-  type TenantExportStatus,
-} from "../../api/accountOperations.js";
-import type { SpaceOperations } from "../../api/spaceOperations.js";
+import { SpaceOwnershipPendingError, type AccountOperations } from "../../api/accountOperations.js";
+import type { Space, SpaceOperations } from "../../api/spaceOperations.js";
 import { useAsyncResource } from "../mailbox/useAsyncResource.js";
-
-const EXPORT_STATUS_KEYS: Record<TenantExportStatus, MessageKey> = {
-  pending: "account.exports.status.pending",
-  running: "account.exports.status.running",
-  ready: "account.exports.status.ready",
-  failed: "account.exports.status.failed",
-};
+import { ExportSection } from "./ExportSection.js";
 
 /**
  * The caller's own account page (issue #1083): the data export and self-deletion. Export requests
  * and the download links go through `operations`; deleting the account re-checks the password on
  * the server, and a success hands control to `onAccountDeleted`, which ends the session. The page
- * never touches `window.location` itself. A deletion refused because the account still owns spaces
- * with other members names those spaces through `spaceOperations`.
+ * never touches `window.location` itself. `spaceOperations` names the caller's spaces: before the
+ * password is entered, what the deletion does to them, and after a deletion refused because the
+ * account still owns spaces with other members, those spaces.
  */
 export function AccountPage({
   operations,
@@ -36,87 +24,19 @@ export function AccountPage({
   spaceOperations: SpaceOperations;
   onAccountDeleted: () => void;
 }) {
+  const t = useTranslate();
   return (
     <section className="account-page">
-      <ExportSection operations={operations} />
+      <ExportSection
+        operations={operations}
+        heading="h2"
+        description={t("account.exports.description")}
+        requestFailureMessage={(error) =>
+          t("account.exports.requestFailed", { message: toOperationError(error).message })
+        }
+      />
       <DeleteSection operations={operations} spaceOperations={spaceOperations} onAccountDeleted={onAccountDeleted} />
     </section>
-  );
-}
-
-function ExportSection({ operations }: { operations: AccountOperations }) {
-  const t = useTranslate();
-  const locale = useLocale();
-  const { resource, reload } = useAsyncResource(() => operations.listExports(), [operations]);
-  const [requesting, setRequesting] = useState(false);
-  const [requestError, setRequestError] = useState<string | null>(null);
-
-  const onRequestExport = async () => {
-    setRequesting(true);
-    setRequestError(null);
-    try {
-      await operations.requestExport();
-      reload();
-    } catch (error) {
-      setRequestError(toOperationError(error).message);
-    } finally {
-      setRequesting(false);
-    }
-  };
-
-  return (
-    <section className="account-exports">
-      <h2>{t("account.exports.title")}</h2>
-      <p>{t("account.exports.description")}</p>
-      <div className="account-exports__actions">
-        <button type="button" className="button" onClick={onRequestExport} disabled={requesting}>
-          {t("account.exports.request")}
-        </button>
-        <button type="button" className="button" onClick={reload}>
-          {t("account.exports.refresh")}
-        </button>
-      </div>
-      {requestError ? <p role="alert">{t("account.exports.requestFailed", { message: requestError })}</p> : null}
-
-      {resource.status === "loading" ? <LoadingState /> : null}
-      {resource.status === "failed" ? <ErrorState error={resource.error} onRetry={reload} /> : null}
-      {resource.status === "ready" && resource.value.length === 0 ? (
-        <EmptyState message={t("account.exports.empty")} />
-      ) : null}
-      {resource.status === "ready" && resource.value.length > 0 ? (
-        <ul className="account-exports__list">
-          {resource.value.map((item) => (
-            <ExportRow key={item.id} operations={operations} item={item} locale={locale} />
-          ))}
-        </ul>
-      ) : null}
-    </section>
-  );
-}
-
-function ExportRow({
-  operations,
-  item,
-  locale,
-}: {
-  operations: AccountOperations;
-  item: TenantExport;
-  locale: Locale;
-}) {
-  const t = useTranslate();
-  return (
-    <li className="account-exports__row">
-      <span>{t("account.exports.createdAt", { when: formatDateTime(locale, item.createdAt) })}</span>
-      <span>{t(EXPORT_STATUS_KEYS[item.status])}</span>
-      {item.status === "ready" ? (
-        <>
-          <a href={operations.exportDownloadUrl(item.id)} download>
-            {t("account.exports.download")}
-          </a>
-          <span>{t("account.exports.expiresAt", { when: formatDateTime(locale, item.expiresAt) })}</span>
-        </>
-      ) : null}
-    </li>
   );
 }
 
@@ -134,6 +54,7 @@ function DeleteSection({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [ownedSpaceIds, setOwnedSpaceIds] = useState<readonly string[] | null>(null);
+  const [refusals, setRefusals] = useState(0);
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -147,6 +68,7 @@ function DeleteSection({
       setPassword("");
       if (error instanceof SpaceOwnershipPendingError) {
         setOwnedSpaceIds(error.spaceIds);
+        setRefusals((count) => count + 1);
       } else {
         setMessage(deleteFailureMessage(error, t));
       }
@@ -160,6 +82,8 @@ function DeleteSection({
     <section className="account-delete">
       <h2>{t("account.delete.title")}</h2>
       <p>{t("account.delete.warning")}</p>
+      {/* The spaces may have changed since they were read, so a refusal reads them again. */}
+      <SpacesOfDeletion key={refusals} operations={spaceOperations} />
       <form onSubmit={onSubmit}>
         <label>
           {t("account.delete.password")}
@@ -176,13 +100,85 @@ function DeleteSection({
         </button>
       </form>
       {message ? <p role="alert">{message}</p> : null}
-      {ownedSpaceIds ? <OwnedSpaces spaceIds={ownedSpaceIds} operations={spaceOperations} /> : null}
+      {ownedSpaceIds ? <RefusedForSpaces spaceIds={ownedSpaceIds} operations={spaceOperations} /> : null}
     </section>
   );
 }
 
+interface OwnedSpaces {
+  /** Owned without another active member; the server deletes them together with the account. */
+  alone: Space[];
+  /** Owned with other active members; the server refuses the deletion of the account while there is one. */
+  shared: Space[];
+}
+
+async function readOwnedSpaces(operations: SpaceOperations): Promise<OwnedSpaces> {
+  const owned = (await operations.listSpaces()).filter((space) => space.role === "owner");
+  const read = await Promise.all(
+    owned.map(async (space) => {
+      const active = (await operations.listMembers(space.id)).filter((member) => member.state === "active");
+      // The caller is an active member of a space they own, so a second active member is somebody else.
+      return { space, shared: active.length > 1 };
+    }),
+  );
+  return {
+    alone: read.filter((entry) => !entry.shared).map((entry) => entry.space),
+    shared: read.filter((entry) => entry.shared).map((entry) => entry.space),
+  };
+}
+
+/**
+ * What deleting the account does to spaces: the ones deleted with it, the ones that stand in its way and the ones of
+ * other people. Until the caller's spaces and their members are read, and when one of those reads fails, it says the
+ * same without names.
+ */
+function SpacesOfDeletion({ operations }: { operations: SpaceOperations }) {
+  const t = useTranslate();
+  const { resource } = useAsyncResource(() => readOwnedSpaces(operations), [operations]);
+  const spacesLink = <a href="?page=spaces">{t("account.delete.spacesPending.open")}</a>;
+
+  return (
+    <div className="account-delete__spaces">
+      {resource.status === "ready" ? (
+        <>
+          {resource.value.alone.length > 0 ? (
+            <>
+              <p>{t("account.delete.spaces.alone")}</p>
+              <SpaceNames spaces={resource.value.alone} />
+            </>
+          ) : null}
+          {resource.value.shared.length > 0 ? (
+            <>
+              <p>{t("account.delete.spaces.shared")}</p>
+              <SpaceNames spaces={resource.value.shared} />
+              {spacesLink}
+            </>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <p>{t("account.delete.spaces.aloneUnnamed")}</p>
+          <p>{t("account.delete.spaces.sharedUnnamed")}</p>
+          {spacesLink}
+        </>
+      )}
+      <p>{t("account.delete.spaces.joined")}</p>
+    </div>
+  );
+}
+
+function SpaceNames({ spaces }: { spaces: readonly Space[] }) {
+  return (
+    <ul>
+      {spaces.map((space) => (
+        <li key={space.id}>{space.name}</li>
+      ))}
+    </ul>
+  );
+}
+
 /** The refusal of a deletion while spaces with other members are still owned: each space by name, and the way to manage them. */
-function OwnedSpaces({ spaceIds, operations }: { spaceIds: readonly string[]; operations: SpaceOperations }) {
+function RefusedForSpaces({ spaceIds, operations }: { spaceIds: readonly string[]; operations: SpaceOperations }) {
   const t = useTranslate();
   const { resource, reload } = useAsyncResource(() => operations.listSpaces(), [operations]);
 
@@ -192,13 +188,7 @@ function OwnedSpaces({ spaceIds, operations }: { spaceIds: readonly string[]; op
       {resource.status === "loading" ? <LoadingState /> : null}
       {resource.status === "failed" ? <ErrorState error={resource.error} onRetry={reload} /> : null}
       {resource.status === "ready" ? (
-        <ul>
-          {resource.value
-            .filter((space) => spaceIds.includes(space.id))
-            .map((space) => (
-              <li key={space.id}>{space.name}</li>
-            ))}
-        </ul>
+        <SpaceNames spaces={resource.value.filter((space) => spaceIds.includes(space.id))} />
       ) : null}
       <a href="?page=spaces">{t("account.delete.spacesPending.open")}</a>
     </div>

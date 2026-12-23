@@ -39,6 +39,7 @@ import {
   createEmailChangeRequestListener,
   EMAIL_CHANGE_CONFIRM_PATH,
   EMAIL_CHANGE_REQUEST_PATH,
+  isAccountExportDownloadPath,
 } from "./accountHandler.js";
 import { createAdminRoutes } from "./adminHandler.js";
 import { createDatabaseRoutes } from "./databasesHandler.js";
@@ -178,7 +179,7 @@ export function createResourceRouteDefinitions(
  * `mcpAgentPageListener` answers 404 for anything left unmatched. A request in the form
  * `/api/spaces/<id>/api/<rest>` is `/api/<rest>` in that space: only a custom or resource route that declares `space`,
  * and the content listeners (page Markdown, files, recordings, blobs, schema, notification visits, approval requests,
- * agent runs and the MCP tool routes), serve it; anything else answers 404.
+ * agent runs, the MCP tool routes and the download of an export), serve it; anything else answers 404.
  */
 export async function createDispatcher(
   pool: Pool,
@@ -375,6 +376,7 @@ export async function createDispatcher(
     { method: "GET", matches: isMcpGrantListPath, listener: mcpAgentPageListener },
     { method: "PATCH", matches: isMcpToolPatchPath, listener: mcpAgentPageListener },
     { method: "POST", matches: isMcpServerSyncPath, listener: mcpAgentPageListener },
+    { method: "GET", matches: isAccountExportDownloadPath, listener: accountExportDownloadListener },
   ];
 
   function dispatchContentListener(req: IncomingMessage, res: ServerResponse, spaceId?: string): boolean {
@@ -457,10 +459,6 @@ export async function createDispatcher(
     }
     if (pathname === EMAIL_CHANGE_REQUEST_PATH || pathname === EMAIL_CHANGE_CONFIRM_PATH) {
       void emailChangeListener(req, res);
-      return;
-    }
-    if (pathname.startsWith("/api/account/exports/") && pathname.endsWith("/download") && req.method === "GET") {
-      void accountExportDownloadListener(req, res);
       return;
     }
     if (pathname === "/api/mail/graph/webhook") {
