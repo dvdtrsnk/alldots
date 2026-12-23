@@ -9,8 +9,8 @@ struct MacDiscardQuestion: NSViewRepresentable {
 
     // MARK: - Dependencies
     let isAsked: Bool
-    /// Takes the person's answer, true when the draft may go. It is false when the window goes away with the question,
-    /// so that nobody waits for it; not called when `isAsked` ended the question.
+    /// Takes the person's answer, true when the draft may go. It is false when there is no window to ask over or it
+    /// goes away with the question, so that nobody waits for it; not called when `isAsked` ended the question.
     let answered: @MainActor (Bool) -> Void
 
     // MARK: - NSViewRepresentable
@@ -43,14 +43,17 @@ struct MacDiscardQuestion: NSViewRepresentable {
         }
         private var question: Task<Void, Never>?
 
-        // MARK: - Methods
-        private func ask() async {
-            guard let window else { return }
-            let goes = await MacAlert(
+        private var alert: MacAlert {
+            MacAlert(
                 title: String(localized: "create.discard.title", bundle: .module), message: "",
                 confirm: String(localized: "create.discard.confirm", bundle: .module),
                 cancel: String(localized: "create.discard.keep", bundle: .module), isDestructive: true
-            ).present(over: window)
+            )
+        }
+
+        // MARK: - Methods
+        private func ask() async {
+            let goes = if let window { await alert.present(over: window) } else { false }
             guard !Task.isCancelled else { return }
             // The next question can come before the view hears that this one is over.
             isAsked = false

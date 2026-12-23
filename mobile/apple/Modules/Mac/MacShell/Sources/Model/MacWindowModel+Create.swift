@@ -41,8 +41,9 @@ extension MacWindowModel {
         return await withCheckedContinuation { answer in ask { answer.resume(returning: $0) } }
     }
 
+    /// Asks about the draft for `answered`. Whoever asked before is told that the draft stays, and the question that is
+    /// already on the screen, which is about the same draft, is answered to the newest one that asks.
     private func ask(_ answered: @escaping (Bool) -> Void) {
-        // What asked before gets its answer.
         keepDraft()
         self.answered = answered
         isDiscarding = true

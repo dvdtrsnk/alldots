@@ -117,6 +117,38 @@ final class MacShellViewTests: XCTestCase {
         XCTAssertNil(model.creating)
     }
 
+    func testTheQuestionOnTheScreenIsAnsweredToTheNewestThatAsks() async throws {
+        let model = try await show()
+        model.create(.project())
+        model.creating?.holdsDraft(true)
+        let first = Task { await model.letDraftGo() }
+        try await wait { window.attachedSheet != nil }
+        let sheet = window.attachedSheet
+        let second = Task { await model.letDraftGo() }
+        let isFirstLetGo = await first.value
+        XCTAssertFalse(isFirstLetGo)
+        try await settle()
+        XCTAssertTrue(model.isDiscarding)
+        XCTAssertTrue(window.attachedSheet === sheet)
+        let buttons = views(in: sheet).compactMap { $0 as? NSButton }
+        try XCTUnwrap(buttons.first(where: \.hasDestructiveAction)).performClick(nil)
+        let isSecondLetGo = await second.value
+        XCTAssertTrue(isSecondLetGo)
+        try await wait { !model.isDiscarding && window.attachedSheet == nil }
+    }
+
+    func testAQuestionWithNoWindowToAskOverIsAnsweredWithNo() async throws {
+        let view = MacDiscardQuestion.QuestionView()
+        var answers: [Bool] = []
+        view.answered = { answers.append($0) }
+        for asked in 1...2 {
+            view.isAsked = true
+            try await wait { answers.count == asked }
+            XCTAssertFalse(view.isAsked)
+        }
+        XCTAssertEqual(answers, [false, false])
+    }
+
     func testAQuestionThatGoesWithItsViewIsAnsweredWithNo() async throws {
         let model = try await show()
         model.create(.project())
