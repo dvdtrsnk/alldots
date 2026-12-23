@@ -2,12 +2,12 @@ import DesignSystem
 import SwiftUI
 
 /// Takes the launch screen of the system over in a new window: it covers the window with the same picture
-/// (`LaunchScreen.storyboard`, drawn from the same images at the same places), plays the launch animation on it and
-/// uncovers the app. The app is built underneath meanwhile. The finished logo waits while the content asks for it with
-/// `holdsLaunchCover(_:)`. When the uncovered screen shows an `AppWordmark`, the logo turns into it: the letters come
-/// out of it, and then it takes its place; otherwise, and with reduced motion, it fades out in the middle. The picture
-/// is light or dark as the device is, not as the app was set to be on this device: the system draws the launch screen
-/// in the device's appearance, and the cover must not change it.
+/// (`LaunchScreen.storyboard`, with the same paper, grain and gold dot at the same places), plays the launch animation
+/// on it and uncovers the app. The app is built underneath meanwhile. The finished logo waits while the content asks
+/// for it with `holdsLaunchCover(_:)`. When the uncovered screen shows an `AppWordmark`, the logo turns into it: the
+/// letters come out of it, and then it takes its place; otherwise, and with reduced motion, it fades out in the
+/// middle. The picture is light or dark as the device is, not as the app was set to be on this device: the system
+/// draws the launch screen in the device's appearance, and the cover must not change it.
 ///
 /// While it covers the window, the content takes no touch and is hidden from accessibility, and Semp's bubble, which is
 /// in a window of its own above this one, steps aside.
@@ -118,7 +118,7 @@ private extension LaunchCover {
 
     /// The square the logo is matched to.
     var logoPlace: LaunchLogoLink.Place {
-                guard turnsIntoWordmark else { return .alone }
+        guard turnsIntoWordmark else { return .alone }
         switch phase {
         case .covering: return .alone
         case .spelling: return .spelled
@@ -220,12 +220,15 @@ private extension LaunchCover {
 }
 
 // MARK: - Paper
-/// The paper of the launch storyboard, laid out as there.
-private struct LaunchPaper: View {
+/// The paper of the launch storyboard, laid out as there, under the grain that the sign-in screen has too. The
+/// storyboard shows the same grain from images: `LaunchGrain` in tiles, and over it `LaunchPaperVeil`, the paper once
+/// more, which covers the grain up towards the bottom.
+struct LaunchPaper: View {
 
     var body: some View {
         Image(decorative: "LaunchPaper")
             .resizable()
+            .overlay { PaperGrain() }
     }
 }
 

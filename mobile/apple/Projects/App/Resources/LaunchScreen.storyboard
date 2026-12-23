@@ -8,7 +8,7 @@
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
-        <!--The first frame of LaunchCover: paper and the gold dot-->
+        <!--The first frame of LaunchCover: paper, grain and the gold dot-->
         <scene sceneID="RPY-PN-ZSU">
             <objects>
                 <viewController id="FR7-KY-AQV" sceneMemberID="viewController">
@@ -17,6 +17,12 @@
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
                             <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchPaper" translatesAutoresizingMaskIntoConstraints="NO" id="GFD-3X-Y6U">
+                                <rect key="frame" x="0" y="0" width="393" height="852"/>
+                            </imageView>
+                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchGrain" translatesAutoresizingMaskIntoConstraints="NO" id="GRN-1A-T1L">
+                                <rect key="frame" x="0" y="0" width="393" height="852"/>
+                            </imageView>
+                            <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchPaperVeil" translatesAutoresizingMaskIntoConstraints="NO" id="VEI-1A-P4P">
                                 <rect key="frame" x="0" y="0" width="393" height="852"/>
                             </imageView>
                             <imageView opaque="NO" clipsSubviews="YES" userInteractionEnabled="NO" contentMode="center" image="LaunchDot" translatesAutoresizingMaskIntoConstraints="NO" id="MCR-5D-UKM">
@@ -30,6 +36,14 @@
                             <constraint firstItem="GFD-3X-Y6U" firstAttribute="leading" secondItem="L43-4J-FXD" secondAttribute="leading" id="KTY-5U-JGT"/>
                             <constraint firstItem="GFD-3X-Y6U" firstAttribute="bottom" secondItem="L43-4J-FXD" secondAttribute="bottom" id="RI7-6H-ZV4"/>
                             <constraint firstItem="GFD-3X-Y6U" firstAttribute="trailing" secondItem="L43-4J-FXD" secondAttribute="trailing" id="JOK-PC-ZXC"/>
+                            <constraint firstItem="GRN-1A-T1L" firstAttribute="top" secondItem="L43-4J-FXD" secondAttribute="top" id="GRN-C0-NST"/>
+                            <constraint firstItem="GRN-1A-T1L" firstAttribute="leading" secondItem="L43-4J-FXD" secondAttribute="leading" id="GRN-C1-NST"/>
+                            <constraint firstItem="GRN-1A-T1L" firstAttribute="bottom" secondItem="L43-4J-FXD" secondAttribute="bottom" id="GRN-C2-NST"/>
+                            <constraint firstItem="GRN-1A-T1L" firstAttribute="trailing" secondItem="L43-4J-FXD" secondAttribute="trailing" id="GRN-C3-NST"/>
+                            <constraint firstItem="VEI-1A-P4P" firstAttribute="top" secondItem="L43-4J-FXD" secondAttribute="top" id="VEI-C0-NST"/>
+                            <constraint firstItem="VEI-1A-P4P" firstAttribute="leading" secondItem="L43-4J-FXD" secondAttribute="leading" id="VEI-C1-NST"/>
+                            <constraint firstItem="VEI-1A-P4P" firstAttribute="bottom" secondItem="L43-4J-FXD" secondAttribute="bottom" id="VEI-C2-NST"/>
+                            <constraint firstItem="VEI-1A-P4P" firstAttribute="trailing" secondItem="L43-4J-FXD" secondAttribute="trailing" id="VEI-C3-NST"/>
                             <constraint firstItem="MCR-5D-UKM" firstAttribute="centerX" secondItem="L43-4J-FXD" secondAttribute="centerX" id="727-JI-3PH"/>
                             <constraint firstItem="MCR-5D-UKM" firstAttribute="centerY" secondItem="L43-4J-FXD" secondAttribute="centerY" id="S56-IE-PPR"/>
                         </constraints>
@@ -42,7 +56,9 @@
     </scenes>
     <resources>
         <image name="LaunchDot" width="240" height="240"/>
+        <image name="LaunchGrain" width="192" height="192"/>
         <image name="LaunchPaper" width="440" height="956"/>
+        <image name="LaunchPaperVeil" width="440" height="956"/>
         <namedColor name="LaunchBackground">
             <color red="0.9137254901960784" green="0.9294117647058824" blue="0.94509803921568625" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>
