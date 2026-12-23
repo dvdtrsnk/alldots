@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { appleModule, commandsFor, gradleProjects, macAppSources, planFor } from "./check-changed.mjs";
+import { appleModule, commandsFor, gradleProjects, macAppSources, macDerivedData, planFor } from "./check-changed.mjs";
 
 const projects = gradleProjects(readFileSync(new URL("../settings.gradle.kts", import.meta.url), "utf8"));
 const context = { projects, appleTestsExist: () => true, exists: () => true };
@@ -104,4 +104,9 @@ test("an Android feature runs its unit tests, its lint and the instrumented test
 
 test("documentation and review rules run only the architecture rules", () => {
   assert.deepEqual(names(["docs/verify.md", "android/review-rules/rules.md"]), ["node scripts/architecture.mjs"]);
+});
+
+test("the Mac app builds in the directory ALLDOTS_MAC_DERIVED_DATA names, otherwise in one of the checkout's own", () => {
+  assert.equal(macDerivedData({ ALLDOTS_MAC_DERIVED_DATA: "/tmp/mac" }), "/tmp/mac");
+  assert.match(macDerivedData({}), /\/Library\/Caches\/alldots\/mac-derived-data\/\d+$/);
 });

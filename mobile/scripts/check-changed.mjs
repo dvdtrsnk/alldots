@@ -26,8 +26,11 @@ const APPLE = join(MOBILE, "apple");
 const REPOSITORY_PREFIX = "mobile/";
 /** The core modules both apps link. */
 const SHARED_BY_BOTH_APPS = new Set(["CoreKit", "DesignSystem", "Dependencies"]);
-/** Outside the checkout, one for each checkout; `mac-tests` says why and makes the same path. */
-const MAC_DERIVED_DATA = join(homedir(), "Library/Caches/alldots/mac-derived-data", checksum(APPLE));
+
+/** `ALLDOTS_MAC_DERIVED_DATA`, or a directory of the checkout's own outside it; `mac-tests` says why and does the same. */
+export function macDerivedData(environment = process.env) {
+  return environment.ALLDOTS_MAC_DERIVED_DATA || join(homedir(), "Library/Caches/alldots/mac-derived-data", checksum(APPLE));
+}
 
 /** What `cksum` of a line prints first, as `verify` and `mac-tests` name a checkout. */
 function checksum(line) {
@@ -189,9 +192,9 @@ export function commandsFor(plan, { iosSimulator, androidSerial }) {
   }
   if (plan.mac) {
     if (plan.macTests.size > 0) {
-      commands.push({ name: `Mac tests ${[...plan.macTests].join(" ")}`, cwd: APPLE, argv: ["../scripts/mac-tests", "--derived-data", MAC_DERIVED_DATA, ...plan.macTests], device: null });
+      commands.push({ name: `Mac tests ${[...plan.macTests].join(" ")}`, cwd: APPLE, argv: ["../scripts/mac-tests", "--derived-data", macDerivedData(), ...plan.macTests], device: null });
     } else {
-      commands.push({ name: "Mac build", cwd: APPLE, argv: ["xcodebuild", "build", "-workspace", "Alldots.xcworkspace", "-derivedDataPath", MAC_DERIVED_DATA, "-scheme", "AlldotsMac", "-destination", "platform=macOS,arch=arm64", "CODE_SIGNING_ALLOWED=NO"], device: null });
+      commands.push({ name: "Mac build", cwd: APPLE, argv: ["xcodebuild", "build", "-workspace", "Alldots.xcworkspace", "-derivedDataPath", macDerivedData(), "-scheme", "AlldotsMac", "-destination", "platform=macOS,arch=arm64", "CODE_SIGNING_ALLOWED=NO"], device: null });
     }
   }
   return commands;
