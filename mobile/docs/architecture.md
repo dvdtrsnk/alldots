@@ -1177,7 +1177,7 @@ the new proposal is there, and it goes back to personal when the card may not go
 space any more.
 
 The confirmation into a space (`InboxSpaceDecisions`, `HttpInboxSpaceRepository` in `shared/data`) is not queued: it and
-the undo of it go out last (above), so offline both fail, and the card stays on top of the stack, busy, until the server
+the undo of it go out last (above), so offline both fail, and the card keeps its place in the stack, busy, until the server
 answered. A personal confirmation without a credential and a rejection are queued writes. A refusal the server gave a
 reason for (`InboxSpaceRefusal`) is shown on the card, which keeps its destination, and a `403` or `404` makes the app
 read the person's spaces again (`SpaceMembership.refusedNaming`). A confirmation that got no readable answer may have
