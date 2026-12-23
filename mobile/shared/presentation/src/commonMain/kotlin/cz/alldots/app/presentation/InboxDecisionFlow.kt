@@ -1,7 +1,6 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.InboxCard
-import cz.alldots.app.domain.InboxCardKind
 import cz.alldots.app.domain.InboxDecided
 import cz.alldots.app.domain.InboxOutcome
 import kotlinx.coroutines.ensureActive
@@ -64,7 +63,7 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
             return
         }
         model.remove(card.id)
-        model.decisions.addLast(InboxDecision(card.id, approved, final = card.kind == InboxCardKind.APPROVAL))
+        model.decisions.addLast(InboxDecision(card.id, approved, final = decided.isFinal))
         if (approved) model.handled += 1 else model.dropped += 1
         val result = decided.outcome?.takeIf { approved }?.toState()
         context.render { it.copy(busy = false, result = result) }

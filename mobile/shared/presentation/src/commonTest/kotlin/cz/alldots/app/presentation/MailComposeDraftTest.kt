@@ -97,6 +97,25 @@ class MailComposeDraftTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a file that comes once the message is on its way or gone makes no other draft`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository()
+        val vm = viewModel(drafts)
+        runCurrent()
+        vm.onAction(MailComposeAction.AddAddress("petr@novak.cz"))
+        vm.onAction(MailComposeAction.Send("Plán", "Text"))
+        assertEquals(MailSendPhase.SENDING, vm.state.value.sendPhase)
+
+        vm.onAction(MailComposeAction.AttachFiles(listOf(FILE), "Plán", "Text"))
+        runCurrent()
+        assertEquals(MailSendPhase.SENT, vm.state.value.sendPhase)
+        vm.onAction(MailComposeAction.AttachFiles(listOf(FILE), "Plán", "Text"))
+        runCurrent()
+
+        assertEquals(1, drafts.create.count)
+        assertEquals(0, drafts.attach.count)
+        vm.close()
+    }
+
     @Test fun `a file that is refused says why holds the send up and can be taken off`() = runTest(dispatcher) {
         val drafts = ScriptedMailDraftRepository(attach = MailCall(mailRefused(MailRefusal.ATTACHMENT_TOO_LARGE)))
         val vm = viewModel(drafts, MailComposeStart.Draft("d1"))
