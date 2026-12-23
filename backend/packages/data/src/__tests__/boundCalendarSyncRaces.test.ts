@@ -543,6 +543,40 @@ describe("a pass of a member whose bindings ended", () => {
     expect(await personalNames(a)).toEqual([]);
   });
 
+  it.each([
+    { what: "has another one", replaced: true },
+    { what: "has none", replaced: false },
+  ])("drops an exception the space never got when a series that $what takes over", async ({ replaced }) => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const uid = { icalUid: "dropped-weekly@provider.example" };
+    const seriesId = await worlds.attachRemote(world, a, weekly("first", {}, uid));
+    a.fake.deleteEvent("work", "first");
+    a.fake.putEvent("work", weekly("second", {}, uid));
+    a.fake.putEvent("work", exceptionOf("second", "2026-12-09", {}, uid));
+    HOOKS.at("beforeSpaceStep", () => Promise.reject(new Error("the worker stopped")));
+    await expect(worlds.pass(a)).rejects.toThrow("the worker stopped");
+    expect((await worlds.boundStates(a)).map((state) => state.remoteId)).toEqual(["second", "second-2026-12-09"]);
+    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+
+    a.fake.deleteEvent("work", "second");
+    a.fake.deleteEvent("work", "second-2026-12-09");
+    a.fake.putEvent("work", weekly("third", {}, uid));
+    if (replaced)
+      a.fake.putEvent("work", exceptionOf("third", "2026-12-09", { timeFrom: "11:00", timeTo: "12:00" }, uid));
+    await worlds.pass(a);
+    await worlds.pass(a);
+
+    const occurrences = await worlds.occurrencesOf(seriesId);
+    expect(occurrences.map((item) => item.properties.timeFrom)).toEqual(replaced ? ["11:00"] : []);
+    expect(await worlds.boundStates(a)).toEqual([
+      { calendar: "work", remoteId: "third", spaceEventId: seriesId },
+      ...occurrences.map(({ id }) => ({ calendar: "work", remoteId: "third-2026-12-09", spaceEventId: id })),
+    ]);
+    expect((await worlds.stored(seriesId)).properties.cancelled ?? null).toBeNull();
+    expect(await personalNames(a)).toEqual([]);
+  });
+
   it("follows only the new Event of a series attached elsewhere before a pass took back its exception", async () => {
     const world = await worlds.newWorld();
     const { a } = world;

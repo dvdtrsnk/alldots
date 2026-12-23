@@ -249,7 +249,7 @@ async function replaceMaster(
     for (const override of overrides) {
       if (override.fields.recurrenceId !== null) byDay.set(dayOfStart(override.fields.recurrenceId), override);
     }
-    // An exception's state that names another tenant waits for the change that creates it.
+    // An exception's state that names another tenant has no item: it goes with the deleted series it is an exception of.
     const exceptions = states.filter(
       (row) => seriesRemoteIdOf(row) === remoteId && row.spaceTenantId === deleted.spaceTenantId,
     );
