@@ -65,8 +65,8 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 // job or a change of the personal Event meets between its transactions.
 
 const mocks = vi.hoisted(() => ({
-  /** Runs once as a transaction locks this account calendar: in a move, before it holds anything. */
-  atCalendarLock: null as { calendarItemId: string; run: () => Promise<void> } | null,
+  /** Runs once before a move or a pairing takes its first lock, the one of the trash purge. */
+  atPurgeLock: null as (() => Promise<void>) | null,
   /** Runs once after a look for the bound state of a space Event, before the transaction reads on. */
   afterStateLook: null as (() => Promise<void>) | null,
   /** Runs once before a source binding is share-locked: after a move, before its unsent edits are handed over. */
@@ -77,17 +77,15 @@ const mocks = vi.hoisted(() => ({
   failMemberPairing: false,
 }));
 
-vi.mock("../chokePoint/itemsStore.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../chokePoint/itemsStore.js")>();
+vi.mock("../chokePoint/itemTrash.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../chokePoint/itemTrash.js")>();
   return {
     ...original,
-    lockItemForShare: async (...args: Parameters<typeof original.lockItemForShare>) => {
-      const armed = mocks.atCalendarLock;
-      if (armed !== null && armed.calendarItemId === args[2]) {
-        mocks.atCalendarLock = null;
-        await armed.run();
-      }
-      return original.lockItemForShare(...args);
+    lockTrashPurge: async (...args: Parameters<typeof original.lockTrashPurge>) => {
+      const run = mocks.atPurgeLock;
+      mocks.atPurgeLock = null;
+      if (run !== null) await run();
+      return original.lockTrashPurge(...args);
     },
   };
 });
@@ -290,23 +288,20 @@ async function calendarIdOf(person: Person, remoteId = "work"): Promise<string> 
 }
 
 /**
- * Runs `run` in the next move of an Event of `a`'s calendar, between its attach's space and personal transaction. Like
+ * Runs `run` in the next move of an Event, between its attach's space and personal transaction. Like
  * every such step it runs in the test's own async context, not in the tenant scope of the transaction it interrupts.
  */
-async function betweenTheTransactions(world: World, run: () => Promise<unknown>): Promise<void> {
+function betweenTheTransactions(run: () => Promise<unknown>): void {
   const inTest = AsyncResource.bind(run);
-  mocks.atCalendarLock = {
-    calendarItemId: await calendarIdOf(world.a),
-    run: async () => {
-      await inTest();
-    },
+  mocks.atPurgeLock = async () => {
+    await inTest();
   };
 }
 
 /** An attach of `a`'s that fails after its space transaction, before the move; answers the space Event it left. */
 async function unfinishedAttach(world: World, privateDetails = false, remoteId = "lunch"): Promise<string> {
   const failure = new Error("injected failure before the move");
-  await betweenTheTransactions(world, () => Promise.reject(failure));
+  betweenTheTransactions(() => Promise.reject(failure));
   await expect(attachAs(world, world.a, remoteId, privateDetails)).rejects.toBe(failure);
   const { rows } = await admin.query(
     `SELECT event_id AS id FROM space_event_bindings
@@ -474,7 +469,7 @@ afterAll(async () => {
 });
 
 afterEach(() => {
-  mocks.atCalendarLock = null;
+  mocks.atPurgeLock = null;
   mocks.afterStateLook = null;
   mocks.atSourceShareLock = null;
   mocks.failMemberPairing = false;
@@ -2132,7 +2127,7 @@ describe("an attach the member's request did not finish", () => {
 
     it.each(changes)("is undone by the request when it $what between the transactions", async ({ change, answer }) => {
       const world = await newWorld({ aEvents: series });
-      await betweenTheTransactions(world, () => change(world));
+      betweenTheTransactions(() => change(world));
 
       await expect(attach(world, "weekly")).rejects.toMatchObject(answer);
 
@@ -2223,9 +2218,9 @@ describe("an attach the member's request did not finish", () => {
     const editAgain = async (): Promise<void> => {
       edits += 1;
       await editPersonalEvent(world.a, itemId, { place: `Room ${edits}` });
-      await betweenTheTransactions(world, editAgain);
+      betweenTheTransactions(editAgain);
     };
-    await betweenTheTransactions(world, editAgain);
+    betweenTheTransactions(editAgain);
 
     await expect(attach(world)).rejects.toMatchObject({ status: 409, code: "conflict" });
 
@@ -2265,7 +2260,7 @@ describe("an attach whose event or space Event changes between its transactions"
   it("takes an edit whose push still waits, and the provider gets it from the bound push", async () => {
     const world = await newWorld();
     const itemId = await personalEventId(world.a, "lunch");
-    await betweenTheTransactions(world, () => editPersonalEvent(world.a, itemId, { name: "Late lunch" }));
+    betweenTheTransactions(() => editPersonalEvent(world.a, itemId, { name: "Late lunch" }));
 
     const eventId = await attach(world);
 
@@ -2318,7 +2313,7 @@ describe("an attach whose event or space Event changes between its transactions"
     },
   ])("is refused and leaves the space Event when the member $what", async ({ end, answer }) => {
     const world = await newWorld();
-    await betweenTheTransactions(world, () => end(world));
+    betweenTheTransactions(() => end(world));
 
     await expect(attach(world)).rejects.toMatchObject(answer);
 
@@ -2334,7 +2329,7 @@ describe("an attach whose event or space Event changes between its transactions"
     const world = await newWorld();
     await addCalendar(world.a, "other");
     const itemId = await personalEventId(world.a, "lunch");
-    await betweenTheTransactions(world, () => moveToCalendar(world.a, itemId, "other"));
+    betweenTheTransactions(() => moveToCalendar(world.a, itemId, "other"));
 
     await expect(attach(world)).rejects.toMatchObject({ details: { reason: "notAccountCalendar" } });
 
@@ -2349,7 +2344,7 @@ describe("an attach whose event or space Event changes between its transactions"
     const world = await newWorld();
     await addCalendar(world.a, "other");
     const itemId = await personalEventId(world.a, "lunch");
-    await betweenTheTransactions(world, async () => {
+    betweenTheTransactions(async () => {
       await moveToCalendar(world.a, itemId, "other");
       await runInTenant(world.a.tenantId, () =>
         handleCalendarEventPushTask(pool, { eventItemId: itemId }, { adapters: world.a.fake.registry() }),
@@ -2386,7 +2381,7 @@ describe("an attach whose event or space Event changes between its transactions"
     const world = await newWorld();
     await letOthersWrite(world);
     let changed = "";
-    await betweenTheTransactions(world, async () => {
+    betweenTheTransactions(async () => {
       [changed = ""] = await attachedEventIds(world);
       await runPairing(world, { eventId: changed });
       expect(await boundRows(world.a)).toHaveLength(1);

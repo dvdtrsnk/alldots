@@ -109,6 +109,11 @@ import { recipeSourceUrlWriteHook } from "./recipes/recipeSourceUrlHook.js";
 import { mailMessageFlagsItemUpdateHook } from "./mail/mailMessageFlagSyncStore.js";
 import { mailItemPurgeHook } from "./mail/mailPurgeHook.js";
 import {
+  cancelledOccurrencePurgeHook,
+  cancelledOccurrencePurgePreLockHook,
+  cancelledOccurrenceRestorePreLockHook,
+} from "./calendar/cancelledOccurrences.js";
+import {
   mailThreadChangeEdgeChangedHook,
   mailThreadChangeItemDeleteHook,
   mailThreadChangeItemRestoreHook,
@@ -172,6 +177,8 @@ import {
 import { eventValidationItemCreateHook, eventValidationItemUpdateHook } from "./calendar/eventValidationHook.js";
 import { eventRecurrenceItemCreateHook, eventRecurrenceItemUpdateHook } from "./calendar/eventRecurrenceHook.js";
 import {
+  exceptionStartTransform,
+  prepareExceptionStart,
   prepareSyncedRecurrence,
   syncedEventItemCreateHook,
   syncedEventItemUpdateHook,
@@ -341,6 +348,8 @@ const itemPreWriteTransforms: readonly (readonly [string, ItemPreWriteTransform,
   [EVENTS_MODULE_ID, eventIcalIdentityTransform, prepareEventIcalIdentity],
   // A `recurrence` edit of a synced series clears its raw rule, before the next occurrence day reads the rule.
   [EVENTS_MODULE_ID, syncedRecurrenceTransform, prepareSyncedRecurrence],
+  // A new start time of a series is its exceptions' too, in the Event's zone and unless the edit above cleared them.
+  [EVENTS_MODULE_ID, exceptionStartTransform, prepareExceptionStart],
   // The next occurrence day of a recurring Event, after the time transform normalized it.
   [EVENTS_MODULE_ID, nextOccurrenceDateTransform, prepareNextOccurrenceDate],
   // A calendar subscription's `subscriptionUrl` is normalized and judged before the row is written.
@@ -395,6 +404,8 @@ const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHoo
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
   // See the update hook of the same name.
   [EVENTS_MODULE_ID, boundEventRestorePreLockHook],
+  // Lock order: a series' row before its occurrence item's, as the trash and the purge of the occurrence take them.
+  [EVENTS_MODULE_ID, cancelledOccurrenceRestorePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemRestorePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemRestorePreLockHook],
 ];
@@ -403,6 +414,8 @@ const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[
   [TASKS_MODULE_ID, taskTreeItemPurgePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemPurgePreLockHook],
   [MCP_SERVERS_MODULE_ID, mcpServerItemPurgePreLockHook],
+  // Lock order: a series' row before its occurrence item's, as their trash takes them.
+  [EVENTS_MODULE_ID, cancelledOccurrencePurgePreLockHook],
 ];
 
 /** After a real insert. */
@@ -601,6 +614,8 @@ const itemPurgeHooks: readonly ItemPurgeHook[] = [
   // Purging a Processing proposals card sweeps the expired stored responses of its card actions.
   idempotentResponsesPurgeHook,
   mailItemPurgeHook,
+  // The day of a purged occurrence item stays cancelled on its live series.
+  cancelledOccurrencePurgeHook,
 ];
 
 const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [

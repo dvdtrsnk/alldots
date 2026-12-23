@@ -30,13 +30,14 @@ import { isCalendarDate } from "./eventValidationHook.js";
 import { isAccountCalendar } from "./calendarRowHooks.js";
 import { recurrenceDatesInZone } from "./recurrenceExpansion.js";
 import {
+  EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_TIME_ZONE_PROPERTY_KEY,
   formatLocalStart,
   namesLocalStart,
-  OVERRIDE_PROPERTY_KEYS,
+  OCCURRENCE_COPIED_KEYS,
   readEventTimeZone,
-  withOverrideMaterialization,
+  withKeysCopiedFromSeries,
 } from "./syncedEventFields.js";
 import { TIMELINE_VISIBILITY_KEY } from "./timelineVisibilityKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
@@ -97,7 +98,7 @@ export async function isInAccountCalendar(client: PoolClient, calendarId: string
 }
 
 /**
- * `date` is a day of the series in its own zone. A raw rule is expanded there, without its `exceptionDates`; one
+ * `date` is a day of the series in its own zone and none its `exceptionDates` name. A raw rule is expanded there; one
  * outside the supported subset has no occurrence to materialize. `null` when the Event is no series.
  */
 async function occursOn(
@@ -126,9 +127,9 @@ async function occursOn(
  * Run inside the caller's transaction. The occurrence's advisory lock is taken first, so two calls for one
  * occurrence serialize and the second finds the first's item. A sync takes no such lock but holds the series row while
  * it stores a provider's exception, so the item is looked for again once that row is locked. A trashed item is a
- * cancelled occurrence and is not recreated. The copy has no `recurrence` and keeps the series' length. In a space
- * every member gets their own values of the series on it; `timelineVisibility` is left out, as a read falls back to
- * the series' one.
+ * cancelled occurrence and is not recreated. The copy has no `recurrence`, keeps the series' length and is `cancelled`
+ * when the series is. In a space every member gets their own values of the series on it; `timelineVisibility` is left
+ * out, as a read falls back to the series' one.
  */
 export async function materializeEventOccurrence(
   client: PoolClient,
@@ -186,11 +187,14 @@ export async function materializeEventOccurrence(
     const timeFrom = readTime(series.properties.timeFrom, "timeFrom") ?? null;
     properties[EVENT_RECURRENCE_ID_PROPERTY_KEY] = formatLocalStart({ date: occurrenceDate, time: timeFrom });
   }
+  const cancelled = series.properties[EVENT_CANCELLED_PROPERTY_KEY] === true;
+  if (cancelled) properties[EVENT_CANCELLED_PROPERTY_KEY] = true;
   let created: ItemRow;
-  if (synced || timeZone !== null) {
-    // The override keys have no owner process, so the write names none; the create hook admits them only in this scope.
-    created = await withOverrideMaterialization(() =>
-      create({ ...options, allowedSystemKeys: [...OCCURRENCE_PROPERTY_KEYS, ...OVERRIDE_PROPERTY_KEYS] }),
+  if (synced || timeZone !== null || cancelled) {
+    // The keys do not share one owner process, so the write names none; the create hook admits the copied ones only in
+    // this scope.
+    created = await withKeysCopiedFromSeries(OCCURRENCE_COPIED_KEYS, () =>
+      create({ ...options, allowedSystemKeys: [...OCCURRENCE_PROPERTY_KEYS, ...OCCURRENCE_COPIED_KEYS] }),
     );
   } else {
     created = await create({

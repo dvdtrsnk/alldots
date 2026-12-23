@@ -5,7 +5,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
-import { createItemWithClient } from "../../chokePoint/itemWrites.js";
+import { createItemWithClient, updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import * as itemsStore from "../../chokePoint/itemsStore.js";
 import { createRelationWithClient } from "../../chokePoint/relationOps.js";
 import { CALENDAR_SYNC_WRITER, type WriterIdentity } from "../../chokePoint/writerKind.js";
@@ -446,6 +446,37 @@ describe("ending and splitting a local Event series from a day on", () => {
         expect((await f.stored(earlier.id)).properties.place).toBe("Room 1");
       }));
 
+    it("moves the exception dates from `from` on with the rule, and keeps the earlier ones on the old series", () =>
+      runInTenant(tenant, async () => {
+        const f = await setup();
+        const excluded = ["2026-10-14T09:00", "2026-10-21T09:00", "2026-10-23"];
+        const series = await f.eventIn(
+          f.calendar("Work"),
+          { ...STANDUP, exceptionDates: excluded },
+          CALENDAR_SYNC_WRITER,
+        );
+        await f.patch(series, { timeFrom: "10:00", timeTo: "10:30" });
+
+        const { item: next } = await f.split(series, { from: "2026-10-19", to: "2026-10-20" });
+
+        expect(next.properties).toMatchObject({
+          exceptionDates: ["2026-10-22T10:00", "2026-10-24T10:00"],
+          nextOccurrenceDate: expect.not.stringMatching(/^2026-10-2[24]$/),
+        });
+        expect((await f.stored(series)).properties.exceptionDates).toEqual([
+          "2026-10-14T10:00",
+          "2026-10-21T10:00",
+          "2026-10-23T10:00",
+        ]);
+        expect(await f.timeline("2026-10-12", "2026-10-29")).toEqual([
+          `${series} 2026-10-12`,
+          `${series} 2026-10-16`,
+          `${next.id} 2026-10-20`,
+          `${next.id} 2026-10-27`,
+          `${next.id} 2026-10-29`,
+        ]);
+      }));
+
     it("replaces the whole series when `from` is its first day and `to` moves it: the old row is trashed", () =>
       runInTenant(tenant, async () => {
         const f = await setup();
@@ -522,6 +553,45 @@ describe("ending and splitting a local Event series from a day on", () => {
 
         expect(answer).toMatchObject({ status: 400, code: "validation_failed", details: { field: "from" } });
         expect(await f.liveIds()).toEqual(ids);
+      }));
+  });
+
+  describe("a series whose own day is excluded", () => {
+    const FIRST_EXCLUDED = { ...STANDUP, exceptionDates: ["2026-10-12T09:00"] };
+
+    it("starts on the next day it shows: a split there splits nothing off and an end there trashes the series", () =>
+      runInTenant(tenant, async () => {
+        const f = await setup();
+        const series = await f.eventIn(f.calendar("Work"), FIRST_EXCLUDED, CALENDAR_SYNC_WRITER);
+
+        expect(await f.split(series, { from: "2026-10-14" })).toMatchObject({ status: 200, item: { id: series } });
+        await f.end(series, { from: "2026-10-14" });
+
+        expect((await f.stored(series)).deletedAt).not.toBeNull();
+      }));
+
+    it("still starts there when an occurrence item stands in for the day, which an end after it keeps", () =>
+      runInTenant(tenant, async () => {
+        const f = await setup();
+        const series = await f.eventIn(f.calendar("Work"), STANDUP);
+        const { item } = await f.materialize(series, "2026-10-12");
+        await withTransaction(runtime, (client) =>
+          updateItemWithClient(
+            client,
+            {
+              databaseId: f.events,
+              itemId: series,
+              propertiesPatch: { exceptionDates: FIRST_EXCLUDED.exceptionDates },
+            },
+            { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: ["exceptionDates"] },
+          ),
+        );
+
+        await f.end(series, { from: "2026-10-14" });
+
+        expect(await f.stored(series)).toMatchObject({ deletedAt: null, properties: { recurrenceEnd: "2026-10-13" } });
+        expect((await f.stored(item.id)).deletedAt).toBeNull();
+        expect(await f.timeline("2026-10-12", "2026-10-26")).toEqual([`${series} 2026-10-12`]);
       }));
   });
 

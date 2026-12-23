@@ -1,8 +1,11 @@
 // The provider fields of a synced Event: its own zone, a raw RRULE with its exceptions, and the original start an
 // override replaces. The calendar sync and the calendar binding write them; the calendar module derives writes of its own:
-// it clears the raw rule when the user edits `recurrence`, copies the zone of a series onto an occurrence item it
-// materializes and onto the new series of a split, and the original start onto an override.
+// it clears the raw rule when the user edits `recurrence`, gives the exception dates the new start time a series is
+// moved to, copies the zone of a series onto an occurrence item it materializes and onto the new series of a split, the
+// original start onto an override, and the exception days a split takes along onto its new series. `cancelled` is
+// written by the calendar sync and copied onto a materialized occurrence.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import { DateTime, IANAZone } from "luxon";
 import { instantToWallClock, wallClockToInstant } from "../calendarTime.js";
 import { z } from "zod";
@@ -45,8 +48,15 @@ export const SYNCED_EVENT_PROPERTY_KEYS = [
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
 ] as const;
 
-/** The keys an override materialized by the calendar module carries besides `seriesId` and `occurrenceDate`. */
-export const OVERRIDE_PROPERTY_KEYS = [EVENT_TIME_ZONE_PROPERTY_KEY, EVENT_RECURRENCE_ID_PROPERTY_KEY] as const;
+/** The provider keys an occurrence item takes from its series when the calendar module materializes it. */
+export const OCCURRENCE_COPIED_KEYS = [
+  EVENT_TIME_ZONE_PROPERTY_KEY,
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
+  EVENT_CANCELLED_PROPERTY_KEY,
+] as const;
+
+/** The provider keys the new series of a split takes from the old one. */
+export const SPLIT_COPIED_KEYS = [EVENT_TIME_ZONE_PROPERTY_KEY, EVENT_EXCEPTION_DATES_PROPERTY_KEY] as const;
 
 const MAX_RULE_LENGTH = 2000;
 const MAX_EXCEPTION_DATES = 1000;
@@ -69,6 +79,11 @@ export function readExceptionDates(value: unknown): LocalStart[] | null {
   const parsed = exceptionDatesSchema.safeParse(value);
   if (!parsed.success || !parsed.data.every(isLocalStart)) return null;
   return parsed.data;
+}
+
+/** `starts` in order, without the oldest ones that are more than an Event may carry. */
+export function withinExceptionDatesLimit(starts: readonly LocalStart[]): LocalStart[] {
+  return [...starts].sort().slice(-MAX_EXCEPTION_DATES);
 }
 
 /** `null` for no zone (the tenant's); `undefined` for a value that is no IANA zone name. */
@@ -128,6 +143,16 @@ export function formatLocalStart(start: { date: string; time: string | null }): 
   return start.time === null ? start.date : `${start.date}T${start.time}`;
 }
 
+/** The day of a local start. */
+export function dayOfStart(start: LocalStart): string {
+  return start.slice(0, 10);
+}
+
+/** The days `starts` name, each once and in their order, as starts at `time`; `null` for days alone. */
+export function startsAt(starts: readonly LocalStart[], time: string | null): LocalStart[] {
+  return [...new Set(starts.map(dayOfStart))].map((date) => formatLocalStart({ date, time }));
+}
+
 function assertValue(key: (typeof SYNCED_EVENT_PROPERTY_KEYS)[number], value: unknown): void {
   if (value === null) return;
   const valid =
@@ -170,14 +195,15 @@ function assertRowShape(properties: Record<string, unknown>): void {
   }
 }
 
-const overrideScope = new AsyncLocalStorage<true>();
+const copiedKeysScope = new AsyncLocalStorage<readonly string[]>();
 
-/**
- * Runs `fn` as the calendar module's create of an occurrence item or of a split's new series, which may copy
- * `OVERRIDE_PROPERTY_KEYS` from the series.
- */
-export function withOverrideMaterialization<T>(fn: () => Promise<T>): Promise<T> {
-  return overrideScope.run(true, fn);
+/** Runs `fn` as the calendar module's create of an Event that may take the provider keys `keys` from its series. */
+export function withKeysCopiedFromSeries<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T> {
+  return copiedKeysScope.run(keys, fn);
+}
+
+function isCopiedFromSeries(key: string): boolean {
+  return copiedKeysScope.getStore()?.includes(key) === true;
 }
 
 function isProviderFieldWriter(writer: WriterIdentity): boolean {
@@ -187,7 +213,7 @@ function isProviderFieldWriter(writer: WriterIdentity): boolean {
   );
 }
 
-/** `cancelled` is the calendar sync's alone; the calendar binding's writes never carry it. */
+/** The calendar sync marks an Event `cancelled`; the calendar binding's writes never carry it. */
 function assertCancelledWriter(values: Record<string, unknown>, writer: WriterIdentity): void {
   if (
     Object.hasOwn(values, EVENT_CANCELLED_PROPERTY_KEY) &&
@@ -214,26 +240,34 @@ function namedKeys(values: Record<string, unknown>): (typeof SYNCED_EVENT_PROPER
 }
 
 /**
- * Only the calendar sync and the calendar binding name the provider fields on a create, except the zone and original
- * start copied in `withOverrideMaterialization`. Values are judged for every writer.
+ * Only the calendar sync and the calendar binding name the provider fields on a create, and only the calendar sync
+ * `cancelled`, except the keys copied in `withKeysCopiedFromSeries`. Values are judged for every writer.
  */
 export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, properties, writer }) => {
   if (!isEventsDatabase(database)) return;
-  assertCancelledWriter(properties, writer);
+  if (!isCopiedFromSeries(EVENT_CANCELLED_PROPERTY_KEY)) assertCancelledWriter(properties, writer);
   const keys = namedKeys(properties).filter((key) => properties[key] !== null);
   if (keys.length === 0) return;
   if (!isProviderFieldWriter(writer)) {
-    const materializing = overrideScope.getStore() === true;
-    const refused = keys.find((key) => !materializing || !(OVERRIDE_PROPERTY_KEYS as readonly string[]).includes(key));
+    const refused = keys.find((key) => !isCopiedFromSeries(key));
     if (refused !== undefined) throw ownerViolation(refused);
   }
   for (const key of keys) assertValue(key, properties[key]);
   assertRowShape(properties);
 };
 
+/** Whether the write moves the start time of the series and gives its `exceptionDates` just that time. */
+function takesNewStartTime(propertiesPatch: Record<string, unknown>, written: Record<string, unknown>): boolean {
+  const starts = readExceptionDates(propertiesPatch[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  const time = readTime(written.timeFrom ?? null, "timeFrom");
+  if (starts === null || time === undefined || !Object.hasOwn(propertiesPatch, "timeFrom")) return false;
+  return isDeepStrictEqual(starts, startsAt(starts, time));
+}
+
 /**
- * Only the calendar sync and the calendar binding name the provider fields on an update, except the raw rule and its exceptions cleared
- * together with a `recurrence` edit (`syncedRecurrenceTransform`).
+ * Only the calendar sync and the calendar binding name the provider fields on an update, except what the calendar
+ * module's transforms add to another writer's: the raw rule and its exceptions cleared together with a `recurrence` edit
+ * (`syncedRecurrenceTransform`), and the exceptions at a new start time (`exceptionStartTransform`).
  */
 export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item, propertiesPatch, writer }) => {
   if (!isEventsDatabase(database)) return;
@@ -242,11 +276,14 @@ export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item
   if (keys.length === 0) return;
   if (!isProviderFieldWriter(writer)) {
     const clearsRule = Object.hasOwn(propertiesPatch, EVENT_RECURRENCE_PROPERTY_KEY);
+    const isCleared = (key: string): boolean =>
+      clearsRule &&
+      propertiesPatch[key] === null &&
+      (key === EVENT_RECURRENCE_RULE_PROPERTY_KEY || key === EVENT_EXCEPTION_DATES_PROPERTY_KEY);
     const refused = keys.find(
       (key) =>
-        !clearsRule ||
-        propertiesPatch[key] !== null ||
-        (key !== EVENT_RECURRENCE_RULE_PROPERTY_KEY && key !== EVENT_EXCEPTION_DATES_PROPERTY_KEY),
+        !isCleared(key) &&
+        !(key === EVENT_EXCEPTION_DATES_PROPERTY_KEY && takesNewStartTime(propertiesPatch, item.properties)),
     );
     if (refused !== undefined) throw ownerViolation(refused);
   }
@@ -294,3 +331,21 @@ export const prepareSyncedRecurrence: ItemPreWritePreparation = async ({ stored,
   patch: clearRawRule(stored?.properties, patch),
   deferredKeys: [],
 });
+
+/**
+ * A new start time of a series made here (another time, timed to all-day or back) is the new time of its
+ * `exceptionDates`, so that a raw rule and the provider, which compare the exact start, keep excluding the days. The
+ * calendar sync and the calendar binding write the list themselves.
+ */
+export const exceptionStartTransform: ItemPreWriteTransform = async ({ stored, patch, writer }) => {
+  if (stored === null || isProviderFieldWriter(writer) || !Object.hasOwn(patch, "timeFrom")) return patch;
+  if (Object.hasOwn(patch, EVENT_EXCEPTION_DATES_PROPERTY_KEY)) return patch;
+  const starts = readExceptionDates(stored.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  const time = readTime(patch.timeFrom ?? null, "timeFrom");
+  if (starts === null || starts.length === 0 || time === undefined) return patch;
+  if (time === (readTime(stored.properties.timeFrom ?? null, "timeFrom") ?? null)) return patch;
+  return { ...patch, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: startsAt(starts, time) };
+};
+
+/** A prepared proposal names the edited time alone; the write that executes it moves the exceptions stored then. */
+export const prepareExceptionStart: ItemPreWritePreparation = async ({ patch }) => ({ patch, deferredKeys: [] });

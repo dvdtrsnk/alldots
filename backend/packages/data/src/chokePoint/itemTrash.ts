@@ -341,6 +341,19 @@ async function returnedToWriter(
 }
 
 /**
+ * One purge at a time in the tenant, to the end of the transaction. A transaction that locks item rows before it purges
+ * takes this first: a purge holds it when it locks its own rows.
+ */
+export async function lockTrashPurge(client: PoolClient): Promise<void> {
+  const scope = await client.query<{ tenant_id: string | null }>("SELECT app_tenant_default()::text AS tenant_id");
+  const tenantId = scope.rows[0]?.tenant_id;
+  if (!tenantId) throw new Error("Tenant scope is required for trash purge");
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+    `trash-purge:v1:${tenantId.toLowerCase()}`,
+  ]);
+}
+
+/**
  * Permanently removes an eligible trashed root with its cascade: the purge sweep's only path to a hard
  * delete. Only descends into branches past `cutoff`, since only a branch trashed with the root is safe
  * to remove with it. Re-checks the root's eligibility in this transaction. Rejects, purging nothing,
@@ -368,12 +381,7 @@ export async function purgeTrashedSubtreeWithClient(
   cutoff: Date,
 ): Promise<{ purgedItemIds: string[]; blobStorageKeys: string[] }> {
   assertMemberMayWrite();
-  const scope = await client.query<{ tenant_id: string | null }>("SELECT app_tenant_default()::text AS tenant_id");
-  const tenantId = scope.rows[0]?.tenant_id;
-  if (!tenantId) throw new Error("Tenant scope is required for trash purge");
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-    `trash-purge:v1:${tenantId.toLowerCase()}`,
-  ]);
+  await lockTrashPurge(client);
   const [root] = await itemsStore.getItemsByIdsIncludingDeleted(client, [rootItemId]);
   if (!root || !root.deletedAt || new Date(root.deletedAt) >= cutoff) {
     return { purgedItemIds: [], blobStorageKeys: [] };

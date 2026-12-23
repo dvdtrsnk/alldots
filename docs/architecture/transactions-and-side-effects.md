@@ -259,8 +259,9 @@ A change to any of these paths must keep the order:
 - **Pre-commit:** every lock of the transaction body → the search-flush advisory lock → the tenant's
   `mail_thread_change_counters` row → its `mail_thread_changes` rows. The counter row is held from the flush to
   `COMMIT` and only ever waited for by a transaction that already finished its body, so it closes no cycle.
-- **Permanent purge:** tenant purge advisory lock → item row (`lockTrashedItemBefore`) → its
-  dependents.
+- **Permanent purge:** tenant purge advisory lock → module purge pre-lock hooks (an occurrence item's
+  series row, for one) → item row (`lockTrashedItemBefore`) → its dependents. A transaction that locks
+  item rows before it purges takes the advisory lock first (`lockTrashPurge`).
 - **Archived database purge:** `FOR NO KEY UPDATE` on the database row first in every deleting
   transaction.
 - **Relation property vs. target database delete:** `createRelationPropertyWithClient` reads the
@@ -277,7 +278,7 @@ A change to any of these paths must keep the order:
 |---|---|
 | `hashtextextended(relation_definition_id::text, 0)` | relation cardinality trigger on every edge insert; the project tree guard (`projects/projectTreeGuard.ts`), blocking, on every write and delete of a tree edge and on the proposal pre-checks of one; try-locked by protected relation admissions |
 | `projects-tree:<tenant uuid>` | exclusive: every write of an edge of the project tree (`projects/projectTreeGuard.ts`), after the relation definition's lock above, to the end of the transaction. Shared: the ancestor announcements of a content edge to a project and of the trash or restore of a project (`projects/projectTreeInvalidation.ts`), to the end of the transaction. Tenant from `app_tenant_default()` only |
-| `trash-purge:v1:<tenant uuid>` | `purgeExpiredTrashSubtree`, from entry to end of transaction; tenant from `app_tenant_default()` only |
+| `trash-purge:v1:<tenant uuid>` | `lockTrashPurge`: `purgeExpiredTrashSubtree`, from entry to end of transaction, and the personal transactions of an attach to a space and of a pairing, before any row, since both purge personal Events; tenant from `app_tenant_default()` only |
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |
 | `calendars-default:<tenant>` | every writer of the Calendars default mark, before the calendar rows (`data/calendar/calendarRowHooks.ts`; `calendarItemUpdatePreLockHook` when a patch names `isDefault`) |

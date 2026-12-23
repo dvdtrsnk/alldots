@@ -20,7 +20,8 @@ import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys
 import { getCalendarClock, type CalendarClock } from "../calendarTime.js";
 import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
 import { expandEventOccurrences, readLiveEventSeries } from "../calendar/eventOccurrences.js";
-import { eventSeriesOccursOn, readEventSeries } from "../calendar/eventSeries.js";
+import { eventRecurrenceOccursOn } from "../calendar/eventRecurrenceRule.js";
+import { readEventSeries } from "../calendar/eventSeries.js";
 import { createCalendarTimelineLookups } from "../calendar/timelineLookups.js";
 import { getTenantLocale } from "../auth/usersStore.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
@@ -146,8 +147,8 @@ function readEventInterval(clock: CalendarClock, row: EventTimes): OverlappingEv
 /**
  * Ordered by interval start, then id. Overlap is strict (touching boundaries do not overlap). A
  * recurring series whose rule gives its own day is left out: that day's occurrence is found as virtual
- * or as its materialized Event, so the series would offer the day twice. A series whose rule skips its
- * own day stays a stored candidate.
+ * or as its materialized Event, so the series would offer the day twice, or it is cancelled. A series
+ * whose rule skips its own day stays a stored candidate.
  */
 async function listOverlappingEvents(
   client: PoolClient,
@@ -172,7 +173,7 @@ async function listOverlappingEvents(
 
 function standsForItsFirstOccurrence(properties: Record<string, unknown>): boolean {
   const definition = readEventSeries(properties);
-  return definition !== null && eventSeriesOccursOn(definition, definition.startDate);
+  return definition !== null && eventRecurrenceOccursOn(definition.rule, definition.startDate, definition.startDate);
 }
 
 /** Touching boundaries do not overlap. */

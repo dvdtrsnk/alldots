@@ -71,9 +71,10 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   extra write. Current handoffs:
   - `allowedSystemKeys` — a trusted in-process owner writes the system keys it computed itself
     (Journal lazy creation, library metadata, Tasks routes).
-  - The Events property `cancelled` (owner process `calendar`) is written only by the calendar sync
-    (`CALENDAR_SYNC_WRITER`, with `allowedSystemKeys`); an Events create or update hook refuses any other writer, the
-    calendar binding's included, with 403 `owner_violation`.
+  - The Events property `cancelled` (owner process `calendar`) is written by the calendar sync
+    (`CALENDAR_SYNC_WRITER`, with `allowedSystemKeys`) and by the materialization of an occurrence of a cancelled series,
+    which copies it onto the new item; an Events create or update hook refuses any other writer, the calendar binding's
+    included, with 403 `owner_violation`.
   - `systemOwnerProcess: "valueLinks"` — the link engine writes a user-owned property only while an
     `on` value link exists for that item and key (see _Value links_).
   - Provider-backed user state (mail flags) converges through desired/current state owned by the
