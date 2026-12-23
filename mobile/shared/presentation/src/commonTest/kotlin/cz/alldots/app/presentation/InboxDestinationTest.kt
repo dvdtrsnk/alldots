@@ -2,9 +2,10 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InboxSpaceRefusal
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardStatus
-import cz.alldots.app.domain.InboxOmittedValue
+import cz.alldots.app.domain.InboxInvalid
 import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxSpaceConfirmation
 import cz.alldots.app.domain.InboxSpaceFit
@@ -25,7 +26,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private val FIT = InboxSpaceFit(listOf(InboxOmittedValue("people", "People"), InboxOmittedValue("tags", null)))
+private val FIT = InboxSpaceFit(listOf("People", null))
 private val HOME = InboxSpaceTarget("s1", "Rodina", GARDEN)
 private val OFFLINE = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
 private const val CONFIRM_A = "confirm a v0 s1/p1"
@@ -194,6 +195,10 @@ class InboxDestinationTest : MainDispatcherTest() {
         val shown = vm.top()
         listOf(
             InboxAction.SetText("a", "name", "Other"),
+            InboxAction.SetFlag("a", "allDay", true),
+            InboxAction.SetDate("a", "date", "2026-10-17"),
+            InboxAction.SetTime("a", "date", "09:00"),
+            InboxAction.Pick("a", "project", "p1"),
             InboxAction.OpenPicker("a", "project"),
             InboxAction.OpenDestinations("a"),
             InboxAction.Reset("a"),
@@ -275,6 +280,95 @@ class InboxDestinationTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a refusal is gone once the card is approved into the personal tenant`() = runTest(dispatcher) {
+        decisions.onConfirm = { refused(InboxSpaceRefusal.PROJECT_UNAVAILABLE) }
+        val inbox = ScriptedInbox(stackOf(card(), card("b")))
+        inbox.onConfirm = { _, _ -> OFFLINE }
+        val vm = headedForGarden(inbox)
+        approve(vm)
+        spaces.spaces = emptyList()
+        vm.onAction(InboxAction.Refresh)
+        runCurrent()
+        assertEquals(InboxSpaceRefusal.PROJECT_UNAVAILABLE, vm.top().refusal)
+
+        approve(vm)
+
+        assertEquals(listOf("confirm a null"), inbox.calls.filter { "confirm" in it })
+        assertNull(vm.top().refusal)
+        vm.close()
+    }
+
+    @Test fun `a confirmation whose answer was lost is asked again once its card left the stack`() =
+        runTest(dispatcher) {
+            val confirm = decisions.onConfirm
+            for (lostAnswer in listOf(OFFLINE, RepositoryResult.Failure(FailureKind.INVALID_DATA))) {
+                decisions.calls.clear()
+                decisions.onConfirm = { lostAnswer }
+                val vm = headedForGarden(ScriptedInbox(stackOf(card(), card("b")), stackOf(card("b"))))
+                approve(vm)
+                assertEquals(listOf("b"), vm.ids())
+                assertEquals(listOf(CONFIRM_A, CONFIRM_A), decisions.calls)
+                assertEquals(InboxProblem.DECISION, vm.state.value.problem, "The server has not answered yet")
+                assertFalse(vm.state.value.canUndo)
+
+                decisions.onConfirm = confirm
+                vm.onAction(InboxAction.Refresh)
+                runCurrent()
+                assertEquals(InboxResultState("Task", "tasks", "item-9", "s1", "Rodina"), vm.state.value.result)
+                assertNull(vm.state.value.problem)
+                assertNull(vm.state.value.problemFailure)
+                assertEquals(1, vm.state.value.handled)
+
+                vm.onAction(InboxAction.Refresh)
+                vm.onAction(InboxAction.Undo)
+                runCurrent()
+                assertEquals(listOf(CONFIRM_A, CONFIRM_A, CONFIRM_A, "reopen a"), decisions.calls)
+                vm.close()
+            }
+        }
+
+    @Test fun `a refused confirmation is not asked again when its card leaves`() = runTest(dispatcher) {
+        val answers =
+            listOf(refused(InboxSpaceRefusal.CARD_CHANGED), RepositoryResult.Failure(FailureKind.REJECTED))
+        for (answer in answers) {
+            decisions.calls.clear()
+            decisions.onConfirm = { answer }
+            val vm = headedForGarden(ScriptedInbox(stackOf(card(), card("b")), stackOf(card("b"))))
+            approve(vm)
+            assertEquals(listOf("b"), vm.ids())
+            assertEquals(listOf(CONFIRM_A), decisions.calls)
+            vm.close()
+        }
+    }
+
+    @Test fun `after a lost answer a personal approval waits for the server and tells where the card went`() =
+        runTest(dispatcher) {
+            val confirm = decisions.onConfirm
+            decisions.onConfirm = { OFFLINE }
+            val inbox = ScriptedInbox(stackOf(card(), card("b")))
+            val vm = headedForGarden(inbox)
+            approve(vm)
+            vm.onAction(InboxAction.OpenDestinations("a"))
+            vm.onAction(InboxAction.PickSpace(null))
+            assertNull(vm.target())
+
+            decisions.onConfirm = confirm
+            approve(vm)
+
+            assertEquals(listOf(CONFIRM_A, "confirm a v0 null"), decisions.calls)
+            assertTrue(inbox.calls.none { "confirm" in it }, "The queue would answer before the server")
+            assertEquals("Rodina", vm.state.value.result?.spaceName)
+            vm.close()
+        }
+
+    @Test fun `a card that is not ready is not sent into a space`() = runTest(dispatcher) {
+        val vm = headedForGarden(ScriptedInbox(stackOf(inboxTaskCard("a", name = "").copy(space = FIT))))
+        approve(vm)
+        assertTrue(decisions.calls.isEmpty())
+        assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+        vm.close()
+    }
+
     @Test fun `a refusal about the space shows on the card also when the person owns it no more`() =
         runTest(dispatcher) {
             decisions.onConfirm = {
@@ -300,6 +394,75 @@ class InboxDestinationTest : MainDispatcherTest() {
         assertEquals(listOf("b"), vm.ids())
         assertEquals(InboxProblem.DECISION, vm.state.value.problem)
         assertEquals(FailureKind.NOT_FOUND, vm.state.value.problemFailure)
+        vm.close()
+    }
+
+    @Test fun `a card that leaves long after its space was refused is not a failed decision`() = runTest(dispatcher) {
+        decisions.onConfirm = {
+            spaces.spaces = emptyList()
+            refused(InboxSpaceRefusal.NOT_FOUND)
+        }
+        val both = stackOf(card(), card("b"))
+        val vm = headedForGarden(ScriptedInbox(both, both, stackOf(card("b"))))
+        approve(vm)
+        assertEquals(InboxSpaceRefusal.NOT_FOUND, vm.top().refusal)
+
+        vm.onAction(InboxAction.Refresh)
+        runCurrent()
+
+        assertEquals(listOf("b"), vm.ids())
+        assertNull(vm.state.value.problem)
+        vm.close()
+    }
+
+    @Test fun `projects of the space picked before do not replace the ones of the next`() = runTest(dispatcher) {
+        spaces.spaces = listOf(FAMILY, CLUB)
+        val gate = CompletableDeferred<Unit>()
+        val pitch = ProjectRef("p9", "Hřiště", null, null)
+        catalogs.openStep = { id ->
+            if (id == "s1") {
+                answersLate(gate, RepositoryResult.Content(listOf(GARDEN)))()
+            } else {
+                RepositoryResult.Content(listOf(pitch))
+            }
+        }
+        val vm = viewModel(ScriptedInbox(stackOf(card())))
+        vm.onAction(InboxAction.OpenDestinations("a"))
+        vm.onAction(InboxAction.PickSpace("s1"))
+        runCurrent()
+        vm.onAction(InboxAction.PickSpace("s3"))
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("s3", vm.state.value.destinations?.spaceId)
+        assertEquals(listOf(pitch), vm.state.value.destinations?.projects)
+
+        vm.onAction(InboxAction.PickProject(pitch.id))
+        vm.onAction(InboxAction.OpenDestinations("a"))
+        assertEquals("s3", vm.state.value.destinations?.spaceId, "The choice opens at the space the card goes into")
+        vm.close()
+    }
+
+    @Test fun `an open choice closes when its card may go into a space no more`() = runTest(dispatcher) {
+        val vm = viewModel(ScriptedInbox(stackOf(card()), stackOf(card(fit = null))))
+        vm.onAction(InboxAction.OpenDestinations("a"))
+        runCurrent()
+        vm.onAction(InboxAction.Refresh)
+        runCurrent()
+        assertNull(vm.state.value.destinations)
+        vm.close()
+    }
+
+    @Test fun `a project that makes the card invalid still shows so that it can be repaired`() = runTest(dispatcher) {
+        val invalid = card().copy(
+            status = InboxCardStatus.INVALID,
+            invalid = InboxInvalid("archived", "project", "Archived"),
+        )
+        val vm = headedForGarden(ScriptedInbox(stackOf(card()), stackOf(invalid)))
+        assertFalse("project" in vm.fields())
+        vm.onAction(InboxAction.Refresh)
+        runCurrent()
+        assertEquals(HOME, vm.target())
+        assertTrue("project" in vm.fields())
         vm.close()
     }
 
@@ -391,6 +554,7 @@ class InboxDestinationTest : MainDispatcherTest() {
                 RepositoryResult.Content(card)
             }
             assertNull(abandoned.target())
+            assertEquals(InboxSpaceRefusal.NOT_FOUND, abandoned.top().refusal, "Nothing went out, and the card says so")
             for (vm in listOf(failed, abandoned)) {
                 assertEquals(listOf("a", "b"), vm.ids())
                 assertFalse(vm.state.value.busy)
@@ -398,6 +562,33 @@ class InboxDestinationTest : MainDispatcherTest() {
                 vm.close()
             }
             assertTrue(decisions.calls.isEmpty())
+        }
+
+    @Test fun `a failed reset or recompute of the card stops its confirmation and one of another card does not`() =
+        runTest(dispatcher) {
+            val cases = listOf(
+                InboxAction.Reset("a") to emptyList(),
+                InboxAction.Recompute("a") to emptyList(),
+                InboxAction.Reset("b") to listOf(CONFIRM_A),
+                InboxAction.Recompute("b") to listOf(CONFIRM_A),
+            )
+            for ((change, sent) in cases) {
+                decisions.calls.clear()
+                decisions.onConfirm = { neverAnswers<InboxSpaceConfirmation>()() }
+                val gate = CompletableDeferred<Unit>()
+                val inbox = ScriptedInbox(stackOf(card(), card("b")))
+                inbox.onReset = { answersLate(gate, OFFLINE)() }
+                inbox.onUnit = { answersLate(gate, OFFLINE)() }
+                val vm = headedForGarden(inbox)
+                vm.onAction(change)
+                approve(vm)
+                gate.complete(Unit)
+                runCurrent()
+                assertEquals(sent, decisions.calls, "$change")
+                assertEquals(sent.isNotEmpty(), vm.state.value.busy, "$change")
+                assertEquals(sent.isNotEmpty(), vm.top().confirming, "$change")
+                vm.close()
+            }
         }
 
     /** The Inbox after its top card was confirmed into [GARDEN] while an edit of it waited, which [edited] answers. */
@@ -449,7 +640,8 @@ class InboxDestinationTest : MainDispatcherTest() {
     @Test fun `an undo refused over an item a member changed names it and leaves the card confirmed`() =
         runTest(dispatcher) {
             decisions.onReopen = { RepositoryResult.Content(InboxSpaceReopening.ItemChanged("Call")) }
-            val vm = headedForGarden(ScriptedInbox(stackOf(card(), card("b")), stackOf(card("b"))))
+            val inbox = ScriptedInbox(stackOf(card(), card("b")), stackOf(card("b")))
+            val vm = headedForGarden(inbox)
             approve(vm)
 
             vm.onAction(InboxAction.Undo)
@@ -465,8 +657,38 @@ class InboxDestinationTest : MainDispatcherTest() {
             vm.onAction(InboxAction.DismissProblem)
             assertNull(vm.state.value.problem)
             assertNull(vm.state.value.changedItem)
+
+            vm.onAction(InboxAction.Undo)
+            runCurrent()
+            assertEquals("Call", vm.state.value.changedItem)
+            inbox.onEdit = { _, _ -> OFFLINE }
+            vm.onAction(InboxAction.SetText("b", "name", "Other"))
+            runCurrent()
+            assertEquals(InboxProblem.EDIT, vm.state.value.problem)
+            assertNull(vm.state.value.changedItem, "The next failure has its own reason")
             vm.close()
         }
+
+    @Test fun `an undo asked for twice counts once`() = runTest(dispatcher) {
+        val edited = CompletableDeferred<Unit>()
+        val reopened = CompletableDeferred<Unit>()
+        val inbox = ScriptedInbox(stackOf(card(), card("b")), stackOf(card("b")))
+        inbox.onEdit = { _, _ -> answersLate(edited, OFFLINE)() }
+        decisions.onReopen =
+            { answersLate(reopened, RepositoryResult.Content(InboxSpaceReopening.Reopened(emptyList())))() }
+        val vm = headedForGarden(inbox)
+        approve(vm)
+        vm.onAction(InboxAction.SetText("b", "name", "Other"))
+        vm.onAction(InboxAction.Undo)
+        edited.complete(Unit)
+        runCurrent()
+        vm.onAction(InboxAction.Undo)
+        reopened.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(CONFIRM_A, "reopen a", "reopen a"), decisions.calls)
+        assertEquals(0, vm.state.value.handled)
+        vm.close()
+    }
 
     @Test fun `the undo goes where the confirmation went`() = runTest(dispatcher) {
         // The server answers a card that was confirmed elsewhere as it is, so a personal approval may end in a space.

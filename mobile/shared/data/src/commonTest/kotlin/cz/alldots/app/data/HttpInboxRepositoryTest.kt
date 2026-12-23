@@ -10,7 +10,6 @@ import cz.alldots.app.domain.InboxContext
 import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxEdit
 import cz.alldots.app.domain.InboxEntityKind
-import cz.alldots.app.domain.InboxOmittedValue
 import cz.alldots.app.domain.InboxOrigin
 import cz.alldots.app.domain.InboxPropertyType
 import cz.alldots.app.domain.InboxRevision
@@ -99,15 +98,17 @@ class HttpInboxRepositoryTest {
         val card = loaded { json(cards(fits)) }.third
 
         assertEquals(
-            InboxSpaceFit(
-                listOf(
-                    InboxOmittedValue("name", "Name"),
-                    InboxOmittedValue("people", null),
-                    InboxOmittedValue("status", "Status"),
-                    InboxOmittedValue("unknown", null),
-                ),
-            ),
+            InboxSpaceFit(listOf("Name", null, "Status", null)),
             card.space,
+        )
+        // A value of a step into another database than the card's own is named by that database.
+        val step = """"operations":[{"ref":"s1","op":"create","role":"primary","databaseKey":"tasks"}],"""
+        val stepped = fits
+            .replace(""""target":"$TASKS_DB",""", """"target":"gone",$step""")
+            .replace(""""key":"status","control"""", """"key":"state","control"""")
+        assertEquals(
+            InboxSpaceFit(listOf("Name", null, "Status", null)),
+            loaded { json(cards(stepped)) }.third.space,
         )
         assertNull(loaded { json(cards(TASK_CARD.replaceFirst("{", """{"space":null,"""))) }.third.space)
         assertNull(loaded().third.space)
@@ -355,7 +356,7 @@ class HttpInboxRepositoryTest {
         assertEquals("tasks", outcome.databaseKey)
         assertEquals("t9", outcome.itemId)
         repository.confirm(card, null)
-        assertNull(recorder.bodyJson(recorder.bodies.lastIndex)["credential"])
+        assertEquals(setOf("ifVersion"), recorder.bodyJson(recorder.bodies.lastIndex).keys)
     }
 
     @Test

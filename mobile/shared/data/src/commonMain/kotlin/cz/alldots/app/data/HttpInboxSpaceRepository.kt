@@ -10,6 +10,8 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 private const val VALIDATION_CODE = "validation_failed"
 private const val PROJECT_FIELD = "projectId"
@@ -28,32 +30,33 @@ private val CONFIRM_REFUSALS = mapOf(
  * undo (`POST /api/proposals/:id/reopen`). Unlike the same decisions within the personal tenant
  * ([HttpInboxRepository]) neither is queued: each goes out after every change that waits on the device, and fails
  * without having been sent when they do not reach the server ([AuthenticatedApi.send]). A `403` or `404` to the
- * confirmation reads the person's spaces again.
+ * confirmation reads the person's spaces again. Both go on when the caller is cancelled, as a decision that waits in the
+ * queue does: the person made it, and the screen may be gone before the server answers.
  */
 class HttpInboxSpaceRepository(private val api: AuthenticatedApi) : InboxSpaceDecisions {
 
     override suspend fun confirm(
         card: InboxCard,
-        project: InboxSpaceProject,
-    ): RepositoryResult<InboxSpaceConfirmation> {
+        project: InboxSpaceProject?,
+    ): RepositoryResult<InboxSpaceConfirmation> = withContext(NonCancellable) {
         val body = InboxWire.confirm(card.version, secret = null, space = project)
         val answer = api.send(HttpMethod.Post, path(card.id, "confirm"), body = body.toString(), goesLast = true)
         if (answer is ApiResponse.Failure) {
-            api.spaces.refusedNaming(answer, project.spaceId)
+            project?.let { api.spaces.refusedNaming(answer, it.spaceId) }
             answer.confirmRefusal()?.let {
-                return RepositoryResult.Content(InboxSpaceConfirmation.Refused(it))
+                return@withContext RepositoryResult.Content(InboxSpaceConfirmation.Refused(it))
             }
         }
-        return answer.decode<InboxItemDto>().map { InboxSpaceConfirmation.Confirmed(it.outcome()) }
+        answer.decode<InboxItemDto>().map { InboxSpaceConfirmation.Confirmed(it.outcome()) }
     }
 
-    override suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> {
+    override suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> = withContext(NonCancellable) {
         val body = InboxWire.version(null)
         val answer = api.send(HttpMethod.Post, path(cardId, "reopen"), body = body.toString(), goesLast = true)
         (answer as? ApiResponse.Failure)?.changedItem()?.let {
-            return RepositoryResult.Content(InboxSpaceReopening.ItemChanged(it))
+            return@withContext RepositoryResult.Content(InboxSpaceReopening.ItemChanged(it))
         }
-        return answer.decode<InboxItemDto>().map { item ->
+        answer.decode<InboxItemDto>().map { item ->
             InboxSpaceReopening.Reopened(item.keptItems.map { it.label })
         }
     }

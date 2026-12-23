@@ -41,12 +41,12 @@ private extension InboxDestinationSheet {
 
     var spaceSection: some View {
         Section {
-            row(title: Text("inbox.destination.personal", bundle: .module), isPicked: picker.spaceId == nil) {
+            row(title: Text("inbox.destination.personal", bundle: .module), isPicked: target == nil) {
                 send(.pickSpace(nil))
             }
             .accessibilityIdentifier(InboxIdentifiers.destinationPersonal)
             ForEach(picker.spaces) { space in
-                row(title: Text(verbatim: space.name), isPicked: picker.spaceId == space.id) {
+                row(title: Text(verbatim: space.name), isPicked: target?.spaceId == space.id) {
                     send(.pickSpace(space.id))
                 }
                 .accessibilityIdentifier(InboxIdentifiers.destinationSpacePrefix + space.id)
@@ -84,9 +84,18 @@ private extension InboxDestinationSheet {
                     }
                 }
             } header: {
-                Text("inbox.destination.project", bundle: .module)
+                Text(projectsTitle(spaceId))
             }
         }
+    }
+
+    /// Names the space whose projects are listed, which need not be the one the card goes into.
+    func projectsTitle(_ spaceId: String) -> String {
+        String(
+            format: String(localized: "inbox.destination.project", bundle: .module),
+            locale: .current,
+            picker.spaces.first { $0.id == spaceId }?.name ?? ""
+        )
     }
 
     func row(title: Text, isPicked: Bool, action: @escaping () -> Void) -> some View {

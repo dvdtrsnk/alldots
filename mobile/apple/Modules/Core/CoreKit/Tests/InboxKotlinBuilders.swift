@@ -1,5 +1,4 @@
 import SharedSDK
-import XCTest
 
 @testable import CoreKit
 

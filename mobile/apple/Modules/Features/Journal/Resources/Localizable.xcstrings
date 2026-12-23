@@ -630,7 +630,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta položky se ještě ukládá do prostoru. Zkuste to za chvíli znovu."
+            "value" : "Karta položky se ještě ukládá do prostoru. Zkus to za chvíli znovu."
           }
         },
         "en" : {
@@ -646,7 +646,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta položky je potvrzená do prostoru. Nejdřív ji vraťte do Inboxu, potom položku upravte."
+            "value" : "Karta položky je potvrzená do prostoru. Nejdřív ji vrať do Inboxu, potom položku uprav."
           }
         },
         "en" : {

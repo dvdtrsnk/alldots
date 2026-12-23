@@ -11,14 +11,21 @@ import cz.alldots.app.domain.InboxSpaceProject
 import cz.alldots.app.domain.InboxSpaceReopening
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 private const val CONFIRM = "POST /api/proposals/c1/confirm"
 private const val REOPEN = "POST /api/proposals/c1/reopen"
@@ -134,6 +141,41 @@ class HttpInboxSpaceRepositoryTest {
             runCurrent()
             assertEquals(listOf(SPACE_A), lost)
         }
+
+    @Test fun `a confirmation into the personal tenant names no space and reads none again`() = runTest {
+        val confirmed = server("""{"id":"c1","results":[{"itemId":"k1","label":"Call","role":"primary"}]}""")
+        HttpInboxSpaceRepository(confirmed.api).confirm(card, null)
+        assertEquals(Json.parseToJsonElement("""{"ifVersion":"3"}"""), confirmed.bodyJson())
+
+        val refused = server(error("not_found"), HttpStatusCode.NotFound)
+        HttpInboxSpaceRepository(refused.api).confirm(card, null)
+        assertEquals(listOf(CONFIRM), refused.sent())
+    }
+
+    @Test fun `a decision goes on when the screen that made it is gone`() = runTest {
+        val answered = CompletableDeferred<Unit>()
+        val recorder = Recorder { request ->
+            if (request.url.encodedPath == "/api/spaces") {
+                json(OWNER_OF_A)
+            } else {
+                answered.await()
+                json(error("space_owner_required"), HttpStatusCode.Forbidden)
+            }
+        }
+        val screen = launch { confirm(recorder) }
+        recorder.awaitRequests(1)
+
+        screen.cancel()
+        answered.complete(Unit)
+        screen.join()
+
+        assertEquals(listOf(CONFIRM, SPACES), recorder.sent(), "The answer was read and acted on")
+    }
+
+    /** Waits until [count] requests went out; the mock engine answers on a dispatcher of its own. */
+    private suspend fun Recorder.awaitRequests(count: Int) = withContext(Dispatchers.Default) {
+        withTimeout(5.seconds) { while (requests.size < count) delay(5.milliseconds) }
+    }
 
     @Test fun `an undo names the items that stay in the space`() = runTest {
         val recorder = server(

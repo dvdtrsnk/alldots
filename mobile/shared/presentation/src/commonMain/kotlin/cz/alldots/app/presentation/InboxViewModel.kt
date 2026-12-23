@@ -38,6 +38,7 @@ class InboxViewModel internal constructor(
     private val edits = InboxEditFlow(context)
     private val decisions = InboxDecisionFlow(context)
     private val undo = InboxUndoFlow(context)
+    private val unanswered = InboxSettleFlow(context)
     private val options = InboxOptionsFlow(context)
     private val destinations = InboxDestinationFlow(context)
     private val previews = AttachmentPreviews(viewModelScope, deps.openAttachment) { preview ->
@@ -104,15 +105,17 @@ class InboxViewModel internal constructor(
         val previous = model.cards.associateBy { it.id }
         model.list(content.stack.cards.map { it.carrying(previous[it.id]) })
         model.types = content.types
-        // A card the server does not know any more has no place of its own to say why it was refused.
+        // A card the server does not know any more has no place of its own to say why it was refused. When the server
+        // did not know the space, the card lost its destination with it and stays.
         val gone = model.refusals.any { (id, refusal) ->
-            refusal == InboxSpaceRefusal.NOT_FOUND && model.card(id) == null
+            refusal == InboxSpaceRefusal.NOT_FOUND && model.card(id) == null && id in model.destinations
         }
         model.prune()
         context.render {
             val shown = it.copy(phase = InboxPhase.CONTENT, failure = null, refreshing = false)
             if (gone) shown.copy(problem = InboxProblem.DECISION, problemFailure = FailureKind.NOT_FOUND) else shown
         }
+        unanswered.settle()
         options.prefetch()
         pollWhileComputing()
     }

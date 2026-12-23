@@ -68,6 +68,12 @@ private extension RefusedChangesSheet {
         return String(format: String(localized: "sync.change.titled"), locale: .current, kind, title)
     }
 
+}
+
+// MARK: - Reason
+extension RefusedChangesSheet {
+
+    /// Why the server refused the change, over the card of a captured item before the kind of the failure.
     static func reason(of change: RefusedChange) -> String {
         switch change.inboxItem {
         case .cardInSpace: return String(localized: "sync.reason.inboxCardInSpace")

@@ -23,8 +23,8 @@ object InboxFieldKeys {
     const val FILE = "file"
     const val TASKS_DATABASE = "tasks"
 
-    /** The fields that name the project of what the card creates, which a chosen project of a space replaces. */
-    val PROJECT_RELATIONS: Set<String> = setOf("project", "projects")
+    /** The project of what the card creates, which a chosen project of a space replaces. */
+    const val PROJECT = "project"
 }
 
 /** The fields the app declares itself, for the cards whose choice the server does not describe as an editor schema. */

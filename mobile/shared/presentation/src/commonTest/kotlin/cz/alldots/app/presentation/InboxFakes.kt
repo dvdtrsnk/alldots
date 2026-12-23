@@ -121,9 +121,9 @@ internal class ScriptedInboxSpaceDecisions : InboxSpaceDecisions {
 
     override suspend fun confirm(
         card: InboxCard,
-        project: InboxSpaceProject,
+        project: InboxSpaceProject?,
     ): RepositoryResult<InboxSpaceConfirmation> {
-        calls += "confirm ${card.id} ${card.version} ${project.spaceId}/${project.projectId}"
+        calls += "confirm ${card.id} ${card.version} ${project?.let { "${it.spaceId}/${it.projectId}" }}"
         return onConfirm()
     }
 

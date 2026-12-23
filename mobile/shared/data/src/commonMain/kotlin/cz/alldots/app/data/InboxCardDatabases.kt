@@ -4,7 +4,6 @@ import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.InboxEntityKind
 import cz.alldots.app.domain.InboxEnvelope
-import cz.alldots.app.domain.InboxOmittedValue
 import cz.alldots.app.domain.InboxSchema
 import cz.alldots.app.domain.InboxSpaceFit
 
@@ -24,7 +23,7 @@ internal fun InboxSpaceFitDto.toFit(editor: InboxSchema?, databases: List<Collec
     omitted.map { key ->
         val shown = editor?.fields?.firstOrNull { it.key == key }?.label
         val named = databases.firstNotNullOfOrNull { it.property(key)?.name }
-        InboxOmittedValue(key, listOfNotNull(shown, named).firstOrNull { it.isNotEmpty() })
+        listOfNotNull(shown, named).firstOrNull { it.isNotEmpty() }
     },
 )
 

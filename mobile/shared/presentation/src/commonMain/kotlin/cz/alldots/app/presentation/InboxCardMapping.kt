@@ -52,8 +52,8 @@ private fun InboxModel.destinationState(card: InboxCard): InboxDestinationState?
     }
     return InboxDestinationState(
         target = target,
-        omitted = fit.omitted.mapNotNull { it.label },
-        omitsUnnamed = fit.omitted.any { it.label == null },
+        omitted = fit.omitted.filterNotNull(),
+        omitsUnnamed = null in fit.omitted,
     )
 }
 

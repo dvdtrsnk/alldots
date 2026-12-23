@@ -406,7 +406,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Na výběr jsou jen prostory, které vlastníte."
+            "value" : "Na výběr jsou jen prostory, které vlastníš."
           }
         },
         "en" : {
@@ -470,13 +470,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt"
+            "value" : "Projekt v prostoru „%@“"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Project"
+            "value" : "Project in “%@”"
           }
         }
       }
@@ -486,7 +486,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta se mezitím změnila. Zkontrolujte ji a potvrďte znovu."
+            "value" : "Karta se mezitím změnila. Zkontroluj ji a potvrď znovu."
           }
         },
         "en" : {
@@ -550,7 +550,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tento prostor už nevlastníte."
+            "value" : "Tento prostor už nevlastníš."
           }
         },
         "en" : {
@@ -582,7 +582,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt už nejde použít. Vyberte jiný."
+            "value" : "Projekt už nejde použít. Vyber jiný."
           }
         },
         "en" : {

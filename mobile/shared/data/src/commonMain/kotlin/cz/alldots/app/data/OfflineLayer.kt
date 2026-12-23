@@ -125,8 +125,8 @@ internal fun keptSpaceOf(key: String): String? =
  *
  * A kept answer is fresh when this process kept it after the last change signal and less than
  * [KEPT_ANSWER_FRESH_FOR] ago; a fresh answer is returned without a request. The change signals are a write that
- * succeeded ([wrote]), the sync socket connecting ([connected]), every frame it receives ([frameArrived]) and every
- * queued write that reached the server or was dropped. A connect or a frame whose change names what it changed
+ * succeeded ([wrote]) or went out last, whatever came back ([sendLast]), the sync socket connecting ([connected]),
+ * every frame it receives ([frameArrived]) and every queued write that reached the server or was dropped. A connect or a frame whose change names what it changed
  * ([KeptChange.Naming]) makes stale only the answers it may affect ([KeptChange.affects]). A kept answer that is not
  * fresh is still returned at once, its request going out behind it, unless a write went to the server after it was
  * asked for. Any other read goes out: a success is kept and returned, `404` removes the kept answer, and a request

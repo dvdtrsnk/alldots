@@ -41,8 +41,9 @@ internal class InboxUndoFlow(private val context: InboxFlowContext) {
             it.copy(busy = false, problem = InboxProblem.UNDO, changedItem = reopening.label)
         }
         is InboxSpaceReopening.Reopened -> {
-            model.decisions.remove(decision)
-            if (decision.approved) model.handled -= 1 else model.dropped -= 1
+            if (model.decisions.remove(decision)) {
+                if (decision.approved) model.handled -= 1 else model.dropped -= 1
+            }
             context.render { it.copy(busy = false, kept = reopening.kept) }
             context.reload()
         }

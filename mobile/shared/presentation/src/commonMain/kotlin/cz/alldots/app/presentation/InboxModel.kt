@@ -6,6 +6,7 @@ import cz.alldots.app.domain.InboxAnswers
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardStatus
 import cz.alldots.app.domain.InboxChoice
+import cz.alldots.app.domain.InboxSpaceProject
 import cz.alldots.app.domain.InboxType
 import kotlinx.coroutines.sync.Mutex
 
@@ -13,7 +14,9 @@ import kotlinx.coroutines.sync.Mutex
 internal data class InboxPickerRef(val cardId: String, val key: String)
 
 /** The open project [project] of the space [spaceId], where the person sends a card. */
-internal data class InboxDestination(val spaceId: String, val project: ProjectRef)
+internal data class InboxDestination(val spaceId: String, val project: ProjectRef) {
+    fun target() = InboxSpaceProject(spaceId, project.id)
+}
 
 /** The choice of a destination that is open over the card [cardId]. */
 internal data class InboxDestinationsRef(
@@ -22,6 +25,9 @@ internal data class InboxDestinationsRef(
     val projects: List<ProjectRef> = emptyList(),
     val phase: ChoicesPhase = ChoicesPhase.IDLE,
 )
+
+/** The confirmation of [card] into [destination] whose answer did not arrive, so the server may have carried it out. */
+internal data class InboxUnanswered(val card: InboxCard, val destination: InboxDestination)
 
 /** A decision the person made in this visit, which Undo can take back; [inSpace] when it created items of a space. */
 internal data class InboxDecision(val cardId: String, val approved: Boolean, val inSpace: Boolean)
@@ -51,6 +57,9 @@ internal class InboxModel {
     /** Why the last confirmation of a card into a space was refused. */
     val refusals = mutableMapOf<String, InboxSpaceRefusal>()
 
+    /** The confirmations into a space that got no answer, by their card. */
+    val unanswered = mutableMapOf<String, InboxUnanswered>()
+
     val answers = mutableMapOf<String, InboxAnswers>()
     val choices = mutableMapOf<String, List<InboxChoice>>()
     val asked = mutableSetOf<String>()
@@ -76,6 +85,7 @@ internal class InboxModel {
         cards = cards.filterNot { it.id == id }
         answers.remove(id)
         writing.remove(id)
+        unanswered.remove(id)
         prune()
     }
 

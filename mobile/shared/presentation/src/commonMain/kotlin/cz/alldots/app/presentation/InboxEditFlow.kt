@@ -97,10 +97,7 @@ internal class InboxEditFlow(private val context: InboxFlowContext) {
             if (pending > 0) model.writing[cardId] = pending else model.writing.remove(cardId)
             when (answer) {
                 null -> context.render()
-                is Answer.Rejected -> {
-                    if (model.confirming == cardId) model.confirming = null
-                    context.failed(InboxProblem.EDIT, answer.kind)
-                }
+                is Answer.Rejected -> context.changeFailed(cardId, InboxProblem.EDIT, answer.kind)
                 is Answer.Done -> saved(cardId, answer.value, pending)
             }
         }

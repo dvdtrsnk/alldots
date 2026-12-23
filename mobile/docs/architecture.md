@@ -909,7 +909,8 @@ itself offline, and write the kept note texts of the personal tenant, and they a
 empty and no such text waits, with every id the device made replaced by the server's. When that takes longer than 10
 seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the server refuses a queued write
 meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold them back. With nothing
-waiting they go out at once. Every other write outside the offline set goes out without this wait.
+waiting they go out at once. One that was sent makes the kept answers stale also when it failed, because its answer may
+have been lost. Every other write outside the offline set goes out without this wait.
 
 A change on the server makes stale only the kept answers it can affect
 (`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)
@@ -1179,11 +1180,14 @@ The confirmation into a space (`InboxSpaceDecisions`, `HttpInboxSpaceRepository`
 the undo of it go out last (above), so offline both fail, and the card stays on top of the stack, busy, until the server
 answered. A personal confirmation without a credential and a rejection are queued writes. A refusal the server gave a
 reason for (`InboxSpaceRefusal`) is shown on the card, which keeps its destination, and a `403` or `404` makes the app
-read the person's spaces again (`SpaceMembership.refusedNaming`). The notice after it names the space and opens the
-created item there (`InboxEffect.OpenItem` with the space). The undo names the items that stay in a space the person
-does not own any more, and the item whose change by a member refuses it. The server refuses an edit of a captured item
-whose card is confirmed into a space (`409 inbox_card_in_space`): the Journal shows it as `InboxItemRefusal`, and so
-does the list of the refused changes when the edit was queued. Only the Apple app offers the destination.
+read the person's spaces again (`SpaceMembership.refusedNaming`). A confirmation whose answer was lost may have been
+carried out: once the server lists the card no more the app sends it again, which the server answers with what it made,
+and until then a personal approval of that card waits for the server's answer as well. Both decisions go on when the
+Inbox is closed meanwhile. The notice after it names the space and opens the created item there (`InboxEffect.OpenItem`
+with the space). The undo names the items that stay in a space the person does not own any more, and the item whose
+change by a member refuses it. The server refuses an edit of a captured item whose card is confirmed into a space (`409
+inbox_card_in_space`): the Journal shows it as `InboxItemRefusal`, and so does the list of the refused changes when the
+edit was queued. Only the Apple app offers the destination.
 
 The same directory holds the Inbox attachments the person opened, for the system preview: `FileInboxAttachmentFiles`
 (`shared/data`, behind the `InboxAttachmentFiles` port) downloads a server attachment with `GET /api/blobs/:id` once,

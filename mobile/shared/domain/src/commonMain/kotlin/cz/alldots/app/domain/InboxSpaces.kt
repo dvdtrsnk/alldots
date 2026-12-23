@@ -5,11 +5,8 @@ import cz.alldots.app.core.InboxSpaceRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
 
-/** A value of a card that stays behind when the card goes into a space; [label] is `null` when nothing names it. */
-data class InboxOmittedValue(val key: String, val label: String?)
-
-/** That a card may go into a space, and the values of it that would stay behind. */
-data class InboxSpaceFit(val omitted: List<InboxOmittedValue>)
+/** That a card may go into a space, and the labels of its values that would stay behind, `null` where none is known. */
+data class InboxSpaceFit(val omitted: List<String?>)
 
 /** The open project [projectId] of the space [spaceId], where a card goes in the place of the personal tenant. */
 data class InboxSpaceProject(val spaceId: String, val projectId: String)
@@ -34,8 +31,11 @@ sealed interface InboxSpaceReopening {
 
 /** The decisions that reach a space. Neither waits on the device: each needs the server's own answer. */
 interface InboxSpaceDecisions {
-    /** Approves the proposal of [card] into [project] of a space the person owns. */
-    suspend fun confirm(card: InboxCard, project: InboxSpaceProject): RepositoryResult<InboxSpaceConfirmation>
+    /**
+     * Approves the proposal of [card] into [project] of a space the person owns, or into the personal tenant without
+     * one. A card the server confirmed before is answered as it is, wherever it went.
+     */
+    suspend fun confirm(card: InboxCard, project: InboxSpaceProject?): RepositoryResult<InboxSpaceConfirmation>
 
     /** Returns the card [cardId], which was confirmed into a space, to the stack. */
     suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening>
@@ -60,7 +60,7 @@ class InboxSpaces(
     suspend fun confirm(
         card: InboxCard,
         answers: InboxAnswers,
-        project: InboxSpaceProject,
+        project: InboxSpaceProject?,
     ): RepositoryResult<InboxSpaceConfirmation> =
         if (card.readiness(answers) == InboxReadiness.READY) {
             decisions.confirm(card, project)

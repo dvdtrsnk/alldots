@@ -52,7 +52,23 @@ internal class InboxFlowContext(
      * stays busy with a confirmation into a space that still waits.
      */
     fun failed(problem: InboxProblem, kind: FailureKind?) {
-        render { it.copy(problem = problem, problemFailure = kind, busy = model.confirming != null) }
+        render {
+            it.copy(
+                problem = problem,
+                problemFailure = kind,
+                changedItem = null,
+                busy = model.confirming != null,
+            )
+        }
         reload()
+    }
+
+    /**
+     * A change of the card [cardId] failed, so the card is not what the person approved: a confirmation of it into a
+     * space that waits behind the change is not sent.
+     */
+    fun changeFailed(cardId: String, problem: InboxProblem, kind: FailureKind?) {
+        if (model.confirming == cardId) model.confirming = null
+        failed(problem, kind)
     }
 }
