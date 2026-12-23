@@ -87,7 +87,7 @@ internal class SempAgentGuidanceFlow(
         conflicted = false
         write {
             send(current, choice)
-            if (unsaved == null || mayEdit()) sendUnsaved() else saveFailed()
+            sendUnsaved()
         }
     }
 
@@ -109,11 +109,12 @@ internal class SempAgentGuidanceFlow(
         }
     }
 
+    /** Saves what waits, also what is typed meanwhile, for as long as the person may edit. */
     private suspend fun sendUnsaved() {
         var sending = unsaved
         while (sending != null) {
             val sent: SempGuidance = sending
-            val result = guarded { edit.saveGuidance(projectId, sent, document?.updatedAt) }
+            val result = if (mayEdit()) guarded { edit.saveGuidance(projectId, sent, document?.updatedAt) } else null
             currentCoroutineContext().ensureActive()
             val content = (result as? RepositoryResult.Content)?.value ?: return saveFailed()
             take(content, sent)

@@ -7,6 +7,9 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempDrift
 import cz.alldots.app.domain.SempDriftFinding
 import cz.alldots.app.domain.SempDriftKind
+import cz.alldots.app.domain.SempGuidance
+import cz.alldots.app.domain.SempGuidanceDocument
+import cz.alldots.app.domain.SempGuidanceSave
 import cz.alldots.app.domain.SempServerConnect
 import cz.alldots.app.domain.SempToolGrant
 import kotlinx.coroutines.CompletableDeferred
@@ -297,9 +300,11 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         runTest(dispatcher) {
             val fixture = SempSpaceFixture(SpaceRole.EDITOR)
             val vm = page(fixture)
-            agent.saveAnswer = sempFailure()
-            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            val save = CompletableDeferred<RepositoryResult<SempGuidanceSave>>()
+            agent.heldSaves += save
+            act(vm, SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
             fixture.access.writeRefused()
+            save.complete(sempFailure())
             runCurrent()
             assertFalse(vm.state.value.canEdit)
             assertEquals("Mine", vm.state.value.sections.purpose)
@@ -312,6 +317,25 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
             assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
             vm.close()
         }
+
+    @Test fun `a part typed during a save is not sent once the right to edit ended`() = runTest(dispatcher) {
+        val fixture = SempSpaceFixture(SpaceRole.EDITOR)
+        val vm = page(fixture)
+        val save = CompletableDeferred<RepositoryResult<SempGuidanceSave>>()
+        agent.heldSaves += save
+        act(vm, SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+        act(vm, SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Later"))
+
+        fixture.access.writeRefused()
+        val saved = SempGuidanceDocument(SempGuidance("Mine", "- read", "", "Czech"), "v2")
+        save.complete(RepositoryResult.Content(SempGuidanceSave.Saved(saved)))
+        runCurrent()
+
+        assertEquals(1, agent.saves.size)
+        assertEquals(SempSections("Mine", "- read", "", "Later"), vm.state.value.sections)
+        assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+        vm.close()
+    }
 
     @Test fun `a part typed while a finding is answered is not sent once the right to edit ended`() =
         runTest(dispatcher) {
