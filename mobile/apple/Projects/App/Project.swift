@@ -59,7 +59,8 @@ let project = Project(
                 "UIBackgroundModes": ["audio", "fetch", "processing", "remote-notification"],
                 // The APNs environment the device token is registered for, by build configuration.
                 "AlldotsApnsEnvironment": "$(ALLDOTS_APNS_ENVIRONMENT)",
-                "UILaunchScreen": [:],
+                // The launch screen the system shows until the first frame, which `LaunchCover` takes over (iOS only).
+                "UILaunchStoryboardName": "LaunchScreen",
                 // The types a drag carries within the app and between its windows: a calendar item (other apps take
                 // the iCalendar and plain-text forms the same drag also offers) and a row of a sectioned collection
                 // moved to another section (other apps take its title as plain text).
@@ -86,7 +87,11 @@ let project = Project(
                 ],
             ]),
             sources: ["Sources/**"],
-            resources: ["Resources/**"],
+            // The launch storyboard compiles for iOS only; macOS has no launch screen.
+            resources: [
+                .glob(pattern: "Resources/**", excluding: ["Resources/LaunchScreen.storyboard"]),
+                .glob(pattern: "Resources/LaunchScreen.storyboard", inclusionCondition: .when([.ios])),
+            ],
             scripts: [
                 AlldotsProject.kotlinFrameworkScript(.embed),
                 // The one Info.plist is shared by both configurations, so the Debug build gets the exception for plain
@@ -133,6 +138,8 @@ let project = Project(
             settings: .settings(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
                     .merging([
+                        // `Resources/AppIcon.icon`, an Icon Composer file, is the icon on every platform.
+                        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
                         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "Entitlements/\(app).entitlements",
                         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": "Entitlements/\(app)-iOS.entitlements",
                     ]) { _, new in new },

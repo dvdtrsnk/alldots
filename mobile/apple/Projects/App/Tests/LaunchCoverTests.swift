@@ -1,0 +1,91 @@
+import CoreKit
+import SwiftUI
+import XCTest
+
+@testable import Alldots
+
+/// How long the launch cover stays over a window, read from Semp's bubble, which steps aside for as long as it does.
+/// The modifier is applied directly, because `launchCover(over:)` covers nothing on macOS.
+final class LaunchCoverTests: XCTestCase {
+
+    // MARK: - Tests
+    /// The finished logo waits while the stored session is checked, and the app is uncovered once that is settled.
+    @MainActor
+    func testTheCoverWaitsForTheSessionAndThenGoes() async throws {
+        let dock = SempDock()
+        let session = ScriptedSessionScreenModel(state: .restoring)
+        let window = try SceneWindow(closedAfter: self)
+        try await window.show(gate(session).modifier(LaunchCover(dock: dock)))
+        XCTAssertTrue(dock.stepsAside, "The bubble must step aside for the cover")
+
+        // Longer than the logo takes and the cover needs to go.
+        try await Task.sleep(for: .seconds(LaunchTimeline.rest + 1.5))
+        XCTAssertTrue(dock.stepsAside, "The cover must stay while the session is being restored")
+
+        session.publish(.signedOut)
+        try await eventually { !dock.stepsAside }
+        XCTAssertFalse(dock.stepsAside, "The cover must go once the session is settled")
+    }
+
+    /// With a session that is settled at once, the cover stays for the logo and goes by itself.
+    @MainActor
+    func testTheCoverGoesAfterTheLogoWhenNothingHoldsIt() async throws {
+        let dock = SempDock()
+        let session = ScriptedSessionScreenModel(state: .signedOut)
+        let window = try SceneWindow(closedAfter: self)
+        try await window.show(gate(session).modifier(LaunchCover(dock: dock)))
+        XCTAssertTrue(dock.stepsAside, "The logo must be shown before the cover goes")
+
+        try await eventually { !dock.stepsAside }
+        XCTAssertFalse(dock.stepsAside, "The cover must go after the logo")
+    }
+
+    #if os(iOS)
+    /// The cover is light or dark as the device is, which the launch screen before it was, whatever the app is set to.
+    @MainActor
+    func testTheCoverHasTheAppearanceOfTheDeviceAndNotOfTheApp() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let isDeviceDark = scene.screen.traitCollection.userInterfaceStyle == .dark
+        for appScheme in [ColorScheme.light, .dark] {
+            let window = try SceneWindow(closedAfter: self)
+            defer { window.close() }
+            let content = SchemeProbe()
+            try await window.show(content.modifier(LaunchCover(dock: SempDock())).preferredColorScheme(appScheme))
+            XCTAssertEqual(content.seen.scheme, appScheme, "The app must be in the appearance it is set to")
+
+            let isCoverDark = try window.brightness() < 0.5
+            XCTAssertEqual(isCoverDark, isDeviceDark, "The cover over an app set to \(appScheme)")
+        }
+    }
+    #endif
+
+    // MARK: - Helpers
+    @MainActor
+    private func gate(_ session: ScriptedSessionScreenModel) -> some View {
+        SessionGate(viewModel: SessionViewModel(model: session)) { _ in
+            Text(verbatim: "Signed in")
+        } signedOut: {
+            Text(verbatim: "Signed out")
+        }
+    }
+}
+
+#if os(iOS)
+/// Content that tells which appearance it is shown in.
+private struct SchemeProbe: View {
+
+    @MainActor
+    final class Seen {
+
+        var scheme: ColorScheme?
+    }
+
+    let seen = Seen()
+    @Environment(\.colorScheme)
+    private var colorScheme
+
+    var body: some View {
+        Color.clear.onChange(of: colorScheme, initial: true) { _, scheme in seen.scheme = scheme }
+    }
+}
+#endif

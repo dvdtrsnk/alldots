@@ -29,6 +29,7 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
         content
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AppIdentifiers.sessionGate)
+            .holdsLaunchCover(viewModel.state == .restoring)
             .task { await viewModel.observe() }
     }
 }
