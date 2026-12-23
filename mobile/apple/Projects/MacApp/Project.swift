@@ -81,6 +81,10 @@ let project = Project(
                 .project(target: "MacKit", path: "../../Modules/Mac/MacKit"),
                 .project(target: "MacShell", path: "../../Modules/Mac/MacShell"),
                 .project(target: "MacNotes", path: "../../Modules/Mac/MacNotes"),
+                .project(target: "MacSemp", path: "../../Modules/Mac/MacSemp"),
+                .project(target: "MacHabits", path: "../../Modules/Mac/MacHabits"),
+                .project(target: "MacSleep", path: "../../Modules/Mac/MacSleep"),
+                .project(target: "MacRecordings", path: "../../Modules/Mac/MacRecordings"),
                 .project(target: "MacSettings", path: "../../Modules/Mac/MacSettings"),
             ],
             // The app claims alldots.app (Associated Domains) and Sign in with Apple only in Release: on macOS those

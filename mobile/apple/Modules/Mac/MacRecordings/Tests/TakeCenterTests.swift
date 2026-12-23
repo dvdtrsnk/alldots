@@ -1,0 +1,195 @@
+import CoreKit
+import MacKit
+@testable import MacRecordings
+import XCTest
+
+@MainActor
+final class TakeCenterTests: XCTestCase {
+
+    // MARK: - Properties
+    private let recorder = ScriptedRecorderScreenModel(state: RecorderState())
+    private let asked = AskedEvents()
+
+    private lazy var models: ScriptedScreenModelFactory = {
+        let (recorder, asked) = (recorder, asked)
+        let models = ScriptedScreenModelFactory()
+        models.recorder = { eventId in
+            asked.ids.append(eventId)
+            return recorder
+        }
+        return models
+    }()
+
+    // MARK: - Tests
+    func testARecordingStaysWhilePagesComeAndGoAndEndsWhenItIsUploaded() async {
+        let center = TakeCenter(openWork: MacOpenWork())
+        center.record(.event(id: "e", title: "Meeting"), models: models, navigator: MacNavigator())
+        XCTAssertEqual(asked.ids, ["e"])
+        XCTAssertEqual(recorder.actions, [.start])
+        await until { self.recorder.observations == 1 }
+
+        // Idle until the microphone is allowed, which must not read as the end.
+        XCTAssertNotNil(center.take)
+        await publish(RecorderState(phase: .recording, busy: true), to: center)
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        XCTAssertEqual(recorder.actions, [.start], "a second recording does not touch the one in hand")
+
+        await publish(RecorderState(phase: .uploading, busy: true), to: center)
+        recorder.publish(RecorderState())
+        await until { center.take == nil && center.uploads == 1 }
+        XCTAssertNil(center.take)
+        XCTAssertEqual(center.uploads, 1)
+    }
+
+    func testAFileThatIsUploadedBeforeAnybodyLookedEndsTheRecording() async {
+        let center = TakeCenter(openWork: MacOpenWork())
+        center.importFile(
+            URL(fileURLWithPath: "/tmp/short.m4a"), for: .noEvent, models: models, navigator: MacNavigator()
+        )
+        XCTAssertEqual(recorder.actions, [.importFile(path: "/tmp/short.m4a")])
+        recorder.emit(.uploaded)
+        await until { center.take == nil }
+        XCTAssertNil(center.take)
+        XCTAssertEqual(center.uploads, 1)
+    }
+
+    func testAQuestionForTheMicrophoneThatNobodyAnswersCanBeGivenUp() async {
+        let center = TakeCenter(openWork: MacOpenWork())
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.cancelStart()
+        XCTAssertNil(center.take)
+
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        await until { self.recorder.observations > 0 }
+        await publish(RecorderState(phase: .recording, busy: true), to: center)
+        center.cancelStart()
+        XCTAssertNotNil(center.take, "a recording that runs is not given up")
+    }
+
+    func testARefusedMicrophoneStaysUntilItIsClosedAndANewRecordingCanStart() async {
+        let center = TakeCenter(openWork: MacOpenWork())
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        await until { self.recorder.observations == 1 }
+        await publish(RecorderState(phase: .failed, problem: .permissionDenied), to: center)
+        XCTAssertNotNil(center.take)
+        recorder.publish(RecorderState())
+        await until { center.take == nil }
+        XCTAssertNil(center.take)
+        XCTAssertEqual(center.uploads, 0)
+    }
+
+    func testTheEndOfTheSessionDropsTheRecordingAndSaysSo() async {
+        var losses = 0
+        let work = MacOpenWork()
+        let center = TakeCenter(openWork: work, tellLoss: { losses += 1 })
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        await until { self.recorder.observations == 1 }
+        work.sessionEnded()
+        XCTAssertNil(center.take)
+        XCTAssertEqual(losses, 0, "nothing was recorded yet")
+
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        await until { self.recorder.observations == 2 }
+        await publish(RecorderState(phase: .recording, busy: true), to: center)
+        work.sessionEnded()
+        XCTAssertNil(center.take)
+        XCTAssertEqual(losses, 1)
+    }
+
+    func testOnlyARecordingThatWouldBeLostIsAskedAbout() {
+        let cases: [(RecorderState, TakeQuestion.Kind?)] = [
+            (RecorderState(), nil), (RecorderState(phase: .failed, problem: .permissionDenied), nil),
+            (RecorderState(phase: .recording, busy: true), .recording), (RecorderState(phase: .paused), .recording),
+            (RecorderState(phase: .saving), .sending), (RecorderState(phase: .uploading), .sending),
+            (RecorderState(phase: .failed, problem: .uploadFailed, failure: .unavailable), .unsent(.unavailable))
+        ]
+        for (state, kind) in cases { XCTAssertEqual(TakeQuestion(state)?.kind, kind, "\(state.phase)") }
+    }
+
+    func testStayingKeepsTheRecordingAndDiscardingEndsIt() async {
+        for (answer, leaves) in [(TakeQuestion.Answer.stay, false), (.discard, true)] {
+            let work = MacOpenWork()
+            let center = TakeCenter(openWork: work, ask: { _ in answer })
+            await startRecording(in: center)
+            XCTAssertTrue(work.hasWork)
+            let left = await work.finish()
+            XCTAssertEqual(left, leaves)
+            XCTAssertEqual(center.take == nil, leaves)
+            recorder.publish(RecorderState())
+        }
+    }
+
+    func testSavingStopsTheRecordingAndLeavesOnceItIsOnTheServer() async {
+        let center = TakeCenter(openWork: MacOpenWork(), ask: { _ in .save })
+        await startRecording(in: center)
+        let leaving = Task { await center.finish() }
+        await until { self.recorder.actions.last == .stop }
+        await publish(RecorderState(phase: .uploading, busy: true), to: center)
+        recorder.publish(RecorderState())
+        recorder.emit(.uploaded)
+        let left = await leaving.value
+        XCTAssertTrue(left)
+        XCTAssertEqual(center.uploads, 1)
+    }
+
+    func testARecordingThatCannotBeSentIsAskedAboutAgain() async {
+        var kinds: [TakeQuestion.Kind] = []
+        let answers: [TakeQuestion.Answer] = [.save, .save, .stay]
+        let recorder = recorder
+        let center = TakeCenter(openWork: MacOpenWork(), patience: .milliseconds(300), ask: {
+            kinds.append($0.kind)
+            // The recorder answers a retry at once; this one is only slow.
+            if kinds.count == 2 { recorder.publish(RecorderState(phase: .uploading, busy: true)) }
+            return answers[kinds.count - 1]
+        })
+        await startRecording(in: center)
+        recorder.publish(RecorderState(phase: .uploading, busy: true))
+        let leaving = Task { await center.finish() }
+        await until { kinds.count == 1 }
+        recorder.publish(RecorderState(phase: .failed, problem: .uploadFailed, failure: .unavailable))
+        let left = await leaving.value
+        XCTAssertFalse(left)
+        XCTAssertEqual(kinds, [.sending, .unsent(.unavailable), .sending])
+        XCTAssertEqual(recorder.actions.last, .retry)
+        XCTAssertNotNil(center.take)
+    }
+
+    func testTheRecordingFloatsOnlyWhileNoPageInFrontShowsIt() {
+        let recording = RecorderState(phase: .recording, busy: true)
+        let refused = RecorderState(phase: .failed, problem: .permissionDenied)
+        // Where the page is and whether the app is in front, for a recording and for a message of a refused one.
+        let places: [(shown: Bool, active: Bool)] = [(true, true), (false, true), (true, false), (false, false)]
+        let floats = { (state: RecorderState?) in
+            places.map { TakeCenter.needsWindow(state, isShownOnPage: $0.shown, isAppActive: $0.active) }
+        }
+        XCTAssertEqual(floats(recording), [false, true, true, true])
+        XCTAssertEqual(floats(refused), [false, true, false, true])
+        XCTAssertEqual(floats(RecorderState()), [false, false, false, false])
+        XCTAssertEqual(floats(nil), [false, false, false, false])
+    }
+
+    // MARK: - Helpers
+    private func startRecording(in center: TakeCenter) async {
+        let before = recorder.observations
+        center.record(.noEvent, models: models, navigator: MacNavigator())
+        await until { self.recorder.observations == before + 1 }
+        await publish(RecorderState(phase: .recording, busy: true), to: center)
+    }
+
+    private func publish(_ state: RecorderState, to center: TakeCenter) async {
+        recorder.publish(state)
+        await until { center.take?.store.state == state }
+        XCTAssertEqual(center.take?.store.state, state)
+    }
+
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+}
+
+/// The events the recorders were asked for.
+@MainActor
+private final class AskedEvents {
+
+    var ids: [String?] = []
+}

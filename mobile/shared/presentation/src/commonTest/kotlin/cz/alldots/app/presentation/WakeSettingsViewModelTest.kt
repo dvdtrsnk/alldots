@@ -86,7 +86,9 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             assertEquals(WakeSettingsState(true, listOf("1", "2"), WakeMode.ACTIVE, null, true), vm.state.value)
 
             vm.onAction(WakeSettingsAction.AddCode("3"))
+            assertTrue(vm.state.value.saving)
             runCurrent()
+            assertFalse(vm.state.value.saving)
             assertEquals(listOf("1", "2", "3"), repository.settingsWrites.single().wakeCodes)
             assertTrue(vm.state.value.loaded)
             vm.close()
