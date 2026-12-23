@@ -801,22 +801,6 @@
         }
       }
     },
-    "journal.notes" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Obsah"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Contents"
-          }
-        }
-      }
-    },
     "journal.problem.dismiss" : {
       "localizations" : {
         "cs" : {
