@@ -624,16 +624,6 @@ export async function deleteBoundEventRemoteStates(
   return result.rowCount ?? 0;
 }
 
-/** The states of the calendar's other remote events that name the space Event of `row`; returns the rows deleted. */
-export async function deleteOtherBoundStatesOfSpaceEvent(client: Queryable, row: BoundRemoteEvent): Promise<number> {
-  const result = await client.query(
-    `DELETE FROM bound_event_remote_state
-      WHERE calendar_item_id = $1 AND remote_id <> $2 AND space_tenant_id = $3 AND space_event_id = $4`,
-    [row.calendarItemId, row.remoteId, row.spaceTenantId, row.spaceEventId],
-  );
-  return result.rowCount ?? 0;
-}
-
 /** The state of a bound remote event and, for a series, those of its exceptions; returns the rows deleted. */
 export async function deleteBoundEventRemoteStatesOfSeries(
   client: Queryable,

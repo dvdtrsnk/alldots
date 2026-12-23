@@ -16,8 +16,8 @@ import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // The exceptions of a bound series that another remote series replaces in its binding: what their days show in the
-// space when a pass ends between two of its steps, when a push meets the replacement, and when the provider tells less than
-// every deleted exception and excluded day.
+// space when a pass ends between two of its steps, when a push meets the replacement, and when the provider tells less
+// than every deleted exception and excluded day.
 
 interface Hooks {
   before: ((change: BoundChange) => Promise<unknown> | undefined) | null;
@@ -84,7 +84,7 @@ async function bind(exceptions: RemoteEvent[], master = series("weekly")) {
   const eventId = await worlds.attachRemote(world, a, master, { others: exceptions });
   const itemOf = async (day: string) => {
     const found = (await worlds.occurrencesOf(eventId)).find(
-      ({ properties: p }) => String(p.recurrenceId ?? "").startsWith(day) || p.occurrenceDate === day,
+      ({ properties: { recurrenceId } }) => typeof recurrenceId === "string" && recurrenceId.startsWith(day),
     );
     if (found === undefined) throw new Error(`The space has no item of ${day}`);
     return found.id;
@@ -108,14 +108,9 @@ function replace(a: Person, from: string, events: RemoteEvent[]): void {
 
 /** Replaces parts of the provider's adapter; the answer puts it back. */
 function adapt(a: Person, change: (adapter: CalendarSyncAdapter) => Partial<CalendarSyncAdapter>): () => void {
-  const { registry } = a.fake;
-  a.fake.registry = () => {
-    const adapter = a.fake.adapter();
-    return { imap: () => ({ ...adapter, ...change(adapter) }) };
-  };
-  return () => {
-    a.fake.registry = registry;
-  };
+  const adapter = a.fake.adapter();
+  const spy = vi.spyOn(a.fake, "registry").mockReturnValue({ imap: () => ({ ...adapter, ...change(adapter) }) });
+  return () => spy.mockRestore();
 }
 
 /** The provider names a deleted series alone, not its exceptions. */

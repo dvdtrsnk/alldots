@@ -49,7 +49,7 @@ import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import {
   deleteBoundEventRemoteStates,
   deleteBoundEventRemoteStatesOfSeries,
-  deleteOtherBoundStatesOfSpaceEvent,
+  getBoundEventRemoteStateOfSpaceEvent,
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
   updateBoundEventRemoteState,
@@ -513,7 +513,9 @@ export async function applyBoundOperation(
         spaceTenantId: change.live.binding.spaceId,
         spaceEventId: outcome.spaceEventId,
       };
-      await deleteOtherBoundStatesOfSpaceEvent(client, state);
+      const { spaceTenantId, spaceEventId } = state;
+      const former = await getBoundEventRemoteStateOfSpaceEvent(client, spaceTenantId, spaceEventId, calendarItemId);
+      if (former !== null) await deleteBoundEventRemoteStates(client, calendarItemId, [former.remoteId]);
       await insertBoundEventRemoteState(client, state);
       pass.knownBoundStates.add(boundStateKey(state));
     } else {
