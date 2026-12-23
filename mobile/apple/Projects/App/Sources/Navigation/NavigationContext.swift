@@ -16,14 +16,19 @@ final class NavigationContext {
     /// scene's selection, which the scene's state holds, is never held by the context the composition keeps.
     let tabRequests = PassthroughSubject<AppTab, Never>()
     /// Whether something covers the whole window, as the wake guard does: no route opens anything under it, so that a
-    /// tapped notification or any other route cannot put a screen above it.
-    var isBlocked = false
+    /// tapped notification or any other route cannot put a screen above it, and no lost space closes, so that its
+    /// notice cannot either. Once nothing covers the window, the lost spaces close.
+    var isBlocked = false {
+        didSet { closeLostSpaces() }
+    }
     /// The window's "Set a new password" sheet, which `openPasswordReset(_:)` opens.
     let passwordReset = PasswordResetPresentation()
     /// The window's debug menu sheet, which `openDebugMenu()` opens.
     let serverEnvironment = ServerEnvironmentPresentation()
-    /// The window's notice that the space it showed is gone, which `closeSpace(_:)` raises.
+    /// The window's notice that the space it showed is gone, which `closeLostSpaces()` raises.
     let lostSpace = LostSpacePresentation()
+    /// The shared spaces the person lost while a stack still holds a screen or a sheet of them.
+    private var lostSpaces: Set<String> = []
 }
 
 // MARK: - Stack registration
@@ -32,15 +37,17 @@ extension NavigationContext {
     /// Makes `stack` the stack of `tab`, replacing a stack registered before, and runs the route that waited for it.
     func register(_ stack: any StackNavigating, for tab: AppTab) {
         stacks[tab] = stack
+        closeLostSpaces()
         waitingRoutes.removeValue(forKey: tab)?(self)
     }
 
-    /// Forgets every registered stack and waiting route, once the tabs that owned the stacks are gone. A tab shown
-    /// again registers its new stack, and a route for a tab not shown yet waits for it.
+    /// Forgets every registered stack, waiting route and lost space, once the tabs that owned the stacks are gone. A
+    /// tab shown again registers its new stack, and a route for a tab not shown yet waits for it.
     func reset() {
         stacks = [:]
         covered = [:]
         waitingRoutes = [:]
+        lostSpaces = []
     }
 
     /// The stack registered for `tab`, or nil before one is.
@@ -56,12 +63,19 @@ extension NavigationContext {
         stacks[tab] = stack
     }
 
-    /// The sheet whose stack `stack` is no longer covers `tab`: the stack under it is the tab's again.
+    /// The sheet whose stack `stack` is no longer covers `tab`: the stack under it is the tab's again, or, when another
+    /// sheet still covers this one, once that sheet is gone too. Sheets that close together may go in either order.
     func uncover(_ tab: AppTab, from stack: any StackNavigating) {
-        guard let current = stacks[tab], current === stack, var below = covered[tab], let under = below.popLast()
-        else { return }
-        stacks[tab] = under
+        guard var below = covered[tab], !below.isEmpty else { return }
+        if let current = stacks[tab], current === stack {
+            stacks[tab] = below.removeLast()
+        } else if let index = below.firstIndex(where: { $0 === stack }) {
+            below.remove(at: index)
+        } else {
+            return
+        }
         covered[tab] = below
+        closeLostSpaces()
     }
 }
 
@@ -79,13 +93,15 @@ extension NavigationContext {
     /// again; the detail of another item still stacks on top of it.
     func push(_ destination: AppDestination, in tab: AppTab) {
         guard !isBlocked, let stack = stacks[tab], stack.top != destination else { return }
+        forgetLoss(of: destination.space)
         stack.push(destination)
     }
 
     /// Presents `destination` as a sheet over the stack of `tab`; does nothing before that stack is registered.
     func presentSheet(_ destination: AppDestination, from tab: AppTab) {
-        guard !isBlocked else { return }
-        stacks[tab]?.presentSheet(destination)
+        guard !isBlocked, let stack = stacks[tab] else { return }
+        forgetLoss(of: destination.space)
+        stack.presentSheet(destination)
     }
 
     /// Shows `tab` and runs `route` on its stack: at once when the stack is registered, otherwise as soon as it
@@ -115,20 +131,6 @@ extension NavigationContext {
         stacks[tab]?.dismissPresented()
     }
 
-    /// Closes every screen and sheet of the shared space `id` the person lost, on every stack that holds one, shows
-    /// the Overview tab and raises the notice that the space is gone. Screens of another space and the person's own
-    /// stay open; when no stack held a screen of the space, nothing changes.
-    func closeSpace(_ id: String) {
-        // The stacks under a sheet's own stack too: a screen of the space may sit under the sheet.
-        var closed = false
-        for stack in covered.values.flatMap({ $0 }).compactMap({ $0 }) + Array(stacks.values) {
-            closed = stack.closeSpace(id) || closed
-        }
-        guard closed else { return }
-        select(.overview)
-        lostSpace.isShown = true
-    }
-
     /// Dismisses the sheets presented over every registered stack, the window's "Set a new password" sheet and its
     /// debug menu: what covers the whole window, as the wake guard does, must not have a sheet above it.
     func dismissAllPresented() {
@@ -138,5 +140,62 @@ extension NavigationContext {
         }
         passwordReset.link = nil
         serverEnvironment.isPresented = false
+    }
+}
+
+// MARK: - Lost spaces
+extension NavigationContext {
+
+    /// The person lost the shared space `id`. A tab with something of the space in front closes at once
+    /// (`closeLostSpaces()`); one with something else in front keeps it open over what it holds of the space.
+    func closeSpace(_ id: String) {
+        lostSpaces.insert(id)
+        closeLostSpaces()
+    }
+
+    /// Closes the stacks that hold something of a lost space in each tab that has something of that space in front:
+    /// their sheets close and they show their roots. The Overview tab is then shown and the notice raised that the
+    /// space is gone. A space no stack holds anything of any more is forgotten, without a notice when its screens left
+    /// otherwise. Whoever shows a stack calls this each time the stack's depth or its sheet changed. Nothing happens
+    /// while something covers the whole window.
+    func closeLostSpaces() {
+        guard !isBlocked, !lostSpaces.isEmpty else { return }
+        var closed = false
+        for tab in stacks.keys {
+            guard let space = front(of: tab)?.space, lostSpaces.contains(space) else { continue }
+            for stack in layers(of: tab) where stack.holds(space: space) {
+                stack.showRoot()
+                closed = true
+            }
+        }
+        let held = stacks.keys.flatMap(layers)
+        lostSpaces = lostSpaces.filter { space in held.contains { $0.holds(space: space) } }
+        guard closed else { return }
+        select(.overview)
+        lostSpace.isShown = true
+    }
+
+    /// Something of `space` is about to open, which a person invited to the space again does while a stack still holds
+    /// a screen from before the loss. When the space is still lost, the first read of the new screen finds the loss
+    /// again.
+    private func forgetLoss(of space: String?) {
+        if let space { lostSpaces.remove(space) }
+    }
+
+    /// The tab's own stack, then the own stack of each sheet that covers it, the sheet in front last.
+    func layers(of tab: AppTab) -> [any StackNavigating] {
+        (covered[tab, default: []] + [stacks[tab]]).compactMap { $0 }
+    }
+
+    /// What `tab` shows in front: the sheet over its stack, or without one the screen on top. In a sheet with its own
+    /// stack that is what is in front inside the sheet, and the sheet itself when its stack shows its root. A stack
+    /// without a sheet ends the search, because a sheet's stack covers the tab until the sheet is gone from the screen.
+    private func front(of tab: AppTab) -> AppDestination? {
+        var sheet: AppDestination?
+        for stack in layers(of: tab) {
+            guard let presented = stack.presented else { return stack.top ?? sheet }
+            sheet = presented
+        }
+        return sheet
     }
 }

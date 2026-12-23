@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 /// The notice of one window that the space it showed is no longer available. The window's `NavigationContext` raises
-/// it (`closeSpace(_:)`), and the person closes it.
+/// it (`closeLostSpaces()`), and the person closes it.
 @MainActor
 final class LostSpacePresentation: ObservableObject {
 

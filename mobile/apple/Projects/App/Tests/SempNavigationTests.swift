@@ -34,7 +34,7 @@ final class SempNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testALostSpaceClosesItsRunWithWhatIsOverItAndLeavesTheRestOfTheChat() {
+    func testALostSpaceClosesItsRunOnceItIsInFrontAndLeavesTheRestOfTheChat() {
         let presenter = SempChatPresenter()
         presenter.present(.approval(id: "a1", spaceId: "s1"))
         presenter.push(.run(runId: "own", messageId: nil))
@@ -44,15 +44,61 @@ final class SempNavigationTests: XCTestCase {
         presenter.closeSpace("s2")
         XCTAssertEqual(presenter.path.count, 3)
         presenter.closeSpace("s1")
+        XCTAssertEqual(presenter.path.count, 3, "The approvals in front belong to no space and must stay")
+
+        presenter.path.removeLast()
         XCTAssertEqual(presenter.root, .approval(id: "a1", spaceId: "s1"))
         XCTAssertEqual(presenter.path, [.run(runId: "own", messageId: nil)])
 
         presenter.present(.run(runId: "r1", messageId: nil, space: "s1"))
         presenter.push(.status)
+        presenter.push(.run(runId: "r2", messageId: nil, space: "s1"))
         presenter.closeSpace("s1")
         XCTAssertEqual(presenter.root, .latest)
         XCTAssertEqual(presenter.path, [])
         XCTAssertTrue(presenter.isPresented)
+    }
+
+    @MainActor
+    func testAPersonalThreadOverARunOfALostSpaceStaysAndGoingBackToTheRunClosesIt() {
+        let run = SempRoute.run(runId: "r1", messageId: nil, space: "s1")
+        let thread = SempRoute.thread(start: .existing, threadId: "t1", inboxItemId: nil, title: nil, meta: nil)
+        // A chat that started on the run starts on the latest chat then; another one keeps what is under the run.
+        let chats: [(root: SempRoute, path: [SempRoute], left: SempRoute)] = [
+            (.chats, [run, .approvals, thread], .chats),
+            (run, [.approvals, thread], .latest)
+        ]
+        for chat in chats {
+            let presenter = SempChatPresenter()
+            presenter.present(chat.root)
+            chat.path.forEach(presenter.push)
+
+            presenter.closeSpace("s1")
+            XCTAssertEqual(presenter.root, chat.root)
+            XCTAssertEqual(presenter.path, chat.path, "The thread must stay with what is typed in it")
+
+            presenter.path.removeLast(2)
+            XCTAssertEqual(presenter.root, chat.left)
+            XCTAssertEqual(presenter.path, [])
+        }
+    }
+
+    @MainActor
+    func testARunOfASpaceOpenedAgainAfterTheLossStaysUntilTheSpaceIsLostAgain() {
+        let presenter = SempChatPresenter()
+        let again = SempRoute.run(runId: "r2", messageId: nil, space: "s1")
+        presenter.present(.chats)
+        presenter.push(.run(runId: "r1", messageId: nil, space: "s1"))
+        presenter.push(.approvals)
+        presenter.closeSpace("s1")
+
+        presenter.show(again)
+        XCTAssertEqual(presenter.path.last, again)
+        XCTAssertEqual(presenter.path.count, 3)
+
+        presenter.closeSpace("s1")
+        XCTAssertEqual(presenter.root, .chats)
+        XCTAssertEqual(presenter.path, [])
     }
 
     // MARK: - Inside the chat

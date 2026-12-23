@@ -4,7 +4,8 @@ import SwiftUI
 extension EnvironmentValues {
 
     /// Whether another screen of its navigation stack covers the screen. The app sets it for the screens of its
-    /// stacks; a screen shown anywhere else is never covered.
+    /// stacks, and for the Podrobnosti of an event while something is shown over the other page of the event's sheet; a
+    /// screen shown anywhere else is never covered.
     @Entry public var isCovered = false
 }
 

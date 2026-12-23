@@ -39,6 +39,7 @@ struct TabStack<Root: View>: View {
                     depth = StackDepth(stack: navigator.id, count: count)
                     composition.bannerStyle.setDepth(count, for: tab)
                 }
+                .onStackChange(of: navigator) { composition.navigation.closeLostSpaces() }
         }
         .environment(\.stackDepth, depth)
     }
@@ -52,6 +53,26 @@ extension View {
     /// screen that another one covers.
     func coveredByLaterScreens() -> some View {
         modifier(CoveredByLaterScreens())
+    }
+
+    /// Runs `changed` each time the depth of the stack `navigator` manages or the sheet over it changed; never while
+    /// there is no navigator.
+    func onStackChange(of navigator: Navigator?, _ changed: @escaping @MainActor () -> Void) -> some View {
+        modifier(StackChanges(navigator: navigator, changed: changed))
+    }
+}
+
+private struct StackChanges: ViewModifier {
+
+    // MARK: - Dependencies
+    let navigator: Navigator?
+    let changed: @MainActor () -> Void
+
+    // MARK: - Body
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: navigator?.count) { changed() }
+            .onChange(of: navigator?.presentingSheetOrCover as? AppDestination) { changed() }
     }
 }
 
@@ -74,8 +95,11 @@ private struct CoveredByLaterScreens: ViewModifier {
             .onAppear { depth = navigator.count }
     }
 
+    /// The navigator tells a push at once. After a pop the screen counts as covered until the stack told its depth too:
+    /// a screen that leaves once nothing covers it, because its item is gone, then does so only after the stack's
+    /// change closed the screens of a lost space.
     private var isCovered: Bool {
-        guard stackDepth?.stack == navigator.id, let depth else { return false }
-        return navigator.count > depth
+        guard let stackDepth, stackDepth.stack == navigator.id, let depth else { return false }
+        return max(stackDepth.count, navigator.count) > depth
     }
 }

@@ -44,12 +44,21 @@ final class SempChatPresenter: ObservableObject {
 
     // MARK: - Published Properties
     @Published var isPresented = false
-    @Published var path: [SempRoute] = []
-    @Published private(set) var root = SempRoute.latest
+    @Published var path: [SempRoute] = [] {
+        didSet { closeLostSpaces() }
+    }
+    @Published private(set) var root = SempRoute.latest {
+        didSet { closeLostSpaces() }
+    }
+
+    // MARK: - Properties
+    /// The shared spaces the person lost while the chat still holds a page of them.
+    private var lostSpaces: Set<String> = []
 
     // MARK: - Methods
     /// Opens the chat on `route`, replacing what an open chat showed.
     func present(_ route: SempRoute = .latest) {
+        forgetLoss(of: route.space)
         path = []
         root = route
         isPresented = true
@@ -57,6 +66,7 @@ final class SempChatPresenter: ObservableObject {
 
     /// Pushes `route` on the open chat.
     func push(_ route: SempRoute) {
+        forgetLoss(of: route.space)
         path.append(route)
     }
 
@@ -66,18 +76,41 @@ final class SempChatPresenter: ObservableObject {
         if (path.last ?? root) != route { push(route) }
     }
 
-    /// Closes what the chat shows of the shared space `id`, which the person lost: its first page of that space goes
-    /// with every page over it, and a chat that started on one starts on the latest chat.
+    /// The person lost the shared space `id`. Once the page on top is of that space, at once or when the person comes
+    /// back to it, the chat's first page of the space goes with every page over it, and a chat that started on one
+    /// starts on the latest chat. Until then a page of the person's own stays, with what is typed in it.
     func closeSpace(_ id: String) {
-        if root.space == id {
-            path = []
-            root = .latest
-        } else if let first = path.firstIndex(where: { $0.space == id }) {
-            path.removeSubrange(first...)
-        }
+        lostSpaces.insert(id)
+        closeLostSpaces()
     }
 
     func dismiss() {
         isPresented = false
+    }
+}
+
+// MARK: - Lost spaces
+private extension SempChatPresenter {
+
+    /// Each change this makes to the root or the path asks again, so the pages of a second lost space go too.
+    func closeLostSpaces() {
+        guard !lostSpaces.isEmpty else { return }
+        if let space = (path.last ?? root).space, lostSpaces.contains(space) {
+            if root.space == space {
+                // The root first: with the lost page still under it, an emptied path would ask for the same again.
+                root = .latest
+                path = []
+            } else if let first = path.firstIndex(where: { $0.space == space }) {
+                path.removeSubrange(first...)
+            }
+        }
+        let held = Set(([root] + path).compactMap(\.space))
+        lostSpaces.formIntersection(held)
+    }
+
+    /// A page of `space` is about to open, which a person invited to the space again does while the chat still holds a
+    /// page from before the loss. When the space is still lost, the first read of the new page finds the loss again.
+    func forgetLoss(of space: String?) {
+        if let space { lostSpaces.remove(space) }
     }
 }

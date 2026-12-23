@@ -46,14 +46,18 @@ extension NavigatorStackAdapter: StackNavigating {
         navigator.dismissPresentedViews()
     }
 
-    func closeSpace(_ spaceId: String) -> Bool {
-        let holdsScreen = pushed.prefix(navigator.count).contains { $0?.space == spaceId }
-        let presentsSheet = (navigator.presentingSheetOrCover as? AppDestination)?.space == spaceId
-        guard holdsScreen || presentsSheet else { return false }
+    var presented: AppDestination? {
+        navigator.presentingSheetOrCover as? AppDestination
+    }
+
+    func holds(space spaceId: String) -> Bool {
+        presented?.space == spaceId || pushed.prefix(navigator.count).contains { $0?.space == spaceId }
+    }
+
+    func showRoot() {
         navigator.dismissPresentedViews()
         navigator.popAll()
         pushed = []
-        return true
     }
 }
 
@@ -61,27 +65,29 @@ extension NavigatorStackAdapter: StackNavigating {
 extension NavigationContext {
 
     /// Registers the stack `navigator` manages for `tab`. A stack's root registers its stack each time it appears, and
-    /// SwiftUI does not promise that no entry is on top of it then; so the adapter already registered for the same
-    /// navigator stays, and with it what the adapter remembers about the stack's entries.
+    /// SwiftUI does not promise that no entry is on top of it then, nor that a sheet whose own stack covers it is gone;
+    /// so the adapter already registered for the same navigator stays, also a covered one, and with it what the adapter
+    /// remembers about the stack's entries.
     func register(_ navigator: Navigator, for tab: AppTab) {
-        if let registered = stack(for: tab) as? NavigatorStackAdapter, registered.navigator.id == navigator.id {
-            return
-        }
+        guard adapter(of: navigator, in: tab) == nil else { return }
         register(NavigatorStackAdapter(navigator), for: tab)
     }
 
     /// Makes the stack `navigator` manages inside a sheet the stack of `tab` while the sheet shows it; again for the
-    /// same navigator, nothing changes.
+    /// same navigator, nothing changes, also when another sheet covers it.
     func cover(_ tab: AppTab, with navigator: Navigator) {
-        if let current = stack(for: tab) as? NavigatorStackAdapter, current.navigator.id == navigator.id { return }
+        guard adapter(of: navigator, in: tab) == nil else { return }
         cover(tab, with: NavigatorStackAdapter(navigator))
     }
 
     /// The sheet whose stack `navigator` manages no longer covers `tab`.
     func uncover(_ tab: AppTab, from navigator: Navigator) {
-        guard let current = stack(for: tab) as? NavigatorStackAdapter, current.navigator.id == navigator.id else {
-            return
-        }
-        uncover(tab, from: current)
+        guard let adapter = adapter(of: navigator, in: tab) else { return }
+        uncover(tab, from: adapter)
+    }
+
+    /// The adapter of the stack `navigator` manages, among the stacks of `tab` and of the sheets that cover it.
+    private func adapter(of navigator: Navigator, in tab: AppTab) -> NavigatorStackAdapter? {
+        layers(of: tab).lazy.compactMap { $0 as? NavigatorStackAdapter }.first { $0.navigator.id == navigator.id }
     }
 }
