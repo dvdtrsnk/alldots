@@ -444,6 +444,10 @@ async function planPush(
     if (series === null || recurrenceId === null) return { kind: "failed", code: "seriesNotSynced" };
     if (series.series.stored.calendarItemId !== targetEndpoint.calendarItemId)
       return { kind: "failed", code: "moveUnsupported" };
+    // The write would replace the provider's exception, which came here while the occurrence was in the trash.
+    const { calendarItemId, remoteId } = series.series.stored;
+    if (await hasExceptionOfDay(client, calendarItemId, remoteId, recurrenceId.slice(0, 10)))
+      return { kind: "conflict" };
     return {
       kind: "create",
       endpoint: targetEndpoint,

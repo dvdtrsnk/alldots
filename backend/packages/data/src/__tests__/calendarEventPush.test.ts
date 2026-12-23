@@ -1412,6 +1412,46 @@ describe("the page of an occurrence of a synced series", () => {
       expect(await pushState(pageId)).toMatchObject({ status: "pending", attempts: 1 });
     });
 
+    /** The provider's own exception of the page's day, in a newer version of the series; the Event a pass makes of it. */
+    async function exceptionAsAnotherEvent(accountId: string, fake: FakeCalendarProvider): Promise<string> {
+      fake.putEvent(
+        "family",
+        remoteEvent("weekly@2026-12-04T08:00", {
+          seriesRemoteId: "weekly",
+          fields: {
+            ...WEEKLY.fields,
+            name: "Weekly (theirs)",
+            date: "2026-12-04",
+            recurrenceRule: null,
+            recurrenceId: "2026-12-04T08:00",
+          },
+        }),
+      );
+      changeSeries(fake, {});
+      await runPass(accountId, fake);
+      return eventOf("weekly@2026-12-04T08:00");
+    }
+
+    it("does not send the restore of a day that would replace another Event's exception", async () => {
+      const fake = provider();
+      const { accountId, pageId } = await seriesAndPage(fake);
+      await trash(pageId);
+      await runPush(pageId, fake);
+      const other = await exceptionAsAnotherEvent(accountId, fake);
+      const exception = structuredClone(fake.event("family", "weekly@2026-12-04T08:00"));
+      const sent = writeCount(fake);
+      await restore(pageId);
+
+      expect(await runPush(pageId, fake)).toEqual({ kind: "conflict" });
+
+      expect(await pushState(pageId)).toMatchObject({ status: "conflict", last_error_code: "remoteConflict" });
+      expect(writeCount(fake)).toBe(sent);
+      expect(fake.event("family", "weekly@2026-12-04T08:00")).toEqual(exception);
+      expect(other).not.toBe(pageId);
+      expect(await eventOf("weekly@2026-12-04T08:00")).toBe(other);
+      expect(await liveEventsNamed("Weekly (theirs)")).toEqual([other]);
+    });
+
     it.each([
       { sent: "for the first time", before: async () => undefined },
       {
@@ -1425,16 +1465,7 @@ describe("the page of an occurrence of a synced series", () => {
       const { accountId, pageId } = await seriesAndPage(fake);
       await trash(pageId);
       await before(pageId, fake);
-      fake.putEvent(
-        "family",
-        remoteEvent("weekly@2026-12-04T08:00", {
-          seriesRemoteId: "weekly",
-          fields: { ...WEEKLY.fields, date: "2026-12-04", recurrenceRule: null, recurrenceId: "2026-12-04T08:00" },
-        }),
-      );
-      changeSeries(fake, {});
-      await runPass(accountId, fake);
-      const other = await eventOf("weekly@2026-12-04T08:00");
+      const other = await exceptionAsAnotherEvent(accountId, fake);
       const exception = structuredClone(fake.event("family", "weekly@2026-12-04T08:00"));
 
       expect(await runPush(pageId, fake)).toEqual({ kind: "conflict" });
