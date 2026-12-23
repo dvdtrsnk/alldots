@@ -235,15 +235,20 @@ async function contentCounts(...tenantIds: string[]): Promise<Record<string, num
   return rows[0] ?? {};
 }
 
-/** The member who was invited to the space of `owner` and accepted. */
-async function invitedMember(owner: Member, spaceId: string, role: "editor" | "viewer"): Promise<Member> {
-  const member = await newSpaceMember();
+/** Invites `member` to the space of `owner` and accepts as them. */
+async function addToSpace(owner: Member, spaceId: string, member: Member, role: "editor" | "viewer"): Promise<void> {
   await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: member.email, role }));
   const { rows } = await adminPool.query<{ id: string }>(
     "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2",
     [spaceId, member.email],
   );
   await sendOk(member, POST(`/api/space-invitations/${rows[0]?.id}/accept`));
+}
+
+/** The member who was invited to the space of `owner` and accepted. */
+async function invitedMember(owner: Member, spaceId: string, role: "editor" | "viewer"): Promise<Member> {
+  const member = await newSpaceMember();
+  await addToSpace(owner, spaceId, member, role);
   return member;
 }
 
@@ -1919,10 +1924,57 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const again = await send(b.member, DELETE(entryPath("mailbox removal", own)));
     expect(again.status).toBe(404);
   },
-  "confirm proposal": () =>
-    leavesAUnchanged(async () => {
+  "confirm proposal": async () => {
+    await leavesAUnchanged(async () => {
       await expectForeignLikeRandom(b.member, [a.proposalItemId], ([id]) => POST(`/api/proposals/${id}/confirm`, {}));
-    }),
+    });
+
+    // The space and its project are named by the body, so the refusals of each are cases beside the foreign card.
+    const [own, foreign] = [
+      await seedProposalCard(b, await seededTaskProposal(b)),
+      await seedProposalCard(a, await seededTaskProposal(a)),
+    ];
+    const [spaceOfA, spaceOfB] = [await spaceWithProject(a.member), await spaceWithProject(b.member)];
+    const owner = await newSpaceMember();
+    const edited = await spaceWithProject(owner);
+    await addToSpace(owner, edited.spaceId, b.member, "editor");
+    const confirmOf = (id: string | undefined, space: Record<string, unknown> = spaceOfB): Request =>
+      POST(`/api/proposals/${id}/confirm`, { space });
+    const cardsOf = async () => [
+      await sendOk(b.member, GET(`/api/items/${own}`)),
+      await sendOk(a.member, GET(`/api/items/${foreign}`)),
+    ];
+    const tenants = [a.tenantId, b.tenantId, spaceOfA.spaceId, spaceOfB.spaceId, edited.spaceId];
+    const [cards, counts] = [await cardsOf(), await contentCounts(...tenants)];
+
+    const stranger = await expectForeignLikeRandom(b.member, [spaceOfA.spaceId], ([spaceId]) =>
+      confirmOf(own, { spaceId, projectId: spaceOfA.projectId }),
+    );
+    expect(stranger.status).toBe(404);
+    const editor = await send(b.member, confirmOf(own, edited));
+    expect(editor.status, editor.text).toBe(403);
+    expect(readString(editor.text, "error", "code")).toBe("space_owner_required");
+    const foreignProject = await expectForeignLikeRandom(b.member, [spaceOfA.projectId], ([projectId]) =>
+      confirmOf(own, { spaceId: spaceOfB.spaceId, projectId }),
+    );
+    expect(foreignProject.status).toBe(400);
+    await expectForeign404(b.member, [foreign], ([id]) => confirmOf(id));
+    expect((await send(b.member, inSpaceForm(spaceOfB.spaceId, confirmOf(own)))).status).toBe(404);
+    expect(await cardsOf()).toEqual(cards);
+    expect(await contentCounts(...tenants)).toEqual(counts);
+
+    const untouched = tenants.filter((tenantId) => tenantId !== spaceOfB.spaceId);
+    const [spaceCounts, untouchedCounts] = [await contentCounts(spaceOfB.spaceId), await contentCounts(...untouched)];
+    const answer = await expectExcludesA(b.member, confirmOf(own), [own]);
+    expect(JSON.parse(answer.text)).toMatchObject({
+      id: own,
+      properties: { status: "confirmed" },
+      results: [{ spaceId: spaceOfB.spaceId, databaseKey: "tasks" }],
+    });
+    expect(await contentCounts(spaceOfB.spaceId)).toEqual({ ...spaceCounts, items: spaceCounts.items! + 1, edges: 1 });
+    expect(await contentCounts(...untouched)).toEqual(untouchedCounts);
+    await rejectProposalCard(a, foreign);
+  },
   "reject proposal": async () => {
     const card = await seedProposalCard(a);
     const cardOf = () => sendOk(a.member, GET(`/api/items/${card}`));

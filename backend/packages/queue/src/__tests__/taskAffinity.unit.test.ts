@@ -55,6 +55,12 @@ describe("CORE_TASK_AFFINITY", () => {
     expect(TASK_TENANCY[CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]).toBe("tenant");
   });
 
+  it("declares the tenant-scoped settling of a card's confirmation into a space in the API set", () => {
+    expect(CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE).toBe("inboxSpaceConfirmSettle");
+    expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]).toBe("api");
+    expect(TASK_TENANCY[CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]).toBe("tenant");
+  });
+
   it("declares queueFailedJobsPrune in the exhaustive API set", () => {
     expect(CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE).toBe("queueFailedJobsPrune");
     expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]).toBe("api");

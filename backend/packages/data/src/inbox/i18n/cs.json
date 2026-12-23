@@ -66,6 +66,7 @@
   "property.processingProposals.invalidReason.name": "Důvod neplatnosti",
   "property.processingProposals.referencedItemIds.name": "ID odkazovaných položek",
   "property.processingProposals.results.name": "Výsledky",
+  "property.processingProposals.spaceConfirm.name": "Potvrzení do prostoru",
   "property.processingProposals.context.name": "Kontext",
   "property.processingProposals.splitFromProposalId.name": "ID rozděleného návrhu",
   "invalidReason.sourceDeleted": "Zdrojová položka Inboxu „{label}“ byla smazána, takže tento návrh už nelze dokončit.",

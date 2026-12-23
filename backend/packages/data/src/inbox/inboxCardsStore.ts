@@ -34,6 +34,7 @@ import {
   visibleProposalCardsPredicate,
   type OpenCardStatus,
 } from "./openInboxCount.js";
+import { planSpaceConfirmation } from "./proposalSpaceFit.js";
 import { selectActiveSteps } from "./proposalStepGraph.js";
 
 /** `total` still counts every open card. */
@@ -129,6 +130,11 @@ export interface InboxCard {
   invalidReason?: InboxCardInvalidReason;
   /** Absent without an active `update` step. Resolved on read, never stored. */
   changes?: ProposalChange[];
+  /**
+   * `null` for a card that may not be confirmed into a space, an approval request included; otherwise the keys of the
+   * values that would stay behind.
+   */
+  space: { omitted: string[] } | null;
 }
 
 export interface InboxCardList {
@@ -382,6 +388,17 @@ async function ownerModuleIdOf(context: PageContext, envelope: CardEnvelope): Pr
   return null;
 }
 
+async function spaceFitOf(context: PageContext, card: ItemRow, envelope: CardEnvelope): Promise<InboxCard["space"]> {
+  if (!envelope || "unknownKind" in envelope || envelope.entityKind !== "database") return null;
+  const target = await context.databases.id(envelope.target);
+  const plan = planSpaceConfirmation({
+    kind: card.properties.kind,
+    envelope,
+    targetDatabaseKey: target?.key ?? null,
+  });
+  return plan === null ? null : { omitted: plan.omitted };
+}
+
 /** One edge read and one item read for the whole page. */
 export async function loadItemTypes(
   client: PoolClient,
@@ -521,6 +538,7 @@ async function buildProposalCards(
       targets: await buildTargets(context, baseKind, envelope, steps),
       envelope,
       ...(changes ? { changes } : {}),
+      space: await spaceFitOf(context, item, envelope),
       ...(candidate.status === "invalid"
         ? { invalidReason: await buildInvalidReason(item.properties.invalidReason, locale) }
         : {}),
@@ -561,6 +579,7 @@ async function listApprovalCards(client: PoolClient, input: ListInboxCardsInput)
     context: null,
     targets: [],
     envelope: null,
+    space: null,
   }));
 }
 

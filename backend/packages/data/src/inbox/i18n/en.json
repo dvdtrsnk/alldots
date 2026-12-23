@@ -66,6 +66,7 @@
   "property.processingProposals.invalidReason.name": "Invalid reason",
   "property.processingProposals.referencedItemIds.name": "Referenced item IDs",
   "property.processingProposals.results.name": "Results",
+  "property.processingProposals.spaceConfirm.name": "Space confirmation",
   "property.processingProposals.context.name": "Context",
   "property.processingProposals.splitFromProposalId.name": "Split from proposal ID",
   "invalidReason.sourceDeleted": "The source Inbox item “{label}” was deleted, so this proposal can no longer be completed.",

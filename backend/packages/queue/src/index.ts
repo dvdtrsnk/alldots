@@ -112,6 +112,9 @@ export const CORE_TASK_NAMES = {
   SEMP_THREAD_TITLE: "sempThreadTitle",
   // Reports the end of a space run that a Semp chat handed off to the chat's thread; runs in the space.
   SEMP_SPACE_HANDOFF_REPORT: "sempSpaceHandoffReport",
+  // Finishes the confirmation of an Inbox card into a space whose request died; keyed by the card, runs in the user's
+  // personal tenant.
+  INBOX_SPACE_CONFIRM_SETTLE: "inboxSpaceConfirmSettle",
   // Deletes permanently-failed graphile_worker.jobs rows past retention.
   QUEUE_FAILED_JOBS_PRUNE: "queueFailedJobsPrune",
   // Builds one tenant export archive; the sweep removes expired exports' rows and files.
@@ -225,6 +228,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE]: "api",
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: "api",
   [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: "api",
+  [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: "api",
   [CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]: "api",
   [CORE_TASK_NAMES.TENANT_EXPORT]: "api",
   [CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP]: "api",
@@ -312,6 +316,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE]: "system",
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: "tenant",
   [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: "tenant",
+  [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: "tenant",
   [CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]: "system",
   [CORE_TASK_NAMES.TENANT_EXPORT]: "tenant",
   [CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP]: "system",

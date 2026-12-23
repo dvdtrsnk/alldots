@@ -8,6 +8,7 @@ import { readProposalTimezone } from "./proposalComputedUpdates.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { ChokePointError, ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
+import type { DatabaseRow, ItemRow } from "../types.js";
 import { removeBlobBytesAfterCommit } from "../blobs/blobBytesRelease.js";
 import { lockAppModuleSwitches } from "../appModules/closedAppModuleDatabases.js";
 import { lockBlobById } from "../blobs/blobsStore.js";
@@ -56,6 +57,9 @@ interface StepWriteContext {
   /** Edges `link` and `update` steps write and delete; a new item's edges stay with it and are not recorded. */
   recorder: EdgeRecorder;
 }
+
+/** Writes the item of a `create` step into its database, on the steps' client. */
+export type StepItemCreator = (step: ProposalStep, database: DatabaseRow) => Promise<ItemRow>;
 
 interface StepOutcome {
   itemId: string;
@@ -412,7 +416,12 @@ export async function moveAttachmentIntoFiles(
   return { fileItemId: outcome.itemId, created: outcome.created };
 }
 
-async function executeStep(client: PoolClient, step: ProposalStep, ctx: StepWriteContext): Promise<StepOutcome> {
+async function executeStep(
+  client: PoolClient,
+  step: ProposalStep,
+  ctx: StepWriteContext,
+  createItem: StepItemCreator,
+): Promise<StepOutcome> {
   if (step.op === "fileFromAttachment") return executeFileFromAttachment(client, step, ctx);
 
   if (step.op === "create") {
@@ -423,13 +432,7 @@ async function executeStep(client: PoolClient, step: ProposalStep, ctx: StepWrit
         field: "databaseKey",
       });
     }
-    const created = await withStepDetails(step, "properties", () =>
-      createItemWithClient(
-        client,
-        { databaseId: database.id, properties: step.properties ?? {} },
-        { writer: ctx.writer, actingUserId: ctx.actingUserId },
-      ),
-    );
+    const created = await withStepDetails(step, "properties", () => createItem(step, database));
     await createEdges(client, step, database.id, created.id, step.relations ?? {}, ctx, false);
     return { itemId: created.id, databaseId: database.id, created: true };
   }
@@ -464,20 +467,34 @@ async function executeStep(client: PoolClient, step: ProposalStep, ctx: StepWrit
 /**
  * Executes the active steps in the caller's transaction, each after the steps whose `ref` it names. A failing write
  * is re-raised with `details: { ref, field }`. Resolves to the primary step's item. A `fileFromAttachment` step
- * accepts only an attachment of `sourceInboxItemId`.
+ * accepts only an attachment of `sourceInboxItemId`. `createItem` replaces the plain create of a `create` step.
  */
 export async function executeProposalSteps(
   client: PoolClient,
   steps: ProposalStep[],
-  options: { writer: WriterIdentity; actingUserId?: string; sourceInboxItemId: string | null },
+  options: {
+    writer: WriterIdentity;
+    actingUserId?: string;
+    sourceInboxItemId: string | null;
+    createItem?: StepItemCreator;
+  },
 ): Promise<ExecutedProposalSteps> {
+  const { writer, actingUserId } = options;
   const ctx: StepWriteContext = {
-    writer: options.writer,
-    actingUserId: options.actingUserId,
+    writer,
+    actingUserId,
     sourceInboxItemId: options.sourceInboxItemId,
     itemIdsByRef: new Map(),
     recorder: createEdgeRecorder(),
   };
+  const createItem: StepItemCreator =
+    options.createItem ??
+    ((step, database) =>
+      createItemWithClient(
+        client,
+        { databaseId: database.id, properties: step.properties ?? {} },
+        { writer, actingUserId },
+      ));
   let primary: Pick<ExecutedProposalSteps, "primaryItemId" | "primaryDatabaseId"> | null = null;
   const createdItemIds: string[] = [];
   const fileFromAttachments: FileFromAttachmentResult[] = [];
@@ -485,7 +502,7 @@ export async function executeProposalSteps(
   const activeSteps = selectActiveSteps(steps);
   await lockUpdatePreconditions(client, activeSteps);
   for (const step of orderByRefDependencies(activeSteps)) {
-    const outcome = await executeStep(client, step, ctx);
+    const outcome = await executeStep(client, step, ctx, createItem);
     if (outcome.created) createdItemIds.push(outcome.itemId);
     if (outcome.movedAttachmentId !== undefined) {
       fileFromAttachments.push({

@@ -36,6 +36,7 @@ import {
 } from "./scheduler/sweep.js";
 import { handleRollupRecomputeTask, handleRollupRecomputeFullTask } from "./rollup/recompute.js";
 import { handleJournalInboxRecomputeTask } from "./inbox/journalInboxCompute.js";
+import { handleInboxSpaceConfirmSettleTask } from "./inbox/spaceConfirmSettleJob.js";
 import { handleMailboxRemovalTask } from "./mail/mailboxRemovalJob.js";
 import { handleItemSearchBackfillTask } from "./search/itemSearchBackfill.js";
 import { handleItemSearchReindexDependentsTask } from "./search/itemSearchFanout.js";
@@ -413,6 +414,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: async (payload) => {
       await handleSempSpaceHandoffReportTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: async (payload) => {
+      await handleInboxSpaceConfirmSettleTask(pool, payload);
     },
     [CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]: async () => {
       await handleQueueFailedJobsPruneTask(pool);

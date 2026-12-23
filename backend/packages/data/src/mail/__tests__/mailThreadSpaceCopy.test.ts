@@ -24,6 +24,7 @@ import { deleteSpace } from "../../tenancy/spaceDeletion.js";
 import { changeSpaceMemberRole, leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
 import { holdTransaction, outcomeOf } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
+import { losingAnswerOfCommit } from "../../testSupport/lostConnection.js";
 import {
   createMoveFixtureIngest,
   createMoveFixtureMailbox,
@@ -340,31 +341,6 @@ const downloadAs = (member: Member, role: "owner" | "editor" | "viewer", fileIte
       };
     }),
   );
-
-/** `target` on which the transaction number `transactions` commits and then reports a lost connection. */
-function losingAnswerOfCommit(target: Pool, transactions: number): Pool {
-  let commits = 0;
-  return new Proxy(target, {
-    get(inner, key, receiver) {
-      if (key !== "connect") return Reflect.get(inner, key, receiver);
-      return async () => {
-        const client = await inner.connect();
-        return new Proxy(client, {
-          get(connection, property, original) {
-            if (property !== "query") return Reflect.get(connection, property, original);
-            return new Proxy(connection.query.bind(connection), {
-              async apply(query, self, args: unknown[]) {
-                const result: unknown = await Reflect.apply(query, self, args);
-                if (args[0] === "COMMIT" && ++commits === transactions) throw new Error("The connection was lost");
-                return result;
-              },
-            });
-          },
-        });
-      };
-    },
-  });
-}
 
 describe("what the owner makes in the linked space from a mail thread", () => {
   beforeAll(async () => {

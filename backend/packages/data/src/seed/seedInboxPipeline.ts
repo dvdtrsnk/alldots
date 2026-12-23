@@ -180,6 +180,8 @@ export async function seedInboxPipelineInTransaction(
     { key: "invalidReason", name: "Invalid reason", type: "json", owner: "system" },
     { key: "referencedItemIds", name: "Referenced item IDs", type: "json", owner: "system" },
     { key: "results", name: "Results", type: "json", owner: "system" },
+    // The space a card is confirmed into, with the attempt that writes there (`inbox/spaceConfirmMark.ts`).
+    { key: "spaceConfirm", name: "Space confirmation", type: "json", owner: "system" },
     // Producer-written data of a transcript card; declared as an opaque json property until its producer defines the shape.
     { key: "context", name: "Context", type: "json", owner: "system" },
     // Set on a sibling card split from an Inbox source; holds the primary card's id.
