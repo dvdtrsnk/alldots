@@ -399,6 +399,29 @@ it("a change of a personal occurrence that was set back is sent as a new excepti
   });
 });
 
+it("a personal occurrence that was set back and changed again keeps its day in a space, where it is set back too", async () => {
+  const { world, seriesId, exceptionId, edit, push } = await stageOf("personal");
+  const { a, owner } = world;
+  a.fake.deleteEvent("work", `weekly-${DAY}`);
+  await worlds.pass(a);
+  await edit(exceptionId, TWO);
+  expect(await push(exceptionId)).toEqual({ kind: "sent", operation: "create" });
+
+  const spaceSeriesId = await worlds.attach(world, a, seriesId);
+  const attached = await onlyOccurrence(spaceSeriesId);
+  expect(attached.properties).toMatchObject({ ...TWO, recurrenceId: `${DAY}T09:00` });
+  const shown = async () => (await worlds.timeline(world, owner, DAY, DAY)).map((entry) => entry.timeFrom);
+  expect(await shown()).toEqual(["14:00"]);
+
+  a.fake.deleteEvent("work", `weekly@${DAY}T09:00`);
+  await worlds.pass(a);
+
+  const reset = await onlyOccurrence(spaceSeriesId);
+  expect(reset.id).toBe(attached.id);
+  expect(reset.properties).toMatchObject(plainOn(DAY));
+  expect(await shown()).toEqual(["09:00"]);
+});
+
 it("a space occurrence that was set back keeps the member's own values and its private details", async () => {
   const details = { description: "Agenda of the series", url: "https://series.example/" };
   const stage = await stageOf("space", DAY, weekly("weekly", details), { privateDetails: true });
