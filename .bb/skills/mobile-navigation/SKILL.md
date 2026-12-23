@@ -225,12 +225,14 @@ catches, and the universal link
 `https://alldots.app/?page=password-reset#token=<token>` (Associated Domains
 `applinks:alldots.app` in the iOS entitlements and in the macOS Release
 entitlements `Projects/MacApp/Entitlements/AlldotsMac-Release.entitlements`; the macOS Debug build, signed ad
-hoc without a profile, claims no domain). `PasswordResetLinks`, a
+hoc without a profile, claims no domain). In the iPhone and iPad app `PasswordResetLinks`, a
 modifier of `AppScene`, reads `onOpenURL` and `onContinueUserActivity`
 (`NSUserActivityTypeBrowsingWeb`) through the strict `PasswordResetLink`
 parser and opens the Auth feature's "Set a new password" sheet over the
 window; every other URL is ignored, and so is a link while the wake guard
-blocks navigation. Another scheme, domain or path is a new entry point and
+blocks navigation. In the Mac app `MacAppDelegate` hands the link to
+`MacAppComposition.openLink`, through the same parser, and `MacWindows` shows
+`MacPasswordResetView` in the window in front, once the windows are open. Another scheme, domain or path is a new entry point and
 needs its own ADR, with the same strict parsing.
 
 Android has no URL scheme, no `VIEW` intent filter, no `deepLink` in a

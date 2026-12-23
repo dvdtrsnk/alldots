@@ -305,8 +305,8 @@ app's; §0 says what a Mac area checks instead.
 - [ ] Every feature ViewModel is created only inside its screen's
       `@StateObject` autoclosure, through the feature's screen factory.
 - [ ] Every new string is in the module's String Catalog in `en` and `cs`;
-      every new identifier is in the module's `*Identifiers` enum and equals
-      the Android tag.
+      every new identifier is in the module's `*Identifiers` enum and, in the
+      iPhone and iPad app, equals the Android tag.
 - [ ] Previews use `Scripted*ScreenModel` and preview routers.
 - [ ] A new module is in `Workspace.swift` (project and scheme test target)
       and in the app's dependencies.

@@ -5,12 +5,13 @@ either of them. A platform conditional
 used where shared code would do is item 2 of `tasks/architecture.md`, not a
 finding of this task.
 
-1. In a core module, or in a `Projects/App` file that `Projects/MacApp/Project.swift`
-   compiles too, an API that exists on only one of iOS and macOS — a UIKit or AppKit type,
+1. An API that a platform the file builds for does not have — a UIKit or AppKit type,
    an iOS-only modifier such as `navigationBarTitleDisplayMode`, a
    platform-only `ToolbarItemPlacement` — used outside a `#if os(…)` branch or
-   an availability check, so the target no longer compiles for the other
-   platform — high. The pattern for a genuine difference is a small shared
+   an availability check, so a target no longer compiles for one of its
+   platforms — high. The core modules, and the `Projects/App` files that
+   `Projects/MacApp/Project.swift` compiles too, build for both; the other modules for
+   the platform their `Project.swift` names. The pattern for a genuine difference is a small shared
    helper with the conditional inside it, as
    `Modules/Core/DesignSystem/Sources/View+InlineNavigationTitle.swift` and
    `View+ListRowButton.swift` do.
