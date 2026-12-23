@@ -9,19 +9,21 @@
 # directory, where the Kotlin framework is a link into the checkout: the test host then loads every framework from its
 # own bundle. The copy also sets the XCTDisableAggressiveSymbolication default: symbolicating a failed assertion in the
 # test host reads the object files in the build directory, the same wait, so a failing test would hang the run instead of
-# reporting it.
+# reporting it. Each checkout has a directory of its own, because the tests run from what was built just before.
+#
+# A run that passed no test fails: a name that matches nothing would otherwise count as a success.
 set -euo pipefail
 
 apple_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../apple" && pwd)
 scheme=AlldotsMac
 destination=platform=macOS,arch=arm64
-derived_data=${ALLDOTS_MAC_DERIVED_DATA:-$HOME/Library/Caches/alldots/mac-derived-data}
-result_bundle=()
+derived_data=${ALLDOTS_MAC_DERIVED_DATA:-$HOME/Library/Caches/alldots/mac-derived-data/$(cksum <<<"$apple_root" | cut -d ' ' -f 1)}
+result_bundle=
 only=()
 while (($# > 0)); do
     case $1 in
         --derived-data) derived_data=${2:?--derived-data needs a directory} && shift ;;
-        --result-bundle) result_bundle=(-resultBundlePath "${2:?--result-bundle needs a path}") && shift ;;
+        --result-bundle) result_bundle=${2:?--result-bundle needs a path} && shift ;;
         -*) echo "mac-tests: unknown option $1" >&2 && exit 2 ;;
         *) only+=("-only-testing:$1") ;;
     esac
@@ -60,6 +62,11 @@ bundled_xctestrun() {
 }
 
 cd "$apple_root"
+if [[ -z $result_bundle ]]; then
+    results=$(mktemp -d)
+    trap 'rm -rf "$results"' EXIT
+    result_bundle=$results/mac-tests.xcresult
+fi
 # An xctestrun of another SDK version would be a second candidate.
 rm -f "$derived_data/Build/Products/$scheme"_macosx*.xctestrun
 set -x
@@ -69,4 +76,11 @@ xcodebuild build-for-testing -workspace Alldots.xcworkspace -scheme "$scheme" -d
 xctestrun=$(bundled_xctestrun)
 set -x
 xcodebuild test-without-building -xctestrun "$xctestrun" -destination "$destination" \
-    ${result_bundle[@]+"${result_bundle[@]}"} ${only[@]+"${only[@]}"}
+    -resultBundlePath "$result_bundle" ${only[@]+"${only[@]}"}
+{ set +x; } 2>/dev/null
+passed=$(xcrun xcresulttool get test-results summary --path "$result_bundle" --compact | plutil -extract passedTests raw -o - -)
+echo "mac-tests: $passed passed"
+if ((passed < 1)); then
+    echo "mac-tests: no test ran${only[*]+ for ${only[*]#-only-testing:}}" >&2
+    exit 1
+fi

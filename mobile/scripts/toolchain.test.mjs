@@ -177,9 +177,9 @@ describe("verify: the apple step's commands", { skip: !onAppleSilicon && "verify
   /**
    * Runs `verify apple` plus `args` with fake Apple tools that succeed. The fake xcodebuild records each call's
    * arguments; a test writes a result bundle whose summary reports one passed test, `uiTestsPassed` for the UI test
-   * scheme. Returns the output and every recorded xcodebuild call but `-version`, as an argument list.
+   * scheme and `macTestsPassed` for the macOS tests. Returns the output and every recorded xcodebuild call but `-version`, as an argument list.
    */
-  const verifyApple = (args = [], { uiTestsPassed = 1 } = {}) => {
+  const verifyApple = (args = [], { uiTestsPassed = 1, macTestsPassed = 1 } = {}) => {
     const root = mobileWith("verify", "mac-tests");
     write(path.join(root, "apple/.swiftlint.yml"), "swiftlint_version: 0.65.1\n");
     write(path.join(root, "apple/.tuist-version"), "4.213.0\n");
@@ -207,6 +207,7 @@ fi
 [ "$action" = test ] || [ "$action" = test-without-building ] || exit 0
 passed=1
 [ "$scheme" = AlldotsUITests ] && passed=$UI_TESTS_PASSED
+[ "$action" = test-without-building ] && passed=$MAC_TESTS_PASSED
 mkdir -p "$bundle" && printf '{"passedTests":%s,"failedTests":0}' "$passed" >"$bundle/summary.json"
 `,
       true,
@@ -232,6 +233,7 @@ exit 1
       CALLS: calls,
       ALLDOTS_MAC_DERIVED_DATA: macDerivedData,
       UI_TESTS_PASSED: String(uiTestsPassed),
+      MAC_TESTS_PASSED: String(macTestsPassed),
     });
     const recorded = existsSync(calls) ? readFileSync(calls, "utf8") : "";
     const xcodebuild = recorded
@@ -315,6 +317,13 @@ exit 1
     );
     assert.match(output, new RegExp(`^  PASS +UI tests on iOS simulator ${UDID} +\\d+s +1 tests passed$`, "m"), output);
     assert.doesNotMatch(output, /NOT RUN/, output);
+  });
+
+  it("fails the macOS tests when none of them passed, as with a name that matches nothing", () => {
+    const { status, output } = verifyApple([], { macTestsPassed: 0 });
+    assert.equal(status, 1, output);
+    assert.match(output, /^  FAIL +test on macOS /m, output);
+    assert.match(output, /mac-tests: no test ran/, output);
   });
 
   it("fails the UI tests when their result bundle reports no passed test", () => {

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { appleModule, commandsFor, gradleProjects, macAppSources, planFor } from "./check-changed.mjs";
 
 const projects = gradleProjects(readFileSync(new URL("../settings.gradle.kts", import.meta.url), "utf8"));
-const context = { projects, appleTestsExist: () => true, exists: () => true, swiftSource: () => "" };
+const context = { projects, appleTestsExist: () => true, exists: () => true };
 const names = (paths, devices = { iosSimulator: "SIM", androidSerial: "EMU" }) =>
   commandsFor(planFor(paths, context), devices).map((command) => command.argv.join(" "));
 
@@ -41,7 +41,7 @@ test("a feature's Swift runs its lint, its tests, the iOS build and the UI tests
 });
 
 test("a deleted Swift file is not linted, and its module is still tested", () => {
-  const plan = planFor(["apple/Modules/Features/Journal/Sources/Gone.swift"], { ...context, exists: () => false, swiftSource: () => { throw new Error("read a deleted file"); } });
+  const plan = planFor(["apple/Modules/Features/Journal/Sources/Gone.swift"], { ...context, exists: () => false });
   const commands = commandsFor(plan, { iosSimulator: "SIM" }).map((command) => command.argv.join(" "));
   assert.ok(!commands.some((command) => command.startsWith("swiftlint")));
   assert.ok(commands.some((command) => command.includes("-only-testing:JournalFeatureTests")));
@@ -53,11 +53,16 @@ test("a core module's tests run without the UI tests", () => {
   assert.ok(!commands.some((command) => command.includes("AlldotsUITests")));
 });
 
-test("a platform conditional of a core module adds the Mac build, one of an iPhone module does not", () => {
-  const conditional = { ...context, swiftSource: () => "#if os(macOS)\n#endif" };
-  const builds = (path) => commandsFor(planFor([path], conditional), {}).filter((command) => command.argv.includes("AlldotsMac"));
-  assert.equal(builds("apple/Modules/Core/DesignSystem/Sources/A.swift").length, 1);
-  assert.equal(builds("apple/Modules/Features/Journal/Sources/A.swift").length, 0);
+test("a module both apps link also runs its tests on macOS or builds the Mac app, an iPhone module does neither", () => {
+  const mac = (path, appleTestsExist = () => true) =>
+    commandsFor(planFor([path], { ...context, appleTestsExist }), {})
+      .map((command) => command.argv.join(" "))
+      .filter((command) => command.includes("mac-tests") || command.includes("AlldotsMac"));
+  assert.match(mac("apple/Modules/Core/CoreKit/Sources/A.swift").join(), / CoreKitTests$/);
+  assert.match(mac("apple/Modules/Core/DesignSystem/Sources/A.swift").join(), / DesignSystemTests$/);
+  assert.match(mac("apple/Modules/Core/Dependencies/Sources/A.swift", () => false).join(), /-scheme AlldotsMac/);
+  assert.deepEqual(mac("apple/Modules/Core/NoteEditor/Sources/A.swift"), []);
+  assert.deepEqual(mac("apple/Modules/Features/Journal/Sources/A.swift"), []);
 });
 
 test("a Mac module runs its lint and its tests on macOS, outside the checkout, and nothing of iOS", () => {
@@ -72,10 +77,11 @@ test("a file of the iPhone app that the Mac app compiles too adds the Mac build"
   assert.ok(macSources.has("apple/Projects/App/Sources/UndoBridge.swift"));
   const plan = (path) => planFor([path], { ...context, macSources });
   assert.equal(plan("apple/Projects/App/Sources/UndoBridge.swift").mac, true);
+  assert.equal(plan("apple/Projects/App/Resources/AppIcon.icon/icon.json").mac, true);
   assert.equal(plan("apple/Projects/App/Sources/AppScene.swift").mac, false);
 });
 
-test("shared Kotlin runs its module's JVM tests, detekt, the Android lint and CoreKit's tests", () => {
+test("shared Kotlin runs its module's JVM tests, detekt, the Android lint, CoreKit's tests and the Mac build", () => {
   const commands = names(["shared/presentation/src/commonMain/kotlin/A.kt"]);
   const gradle = commands.find((command) => command.startsWith("./gradlew"));
   assert.match(gradle, /:shared:presentation:jvmTest/);
@@ -83,6 +89,7 @@ test("shared Kotlin runs its module's JVM tests, detekt, the Android lint and Co
   assert.match(gradle, /detektAll -PdetektAutoFix=false/);
   assert.doesNotMatch(gradle, /:shared:data:jvmTest/);
   assert.ok(commands.some((command) => command.includes("-only-testing:CoreKitTests")));
+  assert.ok(commands.some((command) => command.startsWith("xcodebuild build") && command.includes("-scheme AlldotsMac")));
   assert.ok(!commands.some((command) => command.includes("AlldotsUITests")));
 });
 
