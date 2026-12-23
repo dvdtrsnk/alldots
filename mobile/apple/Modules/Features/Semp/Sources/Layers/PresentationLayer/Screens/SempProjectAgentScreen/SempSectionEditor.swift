@@ -9,7 +9,7 @@ struct SempSectionEditor: View {
 
     // MARK: - Dependencies
     let section: SempSection
-    /// The part's text on the page; it only seeds and refreshes the draft.
+    /// The part's text on the page.
     let text: String
     /// Hands over the draft with the text it began from and gives the part's text after it.
     let save: (_ from: String, _ draft: String) -> String
@@ -58,7 +58,7 @@ struct SempSectionEditor: View {
             if !isFocused { leave() }
         }
         .onChange(of: text) { _, newText in
-            if !focused || draft == began { show(newText) }
+            if draft == began { show(newText) }
         }
         .onChange(of: isHalfTyped) { _, isHalfTyped in setHalfTyped(isHalfTyped) }
         .onDisappear {

@@ -39,6 +39,14 @@ internal class SempAgentGuidanceFlow(
     private val shown: SempGuidance? get() = unsaved ?: document?.guidance
     private val settled: Boolean get() = unsaved == null && writing?.isActive != true
 
+    /** Where the saving stands once a write ended: what waits is sent next. */
+    private val written: SempSaveState
+        get() = when {
+            unsaved != null -> SempSaveState.SAVING
+            conflicted -> SempSaveState.CONFLICT
+            else -> SempSaveState.SAVED
+        }
+
     /** A load begins: a conflict the page has shown is over, one that comes up from here on is still to be shown. */
     fun loading() {
         if (settled) conflicted = false
@@ -56,6 +64,7 @@ internal class SempAgentGuidanceFlow(
 
     /** [state] with the instructions, how their saving stands, and the finding. */
     fun shownIn(state: SempProjectAgentState): SempProjectAgentState = state.showing(
+        shown,
         when {
             writing?.isActive == true -> SempSaveState.SAVING
             unsaved != null -> SempSaveState.FAILED
@@ -67,12 +76,11 @@ internal class SempAgentGuidanceFlow(
     /**
      * Saves a part the person changed from [from] to [text]. It gives way when the part holds another text by now, as
      * one that met it in a write does; what the person saved or left before is on the page, so it is no other text.
-     * The server trims each part, so white space around one is no difference. A part left by a member who may only read
-     * by now is not sent; it stays on the page as not saved.
+     * A part left by a member who may only read by now is not sent; it stays on the page as not saved.
      */
     fun save(section: SempSection, from: String, text: String) {
         val now = shown ?: return
-        val typed = now.with(section, text.trim()).rebased(from = now.with(section, from.trim()), onto = now)
+        val typed = now.with(section, text.kept()).rebased(from = now.with(section, from.kept()), onto = now)
         if (typed.guidance == now && !typed.lost) return
         if (settled) conflicted = typed.lost
         when {
@@ -88,11 +96,8 @@ internal class SempAgentGuidanceFlow(
     /** Sends what is not saved, now or once the running write ended. */
     fun retry() {
         if (unsaved == null) return
-        if (writing?.isActive == true) {
-            show(SempSaveState.SAVING)
-        } else {
-            write(::sendUnsaved)
-        }
+        show(SempSaveState.SAVING)
+        if (writing?.isActive != true) writing = host.scope.launch { sendUnsaved() }
     }
 
     /** Answers the finding, unless instructions wait to be saved or a write runs. */
@@ -104,15 +109,11 @@ internal class SempAgentGuidanceFlow(
             SempDriftAnswer.DISMISS -> SempDriftChoice.DISMISS
         }
         conflicted = false
-        write {
+        show(SempSaveState.SAVING)
+        writing = host.scope.launch {
             send(current, choice)
             sendUnsaved()
         }
-    }
-
-    private fun write(work: suspend () -> Unit) {
-        show(SempSaveState.SAVING)
-        writing = host.scope.launch { work() }
     }
 
     private suspend fun send(answered: SempDriftFinding, choice: SempDriftChoice) {
@@ -124,7 +125,7 @@ internal class SempAgentGuidanceFlow(
         content?.let { take(it, sent = null) }
         val nothingToSay = content == null && unsaved == null && !conflicted
         host.update {
-            it.showing(if (nothingToSay) SempSaveState.IDLE else written())
+            it.showing(shown, if (nothingToSay) SempSaveState.IDLE else written)
                 .copy(finding = finding?.toFinding(), changeFailed = it.changeFailed || content == null)
         }
     }
@@ -138,7 +139,7 @@ internal class SempAgentGuidanceFlow(
             currentCoroutineContext().ensureActive()
             val content = (result as? RepositoryResult.Content)?.value ?: return show(SempSaveState.FAILED)
             take(content, sent)
-            show(written())
+            show(written)
             sending = unsaved
         }
     }
@@ -159,18 +160,14 @@ internal class SempAgentGuidanceFlow(
         document = newer
     }
 
-    /** Where the saving stands once a write ended: what waits is sent next. */
-    private fun written(): SempSaveState = when {
-        unsaved != null -> SempSaveState.SAVING
-        conflicted -> SempSaveState.CONFLICT
-        else -> SempSaveState.SAVED
-    }
-
-    private fun show(saveState: SempSaveState) = host.update { it.showing(saveState) }
-
-    private fun SempProjectAgentState.showing(saveState: SempSaveState) =
-        copy(saveState = saveState, sections = shown?.toSections() ?: sections)
+    private fun show(saveState: SempSaveState) = host.update { it.showing(shown, saveState) }
 }
+
+/** This text of a part as the server keeps it: trimmed, with `\n` at the end of each line. */
+private fun String.kept(): String = replace("\r\n", "\n").replace('\r', '\n').trim()
+
+private fun SempProjectAgentState.showing(guidance: SempGuidance?, saveState: SempSaveState) =
+    copy(sections = guidance?.toSections() ?: sections, saveState = saveState)
 
 private fun SempGuidanceSave.document(): SempGuidanceDocument = when (this) {
     is SempGuidanceSave.Saved -> document

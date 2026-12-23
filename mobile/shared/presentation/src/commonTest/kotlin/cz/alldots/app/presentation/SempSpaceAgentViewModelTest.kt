@@ -330,6 +330,8 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         val conflict = SempGuidanceSave.Conflict(SempGuidanceDocument(theirs, "v7"))
         agent.heldSaves += CompletableDeferred(RepositoryResult.Content(conflict))
         leave(vm, SempSection.ALLOWED, "- write")
+        leave(vm, SempSection.PURPOSE, "Mine")
+        assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
         agent.saves.clear()
         fixture.access.writeRefused()
 

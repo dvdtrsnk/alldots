@@ -1082,10 +1082,10 @@ over them; only a part that they changed too gives way. The page then shows the 
 they came from elsewhere or a typed part gave way. After a write that failed, a part is saved over the version it was
 written over. A field holds its draft until the person leaves it, and `SaveSection` then carries the text the draft began
 from: when the part holds another text by now, a changed draft gives way in the same way. A part that waits to be saved
-is on the page as soon as it is left, so typing on in it is no conflict. White space around a part, which the server
-trims, is no difference. The Apple field then shows the text the shared model holds after the action. A finding is
-answered only while no instructions wait to be saved (`SempProjectAgentState.canAnswerFinding`), and on the Apple page
-only while no field holds a changed draft.
+is on the page as soon as it is left, so typing on in it is no conflict. White space around a part and the kind of its
+line ends, which the server does not keep, are no difference. The Apple field then shows the text the shared model holds
+after the action. A finding is answered only while no instructions wait to be saved
+(`SempProjectAgentState.canAnswerFinding`), and on the Apple page only while no field holds a changed draft.
 
 An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and
 `interval` (`SempTaskRule`); a rule of another kind keeps the server's label and is not edited. A field the server
