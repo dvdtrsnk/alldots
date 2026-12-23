@@ -64,6 +64,93 @@ final class LaunchCoverTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(shownAt - start, .seconds(way), "The logo must go all its way to the wordmark")
     }
 
+    /// Semp's button is empty until the gold dot of the logo has reached it, also when the tab bar is there only after
+    /// the logo is finished.
+    @MainActor
+    func testTheDotOfSempsButtonShowsOnceTheGoldDotHasReachedIt() async throws {
+        for delay in [0, LaunchTimeline.rest + 0.2] {
+            let dock = SempDock()
+            let content = SempButtonProbe()
+            let window = try SceneWindow()
+            defer { window.close() }
+            let start = ContinuousClock.now
+            let layout = Task {
+                try await Task.sleep(for: .seconds(delay))
+                Self.layOutTabBar(of: dock)
+            }
+            try await window.show(content.landsLaunchDot(true).modifier(LaunchCover(dock: dock)))
+            XCTAssertEqual(content.seen.awaited, [true], "The button must wait for the dot")
+
+            try await eventually { !dock.stepsAside }
+            try await layout.value
+            XCTAssertEqual(content.seen.awaited, [true, false], "The dot must show once the gold one is there")
+            // A dot that shows as the gold one sets out is earlier than this. A slow machine is only ever later.
+            let way = max(LaunchTimeline.rest, delay) + LaunchTimeline.flight
+            let shownAt = try XCTUnwrap(content.seen.shownAt)
+            XCTAssertGreaterThanOrEqual(shownAt - start, .seconds(way), "The dot must go all its way to the button")
+        }
+    }
+
+    /// A tab bar that never shows the button does not keep the cover over the app.
+    @MainActor
+    func testTheCoverGoesWithoutSempsButton() async throws {
+        let dock = SempDock()
+        let content = SempButtonProbe()
+        let window = try SceneWindow()
+        defer { window.close() }
+        try await window.show(content.landsLaunchDot(true).modifier(LaunchCover(dock: dock)))
+        XCTAssertTrue(dock.stepsAside)
+
+        try await eventually { !dock.stepsAside }
+        XCTAssertFalse(dock.stepsAside, "The cover must go")
+        XCTAssertEqual(content.seen.awaited, [true, false], "The button must not stay empty")
+    }
+
+    // MARK: - Signing in
+    /// When someone signs in, Semp's button waits for the dot of the sign-in screen's wordmark, and the bubble over it
+    /// steps aside as long; also when the sign-in screen came after the app, as on signing out.
+    @MainActor
+    func testTheDotOfTheWordmarkGoesToSempsButtonOnSigningIn() async throws {
+        for wasSignedIn in [false, true] {
+            let dock = SempDock()
+            let session = ScriptedSessionScreenModel(state: wasSignedIn ? .signedIn(Self.user) : .signedOut)
+            let button = SempButtonProbe()
+            let window = try SceneWindow()
+            defer { window.close() }
+            try await window.show(signIn(session, button: button).modifier(SignInDot(dock: dock)))
+            session.publish(.signedOut)
+            try await eventually { dock.stepsAside }
+            XCTAssertTrue(dock.stepsAside, "The bubble must not show before the dot")
+            button.seen.awaited = []
+            button.seen.shownAt = nil
+
+            let start = ContinuousClock.now
+            Self.layOutTabBar(of: dock)
+            session.publish(.signedIn(Self.user))
+            try await eventually { button.seen.shownAt != nil }
+
+            XCTAssertEqual(button.seen.awaited, [true, false], "The button must be empty until the dot is there")
+            let shownAt = try XCTUnwrap(button.seen.shownAt)
+            XCTAssertGreaterThanOrEqual(shownAt - start, .seconds(LaunchTimeline.flight), "The dot must go all its way")
+            try await eventually { !dock.stepsAside }
+            XCTAssertFalse(dock.stepsAside)
+        }
+    }
+
+    /// A session that was there from the start has no wordmark whose dot could go anywhere.
+    @MainActor
+    func testSempsButtonWaitsForNothingWithoutASignInScreen() async throws {
+        let dock = SempDock()
+        let button = SempButtonProbe()
+        let window = try SceneWindow()
+        defer { window.close() }
+        let session = ScriptedSessionScreenModel(state: .signedIn(Self.user))
+        try await window.show(signIn(session, button: button).modifier(SignInDot(dock: dock)))
+
+        XCTAssertEqual(button.seen.awaited, [false])
+        XCTAssertFalse(dock.stepsAside)
+    }
+
     #if os(iOS)
     /// The cover is light or dark as the device is, which the launch screen before it was, whatever the app is set to.
     @MainActor
@@ -84,6 +171,25 @@ final class LaunchCoverTests: XCTestCase {
     #endif
 
     // MARK: - Helpers
+    private static let slot = CGRect(x: 319, y: 791, width: 62, height: 62)
+    private static let user = SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example")
+
+    /// Reads a tab bar with Semp's button until its place is settled, as the probe does.
+    @MainActor
+    private static func layOutTabBar(of dock: SempDock) {
+        for _ in 0..<3 { dock.read(SempDockReading(slot: slot, slotOnTop: true, alertShown: false)) }
+    }
+
+    /// The gate with a sign-in screen that has the wordmark, and an app that has Semp's button.
+    @MainActor
+    private func signIn(_ session: ScriptedSessionScreenModel, button: SempButtonProbe) -> some View {
+        SessionGate(viewModel: SessionViewModel(model: session)) { _ in
+            button.landsLaunchDot(true)
+        } signedOut: {
+            AppWordmark()
+        }
+    }
+
     @MainActor
     private func gate(_ session: ScriptedSessionScreenModel) -> some View {
         SessionGate(viewModel: SessionViewModel(model: session)) { _ in
@@ -113,6 +219,29 @@ private struct WordmarkProbe: View {
         AppWordmark().onChange(of: link?.isLogoOnItsWay, initial: true) { _, isOnItsWay in
             seen.awaited.append(isOnItsWay ?? false)
             if isOnItsWay == false { seen.shownAt = .now }
+        }
+    }
+}
+
+/// Content that tells whether Semp's button waits for the gold dot.
+private struct SempButtonProbe: View {
+
+    @MainActor
+    final class Seen {
+
+        var awaited: [Bool] = []
+        /// When the button stopped waiting.
+        var shownAt: ContinuousClock.Instant?
+    }
+
+    let seen = Seen()
+    @Environment(\.isLaunchDotOnItsWay)
+    private var isDotOnItsWay
+
+    var body: some View {
+        Color.clear.onChange(of: isDotOnItsWay, initial: true) { _, isOnItsWay in
+            seen.awaited.append(isOnItsWay)
+            if !isOnItsWay { seen.shownAt = .now }
         }
     }
 }

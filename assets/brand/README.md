@@ -248,6 +248,9 @@ The launch animation is the model for all brand motion (`mobile/apple/Projects/A
 4. After 1.8 s the logo is finished and makes way for the content.
 5. When the first screen shows the wordmark, as the sign-in does, the finished logo turns into it: the letters come out
    of the mark, and the whole wordmark goes to its place on the screen.
+6. When the first screen has Semp's button in its tab bar, as the app has on an iPhone once someone is signed in, the
+   letter fades and the gold dot goes to that button. It takes the size and the color of the button's own dot on the
+   way, because gold is never a button. The dot of the sign-in screen's wordmark goes the same way when someone signs in.
 
 Movement is short, soft and has a purpose. It happens once, without sound or haptics, and never keeps anyone waiting:
 the logo stays longer only while there is nothing to show. With reduced motion the logo only fades in and out.

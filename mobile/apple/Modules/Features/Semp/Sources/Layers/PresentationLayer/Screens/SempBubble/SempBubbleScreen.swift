@@ -119,7 +119,7 @@ private extension SempBubbleScreen {
     /// The drop left in the dock, exactly over the button the system draws there.
     func dockedGhost(_ dock: CGRect, origin: CGPoint) -> some View {
         let home = CGPoint(x: dock.midX - origin.x, y: dock.midY - origin.y)
-        return Image(systemName: "sparkles")
+        return Image(systemName: SempScreenFactory.buttonSymbol)
             .font(.title2.weight(.semibold))
             .foregroundStyle(.primary)
             .frame(width: dock.width, height: dock.height)
@@ -144,7 +144,7 @@ private extension SempBubbleScreen {
 
     func bubble(_ placement: SempBubblePlacement, center: CGPoint) -> some View {
         ZStack {
-            Image(systemName: "sparkles")
+            Image(systemName: SempScreenFactory.buttonSymbol)
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.primary)
                 .opacity(showsFace ? 1 : 0)
