@@ -49,7 +49,7 @@ final class InboxWork {
             while desk.isSaving, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
             guard !Task.isCancelled else { return }
             // Nobody observes the page any more, so the end of the capture this waited for is noticed here.
-            if writing.draft.wentThrough(in: writing.capture.currentState) { writing.draft.captured() }
+            writing.followCapture()
             // What was refused meanwhile is left too, unless the next page has it already.
             if !writing.isEmpty || writing.hasNews, !isKept(writing, beside: desk) { left.append(writing) }
             desks[id] = nil
@@ -91,6 +91,8 @@ extension InboxWork: MacWorkKeeping {
         let unsaved = desks.values.filter(\.hasUnsaved)
         for desk in unsaved { await desk.settled() }
         for desk in unsaved { await settle(desk) }
+        // A capture that ended just now may not have been told to its page, or to the end of a closed one.
+        (left + desks.values.map(\.writing)).forEach { $0.followCapture() }
         let isSaved = unsaved.allSatisfy {
             !$0.isSaving && !$0.isEditRefused && !$0.writing.isChangeRefused
         }

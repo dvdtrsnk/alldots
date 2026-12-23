@@ -107,6 +107,11 @@ final class InboxWriting: ObservableObject {
         if changes.count == 1 { begin(change) }
     }
 
+    /// Takes the text of a capture that went through away, also when no page is there to be told.
+    func followCapture() {
+        if draft.wentThrough(in: capture.currentState) { draft.captured() }
+    }
+
     /// Gives up the changes that wait: the session they belong to ended.
     func stop() {
         isStopped = true

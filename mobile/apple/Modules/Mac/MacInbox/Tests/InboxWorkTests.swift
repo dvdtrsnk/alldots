@@ -145,6 +145,23 @@ final class InboxWorkTests: XCTestCase {
         XCTAssertFalse(staysForTheField)
     }
 
+    func testQuittingDoesNotAskAboutACaptureThatWentThrough() async throws {
+        work.confirmsLoss = { XCTFail("Everything was sent"); return false }
+        for closes in [true, false] {
+            let desk = makeDesk()
+            let capture = try XCTUnwrap(captures.last)
+            desk.writing.draft.text = "Buy milk"
+            desk.writing.draft.submit(with: nil)
+            capture.publish(InboxCaptureState(sending: true))
+            if closes { work.close(desk) }
+            let quitting = Task { await work.finish() }
+            try await Task.sleep(for: .milliseconds(100))
+            capture.publish(InboxCaptureState())
+            let mayQuit = await quitting.value
+            XCTAssertTrue(mayQuit)
+        }
+    }
+
     func testNothingOfAPersonWhoSignedOutComesBack() {
         let desk = makeDesk()
         desk.writing.draft.text = "Private"
