@@ -109,11 +109,19 @@ private extension SmokeFlowTests {
         for _ in 0..<times { button.tap() }
     }
 
+    /// Empties `field`, once the launch cover has uncovered it: until then it exists, but a tap does not reach it.
     @MainActor
     func clear(_ field: XCUIElement) {
+        XCTAssertTrue(waitUntilHittable(field), "The launch cover must uncover the form")
         field.tap()
         let text = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count))
+    }
+
+    @MainActor
+    func waitUntilHittable(_ element: XCUIElement) -> Bool {
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element)
+        return XCTWaiter.wait(for: [hittable], timeout: 10) == .completed
     }
 
     @MainActor
