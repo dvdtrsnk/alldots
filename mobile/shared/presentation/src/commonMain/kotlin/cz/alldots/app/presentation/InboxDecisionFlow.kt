@@ -51,10 +51,14 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         }
     }
 
-    /** Takes the decision within the personal tenant, which a device without a connection keeps for later. */
-    private suspend fun take(card: InboxCard, approve: Boolean) {
+    /**
+     * Takes the decision within the personal tenant, which a device without a connection keeps for later. It ends
+     * [attempt], the approval the server did not answer; until then no reload takes the card off the stack.
+     */
+    private suspend fun take(card: InboxCard, approve: Boolean, attempt: InboxConfirming? = null) {
         val answer = answer { send(card, approve) }
         context.host.scope.ensureActive()
+        if (attempt != null) model.confirming = null
         when (answer) {
             is Answer.Rejected -> context.failed(InboxProblem.DECISION, answer.kind)
             is Answer.Done -> decided(card.id, approve, answer.value)
@@ -82,6 +86,10 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         val answers = model.answersOf(card.id)
         val answer = answer { context.deps.spaces.confirm(card, answers, attempt.destination?.target()) }
         context.host.scope.ensureActive()
+        if (attempt.destination == null && (answer as? Answer.Done)?.value is InboxSpaceConfirmation.Unanswered) {
+            take(card, approve = true, attempt)
+            return
+        }
         model.confirming = null
         when (answer) {
             is Answer.Rejected -> context.failed(InboxProblem.DECISION, answer.kind)
@@ -93,10 +101,8 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
                     inSpace = attempt.destination != null,
                 )
                 is InboxSpaceConfirmation.Refused -> refused(card.id, confirmation.refusal)
-                is InboxSpaceConfirmation.Unanswered -> if (attempt.destination == null) {
-                    take(card, approve = true)
-                } else {
-                    model.unanswered[card.id] = InboxUnanswered(card, answers, attempt.destination)
+                is InboxSpaceConfirmation.Unanswered -> {
+                    attempt.destination?.let { model.unanswered[card.id] = InboxUnanswered(card, answers, it) }
                     context.failed(InboxProblem.DECISION, confirmation.kind)
                 }
             }

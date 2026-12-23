@@ -369,6 +369,22 @@
         }
       }
     },
+    "inbox.destination.confirmingPersonal" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukládá se do osobního"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saving to Personal"
+          }
+        }
+      }
+    },
     "inbox.destination.empty" : {
       "localizations" : {
         "cs" : {

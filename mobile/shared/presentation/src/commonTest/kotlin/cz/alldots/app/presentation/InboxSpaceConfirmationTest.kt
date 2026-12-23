@@ -266,6 +266,37 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
             vm.close()
         }
 
+    @Test fun `a personal approval after a lost answer counts once when the server lists the card no more meanwhile`() =
+        runTest(dispatcher) {
+            decisions.onConfirm = { OFFLINE }
+            val both = stackOf(card(), card("b"))
+            val inbox = ScriptedInbox(both, both, stackOf(card("b")))
+            val gate = CompletableDeferred<Unit>()
+            val queued = inbox.onConfirm
+            inbox.onConfirm = { card, secret ->
+                gate.await()
+                queued(card, secret)
+            }
+            val vm = headedForGarden(inbox)
+            approve(vm)
+            vm.onAction(InboxAction.OpenDestinations("a"))
+            vm.onAction(InboxAction.PickSpace(null))
+            approve(vm)
+
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("a", "b"), vm.ids())
+            assertTrue(vm.state.value.busy)
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("b"), vm.ids())
+            assertEquals(1, vm.state.value.handled)
+            assertEquals(listOf(CONFIRM_A, "confirm a v0 null"), decisions.calls)
+            assertFalse(vm.state.value.busy)
+            vm.close()
+        }
+
     @Test fun `a lost answer is asked again with what the person typed beside the card`() = runTest(dispatcher) {
         val key = InboxField("key", InboxControl.SECRET, label = "Key", required = true)
         val access = InboxGroup("access", listOf(key))

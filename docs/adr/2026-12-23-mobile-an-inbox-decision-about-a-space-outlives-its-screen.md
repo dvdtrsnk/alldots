@@ -37,5 +37,5 @@ decision of its own.
 ## Consequences
 
 - Leaving the Inbox right after an approval into a space does not lose the approval once it was handed over.
-- The request holds the repository, not the ViewModel, until it ends.
+- The request keeps the closed ViewModel in memory until it ends, because the cancelled coroutine waits for it.
 - An answer that arrives after the screen closed is shown nowhere, a refusal included.
