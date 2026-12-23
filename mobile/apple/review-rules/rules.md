@@ -4,18 +4,20 @@
   Dependencies, which build for both. In those three a platform check used where
   a shared abstraction would do is a finding, not a style nitpick; a new
   `#if os(macOS)` branch in an iPhone module is one too, because the module does
-  not build for the Mac.
+  not build for the Mac. The files of `Projects/App` that
+  `Projects/MacApp/Project.swift` lists in its `sources` build for both, so a platform
+  check there is no finding.
   (`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`)
 - In the Mac app a page keeps its screen model in MacKit's `ScreenStore`, created in
   `@StateObject(wrappedValue:)` and followed with `.observing`; it opens other pages
   only with the environment's `MacNavigator`; an area imports neither another area
   nor an iPhone feature, and registers its pages in its `MacAreaPages`. This keeps
   one owner of navigation and of a model's lifetime, and areas that can change apart.
-  AppKit is used freely only there; elsewhere only where SwiftUI has no API, as
-  `tasks/apple-multiplatform.md` item 6 says. A test or a preview takes its models
+  They may use AppKit where SwiftUI does not serve a Mac well; elsewhere it is used only
+  where SwiftUI has no API, as `tasks/apple-multiplatform.md` item 6 says. A test or a preview takes its models
   from MacKit's `ScriptedScreenModelFactory`: a scripted one for what it is about, and
   for the rest the real signed-out model over a session in memory. The rules below about feature ViewModels, routing
-  protocols, NavigatorUI and Android's identifiers are the iPhone app's.
+  protocols, NavigatorUI, Android's identifiers and Android's copy keys are the iPhone app's.
   (`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`)
 - No new abstraction, helper, or config flag beyond what the current issue's
   Task asks for — flag speculative generality the same way the project's
@@ -63,8 +65,9 @@
   bridge; a bridge whose effect type is `Nothing` returns a stream that
   finishes at once (`SharedDetailScreenModel`). States go through `relay`. The
   Kotlin–Swift mappings are internal static functions that `CoreKitTests`
-  check branch by branch. Previews and feature tests use `ScriptedScreenModel`
-  and never start the Kotlin runtime.
+  check branch by branch. The iPhone app's previews and feature tests use
+  `ScriptedScreenModel` and never start the Kotlin runtime; in the Mac app only
+  `ScriptedScreenModelFactory`'s signed-out models do.
   (`docs/adr/2026-10-24-shared-screen-viewmodel-lifecycle-and-native-hosting.md`)
 - Features declare routing protocols and the app implements them on the
   scene's `NavigationContext` and its NavigatorUI stacks; a feature never

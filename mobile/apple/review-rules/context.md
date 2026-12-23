@@ -97,9 +97,10 @@ routers and `NavigationContext` over a spy and a real `Navigator`
 (`NavigationTests`), the real `AppScene` in a window, where each tab registers its
 own stack, a route reaches the stack of its tab and a sheet is presented over it
 (`AppSceneNavigationTests`), and that a closed scene
-releases its composition (`SceneLifetimeTests`); only `AlldotsTests` links
-against the app executable (`BUNDLE_LOADER`), and it is the one test bundle
-that imports NavigatorUI. The
+releases its composition (`SceneLifetimeTests`); only the
+bundles of the apps themselves, `AlldotsTests` and `AlldotsMacTests`, link
+against the app executable (`BUNDLE_LOADER`), and only `AlldotsTests` imports
+NavigatorUI. The
 XCUITest bundle `AlldotsUITests` (`Projects/App/UITests/`, its own
 `AlldotsUITests` scheme, iOS simulator only) launches the app and walks its
 flows by the identifiers the app and the features declare, compiling
@@ -137,10 +138,11 @@ through another class, and `lease.close()` in the `deinit` of every bridge
 (`AlldotsTests`) and by no `*ViewModel.swift` (`NAV-OWNERSHIP`), the identity
 values of `ProjectConfiguration.swift` (`APPLE-IDENTITY`), a `<X>Screen.swift`
 next to every `<X>ViewModel.swift` that sits directly in a folder below a
-`Screens/` directory (`ORG-SCREEN`), and the String Catalog keys of every
-target matching the policy's copy keys, each with a translated, non-empty
-English and Czech value, in catalogs whose source language is `en`
-(`COPY-PARITY`). `ORG-SCREEN` looks only into the folders directly below a
+`Screens/` directory (`ORG-SCREEN`), and a String Catalog per
+target with copy, each key with a translated, non-empty English and Czech value and
+`en` as the source language (`COPY-PARITY`): the keys of an iPhone target match the
+policy's copy keys, which Android's resources match too, and a target the policy marks
+`catalogDefinesKeys`, as those of the Mac app are, names its own. `ORG-SCREEN` looks only into the folders directly below a
 `Screens/` directory: a screen view or ViewModel anywhere else in a target's
 sources, for example directly in `Sources/`, or several unrelated primary
 types in one file pass it, and the review checks them

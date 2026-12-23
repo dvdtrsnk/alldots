@@ -160,8 +160,8 @@ one:
   (`androidUnitTest`), and instrumented Compose tests in
   `mobile/android/app/src/androidTest/` (`connectedDebugAndroidTest`, on an
   emulator you reserved).
-- Swift XCTest bundles (`CoreKitTests`, `HomeFeatureTests`,
-  `SettingsFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
+- Swift XCTest bundles (`CoreKitTests`, `<Name>FeatureTests` such as
+  `JournalFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
   hosted in the app and run by the `Alldots` scheme on a reserved iOS simulator; those
   of the Mac app (`Modules/Mac/*`, `AlldotsMacTests`) and of the core modules run on
   the Mac with `mobile/scripts/mac-tests`. `CoreKitTests` drive the real Kotlin ViewModels and check

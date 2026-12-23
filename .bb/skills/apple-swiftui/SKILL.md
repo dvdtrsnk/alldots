@@ -20,13 +20,29 @@ commands.
 ## 0. The Mac app
 
 `Projects/MacApp` (scheme `AlldotsMac`) and `Modules/Mac/*` are the Mac app. Read
-"The Mac app" in `mobile/docs/architecture.md` first; the sections below on
-screens, ViewModels, factories and routers are the iPhone and iPad app's. In a Mac
+"The Mac app" in `mobile/docs/architecture.md` first. One `MacAppComposition` with
+one Kotlin SDK serves every Mac window; only the navigation is per window. In a Mac
 area: pages in `<Area>Pages: MacAreaPages`, state in a `ScreenStore` made in
 `@StateObject(wrappedValue:)`, navigation only through `@Environment(\.macNavigator)`,
 `.macPage(…)` on each page, menu commands with `.macCommands`, single keys with
 `.onMacKeyDown`/`.macListKeys`. AppKit is allowed; another area or an iPhone feature
 is not. Tests run with `mobile/scripts/mac-tests <Bundle>`.
+
+What of the rest holds for the Mac app:
+
+- §1 (except its rules on pushed screens and on `AppScene`), the String Catalogs and
+  `Theme` tokens of §4, the file layout of §5 and §7 hold.
+- The module table of §2, all of §3, the screen factories, routers and preview
+  routers of §5 and the recipe of §6 are the iPhone and iPad app's. What a Mac module
+  may import is the graph in `mobile/docs/architecture.md` and `apple.targets` of
+  `mobile/scripts/architecture-policy.json`.
+- A Mac identifier needs no Android tag of the same value, and loading, empty and
+  failed show in `MacStatusView`.
+- A new Mac module copies `Modules/Mac/MacSettings/Project.swift` (`platform: .mac` on both
+  targets, `MacNotes` only where it embeds a note). It goes into `projects` and the
+  `AlldotsMac` scheme's test action in `Workspace.swift`, into the dependencies of
+  `Projects/MacApp/Project.swift`, into the policy, and its `<Area>Pages` into
+  `MacAppComposition.areas`.
 
 ## 1. The core modules build for both platforms
 
@@ -69,8 +85,8 @@ Mac app is native, not Mac Catalyst, because Kotlin/Native has no Catalyst targe
 - Prefer SwiftUI API that both platforms have over a branch per platform:
   `AboutScreen` places its Done button with the semantic
   `ToolbarItem(placement: .confirmationAction)`, which builds for both.
-- Each window is one `AppScene` with its own `AppComposition`, so windows
-  share neither screen models nor navigation. Keep anything a scene creates
+- Each window of the iPhone and iPad app is one `AppScene` with its own
+  `AppComposition`, so its windows share neither screen models nor navigation. Keep anything a scene creates
   inside its composition, never in a global. The one exception is the root
   NavigatorUI `Navigator`, which `AppScene` holds in its own `@State`, and no
   closure handed to NavigatorUI may capture `self` (`mobile-navigation` §3):
@@ -216,7 +232,8 @@ A new module copies `Modules/Features/Semp/Project.swift`:
 - `AlldotsProject.tests("<Name>FeatureTests", for: "<Name>Feature", dependencies: [.project(target: "CoreKit", path: "../../Core/CoreKit")])`.
   Every unit test bundle runs inside `Alldots.app`, which embeds the Kotlin
   framework; `AlldotsProject.tests` sets `TEST_HOST` per SDK and
-  `BUNDLE_LOADER` only for `AlldotsTests`. The XCUITest bundle
+  `BUNDLE_LOADER` only for the apps' own bundles, `AlldotsTests` and
+  `AlldotsMacTests`. The XCUITest bundle
   `AlldotsUITests` is not hosted: it launches the app.
 - Add the project path to `projects` in `mobile/apple/Workspace.swift` and the
   test target to the `Alldots` scheme's test action there, then add the
@@ -271,6 +288,9 @@ runs the `Alldots` scheme's tests on a simulator you reserved, then the
   screenshot), instead of inferring it from the iOS run.
 
 ## Before committing, check
+
+The items on screens, routers, previews and the table of §2 are the iPhone and iPad
+app's; §0 says what a Mac area checks instead.
 
 - [ ] No `UIKit` import, and `AppKit` only in the Mac app; every `#if os(...)` exists because the
       platforms really differ, a view-level one sits in a small DesignSystem
