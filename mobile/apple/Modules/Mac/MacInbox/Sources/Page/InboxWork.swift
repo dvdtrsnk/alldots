@@ -15,7 +15,7 @@ final class InboxWork {
     private var desks: [ObjectIdentifier: InboxDesk] = [:]
     /// The end of each page that closed; cancelled when its desk is opened again or its session ends.
     private var closings: [ObjectIdentifier: Task<Void, Never>] = [:]
-    /// What pages that closed left unsent, the last one at the end.
+    /// What pages that closed left unsent, or refused and not read by the person, the last one at the end.
     private var left: [InboxWriting] = []
     /// Asks whether to quit without what is not saved.
     var confirmsLoss: @MainActor () -> Bool = InboxWork.askAboutLoss
@@ -48,7 +48,7 @@ final class InboxWork {
             // Nobody observes the page any more, so the end of a capture under way is noticed here.
             if isSending, writing.capture.currentState.failure == nil { writing.draft.captured() }
             // What was refused meanwhile is left too, unless the next page has it already.
-            if !writing.isEmpty, !isKept(writing, beside: desk) { left.append(writing) }
+            if !writing.isEmpty || writing.hasNews, !isKept(writing, beside: desk) { left.append(writing) }
             desks[id] = nil
             closings[id] = nil
         }
@@ -80,14 +80,18 @@ final class InboxWork {
 // MARK: - Protocol conformance
 extension InboxWork: MacWorkKeeping {
 
-    var hasWork: Bool { !left.isEmpty || desks.values.contains { $0.hasUnsaved || !$0.writing.isEmpty } }
+    var hasWork: Bool {
+        left.contains { !$0.isEmpty } || desks.values.contains { $0.hasUnsaved || !$0.writing.isEmpty }
+    }
 
     func finish() async -> Bool {
         let unsaved = desks.values.filter(\.hasUnsaved)
         for desk in unsaved { await desk.settled() }
         for desk in unsaved { await settle(desk) }
-        let isSaved = unsaved.allSatisfy { !$0.isSaving && !$0.isEditRefused }
-        let isSent = left.isEmpty && desks.values.allSatisfy(\.writing.isEmpty)
+        let isSaved = unsaved.allSatisfy {
+            !$0.isSaving && !$0.isEditRefused && !$0.writing.isChangeRefused
+        }
+        let isSent = left.allSatisfy(\.isEmpty) && desks.values.allSatisfy(\.writing.isEmpty)
         return isSaved && isSent || confirmsLoss()
     }
 

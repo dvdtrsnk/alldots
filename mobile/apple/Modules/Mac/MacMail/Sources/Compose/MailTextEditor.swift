@@ -1,5 +1,4 @@
 import AppKit
-import CoreKit
 import SwiftUI
 
 /// The text of a message: plain, spell checked, with the quoted lines of a reply in a quiet colour. Files dropped or

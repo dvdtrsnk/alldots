@@ -43,8 +43,8 @@ struct InboxCaptureField: View {
                 notice(text: "\(inboxText("inbox.capture.failed")). \(failure.kind.macMessage)", isProblem: true)
             }
         }
-        .captureFilePickers($picking) { take($0) }
-        .background { CapturePasteReader(isEnabled: isWriting) { attach($0) } }
+        .captureFilePickers($picking) { draft.read($0, to: capture) }
+        .background { CapturePasteReader(isEnabled: isWriting) { read($0) } }
         .task { capture.send(.loadTypes) }
         .onChange(of: draft.focusRequests) { isWriting = true }
         .onChange(of: draft.sendRequests) { send() }
@@ -87,7 +87,7 @@ private extension InboxCaptureField {
         }
         .contentShape(.rect)
         .onTapGesture { isWriting = true }
-        .overlay { CaptureDropCatcher(isTargeted: $isFieldDropTarget) { attach($0) } }
+        .overlay { CaptureDropCatcher(isTargeted: $isFieldDropTarget) { read($0) } }
         .animation(MacMetrics.animation, value: isWriting)
         .animation(MacMetrics.animation, value: isTargeted)
     }
@@ -156,7 +156,7 @@ private extension InboxCaptureField {
     }
 
     @ViewBuilder var sendButton: some View {
-        if capture.state.sending {
+        if capture.state.sending || draft.isReading {
             ProgressView().controlSize(.small).frame(width: 24, height: 24)
         } else {
             Button(action: send) {
@@ -221,7 +221,7 @@ private extension InboxCaptureField {
         capture.state.types.first { $0.id == capture.state.typeId }
     }
 
-    var canSend: Bool { !draft.isEmpty(with: capture.currentState.attachment) }
+    var canSend: Bool { !draft.isReading && !draft.isEmpty(with: capture.currentState.attachment) }
 }
 
 // MARK: - Actions
@@ -240,41 +240,7 @@ private extension InboxCaptureField {
         if draft.waitingFile != nil { draft.attachWaitingOnceSent(to: capture) }
     }
 
-    func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
-        switch result {
-        case .success(let file):
-            draft.notice = nil
-            draft.attach(file, to: capture)
-        case .failure(let problem): draft.notice = .problem(problem)
-        }
-        isWriting = true
-    }
-
-    func attach(_ paste: CapturePaste) {
-        Task {
-            let (result, isOneOfMany) = await paste.read()
-            take(result)
-            if isOneOfMany, draft.notice == nil { draft.notice = .oneFile }
-        }
-    }
-}
-
-// MARK: - Reading
-extension CapturePaste {
-
-    /// The first file, and whether there were more.
-    @MainActor
-    func read() async -> (Result<CaptureFile, CaptureFileProblem>, isOneOfMany: Bool) {
-        let result = await Result.reading { () throws(CaptureFileProblem) in
-            switch self {
-            case .picture(let data):
-                try CaptureFile.picture(data, named: CaptureFile.pictureName, source: .files)
-            case .files(let urls): try await CaptureFile.read(urls[0])
-            }
-        }
-        if case .files(let urls) = self { return (result, urls.count > 1) }
-        return (result, false)
-    }
+    func read(_ paste: CapturePaste) { draft.read(CaptureFileReading(paste), to: capture) }
 }
 
 // MARK: - Notice

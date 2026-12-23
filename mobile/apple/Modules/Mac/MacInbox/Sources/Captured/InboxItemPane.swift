@@ -15,7 +15,6 @@ struct InboxItemPane: View {
     // MARK: - State
     @State private var isPickingTime = false
     @State private var picking: CaptureFilePicking?
-    @State private var problem: CaptureFileProblem?
     @State private var isHovering = false
     @State private var margin = InboxCardPane.margin(in: .infinity)
     @Environment(\.macTextScale)
@@ -51,17 +50,8 @@ struct InboxItemPane: View {
             .frame(maxWidth: .infinity)
         }
         .onGeometryChange(for: CGFloat.self) { InboxCardPane.margin(in: $0.size.width) } action: { margin = $0 }
-        .captureFilePickers($picking) { take($0) }
+        .captureFilePickers($picking) { desk.writing.read($0, to: item.id) }
         .task { desk.capture.send(.loadTypes) }
-        .alert(
-            Text("inbox.item.changeFailed", bundle: .module),
-            isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }),
-            presenting: problem
-        ) { _ in
-            Button(role: .cancel) {} label: { Text("inbox.dismiss", bundle: .module) }
-        } message: {
-            Text(verbatim: $0.message)
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacInboxIdentifiers.item)
     }
@@ -218,12 +208,5 @@ private extension InboxItemPane {
     func changeType(_ typeId: String?) {
         guard let typeId, typeId != item.typeId else { return }
         change(.changeType(itemId: item.id, typeId: typeId))
-    }
-
-    func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
-        switch result {
-        case .success(let file): desk.writing.attach(file, to: item.id)
-        case .failure(let problem): self.problem = problem
-        }
     }
 }

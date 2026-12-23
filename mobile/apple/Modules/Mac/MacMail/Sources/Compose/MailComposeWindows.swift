@@ -104,7 +104,7 @@ final class MailComposeWindows: NSObject {
     }
 }
 
-// MARK: - Open work
+// MARK: - Protocol conformance
 extension MailComposeWindows: MacWorkKeeping {
 
     var hasWork: Bool { !kept.isEmpty || compositions.allObjects.contains(where: \.losesWriting) }

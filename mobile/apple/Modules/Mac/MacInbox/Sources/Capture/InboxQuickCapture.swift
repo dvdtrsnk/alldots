@@ -8,12 +8,13 @@ struct InboxQuickCapture: View {
 
     // MARK: - Dependencies
     @StateObject private var capture: InboxCaptureStore
-    @StateObject private var draft = InboxCaptureDraft()
+    @StateObject private var draft: InboxCaptureDraft
     @Environment(\.macNavigator)
     private var navigator
 
     // MARK: - Init
-    init(models: any ScreenModelFactory) {
+    init(models: any ScreenModelFactory, draft: @autoclosure @escaping () -> InboxCaptureDraft = InboxCaptureDraft()) {
+        _draft = StateObject(wrappedValue: draft())
         _capture = StateObject(wrappedValue: InboxCaptureStore(models.makeInboxCapture()))
     }
 
@@ -31,5 +32,7 @@ struct InboxQuickCapture: View {
             }
     }
 
-    private var holdsFile: Bool { capture.state.attachment != nil || draft.waitingFile != nil }
+    private var holdsFile: Bool {
+        draft.isReading || capture.state.attachment != nil || draft.waitingFile != nil
+    }
 }

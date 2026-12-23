@@ -52,6 +52,16 @@ struct CaptureFile: Equatable, Sendable {
         )
     }
 
+    /// The picture `data` holds, converted away from the main thread.
+    @concurrent
+    static func read(
+        _ data: Data,
+        named name: String,
+        source: InboxCaptureSource
+    ) async throws(CaptureFileProblem) -> CaptureFile {
+        try picture(data, named: name, source: source)
+    }
+
     /// The picture `data` holds, under `name`. The server keeps PNG and JPEG; a photo of the iPhone (HEIC) becomes a
     /// JPEG and any other picture a PNG. What `data` is, its bytes say.
     static func picture(
@@ -102,7 +112,7 @@ extension CaptureFile {
         }
         let type = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.first { $0.conforms(to: .image) }
         guard let type, let data = await provider.data(of: type.identifier) else { throw .unreadable }
-        return try picture(data, named: pictureName, source: .files)
+        return try await read(data, named: pictureName, source: .files)
     }
 }
 

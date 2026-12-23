@@ -36,7 +36,8 @@ struct InboxList: View {
             rows
         }
         .onDrop(of: CaptureFile.droppedTypes, isTargeted: $isDropTarget) { providers in
-            attach(providers)
+            guard let file = CaptureFileReading(providers) else { return false }
+            draft.read(file, to: desk.capture)
             return true
         }
         .accessibilityElement(children: .contain)
@@ -217,19 +218,6 @@ private extension InboxList {
             ) { perform($0, id) }
         } else if let item = desk.captured.first(where: { InboxRowID.item($0.id) == id }) {
             InboxItemMenu(item: item, canEdit: desk.isChangeable(item)) { perform($0, id) }
-        }
-    }
-
-    func attach(_ providers: [NSItemProvider]) {
-        guard let provider = providers.first else { return }
-        Task {
-            switch await Result.reading({ () throws(CaptureFileProblem) in try await CaptureFile.read(provider) }) {
-            case .success(let file):
-                draft.notice = providers.count > 1 ? .oneFile : nil
-                draft.attach(file, to: desk.capture)
-            case .failure(let problem): draft.notice = .problem(problem)
-            }
-            draft.focusRequests += 1
         }
     }
 }

@@ -128,6 +128,15 @@ struct InboxPage: View {
             } message: {
                 Text(verbatim: $0.kind.macMessage)
             }
+            .alert(
+                Text("inbox.item.changeFailed", bundle: .module),
+                isPresented: isFileRefused,
+                presenting: desk.writing.fileProblem
+            ) { _ in
+                Button(role: .cancel) {} label: { Text("inbox.dismiss", bundle: .module) }
+            } message: {
+                Text(verbatim: $0.message)
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacInboxIdentifiers.page)
     }
@@ -281,6 +290,10 @@ private extension InboxPage {
 
     var isAttachmentRefused: Binding<Bool> {
         Binding(get: { desk.attachments.failure != nil }, set: { if !$0 { desk.attachments.failure = nil } })
+    }
+
+    var isFileRefused: Binding<Bool> {
+        Binding(get: { desk.writing.fileProblem != nil }, set: { if !$0 { desk.writing.fileProblem = nil } })
     }
 
     var isChangeRefused: Binding<Bool> {

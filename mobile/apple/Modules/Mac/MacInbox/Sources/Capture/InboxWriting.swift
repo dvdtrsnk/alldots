@@ -25,13 +25,18 @@ final class InboxWriting: ObservableObject {
     // MARK: - Published Properties
     /// The changes that did not end yet; the first one is on its way.
     @Published private var changes: [Change] = []
+    /// The captured items whose new files are being read.
+    @Published private var readings: [String] = []
     /// Why a change was refused, until the person read it.
     @Published var changeFailure: Failed?
+    /// Why a file could not be attached to a captured item, until the person read it.
+    @Published var fileProblem: CaptureFileProblem?
 
     // MARK: - Properties
     /// The texts of captured items that were changed and neither saved nor given up, by the item's id.
     var sourceDrafts: [String: String] = [:]
     private var sending: Task<Void, Never>?
+    private var isStopped = false
 
     // MARK: - Init
     init(models: any ScreenModelFactory) {
@@ -41,14 +46,25 @@ final class InboxWriting: ObservableObject {
     // MARK: - Reading
     var isEmpty: Bool { sourceDrafts.isEmpty && draft.isEmpty(with: capture.currentState.attachment) }
 
-    /// Whether a capture or a change of a captured item is on its way.
+    /// Whether something went wrong that the person has not read yet.
+    var hasNews: Bool {
+        if case .problem = draft.notice { return true }
+        return isChangeRefused
+    }
+
+    /// Whether a change of a captured item did not go through, which the person has not read yet.
+    var isChangeRefused: Bool { changeFailure != nil || fileProblem != nil }
+
+    /// Whether a capture or a change of a captured item is on its way. A file that is read for an item is a change.
     var isSending: Bool {
         capture.currentState.sending || !capture.currentState.changing.isEmpty || !changes.isEmpty
+            || !readings.isEmpty
     }
 
     /// Whether a change of the item is on its way or waits for its turn.
     func isChanging(_ itemId: String) -> Bool {
-        capture.currentState.changing.contains(itemId) || changes.contains { $0.itemId == itemId }
+        capture.currentState.changing.contains(itemId) || readings.contains(itemId)
+            || changes.contains { $0.itemId == itemId }
     }
 
     // MARK: - Changing
@@ -62,8 +78,22 @@ final class InboxWriting: ObservableObject {
         change(itemId, with: .deleteItem(itemId: itemId), restoring: sourceDrafts.removeValue(forKey: itemId))
     }
 
-    /// Attaches `file` to the captured item.
-    func attach(_ file: CaptureFile, to itemId: String) {
+    /// Reads `file` and attaches it to the captured item, whatever is selected by then and also without the page.
+    func read(_ file: CaptureFileReading, to itemId: String) {
+        readings.append(itemId)
+        Task {
+            let result = await file.result()
+            guard !isStopped else { return }
+            switch result {
+            case .success(let read): attach(read, to: itemId)
+            case .failure(let problem): fileProblem = problem
+            }
+            // The change is there by now, so the item is changing without a gap.
+            if let index = readings.firstIndex(of: itemId) { readings.remove(at: index) }
+        }
+    }
+
+    private func attach(_ file: CaptureFile, to itemId: String) {
         change(itemId, with: .attachToItem(
             itemId: itemId,
             filename: file.filename,
@@ -82,8 +112,11 @@ final class InboxWriting: ObservableObject {
 
     /// Gives up the changes that wait: the session they belong to ended.
     func stop() {
+        isStopped = true
         sending?.cancel()
         changes = []
+        readings = []
+        draft.stop()
     }
 
     // MARK: - Private

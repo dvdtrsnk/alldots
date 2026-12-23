@@ -25,16 +25,25 @@ final class InboxCaptureDraft: ObservableObject {
     /// A file that came while a capture was on its way and belongs to the next one. A refused capture keeps its own
     /// file until it goes through or the person takes that file off.
     @Published var waitingFile: CaptureFile?
+    /// How many files are being read, which are no part of the capture yet.
+    @Published private var readings = 0
 
     // MARK: - Properties
     private var submitted = ""
     /// The file of the capture that was sent last, until it goes through or the person takes the file off.
     var submittedFile: InboxCaptureAttachment?
+    /// The reading that was asked for last.
+    private var reading: Task<Void, Never>?
+    private var isStopped = false
 
     // MARK: - Methods
-    /// Whether there is anything to send, with the file `attachment`.
+    /// Whether a file is being read. A capture sent now would go without it.
+    var isReading: Bool { readings > 0 }
+
+    /// Whether nothing is written, with the file `attachment`. A file that is still being read is written.
     func isEmpty(with attachment: InboxCaptureAttachment?) -> Bool {
-        attachment == nil && waitingFile == nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !isReading && attachment == nil && waitingFile == nil
+            && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func submit(with attachment: InboxCaptureAttachment?) {
@@ -54,6 +63,31 @@ final class InboxCaptureDraft: ObservableObject {
         submitted = ""
         submittedFile = nil
         notice = .captured
+    }
+
+    /// Reads `file` and attaches it to `capture`, also when the page closes meanwhile. The file given last counts,
+    /// however long each of them takes to read.
+    func read(_ file: CaptureFileReading, to capture: InboxCaptureStore) {
+        readings += 1
+        reading = Task { [reading] in
+            let result = await file.result()
+            await reading?.value
+            readings -= 1
+            guard !isStopped else { return }
+            switch result {
+            case .success(let read):
+                notice = file.isOneOfMany ? .oneFile : nil
+                attach(read, to: capture)
+            case .failure(let problem): notice = .problem(problem)
+            }
+            focusRequests += 1
+        }
+    }
+
+    /// Gives up the files that are read or wait: the session they belong to ended.
+    func stop() {
+        isStopped = true
+        waitingFile = nil
     }
 
     // MARK: - Private

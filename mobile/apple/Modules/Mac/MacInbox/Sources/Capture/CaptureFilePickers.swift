@@ -28,10 +28,10 @@ struct CapturePickerButtons: View {
 extension View {
 
     /// Shows the photo library or the open panel while `picking` names it and hands what the person picked to
-    /// `onFile`.
+    /// `onFile`, which reads it.
     func captureFilePickers(
         _ picking: Binding<CaptureFilePicking?>,
-        onFile: @escaping @MainActor (Result<CaptureFile, CaptureFileProblem>) -> Void
+        onFile: @escaping @MainActor (CaptureFileReading) -> Void
     ) -> some View {
         modifier(CaptureFilePickersModifier(picking: picking, onFile: onFile))
     }
@@ -41,7 +41,7 @@ private struct CaptureFilePickersModifier: ViewModifier {
 
     // MARK: - Dependencies
     @Binding var picking: CaptureFilePicking?
-    let onFile: @MainActor (Result<CaptureFile, CaptureFileProblem>) -> Void
+    let onFile: @MainActor (CaptureFileReading) -> Void
 
     // MARK: - State
     @State private var photo: PhotosPickerItem?
@@ -53,14 +53,12 @@ private struct CaptureFilePickersModifier: ViewModifier {
             .fileImporter(isPresented: shown(.file), allowedContentTypes: CaptureFile.acceptedTypes) { result in
                 // A cancelled panel answers with no URL and nothing to report.
                 guard case .success(let url) = result else { return }
-                Task {
-                    onFile(await Result.reading { () throws(CaptureFileProblem) in try await CaptureFile.read(url) })
-                }
+                onFile(CaptureFileReading { () throws(CaptureFileProblem) in try await CaptureFile.read(url) })
             }
             .onChange(of: photo) { _, item in
                 guard let item else { return }
                 photo = nil
-                Task { onFile(await Result.reading { () throws(CaptureFileProblem) in try await read(item) }) }
+                onFile(CaptureFileReading { () throws(CaptureFileProblem) in try await Self.read(item) })
             }
     }
 
@@ -69,9 +67,9 @@ private struct CaptureFilePickersModifier: ViewModifier {
         Binding(get: { picking == kind }, set: { if !$0, picking == kind { picking = nil } })
     }
 
-    private func read(_ item: PhotosPickerItem) async throws(CaptureFileProblem) -> CaptureFile {
+    private static func read(_ item: PhotosPickerItem) async throws(CaptureFileProblem) -> CaptureFile {
         guard let picture = try? await item.loadTransferable(type: PickedPicture.self) else { throw .unreadable }
-        return try CaptureFile.picture(picture.data, named: CaptureFile.pictureName, source: .photoLibrary)
+        return try await CaptureFile.read(picture.data, named: CaptureFile.pictureName, source: .photoLibrary)
     }
 }
 
@@ -83,19 +81,5 @@ struct PickedPicture: Transferable {
 
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(importedContentType: .image) { PickedPicture(data: $0) }
-    }
-}
-
-// MARK: - Catching
-extension Result where Failure == CaptureFileProblem {
-
-    /// What `read` answers or throws.
-    @MainActor
-    static func reading(_ read: @MainActor () async throws(CaptureFileProblem) -> Success) async -> Self {
-        do throws(CaptureFileProblem) {
-            return .success(try await read())
-        } catch {
-            return .failure(error)
-        }
     }
 }
