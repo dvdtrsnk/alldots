@@ -2,8 +2,11 @@
 /// values are also in mobile/gradle/project.properties (appleBundleId, frameworkName, versionName, versionCode,
 /// iosMinimum, macosMinimum), which the Kotlin framework is built from; both files must agree.
 public enum ProjectConfiguration {
-    /// Product, scheme, workspace and display name of the app.
+    /// Product, workspace and display name of both apps, and the target and scheme of the iPhone and iPad app.
     public static let appName = "Alldots"
+    /// Target, module and scheme of the Mac app, whose product is `appName` too.
+    public static let macAppTarget = "AlldotsMac"
+    static let appTargets = [appName, macAppTarget]
     public static let appleBundleId = "cz.alldots.app"
     public static let frameworkName = "SharedSDK"
     public static let versionName = "0.1.0"

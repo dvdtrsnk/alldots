@@ -10,12 +10,12 @@ let project = Project(
     targets: [
         .target(
             name: app,
-            destinations: AlldotsProject.destinations,
+            destinations: AlldotsProject.Platform.iOS.destinations,
             product: .app,
             bundleId: ProjectConfiguration.appleBundleId,
-            deploymentTargets: AlldotsProject.deploymentTargets,
-            // Tuist's default app plist mixes iOS and macOS keys (a Main storyboard, an armv7 requirement), so the
-            // app lists its keys itself. macOS ignores the UIKit keys; Xcode adds the platform keys of each SDK.
+            deploymentTargets: AlldotsProject.Platform.iOS.deploymentTargets,
+            // Tuist's default app plist holds keys the app does not want (a Main storyboard, an armv7 requirement), so
+            // the app lists its keys itself; Xcode adds the platform keys of the SDK.
             infoPlist: .dictionary([
                 "CFBundleDevelopmentRegion": "en",
                 "CFBundleDisplayName": .string(app),
@@ -37,15 +37,15 @@ let project = Project(
                 ],
                 "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
                 "LSApplicationCategoryType": "public.app-category.productivity",
-                // AlarmKit asks for this when the first sleep alarm is scheduled; macOS has no AlarmKit and ignores it.
+                // AlarmKit asks for this when the first sleep alarm is scheduled.
                 "NSAlarmKitUsageDescription": "Alldots rings your alarms even in silent mode and through a Focus.",
-                // The wake guard reads the codes that stop a sleep alarm with the camera, on iOS and on macOS; on iOS the
-                // document scanner of Add to Inbox uses it too.
+                // The wake guard reads the codes that stop a sleep alarm with the camera, and so does the document
+                // scanner of Add to Inbox.
                 "NSCameraUsageDescription": "Alldots reads the barcodes and QR codes that stop your wake-up alarm, and scans documents into your Inbox.",
                 "NSMicrophoneUsageDescription": "Alldots records meetings and voice notes so that Semp can transcribe them.",
                 "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": true],
                 // Without this an iPhone with a ProMotion display runs the app's own animations at 60 Hz, while the
-                // system's apps run theirs at up to 120 Hz; macOS ignores it.
+                // system's apps run theirs at up to 120 Hz.
                 "CADisableMinimumFrameDurationOnPhone": true,
                 // The background tasks that send the Inbox captures waiting in the device's outbox
                 // (`CaptureBackgroundTasks`, iOS only): a processing task that needs the network and an app refresh.
@@ -59,7 +59,7 @@ let project = Project(
                 "UIBackgroundModes": ["audio", "fetch", "processing", "remote-notification"],
                 // The APNs environment the device token is registered for, by build configuration.
                 "AlldotsApnsEnvironment": "$(ALLDOTS_APNS_ENVIRONMENT)",
-                // The launch screen the system shows until the first frame, which `LaunchCover` takes over (iOS only).
+                // The launch screen the system shows until the first frame, which `LaunchCover` takes over.
                 "UILaunchStoryboardName": "LaunchScreen",
                 // The types a drag carries within the app and between its windows: a calendar item (other apps take
                 // the iCalendar and plain-text forms the same drag also offers) and a row of a sectioned collection
@@ -87,11 +87,7 @@ let project = Project(
                 ],
             ]),
             sources: ["Sources/**"],
-            // The launch storyboard compiles for iOS only; macOS has no launch screen.
-            resources: [
-                .glob(pattern: "Resources/**", excluding: ["Resources/LaunchScreen.storyboard"]),
-                .glob(pattern: "Resources/LaunchScreen.storyboard", inclusionCondition: .when([.ios])),
-            ],
+            resources: ["Resources/**"],
             scripts: [AlldotsProject.kotlinFrameworkScript(.embed)],
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
@@ -114,16 +110,12 @@ let project = Project(
                 .external(name: "NavigatorUI"),
             ],
             // A Debug build is signed for the APNs sandbox, a Release build (App Store, TestFlight, Ad Hoc) for
-            // production; `aps-environment` of the iOS entitlements and `AlldotsApnsEnvironment` follow it.
-            // The macOS app claims alldots.app (Associated Domains) and Sign in with Apple only in Release: on macOS
-            // those entitlements need a provisioning profile, and the Debug build and its tests are signed ad hoc
-            // without one.
+            // production; `aps-environment` of the entitlements and `AlldotsApnsEnvironment` follow it.
             settings: .settings(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
                     .merging([
-                        // `Resources/AppIcon.icon`, an Icon Composer file, is the icon on every platform.
+                        // `Resources/AppIcon.icon`, an Icon Composer file, is the icon of the Mac app too.
                         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
-                        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "Entitlements/\(app).entitlements",
                         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": "Entitlements/\(app)-iOS.entitlements",
                     ]) { _, new in new },
                 configurations: [
@@ -136,7 +128,6 @@ let project = Project(
                         settings: [
                             "ALLDOTS_APS_ENVIRONMENT": "production",
                             "ALLDOTS_APNS_ENVIRONMENT": "production",
-                            "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "Entitlements/\(app)-Release.entitlements",
                         ]
                     ),
                 ]
@@ -158,8 +149,7 @@ let project = Project(
         ),
         // XCUITest drives the app from outside, by the accessibility identifiers the app and the features declare; it
         // compiles the identifier files of the app and of the features the UI tests drive, since it links none of their
-        // modules. iPhone and iPad only: on macOS
-        // XCUITest needs the Accessibility permission to control the app, which a build machine does not grant.
+        // modules.
         .target(
             name: "\(app)UITests",
             destinations: [.iPhone, .iPad],

@@ -1,14 +1,15 @@
 ---
 name: apple-swiftui
-description: "How the Apple app under mobile/apple is written - one SwiftUI codebase building native iOS/iPadOS and macOS apps (not Catalyst) from the same targets, platform conditionals only where they differ, no UIKit or AppKit, CoreKit as the only door to Kotlin, feature ViewModels created once in the @StateObject autoclosure, String Catalogs, accessibility identifiers, the Tuist module recipe, SwiftLint and both destinations verified. Load this BEFORE changing Swift, a Tuist manifest, a String Catalog or SwiftLint config under mobile/apple. Triggers on: mobile/apple/, @StateObject, ObservableObject, @Observable, @State, #Preview, .task, #if os(, UIKit, AppKit, ScreenModel, ScriptedScreenModel, *ScreenFactory, *Routing, *Identifiers, accessibilityIdentifier, StatusView, listRowButton, XCUITest, Localizable.xcstrings, Project.swift, Workspace.swift, AlldotsProject, ProjectConfiguration.swift, tuist, xcodebuild, FactoryKit, NavigatorUI, swiftlint. Skip only when nothing in mobile/apple/ changes."
+description: "How the Apple apps under mobile/apple are written - the iPhone/iPad app and the native Mac app (its own target and UI modules, Modules/Mac) over shared core modules, no UIKit in the iPhone app and AppKit only in the Mac app, CoreKit as the only door to Kotlin, feature ViewModels created once in the @StateObject autoclosure, String Catalogs, accessibility identifiers, the Tuist module recipe, SwiftLint and both destinations verified. Load this BEFORE changing Swift, a Tuist manifest, a String Catalog or SwiftLint config under mobile/apple. Triggers on: mobile/apple/, @StateObject, ObservableObject, @Observable, @State, #Preview, .task, #if os(, UIKit, AppKit, Modules/Mac/, Projects/MacApp, MacKit, ScreenStore, MacDestination, MacNavigator, ScreenModel, ScriptedScreenModel, *ScreenFactory, *Routing, *Identifiers, accessibilityIdentifier, StatusView, listRowButton, XCUITest, Localizable.xcstrings, Project.swift, Workspace.swift, AlldotsProject, ProjectConfiguration.swift, tuist, xcodebuild, FactoryKit, NavigatorUI, swiftlint. Skip only when nothing in mobile/apple/ changes."
 ---
 
-# One SwiftUI codebase, two native apps. Shared unless they truly differ.
+# Two native apps over one shared core.
 
 Recorded as ADRs: `docs/adr/2026-10-24-kotlin-multiplatform-below-native-mobile-ui.md`
-(one SwiftUI codebase for iOS and macOS, native macOS rather than Catalyst,
-CoreKit's sources as the only production code importing the framework, the
-tool choices) and
+(CoreKit's sources as the only production code importing the framework, the
+tool choices),
+`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`
+(the Mac app) and
 `docs/adr/2026-10-24-shared-screen-viewmodel-lifecycle-and-native-hosting.md`
 (`ObservableObject` and the `@StateObject` autoclosure).
 
@@ -16,21 +17,28 @@ Load `shared-viewmodel` for the CoreKit bridge and the screen contract,
 `mobile-navigation` for routers and stacks, and `mobile-verify` for the
 commands.
 
-## 1. One codebase, both platforms
+## 0. The Mac app
 
-Every target uses `AlldotsProject.destinations` (`[.iPhone, .iPad, .mac]`) and
-`AlldotsProject.deploymentTargets` (iOS 27.0 and macOS 26.0 from
-`Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift`), builds arm64
+`Projects/MacApp` (scheme `AlldotsMac`) and `Modules/Mac/*` are the Mac app. Read
+"The Mac app" in `mobile/docs/architecture.md` first; the sections below on
+screens, ViewModels, factories and routers are the iPhone and iPad app's. In a Mac
+area: pages in `<Area>Pages: MacAreaPages`, state in a `ScreenStore` made in
+`@StateObject(wrappedValue:)`, navigation only through `@Environment(\.macNavigator)`,
+`.macPage(…)` on each page, menu commands with `.macCommands`, single keys with
+`.onMacKeyDown`/`.macListKeys`. AppKit is allowed; another area or an iPhone feature
+is not. Tests run with `mobile/scripts/mac-tests <Bundle>`.
+
+## 1. The core modules build for both platforms
+
+A target names its `AlldotsProject.Platform`: `.iOS` (the default) for the iPhone
+app and its modules, `.mac` for the Mac app's, `.all` for CoreKit, DesignSystem and
+Dependencies (minimums iOS 27.0 and macOS 26.0 from
+`Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift`). Everything builds arm64
 only (`ProjectConfiguration.architectures`, the `ARCHS` of every project and of
-the Swift packages), and compiles in Swift 6 with complete strict concurrency.
-The macOS app is a native macOS build of the same targets, not Mac Catalyst,
-because Kotlin/Native has no Catalyst target. The one target that builds for
-iPhone and iPad only is the XCUITest bundle `AlldotsUITests`
-(`destinations: [.iPhone, .iPad]`, `.iOS(ProjectConfiguration.iosMinimum)`),
-because macOS XCUITest needs the Accessibility permission, which a build
-machine does not grant; give no other target its own destinations.
+the Swift packages) and compiles in Swift 6 with complete strict concurrency. The
+Mac app is native, not Mac Catalyst, because Kotlin/Native has no Catalyst target.
 
-- Write a platform conditional only where iOS and macOS really diverge, and
+- In a core module write a platform conditional only where iOS and macOS really diverge, and
   wrap a view-level one in one small view modifier in `DesignSystem` so screens
   stay free of `#if`. Such modifiers are, among others,
   `inlineNavigationTitle()` in
@@ -47,9 +55,9 @@ machine does not grant; give no other target its own destinations.
   through `import SwiftUI` alone. Other places exist where an API is on
   one platform only; the iOS and macOS table of `mobile/docs/architecture.md`
   lists the larger ones.
-- No `import UIKit` and no `import AppKit` in any module or in the app; use
-  SwiftUI and Foundation. Why: either import breaks the other platform's
-  build, and every type in a shared module must compile for both. `ARCH-APPLE`
+- No `import UIKit` anywhere and no `import AppKit` outside the Mac app
+  (`apple.macSystemModules` of the policy); use SwiftUI and Foundation. Why:
+  every type in a core module must compile for both. `ARCH-APPLE`
   allows only the system modules listed in `apple.systemModules` of
   `mobile/scripts/architecture-policy.json` (`Combine`, `Foundation`,
   `SwiftUI`, `Synchronization`, `XCTest`), so either import fails it.
@@ -242,13 +250,13 @@ keeps in the repository, records the resolved revisions.
 `swiftlint_version` in `mobile/apple/.swiftlint.yml` (0.65.1), runs
 `swiftlint lint --strict`, `tuist install`
 and `tuist generate --no-open`, builds the `Alldots` scheme in Debug and
-Release for `generic/platform=iOS Simulator`, `generic/platform=iOS` (the
+Release for `generic/platform=iOS Simulator` and `generic/platform=iOS` (the
 iPhone build, with the `iosArm64` Kotlin framework; no device and no signing)
-and `generic/platform=macOS`, builds the `AlldotsUITests` target for the iOS
-Simulator (`build-for-testing`, no device), and runs the `Alldots` scheme's
-tests on `platform=macOS,arch=arm64`; with `--ios-simulator <UDID>` it also
-runs them on a simulator you reserved, then the `AlldotsUITests` scheme there.
-Without that flag the UI tests, which run on iOS only, compile but do not run.
+and the `AlldotsMac` scheme for `generic/platform=macOS`, builds the `AlldotsUITests` target for the iOS
+Simulator (`build-for-testing`, no device), and runs the `AlldotsMac` scheme's
+tests on this Mac (`mobile/scripts/mac-tests`); with `--ios-simulator <UDID>` it also
+runs the `Alldots` scheme's tests on a simulator you reserved, then the
+`AlldotsUITests` scheme there. Without that flag the iPhone app's tests do not run.
 
 - A full Xcode is required. On this Mac it is `/Applications/Xcode.app` while
   `xcode-select` points at the Command Line Tools, so export
@@ -264,7 +272,7 @@ Without that flag the UI tests, which run on iOS only, compile but do not run.
 
 ## Before committing, check
 
-- [ ] No `UIKit` or `AppKit` import; every `#if os(...)` exists because the
+- [ ] No `UIKit` import, and `AppKit` only in the Mac app; every `#if os(...)` exists because the
       platforms really differ, a view-level one sits in a small DesignSystem
       view modifier.
 - [ ] Every list row that is a `Button` uses `.listRowButton()`.

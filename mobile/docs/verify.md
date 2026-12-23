@@ -35,7 +35,8 @@ compares the branch, uncommitted and untracked files included, with the merge ba
 | an Android module | `<module>:testDebugUnitTest`, `<module>:lintDebug`, `detektAll`; the app or a feature also `:android:app:connectedDebugAndroidTest` |
 | an Apple module (`apple/Modules/<Core or Features>/<Name>/`) | SwiftLint on the changed Swift files, that module's test bundle, the iOS Simulator build; a feature's sources also the UI tests |
 | the app (`apple/Projects/App/`) | `AlldotsTests` and the UI tests |
-| a Swift file with `#if os(` | also the Debug macOS build |
+| a Mac module (`apple/Modules/Mac/<Name>/`) or the Mac app (`apple/Projects/MacApp/`) | SwiftLint on the changed Swift files and that module's test bundle (`AlldotsMacTests` for the app) on this Mac, through `scripts/mac-tests` |
+| a core module's Swift file with `#if os(`, a file of the iPhone app that the Mac app compiles too, a shared module | also the Debug build of the Mac app |
 | documentation, `review-rules/`, `*.md` | nothing beyond the architecture rules |
 | the build itself: `scripts/`, `gradle/`, `build-logic/`, `config/`, the Gradle root files, `apple/Tuist/`, `Tuist.swift`, `Workspace.swift`, a `Project.swift`, `.swiftlint.yml`, `.tuist-version` | `scripts/verify` with every step |
 
@@ -101,7 +102,7 @@ an earlier step failed before it started.
 | `architecture` | Node.js 22 or newer | `node scripts/architecture.mjs`; `node --test` on every `scripts/*.test.mjs` (fails when there is none): `architecture.test.mjs` for the architecture rules; `toolchain.test.mjs` for the JDK and SwiftLint prerequisites of verify, the `xcodebuild` calls of verify's `apple` step against stand-in tools (the six builds in order, the build of the UI tests for the iOS Simulator, the macOS test, the simulator test and UI test runs with `--ios-simulator`, their NOT RUN rows without it, and a UI test run that passes no test failing), the JDK lookup of `kmp-framework`, the Gradle task `kmp-framework --build-only` runs for `iphoneos`, `iphonesimulator` and `macosx` in Debug and Release, its `--embed` folder check (`.app/Frameworks` against `.app/Contents/Frameworks`, a target that is no app refused) and its refusal of an SDK, configuration or architectures it builds no framework for |
 | `shared` | a JDK 17 to 23, macOS on Apple silicon, Xcode; with `--ios-simulator`, that simulator booted | `./gradlew sharedJvmTest sharedAppleTest detektAll -PdetektAutoFix=false`, plus `-Pmobile.iosSimulatorId=<UDID>` with `--ios-simulator` |
 | `android` | a JDK 17 to 23, Android SDK; with `--android-serial`, that device running | `./gradlew :android:app:assembleDebug :android:app:assembleRelease androidUnitTest :android:app:lintDebug detektAll -PdetektAutoFix=false`; with `--android-serial`, `ANDROID_SERIAL=<serial> ./gradlew connectedDebugAndroidTest` |
-| `apple` | macOS on Apple silicon, Xcode, a JDK 17 to 23, `tuist version` equal to `apple/.tuist-version`, `swiftlint version` equal to `swiftlint_version` in `apple/.swiftlint.yml`; with `--ios-simulator`, that simulator booted | `swiftlint lint --strict`; `tuist install`; `tuist generate --no-open`; `xcodebuild build` of the `Alldots` scheme for Debug and Release, each for `generic/platform=iOS Simulator`, `generic/platform=iOS` and `generic/platform=macOS`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `AlldotsUITests` scheme for `generic/platform=iOS Simulator`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `Alldots` scheme for `platform=macOS,arch=arm64`, then `xcodebuild test-without-building` from a copy of its xctestrun that loads the frameworks from the app bundle; with `--ios-simulator`, `xcodebuild test` of the `Alldots` scheme on `id=<UDID>`, then `xcodebuild test` of the `AlldotsUITests` scheme on `id=<UDID>` |
+| `apple` | macOS on Apple silicon, Xcode, a JDK 17 to 23, `tuist version` equal to `apple/.tuist-version`, `swiftlint version` equal to `swiftlint_version` in `apple/.swiftlint.yml`; with `--ios-simulator`, that simulator booted | `swiftlint lint --strict`; `tuist install`; `tuist generate --no-open`; `xcodebuild build` for Debug and Release, each of the `Alldots` scheme for `generic/platform=iOS Simulator` and `generic/platform=iOS` and of the `AlldotsMac` scheme for `generic/platform=macOS`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `AlldotsUITests` scheme for `generic/platform=iOS Simulator`, with `CODE_SIGNING_ALLOWED=NO`; `scripts/mac-tests`: `xcodebuild build-for-testing` of the `AlldotsMac` scheme for `platform=macOS,arch=arm64`, then `xcodebuild test-without-building` from a copy of its xctestrun that loads the frameworks from the app bundle; with `--ios-simulator`, `xcodebuild test` of the `Alldots` scheme on `id=<UDID>`, then `xcodebuild test` of the `AlldotsUITests` scheme on `id=<UDID>` |
 
 The Gradle commands run in `mobile/`, the architecture commands in `mobile/` and
 the Apple commands in `mobile/apple/`.
@@ -275,8 +276,22 @@ system dialog, and two kinds of dialog hold the Apple tests until someone does.
   volume", blocks a sandboxed macOS test host that opens a file outside its bundle while
   the source tree is on an external volume, as the worktrees of the BB Mac mini are: the
   host stays in `open()`, and `xcodebuild` waits for it without end. The tests of
-  `AlldotsTests` therefore read what they need from their bundle, never from the source
+  `AlldotsMacTests` therefore read what they need from their bundle, never from the source
   tree: the entitlements files are a resource folder of that bundle
-  (`apple/Projects/App/Tests/Support/EntitlementsFiles.swift`). `verify` runs the macOS tests
-  from a copy of the xctestrun that loads the frameworks from the app bundle for the
-  same reason.
+  (`apple/Projects/MacApp/Tests/MacEntitlementsTests.swift`). `scripts/mac-tests` builds the
+  Mac app outside the checkout (`ALLDOTS_MAC_DERIVED_DATA`, by default under
+  `~/Library/Caches/alldots/`) and runs its tests from a copy of the xctestrun that loads the
+  frameworks from the app bundle for the same reason. Run the Mac app's tests with it, after
+  `tuist generate`: `mobile/scripts/mac-tests [--derived-data <directory>] [<TestBundle>]...`.
+
+`verify apple` builds the Mac app in Debug and Release without signing. How to run the app,
+a Release build included, is in the README (The Mac app).
+
+Driving the Mac app by hand or from a script has a trap of its own: a keyboard utility with an
+event tap (a vim mode for every app, a shortcut remapper) sees the keys before the app does.
+Where one runs, Escape never reaches the app and letters typed into a field become commands,
+which looks like a fault of the app. Post the keys to the app's process
+(`CGEvent.postToPid`) instead of the system's event stream, and give the text as Unicode, not as
+key codes: on a Czech keyboard the codes of Z and Y, of the digits and of the brackets mean
+other characters. The app reads the shortcuts that suffer from it by the place of the key
+(`MacMainMenu`).
