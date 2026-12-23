@@ -42,13 +42,13 @@ struct AppScene: View {
         // outlive the window: AppKit kept a closed macOS window's tab bar environment, root navigator included, alive
         // in SceneLifetimeTests.
         let composition = composition
-        let rootNavigator = rootNavigator
+        let rootNavigator = $rootNavigator
         let selectedTab = $selectedTab
         let itemZoom = itemZoom
         SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) { user in
             Self.tabs(
                 composition,
-                rootNavigator: rootNavigator,
+                rootNavigator: rootNavigator.wrappedValue,
                 selectedTab: selectedTab,
                 showsSempTab: showsSempTab
             )
@@ -72,6 +72,10 @@ struct AppScene: View {
                     composition.preparedTabs.discard()
                     // The stacks of the ended session's tabs are gone; a tab shown again registers its new stack.
                     composition.navigation.reset()
+                    // The root navigator keeps the destination provider of the ended session, and NavigatorUI crashes
+                    // when the tabs of the next one replace it: freeing the old provider writes to the dictionary that
+                    // is being written.
+                    rootNavigator.wrappedValue = Navigator(configuration: .init())
                     // The chat of the ended session must not open again with the next one.
                     composition.sempChat.dismiss()
                     await composition.notifications?.signedOut()
