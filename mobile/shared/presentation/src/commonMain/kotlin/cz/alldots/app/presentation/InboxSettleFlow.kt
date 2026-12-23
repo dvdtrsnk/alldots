@@ -12,8 +12,9 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
 
     /**
      * Asks again about each confirmation into a space that got no answer and whose card the server lists no more. It
-     * answers a card it confirmed as it is, so the person is told where the card went and can take it back. A refused
-     * change of something else that waited on the device stops the request once, so a rejection is asked once more.
+     * answers a card it confirmed as it is, so the person is told where the card went and can take it back. Only that or
+     * a refusal ends the question: any other failure may have come before the server decided, such as a refused change
+     * of something else that waited on the device, so the next read of the stack asks again.
      */
     fun settle() {
         val gone = model.unanswered.filterKeys { model.card(it) == null }
@@ -22,21 +23,14 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
     }
 
     private suspend fun ask(sent: InboxUnanswered) {
-        var answer = confirm(sent)
+        val answer = answer { context.deps.spaces.confirm(sent.card, sent.answers, sent.destination.target()) }
         context.host.scope.ensureActive()
-        if (answer is Answer.Rejected) {
-            answer = confirm(sent)
-            context.host.scope.ensureActive()
-        }
         when (val said = (answer as? Answer.Done)?.value) {
             is InboxSpaceConfirmation.Confirmed -> settled(sent.card.id, said.outcome)
-            is InboxSpaceConfirmation.Unanswered -> model.unanswered[sent.card.id] = sent
-            is InboxSpaceConfirmation.Refused, null -> Unit
+            is InboxSpaceConfirmation.Refused -> Unit
+            is InboxSpaceConfirmation.Unanswered, null -> model.unanswered[sent.card.id] = sent
         }
     }
-
-    private suspend fun confirm(sent: InboxUnanswered) =
-        answer { context.deps.spaces.confirm(sent.card, sent.answers, sent.destination.target()) }
 
     private fun settled(cardId: String, outcome: InboxOutcome?) {
         model.decisions.addLast(InboxDecision(cardId, approved = true, inSpace = true))

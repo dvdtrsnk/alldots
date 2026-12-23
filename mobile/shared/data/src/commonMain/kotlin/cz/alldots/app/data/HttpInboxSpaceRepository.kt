@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 
 private const val VALIDATION_CODE = "validation_failed"
 private const val PROJECT_FIELD = "projectId"
+private const val CARD_STATUS_DETAIL = "currentStatus"
 private const val VERSION_CONFLICT_CODE = "version_conflict"
 
 private val CONFIRM_REFUSALS = mapOf(
@@ -73,6 +74,8 @@ class HttpInboxSpaceRepository(private val api: AuthenticatedApi) : InboxSpaceDe
 private fun ApiResponse.Failure.confirmRefusal(): InboxSpaceRefusal? = when {
     status == AuthenticatedApi.NOT_FOUND_STATUS -> InboxSpaceRefusal.NOT_FOUND
     errorCode() == VALIDATION_CODE && detailsText("field") == PROJECT_FIELD -> InboxSpaceRefusal.PROJECT_UNAVAILABLE
+    // The card is not a proposal any more: it was discarded, or it is computed again.
+    detailsText(CARD_STATUS_DETAIL) != null -> InboxSpaceRefusal.CARD_CHANGED
     else -> errorCode()?.let(CONFIRM_REFUSALS::get)
 }
 

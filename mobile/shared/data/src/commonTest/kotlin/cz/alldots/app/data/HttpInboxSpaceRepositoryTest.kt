@@ -94,6 +94,11 @@ class HttpInboxSpaceRepositoryTest {
             Triple(HttpStatusCode.Conflict, error("proposal_not_for_space"), InboxSpaceRefusal.NOT_FOR_SPACE),
             Triple(HttpStatusCode.Conflict, error("cardinality_violation"), InboxSpaceRefusal.PROJECT_HAS_COMPANY),
             Triple(HttpStatusCode.Conflict, error("version_conflict"), InboxSpaceRefusal.CARD_CHANGED),
+            Triple(
+                HttpStatusCode.BadRequest,
+                error("validation_failed", """{"field":"status","currentStatus":"rejected"}"""),
+                InboxSpaceRefusal.CARD_CHANGED,
+            ),
         )
         for ((status, body, refusal) in cases) {
             assertEquals(
