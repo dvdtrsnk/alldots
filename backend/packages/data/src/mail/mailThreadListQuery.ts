@@ -237,7 +237,7 @@ async function listPage<Row extends { thread: unknown; activity_key: string }>(
     folderId: string | null;
     threadId?: string | null;
     threadIds?: readonly string[] | null;
-    changedThreadIds?: readonly string[] | null;
+    amongThreadIds?: readonly string[] | null;
   },
   queryPage: (window: readonly string[] | null) => Promise<{ rows: Row[] }>,
   candidates: (size: number) => Promise<MailThreadCandidates>,
@@ -246,7 +246,7 @@ async function listPage<Row extends { thread: unknown; activity_key: string }>(
     (filters.box === "inbox" || filters.folderId !== null) &&
     !filters.threadId &&
     !filters.threadIds &&
-    !filters.changedThreadIds;
+    !filters.amongThreadIds;
   if (!windowed) return (await queryPage(null)).rows;
   for (let size = 4 * (limit + 1); ; size *= 4) {
     const window = await candidates(size);
@@ -277,7 +277,7 @@ export async function listMailThreads(
     /** Only these threads, in any box or folder. */
     threadIds?: readonly string[] | null;
     /** Only these threads, each still in the box, folder and other filters above. */
-    changedThreadIds?: readonly string[] | null;
+    amongThreadIds?: readonly string[] | null;
     /** With `search`: the message satisfying it must be one of these Emails items. */
     searchMessageItemIds?: readonly string[];
   } = {
@@ -411,7 +411,7 @@ ORDER BY p.activity DESC NULLS LAST, p.thread_id DESC
         filters.personId ?? null,
         filters.threadId ?? null,
         filters.threadIds ?? null,
-        window ?? filters.changedThreadIds ?? null,
+        window ?? filters.amongThreadIds ?? null,
         projectTreeDefinitionId,
         ...(search?.params ?? []),
       ],

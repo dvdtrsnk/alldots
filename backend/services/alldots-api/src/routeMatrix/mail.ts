@@ -136,6 +136,22 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
   },
   {
+    name: "mail thread space project set",
+    method: "PUT",
+    path: `/api/mail/threads/${EXAMPLE_ID}/space-project`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
+    name: "mail thread space project clear",
+    method: "DELETE",
+    path: `/api/mail/threads/${EXAMPLE_ID}/space-project`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
     name: "mailbox removal impact",
     method: "GET",
     path: `/api/mail/mailboxes/${EXAMPLE_ID}/removal-impact`,

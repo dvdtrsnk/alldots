@@ -863,6 +863,7 @@ export {
   createMailThreadListRouteHandler,
   createMailThreadReadRouteHandler,
 } from "./mail/mailThreadRoutes.js";
+export * from "./mail/mailThreadSpaceProjectRoutes.js";
 
 export { getSelfPersonId, setSelfPersonId } from "./selfPerson.js";
 export {

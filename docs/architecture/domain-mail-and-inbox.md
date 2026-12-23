@@ -606,14 +606,14 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
   subject, addresses, snippet and attachment names, so a word only an older body holds is found at the provider.
   `GET /api/mail/threads?q=` and global search stay local; `GET /api/mail/search` and the `mail.search` tool ask both
   (`mail/mailRemoteSearch.ts`).
-- `GET /api/mail/search?q=&mailboxId=&limit=` answers
-  `{ threads, localCount, remote: { searched, failed: [{ mailboxId, reason }], unindexed } }`. `q` (trimmed, 1–1000
-  characters, required) and `limit` (1–200, default 50) are read as the thread list reads them, a `before:`/`after:`
-  that is no ISO date is 400. `threads` are thread list rows: the local matches over every box (a thread with a copy
-  outside Junk and Trash, `box: "all"`) together with the threads of the Emails the providers found, which must meet the
-  query's operators too (`searchMessageItemIds`), deduplicated, newest first, at most `limit`; `localCount` is how many
-  of them the local search matched. A `mailboxId` narrows both; an unknown, foreign or trashed one is the 404 of a
-  random id, before any provider call.
+- `GET /api/mail/search?q=&mailboxId=&limit=` answers `{ threads, localCount, remote: { searched, failed: [{ mailboxId,
+  reason }], unindexed } }`. `q` (trimmed, 1–1000 characters, required) and `limit` (1–200, default 50) are read as the
+  thread list reads them, a `before:`/`after:` that is no ISO date is 400. `threads` are thread list rows without
+  `spaceProject`: the local matches over every box (a thread with a copy outside Junk and Trash, `box: "all"`) together
+  with the threads of the Emails the providers found, which must meet the query's operators too
+  (`searchMessageItemIds`), deduplicated, newest first, at most `limit`; `localCount` is how many of them the local
+  search matched. A `mailboxId` narrows both; an unknown, foreign or trashed one is the 404 of a random id, before any
+  provider call.
 - Provider search runs only for a query with free text (`parseMailSearchTerms`: words and quoted phrases, `-` excludes,
   `or` is dropped, at most 8 terms of 100 characters): every operator is a condition on the stored index. Each live
   account with a sync state is searched outside any transaction, at most 3 at a time (`MAIL_REMOTE_SEARCH_CONCURRENCY`),
@@ -830,13 +830,13 @@ internals proven against the real library by its unit test; an upgrade must re-p
   `mail-thread-mutation:v1:<tenant>`; requires a tenant scope and a READ COMMITTED transaction.
 - It is taken first, before membership reads, thread resolution, metadata or item locks, by: the resolver,
   ingest (before its existing-message read and savepoint), the IMAP/Gmail/Graph reconcilers (Gmail before its
-  folder-state guard), SMTP failed-claim cleanup, merges, thread actions, thread-task writes, the
-  `mail.thread.proposeTask` tool, the attachment save (it writes a `Threads.attachments` edge), the project signal apply,
-  thread project triage and the mail purge hook.
+  folder-state guard), SMTP failed-claim cleanup, merges, thread actions, the link of a thread to a space project,
+  thread-task writes, the `mail.thread.proposeTask` tool, the attachment save (it writes a `Threads.attachments`
+  edge), the project signal apply, thread project triage and the mail purge hook.
 - It serializes all thread decisions of a tenant across mailboxes for the lifetime of the transaction that takes
   it; no sync pass, content read, attachment save or project triage holds it across a provider or model call.
-- Only writers that hold several Emails items in one transaction take it. Single-item writers (generic item
-  PATCH, draft writes, person linking) do not.
+- Of the writers of Emails items, only those that hold several in one transaction take it. Single-item writers
+  (generic item PATCH, draft writes, person linking) do not.
 
 ### Merges and Threads relations
 
@@ -849,6 +849,9 @@ internals proven against the real library by its unit test; an upgrade must re-p
   counterparts. Delete-then-insert so cardinality is checked on the final value; hooks still run.
 - Precedence for `Threads.project`/`company` (`mail/threadMergePrecedence.ts`): own value beats inherited; among
   equals the older `mail_threads.created_at` wins; the link follows the adopted value.
+- The surviving thread keeps one link to a project of a space (`mergeMailThreadSpaceLinks`): the only one of the two, or
+  the older thread's by the same `created_at`, for each merge of two threads. The merge reads no membership, so a link
+  its user is not shown counts too.
 - The Threads domain hook (`mail/threadValueEdges.ts`) reserves every Threads endpoint of any relation mutation
   (UUID order, `FOR UPDATE` or the value-link NOWAIT wrapper), rechecks liveness, and enforces at most one
   project/company per thread. All production writes incident on Threads go through these owners.
@@ -890,13 +893,13 @@ internals proven against the real library by its unit test; an upgrade must re-p
 The server index stays the only source of truth; a client keeps the rows of a list view and asks only for what
 changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks.ts`).
 
-- `GET /api/mail/threads` answers `changesCursor` beside each page, read in the page's own `repeatable_read`
-  snapshot. `GET /api/mail/threads/changes?since=<cursor>` takes the list's view filters (`box`, `folderId`,
-  `mailboxId`, `projectId` with `includeSubprojects`, `personId`, `unread`; no `q`, a search is not a view) and answers
-  `{ cursor, threads, removed, reset }` in one `repeatable_read` snapshot: `threads` are the stamped threads still in
-  the view, shaped as the list shapes them, `removed` the stamped ids that are not (moved out, merged away,
-  deleted). A malformed or missing `since` is 400. `reset: true` (no rows) when the cursor names another counter
-  epoch, a step the tenant never reached, a step before the last change of every row, or more than
+- `GET /api/mail/threads` answers `changesCursor` beside each page, read in the page's own `repeatable_read` snapshot.
+  `GET /api/mail/threads/changes?since=<cursor>` takes the list's view filters (`box`, `folderId`, `mailboxId`,
+  `projectId` with `includeSubprojects`, the pair `spaceId` and `spaceProjectId`, `personId`, `unread`; no `q`, a search
+  is not a view) and answers `{ cursor, threads, removed, reset }` in one `repeatable_read` snapshot: `threads` are the
+  stamped threads still in the view, shaped as the list shapes them, `removed` the stamped ids that are not (moved out,
+  merged away, deleted). A malformed or missing `since` is 400. `reset: true` (no rows) when the cursor names another
+  counter epoch, a step the tenant never reached, a step before the last change of every row, or more than
   `MAIL_THREAD_CHANGES_LIMIT` (500) changed threads; the client then reads the first page again.
 - A project view is a subtree view. `projectId` matches a thread whose `Threads.project` edge reaches that project or,
   unless `includeSubprojects=false` (`true` when absent, strictly `true` or `false`, else 400), any live project below
@@ -906,6 +909,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   counts for its project alone or also for every live ancestor of it, so a parent whose subprojects hold threads
   shows a count by default; a trashed project, and everything below it, counts for no ancestor. The totals do not
   change.
+- `spaceId` and `spaceProjectId` name one project of a space (_Links to a space project_): the view holds the threads
+  linked to exactly that project, without its subprojects, and every other filter applies on top. One without the other,
+  or the pair together with `projectId`, is 400. The view of a space the user does not actively own is empty.
 - The cursor is `{ epoch, step }` of the tenant's `mail_thread_change_counters` row. A transaction that changes a
   list row records the thread (`touchMailThreads`, or `touchAllMailThreads` for a change of every row) in a
   transaction-local set; its pre-commit flush (`runBeforeCommitOnce`) increments the counter row by one step and
@@ -917,15 +923,15 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   from `n` lists every thread stamped `> n`; a transaction that recorded its change before another but committed
   after it still gets the higher step. A timestamp or a sequence drawn mid-transaction would not hold this.
   `mail_thread_changes` has no foreign key, so a thread deleted or merged away keeps its row and reads as removed.
-- Who stamps: ingest of a new message; the meta deletes of a removed item (purge, Mail off) and merges (both
-  threads); thread actions and every other `announceMailThreadChanged` caller (send, draft retirement, draft
-  writes); an update of an Emails item's `read`, `flagged`, `name` or `date` (flag observations of a sync included),
-  and its trash or restore; an edge of an Emails item's `folder` or `senderPeople`/`recipientsPeople`, of a Threads
-  item's `project` or `company`, created or deleted (a metadata update or a repeated create
-  only on a Sent folder edge, whose UID decides `received`); a project's or company's `name`, trash or restore (its
-  threads); a person's `name`, `relationship`, trash or restore and a released or claimed `person_email_index`
-  address (threads with mail from those addresses). A mailbox's `name`, `provider` or `addresses`, a folder's
-  `specialPurpose`, and the trash or restore of either change every row: `touchAllMailThreads`.
+- Who stamps: ingest of a new message; the meta deletes of a removed item (purge, Mail off) and merges (both threads);
+  thread actions and every other `announceMailThreadChanged` caller (send, draft retirement, draft writes, a link to a
+  space project set, replaced or removed); an update of an Emails item's `read`, `flagged`, `name` or `date` (flag
+  observations of a sync included), and its trash or restore; an edge of an Emails item's `folder` or
+  `senderPeople`/`recipientsPeople`, of a Threads item's `project` or `company`, created or deleted (a metadata update
+  or a repeated create only on a Sent folder edge, whose UID decides `received`); a project's or company's `name`, trash
+  or restore (its threads); a person's `name`, `relationship`, trash or restore and a released or claimed
+  `person_email_index` address (threads with mail from those addresses). A mailbox's `name`, `provider` or `addresses`,
+  a folder's `specialPurpose`, and the trash or restore of either change every row: `touchAllMailThreads`.
 - A change of the project tree stamps the threads it moves between views, not every row. A create or delete of an edge
   of the tree (`Projects.subprojects`/`parent`), from either side and by any writer, stamps the threads of the child
   and of every live project below it, because they enter or leave the views of the child's ancestors with no change of
@@ -936,7 +942,35 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   open lists would not know to ask; a stamped thread publishes its own invalidation, which costs one per thread of the
   moved subtree, and more than `MAIL_THREAD_CHANGES_LIMIT` threads answer `reset: true`.
 - Not stamped: the `links` value-link states of a row change without an edge change only (the mobile list does not
-  read them). `mail_thread_changes` keeps one row per thread ever stamped, deleted ones included.
+  read them); a row's `spaceProject` appearing or disappearing because the ownership of its space moved or the space was
+  deleted, which is no change of the user's personal tenant, so a client that keeps a list has to read it again when its
+  spaces change. `mail_thread_changes` keeps one row per thread ever stamped, deleted ones included.
+
+### Links to a space project
+
+- `mail_thread_space_links` holds at most one link per thread: the project of a space it belongs to, set by the owner of
+  that space. The row (`thread_id`, `space_tenant_id`, `project_item_id`, `created_at`) is in the user's personal tenant;
+  the space and the project are ids of another tenant without a key. `mail/mailThreadSpaceLinksStore.ts` is its only
+  writer. No member of the space is told of the link or of the thread.
+- `PUT /api/mail/threads/:threadId/space-project` with `{ spaceId, projectId }` sets the link or replaces it, `DELETE` on
+  the path removes it (`mail/mailThreadSpaceProjectRoutes.ts`); both are personal only, answer `{ threadId,
+  spaceProject }` and may be repeated: a request that changes nothing records no change. A space the user is no active
+  member of is 404, another role than `owner` 403 `space_owner_required`, anything but a live project of the space 400 on
+  `projectId`.
+- The `PUT` checks the project in the space first, entered as its owner, in a transaction that ends before the write. The
+  write is one transaction of the personal tenant: guard and thread resolution, the membership `FOR SHARE`, the link, the
+  stamp of the list row. A transfer of the ownership therefore comes before the link, which is then refused, or waits for
+  its commit. A project trashed between the two transactions is linked, as one trashed later stays linked.
+- The list, its changes and the detail carry `spaceProject: { spaceId, projectId } | null`, ids only: nothing of the
+  space is read for it, so it can name a project that is in the space's trash or gone. The three routes add it to what
+  the shared reads (`listMailThreads`, `getMailThreadDetail`) answer, so the mail tools, `GET /api/mail/search` and the
+  preview of project signals do not carry it.
+- Lifecycle: the link is `null` and matches no filter while the user does not actively own the space or the space is not
+  `active`, and is shown again when they own it again; the row stays meanwhile and `DELETE`, which reads no membership,
+  removes it. A new owner has no link, because the row is the previous owner's. Archive, trash and restore of the thread
+  keep it, a merge keeps one (_Merges and Threads relations_), and it is deleted with its `mail_threads` row.
+- The link and `Threads.project` stand side by side: neither is derived from the other. Triage, project signals, link
+  rules, facets, the new-email agent and the mail tools do not read the link.
 
 ### Inherited values
 
@@ -1365,6 +1399,7 @@ on-demand content and attachment reads and the provider search.
   rows.
 - Send claim: sync state row (share) → Emails item → `mail_drafts` row → mail-thread guard.
 - Merge: thread guard → both Threads items (UUID order) → definition reservations (id order) → edges.
+- Link to a space project: mail-thread guard → the user's membership of the space (share) → `mail_thread_space_links` row.
 - Draft writers: Emails item → `mail_drafts` row → Files item.
 - Attachment save: mail-thread guard → `mail_attachments` row → blob → Files item and its edges.
 - Inbox: source item → attachment row; source → blob (→ the switch rows `FOR SHARE`, when the step looks a Files item

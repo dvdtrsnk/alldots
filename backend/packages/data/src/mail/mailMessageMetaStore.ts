@@ -24,6 +24,7 @@ import { assertKnownValue } from "../dbRowValidation.js";
 import { MAIL_ARRIVALS, type MailArrival } from "./mailArrival.js";
 import { MAIL_CONTENT_STATES, type MailContentState } from "./mailContentState.js";
 import { touchMailThreads } from "./mailThreadChanges.js";
+import { mergeMailThreadSpaceLinks } from "./mailThreadSpaceLinksStore.js";
 
 export interface MailEnvelopeAddress {
   name?: string;
@@ -511,7 +512,8 @@ export async function getMailThreadItemId(client: Queryable, threadId: string): 
  * Moves every message of `fromThreadId` into `toThreadId`, merges their Threads items (`planThreadValueMerge`),
  * records the alias and repoints existing aliases to it, then deletes the empty `mail_threads` row, which would
  * otherwise accumulate on every dummy-container merge. Run it in one transaction. Merging a thread with itself does
- * nothing. The loser's attachment value links move to the winner first, so attachments follow the winner's project.
+ * nothing. The loser's attachment value links move to the winner first, so attachments follow the winner's project. The
+ * winner keeps one link to a project of a space (`mergeMailThreadSpaceLinks`).
  */
 export async function reassignThread(client: PoolClient, fromThreadId: string, toThreadId: string): Promise<void> {
   requireManagedTransaction(client);
@@ -548,6 +550,7 @@ export async function reassignThread(client: PoolClient, fromThreadId: string, t
       queueAffinity: createActionQueueAffinity(),
       writer: SYSTEM_WRITER,
     });
+    await mergeMailThreadSpaceLinks(client, fromThreadId, toThreadId);
     await client.query(`UPDATE mail_message_meta SET thread_id = $2 WHERE thread_id = $1`, [fromThreadId, toThreadId]);
     await client.query(
       `INSERT INTO mail_thread_aliases (from_thread_id, to_thread_id) VALUES ($1, $2)
