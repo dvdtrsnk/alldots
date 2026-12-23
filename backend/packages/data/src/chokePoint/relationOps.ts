@@ -819,6 +819,19 @@ export function deleteRelationWithClient(
 }
 
 /**
+ * `deleteRelationWithClient` for an edge that goes as the consequence of what the actor asked of the caller item, such
+ * as an undo: the target may be a satellite of a disabled app module, which refuses only a request that names it.
+ */
+export function deleteConsequentRelationWithClient(
+  client: PoolClient,
+  input: DeleteRelationInput,
+  writer: WriterIdentity,
+  actingUserId?: string,
+): Promise<RelationEdge | null> {
+  return deleteRelationEdge(client, input, undefined, writer, actingUserId, { callerItemId: input.callerItemId });
+}
+
+/**
  * `deleteRelationWithClient`, where `requested` names the endpoints the actor asked for: only those are checked
  * against the satellites of a disabled app module. An edge removed as the consequence of another request (the replaced
  * edge of `setRelationWithClient`) leaves its other end out.

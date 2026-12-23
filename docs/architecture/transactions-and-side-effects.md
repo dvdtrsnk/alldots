@@ -86,7 +86,8 @@ concurrent writers are ordered. What may be written, and by whom, is in
 - Blob bytes are deleted after commit, best-effort, for the storage keys the committed transaction
   returned; a failure leaves unreachable bytes but never undoes the commit. Bytes written before a transaction are
   deleted when it fails, except when the error came from the `COMMIT` itself (`isCommitOutcomeUnknown`, `db/pool.ts`):
-  the transaction may be committed and its rows name them, so they stay, unreachable if it was not.
+  the transaction may be committed and its rows name them, so they stay, unreachable if it was not. The archive of a
+  tenant export is deleted either way.
 
 ### Guards and idempotency
 

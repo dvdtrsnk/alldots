@@ -40,6 +40,7 @@ import { createInboxItemWithClient } from "../inbox/inboxStore.js";
 import { prepareComputedUpdates } from "../inbox/proposalComputedUpdates.js";
 import { createInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
 import { referencedItemIdsOf } from "../inbox/proposalReferences.js";
+import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { createMarkdownPageContentProposal } from "../testSupport/pageProposalFixtures.js";
 import {
   appendHistoryEntry,
@@ -1651,6 +1652,18 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       expect(await edgeExists(project, newPerson)).toBe(true);
     });
 
+    const linkProjects = async (company: string, projects: string[]) => {
+      const companiesId = await databaseIdFor("companies");
+      await scoped(async (client) => {
+        const property = await propertiesStore.getPropertyByKey(client, companiesId, "projects");
+        for (const targetItemId of projects)
+          await createRelationWithClient(client, {
+            relationPropertyId: property!.id,
+            callerItemId: company,
+            targetItemId,
+          });
+      });
+    };
     const reopen = (cardId: string) => scoped((client) => reopenProposalWithClient(client, config(), cardId, {}));
 
     describe("a company a card created in a project", () => {
@@ -1709,6 +1722,23 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
         expect(await readItem(second!)).toBeDefined();
       });
 
+      it("frees projects it was given later too, one of a switched-off app module among them", async () => {
+        await setAppModulesForTest(pool, getTenantZeroId(), { recipes: true });
+        const { rows } = await pool.query<{ id: string }>(
+          "SELECT owner_project_item_id AS id FROM databases WHERE owner_module_id = 'recipes'",
+        );
+        const given = [await createIn("projects", { name: "Orchard" }), rows[0]!.id];
+        const card = await cardWithSteps("companies", [companyStep({ role: "primary" })]);
+        const company = z.string().parse((await confirm(card)).properties.resultItemId);
+        await linkProjects(company, given);
+        await setAppModulesForTest(pool, getTenantZeroId(), { recipes: false });
+
+        await reopen(card);
+
+        for (const project of given) expect(await companyOf(project)).toEqual([]);
+        expect((await readCard(card)).properties.status).toBe("proposed");
+      });
+
       it("keeps its relation to a project the same card created, which is trashed with it", async () => {
         const card = await cardWithSteps("projects", [
           { ref: "project", op: "create", databaseKey: "projects", role: "primary", properties: { name: "Garden" } },
@@ -1751,8 +1781,12 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
       it("is undone without touching the existing item while it is unchanged", async () => {
         const { companyId, card } = await confirmedForExistingCompany();
+        const project = await createIn("projects", { name: "Garden" });
+        await linkProjects(companyId, [project]);
 
         const reopened = await reopen(card);
+
+        expect(await edgeExists(companyId, project)).toBe(true);
 
         expect(reopened.item.properties.status).toBe("proposed");
         expect((await readItem(companyId))?.properties).toMatchObject({ name: "Bakery", ico: "07654321" });

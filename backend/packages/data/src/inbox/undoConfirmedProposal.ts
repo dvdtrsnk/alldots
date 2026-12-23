@@ -9,6 +9,7 @@ import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import {
   createRelationIfAbsentWithClient,
   createRelationWithClient,
+  deleteConsequentRelationWithClient,
   deleteRelationWithClient,
 } from "../chokePoint/relationOps.js";
 import { createActionQueueAffinity, type ActionQueueAffinity } from "../scheduler/actions.js";
@@ -131,7 +132,8 @@ async function deleteEdge(
 /**
  * Reverses only edges between existing items the confirmation recorded as its own (`writtenRelations`, plus the Event
  * participants of `addedRelations`): inserted edges are deleted, replaced metadata restored. An edge that is gone or
- * that the user changed since is left alone; edges of created items stay with them.
+ * that the user changed since is left alone; edges of created items stay with them, except the projects of a company
+ * (`releaseProjectsOfCreatedCompanies`).
  */
 async function reverseWrittenEdges(
   client: PoolClient,
@@ -164,8 +166,9 @@ async function reverseWrittenEdges(
 
 /**
  * Deletes the relation of every company among `createdIds`, one in the trash too, to a project that is not among them. A
- * project has at most one company, trashed or not, so the relation would refuse the company of the next confirmation. A
- * company restored later comes back without that project.
+ * project has at most one company, trashed or not, so the relation would refuse the company of the next confirmation. That
+ * includes a project the company was given since, which `version` does not show, and one a disabled app module hides. A
+ * company restored later comes back without them.
  */
 export async function releaseProjectsOfCreatedCompanies(
   client: PoolClient,
@@ -184,7 +187,12 @@ export async function releaseProjectsOfCreatedCompanies(
     const edges = await listRelationsForItem(client, definition.id, companyId);
     const projectIds = edges.map((edge) => otherSide(edge, companyId)).filter((id) => !createdIds.has(id));
     for (const targetItemId of projectIds.sort()) {
-      await deleteEdge(client, { relationPropertyId, callerItemId: companyId, targetItemId }, actingUserId);
+      await deleteConsequentRelationWithClient(
+        client,
+        { relationPropertyId, callerItemId: companyId, targetItemId },
+        UNDOING_USER_WRITER,
+        actingUserId,
+      );
     }
   }
 }
@@ -271,7 +279,8 @@ async function cancelFollowUps(
  * failure throws.
  *
  * - A Files item that received a moved attachment has no reverse and is returned as a `KeptItem`.
- * - Only edges recorded in the confirmation entry are reversed, so a manually settled speaker card keeps its edges.
+ * - Of the edges between existing items only those recorded in the confirmation entry are reversed, so a manually
+ *   settled speaker card keeps its edges.
  * - A `journalEntry` loses its blocks and inserted `project` edge, but the Journal day stays.
  * - Not reversed: an Events item materialized for a synthetic occurrence, and the release of a trashed Event edge.
  *

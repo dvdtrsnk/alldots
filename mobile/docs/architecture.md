@@ -1235,19 +1235,20 @@ A person who owns a space can link threads of their own mail to its projects
 linked project from the membership list and the space's own project list, which the offline set keeps like every read of
 a space; the open thread reads them again when the device learns something new. A thread shows the link as
 `MailThreadState.space` (`MailThreadSpaceFlow`, `shared/presentation`): `UNAVAILABLE` for a project its space does not
-have any more, which can only be changed or removed, and nothing at all once the space is lost. The link, the
-task and the copy of an attachment are personal requests that name a space (`HttpMailSpaceRepository`, `shared/data`),
-and a `403` or `404` to one of them that names the space makes the app read the person's spaces again
-(`SpaceMembership.refusedNaming`); the removal of the link names no space. All four go out last (above). After each one the server carried out or gave a `MailSpaceRefusal` the
-thread is read again, and after every link or removal that failed: its answer may have been lost, and a task or a copy
-names the space and the project that are shown, which the server refuses when its own link names another one
-(`LINK_CHANGED`), so neither is sent until a read of the thread confirmed the link that is shown. A task keeps its
-`Idempotency-Key` until it is made or its name, day or project changes, so a retry after a lost answer makes no second
-one. What is kept on the device is the linked threads' rows, by view as above; a thread's
-detail, its link and the state of a copy are not kept. A project of a space has the row "Linked mail" only for the
-space's owner (`ItemState.ownsSpace`, which follows the role of `SpaceAccess`): it opens the personal thread list with
-`MailListStart.spaceProject`, which names the project it shows (`MailThreadsState.spaceProject`) and closes with the
-space's screens when the space is lost. Only the Apple app has these screens.
+have any more, which can only be changed or removed, and nothing at all once the space is lost. The link, the task and
+the copy of an attachment are personal requests that name a space (`HttpMailSpaceRepository`, `shared/data`), and a
+`403` or `404` to one of them that names the space makes the app read the person's spaces again
+(`SpaceMembership.refusedNaming`); the removal of the link names no space. All four go out last (above). After each one
+the server carried out or gave a `MailSpaceRefusal` the thread is read again, and after every link or removal that
+failed: its answer may have been lost, and a task or a copy names the space and the project that are shown, which the
+server refuses when its own link names another one (`LINK_CHANGED`), so neither is sent until a read of the thread
+confirmed the link that is shown. A task keeps its `Idempotency-Key` until it is made or its name, day or project
+changes, so a retry after a lost answer makes no second one. What is kept on the device is the linked threads' rows, by
+view as above; a thread's detail, its link and the state of a copy are not kept. A project of a space has the row
+"Linked mail" only for the space's owner (`ItemState.ownsSpace`, which follows the role of `SpaceAccess`): it opens the
+personal thread list with `MailListStart.spaceProject`, which names the project it shows
+(`MailThreadsState.spaceProject`) and closes with the space's screens when the space is lost. Only the Apple app has
+these screens.
 
 A person who owns a space can confirm an Inbox card into one of its open projects
 (`docs/architecture/domain-mail-and-inbox.md`, *Confirming a card into a space*). `InboxCard.space` is what the server

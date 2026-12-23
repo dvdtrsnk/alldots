@@ -207,7 +207,7 @@ const gardenTarget = (): Target => ({ spaceId, projectId: garden });
 interface TaskRequest {
   /** What the person was shown; sent next to `body`. */
   shown?: Target;
-  body?: Record<string, unknown>;
+  body?: Record<string, unknown> | null;
   key?: string;
   member?: Member;
   /** The pool the handler runs on. */
@@ -221,7 +221,7 @@ const makeTask = (
   runInTenant(member.tenantId, () =>
     createMailThreadSpaceTaskRouteHandler(on)({
       params: { threadId },
-      body: { ...shown, ...body },
+      body: body === null ? null : { ...shown, ...body },
       identity: { user: { id: member.userId } },
       req: { headers: key === undefined ? {} : { "idempotency-key": key } },
     }),
@@ -273,7 +273,7 @@ interface CopyRequest {
   attachmentId?: string;
   member?: Member;
   shown?: Target;
-  body?: Record<string, unknown>;
+  body?: Record<string, unknown> | null;
   on?: Pool;
 }
 
@@ -286,7 +286,7 @@ async function copy(emailId: string, options: CopyRequest = {}) {
       dependencies(),
     )({
       params: { emailId, attachmentId },
-      body: { ...shown, ...body },
+      body: body === null ? null : { ...shown, ...body },
       identity: { user: { id: member.userId } },
     }),
   );
@@ -489,6 +489,23 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await makeTask(threadId, { key: "key-1" })).toEqual(first);
     });
 
+    it("refuses a repeated key after the link was removed and after the space got another owner", async () => {
+      const { threadId } = await linkedThread();
+      await makeTask(threadId, { key: "key-1" });
+
+      await transfer(owner, await newSpaceMember("editor"));
+      await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject({
+        status: 403,
+        code: "space_owner_required",
+      });
+      await asOwner(() => createMailThreadSpaceProjectClearRouteHandler(pool)({ params: { threadId } }));
+      await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject({
+        status: 409,
+        code: "mail_thread_not_linked",
+      });
+      expect(await itemsOf(spaceId, "tasks")).toHaveLength(1);
+    });
+
     it("answers one task to the same key sent twice at once", async () => {
       const { threadId } = await linkedThread();
       const [first, second] = await Promise.all([1, 2].map(() => makeTask(threadId, { key: "key-1" })));
@@ -536,7 +553,8 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await projectsOf("tasks", taskId, "project")).toEqual([garden]);
     });
 
-    it.each<[string, Record<string, unknown>, string]>([
+    it.each<[string, Record<string, unknown> | null, string]>([
+      ["no body", null, "body"],
       ["no name", { date: "2026-12-24" }, "name"],
       ["a blank name", { name: "   " }, "name"],
       ["a name over the bound", { name: "x".repeat(501) }, "name"],
@@ -626,7 +644,8 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await projectsOf("files", fileItemId, "projects")).toEqual([garden, kitchen].sort());
     });
 
-    it.each<[string, Record<string, unknown>, string]>([
+    it.each<[string, Record<string, unknown> | null, string]>([
+      ["no body", null, "body"],
       ["no space", { spaceId: undefined }, "spaceId"],
       ["no project", { projectId: undefined }, "projectId"],
       ["an unknown field", { name: "x" }, "body"],
